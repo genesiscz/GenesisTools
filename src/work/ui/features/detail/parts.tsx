@@ -1,5 +1,6 @@
 /** Small parts the sections of the item detail share: a row of the properties, an inline editor, a date. */
 
+import { InlineError } from "@app/work/ui/components/Failure";
 import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { formatDate } from "@app/work/ui/lib/dates";
@@ -12,24 +13,11 @@ import { ChevronDown, Pencil } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 import { middleSplit } from "./model";
 
-/** The store's own words for a refused write, small enough to sit under a field. */
-export function InlineError({ error }: { error: unknown }) {
-    if (error === null || error === undefined) {
-        return null;
-    }
-
-    return (
-        <p className="mt-1 text-xs work-tone-danger" role="alert">
-            {error instanceof Error ? error.message : String(error)}
-        </p>
-    );
-}
-
 /** One row of the properties: the label, then the value or its control, on one 20px line so every row is as tall. */
 export function PropRow({ label, field, children }: { label: string; field: string; children: ReactNode }) {
     return (
         <div className="contents" data-field={field}>
-            <dt className="py-1 text-[0.8125rem] leading-5 text-muted-foreground">{label}</dt>
+            <dt className="py-1 text-[0.8125rem] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{label}</dt>
             <dd className="min-w-0 py-1 text-[0.8125rem] leading-5 break-words">{children}</dd>
         </div>
     );
@@ -37,10 +25,12 @@ export function PropRow({ label, field, children }: { label: string; field: stri
 
 /**
  * The grid of label and value pairs: one pair a row, two pairs a row once the surrounding `@container` is 40rem wide (a
- * wide side panel or one column of a page). Pairs never cross a group, so the pairing is always by meaning.
+ * wide side panel or one column of a page). Pairs never cross a group, so the pairing is always by meaning. The labels
+ * are short and fixed, so their column is narrow (6rem holds "In production"; a longer field name wraps) and the value
+ * takes the rest of the row in every host.
  */
 export const PROP_GRID =
-    "m-0 grid grid-cols-[8.5rem_minmax(0,1fr)] items-baseline gap-x-3 @min-[40rem]:grid-cols-[7.5rem_minmax(0,1fr)_7.5rem_minmax(0,1fr)] @min-[40rem]:gap-x-5";
+    "m-0 grid grid-cols-[6rem_minmax(0,1fr)] items-baseline gap-x-3 @min-[40rem]:grid-cols-[6rem_minmax(0,1fr)_6rem_minmax(0,1fr)] @min-[40rem]:gap-x-5";
 
 /**
  * A value that a press changes, in a cell: the cell's whole width, the hover wash, and its affordance (a chevron for a
@@ -177,9 +167,15 @@ export function PickerField({
 }
 
 /** A time in the person's own zone, in the dashboard's one date format; the stored value is its title. */
+/** The exact moment in the reader's own time zone, for a tooltip: "Tuesday 15 December 2026 at 19:14". */
+export function exactTime(ts: string): string {
+    const date = new Date(ts);
+    return Number.isNaN(date.getTime()) ? ts : date.toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" });
+}
+
 export function When({ ts }: { ts: string }) {
     return (
-        <time className="work-ref" dateTime={ts} title={ts}>
+        <time className="work-ref" dateTime={ts} title={exactTime(ts)}>
             {formatDate(ts, "dayTime")}
         </time>
     );
@@ -347,7 +343,7 @@ export function InlineText({
                 />
             )}
             {note}
-            <InlineError error={error} />
+            <InlineError error={error} onRetry={saving ? undefined : () => void save()} />
         </div>
     );
 }
@@ -358,19 +354,22 @@ export function ItemLine({
     onOpenItem,
     trailing,
     known,
+    current = false,
 }: {
     itemRef: string;
     onOpenItem: (ref: string) => void;
     trailing?: ReactNode;
     /** The row when the caller already has it; else the line reads the item. */
     known?: { state: string; title: string };
+    /** The row of the item the view shows (marked, for the eye and a screen reader). */
+    current?: boolean;
 }) {
     const read = useItem(known === undefined ? itemRef : undefined);
     const state = known?.state ?? read.data?.item.state;
     const title = known?.title ?? read.data?.item.title;
 
     return (
-        <div className="work-row gap-2 px-0" data-ref={itemRef}>
+        <div className="work-row gap-2 px-0" data-ref={itemRef} aria-current={current ? "true" : undefined}>
             {state !== undefined ? <StateGlyph state={state} /> : <span className="work-glyph" />}
             <ItemLink
                 itemRef={itemRef}
@@ -378,11 +377,11 @@ export function ItemLine({
                 className="work-row-title text-start hover:underline"
                 data-peek-ref={itemRef}
             >
-                <span className="work-ref me-2">{itemRef}</span>
-                {/* A pause between the ref and the title for a screen reader; the eye reads the gap. */}
-                <span className="sr-only">, </span>
+                {/* The name first (principle 14); the ref stands in for it only while the title loads. */}
+                {title === undefined && !read.isError && <span className="work-ref">{itemRef}</span>}
                 {title ?? (read.isError ? "Not readable" : "")}
             </ItemLink>
+            {(title !== undefined || read.isError) && <span className="work-ref flex-none">{itemRef}</span>}
             {trailing}
         </div>
     );

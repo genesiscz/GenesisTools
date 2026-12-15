@@ -1,14 +1,24 @@
 import { describe, expect, test } from "bun:test";
+import { faceTooltip, faceWords, pickerNames, workerFace } from "@app/work/ui/components/worker-face";
+import { workerWords } from "@app/work/ui/components/worker-words";
+import { activityMoment } from "@app/work/ui/lib/dates";
+import { parseSettings } from "@app/work/ui/lib/settings";
+import { gripReach } from "@genesiscz/utils/ui/components/reading-column";
+import { dropWords } from "@genesiscz/utils/ui/vitrinka/core/drag";
 import type { Change } from "@genesiscz/utils/work/model/change";
 import type { Actor, ItemId, Reference } from "@genesiscz/utils/work/model/item";
-import { projectOfPath } from "./ItemPanel";
+import { Timeline } from "@ui/arc/timeline/timeline";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
     actorLabel,
     addTags,
     allowedVerbs,
+    asideBounds,
     changeLine,
     childMove,
     childTypes,
+    dialogReadingMax,
     drawerBounds,
     drawerWidth,
     fieldRows,
@@ -20,9 +30,11 @@ import {
     progressOf,
     proofOf,
     remoteNotice,
+    splitGripModel,
     textDiff,
     valuesBefore,
 } from "./model";
+import { SplitGrip } from "./sizing";
 import {
     triggerCall,
     triggerCheckWords,
@@ -78,7 +90,7 @@ describe("item detail model", () => {
         expect(changeLine(change("moved", { from: "open", to: "done", proof: { text: "tests pass" } }))).toMatchObject({
             id: "1",
             actor: "Owner · web",
-            title: "moved it from open to done",
+            title: "finished it",
             meta: "tests pass",
             tone: "success",
         });
@@ -93,6 +105,28 @@ describe("item detail model", () => {
         expect(changeLine(change("unlinked", { kind: "blocks", to: "w_b" })).title).toBe(
             "removed the blocker of link to w_b"
         );
+    });
+
+    test("a field change names a session by its words and a day in the app's format, never an id or an ISO date (V-05)", () => {
+        const id = "3f4e9da4-89b7-462b-a99f-f730998b02a0";
+        const names = (who: string) => (who === id ? "Fix the login (3f4e9da4)" : who);
+        const given = changeLine(change("edited", { set: { fields: { assignee: id } } }), { names });
+        expect(given.title).toBe("changed assignee");
+        expect(given.meta).toBe("assignee: Fix the login (3f4e9da4)");
+        const due = changeLine(change("edited", { set: { fields: { due: "2026-12-16" } } }));
+        expect(due.title).toBe("changed due");
+        expect(due.meta).toContain("Dec 16");
+        expect(due.meta).not.toContain("2026-12-16");
+        const stamp = {
+            kind: "agent",
+            harness: "claude-code",
+            sessionId: id,
+            sessionTitle: "Fix the login",
+            model: null,
+        };
+        expect(workerWords(stamp, [])).toBe("Fix the login (3f4e9da4)");
+        expect(workerWords({ ...stamp, sessionTitle: null }, [])).toBe("claude-code 3f4e9da4");
+        expect(workerWords("Owner · web", [])).toBe("Owner · web");
     });
 
     test("references group by kind and side; parent and tasks stay out; only link kinds can be removed", () => {
@@ -171,6 +205,17 @@ describe("item detail model", () => {
         ];
         expect(proofOf(log)).toMatchObject({ text: "tests pass", commits: ["abc"], state: "done" });
         expect(proofOf([change("moved", { from: "open", to: "active" })])).toBeNull();
+    });
+
+    test("a corrected proof is a row of the activity with the text it replaced; an old row without it reads too", () => {
+        const line = changeLine(
+            change("proof-edited", { finish: 3, text: "tests pass\non the Mac", previous: "tests pass" }, 4)
+        );
+        expect(line.title).toBe("corrected the proof");
+        expect(line.diff).toEqual(textDiff("tests pass", "tests pass\non the Mac"));
+        const old = changeLine(change("proof-edited", { finish: 3, text: "tests pass" }, 5));
+        expect(old.title).toBe("corrected the proof");
+        expect(old.diff).toBeUndefined();
     });
 
     test("a change from elsewhere names its fields and a drop names the reason; own requests stay quiet", () => {
@@ -339,5 +384,171 @@ describe("detail layout helpers", () => {
         expect(drawerWidth(200, 1440)).toBe(360);
         expect(drawerWidth(1200, 1024)).toBe(544);
         expect(drawerWidth(612.4, 1920)).toBe(612);
+    });
+
+    test("the side column of two columns keeps the main column 24rem and the gap", () => {
+        expect(asideBounds(1200)).toEqual({ min: 224, max: 776 });
+        expect(asideBounds(500)).toEqual({ min: 224, max: 224 });
+    });
+
+    test("a row of today reads as the activity time setting says, and its exact time is in the tooltip (V-14)", () => {
+        const now = Date.parse("2026-12-15T17:00:00Z");
+        const events = [{ id: "a", at: new Date(now - 54 * 60_000).toISOString(), actor: "Owner", title: "commented" }];
+        const text = (html: string) => html.replace(/<[^>]+>/g, "");
+        const base = { events, now, label: "Activity", timeZone: "UTC", locale: "en-GB" };
+        const dayTime = renderToStaticMarkup(
+            createElement(Timeline, { ...base, relativeToday: false, formatTime: () => "15. 12. 16:06" })
+        );
+        expect(text(dayTime)).toContain("15. 12. 16:06");
+        expect(text(dayTime)).not.toContain("54m");
+        expect(dayTime).toContain('title="54 minutes ago, Tuesday 15 December');
+        const relative = renderToStaticMarkup(createElement(Timeline, { ...base, formatTime: () => "15. 12. 16:06" }));
+        expect(text(relative)).toContain("54m");
+        expect(parseSettings({ activityTime: "relative" }).activityTime).toBe("relative");
+        expect(parseSettings({ activityTime: "minutes" }).activityTime).toBe("dayTime");
+    });
+
+    test("an activity row draws its actor as a node beside the expand button, never inside it (w_rzfsqo8k)", () => {
+        const now = Date.parse("2026-12-15T17:00:00Z");
+        const html = renderToStaticMarkup(
+            createElement(Timeline, {
+                events: [
+                    {
+                        id: "a",
+                        at: new Date(now - 3_600_000).toISOString(),
+                        actor: "Fix the login (3f4e9da4)",
+                        actorView: createElement("a", { href: "/workers?actor=x" }, "Fix the login"),
+                        title: "commented",
+                        detail: "The words of the comment",
+                    },
+                ],
+                now,
+                label: "Activity",
+                timeZone: "UTC",
+                locale: "en-GB",
+            })
+        );
+        const button = /<button[^>]*>[\s\S]*?<\/button>/.exec(html)?.[0] ?? "";
+        expect(html).toContain('href="/workers?actor=x"');
+        expect(button).toContain("data-timeline-trigger");
+        expect(button).not.toContain("<a");
+        // The button keeps the row's words as its name, so a screen reader still hears who did what.
+        expect(button).toContain('aria-label="Fix the login (3f4e9da4) commented, ');
+    });
+
+    test("the activity's times follow one setting on an item and on the Activity page (w_nig6fpfp)", () => {
+        const now = new Date(2026, 11, 15, 17, 0);
+        const recent = new Date(2026, 11, 15, 16, 6).getTime();
+        const morning = new Date(2026, 11, 15, 3, 0).getTime();
+        const older = new Date(2026, 11, 9, 17, 48).getTime();
+        expect(activityMoment(recent, "dayTime", now)).toBe("15. 12. 16:06");
+        expect(activityMoment(recent, "relative", now)).toBe("54 min ago");
+        // Today, but more than 12 hours back, and an older day: their day and time.
+        expect(activityMoment(morning, "relative", now)).toBe("15. 12. 03:00");
+        expect(activityMoment(older, "relative", now)).toBe("9. 12. 17:48");
+        // The clock alone only under a day's heading; the Activity page has none, so its rows keep their day.
+        expect(activityMoment(older, "time", now, true)).toBe("17:48");
+        expect(activityMoment(older, "time", now)).toBe("9. 12. 17:48");
+    });
+
+    test("a drag in the tree names the moved item and where it lands by title, never by its key path (w_ay1a5sjb)", () => {
+        const titles = new Map([
+            ["w_aaaaaaaa>w_bbbbbbbb", "Sticky pay button"],
+            ["w_aaaaaaaa", "Payment step"],
+        ]);
+        const words = dropWords({ item: (id) => titles.get(String(id)), place: () => 'into "Payment step"' });
+        const active = {
+            id: "w_aaaaaaaa>w_bbbbbbbb",
+            data: { current: undefined },
+            rect: { current: { initial: null, translated: null } },
+        };
+        expect(words.announcements.onDragStart({ active })).toBe('Picked up "Sticky pay button".');
+        expect(words.announcements.onDragEnd({ active, over: null })).toBe(
+            '"Sticky pay button" was dropped into "Payment step".'
+        );
+        const plain = dropWords({ item: () => undefined });
+        expect(plain.announcements.onDragEnd({ active, over: null })).toBe("item w_aaaaaaaa>w_bbbbbbbb was dropped.");
+    });
+
+    test("'@' offers a person only a comment named, after the workers and the assignees, each once (W-10)", () => {
+        expect(
+            pickerNames({
+                workers: ["claude-code 3f4e9da4"],
+                named: { Dana: 1, alice: 3 },
+                mentioned: { dana: 2, zoe: 1, owner: 4, worker: 1, "claude-code-3f4e9da4": 1 },
+            })
+        ).toEqual(["alice", "Dana", "zoe"]);
+        expect(pickerNames({ workers: [], named: {} })).toEqual([]);
+    });
+
+    test("a session with no title reads its harness first, by the name a person says (w_82sp6l3g)", () => {
+        const rows = [
+            {
+                sessionId: "3f4e9da4-1111-4222-8333-944445555666",
+                harness: "claude-code",
+                harnessLabel: "Claude Code",
+                title: null,
+                project: "atlas-web",
+                model: null,
+                lastAt: "2026-12-15T11:00:00.000Z",
+                live: false,
+                items: 0,
+                projects: [],
+            },
+        ];
+        const face = workerFace(rows[0].sessionId, rows);
+        expect(faceWords(face)).toBe("Claude Code 3f4e9da4");
+        expect(faceTooltip(face).split("\n")[0]).toBe("Claude Code");
+        expect(faceTooltip(face).split("\n")[1]).toBe(`Session ${rows[0].sessionId}`);
+        // Nothing is known of it: the store's words, the harness still first.
+        expect(workerFace("claude-code 3f4e9da4", null).text).toBe("claude-code 3f4e9da4");
+        expect(faceTooltip(workerFace({ ...rows[0], kind: "agent", sessionTitle: "Fix the login" }, rows))).toMatch(
+            /^Fix the login\nSession 3f4e9da4-.*\nClaude Code/
+        );
+    });
+
+    test("the grip between the two columns reads the measured side column, else the saved width or the default", () => {
+        expect(splitGripModel(null, null)).toEqual({ value: 320, min: 224, max: 320 });
+        expect(splitGripModel(null, 400)).toEqual({ value: 400, min: 224, max: 400 });
+        expect(splitGripModel({ aside: 320, container: 1053 }, null)).toEqual({ value: 320, min: 224, max: 629 });
+        // One column: the side column measures 0 and nothing can move.
+        expect(splitGripModel({ aside: 0, container: 600 }, 360)).toEqual({ value: 360, min: 224, max: 360 });
+    });
+
+    test("the grip between the two columns is in the DOM from the first paint, before any measure (V-01)", () => {
+        const html = renderToStaticMarkup(
+            createElement(SplitGrip, { container: null, width: { saved: 360, save: () => undefined } })
+        );
+        expect(html).toContain('role="separator"');
+        expect(html).toContain('aria-label="Width of the side column"');
+        expect(html).toContain('aria-valuenow="360"');
+        expect(html).toContain("work-split-grip");
+    });
+
+    test("a reading column's grip reaches 14 px past its edge only where the parent has the room (V-16)", () => {
+        expect(gripReach(300)).toBe(14);
+        expect(gripReach(12)).toBe(12);
+        expect(gripReach(2.6)).toBe(2);
+        expect(gripReach(0)).toBe(0);
+        expect(gripReach(-4)).toBe(0);
+    });
+
+    test("the dialog's column gets the window less the insets and its own padding, never under the minimum", () => {
+        expect(dialogReadingMax(1440, 50)).toBe(1342);
+        expect(dialogReadingMax(400, 50)).toBe(480);
+    });
+
+    test("the settings keep the widths per host, and a bad one does not take the others with it", () => {
+        const kept = parseSettings({
+            detailWidth: { drawer: 520, page: 1100, modal: 900 },
+            detailAside: { page: 360 },
+        });
+        expect(kept.detailWidth).toEqual({ drawer: 520, page: 1100, modal: 900 });
+        expect(kept.detailAside).toEqual({ page: 360 });
+        const bad = parseSettings({ detailWidth: { drawer: 520, page: 12 }, detailAside: { modal: "wide" } });
+        expect(bad.detailWidth).toEqual({ drawer: 520 });
+        expect(bad.detailAside).toEqual({});
+        expect(parseSettings({}).detailAside).toEqual({});
+        expect(parseSettings({}).activityTime).toBe("dayTime");
     });
 });

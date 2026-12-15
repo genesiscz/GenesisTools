@@ -1,7 +1,8 @@
 /**
  * The saved views of the dashboard, on the server under "web.views" (M2-7, M3-30), so another browser, a private
  * window and the phone see the same list. This browser keeps a copy for when the server has no uiGet. The first read
- * that finds no server value copies the views of the old settings (`savedViews` in "web.settings") up once.
+ * that finds no server value copies the views of the old settings (`savedViews` in "web.settings") up once. A view
+ * saved in another tab of this browser shows here at once, through the tab's one storage listener (`lib/other-tabs`).
  */
 import {
     parseViewsDoc,
@@ -10,7 +11,9 @@ import {
     type WebView,
     type WebViewsDoc,
 } from "@app/work/ui/features/filters/filters";
+import { browserStorage } from "@app/work/ui/features/views/ui-doc";
 import { callWorkLoose, isMissingMethod, unwrapWork } from "@app/work/ui/lib/api";
+import { followOtherTabs } from "@app/work/ui/lib/other-tabs";
 import { workSettingsStore } from "@app/work/ui/lib/settings";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
@@ -37,6 +40,8 @@ export interface ViewsStore {
     start(): Promise<void>;
     /** Applies the change here at once and on the server; a write that lost a race is applied again on top. */
     update(change: (views: readonly WebView[]) => WebView[]): Promise<void>;
+    /** Takes the views another tab saved: shown at once, never written back, and equal ones tell nobody. */
+    adopt(text: string): void;
 }
 
 const uiGetReply = z.object({
@@ -68,18 +73,22 @@ export function createViewsStore(options: {
     let writes: Promise<void> = Promise.resolve();
     const listeners = new Set<() => void>();
 
-    const set = (views: readonly WebView[], source: ViewsState["source"] = state.source) => {
+    const show = (views: readonly WebView[], source: ViewsState["source"]) => {
         state = { views, source };
 
+        for (const listener of listeners) {
+            listener();
+        }
+    };
+
+    const set = (views: readonly WebView[], source: ViewsState["source"] = state.source) => {
         try {
             options.storage.write(LOCAL_KEY, SafeJSON.stringify({ v: 1, views: [...views] } satisfies WebViewsDoc));
         } catch (error) {
             console.debug("[work] local views not kept", error);
         }
 
-        for (const listener of listeners) {
-            listener();
-        }
+        show(views, source);
     };
 
     const readServer = async (): Promise<{ views?: WebView[]; rev?: number } | undefined> => {
@@ -178,29 +187,40 @@ export function createViewsStore(options: {
                 });
             return writes;
         },
+        adopt(text) {
+            let views: WebView[];
+
+            try {
+                views = parseViewsDoc(SafeJSON.parse(text, { strict: true })).views;
+            } catch (error) {
+                console.debug("[work] the views of another tab could not be read", error);
+                return;
+            }
+
+            if (SafeJSON.stringify(views) !== SafeJSON.stringify(state.views)) {
+                show(views, state.source);
+            }
+        },
     };
 
     return store;
 }
 
-const browserStorage: ViewsStorage = {
-    read: (key) => (typeof localStorage === "undefined" ? null : localStorage.getItem(key)),
-    write: (key, value) => {
-        if (typeof localStorage !== "undefined") {
-            localStorage.setItem(key, value);
-        }
-    },
-};
-
 let shared: ViewsStore | undefined;
 
 export function viewsStore(): ViewsStore {
-    shared ??= createViewsStore({
+    if (shared !== undefined) {
+        return shared;
+    }
+
+    const store = createViewsStore({
         call: (method, params) => callWorkLoose(method, params),
         storage: browserStorage,
         legacy: () => viewsFromSettings(workSettingsStore().get().doc.global.savedViews),
     });
-    return shared;
+    shared = store;
+    followOtherTabs(LOCAL_KEY, (text) => store.adopt(text));
+    return store;
 }
 
 /** The saved views, and the change function. */

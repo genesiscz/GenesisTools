@@ -4,10 +4,15 @@
  * head of the list. Each one carries `data-index`, so the window measures its real height.
  */
 
+import { KeptLine } from "@app/work/ui/components/DraftLine";
 import { isPlainClick, itemHref } from "@app/work/ui/components/ItemLink";
+import { ItemPath } from "@app/work/ui/components/ItemPath";
+import { pathWords } from "@app/work/ui/components/item-path";
 import { MarkedText } from "@app/work/ui/components/MarkedText";
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
+import { TimeCell } from "@app/work/ui/components/TimeCell";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
 import { snoozeDay, waitSaid } from "@app/work/ui/features/detail/waits-model";
 import { type GridFeatures, groupWords, isProjectNode, kitCellOf, TypeGlyph } from "@app/work/ui/features/grid/columns";
@@ -16,6 +21,7 @@ import { type DropZone, type GridItem, refLabel, type Tick } from "@app/work/ui/
 import { openPower } from "@app/work/ui/features/power/open";
 import { useFavorites } from "@app/work/ui/features/views/pins";
 import { formatDate } from "@app/work/ui/lib/dates";
+import { useKeptField } from "@app/work/ui/lib/drafts";
 import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { useDraggable } from "@dnd-kit/core";
 import {
@@ -30,7 +36,7 @@ import {
 } from "@genesiscz/utils/ui/components/dropdown-menu";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { WaitingRow } from "@genesiscz/utils/work/model/item";
-import { ITEM_TYPES, type ItemType } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_TYPES, type ItemState, type ItemType } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { Link } from "@tanstack/react-router";
 import { flexRender, type Row } from "@tanstack/react-table";
@@ -354,7 +360,11 @@ export const ItemRow = memo(function ItemRow({
     const item = row.original;
     const { node } = item;
     const project = isProjectNode(node);
-    const { words, seenTs, waitBadge } = useGridContext();
+    const { words, seenTs, waitBadge, pathOf, allProjects } = useGridContext();
+    // Where the row hangs, after its title, in the list (W-13); it gives way before the title does.
+    const path = mode === "list" && pathOf !== undefined && !project ? pathOf(node) : undefined;
+    // The whole path rides in the title's tooltip too, since the line after the title drops parents it has no room for.
+    const where = path === undefined ? "" : pathWords(allProjects ? node.project : undefined, path);
     const own = useRef<HTMLDivElement | null>(null);
     const drag = useDraggable({ id: node.key, disabled: !canDrag || editing });
     const { setNodeRef: setDragRef } = drag;
@@ -411,7 +421,7 @@ export const ItemRow = memo(function ItemRow({
             data-row-index={index}
             className={cn(TITLE_CLASS, node.match ? "text-vk-foreground" : "text-vk-muted-foreground")}
             aria-current={current ? "true" : undefined}
-            title={node.title}
+            title={where === "" ? node.title : `${node.title}\nIn ${where}`}
             onFocus={() => onFocusRow(index)}
             onClick={(event) => {
                 if (!isPlainClick(event)) {
@@ -458,7 +468,7 @@ export const ItemRow = memo(function ItemRow({
             keyCell={showRef && !project ? <RefCell node={node} mode={mode} /> : ""}
             title={
                 <span
-                    className="flex min-w-0 flex-1 items-center gap-1"
+                    className="work-title-cell flex min-w-0 flex-1 items-center gap-1"
                     style={mode === "tree" ? { paddingInlineStart: `${node.depth * INDENT_REM}rem` } : undefined}
                 >
                     {canDrag && !editing ? (
@@ -491,6 +501,14 @@ export const ItemRow = memo(function ItemRow({
                             <span aria-hidden="true" className="size-4 shrink-0" />
                         ))}
                     {title}
+                    {!editing && path !== undefined && (
+                        // Only the room the title and its badges leave: a zero basis that grows up to the whole path.
+                        <ItemPath
+                            project={allProjects ? node.project : undefined}
+                            steps={path}
+                            className="max-w-max flex-[1_1_0] text-[0.75rem]"
+                        />
+                    )}
                     {!project && seenTs !== undefined && node.updatedTs > seenTs && (
                         <span
                             role="img"
@@ -501,16 +519,22 @@ export const ItemRow = memo(function ItemRow({
                         />
                     )}
                     {!project && (
-                        <BlockedBadge blockedBy={node.blockedBy} outside={node.outsideBlockers} itemRef={node.ref} />
+                        // The row's badges keep their place after the title; in a narrow title cell they shorten to
+                        // their glyph (grid.module.css), so they never push the title to nothing.
+                        <span className="work-row-badges flex flex-none items-center gap-1 empty:hidden">
+                            <BlockedBadge
+                                blockedBy={node.blockedBy}
+                                outside={node.outsideBlockers}
+                                itemRef={node.ref}
+                            />
+                            {node.waiting?.until !== undefined ? (
+                                <SnoozeBadge until={node.waiting.until} state={node.state} />
+                            ) : (
+                                waitBadge === true && node.waiting !== undefined && <WaitBadge wait={node.waiting} />
+                            )}
+                            <ChecksChip checks={node.checks} />
+                        </span>
                     )}
-                    {!project && node.waiting?.until !== undefined ? (
-                        <SnoozeBadge until={node.waiting.until} />
-                    ) : (
-                        !project &&
-                        waitBadge === true &&
-                        node.waiting !== undefined && <WaitBadge wait={node.waiting} />
-                    )}
-                    {!project && <ChecksChip checks={node.checks} />}
                     {deeper && (
                         <button
                             type="button"
@@ -579,16 +603,34 @@ export interface AddRowProps {
     label: string;
     pending: boolean;
     measure: (el: Element | null) => void;
-    onSubmit: (title: string, type: ItemType) => void;
+    /** Where the typed title waits while the row is closed: the page it adds to (`add:atlas-web`). */
+    draftScope: string;
+    /** `onFailed` runs when the add did not happen, so the title comes back as the draft. */
+    onSubmit: (title: string, type: ItemType, onFailed: () => void) => void;
     onCancel: () => void;
     /** Changes when the row moves below the item just added: the field takes the focus again and comes into view. */
     place?: string;
 }
 
 /** The quick add row: a type picker in the type slot and the title field on the title's place. */
-export function AddRow({ index, depth, mode, label, pending, measure, onSubmit, onCancel, place }: AddRowProps) {
+export function AddRow({
+    index,
+    depth,
+    mode,
+    label,
+    pending,
+    measure,
+    draftScope,
+    onSubmit,
+    onCancel,
+    place,
+}: AddRowProps) {
     const [type, setType] = useState<ItemType>("task");
-    const [title, setTitle] = useState("");
+    // The typed title is a draft of the page: Escape, a click away and a reload bring it back (w_4ysybhj2).
+    const titleField = useKeptField(draftScope, "new-title");
+    const latest = useRef(titleField);
+    latest.current = titleField;
+    const title = titleField.text;
     const face = typeFace(type);
     const input = useRef<HTMLInputElement>(null);
 
@@ -639,8 +681,13 @@ export function AddRow({ index, depth, mode, label, pending, measure, onSubmit, 
                         const words = title.trim();
 
                         if (words.length > 0) {
-                            onSubmit(words, type);
-                            setTitle("");
+                            // The field empties for the next title; an add that fails puts the words back as the draft.
+                            titleField.clear();
+                            onSubmit(words, type, () => {
+                                if (latest.current.text.trim() === "") {
+                                    latest.current.set(words);
+                                }
+                            });
                         }
                     }}
                 >
@@ -655,7 +702,7 @@ export function AddRow({ index, depth, mode, label, pending, measure, onSubmit, 
                         aria-busy={pending}
                         // The person pressed the add key or button, so the field takes the focus.
                         autoFocus
-                        onChange={(event) => setTitle(event.currentTarget.value)}
+                        onChange={(event) => titleField.set(event.currentTarget.value)}
                         onKeyDown={(event) => {
                             event.stopPropagation();
 
@@ -675,9 +722,25 @@ export function AddRow({ index, depth, mode, label, pending, measure, onSubmit, 
                         }}
                         className="min-w-0 flex-1 bg-transparent [font:var(--t-ui)] text-vk-foreground outline-none placeholder:text-vk-muted-foreground"
                     />
-                    <span aria-hidden="true" className="ms-2 flex-none text-vk-muted-foreground text-xs">
-                        Enter adds, Esc closes
-                    </span>
+                    {titleField.kept === undefined ? (
+                        <span aria-hidden="true" className="ms-2 flex-none text-vk-muted-foreground text-xs">
+                            Enter adds, Esc closes
+                        </span>
+                    ) : (
+                        <div className="ms-2 flex-none">
+                            <KeptLine
+                                field={{
+                                    kept: titleField.kept,
+                                    clear: () => {
+                                        titleField.clear();
+                                        input.current?.focus();
+                                    },
+                                }}
+                                words="Not added yet: your title from"
+                                discardTitle="Empty the title"
+                            />
+                        </div>
+                    )}
                 </form>
             }
             data={{ "data-index": index, "data-add": "true" }}
@@ -729,7 +792,9 @@ export function GroupRow({ row, index, titles, measure }: GroupRowProps) {
                 onClick={row.getToggleExpandedHandler()}
             >
                 <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
-                <span className="truncate">{label}</span>
+                <span className="truncate" title={label}>
+                    {label}
+                </span>
             </button>
             <span className="work-count">{count}</span>
             {hours > 0 && (
@@ -743,7 +808,9 @@ export function GroupRow({ row, index, titles, measure }: GroupRowProps) {
 
 /** Whom a row waits for, beside its title while the Waiting for column is hidden and the rows are filtered by it. */
 /** A snoozed row says until when, whatever the wait badge setting: the day is why it is in the list at all. */
-function SnoozeBadge({ until }: { until: string }) {
+function SnoozeBadge({ until, state }: { until: string; state: ItemState }) {
+    const { time } = useGridContext();
+
     return (
         <span
             className="work-count inline-flex shrink-0 items-center gap-1 rounded-sm border border-[var(--work-hairline)] px-1"
@@ -752,7 +819,8 @@ function SnoozeBadge({ until }: { until: string }) {
         >
             <Moon className="size-3 shrink-0" aria-hidden="true" />
             <span className="sr-only">Snoozed until </span>
-            {snoozeDay(until)}
+            {/* The shared time cell: the day by the time setting, "comes back today" in its tone. */}
+            <TimeCell at={until} kind="snoozedUntil" state={state} options={time} />
         </span>
     );
 }
@@ -766,7 +834,7 @@ function WaitBadge({ wait }: { wait: WaitingRow }) {
         >
             <Hourglass className="size-3 shrink-0" aria-hidden="true" />
             <span className="sr-only">Waits for </span>
-            <span className="min-w-0 truncate">{wait.who}</span>
+            <WorkerName who={wait.who} />
         </span>
     );
 }

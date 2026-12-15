@@ -3,17 +3,19 @@
  * charts, the pinned items, projects and saved views, and the last places opened. `ViewsHost` keeps the recent list,
  * registers the pin and go-to commands for the command menu, and draws the peek; the shell mounts it once.
  */
+import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { useWebViews } from "@app/work/ui/features/filters/views-store";
 import { registerCommands } from "@app/work/ui/lib/commands";
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { decodedSegment, parseWorkSearch } from "@app/work/ui/lib/search";
 import type { SidebarNavGroup } from "@genesiscz/utils/ui/custom";
-import { useQueries } from "@tanstack/react-query";
+import { cn } from "@genesiscz/utils/ui/lib/utils";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { CalendarDays, ChartColumn, FolderKanban, Gauge, Search, X } from "lucide-react";
-import { useEffect } from "react";
+import { CalendarDays, ChartColumn, Gauge, Search, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { PeekHost } from "./Peek";
-import { type Pin, type Recent, useFavorites, useRecents } from "./pins";
+import { isGone, type Pin, type Recent, useFavorites, useRecents } from "./pins";
 
 const SHOWN_RECENTS = 6;
 
@@ -53,6 +55,13 @@ export function ViewsHost() {
     const { item, project } = placeOf(pathname, rawSearch);
     const { record } = useRecents();
     const { isPinned, toggle } = useFavorites();
+    // The open place joins the recent list only once it loaded: a mistyped ref or a removed project never does (W-09).
+    const opened = useItem(item);
+    const projects = useQuery(workQuery("projects", {}));
+    const loaded =
+        item !== undefined
+            ? opened.data !== undefined
+            : project !== undefined && projects.data?.includes(project) === true;
     const navigate = useNavigate();
     const views = useWebViews().views;
     const pinnedViews = views.filter((view) => isPinned("view", view.id)).map((view) => view.id);
@@ -62,6 +71,10 @@ export function ViewsHost() {
     // A place counts as visited once it stayed open a moment: the write then comes after the open's own reads and
     // draws instead of among them (w_jx04jrby), and stepping through rows with J and K does not fill the list.
     useEffect(() => {
+        if (!loaded) {
+            return;
+        }
+
         const timer = setTimeout(() => {
             if (item !== undefined) {
                 record("item", item);
@@ -70,7 +83,7 @@ export function ViewsHost() {
             }
         }, RECORD_AFTER_MS);
         return () => clearTimeout(timer);
-    }, [item, project]);
+    }, [item, project, loaded]);
 
     useEffect(
         () =>
@@ -143,12 +156,18 @@ const RECENT_PROJECTS = 5;
 function RecentCommands() {
     const navigate = useNavigate();
     const { recents } = useRecents();
+    const projectNames = useQuery(workQuery("projects", {})).data;
     const items = recents.filter((recent) => recent.kind === "item").slice(0, RECENT_ITEMS);
-    const projects = recents.filter((recent) => recent.kind === "project").slice(0, RECENT_PROJECTS);
+    // A project the store no longer lists is no place to go (W-09).
+    const projects = recents
+        .filter((recent) => recent.kind === "project" && projectNames?.includes(recent.ref) !== false)
+        .slice(0, RECENT_PROJECTS);
     // The sidebar reads the same items, so these reads come from its cache.
     const shown = useQueries({ queries: items.map((recent) => workQuery("show", { ref: recent.ref })) });
-    const facts = shown.map((read) => `${read.data?.item.title ?? ""}\u0000${read.data?.item.project ?? ""}`);
-    const key = [...items.map((recent) => recent.ref), ...projects.map((recent) => recent.ref), ...facts].join(
+    // An item the store answers "not found" for is left out; the sidebar's row takes it out of the list.
+    const live = items.flatMap((recent, at) => (isGone(shown[at]?.error) ? [] : [{ recent, read: shown[at] }]));
+    const facts = live.map(({ read }) => `${read?.data?.item.title ?? ""}\u0000${read?.data?.item.project ?? ""}`);
+    const key = [...live.map(({ recent }) => recent.ref), ...projects.map((recent) => recent.ref), ...facts].join(
         "\u0001"
     );
 
@@ -156,7 +175,7 @@ function RecentCommands() {
     useEffect(
         () =>
             registerCommands([
-                ...items.map((recent, at) => {
+                ...live.map(({ recent }, at) => {
                     const [title = "", project = ""] = (facts[at] ?? "").split("\u0000");
                     return {
                         id: `recent.item.${recent.ref}`,
@@ -188,34 +207,71 @@ function RecentCommands() {
 /** The recent places as a list, for the overview (M2-18). */
 export function RecentPlaces({ limit = SHOWN_RECENTS }: { limit?: number }) {
     const { recents } = useRecents();
-    const shown = recents.slice(0, limit);
+    const [all, setAll] = useState(false);
+    const shown = all ? recents : recents.slice(0, limit);
 
     return shown.length === 0 ? (
         <p className="px-[var(--work-pad-x)] py-1 text-[0.8125rem] text-muted-foreground">
             Items and projects you open show here.
         </p>
     ) : (
-        <ul
-            className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-x-4 px-[var(--work-pad-x)]"
-            aria-label="Recent places"
-            data-overview-recent
+        <div className="flex flex-col items-start">
+            <ul
+                className="m-0 grid w-full list-none grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-x-4 px-[var(--work-pad-x)]"
+                aria-label="Recent places"
+                data-overview-recent
+            >
+                {shown.map((recent) => (
+                    <li key={`${recent.kind}:${recent.ref}`} className="flex min-w-0 items-center">
+                        <RecentRow recent={recent} />
+                    </li>
+                ))}
+            </ul>
+            <MoreToggle
+                hidden={recents.length - limit}
+                open={all}
+                onToggle={setAll}
+                className="mx-[var(--work-pad-x)]"
+            />
+        </div>
+    );
+}
+
+/** "Show 4 more" under a list cut at its first rows, and "Show fewer" once it shows all of them. */
+function MoreToggle({
+    hidden,
+    open,
+    onToggle,
+    className,
+}: {
+    hidden: number;
+    open: boolean;
+    onToggle: (open: boolean) => void;
+    className?: string;
+}) {
+    if (hidden <= 0) {
+        return null;
+    }
+
+    return (
+        <button
+            type="button"
+            className={cn("work-link px-2 py-0.5 text-xs", className)}
+            aria-expanded={open}
+            onClick={() => onToggle(!open)}
         >
-            {shown.map((recent) => (
-                <li key={`${recent.kind}:${recent.ref}`} className="flex min-w-0 items-center">
-                    <PlaceLink place={recent} />
-                </li>
-            ))}
-        </ul>
+            {open ? "Show fewer" : `Show ${hidden} more`}
+        </button>
     );
 }
 
 function PinsAndRecents() {
     const { pins, toggle } = useFavorites();
     const { recents } = useRecents();
+    const [all, setAll] = useState(false);
     const pinned = new Set(pins.map((pin) => `${pin.kind}:${pin.ref}`));
-    const shownRecents = recents
-        .filter((recent) => !pinned.has(`${recent.kind}:${recent.ref}`))
-        .slice(0, SHOWN_RECENTS);
+    const unpinned = recents.filter((recent) => !pinned.has(`${recent.kind}:${recent.ref}`));
+    const shownRecents = all ? unpinned : unpinned.slice(0, SHOWN_RECENTS);
 
     return (
         <div className="flex flex-col" data-views-sidebar="">
@@ -227,17 +283,11 @@ function PinsAndRecents() {
             ) : (
                 <ul className="m-0 list-none p-0" aria-label="Pinned">
                     {pins.map((pin) => (
-                        <li key={`${pin.kind}:${pin.ref}`} className="group flex items-center">
-                            <PlaceLink place={pin} />
-                            <button
-                                type="button"
-                                className="mr-1 rounded-sm p-0.5 text-muted-foreground opacity-0 hover:text-foreground focus:opacity-100 group-hover:opacity-100"
-                                aria-label={`Unpin ${pin.ref}`}
-                                onClick={() => void toggle(pin.kind, pin.ref)}
-                            >
-                                <X className="size-3" />
-                            </button>
-                        </li>
+                        <PinRow
+                            key={`${pin.kind}:${pin.ref}`}
+                            pin={pin}
+                            onUnpin={() => void toggle(pin.kind, pin.ref)}
+                        />
                     ))}
                 </ul>
             )}
@@ -247,10 +297,16 @@ function PinsAndRecents() {
                     <ul className="m-0 list-none p-0" aria-label="Recent">
                         {shownRecents.map((recent) => (
                             <li key={`${recent.kind}:${recent.ref}`} className="flex items-center">
-                                <PlaceLink place={recent} />
+                                <RecentRow recent={recent} />
                             </li>
                         ))}
                     </ul>
+                    <MoreToggle
+                        hidden={unpinned.length - SHOWN_RECENTS}
+                        open={all}
+                        onToggle={setAll}
+                        className="self-start"
+                    />
                 </>
             )}
         </div>
@@ -259,11 +315,85 @@ function PinsAndRecents() {
 
 const LINK_CLASS = "work-row work-side-link min-w-0 flex-1 rounded-md border-0 text-[0.8125rem]";
 
-function PlaceLink({ place }: { place: Pin | Recent }) {
+/** Why a remembered place leads nowhere, as its tooltip says. */
+const GONE_WHY = {
+    item: "This item no longer exists: it was removed, or the address names an item of another store.",
+    project: "No project of this name exists any more: its last item went to another project or was removed.",
+    view: "This saved view was removed.",
+} as const;
+
+/** What a remembered place is called, and why it leads nowhere when it does not exist any more (W-09). */
+function usePlace(place: Pin | Recent): { words: string; gone?: string } {
+    const item = useItem(place.kind === "item" ? place.ref : undefined);
+    const projects = useQuery({ ...workQuery("projects", {}), enabled: place.kind === "project" });
+    const view = useWebViews().views.find((entry) => place.kind === "view" && entry.id === place.ref);
+
+    if (place.kind === "item") {
+        return isGone(item.error)
+            ? { words: place.ref, gone: GONE_WHY.item }
+            : { words: item.data?.item.title ?? place.ref };
+    }
+
+    if (place.kind === "project") {
+        return projects.data !== undefined && !projects.data.includes(place.ref)
+            ? { words: place.ref, gone: GONE_WHY.project }
+            : { words: place.ref };
+    }
+
+    return view === undefined ? { words: "A removed view", gone: GONE_WHY.view } : { words: view.name };
+}
+
+/** A pinned place; one that stopped existing stays, struck through, with its unpin control in sight. */
+function PinRow({ pin, onUnpin }: { pin: Pin; onUnpin: () => void }) {
+    const place = usePlace(pin);
+
+    return (
+        <li className="group flex items-center">
+            <PlaceLink place={pin} words={place.words} gone={place.gone} />
+            <button
+                type="button"
+                className={cn(
+                    "mr-1 rounded-sm p-0.5 text-muted-foreground hover:text-foreground focus:opacity-100 group-hover:opacity-100",
+                    place.gone === undefined && "opacity-0"
+                )}
+                aria-label={`Unpin ${place.words}`}
+                title={place.gone === undefined ? "Unpin it" : "Unpin it: it no longer exists"}
+                onClick={onUnpin}
+            >
+                <X className="size-3" />
+            </button>
+        </li>
+    );
+}
+
+/** A recent place; one that stopped existing leaves the list, in the one tab that saw it go (W-09). */
+function RecentRow({ recent }: { recent: Recent }) {
+    const place = usePlace(recent);
+    const { forget } = useRecents();
+    const gone = place.gone !== undefined;
+
+    useEffect(() => {
+        if (gone) {
+            forget([recent]);
+        }
+    }, [gone, recent.kind, recent.ref]);
+
+    return <PlaceLink place={recent} words={place.words} gone={place.gone} />;
+}
+
+function PlaceLink({ place, words, gone }: { place: Pin | Recent; words: string; gone: string | undefined }) {
+    if (gone !== undefined) {
+        return (
+            <span className={cn(LINK_CLASS, "text-muted-foreground")} title={gone} data-place-gone="">
+                <span className="work-row-title line-through">{words}</span>
+            </span>
+        );
+    }
+
     if (place.kind === "project") {
         return (
             <Link to="/p/$project" params={{ project: place.ref }} className={LINK_CLASS}>
-                <FolderKanban className="size-3.5 flex-none text-muted-foreground" />
+                <LabelIcon kind="project" value={place.ref} className="size-3.5" />
                 <span className="work-row-title">{place.ref}</span>
             </Link>
         );

@@ -9,6 +9,14 @@ import { daysBetween, weekOf } from "./days";
 /** The week counts the charts page offers. It lives here so the route reads it without loading the charts (W3-49). */
 export const CHART_WEEKS = [4, 8, 12, 26] as const;
 
+/** The most week labels an axis prints; more weeks than that take an even step between labels. */
+export const AXIS_LABELS = 8;
+
+/** Every how many weeks an axis prints its label (W-17): one step for every chart, so equal weeks look equal. */
+export function axisStep(weeks: number, most: number = AXIS_LABELS): number {
+    return Math.max(1, Math.ceil(weeks / most));
+}
+
 /** The fields of a `changes` row the charts read. */
 export interface JournalRow {
     seq: number;

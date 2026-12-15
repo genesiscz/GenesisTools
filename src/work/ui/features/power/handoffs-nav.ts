@@ -1,12 +1,14 @@
 /**
  * The open handoffs in the sidebar (M1-24): a handoff made from the dashboard's selection shows at once, below the
- * views, and a click opens it. The open project's handoffs, or every project's on a page outside a project.
+ * views, and a click opens it. The open project's handoffs, or every project's on a page outside a project. When there
+ * are more than it lists, a link under them opens all of them, with their count.
  */
 import { workQuery } from "@app/work/ui/lib/hooks";
 import type { SidebarNavGroup } from "@genesiscz/utils/ui/custom";
 import { useQuery } from "@tanstack/react-query";
 import { Send } from "lucide-react";
-import { useMemo } from "react";
+import { createElement, type ReactNode, useMemo } from "react";
+import { AllHandoffsLink } from "./AllHandoffsLink";
 
 /** How many handoffs the sidebar lists, the most recently changed first. */
 export const SIDEBAR_HANDOFFS = 8;
@@ -29,8 +31,8 @@ function handoffRow(row: object): HandoffRow | null {
         : null;
 }
 
-/** The sidebar group of these handoffs, or null when there is none. */
-export function handoffsNavGroup(list: readonly object[] | undefined): SidebarNavGroup | null {
+/** The sidebar group of these handoffs, or null when there is none; `more` stands under them (the way to all). */
+export function handoffsNavGroup(list: readonly object[] | undefined, more?: ReactNode): SidebarNavGroup | null {
     const rows = (list ?? []).flatMap((row) => handoffRow(row) ?? []);
 
     if (rows.length === 0) {
@@ -46,6 +48,7 @@ export function handoffsNavGroup(list: readonly object[] | undefined): SidebarNa
             icon: Send,
             ...(row.state === "active" ? { accessoryLabel: "active" } : {}),
         })),
+        ...(more !== undefined ? { content: more } : {}),
     };
 }
 
@@ -59,6 +62,19 @@ export function useHandoffsNavGroup(project: string | undefined): SidebarNavGrou
             limit: SIDEBAR_HANDOFFS,
         })
     );
+    const count = useQuery(
+        workQuery("count", { ...(project !== undefined ? { project } : {}), type: ["handoff"], state: OPEN_STATES })
+    );
+    const total = count.data?.count;
 
-    return useMemo(() => handoffsNavGroup(list.data), [list.data]);
+    return useMemo(
+        () =>
+            handoffsNavGroup(
+                list.data,
+                total !== undefined && total > SIDEBAR_HANDOFFS
+                    ? createElement(AllHandoffsLink, { project, total })
+                    : undefined
+            ),
+        [list.data, total, project]
+    );
 }

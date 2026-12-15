@@ -55,13 +55,14 @@ export function PowerHost({ project, item, itemTitle }: PowerHostProps) {
                 id: "power-paste",
                 title: "Add many items: paste a list, a checklist or a CSV",
                 group: GROUP_CREATE,
-                run: () => openPower({ kind: "paste", project }),
+                run: () => openPower({ kind: "paste", project: itemProject }),
             },
             {
                 id: "power-spot",
                 title: "Spot a bug or a thing you saw",
                 group: GROUP_CREATE,
-                run: () => openPower({ kind: "spot", project }),
+                // On an item's page the item's project is the place (X-18).
+                run: () => openPower({ kind: "spot", project: itemProject }),
             },
             ...templates.map(
                 (template): WorkCommand => ({

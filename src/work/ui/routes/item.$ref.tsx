@@ -1,4 +1,5 @@
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
+import { PageReadingColumn } from "@app/work/ui/features/detail/sizing";
 import { useItem } from "@app/work/ui/lib/hooks";
 import { createFileRoute, Link, useCanGoBack, useRouter } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
@@ -21,38 +22,40 @@ function ItemPage() {
 
     return (
         <div className="work-scroll work-scroll-item">
-            {/* The page's one heading; the title itself is an editable field below. */}
-            <h1 className="sr-only">{read?.item.title ?? ref}</h1>
-            {project !== undefined && (
-                <nav className="work-bar" aria-label="Where this item belongs">
-                    {canGoBack ? (
-                        <button
-                            type="button"
-                            className="work-link inline-flex items-center gap-1"
-                            onClick={() => router.history.back()}
-                        >
-                            <ArrowLeft className="size-3.5" aria-hidden="true" />
-                            Back to {project}
-                        </button>
-                    ) : (
-                        <Link
-                            to="/p/$project"
-                            params={{ project }}
-                            className="work-link inline-flex items-center gap-1"
-                        >
-                            <ArrowLeft className="size-3.5" aria-hidden="true" />
-                            {project}
-                        </Link>
-                    )}
-                </nav>
-            )}
-            <ItemPanel
-                itemRef={ref}
-                host="page"
-                onOpenItem={(next) => {
-                    void navigate({ to: "/item/$ref", params: { ref: next } });
-                }}
-            />
+            <PageReadingColumn>
+                {/* The page's one heading; the title itself is an editable field below. */}
+                <h1 className="sr-only">{read?.item.title ?? ref}</h1>
+                {project !== undefined && (
+                    <nav className="work-bar" aria-label="Where this item belongs">
+                        {canGoBack ? (
+                            <button
+                                type="button"
+                                className="work-link inline-flex items-center gap-1"
+                                onClick={() => router.history.back()}
+                            >
+                                <ArrowLeft className="size-3.5" aria-hidden="true" />
+                                Back to {project}
+                            </button>
+                        ) : (
+                            <Link
+                                to="/p/$project"
+                                params={{ project }}
+                                className="work-link inline-flex items-center gap-1"
+                            >
+                                <ArrowLeft className="size-3.5" aria-hidden="true" />
+                                {project}
+                            </Link>
+                        )}
+                    </nav>
+                )}
+                <ItemPanel
+                    itemRef={ref}
+                    host="page"
+                    onOpenItem={(next) => {
+                        void navigate({ to: "/item/$ref", params: { ref: next } });
+                    }}
+                />
+            </PageReadingColumn>
         </div>
     );
 }

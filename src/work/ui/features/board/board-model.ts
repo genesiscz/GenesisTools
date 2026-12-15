@@ -3,11 +3,12 @@
  * store's verb for a move between two state columns, and the rank a drop shows before the reply is here.
  */
 
+import { type PathStep, pathSteps } from "@app/work/ui/components/item-path";
 import { dueBucket } from "@app/work/ui/features/grid/rows";
 import type { StateVerb } from "@app/work/ui/lib/hooks";
 import type { BoardLane, WorkGroup } from "@app/work/ui/lib/search";
 import { rankBetween } from "@genesiscz/utils/work/model/rank";
-import { ITEM_STATES, ITEM_TYPES, isOpenState, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_STATES, ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 
 export const BOARD_GROUPS = ["state", "type", "severity", "worker", "due"] as const;
@@ -24,7 +25,7 @@ export function boardGroupOf(group: WorkGroup | undefined): BoardGroup {
 export interface BoardCard {
     node: OutlineNode;
     /** The titles of the items above it, top first, without the item the board is opened under. */
-    path: string[];
+    path: PathStep[];
     /**
      * Its swimlane: by parent, the ref of its top-level parent (its own ref when it is one); by a field, its value;
      * NO_VALUE when it has none.
@@ -47,8 +48,10 @@ export interface BoardBand {
 
 export interface BoardModel {
     columns: BoardColumn[];
-    /** Items the board leaves out because they hold other work (CONTAINER_TYPES), when the options say so. */
+    /** Items the board leaves out because they hold other work (`holdsWork`), when the options say so. */
     hidden: number;
+    /** The same items by the column they would stand in, so a lane head can say how many of its items are left out. */
+    hiddenIn: ReadonlyMap<string, number>;
     /** Null when the board has no swimlanes. A band of a field's value carries its words in `label`. */
     bands: BoardBand[] | null;
     /** How many items the board shows. */
@@ -60,12 +63,21 @@ export interface BoardOptions {
     lanes: BoardLane;
     /** The item the board is opened under: it is not a card, and it is left out of every path. */
     root?: string;
-    /** Leave out the items that hold other work; they still name the paths and the swimlanes. */
+    /** Leave out the epics, features and handoffs that hold other work; they still name the paths and the swimlanes. */
     hideContainers?: boolean;
 }
 
-/** The types that hold other work. In a state lane they stand beside their own tasks, so the board hides them unless asked (W1-22). */
+/** The types that can hold other work. */
 export const CONTAINER_TYPES: readonly string[] = ["epic", "feature", "handoff"];
+
+/**
+ * An epic, a feature or a handoff with work under it. In a state lane it would stand beside its own tasks, so the board
+ * leaves it out unless asked (W1-22). One with nothing under it is work itself and stands in its lane, so the lanes
+ * count what the list counts (W-04).
+ */
+export function holdsWork(node: Pick<OutlineNode, "type" | "children" | "rollup">): boolean {
+    return CONTAINER_TYPES.includes(node.type) && (node.children > 0 || node.rollup.total > 0);
+}
 
 interface GroupSpec {
     valueOf: (node: OutlineNode) => string;
@@ -85,7 +97,7 @@ const GROUP_SPECS: Record<BoardGroup, GroupSpec> = {
     worker: { valueOf: (node) => node.worker ?? NO_VALUE, order: [NO_VALUE], keepEmpty: true },
     // The due buckets of the list (M2-11): a drop cannot pick a day, so these columns only show.
     due: {
-        valueOf: (node) => dueBucket(node.due, isOpenState(node.state)),
+        valueOf: (node) => dueBucket(node.due, node.state),
         order: ["overdue", "today", "week", "later", "past", NO_VALUE],
         keepEmpty: false,
     },
@@ -164,30 +176,6 @@ export function compareRank(a: OutlineNode, b: OutlineNode): number {
     return a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0;
 }
 
-/** The items above a node, nearest first, up to the root (not included). */
-function ancestorsOf(
-    node: OutlineNode,
-    byRef: ReadonlyMap<string, OutlineNode>,
-    root: string | undefined
-): OutlineNode[] {
-    const chain: OutlineNode[] = [];
-    let above = node.above;
-
-    // The guard stops a cycle in a malformed result; a real path is never longer than the outline.
-    while (above !== null && above !== root && chain.length < byRef.size) {
-        const parent = byRef.get(above);
-
-        if (parent === undefined) {
-            break;
-        }
-
-        chain.push(parent);
-        above = parent.above;
-    }
-
-    return chain;
-}
-
 /**
  * The board of an outline: every matching item once (an item that is also a member of a handoff appears twice in
  * the outline), in its column, in rank order, with its path and its swimlane.
@@ -206,6 +194,7 @@ export function buildBoard(outline: OutlineResult, options: BoardOptions): Board
     const cards: BoardCard[] = [];
     const seen = new Set<string>();
     let hidden = 0;
+    const hiddenIn = new Map<string, number>();
 
     for (const node of outline.nodes) {
         if (!node.match || node.ref === options.root || seen.has(node.ref)) {
@@ -214,13 +203,15 @@ export function buildBoard(outline: OutlineResult, options: BoardOptions): Board
 
         seen.add(node.ref);
 
-        if (options.hideContainers === true && CONTAINER_TYPES.includes(node.type)) {
+        if (options.hideContainers === true && holdsWork(node)) {
             hidden++;
+            const column = columnOf(node, options.group);
+            hiddenIn.set(column, (hiddenIn.get(column) ?? 0) + 1);
             continue;
         }
 
-        const chain = ancestorsOf(node, byRef, options.root);
-        const top = chain.at(-1);
+        const path = pathSteps(node, byRef, options.root);
+        const top = path[0];
         const band =
             options.lanes !== "none" && options.lanes !== "parent"
                 ? laneValue(node, options.lanes)
@@ -229,7 +220,7 @@ export function buildBoard(outline: OutlineResult, options: BoardOptions): Board
                   : node.children > 0
                     ? node.ref
                     : NO_VALUE;
-        cards.push({ node, path: chain.map((parent) => parent.title).reverse(), band });
+        cards.push({ node, path, band });
     }
 
     const byColumn = new Map<string, BoardCard[]>();
@@ -260,6 +251,7 @@ export function buildBoard(outline: OutlineResult, options: BoardOptions): Board
                   : valueBands(cards, options.lanes),
         count: cards.length,
         hidden,
+        hiddenIn,
     };
 }
 
@@ -268,7 +260,10 @@ export function estimateOf(cards: readonly BoardCard[]): number {
     return cards.reduce((sum, card) => sum + (card.node.estimate ?? 0), 0);
 }
 
-/** The words after a column's title: its count, the limit it has, the hours it holds, the closed items it hides. */
+/**
+ * The words after a column's title: its count, the limit it has, the hours it holds, the closed items it hides. The
+ * parents a lane leaves out are a glyph and a count beside the head, so these words stay short enough to read whole.
+ */
 export function columnCount(column: { cards: number; hours: number; limit?: number; hiddenClosed?: number }): string {
     const parts = [column.limit === undefined ? String(column.cards) : `${column.cards}/${column.limit}`];
 
@@ -382,9 +377,4 @@ export function changedNothing(reply: { data: unknown; receipt?: { changes: read
 /** Done and dropped below an item, out of everything below it; null when nothing hangs below it. */
 export function progressOf(node: OutlineNode): { closed: number; total: number } | null {
     return node.rollup.total > 0 ? { closed: node.rollup.total - node.rollup.open, total: node.rollup.total } : null;
-}
-
-/** A due day that has gone by while the item is still open. `today` is YYYY-MM-DD. */
-export function isLate(node: OutlineNode, today: string): boolean {
-    return node.due !== undefined && node.due < today && isOpenState(node.state);
 }

@@ -1,17 +1,22 @@
+import { KeptLine } from "@app/work/ui/components/DraftLine";
+import { EventTime } from "@app/work/ui/components/EventTime";
+import { InlineError, ReadError, refusalWords } from "@app/work/ui/components/Failure";
 import { ItemLink } from "@app/work/ui/components/ItemLink";
-import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
+import { LoadingRows } from "@app/work/ui/components/notes";
 import { ItemPickerPopover } from "@app/work/ui/components/pickers";
-import { changedNothing } from "@app/work/ui/features/board/board-model";
+import { verbKept } from "@app/work/ui/components/verb-words";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
+import { isItemType, isSeverity } from "@app/work/ui/features/create/draft";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
-import { WorkCallError } from "@app/work/ui/lib/api";
-import { formatDate } from "@app/work/ui/lib/dates";
+import { clearDraft, draftScope, useKeptField, verbField } from "@app/work/ui/lib/drafts";
 import { Term } from "@app/work/ui/lib/glossary";
 import { useMove, useStateVerb, useWorkWrite, workQuery, writeWorkLoose } from "@app/work/ui/lib/hooks";
+import { labelWords } from "@app/work/ui/lib/labels";
 import { selection, useIsSelected, useSelection } from "@app/work/ui/lib/selection";
 import { pushUndo, workUndo } from "@app/work/ui/lib/undo";
 import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
-import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { Checkbox } from "@genesiscz/utils/ui/arc/checkbox/checkbox";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
@@ -54,25 +59,8 @@ const NONE_TAKEN: TakenRows = { readAt: 0, refs: NOTHING };
 const UNCHANGED: Receipt = { text: "The store changed nothing.", changedNothing: true };
 const NOT_JUDGED = "none";
 
-/** The store's own words for a refused write; a failure that is not the store's keeps its message. */
-function failureText(error: unknown): string {
-    if (error instanceof WorkCallError) {
-        return error.diagnostics.map((diagnostic) => diagnostic.message).join(" ");
-    }
-
-    return error instanceof Error ? error.message : String(error);
-}
-
 function count(n: number, one: string, many: string): string {
     return `${n} ${n === 1 ? one : many}`;
-}
-
-function isItemType(value: string): value is ItemType {
-    return ITEM_TYPES.some((type) => type === value);
-}
-
-function isSeverity(value: string): value is Severity {
-    return SEVERITIES.some((severity) => severity === value);
 }
 
 const TYPE_OPTIONS = ITEM_TYPES.filter((type) => type !== "handoff").map((type) => ({
@@ -118,7 +106,10 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
     // The refs a drop or an accept dialog acts on: a row's own verb opens it for one row, the bulk bar for the selection.
     const [dropRefs, setDropRefs] = useState<string[] | null>(null);
     const [acceptRefs, setAcceptRefs] = useState<string[] | null>(null);
-    const [why, setWhy] = useState("");
+    // The reason of a drop is a draft: the row's own when one row drops (the same as its dialog's), else the page's.
+    // Escape, a click outside and a reload keep it; Cancel and a drop that went through throw it away.
+    const whyKept = useKeptField(draftScope(dropRefs ?? [], `triage:${project}`), verbField("drop"));
+    const why = whyKept.text;
     const [failure, setFailure] = useState<string | null>(null);
     const [receipt, setReceipt] = useState<Receipt | null>(null);
     // Rows a write took: hidden until the next read of triage, which no longer lists them.
@@ -172,7 +163,7 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
             setReceipt(done);
             return true;
         } catch (error) {
-            setFailure(failureText(error));
+            setFailure(refusalWords(error));
             return false;
         } finally {
             setWorking((was) => new Set([...was].filter((ref) => !refs.includes(ref))));
@@ -299,8 +290,8 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
         void run(refs, async () => {
             const reply = await drop.mutateAsync({ params: { refs, why: why.trim() } });
             setDropRefs(null);
-            setWhy("");
-            return changedNothing(reply) ? UNCHANGED : one(refs, "Dropped");
+            whyKept.clear();
+            return one(refs, "Dropped");
         });
     };
 
@@ -308,8 +299,9 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
         return <LoadingRows />;
     }
 
-    if (triage.isError) {
-        return <ErrorNote error={triage.error} />;
+    // A failed read with nothing read before replaces the list; a failed refresh keeps the rows and says so above them.
+    if (triage.isError && triage.data === undefined) {
+        return <ReadError error={triage.error} onRetry={() => void triage.refetch()} />;
     }
 
     const counts = triageCounts(rows);
@@ -332,10 +324,9 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                             closes it with a reason. A click on a title opens it beside the list.
                         </p>
                     </header>
+                    {triage.isError && <ReadError error={triage.error} onRetry={() => void triage.refetch()} />}
                     {failure !== null && dropRefs === null && acceptRefs === null && (
-                        <p className="px-[var(--work-pad-x)] py-2 text-[0.8125rem] work-tone-danger" role="alert">
-                            {failure}
-                        </p>
+                        <InlineError error={failure} className="m-0 px-[var(--work-pad-x)] py-2" />
                     )}
                     {receipt !== null && (
                         <p
@@ -386,14 +377,11 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                             className="py-12"
                             glyph={<Inbox />}
                             title="Nothing to triage"
-                            hint={
-                                <>
-                                    Spotted items land here, and work whose session is gone. An agent spots one with{" "}
-                                    <code className="work-ref">
-                                        {toolCommand("work", "spot")} "&lt;title&gt;" --type bug
-                                    </code>
-                                    .
-                                </>
+                            hint="Items an agent spots land here, and work whose session is gone."
+                            action={
+                                <Link to="/p/$project" params={{ project }} className="work-link">
+                                    Open the items of {project}
+                                </Link>
                             }
                         />
                     ) : (
@@ -487,6 +475,11 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                             onAccept={(choice) =>
                                 void onAccept(acceptRefs, choice).then((ok) => {
                                     if (ok) {
+                                        // The accepted title is the item's now; its kept edit goes.
+                                        for (const ref of acceptRefs) {
+                                            clearDraft(ref, "accept-title");
+                                        }
+
                                         setAcceptRefs(null);
                                     }
                                 })
@@ -514,23 +507,28 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                             }}
                         >
                             <ModalBody>
+                                <KeptLine field={whyKept} words={verbKept("drop")} e2e="work-triage-why-draft" />
                                 <Field label="Why" htmlFor={whyId}>
                                     <Input
                                         id={whyId}
                                         value={why}
                                         autoFocus
-                                        onChange={(event) => setWhy(event.target.value)}
+                                        onChange={(event) => whyKept.set(event.target.value)}
                                         placeholder="Not worth doing, or already fixed elsewhere"
                                     />
                                 </Field>
-                                {failure !== null && (
-                                    <p className="m-0 text-[0.8125rem] work-tone-danger" role="alert">
-                                        {failure}
-                                    </p>
-                                )}
+                                {failure !== null && <InlineError error={failure} className="m-0" />}
                             </ModalBody>
                             <ModalFooter>
-                                <Button variant="quiet" disabled={drop.isPending} onClick={() => setDropRefs(null)}>
+                                <Button
+                                    variant="quiet"
+                                    disabled={drop.isPending}
+                                    title="Close and throw the reason away. Escape or a click outside keeps it for the next time."
+                                    onClick={() => {
+                                        whyKept.clear();
+                                        setDropRefs(null);
+                                    }}
+                                >
                                     Cancel
                                 </Button>
                                 <Button
@@ -583,7 +581,13 @@ function AcceptDialog({ project, rows, busy, failure, onCancel, onAccept }: Acce
     const [type, setType] = useState<ItemType>(sameType && first !== undefined ? first.type : "task");
     const [severity, setSeverity] = useState<Severity | undefined>(sameSeverity ? first?.severity : undefined);
     const [parent, setParent] = useState<string | undefined>(undefined);
-    const [title, setTitle] = useState(rows.length === 1 && first !== undefined ? acceptTitle(first.title) : "");
+    // An edited title is the item's draft until it is accepted: Escape, a click outside and a reload keep it.
+    const titleKept = useKeptField(
+        rows.length === 1 && first !== undefined ? first.ref : "",
+        "accept-title",
+        rows.length === 1 && first !== undefined ? acceptTitle(first.title) : ""
+    );
+    const title = titleKept.text;
     const titleId = useId();
 
     return (
@@ -606,12 +610,20 @@ function AcceptDialog({ project, rows, busy, failure, onCancel, onAccept }: Acce
             >
                 <ModalBody>
                     {rows.length === 1 && (
+                        <KeptLine
+                            field={titleKept}
+                            words="Not accepted yet: your title from"
+                            discardTitle="Go back to the title the item has"
+                            e2e="work-accept-title-draft"
+                        />
+                    )}
+                    {rows.length === 1 && (
                         <Field label="Title" htmlFor={titleId}>
                             <Input
                                 id={titleId}
                                 value={title}
                                 autoFocus
-                                onChange={(event) => setTitle(event.target.value)}
+                                onChange={(event) => titleKept.set(event.target.value)}
                             />
                         </Field>
                     )}
@@ -647,7 +659,9 @@ function AcceptDialog({ project, rows, busy, failure, onCancel, onAccept }: Acce
                                         className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-input bg-background px-2.5 text-start text-sm"
                                         data-accept-parent
                                     >
-                                        <span className="truncate">{parent ?? "Top level"}</span>
+                                        <span className="truncate" title={parent ?? "Top level"}>
+                                            {parent ?? "Top level"}
+                                        </span>
                                     </button>
                                 }
                             />
@@ -658,14 +672,18 @@ function AcceptDialog({ project, rows, busy, failure, onCancel, onAccept }: Acce
                             )}
                         </div>
                     </div>
-                    {failure !== null && (
-                        <p className="m-0 text-[0.8125rem] work-tone-danger" role="alert">
-                            {failure}
-                        </p>
-                    )}
+                    {failure !== null && <InlineError error={failure} className="m-0" />}
                 </ModalBody>
                 <ModalFooter>
-                    <Button variant="quiet" disabled={busy} onClick={onCancel}>
+                    <Button
+                        variant="quiet"
+                        disabled={busy}
+                        title="Close and throw an edited title away. Escape or a click outside keeps it for the next time."
+                        onClick={() => {
+                            titleKept.clear();
+                            onCancel();
+                        }}
+                    >
                         Cancel
                     </Button>
                     <Button type="submit" disabled={busy} aria-busy={busy || undefined} data-accept-confirm>
@@ -779,19 +797,20 @@ interface TriageLineProps {
 
 function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }: TriageLineProps) {
     const checked = useIsSelected(row.ref);
-    const type = typeFace(row.type);
-    const TypeIcon = type.icon;
-    const severity = severityFace(row.severity);
     const detail = row.userSees ?? row.why;
     const spotter = spotterLabel(row);
-    const who =
-        row.group === "spotted-in-finished" && row.spottedIn !== undefined
-            ? `in ${row.spottedIn.ref}`
-            : (row.worker ?? spotter);
+    const who = row.worker ?? spotter;
+    const facts = detail !== undefined || row.where !== undefined;
 
     return (
         <div
-            className={cn("work-row", pending && "opacity-50", open && "bg-[var(--work-selected,var(--accent))]")}
+            className={cn(
+                "work-row",
+                // A row with facts grows to hold them under its title (X-14).
+                facts && "h-auto min-h-[var(--work-row-h)] py-1",
+                pending && "opacity-50",
+                open && "bg-[var(--work-selected,var(--accent))]"
+            )}
             aria-selected={checked}
             aria-current={open || undefined}
             aria-busy={pending || undefined}
@@ -809,39 +828,37 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
                 }}
                 onCheckedChange={() => selection.toggle(row.ref)}
             />
-            <span className="work-glyph" title={type.label}>
-                <TypeIcon className={cn("size-3.5", toneClass(type.tone))} />
+            <span className="work-glyph" title={labelWords("type", row.type)}>
+                <LabelIcon kind="type" value={row.type} />
             </span>
             <span className="work-ref">{row.ref}</span>
-            <ItemLink
-                itemRef={row.ref}
-                onOpen={onOpen}
-                className={cn(
-                    "min-w-0 truncate text-start hover:underline focus-visible:underline",
-                    detail !== undefined || row.where !== undefined ? "min-w-32 max-w-[45%] shrink" : "flex-1"
-                )}
-                title={row.title}
-                data-peek-ref={row.ref}
-            >
-                {row.title}
-            </ItemLink>
-            <ChecksChip checks={row.checks} />
-            {/* The reason and the place sit on the title's line, so the list keeps one row per item; they give up room
-                before the title. */}
-            {(detail !== undefined || row.where !== undefined) && (
-                <span className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden text-[0.75rem] text-muted-foreground">
-                    {detail !== undefined && (
-                        <span className="min-w-0 truncate" title={detail}>
-                            {detail}
-                        </span>
-                    )}
-                    {row.where !== undefined && (
-                        <code className="work-ref min-w-0 shrink truncate" title={`Where: ${row.where}`} data-where>
-                            {row.where}
-                        </code>
-                    )}
+            <span className="flex min-w-0 flex-1 flex-col">
+                <span className="flex min-w-0 items-center gap-2">
+                    <ItemLink
+                        itemRef={row.ref}
+                        onOpen={onOpen}
+                        className="min-w-0 truncate text-start hover:underline focus-visible:underline"
+                        title={row.title}
+                        data-peek-ref={row.ref}
+                    >
+                        {row.title}
+                    </ItemLink>
+                    <ChecksChip checks={row.checks} />
                 </span>
-            )}
+                {/* What a user sees and where, on a line of their own under the title: they take the page's width,
+                    wrap to two lines at most and keep their whole text on hover (X-14). */}
+                {facts && (
+                    <span className="line-clamp-2 text-[0.75rem] text-muted-foreground [overflow-wrap:anywhere]">
+                        {detail !== undefined && <span title={detail}>{detail}</span>}
+                        {detail !== undefined && row.where !== undefined && " · "}
+                        {row.where !== undefined && (
+                            <code className="work-ref" title={`Where: ${row.where}`} data-where>
+                                {row.where}
+                            </code>
+                        )}
+                    </span>
+                )}
+            </span>
             {duplicates !== undefined && duplicates.length > 0 && (
                 <ItemLink
                     itemRef={duplicates[0] ?? row.ref}
@@ -854,27 +871,32 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
                     {duplicates.length > 1 ? ` +${duplicates.length - 1}` : ""}
                 </ItemLink>
             )}
-            {severity !== undefined && (
-                <span className={cn("flex-none text-[0.75rem]", toneClass(severity.tone))}>{severity.label}</span>
-            )}
-            {who !== undefined && (
-                <span
-                    className="work-count min-w-0 max-w-40 shrink truncate"
-                    title={
-                        row.spottedIn?.title ??
-                        (row.worker !== undefined ? `Worker ${row.worker}` : `Spotted by ${who}`)
-                    }
-                >
-                    {who}
+            {row.severity !== undefined && (
+                <span className="flex flex-none">
+                    <LabelChip kind="severity" value={row.severity} />
                 </span>
             )}
-            <span
-                className="work-count w-16 flex-none whitespace-nowrap text-end"
-                title={formatDate(row.createdTs, "dayTime")}
-                data-age
-            >
-                {formatDate(row.createdTs, "relative")}
-            </span>
+            {row.group === "spotted-in-finished" && row.spottedIn !== undefined ? (
+                <ItemLink
+                    itemRef={row.spottedIn.ref}
+                    onOpen={onOpen}
+                    className="min-w-0 max-w-48 shrink truncate text-[0.75rem] text-muted-foreground hover:underline"
+                    title={`Spotted in ${row.spottedIn.title} (${row.spottedIn.ref})`}
+                >
+                    in {row.spottedIn.title}
+                </ItemLink>
+            ) : (
+                who !== undefined && (
+                    <span className="flex min-w-0 max-w-48 shrink text-[0.75rem] text-muted-foreground">
+                        <WorkerName who={who} />
+                    </span>
+                )
+            )}
+            <EventTime
+                at={row.createdTs}
+                label={row.state === "spotted" ? "Spotted" : "Created"}
+                className="work-count min-w-16 text-end"
+            />
             {actions}
         </div>
     );

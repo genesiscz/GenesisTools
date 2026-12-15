@@ -3,6 +3,7 @@
  * moves by drag, or by Alt and an arrow key on its handle; a new child is added below. The tasks of a handoff keep
  * their slot order, so they are listed without moves.
  */
+import { InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { ItemPicker as FindItem } from "@app/work/ui/components/pickers";
 import { openPower } from "@app/work/ui/features/power/open";
 import { LinkGraph } from "@app/work/ui/features/views/LinkGraph";
@@ -24,8 +25,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popo
 import { Combobox } from "@ui/vitrinka/collection/combobox";
 import { Ellipsis, GripVertical, ListPlus } from "lucide-react";
 import { type DragEvent, useEffect, useState } from "react";
+import { useKeptText } from "./drafts";
 import { childMove, childTypes, type Progress, progressOf } from "./model";
-import { InlineError, ItemLine } from "./parts";
+import { ItemLine } from "./parts";
 
 const DRAG_TYPE = "application/x-work-ref";
 
@@ -45,8 +47,10 @@ export function ProgressBar({ progress }: { progress: Progress }) {
                     style={{ width: `${Math.round(progress.share * 100)}%` }}
                 />
             </div>
+            {/* The heading counts the direct children; this line counts every item below, and says so (W-14). */}
             <span className="work-count">
-                {progress.closed} of {progress.total} closed · {progress.done} done
+                {progress.total} {progress.total === 1 ? "item" : "items"} below it, {progress.closed} closed ·{" "}
+                {progress.done} done
             </span>
         </div>
     );
@@ -165,7 +169,7 @@ export function Children({ data, onOpenItem }: { data: ShowResult; onOpenItem: (
                     ))}
                 </ul>
             )}
-            <InlineError error={move.error} />
+            <InlineError error={move.error} onRetry={retryOf(move)} />
             {members.length > 0 && (
                 <div className="flex flex-col" data-field="members">
                     <p className="text-xs text-muted-foreground">
@@ -313,7 +317,8 @@ function AdoptChildren({ parent, project, taken }: { parent: string; project: st
 function AddChild({ parent, parentType, project }: { parent: string; parentType: string; project: string }) {
     const add = useWorkWrite("add");
     const options = childTypes(parentType).map((type) => ({ value: type, label: typeFace(type).label }));
-    const [title, setTitle] = useState("");
+    // The typed title stays when the detail closes or reloads, until the child is added.
+    const [title, setTitle, clearTitle] = useKeptText(parent, "child-title");
     const [type, setType] = useState<string>(options[0]?.value ?? "task");
 
     return (
@@ -336,8 +341,7 @@ function AddChild({ parent, parentType, project }: { parent: string; parentType:
                         },
                         call: { project },
                     },
-                    // The next title typed while this one was on its way stays.
-                    { onSuccess: () => setTitle((now) => (now.trim() === sent ? "" : now)) }
+                    { onSuccess: clearTitle }
                 );
             }}
         >
@@ -362,12 +366,18 @@ function AddChild({ parent, parentType, project }: { parent: string; parentType:
                     type="submit"
                     size="sm"
                     variant="secondary"
-                    disabled={add.isPending || title.trim().length === 0}
+                    reason={
+                        add.isPending
+                            ? "Adding…"
+                            : title.trim().length === 0
+                              ? "Type the child's title first"
+                              : undefined
+                    }
                 >
                     Add
                 </Button>
             </div>
-            <InlineError error={add.error} />
+            <InlineError error={add.error} onRetry={retryOf(add)} />
         </form>
     );
 }

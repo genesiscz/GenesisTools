@@ -3,6 +3,8 @@
  * summer-time change never turns one day into two; "today" is the local day.
  */
 
+import { dayKey } from "@app/work/ui/lib/dates";
+
 const DAY_MS = 86_400_000;
 
 function utc(day: string): number {
@@ -21,8 +23,7 @@ export function isDay(value: unknown): value is string {
 
 /** The local day of a moment. */
 export function localDay(now: Date = new Date()): string {
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    return dayKey(now);
 }
 
 export function addDays(day: string, count: number): string {

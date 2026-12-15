@@ -3,6 +3,7 @@
  * "web.recents" the last items and projects opened, newest first, at most 50. Both live in the server's UI state,
  * so a pin survives a storage clear and `tools work ui-get web.favorites` lists it.
  */
+import { WorkCallError } from "@app/work/ui/lib/api";
 import { z } from "zod/mini";
 import { browserStorage, createUiDocStore, type UiDocStore, useUiDoc, workCall } from "./ui-doc";
 
@@ -85,6 +86,17 @@ export function recordRecent(doc: RecentsDoc, kind: RecentKind, ref: string, now
     return { v: 1, items: [{ kind, ref, ts: now.toISOString() }, ...rest].slice(0, RECENTS_MAX) };
 }
 
+/** A read the store refused because the thing is not there (a removed item, a mistyped ref); never a lost connection. */
+export function isGone(error: unknown): boolean {
+    return error instanceof WorkCallError && error.diagnostics.some((diagnostic) => diagnostic.code === "NOT_FOUND");
+}
+
+/** Takes places out of the recent list (W-09): a place that stopped existing leaves it. */
+export function forgetRecents(doc: RecentsDoc, gone: readonly Pick<Recent, "kind" | "ref">[]): RecentsDoc {
+    const out = new Set(gone.map((place) => `${place.kind}:${place.ref}`));
+    return { v: 1, items: doc.items.filter((item) => !out.has(`${item.kind}:${item.ref}`)) };
+}
+
 let favorites: UiDocStore<FavoritesDoc> | undefined;
 let recents: UiDocStore<RecentsDoc> | undefined;
 
@@ -137,6 +149,16 @@ export function useRecents() {
             }
 
             void store.update((doc) => recordRecent(doc, kind, ref));
+        },
+        forget: (gone: readonly Pick<Recent, "kind" | "ref">[]) => {
+            const held = store.get().value;
+
+            // Nothing of it is held (another tab took it out first): no write, so a received change is not sent again.
+            if (forgetRecents(held, gone).items.length === held.items.length) {
+                return;
+            }
+
+            void store.update((doc) => forgetRecents(doc, gone));
         },
     };
 }

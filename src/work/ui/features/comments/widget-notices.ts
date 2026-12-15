@@ -13,7 +13,7 @@ import { NOTICES_KEY, type NoticeSwitches, type NoticesDoc, parseNotices } from 
 
 let store: UiDocStore<NoticesDoc> | undefined;
 
-function noticesStore(): UiDocStore<NoticesDoc> {
+export function noticesStore(): UiDocStore<NoticesDoc> {
     store ??= createUiDocStore({
         key: NOTICES_KEY,
         localKey: "gt-work-widget-notices",

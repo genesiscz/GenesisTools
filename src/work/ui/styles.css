@@ -39,14 +39,44 @@
     --work-tone-progress: var(--primary);
     --work-tone-success: var(--chart-3);
     --work-tone-warn: color-mix(in oklch, var(--chart-1) 55%, var(--destructive));
-    --work-tone-danger: var(--destructive);
 }
 
-/* Gold-bento orders its chart slots another way and keeps `--accent` for a hover surface, so it names its hues. */
+/* Text a person reads keeps 4.5:1 on its real ground: the page, a hovered or a selected row, a calendar card (V-10).
+   Declared on every element a theme sets its tokens on, so a themed subtree mixes its own tokens. */
+:root,
+.light {
+    /* The late tone is text: the theme's red, lifted toward the text colour (native 4.2:1 on a selected row before). */
+    --work-tone-danger: color-mix(in oklch, var(--destructive) 85%, var(--foreground));
+}
+
+:root,
+.light,
+.cyberpunk,
+.gold-bento {
+    /* An unselected segment of a switch (Tree, Board, Week) is a label: the muted text colour, not a dimmer mix of it
+       (2.9:1 before in native and cyberpunk). Arc's controls take it in both looks. */
+    --arc-text-muted: var(--muted-foreground);
+}
+
+/* The kit's faintest text (the grid's column heads, refs and dates): nearly the muted text colour (4.0:1 on the page
+   in native before). The kit palette (data-look="vitrinka") keeps its own. */
+:where(:root, .light, .cyberpunk, .gold-bento):not([data-look="vitrinka"]) {
+    --text-3: color-mix(in oklab, var(--muted-foreground) 95%, var(--background));
+}
+
+/* Cyberpunk's red and grey sat under 4.5:1 on its blue-black (late 3.8:1, muted text 4.5:1 on a selected row). */
+.cyberpunk {
+    --work-tone-danger: color-mix(in oklch, var(--destructive) 75%, var(--foreground));
+    --muted-foreground: color-mix(in oklab, var(--foreground) 64%, var(--background));
+}
+
+/* Gold-bento orders its chart slots another way and keeps `--accent` for a hover surface, so it names its hues. Its
+   coral already reads 6.3:1 as text. */
 .gold-bento {
     --work-tone-info: var(--teal);
     --work-tone-success: var(--sage);
     --work-tone-warn: var(--apricot);
+    --work-tone-danger: var(--destructive);
 }
 
 [data-density="comfortable"] {
@@ -402,12 +432,52 @@ li[data-anchored] {
     width: var(--kit-record-w, min(30rem, 42vw));
 }
 
+/* An item on its own page is as wide as its reading column (PageReadingColumn), so the page and the record take every
+   width the column's grips give. */
 .work-scroll.work-scroll-item {
-    max-width: 82rem;
+    max-width: none;
 }
 
 .work-item-record[data-mode="page"] {
-    --w-read: 76rem;
+    --w-read: 100%;
+}
+
+/* The detail's reading column (on its own page and in the dialog) and the grip between its two columns: a quiet line,
+   the accent while held. */
+.work-reading {
+    --reading-grip-line: color-mix(in oklch, var(--foreground) 22%, transparent);
+    --reading-grip-accent: var(--primary);
+}
+
+/* The dialog is as wide as its reading column (the width its grips left, --kit-record-w) with its padding and its
+   border, and 1120 px before the first drag, as the kit's dialog. It follows a grip without easing. */
+.work-item-record[data-mode="modal"] {
+    --work-dialog-chrome: calc(2 * var(--sp-6) + 2px);
+    --kit-record-x: max(
+        var(--sp-6),
+        calc((100% - var(--kit-record-w, calc(1120px - var(--work-dialog-chrome))) - var(--work-dialog-chrome)) / 2)
+    );
+}
+
+body[data-grip-resizing] .work-item-record {
+    transition: none;
+}
+
+/* The two columns of a page or a dialog: the side column at the width its grip left (20rem at first), never so wide
+   that the main column falls under 24rem; the grip sits in the middle of the 2.5rem gap. */
+.work-item-split {
+    --work-aside: min(var(--work-aside-w, 20rem), calc(100% - 26.5rem));
+    position: relative;
+}
+
+.work-item-split > .work-split-grip {
+    right: calc(var(--work-aside) + 1.25rem - 6px);
+}
+
+/* Its line shows while the pointer is over the two columns, as the reading column's grips show over the column; held
+   or under the pointer it takes the accent (reading-column.module.css). */
+.work-item-split:hover > .work-split-grip {
+    opacity: 1;
 }
 
 @layer components {
@@ -429,25 +499,16 @@ li[data-anchored] {
     }
 }
 
-/* Narrow windows (W1-7, W2-1, W2-2, M2-28). Under 1000 px the sidebar is an icon rail (the shell folds it), the
-   toolbar keeps one line and scrolls sideways, and the detail lies over the view instead of squeezing it. */
+/* Narrow windows (W1-7, W2-1, W2-2, M2-28, W-11). Under 1000 px the sidebar is an icon rail (the shell folds it), a
+   toolbar wraps onto more lines, and the detail lies over the view instead of squeezing it. A toolbar never scrolls
+   sideways: with its scrollbar hidden, "Views", "Triage" and "Save tag" were cut at 720 px with no sign of more. */
 @media (max-width: 999px) {
-    .work-bar {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        scrollbar-width: none;
-    }
-
     /* The second selector outweighs a control's own module rule (Arc's segmented control shrinks by default), so the
-       view switch and the timeline zoom keep their tabs whole and the bar scrolls instead. */
-    .work-bar > *,
-    .work-bar > [class] {
+       view switch and the timeline zoom keep their tabs whole and move to the next line instead. The item's own bar
+       (flex-nowrap) keeps its shrinking title. */
+    .work-bar:not(.flex-nowrap) > *,
+    .work-bar:not(.flex-nowrap) > [class] {
         flex: none;
-    }
-
-    /* With a filter set, the chips take the second row (M2-28). */
-    .work-bar:has([data-chip-remove]) {
-        flex-wrap: wrap;
     }
 
     .work-body {
@@ -483,4 +544,62 @@ li[data-anchored] {
     .work-detail:has(.work-item-record) {
         width: 100%;
     }
+}
+
+/* Settings search (the settings page): while a search runs, a group with no matching row hides. */
+[data-settings-searching] [data-settings-group]:not([data-settings-group-match]):not(:has([data-setting], [data-label-row])) {
+    display: none;
+}
+
+/* Settings anchors (V-04): a row or a group a link lands on (`#label-…`, `#setting-…`, `#settings-…`) stays below the sticky top bar. */
+[data-settings-group],
+[data-setting],
+[data-label-row] {
+    scroll-margin-top: calc(var(--work-header-h) + 0.75rem);
+}
+
+/* Room follows content (UX fix round 5): what a person reads first keeps its room, and a secondary piece gives way
+   whole, never cut to a fragment that reads as nothing. */
+
+/* A path after a title (ItemPath "line", X-03, X-07): a reversed row of whole parts with the nearest parent first in
+   the markup, so it reads from the top down and a part that does not fit wraps onto the clipped second line, the
+   farthest first. The zero-width strut holds the first line, so even the nearest parent drops whole, never "Chec…". */
+.work-path-line {
+    display: flex;
+    flex-direction: row-reverse;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    column-gap: 0.25rem;
+    min-width: 0;
+    height: 1rem;
+    overflow: clip;
+    line-height: 1rem;
+    color: var(--muted-foreground);
+}
+.work-path-line::before {
+    content: "";
+    height: 1rem;
+    margin-inline-start: -0.25rem;
+}
+.work-path-part {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.25rem;
+    white-space: nowrap;
+}
+
+/* A board card's foot (X-07): the path and the tags keep a line of their own when the worker does not fit beside
+   them, and the worker wraps under them, whole. Only on that line of its own does a long session title shorten. */
+.work-board-card .kit-card-foot {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+}
+.work-board-card .kit-card-tags {
+    flex: 1 1 auto;
+}
+.work-board-card .kit-card-foot > span:has(> [data-card-who]) {
+    flex-shrink: 1;
+    min-width: 0;
 }

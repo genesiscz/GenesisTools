@@ -93,7 +93,8 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
     const trimmed = name.trim();
     const filtered = hasFilter(search);
     const current = currentViewName(saved, search, today);
-    // A view that names a parent item belongs to that item's project.
+    // A view that names a parent item belongs to that item's project. The page across projects names none: its views
+    // work everywhere.
     const scope = project !== "" && (onlyHere || search.under !== undefined) ? project : "all";
 
     const apply = (view: Partial<WorkSearch>, saved?: WebView): void => {
@@ -156,6 +157,7 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
                     size="sm"
                     data-e2e="work-saved-views"
                     aria-label={current === undefined ? "Views" : `Views: ${current} is shown`}
+                    title={current === undefined ? "Built-in and saved views" : `${current} is shown`}
                 >
                     <Bookmark className="size-3.5" aria-hidden="true" />
                     <span className="max-w-40 truncate">{current ?? "Views"}</span>
@@ -181,14 +183,12 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
                             </button>
                         );
                     })}
-                    <p className="px-4 pt-3 pb-1 text-muted-foreground text-xs">
-                        {source === "server" ? "Saved on this store, in every browser" : "Saved in this browser"}
-                    </p>
-                    {saved.length === 0 ? (
-                        <p className="px-4 py-1 text-muted-foreground text-xs">
-                            No saved views yet. Set a filter, name it below and press Save.
+                    {saved.length > 0 && (
+                        <p className="px-4 pt-3 pb-1 text-muted-foreground text-xs">
+                            {source === "server" ? "Saved on this store, in every browser" : "Saved in this browser"}
                         </p>
-                    ) : (
+                    )}
+                    {saved.length > 0 &&
                         saved.map((view) => {
                             const viewSearch = parseViewSearch(view.search);
                             const shown = viewMatches(viewSearch, search);
@@ -246,7 +246,13 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
                                         <button
                                             type="button"
                                             className="work-link px-1"
-                                            title="Update it to the filter shown now"
+                                            title={
+                                                shown
+                                                    ? "It shows this filter already"
+                                                    : filtered
+                                                      ? "Update it to the filter shown now"
+                                                      : "Set a filter first, then update it to that filter"
+                                            }
                                             aria-label={`Update the view ${view.name} to the filter shown now`}
                                             disabled={shown || !filtered}
                                             onClick={() => {
@@ -290,9 +296,19 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
                                     </span>
                                 </div>
                             );
-                        })
-                    )}
+                        })}
                 </div>
+                {/* With no saved view the hint stands under the list, never under its scroll edge (W-20). */}
+                {saved.length === 0 && (
+                    <div className="-mx-4 border-border border-t px-4 py-2 text-muted-foreground text-xs">
+                        <p className="m-0">
+                            {source === "server" ? "Saved on this store, in every browser" : "Saved in this browser"}
+                        </p>
+                        <p className="m-0 pt-1 text-foreground">
+                            No saved views yet. Set a filter, name it below and press Save.
+                        </p>
+                    </div>
+                )}
                 {replacing === undefined ? (
                     <form
                         className="-mx-4 -mb-4 flex flex-col gap-2 border-border border-t p-4"
@@ -316,15 +332,17 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
                                 Save
                             </Button>
                         </div>
-                        <label className="flex items-center gap-2 text-muted-foreground text-xs">
-                            <input
-                                type="checkbox"
-                                checked={onlyHere || search.under !== undefined}
-                                disabled={search.under !== undefined}
-                                onChange={(event) => setOnlyHere(event.target.checked)}
-                            />
-                            Only in {project}
-                        </label>
+                        {project !== "" && (
+                            <label className="flex items-center gap-2 text-muted-foreground text-xs">
+                                <input
+                                    type="checkbox"
+                                    checked={onlyHere || search.under !== undefined}
+                                    disabled={search.under !== undefined}
+                                    onChange={(event) => setOnlyHere(event.target.checked)}
+                                />
+                                Only in {project}
+                            </label>
+                        )}
                     </form>
                 ) : (
                     <div className="-mx-4 -mb-4 flex flex-col gap-2 border-border border-t p-4" role="alert">

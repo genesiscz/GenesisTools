@@ -3,7 +3,9 @@
  * the one-shot triggers that clear the wait, and how to verify the item can be closed. Every write is an edit, a
  * trigger or an untrigger. The close-check command is shown and copied, never run here.
  */
+import { InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { PersonPicker } from "@app/work/ui/components/pickers";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { openPower } from "@app/work/ui/features/power/open";
 import type { WorkInput } from "@app/work/ui/lib/api";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
@@ -34,7 +36,6 @@ import {
     DETAIL_LIST,
     DETAIL_ROW,
     Hint,
-    InlineError,
     InlineText,
     MARKDOWN_CLASS,
     MARKDOWN_HEADING_OFFSET,
@@ -69,15 +70,22 @@ const WEB_ADDRESS = /^https?:\/\//;
 function useItemEdit(data: ShowResult) {
     const edit = useWorkWrite("edit");
     const [error, setError] = useState<unknown>(null);
+    // The pick that failed, so its error line can send it again.
+    const [failed, setFailed] = useState<EditPatch | null>(null);
     const save = (patch: EditPatch): Promise<unknown> => {
         setError(null);
+        setFailed(null);
         return edit.mutateAsync({ params: { ref: data.item.id, ...patch }, call: { project: data.item.project } });
     };
     const pick = (patch: EditPatch): void => {
-        save(patch).catch((failure: unknown) => setError(failure));
+        save(patch).catch((failure: unknown) => {
+            setError(failure);
+            setFailed(patch);
+        });
     };
+    const retry = failed === null || edit.isPending ? undefined : () => pick(failed);
 
-    return { save, pick, error };
+    return { save, pick, error, retry };
 }
 
 export function Waits({ data }: { data: ShowResult }) {
@@ -105,7 +113,7 @@ export function Waits({ data }: { data: ShowResult }) {
 function WaitBlock({ data }: { data: ShowResult }) {
     const item = data.item;
     const wait = item.fields.waitingFor;
-    const { save, pick, error } = useItemEdit(data);
+    const { save, pick, error, retry } = useItemEdit(data);
 
     if (wait === undefined) {
         return (
@@ -140,7 +148,7 @@ function WaitBlock({ data }: { data: ShowResult }) {
                         Snooze until a day
                     </Button>
                 </div>
-                <InlineError error={error} />
+                <InlineError error={error} onRetry={retry} />
             </div>
         );
     }
@@ -155,7 +163,7 @@ function WaitBlock({ data }: { data: ShowResult }) {
         <div className="flex flex-col gap-2" data-section="wait">
             <dl className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3">
                 <PropRow label="Who" field="waitingFor.who">
-                    <PickerField label="Who it waits for" shown={wait.who}>
+                    <PickerField label="Who it waits for" shown={<WorkerName who={wait.who} />}>
                         {(close) => (
                             <PersonPicker
                                 project={item.project}
@@ -231,7 +239,7 @@ function WaitBlock({ data }: { data: ShowResult }) {
                     Stop waiting
                 </Button>
             </div>
-            <InlineError error={error} />
+            <InlineError error={error} onRetry={retry} />
         </div>
     );
 }
@@ -261,14 +269,14 @@ function SnoozedBlock({ data, until, note }: { data: ShowResult; until: string; 
                 <Button
                     size="sm"
                     variant="ghost"
-                    disabled={unsnooze.isPending}
+                    reason={unsnooze.isPending ? "Saving…" : undefined}
                     onClick={() => unsnooze.mutate({ params: { ref: item.id }, call: { project: item.project } })}
                 >
                     <AlarmClockOff className="size-3.5" aria-hidden="true" />
                     Unsnooze now
                 </Button>
             </div>
-            <InlineError error={unsnooze.error} />
+            <InlineError error={unsnooze.error} onRetry={retryOf(unsnooze)} />
         </div>
     );
 }
@@ -334,7 +342,7 @@ function TriggersBlock({ data }: { data: ShowResult }) {
                                     size="sm"
                                     aria-label={`Remove the trigger on ${label}`}
                                     icon={<X className="size-3.5" />}
-                                    disabled={untrigger.isPending}
+                                    reason={untrigger.isPending ? "Removing…" : undefined}
                                     onClick={() =>
                                         untrigger.mutate({
                                             params: { ref: item.id, id: def.id },
@@ -347,8 +355,8 @@ function TriggersBlock({ data }: { data: ShowResult }) {
                     })}
                 </ul>
             )}
-            {read.isError && <InlineError error={read.error} />}
-            <InlineError error={untrigger.error} />
+            {read.isError && <InlineError error={read.error} verb="read" onRetry={() => void read.refetch()} />}
+            <InlineError error={untrigger.error} onRetry={retryOf(untrigger)} />
             {adding ? (
                 <TriggerAdd data={data} kinds={kinds} onDone={() => setAdding(false)} />
             ) : (
@@ -478,21 +486,24 @@ function TriggerAdd({
                 />
             )}
             <div className="flex gap-2">
-                <Button size="sm" variant="primary" type="submit" disabled={trigger.isPending}>
+                <Button size="sm" variant="primary" type="submit" reason={trigger.isPending ? "Adding…" : undefined}>
                     Add the trigger
                 </Button>
                 <Button size="sm" variant="ghost" onClick={onDone}>
                     Cancel
                 </Button>
             </div>
-            <InlineError error={problem ?? trigger.error} />
+            <InlineError
+                error={problem ?? trigger.error}
+                onRetry={problem === undefined ? retryOf(trigger) : undefined}
+            />
         </form>
     );
 }
 
 function CloseCheckBlock({ data }: { data: ShowResult }) {
     const check = data.item.fields.closeCheck;
-    const { save, pick, error } = useItemEdit(data);
+    const { save, pick, error, retry } = useItemEdit(data);
 
     return (
         <div className="flex flex-col gap-2 text-[0.8125rem]" data-section="close-check">
@@ -547,7 +558,7 @@ function CloseCheckBlock({ data }: { data: ShowResult }) {
                         </div>
                     </div>
                 ))}
-            <InlineError error={error} />
+            <InlineError error={error} onRetry={retry} />
         </div>
     );
 }

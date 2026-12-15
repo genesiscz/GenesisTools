@@ -1,4 +1,6 @@
+import { ConnectionMark } from "@app/work/ui/components/ConnectionMark";
 import { EpicTree } from "@app/work/ui/components/EpicTree";
+import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { NoticeBell } from "@app/work/ui/features/comments/NoticeBell";
 import { CreateAction, CreateHost, NewItemButton } from "@app/work/ui/features/create";
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
@@ -6,8 +8,8 @@ import { orderProjects, projectCounts, titleCount } from "@app/work/ui/features/
 import { useHandoffsNavGroup } from "@app/work/ui/features/power/handoffs-nav";
 import { ViewsHost, viewsNavGroup } from "@app/work/ui/features/views/ViewsSidebar";
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
-import { changedOnScreen, type LiveStatus, useLiveWork } from "@app/work/ui/lib/live";
-import { decodedSegment, parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
+import { changedOnScreen, useLiveWork } from "@app/work/ui/lib/live";
+import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings, WORK_SETTINGS_DEFAULTS, WorkSettingsProvider } from "@app/work/ui/lib/settings";
 import { useUndoKeys } from "@app/work/ui/lib/undo";
 import appCss from "@app/work/ui/styles.css?url";
@@ -33,19 +35,26 @@ import {
     DropdownMenuRadioItem,
     DropdownMenuTrigger,
 } from "@ui/vitrinka/atoms/dropdown-menu";
-import {
-    Bot,
-    FolderKanban,
-    History,
-    Layers3,
-    LayoutDashboard,
-    Palette,
-    Settings,
-    Tags as TagsIcon,
-    UserRound,
-} from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef } from "react";
+import { Bot, History, Layers3, LayoutDashboard, Palette, Settings, Tags as TagsIcon, UserRound } from "lucide-react";
+import { type ComponentType, type ReactNode, useEffect, useMemo, useRef } from "react";
 import { Toaster, toast } from "sonner";
+
+/** One icon per project, kept across renders: the project's label look, as the pinned and recent places draw it. */
+const PROJECT_ICONS = new Map<string, ComponentType<{ className?: string }>>();
+
+function projectIcon(name: string): ComponentType<{ className?: string }> {
+    const known = PROJECT_ICONS.get(name);
+
+    if (known !== undefined) {
+        return known;
+    }
+
+    const icon = ({ className }: { className?: string }) => (
+        <LabelIcon kind="project" value={name} className={className} />
+    );
+    PROJECT_ICONS.set(name, icon);
+    return icon;
+}
 
 export const Route = createRootRoute({
     notFoundComponent: () => (
@@ -368,8 +377,6 @@ function UnknownProject({ project, projects }: { project: string; projects: read
     );
 }
 
-const LIVE_LABEL: Record<LiveStatus, string> = { connecting: "Connecting", live: "Live", offline: "Offline" };
-
 /** The counts of every project: the sidebar reads them, and the tab's title, which a hidden tab still shows. */
 const COUNTS_QUERY = workQuery("outline", { all: true, depth: 1 });
 const TITLE_KEYS = [COUNTS_QUERY.queryKey] as const;
@@ -474,7 +481,7 @@ function WorkShell({ children }: { children: ReactNode }) {
                         return {
                             title: name,
                             url: projectUrl(name),
-                            icon: FolderKanban,
+                            icon: projectIcon(name),
                             ...(open !== undefined && open > 0 ? { accessoryLabel: String(open) } : {}),
                         };
                     }),
@@ -549,7 +556,7 @@ function WorkShell({ children }: { children: ReactNode }) {
             themeClass={theme.className || undefined}
             titleTag="p"
             title={place}
-            statusLabel={LIVE_LABEL[live]}
+            status={<ConnectionMark status={live} />}
             scanLinesEffect={theme.theme === "cyberpunk"}
             glowVariant={theme.theme === "gold-bento" ? "rich" : "subtle"}
             headerEnd={headerEnd}

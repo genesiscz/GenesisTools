@@ -1,9 +1,9 @@
 import { ConfirmPopover } from "@app/work/ui/arc-pro/confirm-popover/confirm-popover";
-import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { InlineError, ReadError } from "@app/work/ui/components/Failure";
+import { LoadingRows } from "@app/work/ui/components/notes";
 import { BoardDisplay } from "@app/work/ui/features/board/BoardBar";
 import { useWidgetNotices } from "@app/work/ui/features/comments/widget-notices";
 import { CopyButton } from "@app/work/ui/features/detail/Outside";
-import { InlineError } from "@app/work/ui/features/detail/parts";
 import { BUILTIN_VIEWS } from "@app/work/ui/features/filters/filters";
 import { SavedViewsManager } from "@app/work/ui/features/filters/SavedViewsManager";
 import { COLUMN_LABEL } from "@app/work/ui/features/grid/columns";
@@ -12,6 +12,11 @@ import { ALL_PROJECTS_SCOPE } from "@app/work/ui/features/grid/GridView";
 import { columnStates, shownColumns, sortingOf, sortParam, sortWords } from "@app/work/ui/features/grid/rows";
 import { moveProject, orderProjects } from "@app/work/ui/features/overview/sidebar-projects";
 import { TemplatesSettings } from "@app/work/ui/features/power";
+import { BlocksSettings, WorkloadSettings } from "@app/work/ui/features/settings/BlocksSettings";
+import { CalendarSettings } from "@app/work/ui/features/settings/CalendarSettings";
+import { DetailSettings } from "@app/work/ui/features/settings/DetailSettings";
+import { LabelsSettings } from "@app/work/ui/features/settings/LabelsSettings";
+import { NotesSettings } from "@app/work/ui/features/settings/NotesSettings";
 import {
     globalNotices,
     LEVEL_WORDS,
@@ -21,13 +26,34 @@ import {
     noticeSummary,
     overrideWords,
 } from "@app/work/ui/features/settings/notice";
+import { PeopleSettings } from "@app/work/ui/features/settings/PeopleSettings";
+import {
+    Choice,
+    CONTROL_CLASS,
+    Group,
+    isOneOf,
+    NumberField,
+    Setting,
+    SettingsSearchField,
+    SettingsSearchProvider,
+    searchWords,
+    useShownRows,
+} from "@app/work/ui/features/settings/parts";
+import { SETTINGS_DOCUMENTS, writeSettingsDoc } from "@app/work/ui/features/settings/settings-documents";
+import {
+    buildSettingsFile,
+    importNote,
+    joinWords,
+    type ReadSettingsFile,
+    readSettingsFile,
+} from "@app/work/ui/features/settings/settings-file";
+import { TimeSettings } from "@app/work/ui/features/settings/TimeSettings";
 import { GLOSSARY } from "@app/work/ui/lib/glossary";
 import { useWorkWrite, workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search";
 import {
     BOARD_CARD_FIELDS,
     DETAIL_PLACEMENTS,
-    parseSettingsDoc,
     type SettingsScope,
     useWorkSettings,
     type WebSettings,
@@ -43,7 +69,6 @@ import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { ChipGroup } from "@genesiscz/utils/ui/arc/chip-group/chip-group";
-import SegmentedControl from "@genesiscz/utils/ui/arc/segmented-control/segmented-control";
 import { Switch } from "@genesiscz/utils/ui/components/switch";
 import type { DashboardThemeName } from "@genesiscz/utils/ui/dashboards";
 import { DASHBOARD_THEMES, useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
@@ -61,7 +86,7 @@ import {
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClientOnly } from "@tanstack/react-router";
 import { Download, RotateCcw, Upload } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 const THEME_LABEL: Record<DashboardThemeName, string> = {
     native: "Native",
@@ -141,10 +166,6 @@ const SORT_CHOICES = [
     "project",
 ] as const;
 
-function isOneOf<T extends string>(list: readonly T[], value: string): value is T {
-    return (list as readonly string[]).includes(value);
-}
-
 /**
  * The picked values in the order the setting keeps: the ones that stay keep their place, a new one goes to the end.
  */
@@ -162,30 +183,17 @@ function useSettingsDoc(): { doc: WebSettingsDoc; source: "local" | "server" } {
 }
 
 /**
- * Writes a whole document: the global settings, then each project's overrides, exactly as the document has them.
- * Throws when the server did not take a part of it.
+ * Every setting of the dashboard, each with what it changes. They live in the work store on this machine. The search
+ * (`?q=`) keeps the rows whose name or detail holds its words.
  */
-async function writeDoc(doc: WebSettingsDoc): Promise<void> {
-    const store = workSettingsStore();
-    const held = store.get().doc.projects;
-    let saved = await store.update(doc.global, "global");
-
-    for (const project of new Set([...Object.keys(held), ...Object.keys(doc.projects)])) {
-        // An override the document does not have goes, as an undo of an import needs.
-        const gone = Object.fromEntries(Object.keys(held[project] ?? {}).map((key) => [key, undefined]));
-        saved = (await store.update({ ...gone, ...doc.projects[project] }, "project", project)) && saved;
-    }
-
-    if (!saved) {
-        throw new Error("The server did not take the settings; this browser keeps them.");
-    }
-}
-
-/** Every setting of the dashboard, each with what it changes. They live in the work store on this machine. */
-export function SettingsPage() {
+export function SettingsPage({ query, onQueryChange }: { query: string; onQueryChange: (query: string) => void }) {
     const { doc, source } = useSettingsDoc();
+    const words = useMemo(() => searchWords(query), [query]);
+    const groupsRef = useRef<HTMLDivElement>(null);
+    const shown = useShownRows(groupsRef, words.length > 0);
     const [confirming, setConfirming] = useState(false);
-    const [importNote, setImportNote] = useState<string>();
+    const [fileNote, setFileNote] = useState<string[]>();
+    const client = useQueryClient();
     const fileRef = useRef<HTMLInputElement>(null);
 
     const reset = (): void => {
@@ -195,47 +203,97 @@ export function SettingsPage() {
         // A reset can be taken back (W2-47); the saved views stay either way.
         pushUndo({
             label: "Settings reset to the defaults; saved views kept",
-            undo: () => writeDoc(before),
+            undo: () => writeSettingsDoc(before),
         });
     };
 
-    const exportDoc = (): void => {
-        const blob = new Blob([SafeJSON.stringify({ key: "web.settings", value: doc }, null, 2)], {
-            type: "application/json",
-        });
-        const url = URL.createObjectURL(blob);
+    const exportDoc = async (): Promise<void> => {
+        const documents: Record<string, unknown> = {};
+        const unread: string[] = [];
+
+        for (const one of SETTINGS_DOCUMENTS) {
+            try {
+                documents[one.key] = await one.read(client);
+            } catch (error) {
+                console.debug(`[work] ${one.key} not read for the export`, error);
+                unread.push(one.words);
+            }
+        }
+
+        const name = "work-web-settings.json";
+        const text = SafeJSON.stringify(buildSettingsFile(documents, new Date().toISOString()), null, 2);
+        const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
         const link = document.createElement("a");
         link.href = url;
-        link.download = "work-web-settings.json";
+        link.download = name;
         link.click();
         URL.revokeObjectURL(url);
+        const kept = SETTINGS_DOCUMENTS.filter((one) => one.key in documents).map((one) =>
+            one.describe(documents[one.key])
+        );
+        setFileNote([
+            `Saved ${name}: ${joinWords(kept)}.`,
+            ...(unread.length > 0 ? [`Left out, the work store did not answer: ${joinWords(unread)}.`] : []),
+            "Triggers and reminders are not in it: they belong to this machine.",
+        ]);
     };
 
     const importDoc = async (file: File): Promise<void> => {
-        let next: WebSettingsDoc;
+        let read: ReadSettingsFile;
 
         try {
-            const raw: unknown = SafeJSON.parse(await file.text());
-            const value = typeof raw === "object" && raw !== null && "value" in raw ? raw.value : raw;
-            next = parseSettingsDoc(value);
+            read = readSettingsFile(
+                SafeJSON.parse(await file.text()),
+                SETTINGS_DOCUMENTS.map((one) => one.key)
+            );
         } catch (error) {
             console.debug("[work] the settings file could not be read", error);
-            setImportNote(`${file.name} is not a settings file this dashboard wrote.`);
+            setFileNote([`${file.name} is not a settings file this dashboard wrote; nothing changed.`]);
             return;
         }
 
-        const before = doc;
+        const before = new Map<string, unknown>();
+        const brought: string[] = [];
+        const failed: string[] = [];
 
-        try {
-            await writeDoc(next);
-            setImportNote(`Read from ${file.name}.`);
-        } catch (error) {
-            console.debug("[work] the settings of the file could not be saved", error);
-            setImportNote(`The settings of ${file.name} could not be saved. Read the file again to retry.`);
+        for (const one of SETTINGS_DOCUMENTS) {
+            if (!(one.key in read.documents)) {
+                continue;
+            }
+
+            try {
+                before.set(one.key, await one.read(client));
+                await one.write(read.documents[one.key], client);
+                brought.push(one.describe(read.documents[one.key]));
+            } catch (error) {
+                console.debug(`[work] ${one.key} not written from the file`, error);
+                failed.push(one.words);
+            }
         }
 
-        // Also after a refused write: this browser shows the file's values, and they can be taken back.
-        pushUndo({ label: `Settings read from ${file.name}`, undo: () => writeDoc(before) });
+        if (before.size > 0) {
+            pushUndo({
+                label: `Settings read from ${file.name}`,
+                undo: async () => {
+                    for (const one of SETTINGS_DOCUMENTS) {
+                        if (before.has(one.key)) {
+                            await one.write(before.get(one.key), client);
+                        }
+                    }
+                },
+            });
+        }
+
+        setFileNote(
+            importNote({
+                file: file.name,
+                version: read.version,
+                brought,
+                missing: SETTINGS_DOCUMENTS.filter((one) => !(one.key in read.documents)).map((one) => one.words),
+                unknown: read.unknown,
+                failed,
+            })
+        );
     };
 
     return (
@@ -249,7 +307,12 @@ export function SettingsPage() {
                     A change shows at once.
                 </p>
                 <span className="ml-auto flex flex-wrap items-center gap-1">
-                    <Button variant="quiet" size="sm" onClick={exportDoc} title="Save the settings to a JSON file">
+                    <Button
+                        variant="quiet"
+                        size="sm"
+                        onClick={() => void exportDoc()}
+                        title="Save the settings, the label looks, the saved views, the templates and the widget inbox switches to a JSON file"
+                    >
                         <Download className="size-3.5" aria-hidden="true" />
                         Export
                     </Button>
@@ -257,7 +320,7 @@ export function SettingsPage() {
                         variant="quiet"
                         size="sm"
                         onClick={() => fileRef.current?.click()}
-                        title="Read the settings from a JSON file"
+                        title="Read the settings and the rest of an exported file; Undo puts back what was there"
                     >
                         <Upload className="size-3.5" aria-hidden="true" />
                         Import
@@ -300,21 +363,39 @@ export function SettingsPage() {
                         </Button>
                     )}
                 </span>
-                {importNote !== undefined && (
-                    <p className="w-full text-[0.75rem] text-muted-foreground" role="status">
-                        {importNote}
-                    </p>
+                <SettingsSearchField query={query} shown={shown} onChange={onQueryChange} />
+                {fileNote !== undefined && (
+                    <div
+                        className="w-full text-[0.75rem] text-muted-foreground"
+                        role="status"
+                        data-settings-file-note=""
+                    >
+                        {fileNote.map((line) => (
+                            <p key={line} className="m-0">
+                                {line}
+                            </p>
+                        ))}
+                    </div>
                 )}
             </header>
             {/* The settings live in the store and the browser, and the server renders the defaults. A control whose
                 only difference is an attribute (the checked segment) is not patched by hydration, so the controls
                 render in the browser only. */}
-            <ClientOnly fallback={<LoadingRows />}>
-                <SettingsGroups />
-            </ClientOnly>
+            <div ref={groupsRef} data-settings-searching={words.length > 0 ? "" : undefined}>
+                <ClientOnly fallback={<LoadingRows />}>
+                    <SettingsSearchProvider words={words}>
+                        <SettingsGroups />
+                    </SettingsSearchProvider>
+                </ClientOnly>
+            </div>
         </div>
     );
 }
+
+/** The glossary's words, so a search for one finds the glossary. */
+const GLOSSARY_WORDS = Object.values(GLOSSARY)
+    .map((entry) => entry.word)
+    .join(" ");
 
 /** The scope the grid settings are written to: every project, one project, or the page across projects. */
 const EVERYWHERE = "";
@@ -381,6 +462,10 @@ function SettingsGroups() {
                 </Setting>
             </Group>
 
+            <Group title="Labels">
+                <LabelsSettings />
+            </Group>
+
             <Group title="Workspace">
                 <Setting
                     name="defaultView"
@@ -393,62 +478,6 @@ function SettingsGroups() {
                         labels={VIEW_LABEL}
                         value={settings.defaultView}
                         onChange={(defaultView) => updateSettings({ defaultView })}
-                    />
-                </Setting>
-                <Setting
-                    name="detailPlacement"
-                    label="Item detail opens in"
-                    detail="Beside the view, on a page of its own, or in a dialog over the view."
-                >
-                    <Choice
-                        label="Item detail opens in"
-                        list={DETAIL_PLACEMENTS}
-                        labels={PLACEMENT_LABEL}
-                        value={settings.detailPlacement}
-                        onChange={(detailPlacement) => updateSettings({ detailPlacement })}
-                    />
-                </Setting>
-                <Setting
-                    name="peek"
-                    label="Peek on hover"
-                    detail="A pointer resting on an item's title opens its peek card after this many milliseconds. Space on a row opens it either way."
-                >
-                    <span className="flex items-center gap-2">
-                        <input
-                            type="number"
-                            aria-label="Peek delay in milliseconds"
-                            min={100}
-                            max={3000}
-                            step={100}
-                            disabled={!settings.peek.hover}
-                            className="h-7 w-20 rounded-md border border-input bg-background px-1.5 text-xs"
-                            // An import, a reset or an undo draws the field again with the saved value.
-                            key={settings.peek.delayMs}
-                            defaultValue={settings.peek.delayMs}
-                            onBlur={(event) => {
-                                const delayMs = Math.round(Number(event.currentTarget.value));
-
-                                if (Number.isFinite(delayMs) && delayMs >= 100 && delayMs <= 3000) {
-                                    updateSettings({ peek: { ...settings.peek, delayMs } });
-                                }
-                            }}
-                        />
-                        <Switch
-                            aria-label="Peek on hover"
-                            checked={settings.peek.hover}
-                            onCheckedChange={(hover) => updateSettings({ peek: { ...settings.peek, hover } })}
-                        />
-                    </span>
-                </Setting>
-                <Setting
-                    name="letterKeys"
-                    label="One-letter shortcuts"
-                    detail="Shortcuts of one letter or sign, such as C for a new item. Off leaves those with Cmd or Ctrl."
-                >
-                    <Switch
-                        aria-label="One-letter shortcuts"
-                        checked={settings.letterKeys}
-                        onCheckedChange={(letterKeys) => updateSettings({ letterKeys })}
                     />
                 </Setting>
                 <Setting
@@ -479,6 +508,51 @@ function SettingsGroups() {
                         aria-label="Show closed items"
                         checked={settings.showClosed}
                         onCheckedChange={(showClosed) => updateSettings({ showClosed })}
+                    />
+                </Setting>
+            </Group>
+
+            <Group title="Item detail">
+                <Setting
+                    name="detailPlacement"
+                    label="Item detail opens in"
+                    detail="Beside the view, on a page of its own, or in a dialog over the view."
+                >
+                    <Choice
+                        label="Item detail opens in"
+                        list={DETAIL_PLACEMENTS}
+                        labels={PLACEMENT_LABEL}
+                        value={settings.detailPlacement}
+                        onChange={(detailPlacement) => updateSettings({ detailPlacement })}
+                    />
+                </Setting>
+                <DetailSettings />
+                <Setting
+                    name="peek"
+                    label="Peek on hover"
+                    detail="A pointer resting on an item's title opens its peek card. Space on a row opens it either way."
+                >
+                    <Switch
+                        aria-label="Peek on hover"
+                        checked={settings.peek.hover}
+                        onCheckedChange={(hover) => updateSettings({ peek: { ...settings.peek, hover } })}
+                    />
+                </Setting>
+                <Setting
+                    name="peek.delayMs"
+                    label="Peek delay"
+                    detail="How long the pointer rests on a title before its peek card opens."
+                    off={settings.peek.hover ? undefined : "turn on Peek on hover first"}
+                >
+                    <NumberField
+                        label="Peek delay"
+                        value={settings.peek.delayMs}
+                        min={100}
+                        max={3000}
+                        step={100}
+                        unit="ms"
+                        disabled={!settings.peek.hover}
+                        onCommit={(delayMs) => updateSettings({ peek: { ...settings.peek, delayMs } })}
                     />
                 </Setting>
             </Group>
@@ -700,37 +774,46 @@ function SettingsGroups() {
                     />
                 </Setting>
                 <Setting
+                    name="listPath"
+                    id="setting-listPath"
+                    label="Where each row hangs"
+                    detail="The list shows the titles of a row's parents after its title, so rows with the same title differ. The list's Display menu has the same switch."
+                    keywords="parent path same title display"
+                >
+                    <Switch
+                        aria-label="Where each row hangs"
+                        checked={scopedSettings.listPath}
+                        onCheckedChange={(listPath) => writeScoped({ listPath })}
+                    />
+                </Setting>
+                <Setting
                     name="staleDays"
                     label="Stale after"
-                    detail="The In state column marks an item that stays longer than this in its state."
+                    detail="The In state column marks an item that stays longer than this in one state. Quiet for too long, under Times, counts the days since its last change instead."
                     wide
                 >
                     <div className="flex flex-wrap items-center gap-4">
                         {STALE_STATES.map((state) => (
-                            <label key={state} className="flex items-center gap-1.5 text-sm">
+                            <span key={state} className="flex items-center gap-1.5 text-sm">
                                 {STALE_STATE_LABEL[state]}
-                                <input
-                                    type="number"
+                                <NumberField
+                                    label={`Days ${STALE_STATE_LABEL[state].toLowerCase()} before an item is stale`}
+                                    value={scopedSettings.staleDays[state]}
                                     min={1}
                                     max={365}
-                                    inputMode="numeric"
-                                    aria-label={`Days ${STALE_STATE_LABEL[state].toLowerCase()} before an item is stale`}
-                                    className="h-8 w-16 rounded-md border border-input bg-background px-2 text-sm tabular-nums"
-                                    value={scopedSettings.staleDays[state]}
-                                    onChange={(event) => {
-                                        const days = Number(event.currentTarget.value);
-
-                                        // An empty or out-of-range field keeps the last good number.
-                                        if (Number.isInteger(days) && days >= 1 && days <= 365) {
-                                            writeScoped({ staleDays: { ...scopedSettings.staleDays, [state]: days } });
-                                        }
-                                    }}
+                                    unit="days"
+                                    onCommit={(days) =>
+                                        writeScoped({ staleDays: { ...scopedSettings.staleDays, [state]: days } })
+                                    }
                                 />
-                                <span className="text-muted-foreground">days</span>
-                            </label>
+                            </span>
                         ))}
                     </div>
                 </Setting>
+            </Group>
+
+            <Group title="Times">
+                <TimeSettings settings={scopedSettings} write={writeScoped} />
             </Group>
 
             <Group title="Filters">
@@ -790,6 +873,10 @@ function SettingsGroups() {
                 </Setting>
             </Group>
 
+            <Group title="Calendar">
+                <CalendarSettings />
+            </Group>
+
             <Group title="Changes">
                 <Setting
                     name="toastOnRemoteChange"
@@ -813,6 +900,11 @@ function SettingsGroups() {
                         onCheckedChange={(confirmDrop) => updateSettings({ confirmDrop })}
                     />
                 </Setting>
+            </Group>
+
+            <NotesSettings />
+            <Group title="People and workers">
+                <PeopleSettings />
             </Group>
 
             <Group title="Notices">
@@ -992,7 +1084,18 @@ function SettingsGroups() {
                 </Setting>
             </Group>
 
-            <Group title="Glossary">
+            <Group
+                title="Lists of the overview, a project and search"
+                keywords="blocks sections at a glance band start page before you type"
+            >
+                <BlocksSettings />
+            </Group>
+
+            <Group title="Workload">
+                <WorkloadSettings />
+            </Group>
+
+            <Group title="Glossary" keywords={GLOSSARY_WORDS}>
                 {/* The app's own words, from the same source as the tooltips on them (W3-10). */}
                 <dl
                     className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 px-[var(--work-pad-x)] py-2 text-[0.8125rem]"
@@ -1007,12 +1110,12 @@ function SettingsGroups() {
                 </dl>
             </Group>
 
-            <Group title="Saved views">
+            <Group title="Saved views" keywords="filters views menu">
                 {/* The saved views live on the server (web.views); the Views menu shows the same list (W3-46). */}
                 <SavedViewsManager />
             </Group>
 
-            <Group title="Templates">
+            <Group title="Templates" keywords="create dialog new item template">
                 {/* The create dialog's templates live on the server (work.templates), per type and project (M1-15). */}
                 <TemplatesSettings />
             </Group>
@@ -1041,35 +1144,6 @@ function moveList(projects: readonly string[], order: readonly string[]): string
 
 const WORK_SETTING_DETAILS_SORT =
     "How the list sorts when its address names no sort; the first key first. A click on a column head sorts the list for the moment, Shift adds a key.";
-
-const NOT_READ_YET: ReadonlySet<keyof WorkUiSettings> = new Set<keyof WorkUiSettings>([]);
-
-interface ChoiceProps<T extends string> {
-    label: string;
-    list: readonly T[];
-    labels?: Record<T, string>;
-    value: T;
-    onChange: (value: T) => void;
-}
-
-/**
- * One exclusive choice: Arc's segmented control, narrowed back to the setting's own values. The kit's Segmented
- * needs vitrinka's `vt-seg` rules, which the kit snapshot does not carry.
- */
-function Choice<T extends string>({ label, list, labels, value, onChange }: ChoiceProps<T>) {
-    return (
-        <SegmentedControl
-            label={label}
-            options={list.map((option) => ({ value: option, label: labels?.[option] ?? option }))}
-            value={value}
-            onValueChange={(next) => {
-                if (isOneOf(list, next)) {
-                    onChange(next);
-                }
-            }}
-        />
-    );
-}
 
 /** The two switches of the GenesisTools widget inbox; the store's notifier reads them, so they hold for every surface. */
 function WidgetNoticeSettings() {
@@ -1144,9 +1218,6 @@ function useMachineSetting<T extends MachineSettingValue>(path: MachineSettingPa
     return { shown: wanted ?? stored, set, error: write.error };
 }
 
-const CONTROL_CLASS =
-    "h-8 rounded-md border border-input bg-background px-2 text-sm tabular-nums outline-none hover:bg-[var(--work-wash)] focus:ring-1 focus:ring-ring";
-
 function MachineSwitch({ path, stored, label }: { path: MachineSettingPath; stored: boolean; label: string }) {
     const setting = useMachineSetting(path, stored);
 
@@ -1165,58 +1236,28 @@ function MachineNumber({
     limits,
     unit,
     label,
+    disabled = false,
 }: {
     path: MachineSettingPath;
     stored: number;
     limits: { min: number; max: number };
     unit: string;
     label: string;
+    disabled?: boolean;
 }) {
     const setting = useMachineSetting(path, stored);
-    const [draft, setDraft] = useState<string>();
-    const typed = draft === undefined ? undefined : Number(draft);
-    const fits = typed !== undefined && Number.isInteger(typed) && typed >= limits.min && typed <= limits.max;
-    const commit = (): void => {
-        if (typed !== undefined && fits) {
-            setting.set(typed);
-        }
-
-        // A number out of bounds is not written; the field shows the stored one again.
-        setDraft(undefined);
-    };
 
     return (
-        <span className="flex flex-col items-end gap-1">
-            <label className="flex items-center gap-1.5 text-sm">
-                <input
-                    type="number"
-                    min={limits.min}
-                    max={limits.max}
-                    step={1}
-                    inputMode="numeric"
-                    aria-label={label}
-                    title={`${limits.min} to ${limits.max} ${unit}; Enter saves, Escape puts it back`}
-                    className={`${CONTROL_CLASS} w-20`}
-                    value={draft ?? String(setting.shown)}
-                    data-machine={path}
-                    onChange={(changed) => setDraft(changed.currentTarget.value)}
-                    onBlur={commit}
-                    onKeyDown={(pressed) => {
-                        if (pressed.key === "Enter") {
-                            pressed.preventDefault();
-                            commit();
-                        } else if (pressed.key === "Escape") {
-                            setDraft(undefined);
-                        }
-                    }}
-                />
-                <span className="text-muted-foreground">{unit}</span>
-            </label>
-            {draft !== undefined && !fits && (
-                <span className="work-tone-warn text-xs" role="status">
-                    {limits.min} to {limits.max} {unit}
-                </span>
-            )}
+        <span className="flex flex-col items-end gap-1" data-machine={path}>
+            <NumberField
+                label={label}
+                value={setting.shown}
+                min={limits.min}
+                max={limits.max}
+                unit={unit}
+                disabled={disabled}
+                onCommit={setting.set}
+            />
             <InlineError error={setting.error} />
         </span>
     );
@@ -1227,7 +1268,7 @@ const HOURS = Array.from(
     (_, at) => REMINDER_LIMITS.hour.min + at
 );
 
-function HourSelect({ stored }: { stored: number }) {
+function HourSelect({ stored, disabled }: { stored: number; disabled: boolean }) {
     const setting = useMachineSetting("reminders.due.hour", stored);
 
     return (
@@ -1238,6 +1279,8 @@ function HourSelect({ stored }: { stored: number }) {
                     aria-label="The first hour of the due-day reminder"
                     className={CONTROL_CLASS}
                     value={setting.shown}
+                    disabled={disabled}
+                    title={disabled ? "Turn the due-day reminder on first" : undefined}
                     data-machine="reminders.due.hour"
                     onChange={(changed) => setting.set(Number(changed.currentTarget.value))}
                 >
@@ -1260,15 +1303,16 @@ const BATTERY_LABEL: Record<TriggerBatteryMode, string> = {
 };
 
 function BatteryChoice({ stored }: { stored: TriggerBatteryMode }) {
-    const setting = useMachineSetting<string>("triggers.onBattery", stored);
+    const setting = useMachineSetting<TriggerBatteryMode>("triggers.onBattery", stored);
 
     return (
         <span className="flex flex-col items-start gap-1" data-machine="triggers.onBattery">
-            <SegmentedControl
+            <Choice
                 label="On battery"
+                list={TRIGGER_BATTERY_MODES}
+                labels={BATTERY_LABEL}
                 value={setting.shown}
-                onValueChange={setting.set}
-                options={TRIGGER_BATTERY_MODES.map((mode) => ({ value: mode, label: BATTERY_LABEL[mode] }))}
+                onChange={setting.set}
             />
             <InlineError error={setting.error} />
         </span>
@@ -1403,9 +1447,12 @@ function ReminderSettings() {
 
     if (read.isError) {
         return (
-            <div className="px-[var(--work-pad-x)] py-2.5">
-                <ErrorNote error={read.error} />
-            </div>
+            <ReadError
+                what="This machine's settings"
+                error={read.error}
+                onRetry={() => void read.refetch()}
+                className="px-[var(--work-pad-x)] py-2.5"
+            />
         );
     }
 
@@ -1423,7 +1470,7 @@ function ReminderSettings() {
                 }
             >
                 <div className="flex items-start gap-4">
-                    <HourSelect stored={due.hour} />
+                    <HourSelect stored={due.hour} disabled={!due.enabled} />
                     <MachineSwitch path="reminders.due.enabled" stored={due.enabled} label="Due-day reminder" />
                 </div>
             </Setting>
@@ -1443,6 +1490,7 @@ function ReminderSettings() {
                         limits={REMINDER_LIMITS.afterDays}
                         unit="days"
                         label="Days before a wait gets its nudge"
+                        disabled={!wait.enabled}
                     />
                     <MachineSwitch path="reminders.wait.enabled" stored={wait.enabled} label="Old-wait nudge" />
                 </div>
@@ -1454,7 +1502,7 @@ function ReminderSettings() {
                 wide
             >
                 {config.isError ? (
-                    <ErrorNote error={config.error} />
+                    <ReadError error={config.error} onRetry={() => void config.refetch()} />
                 ) : (
                     <div className="flex flex-col gap-3">
                         <NoticePicker action="due" label="Due day" config={config.data} />
@@ -1495,9 +1543,12 @@ function TriggerSettings() {
 
     if (read.isError) {
         return (
-            <div className="px-[var(--work-pad-x)] py-2.5">
-                <ErrorNote error={read.error} />
-            </div>
+            <ReadError
+                what="This machine's settings"
+                error={read.error}
+                onRetry={() => void read.refetch()}
+                className="px-[var(--work-pad-x)] py-2.5"
+            />
         );
     }
 
@@ -1559,7 +1610,7 @@ function TriggerSettings() {
                 wide
             >
                 {config.isError ? (
-                    <ErrorNote error={config.error} />
+                    <ReadError error={config.error} onRetry={() => void config.refetch()} />
                 ) : (
                     <NoticePicker action="triggered" label="Notice" config={config.data} />
                 )}
@@ -1629,7 +1680,7 @@ function TriggerInstall({ focus, onDone }: TriggerTaskProps) {
 /**
  * A Mac with the daemon task: a quiet Uninstall that asks in place first (the kit's ConfirmPopover), because the trigger
  * checks and the reminders stop on this Mac. Escape or a press outside cancels; the progress runs on its Uninstall, and
- * a failure stays in the question with its reason and Try again.
+ * a failure stays in the question with its reason and Retry.
  */
 function TriggerUninstall({ focus, onDone }: TriggerTaskProps) {
     const client = useQueryClient();
@@ -1652,53 +1703,11 @@ function TriggerUninstall({ focus, onDone }: TriggerTaskProps) {
                 pendingLabel="Uninstalling"
                 successLabel="Uninstalled"
                 errorTitle="The trigger checks could not be uninstalled"
+                retryLabel="Retry"
                 onConfirm={() => writeTriggerTask(client, "triggersUninstall", onDone)}
             >
                 Uninstall
             </ConfirmPopover>
         </span>
-    );
-}
-
-function Group({ title, children }: { title: string; children: ReactNode }) {
-    return (
-        <section className="pt-5" aria-label={title}>
-            <h2 className="px-[var(--work-pad-x)] pb-1 text-[0.75rem] font-medium text-muted-foreground">{title}</h2>
-            <div className="border-t border-[var(--work-hairline)]">{children}</div>
-        </section>
-    );
-}
-
-interface SettingProps {
-    /** "triggers" and "reminders": a row of the machine file, which machineSet or a command changes. */
-    name: keyof WorkUiSettings | "theme" | "triggers" | "reminders";
-    label: string;
-    detail: string;
-    /** The control takes the whole width under the words (a set of chips). */
-    wide?: boolean;
-    children: ReactNode;
-}
-
-function Setting({ name, label, detail, wide = false, children }: SettingProps) {
-    const unread = name !== "theme" && name !== "triggers" && name !== "reminders" && NOT_READ_YET.has(name);
-
-    return (
-        <div
-            className={
-                wide
-                    ? "flex flex-col gap-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-3"
-                    : "flex items-center gap-6 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-2.5"
-            }
-            data-setting={name}
-        >
-            <div className="min-w-0 flex-1">
-                <p className="text-[0.8125rem] leading-5 font-medium">{label}</p>
-                <p className="text-[0.75rem] leading-4 text-muted-foreground">
-                    {detail}
-                    {unread && <span className="work-tone-warn"> No view reads it yet; the choice is kept.</span>}
-                </p>
-            </div>
-            <div className={wide ? "min-w-0" : "flex-none"}>{children}</div>
-        </div>
     );
 }

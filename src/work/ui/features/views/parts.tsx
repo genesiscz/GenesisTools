@@ -2,9 +2,11 @@
  * Pieces the view pages share: the detail beside the page (or over it), a project picker, and the open handler that
  * follows the "Where an item opens" setting.
  */
+import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@genesiscz/utils/ui/components/select";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
@@ -55,7 +57,10 @@ export function WithDetail({
     );
 }
 
-/** Every project or one: a native select, so it stays one line in the bar. */
+/** The choice of every project; a select item cannot hold the empty value. */
+const EVERY_PROJECT = "every-project";
+
+/** Every project or one, each with its label's icon, in one line of the bar. */
 export function ProjectSelect({
     value,
     onChange,
@@ -64,21 +69,30 @@ export function ProjectSelect({
     onChange: (next: string | undefined) => void;
 }) {
     const projects = useQuery(workQuery("projects", {}));
+    const listed = projects.data ?? [];
+    // A project the address names but the store no longer lists still shows as the choice, so the bar never goes blank.
+    const names = value !== undefined && value !== ALL && !listed.includes(value) ? [value, ...listed] : listed;
 
     return (
-        <select
-            aria-label="Project"
-            className="h-7 rounded-md border border-input bg-background px-1.5 text-xs"
-            value={value ?? ALL}
-            onChange={(event) => onChange(event.currentTarget.value === ALL ? undefined : event.currentTarget.value)}
+        <Select
+            value={value === undefined || value === ALL ? EVERY_PROJECT : value}
+            onValueChange={(next) => onChange(next === EVERY_PROJECT ? undefined : next)}
         >
-            <option value={ALL}>Every project</option>
-            {(projects.data ?? []).map((name) => (
-                <option key={name} value={name}>
-                    {name}
-                </option>
-            ))}
-        </select>
+            <SelectTrigger className="h-7 w-auto gap-1 text-xs hover:bg-[var(--work-wash)]" aria-label="Project">
+                <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+                <SelectItem value={EVERY_PROJECT}>Every project</SelectItem>
+                {names.map((name) => (
+                    <SelectItem key={name} value={name}>
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
+                            <LabelIcon kind="project" value={name} className="size-3.5" />
+                            <span className="truncate">{name}</span>
+                        </span>
+                    </SelectItem>
+                ))}
+            </SelectContent>
+        </Select>
     );
 }
 

@@ -3,9 +3,12 @@
  * the move a drop asks for, and the column list of the settings. No React here, so the test reads it directly.
  */
 
+import { dayKey, daysFrom } from "@app/work/ui/lib/dates";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { GRID_COLUMNS } from "@app/work/ui/lib/settings";
+import { TIME_DEFAULTS, timeVerdict } from "@app/work/ui/lib/time-tone";
 import { SafeJSON } from "@genesiscz/utils/json";
+import type { ItemState } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 
 export type GridColumn = (typeof GRID_COLUMNS)[number];
@@ -367,7 +370,7 @@ export function sortParam(sorting: readonly { id: string; desc: boolean }[]): st
 }
 
 /** The columns whose first press sorts newest or largest first: "what changed" is why a person sorts by them (W3-14). */
-export const DOWN_FIRST: readonly GridColumn[] = ["updated", "created", "stateSince", "estimate", "hours"];
+export const DOWN_FIRST: readonly GridColumn[] = ["updated", "created", "closed", "stateSince", "estimate", "hours"];
 
 /**
  * The next sort of a press on a column's name. A plain press makes the column the only key and turns it: its first
@@ -415,7 +418,10 @@ export function sortWords(column: GridColumn, desc: boolean): string {
         column === "created" ||
         column === "stateSince" ||
         column === "due" ||
-        column === "start"
+        column === "start" ||
+        column === "closed" ||
+        column === "waitingSince" ||
+        column === "snoozedUntil"
     ) {
         return desc ? "newest first" : "oldest first";
     }
@@ -559,33 +565,28 @@ export function withWidth(states: readonly ColumnState[], id: GridColumn, width:
     });
 }
 
-/** The days a day is "late" in: before today. */
-function dayOf(iso: string): string {
-    return iso.slice(0, 10);
-}
-
-/** The local day of a date as YYYY-MM-DD. */
-export function localDay(date: Date): string {
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-    return `${date.getFullYear()}-${month}-${day}`;
-}
-
-/** The group of a due day: "overdue", "today", "week", "later" or "" (none). An item that is closed is never overdue. */
-export function dueBucket(due: string | undefined, open: boolean, now: Date = new Date()): string {
+/**
+ * The group of a due day: "overdue", "today", "week", "later", "past" (closed, its day gone) or "" (none). Late and due
+ * today are the shared verdict's (`timeVerdict`), so a group and the tone of the day in its rows agree.
+ */
+export function dueBucket(due: string | undefined, state: ItemState, now: Date = new Date()): string {
     if (due === undefined) {
         return "";
     }
 
-    const today = localDay(now);
-    const week = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7));
-    const day = dayOf(due);
+    const verdict = timeVerdict({ kind: "due", at: due, state, options: TIME_DEFAULTS, now });
 
-    if (day < today) {
-        return open ? "overdue" : "past";
+    if (verdict.status === "overdue" || verdict.status === "today") {
+        return verdict.status;
     }
 
-    return day === today ? "today" : day <= week ? "week" : "later";
+    const ahead = daysFrom(due, now);
+
+    if (ahead === undefined) {
+        return "";
+    }
+
+    return ahead < 0 ? "past" : ahead === 0 ? "today" : ahead <= 7 ? "week" : "later";
 }
 
 /** The group of an estimate in hours: "hour", "half" (up to 4 h), "day" (up to 8 h), "days" (up to 24 h), "more" or "" (none). */
@@ -630,41 +631,19 @@ export function updatedBucket(ts: string, now: Date = new Date()): string {
         return "older";
     }
 
-    const today = localDay(now);
-    const weekAgo = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7));
-    const day = localDay(at);
+    const today = dayKey(now);
+    const weekAgo = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7));
+    const day = dayKey(at);
     return day >= today ? "today" : day > weekAgo ? "week" : "older";
 }
 
-/** The ref of an item's plan parent. The outline names it as `above` on a row placed under it. */
-export function parentOf(node: OutlineNode): string | undefined {
-    if (node.via === "parent" && node.above !== null) {
-        return node.above;
-    }
-
-    return node.parent ?? undefined;
-}
+/** The plan parent lives with the one path of an item (`components/item-path.ts`); the grid's callers read it here. */
+export { parentOf } from "@app/work/ui/components/item-path";
 
 /** The whole days since a time, at least 0. */
 export function daysSince(ts: string, now: Date = new Date()): number {
     const at = new Date(ts).getTime();
     return Number.isNaN(at) ? 0 : Math.max(0, Math.floor((now.getTime() - at) / 86_400_000));
-}
-
-/**
- * The days an item may stay in a state before the grid marks it as stale (M3-14), when the settings name none (their
- * `staleDays` has the same defaults). Other states never go stale.
- */
-export const STALE_DAYS: Partial<Record<string, number>> = { active: 3, fixed: 7, reopened: 2 };
-
-/** True when an item has stayed in its state longer than that state allows. */
-export function isStale(
-    node: Pick<OutlineNode, "state" | "stateSinceTs">,
-    now: Date = new Date(),
-    limits: Partial<Record<string, number>> = STALE_DAYS
-): boolean {
-    const limit = limits[node.state];
-    return limit !== undefined && daysSince(node.stateSinceTs, now) > limit;
 }
 
 /** The title is the row's name: it never hides. */

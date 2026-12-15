@@ -213,3 +213,160 @@ export function loadTone(hours: number, capacity: number): LoadTone {
 
     return hours > capacity ? "danger" : hours >= capacity * 0.8 ? "warn" : "ok";
 }
+
+/** The views of the workload page (round 4): hours per week, open items per person, and the open work with no plan. */
+export const WORKLOAD_VIEWS = ["hours", "items", "unestimated", "unplanned"] as const;
+export type WorkloadView = (typeof WORKLOAD_VIEWS)[number];
+
+export const WORKLOAD_VIEW_LABEL: Record<WorkloadView, string> = {
+    hours: "Hours",
+    items: "Items",
+    unestimated: "Not estimated",
+    unplanned: "Not planned",
+};
+
+/** The person of the lists for the rows of nobody, as the address writes it. */
+export const NOBODY = "none";
+
+/** Open work (spotted, open, active, reopened), each ref once; the project nodes are no items. */
+export function openWork(nodes: readonly OutlineNode[]): OutlineNode[] {
+    const seen = new Set<string>();
+
+    return nodes.filter((node) => {
+        if (node.type === "project" || !PLANNED.has(node.state) || seen.has(node.ref)) {
+            return false;
+        }
+
+        seen.add(node.ref);
+        return true;
+    });
+}
+
+/** Nothing open below it: its own estimate and days are its plan, where a parent's plan is its children's. */
+function isLeafWork(node: OutlineNode): boolean {
+    return node.rollup.open === 0;
+}
+
+function hasDay(node: OutlineNode): boolean {
+    return isDay(node.start) || isDay(node.due);
+}
+
+/** Open work with no estimate, at the bottom of the tree. An estimate of 0 hours is an estimate. */
+export function notEstimated(nodes: readonly OutlineNode[]): OutlineNode[] {
+    return openWork(nodes).filter((node) => isLeafWork(node) && node.estimate === undefined);
+}
+
+/** Open work with neither a start nor a due day, at the bottom of the tree. */
+export function notPlanned(nodes: readonly OutlineNode[]): OutlineNode[] {
+    return openWork(nodes).filter((node) => isLeafWork(node) && !hasDay(node));
+}
+
+/** The node belongs to this person of the rows; NOBODY matches the nodes nobody holds or nobody is named for. */
+export function isPersonOf(node: OutlineNode, by: LoadBy, person: string): boolean {
+    const who = personOf(node, by);
+    return person === NOBODY ? who === "" : who === person;
+}
+
+export interface CountRow {
+    /** The worker id or the owner name; "" for nobody. */
+    person: string;
+    /** Open items at the bottom of the tree; a parent counts through its open items. */
+    open: number;
+    active: number;
+    /** The estimated hours, counted as the hours view counts them. */
+    hours: number;
+    unestimated: number;
+    unplanned: number;
+}
+
+/** Who holds how many open items, and how many of them have no estimate or no day: the most open items first. */
+export function countRows(nodes: readonly OutlineNode[], by: LoadBy): CountRow[] {
+    const rows = new Map<string, CountRow>();
+    const rowOf = (person: string): CountRow => {
+        const found = rows.get(person);
+
+        if (found !== undefined) {
+            return found;
+        }
+
+        const row: CountRow = { person, open: 0, active: 0, hours: 0, unestimated: 0, unplanned: 0 };
+        rows.set(person, row);
+        return row;
+    };
+
+    for (const node of openWork(nodes)) {
+        if (!isLeafWork(node)) {
+            continue;
+        }
+
+        const row = rowOf(personOf(node, by));
+        row.open += 1;
+        row.active += node.state === "active" ? 1 : 0;
+        row.unestimated += node.estimate === undefined ? 1 : 0;
+        row.unplanned += hasDay(node) ? 0 : 1;
+    }
+
+    for (const load of workloadRows(nodes, by, [])) {
+        rowOf(load.person).hours += load.total;
+    }
+
+    return [...rows.values()].sort((a, b) => {
+        if ((a.person === "") !== (b.person === "")) {
+            return a.person === "" ? 1 : -1;
+        }
+
+        return b.open - a.open || b.hours - a.hours || a.person.localeCompare(b.person);
+    });
+}
+
+export interface PlanRow {
+    node: OutlineNode;
+    /** A parent shown only as the way to listed items below it. */
+    context: boolean;
+}
+
+/**
+ * The listed items in the outline's order, each under the parents above it, so the list reads as the tree it comes
+ * from. A parent comes once, before its first listed item; the project nodes are left out (the page heads each
+ * project itself).
+ */
+export function planTree(nodes: readonly OutlineNode[], listed: readonly OutlineNode[]): PlanRow[] {
+    const picked = new Set(listed.map((node) => node.ref));
+    const keys = new Set<string>();
+    const paths = new Set<string>();
+    const seen = new Set<string>();
+
+    for (const node of nodes) {
+        if (!picked.has(node.ref) || seen.has(node.ref)) {
+            continue;
+        }
+
+        seen.add(node.ref);
+        keys.add(node.key);
+        const parts = node.key.split(">");
+
+        for (let at = 1; at < parts.length; at += 1) {
+            paths.add(parts.slice(0, at).join(">"));
+        }
+    }
+
+    const shown = new Set<string>();
+
+    return nodes.flatMap((node): PlanRow[] => {
+        if (node.type === "project" || shown.has(node.ref)) {
+            return [];
+        }
+
+        if (keys.has(node.key)) {
+            shown.add(node.ref);
+            return [{ node, context: false }];
+        }
+
+        if (paths.has(node.key)) {
+            shown.add(node.ref);
+            return [{ node, context: true }];
+        }
+
+        return [];
+    });
+}

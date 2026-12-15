@@ -11,9 +11,59 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkChange } from "@genesiscz/utils/work/store/feed";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import { type Query, type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 export type LiveStatus = "connecting" | "live" | "offline";
+
+/**
+ * Failed tries in a row before the mark says the server is not reachable: about 9 s at the browser's own retry of 3 s,
+ * where "Connecting" used to stay for good while the server was stopped (X-11).
+ */
+export const OFFLINE_AFTER_FAILURES = 3;
+
+/** What the connection mark says beside its state: since when the server has not answered, the tries, and a retry. */
+export interface LiveDetail {
+    downSince: number | null;
+    failures: number;
+    retry: () => void;
+}
+
+const DETAIL_NONE: LiveDetail = { downSince: null, failures: 0, retry: () => {} };
+// One per tab: the live hook writes it, the mark reads it.
+let detailNow: LiveDetail = DETAIL_NONE;
+const detailListeners = new Set<() => void>();
+
+function setLiveDetail(next: LiveDetail): void {
+    if (
+        next.downSince === detailNow.downSince &&
+        next.failures === detailNow.failures &&
+        next.retry === detailNow.retry
+    ) {
+        return;
+    }
+
+    detailNow = next;
+
+    for (const listener of detailListeners) {
+        listener();
+    }
+}
+
+function subscribeDetail(listener: () => void): () => void {
+    detailListeners.add(listener);
+    return () => {
+        detailListeners.delete(listener);
+    };
+}
+
+/** Since when the stream has been down, how many tries failed, and the retry now (for the connection mark). */
+export function useLiveDetail(): LiveDetail {
+    return useSyncExternalStore(
+        subscribeDetail,
+        () => detailNow,
+        () => detailNow
+    );
+}
 
 /** Changes that arrive within this time mark the queries stale once. A burst of agent writes is one read. */
 export const LIVE_SETTLE_MS = 400;
@@ -137,6 +187,11 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
     useEffect(() => {
         let seq: number | null = null;
         let stream: FeedStatus = "connecting";
+        let failures = 0;
+        let downSince: number | null = null;
+        // The feed opens below; a retry before it is open does nothing.
+        let retry = (): void => {};
+        const retryNow = (): void => retry();
         let waiting = new Set<string>();
         let missed = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -180,11 +235,15 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
 
         const show = () => {
             if (!navigator.onLine) {
+                downSince ??= Date.now();
                 setStatus("offline");
+                setLiveDetail({ downSince, failures, retry: retryNow });
                 return;
             }
 
-            setStatus(stream === "open" ? "live" : stream === "closed" ? "offline" : "connecting");
+            const down = stream === "closed" || failures >= OFFLINE_AFTER_FAILURES;
+            setStatus(stream === "open" ? "live" : down ? "offline" : "connecting");
+            setLiveDetail({ downSince: stream === "open" ? null : downSince, failures, retry: retryNow });
         };
 
         // The browser says when the network goes and comes back; the stream itself can stay open for a while (W3-11).
@@ -229,9 +288,11 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
             onRemoteChange.current?.(change);
         };
 
-        const close = openWorkFeed((message) => {
+        const feed = openWorkFeed((message) => {
             if (message.kind === "status") {
                 stream = message.status;
+                failures = message.status === "open" ? 0 : (message.failures ?? failures);
+                downSince = message.status === "open" ? null : failures > 0 ? (downSince ?? Date.now()) : downSince;
                 show();
             } else if (message.kind === "hello") {
                 onHello(message.data);
@@ -240,8 +301,11 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
             }
         });
 
+        retry = feed.retry;
+
         return () => {
-            close();
+            feed.close();
+            setLiveDetail(DETAIL_NONE);
             clearTimeout(timer);
             hiddenRead.cancel();
             document.removeEventListener("visibilitychange", onShown);

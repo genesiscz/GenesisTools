@@ -3,6 +3,7 @@
  * range of a parent, the span of days the chart shows, the marks of its time scale, and where a dragged bar lands.
  * Every function is pure, so the layout and the drag are tested without a browser.
  */
+import { TIME_DEFAULTS, timeVerdict } from "@app/work/ui/lib/time-tone";
 import { OPEN_STATES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode, Rollup } from "@genesiscz/utils/work/tree";
 
@@ -224,7 +225,7 @@ export function buildRows(
             done: doneShare(node),
             parent,
             collapsed: folded,
-            late: options.today !== undefined && due !== undefined && due < options.today && isOpen(node),
+            late: options.today !== undefined && due !== undefined && pastDue(node, options.today),
             ...(conflict !== undefined ? { conflict } : {}),
         });
     }
@@ -483,6 +484,22 @@ export function timelineRange(marks: readonly TimelineMark[], today: number): Ti
 const monthLong = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
 const monthShort = new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" });
 const dayShort = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/**
+ * Past its due day by the shared verdict of every time (lib/time-tone.ts), so the timeline keeps no late rule of its
+ * own: an open item with a due day before today.
+ */
+function pastDue(node: OutlineNode, today: number): boolean {
+    if (node.due === undefined) {
+        return false;
+    }
+
+    // The verdict counts whole local days from a moment; noon of the day keeps it clear of either edge.
+    const now = new Date(`${isoOf(today)}T12:00:00`);
+    return (
+        timeVerdict({ kind: "due", at: node.due, state: node.state, options: TIME_DEFAULTS, now }).status === "overdue"
+    );
+}
 
 /** "Dec 8": the short label of a day. */
 export function dayLabel(day: number): string {

@@ -3,24 +3,29 @@
  * spot` does. The similar items of the project show while the title is typed (M3-17); "Seen again" comments on one of
  * them instead of filing a second report.
  */
+
+import { KeptLine } from "@app/work/ui/components/DraftLine";
+import { InlineError } from "@app/work/ui/components/Failure";
+import { LabelSelect } from "@app/work/ui/components/LabelSelect";
 import { ItemPickerPopover } from "@app/work/ui/components/pickers";
+import { isSeverity } from "@app/work/ui/features/create/draft";
 import { callWork } from "@app/work/ui/lib/api";
+import { useKeptFields } from "@app/work/ui/lib/drafts";
 import { useItem, workKeys, workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { pushUndo } from "@app/work/ui/lib/undo";
-import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { SEVERITIES, type Severity } from "@genesiscz/utils/work/model/vocab";
+import { SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Checkbox } from "@ui/arc/checkbox/checkbox";
 import { Input } from "@ui/arc/input/input";
-import { Select } from "@ui/arc/select/select";
 import { Textarea } from "@ui/arc/textarea/textarea";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { recordOf } from "./replies";
 import { madeNote, reasonsOf, UNDO_DROP_WHY, useOpenItem } from "./run";
 import { SimilarItems } from "./SimilarItems";
+import { WhyOff } from "./WhyOff";
 
 const SPOT_TYPES = ["bug", "incident", "risk", "limit", "idea", "cleanup", "test", "task"] as const;
 type SpotType = (typeof SPOT_TYPES)[number];
@@ -28,10 +33,6 @@ const NOT_JUDGED = "none";
 
 function isSpotType(value: string): value is SpotType {
     return (SPOT_TYPES as readonly string[]).includes(value);
-}
-
-function isSeverity(value: string): value is Severity {
-    return (SEVERITIES as readonly string[]).includes(value);
 }
 
 export function SpotDialog({
@@ -44,15 +45,17 @@ export function SpotDialog({
     onClose: () => void;
 }) {
     const client = useQueryClient();
-    const ids = useId();
     const openItem = useOpenItem();
     const projects = useQuery(workQuery("projects", {}));
     const [project, setProject] = useState(startProject ?? "");
-    const [title, setTitle] = useState(startTitle ?? "");
+    // The typed text survives Escape, a click outside, Cancel and a reload; a filed spot or a comment clears it.
+    const kept = useKeptFields(
+        `spot:${startProject ?? ""}`,
+        { title: startTitle ?? "", where: "", why: "", userSees: "" },
+        startTitle !== undefined
+    );
+    const { title, where, why, userSees } = kept.values;
     const [type, setType] = useState<SpotType>("bug");
-    const [where, setWhere] = useState("");
-    const [why, setWhy] = useState("");
-    const [userSees, setUserSees] = useState("");
     const [severity, setSeverity] = useState<string>(NOT_JUDGED);
     const [existedBefore, setExistedBefore] = useState(false);
     const [production, setProduction] = useState(false);
@@ -61,6 +64,13 @@ export function SpotDialog({
     const [busy, setBusy] = useState(false);
     const [failure, setFailure] = useState<string>();
     const blocked = busy || title.trim() === "" || project === "";
+    const whyOff = busy
+        ? undefined
+        : title.trim() === ""
+          ? "Write what you saw first."
+          : project === ""
+            ? "Pick a project first."
+            : undefined;
 
     const words = (): string =>
         [
@@ -79,6 +89,7 @@ export function SpotDialog({
         try {
             await writeWork(client, "comment", { params: { ref, text: words() }, call: { project: rowProject } });
             madeNote("Added as a comment on the item you found", () => openItem(ref, rowProject), false);
+            kept.clear();
             onClose();
         } catch (error) {
             setFailure(reasonsOf(error));
@@ -128,6 +139,7 @@ export function SpotDialog({
                 `Filed "${title.trim()}" as spotted; it waits in triage`,
                 ref === undefined ? undefined : () => openItem(ref, project)
             );
+            kept.clear();
             onClose();
         } catch (error) {
             setFailure(reasonsOf(error));
@@ -157,12 +169,13 @@ export function SpotDialog({
                 }}
             >
                 <ModalBody>
+                    <KeptLine field={kept} words="Not filed yet: your spot from" discardTitle="Empty the fields" />
                     <Input
                         label="What you saw"
                         value={title}
                         autoFocus
                         placeholder="The invoice PDF cuts the total on a narrow screen"
-                        onChange={(event) => setTitle(event.target.value)}
+                        onChange={(event) => kept.set({ title: event.target.value })}
                     />
                     <SimilarItems
                         project={project}
@@ -180,58 +193,52 @@ export function SpotDialog({
                         )}
                     />
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                        <Input
+                        <LabelSelect
+                            kind="project"
                             label="Project"
-                            list={`${ids}-projects`}
                             value={project}
+                            values={projects.data ?? []}
                             placeholder="Pick a project"
-                            onChange={(event) => setProject(event.target.value.trim())}
+                            allowNew
+                            onChange={(next) => setProject(next.trim())}
                         />
-                        <datalist id={`${ids}-projects`}>
-                            {(projects.data ?? []).map((name) => (
-                                <option key={name} value={name} />
-                            ))}
-                        </datalist>
-                        <Select
+                        <LabelSelect
+                            kind="type"
                             label="Kind"
                             value={type}
-                            options={SPOT_TYPES.map((entry) => ({ value: entry, label: typeFace(entry).label }))}
-                            onValueChange={(value) => {
+                            values={SPOT_TYPES}
+                            onChange={(value) => {
                                 if (isSpotType(value)) {
                                     setType(value);
                                 }
                             }}
                         />
-                        <Select
+                        <LabelSelect
+                            kind="severity"
                             label="Severity"
                             value={severity}
-                            options={[
-                                { value: NOT_JUDGED, label: "Not judged" },
-                                ...SEVERITIES.map((entry) => ({
-                                    value: entry,
-                                    label: severityFace(entry)?.label ?? entry,
-                                })),
-                            ]}
-                            onValueChange={setSeverity}
+                            values={SEVERITIES}
+                            none={{ value: NOT_JUDGED, label: "Not judged" }}
+                            onChange={setSeverity}
                         />
                     </div>
                     <Input
                         label="Where"
                         value={where}
                         placeholder="src/invoice/pdf.ts:42, or the screen"
-                        onChange={(event) => setWhere(event.target.value)}
+                        onChange={(event) => kept.set({ where: event.target.value })}
                     />
                     <Textarea
                         label="Why it is wrong"
                         rows={2}
                         value={why}
-                        onChange={(event) => setWhy(event.target.value)}
+                        onChange={(event) => kept.set({ why: event.target.value })}
                     />
                     <Textarea
                         label="What a user sees"
                         rows={2}
                         value={userSees}
-                        onChange={(event) => setUserSees(event.target.value)}
+                        onChange={(event) => kept.set({ userSees: event.target.value })}
                     />
                     <div className="flex flex-wrap items-center gap-4">
                         <Checkbox
@@ -258,13 +265,9 @@ export function SpotDialog({
                             />
                         </span>
                     </div>
-                    {failure !== undefined && (
-                        <p role="alert" className={`m-0 text-xs ${toneClass("danger")}`}>
-                            {failure}
-                        </p>
-                    )}
+                    {failure !== undefined && <InlineError error={failure} className="m-0" />}
                 </ModalBody>
-                <ModalFooter>
+                <ModalFooter hint={<WhyOff why={whyOff} />}>
                     <Button variant="ghost" onClick={onClose} disabled={busy}>
                         Cancel
                     </Button>

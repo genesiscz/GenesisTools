@@ -1,6 +1,7 @@
 import { AddFilter } from "@app/work/ui/features/filters/AddFilter";
 import { BulkActions } from "@app/work/ui/features/filters/BulkActions";
 import { DueRange } from "@app/work/ui/features/filters/DueRange";
+import { toolbarChips } from "@app/work/ui/features/filters/FilterValue";
 import { useFilterFields } from "@app/work/ui/features/filters/fields";
 import styles from "@app/work/ui/features/filters/filter-bar.module.css";
 import {
@@ -13,8 +14,8 @@ import {
 } from "@app/work/ui/features/filters/filters";
 import { ItemKeys } from "@app/work/ui/features/filters/ItemKeys";
 import { SavedViews } from "@app/work/ui/features/filters/SavedViews";
+import { useGridOutline } from "@app/work/ui/features/grid/data";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
-import { useOutline } from "@app/work/ui/lib/hooks";
 import { useWorkKeys } from "@app/work/ui/lib/keys";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { FilterToolbar } from "@ui/arc/filter-toolbar/filter-toolbar";
@@ -29,7 +30,8 @@ const QUERY_SETTLE_MS = 250;
 /**
  * The filter of the workspace. Every control writes the URL through `onSearchChange`, so a filtered address opened
  * in another tab shows the same rows. It also holds the bulk bar of the selection, the view and filter keys, and the
- * keys that act on one item.
+ * keys that act on one item. The page across projects mounts it with `project === ""`: the same chips, words and
+ * address parameters, read from every project (one filter bar per family of lists).
  */
 export function FilterBar(props: FilterBarProps) {
     const { project, search, onSearchChange } = props;
@@ -38,7 +40,8 @@ export function FilterBar(props: FilterBarProps) {
     const { specs, underName } = useFilterFields(project, search);
     const [adding, setAdding] = useState(false);
     const chips = filterChips(search, { under: underName });
-    const rows = useOutline(project, search);
+    const allProjects = project === "";
+    const rows = useGridOutline(project, search, allProjects);
     // The rows of the last search stay while the next read runs; this says so instead of showing them as the answer.
     const busy = rows.isFetching && rows.isPlaceholderData;
     const openHidden =
@@ -55,7 +58,8 @@ export function FilterBar(props: FilterBarProps) {
         "add-filter": () => setAdding(true),
         "view-tree": () => onSearchChange({ view: "tree" }),
         "view-list": () => onSearchChange({ view: "list" }),
-        "view-board": () => onSearchChange({ view: "board" }),
+        // The page across projects has no board.
+        ...(allProjects ? {} : { "view-board": () => onSearchChange({ view: "board" }) }),
         "view-timeline": () => onSearchChange({ view: "timeline" }),
     });
 
@@ -73,7 +77,7 @@ export function FilterBar(props: FilterBarProps) {
             <div className={styles.filters}>
                 <FilterToolbar
                     label="Filters"
-                    filters={chips}
+                    filters={toolbarChips(chips)}
                     onRemove={(id) => {
                         if (isFilterChipId(id)) {
                             // Where the setting shows closed items, the address must say "hide them".

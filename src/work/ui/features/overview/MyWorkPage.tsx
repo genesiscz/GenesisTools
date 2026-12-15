@@ -1,11 +1,15 @@
-import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { ReadError } from "@app/work/ui/components/Failure";
+import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
+import { LoadingRows } from "@app/work/ui/components/notes";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
-import { WAIT_KIND_LABEL, waitAge, waitSaid } from "@app/work/ui/features/detail/waits-model";
-import { formatDate } from "@app/work/ui/lib/dates";
+import { TimeCell } from "@app/work/ui/components/TimeCell";
+import { CreateAction } from "@app/work/ui/features/create";
+import { WAIT_KIND_LABEL, waitSaid } from "@app/work/ui/features/detail/waits-model";
 import { workQuery } from "@app/work/ui/lib/hooks";
-import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
-import { cn } from "@genesiscz/utils/ui/lib/utils";
+import { labelWords } from "@app/work/ui/lib/labels";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { EmptyState } from "@genesiscz/utils/ui/vitrinka/layout/empty-state";
+import { ITEM_STATES, isOneOf } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -18,7 +22,7 @@ const OUTLINE_LIMIT = 20000;
 const CREATED_LIMIT = 500;
 
 const TAB_EMPTY: Record<MyWorkTab, string> = {
-    active: "You hold no active item. Pick a row in any view and press A to claim it.",
+    active: "You hold no active item. Claim one with A on a row, or pick one that is ready to start.",
     asked: "Nothing waits for you. An item shows here when its Waiting for names owner or me.",
     waits: "No agent waits for your confirm.",
     created: "Nothing you created is open.",
@@ -77,12 +81,26 @@ export function MyWorkPage({ tab, onTab }: MyWorkPageProps) {
                     }))}
                 />
             </header>
-            {outline.isError && <ErrorNote error={outline.error} />}
-            {created.isError && <ErrorNote error={created.error} />}
+            {outline.isError && <ReadError error={outline.error} onRetry={() => void outline.refetch()} />}
+            {created.isError && <ReadError error={created.error} onRetry={() => void created.refetch()} />}
             {tabs === undefined ? (
                 <LoadingRows />
             ) : tabs[tab].length === 0 ? (
-                <EmptyState className="py-12" glyph={<UserRound />} title="Nothing here" hint={TAB_EMPTY[tab]} />
+                <EmptyState
+                    className="py-12"
+                    glyph={<UserRound />}
+                    title="Nothing here"
+                    hint={TAB_EMPTY[tab]}
+                    action={
+                        tab === "active" ? (
+                            <Link to="/all" search={{ ready: true }} className="work-link">
+                                Pick one that is ready to start
+                            </Link>
+                        ) : tab === "created" ? (
+                            <CreateAction label="New item" prefill={{}} />
+                        ) : undefined
+                    }
+                />
             ) : (
                 byProject(tabs[tab]).map(([project, nodes]) => (
                     <section key={project} className="pt-3" aria-label={project} data-project={project}>
@@ -90,9 +108,9 @@ export function MyWorkPage({ tab, onTab }: MyWorkPageProps) {
                             <Link
                                 to="/p/$project"
                                 params={{ project }}
-                                className="text-[0.8125rem] font-medium hover:underline"
+                                className="inline-flex min-w-0 text-[0.8125rem] font-medium hover:underline"
                             >
-                                {project}
+                                <LabelChip kind="project" value={project} />
                             </Link>
                             <span className="work-count">{nodes.length}</span>
                         </div>
@@ -114,8 +132,8 @@ export function MyWorkPage({ tab, onTab }: MyWorkPageProps) {
 }
 
 function MyWorkRow({ node, showWait }: { node: OutlineNode; showWait: boolean }) {
-    const face = typeFace(node.type);
-    const Icon = face.icon;
+    const { settings } = useWorkSettings();
+    const state = isOneOf(ITEM_STATES, node.state) ? node.state : "open";
 
     return (
         <Link
@@ -126,26 +144,31 @@ function MyWorkRow({ node, showWait }: { node: OutlineNode; showWait: boolean })
             data-item={node.ref}
         >
             <StateGlyph state={node.state} />
-            <span className="work-glyph" title={face.label}>
-                <Icon className={cn("size-3.5", toneClass(face.tone))} />
+            <span className="work-glyph" title={labelWords("type", node.type)}>
+                <LabelIcon kind="type" value={node.type} />
             </span>
             <span className="work-ref">{node.ref}</span>
             <span className="work-row-title" title={node.title}>
                 {node.title}
             </span>
             {showWait && node.waiting !== undefined && (
-                <span className="work-count flex-none whitespace-nowrap" title={waitSaid(node.waiting)} data-wait="">
-                    {WAIT_KIND_LABEL[node.waiting.what].toLowerCase()} · {waitAge(node.waiting.since)}
+                <span className="work-count flex flex-none items-baseline gap-1 whitespace-nowrap" data-wait="">
+                    <span title={waitSaid(node.waiting)}>{WAIT_KIND_LABEL[node.waiting.what].toLowerCase()} ·</span>
+                    <TimeCell at={node.waiting.since} kind="waitingSince" state={state} options={settings.time} />
                 </span>
             )}
             {node.due !== undefined && (
-                <span className="work-count flex-none whitespace-nowrap" title={`Due ${node.due}`}>
-                    due {formatDate(node.due, "relative")}
+                <span className="work-count flex flex-none items-baseline gap-1 whitespace-nowrap">
+                    due <TimeCell at={node.due} kind="due" state={state} options={settings.time} />
                 </span>
             )}
-            <span className="work-count w-20 flex-none whitespace-nowrap text-end" title={node.updatedTs}>
-                {formatDate(node.updatedTs, "relative")}
-            </span>
+            <TimeCell
+                at={node.updatedTs}
+                kind="updated"
+                state={state}
+                options={settings.time}
+                className="work-count w-20 flex-none whitespace-nowrap text-end"
+            />
         </Link>
     );
 }

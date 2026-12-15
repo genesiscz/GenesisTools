@@ -1,11 +1,15 @@
 /**
  * The state cell: the state's mark and word, and a menu of the verbs the store takes from that state. A verb that
  * needs words (finish takes a proof, drop and reopen a reason) asks for them in the same menu, so no click changes
- * the state of an item by accident.
+ * the state of an item by accident. The words are the item's draft for that verb (`lib/drafts`), the same one its
+ * dialog shows: a close of the menu and a reload keep them, and only a move that went through throws them away.
  */
+import { KeptLine } from "@app/work/ui/components/DraftLine";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
+import { verbKept, verbMissing } from "@app/work/ui/components/verb-words";
 import { useGridContext } from "@app/work/ui/features/grid/context";
 import type { WorkInput } from "@app/work/ui/lib/api";
+import { clearDraft, useKeptField, verbField } from "@app/work/ui/lib/drafts";
 import { type StateVerb, useStateVerb } from "@app/work/ui/lib/hooks";
 import { blockedSentence, blockersOf } from "@app/work/ui/lib/outline";
 import { allowedVerbs, verbLabel } from "@app/work/ui/lib/verbs";
@@ -50,15 +54,22 @@ function VerbRun<V extends StateVerb>({
     const { reportError } = useGridContext();
     // On the page across projects each row writes to its own project.
     const run = useStateVerb(verb, node.project);
+    const missing = VERB_WORDS[verb] !== undefined && words.trim().length === 0 ? verbMissing(verb) : undefined;
 
     return (
         <button
             type="submit"
             className={ITEM_CLASS}
-            disabled={run.isPending || (VERB_WORDS[verb] !== undefined && words.trim().length === 0)}
+            disabled={run.isPending || missing !== undefined}
+            title={missing}
             onClick={(event) => {
                 event.preventDefault();
-                run.mutate({ params: VERB_PARAMS[verb](node.ref, words.trim()) }, { onError: reportError });
+                // The promise outlives the menu, which closes at once: the refusal is still reported, and the kept words
+                // go only when the move went through.
+                run.mutateAsync({ params: VERB_PARAMS[verb](node.ref, words.trim()) }).then(
+                    () => clearDraft(node.ref, verbField(verb)),
+                    reportError
+                );
                 onDone();
             }}
         >
@@ -68,7 +79,8 @@ function VerbRun<V extends StateVerb>({
 }
 
 function VerbWords({ verb, node, onDone }: { verb: StateVerb; node: OutlineNode; onDone: () => void }) {
-    const [words, setWords] = useState("");
+    const kept = useKeptField(node.ref, verbField(verb));
+    const words = kept.text;
 
     return (
         <form className="flex flex-col gap-1 p-1" onSubmit={(event: FormEvent) => event.preventDefault()}>
@@ -80,9 +92,11 @@ function VerbWords({ verb, node, onDone }: { verb: StateVerb; node: OutlineNode;
                 // The menu opened for these words, so the field takes the focus at once.
                 autoFocus
                 value={words}
-                onChange={(event) => setWords(event.currentTarget.value)}
+                onChange={(event) => kept.set(event.currentTarget.value)}
                 className="rounded-sm border border-input bg-transparent px-2 py-1 text-sm outline-none focus-visible:border-ring"
             />
+            {words.trim().length === 0 && <p className="m-0 px-1 text-xs text-muted-foreground">{verbMissing(verb)}</p>}
+            <KeptLine field={kept} words={verbKept(verb)} e2e="work-verb-draft" />
             <VerbRun verb={verb} node={node} words={words} onDone={onDone} />
         </form>
     );

@@ -3,6 +3,8 @@
  * stale. A write shows its effect in the cached outlines at once, and a refused write puts the old rows back and
  * throws the store's own diagnostics.
  */
+import { parentOf } from "@app/work/ui/components/item-path";
+import { workerWords } from "@app/work/ui/components/worker-words";
 import {
     callWork,
     callWorkLoose,
@@ -21,6 +23,7 @@ import type { Reply } from "@genesiscz/utils/output/reply";
 import type { WorkMethodName } from "@genesiscz/utils/work/api";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
 import type { CloseCheck, WaitingFor } from "@genesiscz/utils/work/model/item";
+import type { SessionRow } from "@genesiscz/utils/work/sessions";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import {
     keepPreviousData,
@@ -234,7 +237,56 @@ export function editInverse(
     return before;
 }
 
-function editLabel(title: string, params: Record<string, unknown>): string {
+/** The sessions any face of this tab has read, for the words of a notice; empty before the first read. */
+function sessionsInCache(client: QueryClient): SessionRow[] {
+    for (const [, rows] of client.getQueriesData<SessionRow[] | null>({ queryKey: ["work-sessions"] })) {
+        if (rows !== undefined && rows !== null && rows.length > 0) {
+            return rows;
+        }
+    }
+
+    return [];
+}
+
+/** An item's title from what this tab holds (its read, the outlines), else its ref. */
+function titleInCache(client: QueryClient, ref: string): string {
+    const shown = client.getQueryData<WorkResults["show"]>(workKeys.method("show", { ref }));
+    return shown?.item.title ?? placeInCache(client, ref)?.title ?? ref;
+}
+
+/**
+ * One value of an edit in the words of the screen: a person or a session by name, a day in the app's day format, the
+ * parent by its title. Never a session's whole id or an ISO date (V-05).
+ */
+function valueWords(client: QueryClient, key: string, value: unknown): string {
+    if (value === null || value === undefined || value === "") {
+        return "none";
+    }
+
+    if ((key === "assignee" || key === "for") && typeof value === "string") {
+        return workerWords(value, sessionsInCache(client));
+    }
+
+    if ((key === "start" || key === "due") && typeof value === "string") {
+        return formatDate(value, "day");
+    }
+
+    if (key === "estimate" && typeof value === "number") {
+        return `${value} h`;
+    }
+
+    if (key === "parent" && typeof value === "string") {
+        return `"${titleInCache(client, value)}"`;
+    }
+
+    return String(value);
+}
+
+function editLabel(
+    title: string,
+    params: Record<string, unknown>,
+    words: (key: string, value: unknown) => string
+): string {
     const keys = Object.keys(params).filter((key) => key !== "ref");
     const only = keys.length === 1 ? keys[0] : undefined;
 
@@ -246,10 +298,15 @@ function editLabel(title: string, params: Record<string, unknown>): string {
         return `Close check of "${title}" changed`;
     }
 
+    if (only === "assignee") {
+        const value = params.assignee;
+        return value === null || value === undefined || value === ""
+            ? `Assignee of "${title}" cleared`
+            : `Gave "${title}" to ${words(only, value)}`;
+    }
+
     if (only !== undefined && only !== "body" && only !== "acceptance" && only !== "tags") {
-        const value = params[only];
-        const shown = value === null || value === undefined ? "none" : String(value);
-        return `${FIELD_LABEL[only] ?? only} of "${title}" set to ${shown}`;
+        return `${FIELD_LABEL[only] ?? only} of "${title}" set to ${words(only, params[only])}`;
     }
 
     return only !== undefined ? `${FIELD_LABEL[only] ?? only} of "${title}" changed` : `"${title}" edited`;
@@ -269,8 +326,10 @@ function placeInCache(
             continue;
         }
 
-        const parent = node.parent ?? null;
-        const siblings = nodes.filter((other) => (other.parent ?? null) === parent && other.depth === node.depth);
+        // The outline names a row's parent by where it places it (above and via), not by a parent field: a read of
+        // `node.parent` found nothing, and the undo of a reorder moved the item to the project's top (X-01).
+        const parent = parentOf(node) ?? null;
+        const siblings = nodes.filter((other) => (parentOf(other) ?? null) === parent && other.depth === node.depth);
         const index = siblings.findIndex((other) => other.ref === ref);
         return { title: node.title, parent, above: siblings[index - 1]?.ref, below: siblings[index + 1]?.ref };
     }
@@ -385,7 +444,11 @@ export async function planUndo(
         const before = editInverse(shown, params);
         return before === undefined
             ? undefined
-            : () => ({ label: editLabel(shown.item.title, params), undo: write("edit", { ref, ...before }), redo });
+            : () => ({
+                  label: editLabel(shown.item.title, params, (key, value) => valueWords(client, key, value)),
+                  undo: write("edit", { ref, ...before }),
+                  redo,
+              });
     }
 
     if (method === "move" && ref !== undefined) {
@@ -410,7 +473,9 @@ export async function planUndo(
     if ((method === "link" || method === "unlink") && ref !== undefined) {
         const other = method === "link" ? "unlink" : "link";
         const word = method === "link" ? "Linked" : "Unlinked";
-        return () => ({ label: `${word} ${ref} and ${String(params.to)}`, undo: write(other, params), redo });
+        // The two items by their titles, never their refs (V-05).
+        const named = `"${titleInCache(client, ref)}" and "${titleInCache(client, String(params.to))}"`;
+        return () => ({ label: `${word} ${named}`, undo: write(other, params), redo });
     }
 
     if ((method === "trigger" || method === "untrigger") && ref !== undefined) {

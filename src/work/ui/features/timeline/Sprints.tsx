@@ -3,8 +3,8 @@
  * changes and deletes them. A sprint is a named span of days; two sprints of one project never share a day, and the
  * store refuses an overlap with the name of the sprint it would cover. Every write can be undone.
  */
+import { InlineError } from "@app/work/ui/components/Failure";
 import { DateField } from "@app/work/ui/components/pickers";
-import { InlineError } from "@app/work/ui/features/detail/parts";
 import { formatDate, rangeOf } from "@app/work/ui/lib/dates";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
@@ -131,7 +131,9 @@ function SprintManager({ project, sprints }: { project: string; sprints: readonl
                         >
                             <span className="min-w-0 flex-1">
                                 <span className="flex items-center gap-2 text-[0.8125rem] font-medium">
-                                    <span className="min-w-0 truncate">{sprint.name}</span>
+                                    <span className="min-w-0 truncate" title={sprint.name}>
+                                        {sprint.name}
+                                    </span>
                                     {sprint.current && (
                                         <span className="shrink-0 rounded-sm bg-[var(--work-wash-strong)] px-1 text-xs font-normal">
                                             now
@@ -212,7 +214,7 @@ function SprintForm({
         }
 
         if (both === undefined) {
-            setProblem("Give its first and last day, as dec 15 - dec 26.");
+            setProblem("Pick its first and last day in the day field above.");
             return;
         }
 

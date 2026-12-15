@@ -76,6 +76,8 @@ export const workSearchSchema = z.object({
     waiting: listOf(z.string().check(z.minLength(1))),
     /** Who should do it, without case: "me", "any" (every assigned item), "none" (nobody assigned) or a name; several: any. */
     assignee: listOf(z.string().check(z.minLength(1))),
+    /** About a person (w_o3zg6wel): given to them, for them, waiting for them, or named in the text or a comment. */
+    about: listOf(z.string().check(z.minLength(1))),
     /** Snoozed items: absent hides the ones snoozed until a later day, "show" lists them too, "only" lists only them. */
     snoozed: z.catch(z.optional(z.enum(["show", "only"])), undefined),
     /** Only the waits open at least this many days. */

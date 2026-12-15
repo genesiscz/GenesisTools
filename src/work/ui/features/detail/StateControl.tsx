@@ -1,4 +1,5 @@
 /** The state of an item and the verbs its state allows. A refused verb shows the store's words. */
+import { failureWords, InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { VerbDialog } from "@app/work/ui/features/board/VerbDialog";
@@ -10,22 +11,26 @@ import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Ban } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
-import { allowedVerbs, newestBlockedBy } from "./model";
-import { InlineError } from "./parts";
+import { type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { allowedVerbs } from "./model";
 
-/** The verbs that need words from the person: the proof of a finish, the reason of a drop or a reopen. */
-type TextVerb = "finish" | "drop" | "reopen";
+/**
+ * The verbs that ask the person for words: the proof of a finish, the reason of a drop or a reopen, and the optional
+ * note of a confirm (what was checked).
+ */
+type TextVerb = "finish" | "drop" | "reopen" | "confirm";
 
 function asksWords(verb: StateVerb): verb is TextVerb {
-    return verb === "finish" || verb === "drop" || verb === "reopen";
+    return verb === "finish" || verb === "drop" || verb === "reopen" || verb === "confirm";
 }
 
 function verbParams(verb: StateVerb, ref: string, said: string, commits: string[]) {
     switch (verb) {
         case "accept":
-        case "confirm":
             return { refs: [ref] };
+        case "confirm":
+            return said.length > 0 ? { refs: [ref], note: said } : { refs: [ref] };
         case "drop":
             return { refs: [ref], why: said };
         case "finish":
@@ -59,7 +64,9 @@ function loadedBlockedBy(client: QueryClient, ref: string): number | undefined {
 function useLoadedBlockedBy(ref: string): number | undefined {
     const client = useQueryClient();
     const read = () => loadedBlockedBy(client, ref);
-    return useSyncExternalStore((listener) => client.getQueryCache().subscribe(listener), read, read);
+    // One subscription for the life of the control: a new function per render made React subscribe again each time.
+    const subscribe = useCallback((listener: () => void) => client.getQueryCache().subscribe(listener), [client]);
+    return useSyncExternalStore(subscribe, read, read);
 }
 
 export function StateControl({
@@ -86,36 +93,50 @@ export function StateControl({
         enabled: loaded === undefined,
     });
     const blockedBy = loaded ?? own.data ?? 0;
+    // A verb's warning and its failure go to a row of their own under the controls, so no button grows or moves (X-05).
+    const [notes, setNotes] = useState<HTMLDivElement | null>(null);
 
     return (
-        <div className="flex flex-wrap items-center gap-2" data-field="state">
-            <span className="inline-flex items-center gap-1 text-[0.8125rem]">
-                <StateGlyph state={state} />
-                {stateFace(state).label}
-            </span>
-            <BlockedBadge blockedBy={blockedBy} outside={outside} itemRef={itemRef} />
-            {verbs.length === 0 ? (
-                <span className="text-xs text-muted-foreground">No verb leaves this state.</span>
-            ) : (
-                verbs.map((verb) => (
-                    <VerbButton
-                        key={verb}
-                        verb={verb}
-                        state={state}
-                        itemRef={itemRef}
-                        title={title}
-                        project={project}
-                        blockedBy={blockedBy}
-                        outside={outside}
-                    />
-                ))
-            )}
+        <div className="flex flex-col gap-1" data-field="state">
+            <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[0.8125rem]">
+                    <StateGlyph state={state} />
+                    {stateFace(state).label}
+                </span>
+                <BlockedBadge blockedBy={blockedBy} outside={outside} itemRef={itemRef} />
+                {verbs.length === 0 ? (
+                    // Every state the store has today leaves by a verb: a state this page does not know comes from a newer
+                    // store, and a reload brings the page that knows it.
+                    <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                        This page does not know how to change this state yet.
+                        <Button size="sm" variant="ghost" onClick={() => window.location.reload()}>
+                            Reload the page
+                        </Button>
+                    </span>
+                ) : (
+                    verbs.map((verb) => (
+                        <VerbButton
+                            key={verb}
+                            verb={verb}
+                            state={state}
+                            itemRef={itemRef}
+                            title={title}
+                            project={project}
+                            blockedBy={blockedBy}
+                            outside={outside}
+                            notes={notes}
+                        />
+                    ))
+                )}
+            </div>
+            <div ref={setNotes} className="flex flex-col gap-0.5 empty:hidden" data-state-notes="" />
         </div>
     );
 }
 
+/** The words of a failed verb for its dialog: "Not saved:" and the store's words, or what an unreachable server lost. */
 function messageOf(error: unknown): string | null {
-    return error === null || error === undefined ? null : error instanceof Error ? error.message : String(error);
+    return error === null || error === undefined ? null : failureWords(error);
 }
 
 function VerbButton({
@@ -126,6 +147,7 @@ function VerbButton({
     project,
     blockedBy,
     outside,
+    notes,
 }: {
     verb: StateVerb;
     state: string;
@@ -134,6 +156,8 @@ function VerbButton({
     project: string;
     blockedBy: number;
     outside: number;
+    /** The row under the controls where this verb's warning and failure show. */
+    notes: HTMLElement | null;
 }) {
     const write = useStateVerb(verb, project);
     const [open, setOpen] = useState(false);
@@ -152,12 +176,24 @@ function VerbButton({
     };
 
     if (!asksWords(verb)) {
+        const said: ReactNode = (
+            <>
+                {guarded && warned && (
+                    <span className="work-tone-danger text-xs" role="status" data-e2e="work-claim-blocked">
+                        {`${blockedSentence(blockedBy, outside)}. Claim it anyway?`}
+                    </span>
+                )}
+                {/* Nothing was typed for this verb, so the line promises no kept words. */}
+                <InlineError error={write.error} onRetry={retryOf(write)} typed={false} className="mt-0" />
+            </>
+        );
+
         return (
-            <span className="inline-flex flex-col">
+            <>
                 <Button
                     size="sm"
                     variant="secondary"
-                    disabled={write.isPending}
+                    reason={write.isPending ? "Saving…" : undefined}
                     onClick={() => {
                         if (guarded && !warned) {
                             setWarned(true);
@@ -169,13 +205,8 @@ function VerbButton({
                 >
                     {guarded && warned ? "Claim anyway" : verbLabel(verb, state)}
                 </Button>
-                {guarded && warned && (
-                    <span className="work-tone-danger text-xs" role="status" data-e2e="work-claim-blocked">
-                        {`${blockedSentence(blockedBy, outside)}. Claim it anyway?`}
-                    </span>
-                )}
-                <InlineError error={write.error} />
-            </span>
+                {notes !== null && createPortal(said, notes)}
+            </>
         );
     }
 

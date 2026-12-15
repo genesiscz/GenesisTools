@@ -41,9 +41,26 @@ export function mentionAt(before: string): MentionQuery | null {
     return { trigger, query: found[2], length: found[1].length + found[2].length };
 }
 
-/** The address a person mention links to: the owner's own work, or the workers page. */
+/** A mention of a session, as the @ list writes it: the harness word and the session's short id ("claude-code-3f4e9da4"). */
+const SESSION_MENTION = /^\S+?-([0-9a-f]{8})$/i;
+
+/**
+ * The address a person mention links to (W-10): the owner's own work; a session's card on the Workers page, filtered to
+ * its short id; anyone else's items on every project, by the list's about filter (w_o3zg6wel): given to them, for them,
+ * waiting for them, or named in a text or a comment. The page shows the filter as a chip "About dana".
+ */
 export function personHref(name: string): string {
-    return OWNER_NAMES.includes(name.toLowerCase()) ? "/me" : "/workers";
+    if (OWNER_NAMES.includes(name.toLowerCase())) {
+        return "/me";
+    }
+
+    const session = SESSION_MENTION.exec(name);
+    return session !== null ? `/workers?q=${encodeURIComponent(session[1])}` : `/all?about=${encodeURIComponent(name)}`;
+}
+
+/** True for an address that personHref gives: the link stays in this tab and reads as a mention. */
+export function isPersonHref(href: string): boolean {
+    return href === "/me" || href.startsWith("/workers?q=") || href.startsWith("/all?about=");
 }
 
 /** The text with every item ref and person mention as a markdown link, code left as it is. */

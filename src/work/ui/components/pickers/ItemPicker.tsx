@@ -4,6 +4,7 @@
  * picked (the item itself and everything below it, for a parent), so the picker refuses them before the server does.
  * `ItemPicker` is the panel; `ItemPickerPopover` puts it under a trigger button.
  */
+import { InlineError } from "@app/work/ui/components/Failure";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { workQuery } from "@app/work/ui/lib/hooks";
@@ -58,10 +59,6 @@ function matchesOf(data: WorkResults["list"] | undefined): Match[] {
               ]
             : []
     );
-}
-
-function messageOf(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
 }
 
 export function ItemPicker({
@@ -120,9 +117,12 @@ export function ItemPicker({
             ) : found.isPending ? (
                 <LoadingRows />
             ) : found.isError ? (
-                <p className="px-1 text-xs work-tone-danger" role="alert">
-                    {messageOf(found.error)}
-                </p>
+                <InlineError
+                    error={found.error}
+                    verb="read"
+                    onRetry={() => void found.refetch()}
+                    className="m-0 px-1"
+                />
             ) : rows.length === 0 ? (
                 <p className="px-1 text-xs text-muted-foreground">
                     {q === "" ? "No items yet." : "No item matches. Try fewer words or a ref."}
@@ -163,11 +163,7 @@ export function ItemPicker({
                     })}
                 </ul>
             )}
-            {error !== null && (
-                <p className="px-1 text-xs work-tone-danger" role="alert">
-                    {messageOf(error)}
-                </p>
-            )}
+            {error !== null && <InlineError error={error} className="m-0 px-1" />}
         </div>
     );
 }

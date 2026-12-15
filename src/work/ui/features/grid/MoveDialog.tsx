@@ -2,8 +2,9 @@
  * The move key's picker: find the new parent by its title or ref, or take the item to the top. The choice is one
  * `move` with the parent only, so the item keeps its rank among its new siblings.
  */
+
+import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import type { GridItem } from "@app/work/ui/features/grid/rows";
-import { typeFace } from "@app/work/ui/lib/vocab";
 import {
     CommandDialog,
     CommandEmpty,
@@ -67,11 +68,23 @@ export function MoveDialog({ moving, nodes, onMove, onClose }: MoveDialogProps) 
         >
             <CommandInput placeholder={moving === undefined ? "" : `Move "${moving.node.title}" under...`} />
             <CommandList>
-                <CommandEmpty>No item in this view has these words.</CommandEmpty>
+                <CommandEmpty>
+                    No item in this view has these words.{" "}
+                    <button
+                        type="button"
+                        className="work-link px-0 py-0"
+                        onClick={() => {
+                            if (moving !== undefined) {
+                                onMove(moving, null);
+                            }
+                        }}
+                    >
+                        Move it to the top level
+                    </button>
+                </CommandEmpty>
                 {/* The parents first, so Enter right after M never takes the item out of its parent (W2-48). */}
                 <CommandGroup>
                     {choices.map((node) => {
-                        const Icon = typeFace(node.type).icon;
                         return (
                             <CommandItem
                                 key={node.key}
@@ -82,8 +95,10 @@ export function MoveDialog({ moving, nodes, onMove, onClose }: MoveDialogProps) 
                                     }
                                 }}
                             >
-                                <Icon className="size-3.5" />
-                                <span className="truncate">{node.title}</span>
+                                <LabelIcon kind="type" value={node.type} />
+                                <span className="truncate" title={node.title}>
+                                    {node.title}
+                                </span>
                                 <span className="work-ref ml-auto">{node.ref}</span>
                             </CommandItem>
                         );

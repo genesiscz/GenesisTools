@@ -107,10 +107,21 @@ export function ConflictNote({
                 </ul>
             )}
             <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="primary" disabled={busy || theirs === undefined} onClick={onKeepMine}>
+                <Button
+                    size="sm"
+                    variant="primary"
+                    reason={
+                        busy
+                            ? "Saving…"
+                            : theirs === undefined
+                              ? "Reading their version first; it shows above in a moment"
+                              : undefined
+                    }
+                    onClick={onKeepMine}
+                >
                     Keep mine
                 </Button>
-                <Button size="sm" variant="secondary" disabled={busy} onClick={onTakeTheirs}>
+                <Button size="sm" variant="secondary" reason={busy ? "Saving…" : undefined} onClick={onTakeTheirs}>
                     Take theirs
                 </Button>
             </div>

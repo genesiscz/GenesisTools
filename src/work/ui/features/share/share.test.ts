@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+    csvSummary,
     itemLink,
     markdownLink,
     markdownList,
@@ -65,12 +66,51 @@ describe("exports", () => {
         ]);
     });
 
-    test("CSV quotes a cell with a comma or a quote and skips an unknown column", () => {
-        expect(rowsAsCsv(rows, ["state", "nope", "tags"]).split("\r\n")).toEqual([
+    test("CSV quotes a cell with a comma or a quote, skips an unknown column and always holds the title", () => {
+        expect(rowsAsCsv(rows, ["ref", "state", "nope", "tags"]).split("\r\n")).toEqual([
             "Ref,Title,State,Tags",
             "w_a,Title w_a,Active,",
             'w_c,"Say ""hi"", then go",Open,"ui, perf"',
         ]);
+        expect(rowsAsCsv(rows, ["state"]).split("\r\n")[0]).toBe("Title,State");
+    });
+
+    test("CSV writes the columns the list shows, in its order and with its words", () => {
+        const row = node("w_d", {
+            severity: "high",
+            worker: "web ?",
+            assignee: "alice@example.com",
+            waiting: { who: "bob", what: "review", since: "2026-12-05T09:00:00Z" },
+            hours: { estimate: 8, spent: 3 },
+            via: "parent",
+            above: "w_epic",
+            rollup: { total: 29, open: 24, states: {} },
+            closedTs: "2026-12-09T10:00:00Z",
+        });
+        const columns = [
+            "title",
+            "assignee",
+            "waiting",
+            "hours",
+            "parent",
+            "progress",
+            "closed",
+            "waitingSince",
+            "snoozedUntil",
+            "severity",
+            "worker",
+        ];
+        const [head, line] = rowsAsCsv([row], columns, { titles: new Map([["w_epic", "Checkout redesign"]]) }).split(
+            "\r\n"
+        );
+
+        expect(head).toBe(
+            "Title,Assignee,Waiting for,Hours (h),Parent,Closed,Closed on,Waiting since,Snoozed until,Severity,Worker"
+        );
+        expect(line).toBe(
+            "Title w_d,alice@example.com,bob: a review,3/8,Checkout redesign,5/29,2026-12-09T10:00:00Z,2026-12-05T09:00:00Z,,High,Owner · web"
+        );
+        expect(csvSummary(1, columns)).toBe("1 row and 11 columns");
     });
 
     test("the standup puts each row in its section and says nothing for an empty one", () => {

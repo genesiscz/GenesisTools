@@ -1,17 +1,18 @@
 /** The properties of an item: its type, severity, owner, tags, parent, dates and the facts the store keeps. */
 
+import { InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { ItemLink } from "@app/work/ui/components/ItemLink";
-import { DateField, PersonPicker, TagPicker } from "@app/work/ui/components/pickers";
-import { WorkerLink } from "@app/work/ui/features/overview/WorkerLink";
+import { LabelChip, LabelField, LabelIcon } from "@app/work/ui/components/LabelChip";
+import { DateField, GiveToSession, PersonPicker, TagPicker } from "@app/work/ui/components/pickers";
+import { TimeCell } from "@app/work/ui/components/TimeCell";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { RegistryTagChip } from "@app/work/ui/features/tags/colors";
 import type { WorkInput } from "@app/work/ui/lib/api";
-import { formatDate } from "@app/work/ui/lib/dates";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
-import { assigneeText } from "@app/work/ui/lib/outline";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { severityFace, typeFace } from "@app/work/ui/lib/vocab";
 import { ITEM_TYPES, type ItemType, isDerivedTag, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
-import { workerLabel } from "@genesiscz/utils/work/row";
 import { useQuery } from "@tanstack/react-query";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
@@ -19,27 +20,19 @@ import { ChevronDown, Pencil, X } from "lucide-react";
 import { type ReactElement, useMemo, useState } from "react";
 import { ItemPicker } from "./ItemPicker";
 import { actorLabel, actorTitle, fieldRows, formatHours, parseHours, shortSha } from "./model";
-import {
-    AFFORDANCE,
-    COMBO_CELL,
-    InlineError,
-    InlineText,
-    PickerField,
-    PropGroup,
-    PropRow,
-    VALUE_CELL,
-    When,
-} from "./parts";
+import { AFFORDANCE, COMBO_CELL, InlineText, PickerField, PropGroup, PropRow, VALUE_CELL } from "./parts";
 
 type EditPatch = Omit<WorkInput<"edit">, "ref">;
 
 const TYPE_OPTIONS = ITEM_TYPES.filter((type) => type !== "handoff").map((type) => ({
     value: type,
     label: typeFace(type).label,
+    lead: <LabelIcon kind="type" value={type} />,
 }));
 const SEVERITY_OPTIONS = SEVERITIES.map((severity) => ({
     value: severity,
     label: severityFace(severity)?.label ?? severity,
+    lead: <LabelIcon kind="severity" value={severity} />,
 }));
 
 /** The fields a spotted item carries, editable here. A bug or an incident lists the first three even when empty. */
@@ -83,13 +76,17 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
     const spent = spentHours(data);
     const item = data.item;
     const save = useEdit(item.id, item.project);
-    const [pickError, setPickError] = useState<{ field: string; error: unknown } | null>(null);
+    const time = useWorkSettings(item.project).settings.time;
+    const [pickError, setPickError] = useState<{ field: string; error: unknown; patch: EditPatch } | null>(null);
     const [pendingType, setPendingType] = useState<ItemType | null>(null);
     const pick = (field: string, patch: EditPatch): void => {
         setPickError(null);
-        save(patch).catch((error: unknown) => setPickError({ field, error }));
+        save(patch).catch((error: unknown) => setPickError({ field, error, patch }));
     };
     const pickFailure = (field: string): unknown => (pickError?.field === field ? pickError.error : null);
+    // The same pick again, from the failure's own line.
+    const pickRetry = (field: string): (() => void) | undefined =>
+        pickError?.field === field ? () => pick(field, pickError.patch) : undefined;
     const below = data.rollup?.total ?? 0;
     const fields: Record<string, unknown> = { ...item.fields };
     const recommended = item.type === "bug" || item.type === "incident";
@@ -113,12 +110,12 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
     const facts = SPOTTED.filter((field) => fields[field.key] !== undefined || (recommended && field.recommended));
     const production = fields.production !== undefined || recommended;
     const others = fieldRows(item.fields).filter((row) => !SPOTTED_KEYS.has(row.key));
-    const createdBy = [
-        `by ${actorLabel(item.createdBy)}`,
+    // Where it was made: the branch and the commit, beside the name of who made it.
+    const createdWhere =
         item.createdBy.branch !== null
             ? `${item.createdBy.branch}${item.createdBy.commitSha !== null ? ` @ ${shortSha(item.createdBy.commitSha)}` : ""}`
-            : undefined,
-    ]
+            : undefined;
+    const createdBy = [`by ${actorLabel(item.createdBy)}`, createdWhere]
         .filter((part) => part !== undefined)
         .join(" · ");
 
@@ -129,20 +126,23 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
         <div className="@container flex min-w-0 flex-col gap-5" data-section="properties">
             <PropGroup title="Item" group="item">
                 <PropRow label="Type" field="type">
-                    {item.type === "handoff" ? (
-                        <span title="A handoff stays a handoff; make a new item instead.">
-                            {typeFace(item.type).label}
-                        </span>
-                    ) : (
-                        <Combobox
-                            label="Type"
-                            trigger="quiet"
-                            className={COMBO_CELL}
-                            value={item.type}
-                            options={TYPE_OPTIONS}
-                            onChange={chooseType}
-                        />
-                    )}
+                    <LabelField kind="type" value={item.type}>
+                        {item.type === "handoff" ? (
+                            <span title="A handoff stays a handoff; make a new item instead.">
+                                <LabelChip kind="type" value={item.type} />
+                            </span>
+                        ) : (
+                            <Combobox
+                                label="Type"
+                                trigger="quiet"
+                                className={COMBO_CELL}
+                                value={item.type}
+                                options={TYPE_OPTIONS}
+                                renderValue={() => <LabelChip kind="type" value={item.type} />}
+                                onChange={chooseType}
+                            />
+                        )}
+                    </LabelField>
                     {pendingType !== null && (
                         <div
                             className="mt-1 flex flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-2"
@@ -172,21 +172,30 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                             </div>
                         </div>
                     )}
-                    <InlineError error={pickFailure("type")} />
+                    <InlineError error={pickFailure("type")} onRetry={pickRetry("type")} />
                 </PropRow>
                 <PropRow label="Severity" field="severity">
-                    <Combobox
-                        label="Severity"
-                        trigger="quiet"
-                        className={COMBO_CELL}
-                        placeholder="Not judged"
-                        value={item.severity ?? ""}
-                        options={SEVERITY_OPTIONS}
-                        onChange={(next) =>
-                            pick("severity", { severity: SEVERITIES.find((severity) => severity === next) })
-                        }
-                    />
-                    <InlineError error={pickFailure("severity")} />
+                    <LabelField kind="severity" value={item.severity}>
+                        <Combobox
+                            label="Severity"
+                            trigger="quiet"
+                            className={COMBO_CELL}
+                            placeholder="Not judged"
+                            value={item.severity ?? ""}
+                            options={SEVERITY_OPTIONS}
+                            renderValue={(_, value) =>
+                                value === "" ? (
+                                    <span className="min-w-0 truncate">Not judged</span>
+                                ) : (
+                                    <LabelChip kind="severity" value={value} />
+                                )
+                            }
+                            onChange={(next) =>
+                                pick("severity", { severity: SEVERITIES.find((severity) => severity === next) })
+                            }
+                        />
+                    </LabelField>
+                    <InlineError error={pickFailure("severity")} onRetry={pickRetry("severity")} />
                 </PropRow>
                 <PropRow label="Project" field="project">
                     <ProjectField data={data} />
@@ -196,14 +205,21 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                 </PropRow>
                 <PropRow label="Tags" field="tags">
                     <TagField data={data} onSave={(tags) => pick("tags", { tags })} />
-                    <InlineError error={pickFailure("tags")} />
+                    <InlineError error={pickFailure("tags")} onRetry={pickRetry("tags")} />
                 </PropRow>
             </PropGroup>
             <PropGroup title="People" group="people">
                 <PropRow label="For" field="for">
                     <PickerField
                         label="For"
-                        shown={item.for ?? <span className="text-muted-foreground">Nobody named</span>}
+                        width="w-96"
+                        shown={
+                            item.for !== undefined && item.for !== "" ? (
+                                <WorkerName who={item.for} />
+                            ) : (
+                                <span className="text-muted-foreground">Nobody named</span>
+                            )
+                        }
                     >
                         {(close) => (
                             <PersonPicker
@@ -219,14 +235,15 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                             />
                         )}
                     </PickerField>
-                    <InlineError error={pickFailure("for")} />
+                    <InlineError error={pickFailure("for")} onRetry={pickRetry("for")} />
                 </PropRow>
                 <PropRow label="Assignee" field="fields.assignee">
                     <PickerField
                         label="Assignee"
+                        width="w-96"
                         shown={
                             item.fields.assignee !== undefined ? (
-                                <span title={item.fields.assignee}>{assigneeText(item.fields.assignee)}</span>
+                                <WorkerName who={item.fields.assignee} />
                             ) : (
                                 <span className="text-muted-foreground">Nobody assigned</span>
                             )
@@ -236,6 +253,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                             <PersonPicker
                                 project={item.project}
                                 value={item.fields.assignee}
+                                sessionAs="id"
                                 onChange={(next) => {
                                     close();
 
@@ -247,21 +265,22 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                             />
                         )}
                     </PickerField>
-                    <InlineError error={pickFailure("assignee")} />
+                    <InlineError error={pickFailure("assignee")} onRetry={pickRetry("assignee")} />
                 </PropRow>
                 <PropRow label="Worker" field="worker">
-                    {item.worker === undefined ? (
-                        <span className="text-muted-foreground">Nobody claimed it</span>
-                    ) : (
-                        <span title={actorTitle(item.worker)}>
-                            <WorkerLink worker={workerLabel(item.worker) ?? actorLabel(item.worker)}>
-                                {actorLabel(item.worker)}
-                            </WorkerLink>
-                            {item.worker.model !== null && (
-                                <span className="text-muted-foreground"> · {item.worker.model}</span>
-                            )}
-                        </span>
-                    )}
+                    <span className="flex min-w-0 items-center gap-1">
+                        {item.worker === undefined ? (
+                            <span className="min-w-0 flex-1 text-muted-foreground">Nobody claimed it</span>
+                        ) : (
+                            <WorkerName who={item.worker} link copy model className="flex-1" />
+                        )}
+                        {/* Point 6: give the item to a session; that sets the assignee, it never fakes a claim. */}
+                        <GiveToSession
+                            project={item.project}
+                            assignee={item.fields.assignee}
+                            onGive={(sessionId) => pick("assignee", { assignee: sessionId })}
+                        />
+                    </span>
                 </PropRow>
             </PropGroup>
             <PropGroup title="Plan" group="plan">
@@ -271,7 +290,13 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                             label={key === "start" ? "Start" : "Due"}
                             shown={
                                 item.fields[key] !== undefined ? (
-                                    <time dateTime={item.fields[key]}>{formatDate(item.fields[key], "day")}</time>
+                                    <TimeCell
+                                        at={item.fields[key]}
+                                        kind={key}
+                                        state={item.state}
+                                        options={time}
+                                        room="row"
+                                    />
                                 ) : (
                                     <span className="text-muted-foreground">
                                         {key === "start" ? "No start day" : "No due day"}
@@ -289,7 +314,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                                 />
                             )}
                         </PickerField>
-                        <InlineError error={pickFailure(key)} />
+                        <InlineError error={pickFailure(key)} onRetry={pickRetry(key)} />
                     </PropRow>
                 ))}
                 <PropRow label="Estimate" field="estimate">
@@ -353,7 +378,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                                 options={PRODUCTION_OPTIONS}
                                 onChange={(next) => pick("production", { production: next === "yes" })}
                             />
-                            <InlineError error={pickFailure("production")} />
+                            <InlineError error={pickFailure("production")} onRetry={pickRetry("production")} />
                         </PropRow>
                     )}
                 </PropGroup>
@@ -370,25 +395,48 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
             <PropGroup title="Dates" group="dates" quiet>
                 <PropRow label="Created" field="createdTs">
                     <span className="block whitespace-nowrap">
-                        <When ts={item.createdTs} />
+                        <TimeCell
+                            at={item.createdTs}
+                            kind="created"
+                            state={item.state}
+                            options={time}
+                            room="row"
+                            className="work-ref"
+                        />
                     </span>
                     {/* Who made it on its own quiet line, cut with the whole text as its title: the date stays one line. */}
                     <span
-                        className="block truncate text-xs"
+                        className="flex min-w-0 items-center gap-1 text-xs"
                         title={[actorTitle(item.createdBy), createdBy].filter(Boolean).join(", ")}
                     >
-                        {createdBy}
+                        <span className="flex-none">by</span>
+                        <WorkerName who={actorLabel(item.createdBy)} copy className="min-w-0" />
+                        {createdWhere !== undefined && <span className="min-w-0 truncate">· {createdWhere}</span>}
                     </span>
                 </PropRow>
                 <PropRow label="Updated" field="updatedTs">
                     <span className="whitespace-nowrap">
-                        <When ts={item.updatedTs} />
+                        <TimeCell
+                            at={item.updatedTs}
+                            kind="updated"
+                            state={item.state}
+                            options={time}
+                            room="row"
+                            className="work-ref"
+                        />
                     </span>
                 </PropRow>
                 {item.closedTs !== undefined && (
                     <PropRow label="Closed" field="closedTs">
                         <span className="whitespace-nowrap">
-                            <When ts={item.closedTs} />
+                            <TimeCell
+                                at={item.closedTs}
+                                kind="closed"
+                                state={item.state}
+                                options={time}
+                                room="row"
+                                className="work-ref"
+                            />
                         </span>
                     </PropRow>
                 )}
@@ -453,27 +501,31 @@ function ProjectField({ data }: { data: ShowResult }) {
     const options = (names.includes(item.project) ? names : [item.project, ...names]).map((name) => ({
         value: name,
         label: name,
+        lead: <LabelIcon kind="project" value={name} />,
     }));
 
     return (
         <div className="flex min-w-0 flex-col gap-1">
-            <Combobox
-                label="Project; pick another to move it there"
-                trigger="quiet"
-                className={COMBO_CELL}
-                value={item.project}
-                options={options}
-                note={
-                    below > 0
-                        ? `Another project moves it there with the ${below} ${below === 1 ? "item" : "items"} below it.`
-                        : "Another project moves it there."
-                }
-                onChange={(next) => {
-                    if (next !== "" && next !== item.project) {
-                        setTarget(next);
+            <LabelField kind="project" value={item.project}>
+                <Combobox
+                    label="Project; pick another to move it there"
+                    trigger="quiet"
+                    className={COMBO_CELL}
+                    value={item.project}
+                    options={options}
+                    renderValue={() => <LabelChip kind="project" value={item.project} />}
+                    note={
+                        below > 0
+                            ? `Another project moves it there with the ${below} ${below === 1 ? "item" : "items"} below it.`
+                            : "Another project moves it there."
                     }
-                }}
-            />
+                    onChange={(next) => {
+                        if (next !== "" && next !== item.project) {
+                            setTarget(next);
+                        }
+                    }}
+                />
+            </LabelField>
             {target !== null && (
                 <div
                     className="flex flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-2"
@@ -489,7 +541,7 @@ function ProjectField({ data }: { data: ShowResult }) {
                         <Button
                             size="sm"
                             variant="primary"
-                            disabled={move.isPending}
+                            reason={move.isPending ? "Moving…" : undefined}
                             onClick={() => {
                                 move.mutate(
                                     { params: { ref: item.id, project: target }, call: { project: item.project } },
@@ -505,17 +557,18 @@ function ProjectField({ data }: { data: ShowResult }) {
                     </div>
                 </div>
             )}
-            <InlineError error={move.error} />
+            <InlineError error={move.error} onRetry={retryOf(move)} />
         </div>
     );
 }
 
 /**
- * The parent's link fills its cell. Where a mouse points, the two buttons lie over the cell's end, so the last 5 rem of
- * the title fade out while they show; a touch screen keeps them beside the title.
+ * The parent's link fills its cell, and a long title wraps instead of being cut. Where a mouse points, the two buttons
+ * lie over the cell's end, so the last 5 rem of the title fade out while they show; a touch screen keeps them beside
+ * the title.
  */
 const PARENT_LINK =
-    "min-w-0 flex-1 truncate text-start hover:underline pointer-fine:group-focus-within:[mask-image:linear-gradient(to_left,transparent_3.5rem,black_5rem)] pointer-fine:group-hover:[mask-image:linear-gradient(to_left,transparent_3.5rem,black_5rem)]";
+    "min-w-0 flex-1 text-start [overflow-wrap:anywhere] hover:underline pointer-fine:group-focus-within:[mask-image:linear-gradient(to_left,transparent_3.5rem,black_5rem)] pointer-fine:group-hover:[mask-image:linear-gradient(to_left,transparent_3.5rem,black_5rem)]";
 
 /**
  * The parent: a link that opens it, with Change and Remove at the end of the cell on hover and keyboard focus; with no
@@ -569,9 +622,10 @@ function ParentField({
             ) : (
                 <div className="group relative flex min-w-0 items-center gap-1">
                     <ItemLink itemRef={parent} onOpen={onOpenItem} className={PARENT_LINK} data-peek-ref={parent}>
-                        <span className="work-ref me-1">{parent}</span>
-                        <span className="sr-only">, </span>
+                        {/* The parent's name first, its ref quiet after it (principle 14). */}
                         {parentRow?.title}
+                        <span className="sr-only">, </span>
+                        <span className={parentRow === undefined ? "work-ref" : "work-ref ms-2"}>{parent}</span>
                     </ItemLink>
                     {/* The two buttons lie over the end of the cell, so the title keeps the whole cell at rest; on hover or
                         focus they show and the title fades out under them. A touch screen shows them beside the title. */}
@@ -595,7 +649,14 @@ function ParentField({
                     </span>
                 </div>
             )}
-            <InlineError error={error ?? (below.isError ? below.error : null)} />
+            <InlineError
+                error={error}
+                onRetry={() => {
+                    setError(null);
+                    save({ parent: null }).catch((failure: unknown) => setError(failure));
+                }}
+            />
+            {below.isError && <InlineError error={below.error} verb="read" onRetry={() => void below.refetch()} />}
         </div>
     );
 }

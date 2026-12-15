@@ -1,11 +1,25 @@
 import { WorkersPage } from "@app/work/ui/features/overview/WorkersPage";
+import { parseWorkersSearch } from "@app/work/ui/features/overview/workers-filter";
 import { createFileRoute } from "@tanstack/react-router";
 
-/** Who holds what, since when, and which sessions are gone (M3-11). */
+/** Who holds what, since when, and which sessions are gone (M3-11), with the filter of round 4 (point 6). */
 export const Route = createFileRoute("/workers")({
-    component: () => (
-        <div className="work-scroll">
-            <WorkersPage />
-        </div>
-    ),
+    validateSearch: parseWorkersSearch,
+    component: Workers,
 });
+
+function Workers() {
+    const search = Route.useSearch();
+    const navigate = Route.useNavigate();
+
+    return (
+        <div className="work-scroll">
+            <WorkersPage
+                search={search}
+                onSearchChange={(patch) =>
+                    void navigate({ search: (prev) => parseWorkersSearch({ ...prev, ...patch }), replace: true })
+                }
+            />
+        </div>
+    );
+}
