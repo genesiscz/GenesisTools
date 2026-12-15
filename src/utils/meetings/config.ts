@@ -186,6 +186,23 @@ const captureSchema = z.object({
      */
     audioRetentionDays: z.number().int().positive().optional(),
     /**
+     * Once a meeting's recorder stopped and every kept frame has its OCR row, the watcher encodes the frames as WebP
+     * (cwebp, `brew install webp`) and removes the JPEGs. A frame keeps its size in pixels, because the OCR boxes
+     * are counted in them; only the quality drops until the file fits `maxKb`. The pass waits for the OCR because a
+     * read of the smaller picture loses words (see the README), and a later `ocr --retry-failed` reads that picture.
+     */
+    frameCompression: z
+        .object({
+            enabled: z.boolean().default(true),
+            /** Each frame at most this many KB (1 KB = 1,000 bytes). */
+            maxKb: z.number().int().min(20).max(10_000).default(200),
+            /** The highest cwebp quality tried (10 to 100). */
+            quality: z.number().int().min(10).max(100).default(80),
+            /** The pass waits this many minutes after the meeting's newest capture file. */
+            afterMinutes: z.number().int().min(0).max(525_600).default(60),
+        })
+        .prefault({}),
+    /**
      * The notices of a capture that keeps failing while the recording goes on trying (an ax-tool being rebuilt, a
      * timeout): `failing-and-recovered` says when it starts failing and when it records again, `failing` only the first,
      * `off` neither. A recording that stops (a refused permission) always says so.

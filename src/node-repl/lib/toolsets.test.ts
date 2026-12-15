@@ -475,6 +475,12 @@ describe("toolset method names", () => {
         expect(api.methods.find((method) => method.name === "quitCaptureBlockers")?.effect).toBe("reversible");
     });
 
+    test("frames.compress names its CLI twin and is destructive", () => {
+        const api = new MeetingsToolset().api;
+        expect(describeMethod([api], "meetings.frames.compress")).toContain("meetings frames compress");
+        expect(api.methods.find((method) => method.name === "frames.compress")?.effect).toBe("destructive");
+    });
+
     test("dedupeVoices names its CLI twin and is destructive", () => {
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.dedupeVoices")).toContain("meetings voices dedupe");

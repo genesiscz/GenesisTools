@@ -4,7 +4,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { RECORDING_MANIFEST, type RecordingManifest } from "@genesiscz/utils/screen-recorder/library";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
-import { readFrameIndex } from "./frame-index";
+import { frameFiles, readFrameIndex } from "./frame-index";
 
 interface TimedFrame {
     at: number;
@@ -41,10 +41,10 @@ function frameTimes(folder: string): Map<string, TimedFrame> | undefined {
         }
     }
 
-    for (const name of readdirSync(framesDir)) {
+    for (const name of frameFiles(readdirSync(framesDir))) {
         const file = join("frames", name);
 
-        if (/\.(jpe?g|png)$/i.test(name) && !timed.has(file)) {
+        if (!timed.has(file)) {
             const display = /-d(\d+)\.\w+$/.exec(name);
             timed.set(file, {
                 at: statSync(join(framesDir, name)).mtimeMs,
