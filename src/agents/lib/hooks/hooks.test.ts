@@ -907,6 +907,8 @@ describe("applySetting", () => {
             writes: "full",
             breaks: "shown",
             results: "line",
+            openResult: "click",
+            resultLines: 100,
             rows: "label",
             code: "open",
             codeLines: 5,
@@ -917,6 +919,10 @@ describe("applySetting", () => {
         expect(set("mods.codemode.breaks", "writes").breaks).toBe("writes");
         expect(() => set("mods.codemode.breaks", "all")).toThrow("shown, writes or none");
         expect(set("mods.codemode.results", "full").results).toBe("full");
+        expect(set("mods.codemode.openResult", "off").openResult).toBe("off");
+        expect(() => set("mods.codemode.openResult", "hover")).toThrow("click or off");
+        expect(set("mods.codemode.resultLines", "500").resultLines).toBe(500);
+        expect(() => set("mods.codemode.resultLines", "0")).toThrow("at least 1");
         expect(set("mods.codemode.rows", "engine").rows).toBe("engine");
         expect(set("mods.codemode.code", "summary").code).toBe("summary");
         expect(set("mods.codemode.mark", "none").mark).toBe("none");

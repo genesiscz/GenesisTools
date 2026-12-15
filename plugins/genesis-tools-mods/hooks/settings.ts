@@ -59,7 +59,8 @@ export interface ModsSettings {
      * a loop whose probes keep missing, `errors` a thrown script as one red line, `writes` a script's Write as one
      * line (`mods.diff.scriptWrites` until 2026-12-07; works with `enabled` off), `breaks` which calls always draw
      * as a row and split the fold in two (`shown`: writes, edits, agents and questions; `writes`; `none`), `results` a shown row of a call that did not
-     * fail as one line (`line`) or with its result under it (`full`).
+     * fail as one line (`line`) or with its result under it (`full`), `openResult` a click on a call's own row opens its
+     * result under it (`click`) or does nothing (`off`), `resultLines` how many lines it shows before `more lines`.
      */
     codemode: {
         enabled: boolean;
@@ -75,6 +76,8 @@ export interface ModsSettings {
         writes: "full" | "line";
         breaks: "shown" | "writes" | "none";
         results: "line" | "full";
+        openResult: "click" | "off";
+        resultLines: number;
         rows: "label" | "engine";
         code: "open" | "button" | "summary";
         codeLines: number;
@@ -293,6 +296,8 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             writes: pick(code.writes ?? diff.scriptWrites, ["full", "line"], d.codemode.writes),
             breaks: pick(code.breaks, ["shown", "writes", "none"], d.codemode.breaks),
             results: pick(code.results, ["line", "full"], d.codemode.results),
+            openResult: pick(code.openResult, ["click", "off"], d.codemode.openResult),
+            resultLines: whole(code.resultLines, 1, 10_000, d.codemode.resultLines),
             rows: pick(code.rows, ["label", "engine"], d.codemode.rows),
             code: pick(code.code, ["open", "button", "summary"], d.codemode.code),
             codeLines: whole(code.codeLines, 1, 500, d.codemode.codeLines),

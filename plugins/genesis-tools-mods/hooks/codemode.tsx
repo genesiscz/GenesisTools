@@ -27,6 +27,7 @@ import type {
 import { atom, read, update } from "claude-code";
 import type { OpenScripts, ScriptCall, ScriptFacts, ScriptPart } from "../types";
 import { askOnRow } from "./ask-row";
+import { moreLinesButton } from "./context-ledger";
 import { grouped, shownPath } from "./line-fold";
 import { CODEMODE_DEFINITION, METRICS_SPOOL_VERSION, type SpoolEvent, spoolEvents } from "./metrics";
 import { noteRedraw } from "./render-profile";
@@ -52,6 +53,12 @@ export const openScripts = atom({ plugin: "genesis-tools-mods", key: "openScript
 export const codeOpen = atom({ plugin: "genesis-tools-mods", key: "codeOpen" } as const, [] as OpenScripts);
 /** The script ids whose whole code the person opened with `more lines`; the newest 200. */
 export const codeMore = atom({ plugin: "genesis-tools-mods", key: "codeMore" } as const, [] as OpenScripts);
+
+/** The script calls whose result the person opened with a click on the row; the newest 200. */
+export const resultOpen = atom({ plugin: "genesis-tools-mods", key: "resultOpen" } as const, [] as OpenScripts);
+
+/** The opened results the person asked to see whole (`more lines`, `whole output`); the newest 200. */
+export const resultWhole = atom({ plugin: "genesis-tools-mods", key: "resultWhole" } as const, [] as OpenScripts);
 
 /** Each script's code by script id, the newest MAX_SCRIPTS, for the `code` button; empty after a reload. */
 const codes = new Map<string, { description: string; code: string }>();
@@ -1136,10 +1143,21 @@ export async function drawScriptRow(
 
     // `rows label`: Claude Code draws some calls of a script (SendMessage, Skill, TaskStop) as nothing, which left a
     // lone `[ask]` and a time, so every call but a write draws as the mod's own `Tool(<what>)` line (2026-12-09).
-    const drawn =
-        WRITE_TOOLS.has(props.tool) || code.rows === "engine"
-            ? await args.engine(shownInput(props.input, props.tool, { cwd, code }))
-            : ownCallRow(ui, props, { showPath, mark: code.mark });
+    const engineRow = WRITE_TOOLS.has(props.tool) || code.rows === "engine";
+    // `openResult click`: a click on the mod's own row opens the call's result under it, below `[ask]` and the time.
+    const result = engineRow ? undefined : await rowResult($, ui, props, code);
+    const drawn = engineRow
+        ? await args.engine(shownInput(props.input, props.tool, { cwd, code }))
+        : ownCallRow(ui, props, { showPath, mark: code.mark, result });
+    const withResult = (shown: RenderElement): RenderElement =>
+        result?.body ? (
+            <Box key={`${props.tool_use_id}:with-result`} flexDirection="column">
+                {shown}
+                {result.body}
+            </Box>
+        ) : (
+            shown
+        );
     const marks = rowMarks(ui, plan, props, code);
     const row =
         marks.length === 0 ? (
@@ -1155,7 +1173,7 @@ export async function drawScriptRow(
 
     // A Write that comes first in its part: the summary of the calls before it, then the Write as Claude Code draws it.
     if (plan.first && plan.folded) {
-        const sided = await side(row, true);
+        const sided = withResult(await side(row, true));
 
         return (
             <Box key={`${facts.id}:${plan.segment}:above`} flexDirection="column">
@@ -1167,7 +1185,7 @@ export async function drawScriptRow(
 
     // A script that does not fold has no summary: the row that holds its header draws the header above itself.
     if (holds && code.code !== "summary") {
-        const sided = await side(row, plan.first);
+        const sided = withResult(await side(row, plan.first));
 
         return (
             <Box key={`${facts.id}:${plan.segment}:headed`} flexDirection="column">
@@ -1177,31 +1195,281 @@ export async function drawScriptRow(
         );
     }
 
-    return side(row, plan.first);
+    return withResult(await side(row, plan.first));
 }
 
-/** A script's call as the mod draws it: `⏺ SendMessage(<to>)`, green when done, red when it failed. */
+/**
+ * A script's call as the mod draws it: `⏺ SendMessage(<to>)`, green when done, red when it failed. With a result to
+ * open (`rowResult`), the dot, the name and the hint of the result's size are one plain Button: the terminal inverts
+ * it under the pointer, and a click opens or closes the result under the row.
+ */
 function ownCallRow(
     ui: ElementTable,
     props: RowProps,
-    options: { showPath: (path: string) => string; mark: CodeSettings["mark"] }
+    options: { showPath: (path: string) => string; mark: CodeSettings["mark"]; result?: RowResult }
 ): RenderElement {
-    const { showPath, mark } = options;
-    const { Box, Text } = ui;
+    const { showPath, mark, result } = options;
+    const { Box, Button, Text } = ui;
     const held = isRecord(props.input) ? props.input : {};
     const label = callLabel(props.tool, held);
     const isPath = label === held.file_path || label === held.path;
     const dot = props.isRunning ? undefined : props.isErrored ? "red" : "green";
+    const parts = [
+        <Text key="dot" color={dot} dimColor={props.isRunning}>
+            {mark === "dot" ? "◦ " : "⏺ "}
+        </Text>,
+        <Text key="tool" bold>
+            {props.tool}
+        </Text>,
+        <Text key="what">{`(${isPath ? showPath(label) : label})`}</Text>,
+        ...(result
+            ? [
+                  <Text key="hint" dimColor>
+                      {result.hint}
+                  </Text>,
+              ]
+            : []),
+    ];
 
     return (
         <Box key={`${props.tool_use_id}:own`} flexDirection="row">
-            <Text color={dot} dimColor={props.isRunning}>
-                {mark === "dot" ? "◦ " : "⏺ "}
-            </Text>
-            <Text bold>{props.tool}</Text>
-            <Text>{`(${isPath ? showPath(label) : label})`}</Text>
+            {result?.toggle ? (
+                <Button key={`${props.tool_use_id}:result`} plain onPress={result.toggle}>
+                    {parts}
+                </Button>
+            ) : (
+                parts
+            )}
         </Box>
     );
+}
+
+/** What a click on a call's row shows: the hint after its label, the press, and the result under the row while open. */
+interface RowResult {
+    hint: string;
+    /** Absent when there is nothing to open (a command that printed nothing). */
+    toggle?: () => void;
+    body?: RenderElement;
+}
+
+/**
+ * The text a click on a script call's row shows, by tool. Any other tool shows its result only when that is a string;
+ * a call with no text to show draws no button.
+ */
+const RESULT_TEXT: Record<string, (output: Record<string, unknown>) => string | undefined> = {
+    Bash: (output) =>
+        typeof output.stdout === "string"
+            ? [output.stdout, output.stderr].filter((part) => typeof part === "string" && part !== "").join("\n")
+            : undefined,
+    Read: (output) =>
+        isRecord(output.file) && typeof output.file.content === "string" ? output.file.content : undefined,
+};
+
+/** The most of a result one row draws, under the engine's 100,000 characters per drawing. */
+const RESULT_CHARS = 60_000;
+/** The most of a saved output (`persistedOutputPath`) that `whole output` reads. */
+const WHOLE_READ_BYTES = 256 * 1024;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: a terminal escape starts with a control character
+const ESCAPES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-_]/g;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters a drawn Text refuses
+const CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+
+/** A result's text as the terminal showed it: no colour or cursor escapes, and a line rewritten by `\r` in its last form. */
+export function plainText(text: string): string {
+    return text
+        .replace(ESCAPES, "")
+        .split("\n")
+        .map((line) => {
+            const bare = line.endsWith("\r") ? line.slice(0, -1) : line;
+            return bare.slice(bare.lastIndexOf("\r") + 1).replace(CONTROLS, "");
+        })
+        .join("\n")
+        .replace(/\n+$/, "");
+}
+
+/** The file Claude Code saved a large output to, when the result holds only its start. */
+function savedOutput(output: unknown): { path: string; bytes?: number } | undefined {
+    if (!isRecord(output) || typeof output.persistedOutputPath !== "string") {
+        return undefined;
+    }
+
+    return {
+        path: output.persistedOutputPath,
+        ...(typeof output.persistedOutputSize === "number" ? { bytes: output.persistedOutputSize } : {}),
+    };
+}
+
+/** Each result's line count by call id: a closed row shows it on every redraw, and a call's result never changes. */
+const resultLineCounts = new Map<string, number>();
+/** The saved outputs `whole output` read, and why a read failed, by call id; the newest 20 of each. */
+const wholeResults = new Map<string, string>();
+const wholeErrors = new Map<string, string>();
+
+function keepNewest<V>(map: Map<string, V>, id: string, value: V, max: number): void {
+    map.delete(id);
+    map.set(id, value);
+
+    while (map.size > max) {
+        map.delete(map.keys().next().value as string);
+    }
+}
+
+function sizeText(bytes: number | undefined): string {
+    if (bytes === undefined) {
+        return "saved output";
+    }
+
+    if (bytes < 1024 * 1024) {
+        return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    }
+
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** The first lines that fit in `max` characters; a first line longer than that alone is cut. */
+function linesWithin(lines: readonly string[], max: number): string[] {
+    let used = 0;
+
+    for (const [at, line] of lines.entries()) {
+        used += line.length + 1;
+
+        if (used > max) {
+            return at === 0 ? [line.slice(0, max)] : lines.slice(0, at);
+        }
+    }
+
+    return [...lines];
+}
+
+/**
+ * A script call's result for a click on its row (`openResult click`, Martin, 2026-12-15): its first `resultLines`
+ * lines under the row, a `more lines` button for the rest, and for an output Claude Code saved to a file
+ * (`persistedOutputPath`) a `whole output` button that reads that file. `results full` draws the engine's result
+ * instead, and a failed call's error always draws, so neither gets one; nor does a call that still runs.
+ */
+async function rowResult(
+    $: EngineInterface,
+    ui: ElementTable,
+    props: RowProps,
+    code: CodeSettings
+): Promise<RowResult | undefined> {
+    if (
+        code.openResult !== "click" ||
+        code.results === "full" ||
+        props.isRunning ||
+        props.isErrored ||
+        props.output === undefined
+    ) {
+        return undefined;
+    }
+
+    const output = props.output;
+    const raw = typeof output === "string" ? output : isRecord(output) ? RESULT_TEXT[props.tool]?.(output) : undefined;
+
+    if (raw === undefined) {
+        return undefined;
+    }
+
+    const id = props.tool_use_id;
+    const saved = savedOutput(output);
+    let count = resultLineCounts.get(id);
+
+    if (count === undefined) {
+        const text = plainText(raw);
+        count = text === "" ? 0 : text.split("\n").length;
+        keepNewest(resultLineCounts, id, count, 2000);
+    }
+
+    if (count === 0 && !saved) {
+        return { hint: " · no output" };
+    }
+
+    if (!(await read($, resultOpen)).includes(id)) {
+        const size = saved ? sizeText(saved.bytes) : `${grouped(count)} ${count === 1 ? "line" : "lines"}`;
+
+        return { hint: ` ▸ ${size}`, toggle: () => void setResultOpen($, id, true) };
+    }
+
+    const { Box, Button, Text } = ui;
+    const whole = (await read($, resultWhole)).includes(id);
+    const full = saved ? wholeResults.get(id) : undefined;
+    const showAll = whole && (!saved || full !== undefined);
+    const all = (full ?? plainText(raw)).split("\n");
+    const shown = linesWithin(showAll ? all : all.slice(0, code.resultLines), RESULT_CHARS);
+    const fold = { open: showAll, toggle: (isOpen: boolean) => void setResultWhole($, id, isOpen) };
+    const control =
+        saved && !showAll ? (
+            <Button key={`${id}:result:whole-output`} dimColor onPress={() => void openWholeResult($, id, saved.path)}>
+                {`whole output (${sizeText(saved.bytes)})`}
+            </Button>
+        ) : (
+            moreLinesButton(ui, { key: `${id}:result`, hidden: all.length - shown.length, fold, hint: "" })
+        );
+    const notes: RenderElement[] = [];
+    const undrawn = showAll ? all.length - shown.length : 0;
+
+    if (undrawn > 0 || (showAll && saved?.bytes !== undefined && saved.bytes > WHOLE_READ_BYTES)) {
+        notes.push(
+            <Text key={`${id}:result:rest`} dimColor>
+                {saved
+                    ? `… the rest is not drawn: the whole output is in ${saved.path}`
+                    : `… ${grouped(undrawn)} more lines are not drawn (a row draws ${grouped(RESULT_CHARS)} characters)`}
+            </Text>
+        );
+    }
+
+    const failed = wholeErrors.get(id);
+
+    if (saved && failed && !showAll) {
+        notes.push(
+            <Text key={`${id}:result:failed`} color="red">
+                {`could not read ${saved.path}: ${failed}`}
+            </Text>
+        );
+    }
+
+    const body = (
+        <Box key={`${id}:result-body`} flexDirection="row">
+            <Text dimColor>{"  ⎿  "}</Text>
+            <Box key={`${id}:result-text`} flexDirection="column" flexShrink={1}>
+                <Text wrap="wrap">{shown.join("\n") || "(no output)"}</Text>
+                {control}
+                {notes}
+            </Box>
+        </Box>
+    );
+
+    return { hint: " ▾", toggle: () => void setResultOpen($, id, false), body };
+}
+
+/** Opens a call's result under its row, or closes it; closing also folds it back to its first lines. */
+export async function setResultOpen($: EngineInterface, id: string, isOpen: boolean): Promise<void> {
+    await update($, resultOpen, (list) => [...list.filter((item) => item !== id), ...(isOpen ? [id] : [])].slice(-200));
+
+    if (!isOpen) {
+        await setResultWhole($, id, false);
+    }
+}
+
+/** Shows an opened result whole (`more lines`) or only its first `resultLines` lines (`fewer lines`). */
+export async function setResultWhole($: EngineInterface, id: string, isOpen: boolean): Promise<void> {
+    await update($, resultWhole, (list) =>
+        [...list.filter((item) => item !== id), ...(isOpen ? [id] : [])].slice(-200)
+    );
+}
+
+/** `whole output`: reads the file Claude Code saved the output to, then shows it whole; a failed read says why. */
+async function openWholeResult($: EngineInterface, id: string, path: string): Promise<void> {
+    if (!wholeResults.has(id)) {
+        try {
+            keepNewest(wholeResults, id, plainText(await $.fs.read(path, { length: WHOLE_READ_BYTES })), 20);
+            wholeErrors.delete(id);
+        } catch (error) {
+            keepNewest(wholeErrors, id, error instanceof Error ? error.message : String(error), 20);
+        }
+    }
+
+    await setResultWhole($, id, true);
 }
 
 /** Which drawn element carries a script's header, by script id: the row or group line with its earliest call. */

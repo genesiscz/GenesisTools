@@ -11,6 +11,7 @@ import {
     noteScriptCall,
     noteScriptCallEnd,
     noteScriptSent,
+    plainText,
     scriptFacts,
     settledScripts,
     shownInput,
@@ -29,14 +30,20 @@ function settingsWith(mods: Record<string, unknown>): ModsSettings {
     return modsSettings(JSON.stringify({ mods }));
 }
 
-/** The engine below the plugin: the hooks file, the session folder, an appended note, and a plain row per call. */
-function engine(on: On, mods: Record<string, unknown>, _appended: string[]): void {
+/** The engine below the plugin: the hooks file and `files`, the session folder, an appended note, and a plain row per call. */
+function engine(on: On, mods: Record<string, unknown>, _appended: string[], files: Record<string, string> = {}): void {
     forgetSettings();
     forgetScripts();
     mock.env(on, { HOME: "/home/test" });
     on("fs.read", async (_$, e) => {
         if (e.path === HOOKS) {
             return { value: JSON.stringify({ mods }) };
+        }
+
+        const held = files[e.path];
+
+        if (held !== undefined) {
+            return { value: held };
         }
 
         throw new Error(`no file ${e.path}`);
@@ -796,4 +803,100 @@ test("a folded script hides its missed probes too; the summary names their paths
             await mountRow($, "repl_2", "Read", { ...probe, file_path: "/work/app/src/cli.tsx" }, { isErrored: true })
         )
     ).toBe("");
+});
+
+test("a click on a script call's row opens its first lines; more lines shows the rest; a click closes it", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "never", resultLines: 100 } }, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, new Set());
+    const lines = ["\u001b[32mline 1\u001b[0m", ...Array.from({ length: 149 }, (_, n) => `line ${n + 2}`)];
+    const output = { stdout: `${lines.join("\n")}\n`, stderr: "", interrupted: false };
+    const row = await mountRow($, "repl_4", "Bash", { command: "date +%H:%M" }, { output });
+    expect(await textOf(row)).toContain("▸ 150 lines");
+    expect(await textOf(row)).not.toContain("line 2");
+
+    await row.press({ key: "repl_4:result" });
+    const opened = await textOf(row);
+    expect(opened).toContain("line 1\nline 2");
+    expect(opened).toContain("line 100");
+    expect(opened).not.toContain("line 101");
+    expect(opened).not.toContain("\u001b");
+    expect(await row.find({ key: "repl_4:result:more-lines" })).toBeDefined();
+
+    await row.press({ key: "repl_4:result:more-lines" });
+    expect(await textOf(row)).toContain("line 150");
+    await row.press({ key: "repl_4:result:fewer-lines" });
+    expect(await textOf(row)).not.toContain("line 101");
+
+    await row.press({ key: "repl_4:result" });
+    expect(await textOf(row)).not.toContain("line 2");
+});
+
+test("an output Claude Code saved to a file opens whole from that file", async ($, on) => {
+    const saved = "/home/test/.claude/projects/app/tool-results/out.txt";
+    engine(on, { codemode: { enabled: true, fold: "never" } }, [], { [saved]: "head\nmiddle\ntail\n" });
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, new Set());
+    const output = {
+        stdout: "head",
+        stderr: "",
+        interrupted: false,
+        persistedOutputPath: saved,
+        persistedOutputSize: 40_000,
+    };
+    const row = await mountRow($, "repl_4", "Bash", { command: "date +%H:%M" }, { output });
+    expect(await textOf(row)).toContain("▸ 39 KB");
+
+    await row.press({ key: "repl_4:result" });
+    expect(await textOf(row)).not.toContain("middle");
+    await row.press({ key: "repl_4:result:whole-output" });
+    expect(await textOf(row)).toContain("head\nmiddle\ntail");
+});
+
+const DONE = { stdout: "12:00", stderr: "", interrupted: false };
+
+test("openResult off draws a script call's row with no button", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "never", openResult: "off" } }, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, new Set());
+    const row = await mountRow($, "repl_4", "Bash", { command: "date +%H:%M" }, { output: DONE });
+    expect(await row.find({ key: "repl_4:result" })).toBeUndefined();
+    expect(await textOf(row)).not.toContain("▸");
+});
+
+test("results full draws no button: the engine's result is already under the row", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "never", results: "full" } }, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, new Set());
+    const row = await mountRow($, "repl_4", "Bash", { command: "date +%H:%M" }, { output: DONE });
+    expect(await row.find({ key: "repl_4:result" })).toBeUndefined();
+});
+
+test("a failed call and a call that printed nothing draw no button", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "never" } }, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, new Set());
+    const failed = await mountRow(
+        $,
+        "repl_5",
+        "Bash",
+        { command: "date +%H:%M" },
+        { output: "Exit 1", isErrored: true }
+    );
+    expect(await failed.find({ key: "repl_5:result" })).toBeUndefined();
+    const empty = { stdout: "", stderr: "", interrupted: false };
+    const silent = await mountRow($, "repl_6", "Bash", { command: "date +%H:%M" }, { output: empty });
+    expect(await silent.find({ key: "repl_6:result" })).toBeUndefined();
+    expect(await textOf(silent)).toContain("· no output");
+});
+
+test("plainText drops colour and cursor escapes and keeps a line's last form after a carriage return", () => {
+    expect(plainText("\u001b[1;31mred\u001b[0m\n50%\r100%\r\n\u001b]8;;https://x\u0007link\u001b]8;;\u0007\n\n")).toBe(
+        "red\n100%\nlink"
+    );
 });

@@ -248,6 +248,10 @@ declare module "claude-code" {
             /** The script ids whose code the person opened with the `code` button; the newest 200. */
             codeOpen: OpenScripts;
             codeMore: OpenScripts;
+            /** The script calls whose result the person opened with a click on the row; the newest 200. */
+            resultOpen: OpenScripts;
+            /** The opened results the person asked to see whole (`more lines`, `whole output`); the newest 200. */
+            resultWhole: OpenScripts;
             /** The thinking rows and messages the person opened past their head lines; the newest 300. */
             openRows: string[];
             /** Each script's lead row: the call id that carries its summary (the first row Claude Code drew on its own). */

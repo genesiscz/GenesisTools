@@ -38,6 +38,8 @@ export const MODS_DEFAULTS: ModsSettings = {
         writes: "full",
         breaks: "shown",
         results: "line",
+        openResult: "click",
+        resultLines: 100,
         rows: "label",
         code: "open",
         codeLines: 5,

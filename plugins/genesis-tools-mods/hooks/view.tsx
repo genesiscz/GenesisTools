@@ -80,6 +80,15 @@ export const VIEW_SECTIONS: readonly ViewSection[] = [
                 needs: "codemode.enabled",
             },
             {
+                key: "codemode.openResult",
+                label: "A click on a script's call opens its result",
+                detail: "mods.codemode.openResult click: the first resultLines lines under the row, more lines for the rest.",
+                on: "click",
+                off: "off",
+                reader: "you",
+                needs: "codemode.enabled",
+            },
+            {
                 key: "codemode.probes",
                 label: "File checks as Claude Code draws them",
                 detail: "mods.codemode.probes full; line draws a one-line Read as Read(<path>) exists? ✓.",

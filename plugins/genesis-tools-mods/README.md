@@ -47,7 +47,10 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   Edit, an Agent or a question always draws as its own row and splits the fold (`breaks`): the summary above it counts
   the calls before it, and the calls after it fold apart. Edits of one file one after another (`edit(path, [...])`) are one row with the whole
   run's diff and `· 7 edits`. A group line of a script's calls ("Read 1 file") unfolds into the calls' rows, and those rows still fold. A shown row of a call that
-  did not fail is one line, `Read(<path>)`, with no result under it (`results line`). Paths are never cut. A `file().text()` (a one-line Read, then
+  did not fail is one line, `Read(<path>)`, with no result under it (`results line`). A click on the mod's own row of a
+  call opens its result under it (`openResult click`): its first 100 lines (`resultLines`) with a `more lines` button for
+  the rest, and for an output Claude Code saved to a file a `whole output` button that reads the file; the terminal
+  inverts the row under the pointer, and `▸ 12 lines` after the call says what a click opens. Paths are never cut. A `file().text()` (a one-line Read, then
   the Read) counts as one read. A one-line Read that a script uses to check a file draws as
   `Read(src/a.ts) exists? ✓` with no result, paths are relative to the session folder, and the 4th identical call of a
   script (`repeatAt`) is marked `×4` on its own row (an earlier row never changes). `[ask]` goes on a script's first
@@ -62,7 +65,7 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   hint's value is its length in characters): `tools metrics query agent-context codemode.intervention --group-by kind`.
   Off by default. Settings and defaults: `enabled` false, `side` first (all, none), `probes` line (full), `paths`
   relative (absolute), `fold` auto (always, never), `foldAt` 5, `repeatAt` 4 (0 off), `spinner` true, `hint` once (off),
-  `errors` line (full), `writes` full (line), `breaks` shown (writes: only Write and Edit, none), `results` line (full), `rows` label (engine), `code` open (button, summary), `codeLines` 5 (a `more lines` button shows the rest), `codeWrap` cut (wrap: long lines continue on rows under them), `mark` dot (none). `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`.
+  `errors` line (full), `writes` full (line), `breaks` shown (writes: only Write and Edit, none), `results` line (full), `openResult` click (off), `resultLines` 100 (1 to 10,000), `rows` label (engine), `code` open (button, summary), `codeLines` 5 (a `more lines` button shows the rest), `codeWrap` cut (wrap: long lines continue on rows under them), `mark` dot (none). `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`.
 - `idleCompact` (on): compacts an idle session 56 minutes after its last turn, before the 1-hour prompt cache expires.
 - `agentModel`: a subagent's model in front of its description on its rows (in auto mode only on the agents panel row
   and the finished line, because auto mode's classifier refuses an Agent call whose streamed input a hook changed).

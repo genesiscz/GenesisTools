@@ -434,6 +434,11 @@ export interface ModsConfig {
      * - `results`: a shown row of a script that did not fail is one line (`line`: the result under it, such as
      *   "Read 1 line", draws nothing), or the row and its result as Claude Code draws them (`full`). A Write's or an
      *   Edit's diff and a failed call's error always draw.
+     * - `openResult`: `click` makes a script call's own row (`rows label`) a button: a click opens the call's result
+     *   under it, its first `resultLines` lines with a `more lines` button for the rest, and for an output Claude Code
+     *   saved to a file a `whole output` button that reads it; `off` leaves the row a plain line. `results full` draws
+     *   the result anyway, and a failed call's error always draws, so neither gets the button.
+     * - `resultLines`: how many lines of an opened result show before its `more lines` button (1 to 10,000).
      * - `rows`: a shown call of a script that is not a write draws as the mod's own `Tool(<what>)` line (`label`),
      *   or as Claude Code draws it (`engine`), which is nothing for some tools (SendMessage, Skill, TaskStop).
      * - `code`: a script's header (`⏺ script <description>` and its code) above its earliest drawn row or group
@@ -460,6 +465,8 @@ export interface ModsConfig {
         writes: "full" | "line";
         breaks: "shown" | "writes" | "none";
         results: "line" | "full";
+        openResult: "click" | "off";
+        resultLines: number;
         rows: "label" | "engine";
         code: "open" | "button" | "summary";
         codeLines: number;
