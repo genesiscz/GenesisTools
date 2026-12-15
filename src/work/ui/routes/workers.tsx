@@ -4,6 +4,8 @@ import { createFileRoute } from "@tanstack/react-router";
 
 /** Who holds what, since when, and which sessions are gone (M3-11), with the filter of round 4 (point 6). */
 export const Route = createFileRoute("/workers")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: parseWorkersSearch,
     component: Workers,
 });

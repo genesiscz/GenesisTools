@@ -253,7 +253,7 @@ export function CalendarPage({
                     />
                 )}
                 {failure !== undefined && (
-                    <InlineError error={failure.words} onRetry={failure.retry} className="m-0 ml-auto" />
+                    <InlineError error={failure.words} onRetry={failure.retry} typed={false} className="m-0 ml-auto" />
                 )}
             </div>
             <WithDetail item={search.item} onClose={() => onSearchChange({ item: undefined })} onOpenItem={onOpenItem}>
@@ -281,7 +281,7 @@ export function CalendarPage({
                         </p>
                         {crowd !== undefined && (
                             <p className="m-0 text-xs text-foreground" data-calendar-crowd={crowd.day}>
-                                {crowdWords(kind, crowd)}{" "}
+                                {crowdWords(kind, crowd, mode)}{" "}
                                 <Link to="/calendar" search={{ ...search, day: crowd.day }} className="work-link">
                                     List {dayWords(crowd.day)}
                                 </Link>

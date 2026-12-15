@@ -4,6 +4,7 @@
  * shows what fits and "N more" opens this list; the address keeps the day (`day=2026-12-15`), so a reload keeps it
  * open and Back closes it.
  */
+import { CreateAction } from "@app/work/ui/features/create/CreateHost";
 import type { CalendarDayKind } from "@app/work/ui/lib/calendar";
 import { isNarrowed } from "@app/work/ui/lib/calendar";
 import { parseWorkSearch } from "@app/work/ui/lib/search";
@@ -55,6 +56,15 @@ export function DayList({ day, kind, mode, nodes, project, controls, plannable, 
             error={null}
             busy={false}
             empty="Nothing sits on this day."
+            // An empty due day offers the item it lacks; the other lenses name days a new item cannot take.
+            emptyAction={
+                kind === "due" ? (
+                    <CreateAction
+                        label="New item due this day"
+                        prefill={project === undefined ? { due: day } : { due: day, project }}
+                    />
+                ) : undefined
+            }
             more={
                 rows.length > shown.length
                     ? {

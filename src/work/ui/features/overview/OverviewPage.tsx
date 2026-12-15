@@ -1,5 +1,5 @@
 import { EventTime } from "@app/work/ui/components/EventTime";
-import { ReadError } from "@app/work/ui/components/Failure";
+import { failedReads, ReadError } from "@app/work/ui/components/Failure";
 import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
@@ -14,6 +14,7 @@ import { labelWords } from "@app/work/ui/lib/labels";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { toneClass } from "@app/work/ui/lib/vocab";
+import { formatCount } from "@genesiscz/utils/format";
 import { Progress } from "@genesiscz/utils/ui/arc/progress/progress";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/vitrinka/atoms/popover";
@@ -127,12 +128,13 @@ export function OverviewPage() {
         );
     }
 
+    // One line for the page's own reads (Z-01): which of the three failed is no help to a person; from when is.
+    const pageRead = failedReads([items, broken, outline]);
+
     return (
         <div className="flex flex-col" data-overview>
             <OverviewHead projects={projects.data} active={active} attention={attention} today={today} />
-            {items.isError && <ReadError error={items.error} onRetry={() => void items.refetch()} />}
-            {broken.isError && <ReadError error={broken.error} onRetry={() => void broken.refetch()} />}
-            {outline.isError && <ReadError error={outline.error} onRetry={() => void outline.refetch()} />}
+            {pageRead !== undefined && <ReadError what="The overview" read={pageRead} />}
             {settings.blocks.overview.length > 0 && (
                 <div className="border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] pt-2 pb-4">
                     <BlockGrid
@@ -397,7 +399,7 @@ function ProjectsIndex({ rows }: { rows?: ProjectStats[] }) {
                                 <NumberCell value={row.dueSoon} />
                                 <td
                                     className="work-count whitespace-nowrap py-1 ps-3 text-end tabular-nums"
-                                    title={`Closed: ${row.total - row.open} of ${row.total} items are done or dropped`}
+                                    title={`Closed: ${row.total - row.open} of ${formatCount(row.total, "item")} ${row.total - row.open === 1 ? "is" : "are"} done or dropped`}
                                     data-closed-share={row.closedShare}
                                 >
                                     {row.total === 0 ? "" : `${row.closedShare}% closed`}
@@ -496,7 +498,12 @@ function ProjectBlock({ project, active = NO_LINES, issues, pending: sharedPendi
                 />
             </div>
             {failed.map((read) => (
-                <ReadError key={String(read.error)} error={read.error} onRetry={() => void read.refetch()} />
+                <ReadError
+                    key={String(read.error)}
+                    error={read.error}
+                    onRetry={() => void read.refetch()}
+                    kept={read.data !== undefined}
+                />
             ))}
             {pending && !quiet && <ProjectLoading />}
             {!pending && (epicRows.length > 0 || active.length > 0) && (

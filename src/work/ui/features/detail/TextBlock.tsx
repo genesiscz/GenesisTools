@@ -26,6 +26,9 @@ import { Hint, MARKDOWN_CLASS } from "./parts";
 /** A text longer than this folds after a few screens, so the sections below it stay in reach. */
 const FOLD_CHARS = 2400;
 
+/** The kept line of the text and the acceptance, in the words of every kept field ("Not sent yet: your proof from"). */
+const KEPT_WORDS = "Not saved yet: your edit from";
+
 function richHolds(markdown: string): boolean {
     if (markdown.trim().length === 0) {
         return true;
@@ -72,6 +75,8 @@ export function TextBlock({
     const [error, setError] = useState<unknown>(null);
     const [conflict, setConflict] = useState<RevConflict | null>(null);
     const [draft, setDraft] = useState<Draft | undefined>(() => readDraft(itemRef, field));
+    // The draft the open editor started from: its words are in the field, so its line has Discard and no Restore (Y-09).
+    const [restored, setRestored] = useState<Draft | undefined>(undefined);
     const [unfolded, setUnfolded] = useState(false);
     // A right click on selected words offers children from them (M1-18): where the menu sits and the words.
     const [menu, setMenu] = useState<{ x: number; y: number; selection: string } | null>(null);
@@ -112,6 +117,7 @@ export function TextBlock({
 
     const open = (from?: Draft): void => {
         const start = from?.text ?? text;
+        setRestored(from);
         base.current = from?.rev ?? rev;
         setError(null);
         setConflict(null);
@@ -125,6 +131,7 @@ export function TextBlock({
     const close = (): void => {
         clearDraft(itemRef, field);
         setDraft(undefined);
+        setRestored(undefined);
         setConflict(null);
         setError(null);
         setMode("view");
@@ -134,6 +141,7 @@ export function TextBlock({
     const leave = (): void => {
         keep(current());
         setDraft(readDraft(itemRef, field));
+        setRestored(undefined);
         setConflict(null);
         setError(null);
         setMode("view");
@@ -154,6 +162,7 @@ export function TextBlock({
     });
 
     const current = (): string => (mode === "rich" ? rich.current : plain).trim();
+    const discardTitle = `Throw the draft away; the ${label.toLowerCase()} stays as it is`;
 
     const save = async (ifRev = base.current): Promise<void> => {
         const next = current();
@@ -187,7 +196,8 @@ export function TextBlock({
                         <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => open()}
+                            // A draft that waits opens with the editor, as every kept field puts its words back.
+                            onClick={() => open(waiting)}
                             aria-label={`Edit the ${label.toLowerCase()}`}
                         >
                             <Pencil className="size-3.5" aria-hidden="true" />
@@ -199,11 +209,11 @@ export function TextBlock({
                 <div className="flex min-w-0 flex-col gap-1" data-field={field} ref={block}>
                     {waiting !== undefined && (
                         <DraftLine
-                            words="Not saved yet: your edit from"
+                            words={KEPT_WORDS}
                             ts={waiting.ts}
                             onRestore={() => open(waiting)}
                             onDiscard={close}
-                            discardTitle={`Throw the draft away; the ${label.toLowerCase()} stays as it is`}
+                            discardTitle={discardTitle}
                             e2e="work-text-draft"
                         />
                     )}
@@ -320,6 +330,15 @@ export function TextBlock({
                     }
                 }}
             >
+                {restored !== undefined && (
+                    <DraftLine
+                        words={KEPT_WORDS}
+                        ts={restored.ts}
+                        onDiscard={close}
+                        discardTitle={discardTitle}
+                        e2e="work-text-draft"
+                    />
+                )}
                 {mode === "rich" ? (
                     <div className="min-h-24 rounded-md border border-input bg-background px-2 py-1.5 focus-within:ring-1 focus-within:ring-ring">
                         <RichTextEditor

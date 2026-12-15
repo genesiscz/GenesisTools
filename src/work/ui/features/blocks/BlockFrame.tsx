@@ -104,8 +104,12 @@ export function BlockFrame<T>({
                 </span>
             </div>
             <div className="border-t border-[var(--work-hairline)]">
-                {failed ? (
-                    <ReadError error={error} onRetry={onRetry} />
+                {/* A failed read again keeps the rows of the last one under the failure; only a first read shows it alone (Y-01). */}
+                {failed && entries !== undefined && (
+                    <ReadError what="This block" error={error} onRetry={onRetry} kept className="px-0" />
+                )}
+                {failed && entries === undefined ? (
+                    <ReadError what="This block" error={error} onRetry={onRetry} />
                 ) : entries === undefined ? (
                     <div className="work-rows" aria-busy="true">
                         {["62%", "44%", "71%"].map((width) => (

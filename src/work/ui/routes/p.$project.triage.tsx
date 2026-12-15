@@ -7,6 +7,8 @@ interface TriageSearch {
 }
 
 export const Route = createFileRoute("/p/$project/triage")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: (search: Record<string, unknown>): TriageSearch =>
         typeof search.item === "string" && search.item.length > 0 ? { item: search.item } : {},
     component: Triage,

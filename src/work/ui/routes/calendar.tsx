@@ -37,6 +37,8 @@ function parse(raw: Record<string, unknown>): CalendarSearch {
 
 /** The calendar by due day (M2-16), or by the day `show` names (round 4), with its list's state in the address. */
 export const Route = createFileRoute("/calendar")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: parse,
     component: Page,
 });

@@ -348,7 +348,7 @@ function PinRow({ pin, onUnpin }: { pin: Pin; onUnpin: () => void }) {
     const place = usePlace(pin);
 
     return (
-        <li className="group flex items-center">
+        <li className="group work-side-pin flex items-center">
             <PlaceLink place={pin} words={place.words} gone={place.gone} />
             <button
                 type="button"

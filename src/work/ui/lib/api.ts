@@ -39,10 +39,15 @@ export class WorkCallError extends Error {
 /** What a call that never reached the server was: a write, a dry-run check or a read. */
 export type OfflineKind = "write" | "check" | "read";
 
+/** Why a call never reached the server, as a sentence of its own: a line that already says what stayed puts it after. */
+export const OFFLINE_REASON = "The dashboard server cannot be reached.";
+
 const OFFLINE_WORDS: Record<OfflineKind, string> = {
-    write: "Not saved: the dashboard server cannot be reached. What you typed stays here; try again when it is back.",
+    // What happens to the typed words is the caller's to say (failureWords): a drag or a button typed nothing (Y-04).
+    write: "Not saved: the dashboard server cannot be reached.",
     check: "Not checked: the dashboard server cannot be reached, so the store could not check this yet.",
-    read: "Not read: the dashboard server cannot be reached. The screen keeps what it read last.",
+    // Only the screen knows whether it keeps an earlier read, so a read's own words never claim it (Y-01, ReadError).
+    read: "Not read: the dashboard server cannot be reached.",
 };
 
 /**
@@ -52,6 +57,8 @@ const OFFLINE_WORDS: Record<OfflineKind, string> = {
 export class WorkOfflineError extends Error {
     readonly method: string;
     readonly kind: OfflineKind;
+    /** The cause alone, without what was lost: "The dashboard server cannot be reached." */
+    readonly reason = OFFLINE_REASON;
 
     constructor(method: string, kind: OfflineKind, cause: unknown) {
         super(OFFLINE_WORDS[kind], { cause });

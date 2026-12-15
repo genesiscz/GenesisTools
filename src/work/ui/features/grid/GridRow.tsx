@@ -8,6 +8,7 @@ import { KeptLine } from "@app/work/ui/components/DraftLine";
 import { isPlainClick, itemHref } from "@app/work/ui/components/ItemLink";
 import { ItemPath } from "@app/work/ui/components/ItemPath";
 import { pathWords } from "@app/work/ui/components/item-path";
+import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { MarkedText } from "@app/work/ui/components/MarkedText";
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
@@ -41,7 +42,7 @@ import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { Link } from "@tanstack/react-router";
 import { flexRender, type Row } from "@tanstack/react-table";
 import { type TaskColumn, TaskRow } from "@ui/vitrinka/domain/task-row";
-import { ChevronRight, Ellipsis, FolderKanban, GripVertical, Hourglass, Moon, Plus } from "lucide-react";
+import { ChevronRight, Ellipsis, GripVertical, Hourglass, Moon, Plus } from "lucide-react";
 import {
     type KeyboardEvent,
     type MouseEvent,
@@ -447,12 +448,18 @@ export const ItemRow = memo(function ItemRow({
 
     return (
         <TaskRow
-            task={{ key: node.ref, title: node.title, stateWord: project ? "Project" : stateFace(node.state).label }}
+            // A project row is said by its name, not by the key of its row ("project:atlas-api", Z-06).
+            task={{
+                key: project ? node.project : node.ref,
+                title: node.title,
+                stateWord: project ? "Project" : stateFace(node.state).label,
+            }}
             lead={showState || project ? false : <StateGlyph state={node.state} />}
             type={
                 showType ? (
                     project ? (
-                        <FolderKanban className="size-3.5 text-vk-muted-foreground" />
+                        // The project's own label, as the sidebar, the search and the filters draw it (Y-14).
+                        <LabelIcon kind="project" value={node.project} />
                     ) : current ? (
                         <TypeCell item={item} onVerb={onVerb} />
                     ) : (

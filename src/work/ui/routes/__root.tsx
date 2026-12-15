@@ -1,6 +1,7 @@
 import { ConnectionMark } from "@app/work/ui/components/ConnectionMark";
 import { EpicTree } from "@app/work/ui/components/EpicTree";
-import { LabelIcon } from "@app/work/ui/components/LabelChip";
+import { ReadFailureScope } from "@app/work/ui/components/Failure";
+import { LabelIcon, useLabelsDoc } from "@app/work/ui/components/LabelChip";
 import { NoticeBell } from "@app/work/ui/features/comments/NoticeBell";
 import { CreateAction, CreateHost, NewItemButton } from "@app/work/ui/features/create";
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
@@ -8,6 +9,7 @@ import { orderProjects, projectCounts, titleCount } from "@app/work/ui/features/
 import { useHandoffsNavGroup } from "@app/work/ui/features/power/handoffs-nav";
 import { ViewsHost, viewsNavGroup } from "@app/work/ui/features/views/ViewsSidebar";
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
+import { setKnownProjects } from "@app/work/ui/lib/labels";
 import { changedOnScreen, useLiveWork } from "@app/work/ui/lib/live";
 import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings, WORK_SETTINGS_DEFAULTS, WorkSettingsProvider } from "@app/work/ui/lib/settings";
@@ -113,7 +115,9 @@ function RootComponent() {
     return (
         <WorkSettingsProvider project={projectOf(pathname)}>
             <WorkShell>
-                <Outlet />
+                <ReadFailureScope>
+                    <Outlet />
+                </ReadFailureScope>
             </WorkShell>
         </WorkSettingsProvider>
     );
@@ -396,6 +400,14 @@ function WorkShell({ children }: { children: ReactNode }) {
     const project = projectOf(pathname);
     const projects = useQuery(workQuery("projects", {}));
     const client = useQueryClient();
+
+    const labelsDoc = useLabelsDoc();
+
+    // Every project label takes its generated colour from its place among the store's projects, and leaves alone the
+    // colours a type or a severity wears, generated or chosen by a person (Y-13, Z-03).
+    useEffect(() => {
+        setKnownProjects(projects.data ?? [], labelsDoc);
+    }, [projects.data, labelsDoc]);
     const { settings } = useWorkSettings(project);
     useUndoKeys();
     const live = useLiveWork({

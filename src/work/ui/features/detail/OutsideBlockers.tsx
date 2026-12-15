@@ -86,7 +86,7 @@ export function OutsideBlockers({ data }: { data: ShowResult }) {
                     })}
                 </ul>
             )}
-            <InlineError error={unblock.error} onRetry={retryOf(unblock)} />
+            <InlineError error={unblock.error} onRetry={retryOf(unblock)} typed={false} />
             {adding || waiting ? (
                 <BlockerAdd data={data} onDone={() => setAdding(false)} />
             ) : (

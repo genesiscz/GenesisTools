@@ -36,8 +36,9 @@ function isPicked(row: PersonRow, value: string | undefined): boolean {
         return false;
     }
 
+    // A name is one person without regard to case, as the store matches it (Y-15).
     return (
-        row.value === value ||
+        row.value.toLowerCase() === value.toLowerCase() ||
         (row.face.sessionId !== null && value === row.face.sessionId) ||
         (row.face.kind === "session" && value === row.face.label)
     );

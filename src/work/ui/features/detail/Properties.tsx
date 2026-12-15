@@ -172,7 +172,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                             </div>
                         </div>
                     )}
-                    <InlineError error={pickFailure("type")} onRetry={pickRetry("type")} />
+                    <InlineError typed={false} error={pickFailure("type")} onRetry={pickRetry("type")} />
                 </PropRow>
                 <PropRow label="Severity" field="severity">
                     <LabelField kind="severity" value={item.severity}>
@@ -195,7 +195,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                             }
                         />
                     </LabelField>
-                    <InlineError error={pickFailure("severity")} onRetry={pickRetry("severity")} />
+                    <InlineError typed={false} error={pickFailure("severity")} onRetry={pickRetry("severity")} />
                 </PropRow>
                 <PropRow label="Project" field="project">
                     <ProjectField data={data} />
@@ -205,7 +205,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                 </PropRow>
                 <PropRow label="Tags" field="tags">
                     <TagField data={data} onSave={(tags) => pick("tags", { tags })} />
-                    <InlineError error={pickFailure("tags")} onRetry={pickRetry("tags")} />
+                    <InlineError typed={false} error={pickFailure("tags")} onRetry={pickRetry("tags")} />
                 </PropRow>
             </PropGroup>
             <PropGroup title="People" group="people">
@@ -235,7 +235,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                             />
                         )}
                     </PickerField>
-                    <InlineError error={pickFailure("for")} onRetry={pickRetry("for")} />
+                    <InlineError typed={false} error={pickFailure("for")} onRetry={pickRetry("for")} />
                 </PropRow>
                 <PropRow label="Assignee" field="fields.assignee">
                     <PickerField
@@ -265,7 +265,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                             />
                         )}
                     </PickerField>
-                    <InlineError error={pickFailure("assignee")} onRetry={pickRetry("assignee")} />
+                    <InlineError typed={false} error={pickFailure("assignee")} onRetry={pickRetry("assignee")} />
                 </PropRow>
                 <PropRow label="Worker" field="worker">
                     <span className="flex min-w-0 items-center gap-1">
@@ -314,7 +314,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                                 />
                             )}
                         </PickerField>
-                        <InlineError error={pickFailure(key)} onRetry={pickRetry(key)} />
+                        <InlineError typed={false} error={pickFailure(key)} onRetry={pickRetry(key)} />
                     </PropRow>
                 ))}
                 <PropRow label="Estimate" field="estimate">
@@ -378,7 +378,11 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                                 options={PRODUCTION_OPTIONS}
                                 onChange={(next) => pick("production", { production: next === "yes" })}
                             />
-                            <InlineError error={pickFailure("production")} onRetry={pickRetry("production")} />
+                            <InlineError
+                                typed={false}
+                                error={pickFailure("production")}
+                                onRetry={pickRetry("production")}
+                            />
                         </PropRow>
                     )}
                 </PropGroup>
@@ -411,7 +415,10 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                     >
                         <span className="flex-none">by</span>
                         <WorkerName who={actorLabel(item.createdBy)} copy className="min-w-0" />
-                        {createdWhere !== undefined && <span className="min-w-0 truncate">· {createdWhere}</span>}
+                        {/* Where it was made is context: it gives way before the name does (Y-05). */}
+                        {createdWhere !== undefined && (
+                            <span className="min-w-0 shrink-[100] truncate">· {createdWhere}</span>
+                        )}
                     </span>
                 </PropRow>
                 <PropRow label="Updated" field="updatedTs">
@@ -557,7 +564,7 @@ function ProjectField({ data }: { data: ShowResult }) {
                     </div>
                 </div>
             )}
-            <InlineError error={move.error} onRetry={retryOf(move)} />
+            <InlineError error={move.error} onRetry={retryOf(move)} typed={false} />
         </div>
     );
 }
@@ -650,6 +657,7 @@ function ParentField({
                 </div>
             )}
             <InlineError
+                typed={false}
                 error={error}
                 onRetry={() => {
                     setError(null);

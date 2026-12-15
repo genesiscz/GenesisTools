@@ -9,7 +9,7 @@ import { type ChangeRow, changeWho, pointedTitles } from "@app/work/ui/features/
 import { describeChange } from "@app/work/ui/features/detail/model";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { useMemo } from "react";
@@ -26,6 +26,7 @@ const CHANGES_SHOWN = 3;
 
 export function WatchedBlock() {
     const watch = useWatchScope();
+    const client = useQueryClient();
     const changes = useQuery({ ...workQuery("changes", { limit: CHANGES_READ }), enabled: watch.refs.length > 0 });
     const unwatch = useWorkWrite("watch");
     const byRoot = useMemo(() => {
@@ -63,8 +64,21 @@ export function WatchedBlock() {
                           }`}
                 </span>
             </div>
-            {watch.error !== null && <ReadError error={watch.error} />}
-            {changes.isError && <ReadError error={changes.error} onRetry={() => void changes.refetch()} />}
+            {watch.error !== null && (
+                <ReadError
+                    what="The watched items"
+                    error={watch.error}
+                    kept={watch.refs.length > 0}
+                    // The watch list is several reads: Retry reads again every one that failed.
+                    onRetry={() =>
+                        void client.refetchQueries({
+                            type: "active",
+                            predicate: (query) => query.state.status === "error",
+                        })
+                    }
+                />
+            )}
+            {changes.isError && <ReadError read={changes} />}
             {watch.refs.length === 0 ? (
                 <p className="px-[var(--work-pad-x)] text-[0.8125rem] text-muted-foreground">
                     Watch an item or an epic with the eye in its bar: its changes, and the changes below an epic, show

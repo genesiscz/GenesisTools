@@ -195,7 +195,7 @@ export function CommentBody({
                     </span>
                 )}
             </div>
-            <InlineError error={error} onRetry={busy ? undefined : () => void remove()} />
+            <InlineError error={error} onRetry={busy ? undefined : () => void remove()} typed={false} />
         </div>
     );
 }

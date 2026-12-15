@@ -148,7 +148,7 @@ function WaitBlock({ data }: { data: ShowResult }) {
                         Snooze until a day
                     </Button>
                 </div>
-                <InlineError error={error} onRetry={retry} />
+                <InlineError error={error} onRetry={retry} typed={false} />
             </div>
         );
     }
@@ -239,7 +239,7 @@ function WaitBlock({ data }: { data: ShowResult }) {
                     Stop waiting
                 </Button>
             </div>
-            <InlineError error={error} onRetry={retry} />
+            <InlineError error={error} onRetry={retry} typed={false} />
         </div>
     );
 }
@@ -276,7 +276,7 @@ function SnoozedBlock({ data, until, note }: { data: ShowResult; until: string; 
                     Unsnooze now
                 </Button>
             </div>
-            <InlineError error={unsnooze.error} onRetry={retryOf(unsnooze)} />
+            <InlineError error={unsnooze.error} onRetry={retryOf(unsnooze)} typed={false} />
         </div>
     );
 }
@@ -356,7 +356,7 @@ function TriggersBlock({ data }: { data: ShowResult }) {
                 </ul>
             )}
             {read.isError && <InlineError error={read.error} verb="read" onRetry={() => void read.refetch()} />}
-            <InlineError error={untrigger.error} onRetry={retryOf(untrigger)} />
+            <InlineError error={untrigger.error} onRetry={retryOf(untrigger)} typed={false} />
             {adding ? (
                 <TriggerAdd data={data} kinds={kinds} onDone={() => setAdding(false)} />
             ) : (

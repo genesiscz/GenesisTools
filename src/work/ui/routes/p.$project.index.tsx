@@ -14,6 +14,8 @@ import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import type { ReactNode } from "react";
 
 export const Route = createFileRoute("/p/$project/")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: parseWorkSearch,
     component: Workspace,
 });
