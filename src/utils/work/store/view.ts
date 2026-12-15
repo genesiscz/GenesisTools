@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { mentionName } from "../mentions";
 import type { Change } from "../model/change";
 import type { Claim, Item, ItemId, Pointer, Reference } from "../model/item";
 import { OPEN_STATES } from "../model/vocab";
@@ -200,6 +201,12 @@ export interface ListFilter {
     /** Any of these assignees (fields.assignee). */
     assignees?: AssigneeMatch[];
     /**
+     * About any of these people (w_o3zg6wel), each a name as a mention holds it, without case: given to them (the
+     * assignee), for them, waiting for them, or named by `@name` in the title, the text, the acceptance or the current
+     * text of a comment. What a person mention of the dashboard opens.
+     */
+    about?: string[];
+    /**
      * Snooze (w_5ijkz4x5): "hide" leaves out an item whose wait has an `until` still ahead, "only" keeps only those,
      * "show" (or absent) does not look. The list and outline handlers pass "hide" unless asked.
      */
@@ -214,6 +221,10 @@ export interface ListFilter {
     workerKind?: "owner";
     /** Only items with a connector pairing in one of these states. */
     pairingStates?: string[];
+    /** "none": only items without a due day; "any": only items with one. */
+    due?: "none" | "any";
+    /** "none": only items without a start day; "any": only items with one. */
+    start?: "none" | "any";
     limit?: number;
     after?: string;
     /** Words of the title or the body (each one a prefix), or a part of a ref. */
@@ -254,6 +265,50 @@ const SNOOZE_UNTIL_SQL = "json_extract(items.fields, '$.waitingFor.until')";
 
 /** Who should do the item (fields.assignee, w_vzmvwho2). */
 const ASSIGNEE_SQL = "json_extract(items.fields, '$.assignee')";
+
+/** A person field equals a mention name: lower case, a space read as the dash a mention writes for it. */
+const personIs = (column: string) => `replace(lower(${column}), ' ', '-') = ?`;
+
+/** The item's own words as a mention reads them: title, text and acceptance, lower case, a space at each end. */
+const MENTION_TEXT_SQL =
+    "(' ' || lower(items.title || char(10) || coalesce(items.body, '') || char(10) || coalesce(items.acceptance, '')) || ' ')";
+
+/** What may stand before a mention (the PERSON rule of mentions.ts): a space, a line break or an opening bracket. */
+const MENTION_LEAD = " \t\n\r(";
+
+/**
+ * A comment names the person in its current text: the comment or its last edit holds the name in `mentions` (kept
+ * lower case when it was written), and no later edit or delete of that comment followed.
+ */
+/** A comment change `c` (a comment or an edit of one) still holds its words: no later edit or delete of that comment. */
+export const COMMENT_CURRENT_SQL = `NOT EXISTS (SELECT 1 FROM changes later WHERE later.item = c.item AND later.seq > c.seq
+        AND later.kind IN ('comment-edited', 'comment-deleted')
+        AND json_extract(later.payload, '$.comment') =
+            CASE WHEN c.kind = 'commented' THEN c.seq ELSE json_extract(c.payload, '$.comment') END)`;
+
+const COMMENT_NAMES_SQL = `EXISTS (SELECT 1 FROM changes c, json_each(c.payload, '$.mentions') m
+    WHERE c.item = items.id AND c.kind IN ('commented', 'comment-edited') AND m.value = ?
+    AND ${COMMENT_CURRENT_SQL})`;
+
+/**
+ * About a person (w_o3zg6wel): the assignee, the "for", the wait's who, a comment, or a mention in its own words. The
+ * text match is ASCII lower case and also counts a mention inside code, which the comment's kept names leave out.
+ */
+const ABOUT_SQL = `(${personIs(ASSIGNEE_SQL)} OR ${personIs("items.for_who")}
+    OR ${personIs("json_extract(items.fields, '$.waitingFor.who')")} OR ${COMMENT_NAMES_SQL}
+    OR ${MENTION_TEXT_SQL} GLOB ? OR ${MENTION_TEXT_SQL} GLOB ?)`;
+
+/** The params of ABOUT_SQL for one name: a name ends at a sign a name cannot hold, or at a full stop or dash before one. */
+function aboutParams(name: string): string[] {
+    return [
+        name,
+        name,
+        name,
+        name,
+        `*[${MENTION_LEAD}]@${name}[^a-z0-9_.-]*`,
+        `*[${MENTION_LEAD}]@${name}[.-][^a-z0-9_]*`,
+    ];
+}
 
 /** The WHERE parts of a filter: everything but the page (`after`, `limit`) and the order. */
 export function filterClauses(filter: ListFilter): { clauses: string[]; params: (string | number)[] } {
@@ -405,6 +460,17 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
         }
     }
 
+    if (filter.about !== undefined && filter.about.length > 0) {
+        const names = [...new Set(filter.about.map((raw) => mentionName(raw.replace(/^@/, "")).toLowerCase()))].filter(
+            (name) => name.length > 0
+        );
+
+        if (names.length > 0) {
+            clauses.push(`(${names.map(() => ABOUT_SQL).join(" OR ")})`);
+            params.push(...names.flatMap(aboutParams));
+        }
+    }
+
     if (filter.snoozed === "hide" || filter.snoozed === "only") {
         clauses.push(
             filter.snoozed === "only"
@@ -436,6 +502,15 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
         params.push(...filter.pairingStates);
     }
 
+    // A planned day is there or it is not (the calendar's list of items without one).
+    for (const day of ["due", "start"] as const) {
+        const wanted = filter[day];
+
+        if (wanted !== undefined) {
+            clauses.push(`json_extract(items.fields, '$.${day}') IS ${wanted === "none" ? "" : "NOT "}NULL`);
+        }
+    }
+
     const text = filter.q?.trim() ?? "";
 
     if (text.length > 0) {
@@ -465,6 +540,15 @@ const ORDER_BY = {
 } as const;
 
 /** One indexed query; rows carry no relations. */
+/** How many items match the filter: the clauses of `selectItems`, with no cursor, order or cap. */
+export function countItems(db: Database, filter: ListFilter): number {
+    const { clauses, params } = filterClauses(filter);
+    const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
+    return (
+        db.query<{ n: number }, (string | number)[]>(`SELECT COUNT(*) AS n FROM items${where}`).get(...params)?.n ?? 0
+    );
+}
+
 export function selectItems(db: Database, filter: ListFilter): Item[] {
     const { clauses, params } = filterClauses(filter);
 

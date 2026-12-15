@@ -274,6 +274,7 @@ export function applyChange(db: Database, change: NewChange): Change {
         case "commented":
         case "comment-edited":
         case "comment-deleted":
+        case "proof-edited":
         case "logged":
         case "delivered":
         // A reminder (w_q6oyrv10) changes nothing on the item.

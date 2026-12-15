@@ -3,12 +3,15 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { CommandRunner } from "@genesiscz/utils/git/origins/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { workMethods } from "./api";
 import { claimedHandoffTree, handoffClaimantIds, WIDGET_WORK_PREVIEW_CHARS } from "./claimed-handoffs";
+import type { AssignData } from "./comment";
 import { workFormatters } from "./formatters";
 import { callWork, type WorkSession } from "./handlers";
+import { linkifyRefs, textRefsOf } from "./linkify";
 import type { ChangeKind } from "./model/change";
 import type { Actor, ItemFields } from "./model/item";
 import { asItemId, mergeFields } from "./model/item";
@@ -18,6 +21,7 @@ import { defaultNotify, type NotifyLine, notifyActionOf, runNotifyOnce } from ".
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
 import { listItems, projectCounts, showItem, triage, workerLabel, workerOf } from "./read";
 import { reopen } from "./reopen";
+import type { NamedRepository } from "./repository";
 import { loadWorkRules, type ProjectLocation } from "./rules/load";
 import { type WorkContext, type WriteData, write } from "./service";
 import { applyChange } from "./store/apply";
@@ -25,6 +29,7 @@ import { openWorkDb } from "./store/db";
 import { selectChangesAfter, selectItem } from "./store/rows";
 import { WORK_MIGRATIONS } from "./store/schema";
 import { SIBLING_ORDER } from "./store/view";
+import { resolveTextLinks } from "./text-links";
 import { reminderRuleOf, resolveReminderSettings } from "./triggers/reminders";
 import { nextCheckAt, resolveTriggerSettings, runTriggersOnce } from "./triggers/run";
 import {
@@ -578,6 +583,42 @@ describe("fixed, waits for the owner (P18)", () => {
             { from: "spotted", to: "fixed", proof: { text: "proof of first" } },
             { from: "fixed", to: "done" },
         ]);
+    });
+
+    test("a confirm keeps its note on the move to done, and show's log line says it (w_fqri4tt1)", async () => {
+        const id = await fixedIdea(ctx("finder"), "noted");
+        const blank = await fixedIdea(ctx("finder"), "blank note");
+        const asOwner: WorkSession = {
+            ctx: owner(),
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("a confirm needs no session context");
+            },
+        };
+        const confirmed = await callWork(
+            "confirm",
+            { refs: [id], note: "Opened the badge on a second Mac: **3** items" },
+            asOwner
+        );
+        expect(confirmed.ok).toBe(true);
+        await callWork("confirm", { refs: [blank], note: "   " }, asOwner);
+
+        const last = (ref: string) =>
+            showItem(db, ref)
+                ?.log.filter((change) => change.kind === "moved")
+                .at(-1);
+        expect(last(id)?.payload).toEqual({
+            from: "fixed",
+            to: "done",
+            note: "Opened the badge on a second Mac: **3** items",
+        });
+        // A note of only spaces is no note.
+        expect(last(blank)?.payload).toEqual({ from: "fixed", to: "done" });
+
+        const shown = showItem(db, id);
+        const lines = shown ? workFormatters({ section: "log" }).show.text(shown, { tty: false, width: 120 }) : [];
+        expect(lines.some((line) => line.includes("fixed → done: Opened the badge on a second Mac"))).toBe(true);
     });
 
     test("a rejection reopens a fixed item with the reason and sends it to the agent", async () => {
@@ -1185,6 +1226,125 @@ describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprint
 
             const facets = await call<{ assignees: Record<string, number> }>("facets", { project: "Proj" });
             expect(facets.assignees).toEqual({ alice: 3, bob: 1, "s-a": 1 });
+        });
+
+        test("about a person (w_o3zg6wel): given to them, for them, waiting for them, or named in the text or a current comment", async () => {
+            const given = await added({ title: "given", assignee: "dana" });
+            const forThem = await added({ title: "for them", for: "Dana" });
+            const waits = await added({ title: "waits", waitingFor: "DANA" });
+            const named = await added({ title: "named", body: "Ask @dana. Then ship it." });
+            const commented = await added({ title: "commented" });
+            await call("comment", { ref: commented, text: "Over to @Dana" });
+            const edited = await added({ title: "edited away" });
+            await call("comment", { ref: edited, text: "@dana see this" });
+            const deleted = await added({ title: "deleted" });
+            await call("comment", { ref: deleted, text: "@dana see this too" });
+            const longer = await added({ title: "another person", body: "@danary owns it", assignee: "Dana Smith" });
+            await added({ title: "nobody", body: "an email: someone@dana.example" });
+
+            const seqOf = (ref: string) =>
+                (
+                    db.query("SELECT max(seq) AS seq FROM changes WHERE item = ? AND kind = 'commented'").get(ref) as {
+                        seq: number;
+                    }
+                ).seq;
+            await call("commentEdit", { ref: edited, comment: String(seqOf(edited)), text: "never mind" });
+            await call("commentDelete", { ref: deleted, comment: String(seqOf(deleted)) });
+
+            const list = (about: unknown) => call<{ ref?: string }[]>("list", { about });
+            expect(refsOf(await list("dana"))).toEqual([given, forThem, waits, named, commented]);
+            expect(refsOf(await list("@Dana"))).toEqual([given, forThem, waits, named, commented]);
+            expect(refsOf(await list("dana smith"))).toEqual([longer]);
+            expect(refsOf(await list(["dana-smith", "danary"]))).toEqual([longer]);
+
+            const counted = await call<{ count: number }>("count", { about: "dana" });
+            expect(counted.count).toBe(5);
+
+            const outline = await call<{ nodes: { ref: string; match: boolean }[] }>("outline", {
+                project: "Proj",
+                about: "dana",
+            });
+            expect(outline.nodes.filter((node) => node.match).map((node) => node.ref)).toEqual([
+                given,
+                forThem,
+                waits,
+                named,
+                commented,
+            ]);
+
+            const owner = session(actor(null, { kind: "owner", harness: "web" }));
+            const mine = await added({ title: "the owner's", assignee: "me" }, owner);
+            const toMe = await added({ title: "asks the owner", body: "@owner please look" });
+            expect(refsOf(await call<{ ref?: string }[]>("list", { about: "me" }, owner))).toEqual([mine, toMe]);
+        });
+
+        test("a session given the item is told once with its title and ref; tell false, a person, itself and a repeat tell nobody (w_avqbr4be)", async () => {
+            const delivery = fakeDelivery("delivered");
+            const noIndex: WorkSession["sessionIndex"] = { recent: () => [], named: () => new Map() };
+            const as = (sessionId: string, port: SessionDelivery = delivery): WorkSession => ({
+                ...session(actor(sessionId)),
+                ctx: ctx(sessionId, port),
+                sessionIndex: noIndex,
+            });
+            // The taker is a session the store knows: it made an item.
+            await call("add", { type: "task", title: "the taker's own" }, as("s-taker"));
+
+            const given = await call<AssignData>(
+                "add",
+                { type: "task", title: "Fix the badge", assignee: "s-taker" },
+                as("s-giver")
+            );
+            const ref = given.items[0].id;
+            expect(given.told?.receipt.outcome).toBe("delivered");
+            expect(delivery.sent).toEqual([
+                {
+                    key: `work-assign:${ref}:${given.changes.at(-1)}`,
+                    text: expect.stringContaining(`${ref} "Fix the badge"`),
+                },
+            ]);
+
+            // The same assignee again, a person, tell false and a session that gives an item to itself: no message.
+            await call("edit", { ref, title: "Fix the badge count", assignee: "s-taker" }, as("s-giver"));
+            await call("add", { type: "task", title: "for alice", assignee: "alice" }, as("s-giver"));
+            await call("add", { type: "task", title: "quietly", assignee: "s-taker", tell: false }, as("s-giver"));
+            await call("add", { type: "task", title: "my own", assignee: "me" }, as("s-taker"));
+            expect(delivery.sent).toHaveLength(1);
+
+            // A session only the history index knows is told too; a session with no live place is not sent to.
+            const machine: WorkSession = {
+                ...as("s-giver"),
+                sessionIndex: {
+                    recent: () => [],
+                    named: (asked) =>
+                        new Map(
+                            asked
+                                .filter((one) => one.sessionId === "s-machine")
+                                .slice(0, 1)
+                                .map((one) => [
+                                    one.sessionId,
+                                    {
+                                        sessionId: one.sessionId,
+                                        harness: one.harness,
+                                        title: null,
+                                        project: null,
+                                        lastAt: 0,
+                                    },
+                                ])
+                        ),
+                },
+            };
+            const toMachine = await call<AssignData>("edit", { ref, assignee: "s-machine" }, machine);
+            expect(toMachine.told?.worker.sessionId).toBe("s-machine");
+            expect(delivery.sent).toHaveLength(2);
+
+            const closed = fakeDelivery("dead");
+            const toClosed = await call<AssignData>(
+                "add",
+                { type: "task", title: "for a closed session", assignee: "s-taker" },
+                as("s-giver", closed)
+            );
+            expect(toClosed.told?.receipt.outcome).toBe("nobody-alive");
+            expect(closed.sent).toEqual([]);
         });
     });
 
@@ -1928,3 +2088,136 @@ async function noInstall(): Promise<TriggerTask> {
 async function noUninstall(): Promise<TriggerTaskRemoval> {
     throw new Error("this test removes no daemon task");
 }
+
+describe("bare references in proofs and comments (linkify, text-links)", () => {
+    const FULL = "c964dc1aa0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5";
+    const gitlab: NamedRepository = {
+        root: "/repos/atlas-web",
+        remote: "git@gitlab.example.com:team/atlas-web.git",
+        web: "https://gitlab.example.com/team/atlas-web",
+        commitBase: "https://gitlab.example.com/team/atlas-web/-/commit",
+        name: "atlas-web",
+        path: "team/atlas-web",
+        kind: "gitlab",
+    };
+    const github: NamedRepository = {
+        root: "/repos/atlas-api",
+        remote: "https://github.com/acme/atlas-api.git",
+        web: "https://github.com/acme/atlas-api",
+        commitBase: "https://github.com/acme/atlas-api/commit",
+        name: "atlas-api",
+        path: "acme/atlas-api",
+        kind: "github",
+    };
+    const tracked: Record<string, string> = {
+        ":(glob)**/src/Page.tsx": "src/Page.tsx",
+        ":(glob)**/Twice.ts": "a/Twice.ts\0b/Twice.ts",
+    };
+    // git as a table: the GitLab checkout holds one commit, and its files are the tracked list above.
+    const runner: CommandRunner = async (cmd) => {
+        const root = cmd[2];
+        const verb = cmd[3];
+        const asked = cmd.at(-1) ?? "";
+
+        if (verb === "rev-parse" && root === gitlab.root && FULL.startsWith(asked.replace("^{commit}", ""))) {
+            return { code: 0, stdout: `${FULL}\n`, stderr: "" };
+        }
+
+        if (verb === "ls-files") {
+            return { code: 0, stdout: tracked[asked] === undefined ? "" : `${tracked[asked]}\0`, stderr: "" };
+        }
+
+        return { code: 1, stdout: "", stderr: "" };
+    };
+    const fileLink = (path: string, line: number) => `https://links.example/md/open?path=${path}&range=${line}`;
+    const mr = (n: number) => `https://gitlab.example.com/team/atlas-web/-/merge_requests/${n}`;
+
+    test("the tokenizer finds each kind, and none in code, in a link or in a plain number or word", () => {
+        const refs = textRefsOf(
+            "atlas-web !17, see #12, c964dc1, ./src/Page.tsx:40 `abc1234 !9` [x](https://h/abc1234) https://h/c/def5678"
+        );
+        expect(refs.map((ref) => ref.key)).toEqual(["atlas-web!17", "see#12", "c964dc1", "src/Page.tsx:40"]);
+        expect(refs.map((ref) => ref.bareKey)).toEqual([undefined, "#12", undefined, undefined]);
+        expect(textRefsOf("1234567 deadbeef 17:48 w_ab12cd34 a/../b.ts:2 &#123;")).toEqual([]);
+    });
+
+    test("a reference links only when it resolves, and the rest stays as it was written", async () => {
+        const text =
+            "atlas-web !17 and other-repo !18, !19, see #12, c964dc1 and d00d123, src/Page.tsx:40, Twice.ts:3 and Gone.ts:1";
+        const links = await resolveTextLinks({
+            texts: [text],
+            repositories: [gitlab, github],
+            runner,
+            fileLink,
+            now: 1,
+        });
+
+        expect(links).toEqual({
+            "atlas-web!17": mr(17),
+            "!19": mr(19),
+            c964dc1: `${gitlab.commitBase}/${FULL}`,
+            "src/Page.tsx:40": fileLink("/repos/atlas-web/src/Page.tsx", 40),
+        });
+        expect(linkifyRefs(text, links)).toBe(
+            `[atlas-web !17](<${mr(17)}>) and other-repo !18, [!19](<${mr(19)}>), see #12, [c964dc1](<${gitlab.commitBase}/${FULL}>) and d00d123, [src/Page.tsx:40](<${fileLink("/repos/atlas-web/src/Page.tsx", 40)}>), Twice.ts:3 and Gone.ts:1`
+        );
+    });
+
+    test("on GitHub #12 links to the item's own repository, and a named repository wins over it", async () => {
+        const text = "fixed in #12 and atlas-web!3";
+        const links = await resolveTextLinks({
+            texts: [text],
+            repositories: [github, gitlab],
+            runner,
+            fileLink,
+            now: 1,
+        });
+
+        expect(links).toEqual({ "#12": "https://github.com/acme/atlas-api/pull/12", "atlas-web!3": mr(3) });
+        expect(linkifyRefs(text, links)).toBe(
+            `fixed in [#12](<https://github.com/acme/atlas-api/pull/12>) and [atlas-web!3](<${mr(3)}>)`
+        );
+    });
+
+    test("a bare !17 links to the item's GitLab project when its newest checkout is on GitHub, and #12 never leaves its own (X-04)", async () => {
+        const text = "Fixed in !17 with commit c964dc1, see #12.";
+        const links = await resolveTextLinks({
+            texts: [text],
+            repositories: [github, gitlab],
+            runner,
+            fileLink,
+            now: 1,
+        });
+        expect(links["!17"]).toBe(mr(17));
+        expect(links["#12"]).toBe("https://github.com/acme/atlas-api/pull/12");
+        const gitlabFirst = await resolveTextLinks({
+            texts: ["see #12"],
+            repositories: [gitlab, github],
+            runner,
+            fileLink,
+            now: 1,
+        });
+        expect(gitlabFirst["#12"]).toBeUndefined();
+    });
+
+    test("a commit no checkout holds links through the item's commit pointer, else stays text", async () => {
+        const pointer = "e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4";
+        const links = await resolveTextLinks({
+            texts: ["e5f6a7b8c9 and f00d1234"],
+            repositories: [github],
+            commits: [pointer],
+            runner,
+            fileLink,
+            now: 1,
+        });
+        expect(links).toEqual({ e5f6a7b8c9: `${github.commitBase}/${pointer}` });
+    });
+
+    test("code and links keep a reference that resolves as it is", () => {
+        const links = { c964dc1: "https://h/c" };
+        const text = "`c964dc1` and [the fix](https://h/x/c964dc1)\n```\nc964dc1\n```\nc964dc1";
+        expect(linkifyRefs(text, links)).toBe(
+            "`c964dc1` and [the fix](https://h/x/c964dc1)\n```\nc964dc1\n```\n[c964dc1](<https://h/c>)"
+        );
+    });
+});

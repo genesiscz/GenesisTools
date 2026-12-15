@@ -17,6 +17,13 @@ export interface HandoffTaskInput {
     text: string;
     acceptanceCriteria?: string;
     /**
+     * The task's plan, as `tools work add` takes it (w_otrhv5dg): the day it starts and is due (YYYY-MM-DD) and its
+     * hours. The fold ignores them; the work store's shadow ingest keeps them on the task's item.
+     */
+    start?: string;
+    due?: string;
+    estimate?: number;
+    /**
      * The id of an existing work item this task is a copy of (`tools work handoff --from`, `add --under`). The fold
      * ignores it; the work store's shadow ingest reads it, so a task never becomes a second item.
      */

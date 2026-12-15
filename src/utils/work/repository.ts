@@ -3,9 +3,10 @@
  * repo root), and the forge pages of that repository, so a reader can link a commit to its page.
  */
 import type { Database } from "bun:sqlite";
-import { checkoutsAt } from "@genesiscz/utils/git/local-checkouts";
+import { checkoutsAt, projectRefFromUrl } from "@genesiscz/utils/git/local-checkouts";
 import { classifyOriginUrl } from "@genesiscz/utils/git/origins/detector";
 import { FORGE_FACTS } from "@genesiscz/utils/git/origins/facts";
+import type { OriginKind } from "@genesiscz/utils/git/origins/types";
 import { originWebBase } from "@genesiscz/utils/git/origins/web";
 
 export interface ItemRepository {
@@ -42,12 +43,18 @@ function remoteOf(root: string): string | null {
     return remotes.get(root) ?? null;
 }
 
-/**
- * The repository of an item: the repo root of its newest change that has one, else of the newest change in its
- * project. Undefined when no change names a checkout with a remote.
- */
-export function repositoryOf(db: Database, item: { id: string; project: string }): ItemRepository | undefined {
-    const roots = db
+/** A repository the texts of an item may name: its forge, and its project's name there ("shop-web" of "group/shop-web"). */
+export interface NamedRepository extends ItemRepository {
+    /** The last part of its project path on the forge, lower case. */
+    name: string;
+    /** Its whole project path on the forge, lower case. */
+    path: string;
+    kind: OriginKind | null;
+}
+
+/** The checkouts an item's changes came from: its own newest first, then the newest ones of its project; at most 5. */
+function rootsOf(db: Database, item: { id: string; project: string }): string[] {
+    return db
         .query<{ root: string }, [string, string]>(
             `SELECT root FROM (
                  SELECT json_extract(actor, '$.repoRoot') AS root, 0 AS rank, seq FROM changes
@@ -58,9 +65,16 @@ export function repositoryOf(db: Database, item: { id: string; project: string }
                   WHERE i.project = ?2 AND json_extract(c.actor, '$.repoRoot') IS NOT NULL
              ) GROUP BY root ORDER BY MIN(rank), MAX(seq) DESC LIMIT 5`
         )
-        .all(item.id, item.project);
+        .all(item.id, item.project)
+        .map((row) => row.root);
+}
 
-    for (const { root } of roots) {
+/**
+ * The repository of an item: the repo root of its newest change that has one, else of the newest change in its
+ * project. Undefined when no change names a checkout with a remote.
+ */
+export function repositoryOf(db: Database, item: { id: string; project: string }): ItemRepository | undefined {
+    for (const root of rootsOf(db, item)) {
         const remote = remoteOf(root);
 
         if (remote !== null) {
@@ -69,4 +83,20 @@ export function repositoryOf(db: Database, item: { id: string; project: string }
     }
 
     return undefined;
+}
+
+/** Every repository of an item with a forge project, in the order of {@link repositoryOf}: its own first. */
+export function repositoriesOf(db: Database, item: { id: string; project: string }): NamedRepository[] {
+    return rootsOf(db, item).flatMap((root) => {
+        const remote = remoteOf(root);
+        const project = remote === null ? null : projectRefFromUrl(remote);
+
+        if (remote === null || project === null) {
+            return [];
+        }
+
+        const path = project.path.toLowerCase();
+        const name = path.split("/").at(-1) ?? path;
+        return [{ root, remote, ...forgeOf(remote), name, path, kind: classifyOriginUrl(remote).kind }];
+    });
 }

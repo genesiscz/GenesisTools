@@ -1,7 +1,7 @@
 import { loadPins, type SessionPin } from "@genesiscz/utils/agent-sessions/pins";
 import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
-import { type T3SessionThread, t3SessionThreads, t3ThreadHolding } from "@genesiscz/utils/t3code/session-threads";
+import { type T3SessionThread, t3SessionThreads, t3ThreadsOfSessions } from "@genesiscz/utils/t3code/session-threads";
 import { sendT3ThreadMessage, t3CliPath } from "@genesiscz/utils/t3code/thread-cli";
 import { t3Home } from "@genesiscz/utils/t3code/thread-env";
 import {
@@ -19,6 +19,9 @@ import {
     type SessionHostView,
     WAKE_TEXT,
 } from "../types";
+
+/** The session-to-thread lookup moved to `@genesiscz/utils/t3code/session-threads`; this name stays for callers here. */
+export { t3ThreadsOfSessions } from "@genesiscz/utils/t3code/session-threads";
 
 const { log } = logger.scoped("session-host:t3");
 
@@ -111,20 +114,8 @@ export function createT3SessionHost(deps: T3HostDeps = LIVE_DEPS): SessionHostAd
         const home = deps.home();
         const threads = deps.threads(home);
         const held = new Map<string, HeldThread>();
-        const pins = await deps.pins();
-        const holding = new Map<string, string>();
-
-        for (const sessionId of sessionIds) {
-            const pin = pins.get(sessionId);
-            const thread = t3ThreadHolding({ thread: threads.get(sessionId), pin });
-            // T3 Code's state may be missing, locked or too old to list the thread: a newest pin that names a T3
-            // thread still holds the session, as `t3ThreadOfSession` reads it.
-            const threadId = thread?.threadId ?? (pin?.host?.kind === "t3" ? pin.host.id : undefined);
-
-            if (threadId) {
-                holding.set(sessionId, threadId);
-            }
-        }
+        // A newest pin that names a T3 thread still holds the session when T3 Code's state does not list it.
+        const holding = t3ThreadsOfSessions({ sessionIds, threads, pins: await deps.pins() });
 
         if (holding.size === 0) {
             return held;

@@ -11,7 +11,7 @@ import { isOpenState } from "./model/vocab";
 import { type ItemRepository, repositoryOf } from "./repository";
 import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
 import { rowToItem, type ItemRow as StoredItemRow, selectItem, selectLatestFinish } from "./store/rows";
-import { type ListFilter, SIBLING_ORDER, type StoreView, selectItems, sqlView } from "./store/view";
+import { countItems, type ListFilter, SIBLING_ORDER, type StoreView, selectItems, sqlView } from "./store/view";
 import { ancestorsOf, descendantIds, type Rollup, rollupOf, rootIds } from "./tree";
 import { isWatching } from "./watch";
 import type { PairingRow } from "./wire";
@@ -85,7 +85,12 @@ const SLOT_PAGE_CAP = 5000;
 
 export type ListResult = { ok: true; rows: ItemRow[] } | { ok: false; missing: string };
 
-export function listItems(db: Database, query: ListQuery): ListResult {
+/** The store filter of a list query, with the slots of the handoff it reads under; empty when no item can match. */
+type ListScope =
+    | { ok: true; filter: ListFilter; slots: Map<string, string>; empty: boolean }
+    | { ok: false; missing: string };
+
+function listScope(db: Database, query: ListQuery): ListScope {
     const filter: ListFilter = { ...query };
     let slots = new Map<string, string>();
 
@@ -119,12 +124,24 @@ export function listItems(db: Database, query: ListQuery): ListResult {
         filter.ids = intersect(filter.ids, spotted);
     }
 
-    if (filter.ids !== undefined && filter.ids.length === 0) {
+    return { ok: true, filter, slots, empty: filter.ids !== undefined && filter.ids.length === 0 };
+}
+
+export function listItems(db: Database, query: ListQuery): ListResult {
+    const scope = listScope(db, query);
+
+    if (!scope.ok) {
+        return scope;
+    }
+
+    if (scope.empty) {
         return { ok: true, rows: [] };
     }
 
-    if (slots.size === 0 || filter.order === "updated") {
-        return { ok: true, rows: selectItems(db, filter).map((item) => toRow(item, slots.get(item.id))) };
+    const rows = selectItems(db, scope.filter).map((item) => toRow(item, scope.slots.get(item.id)));
+
+    if (scope.slots.size > 0 && scope.filter.order !== "updated") {
+        rows.sort((a, b) => slotOrder(a.slot) - slotOrder(b.slot));
     }
 
     // The slot order is the order of this list, so the cursor and the limit apply to it, not to the rank order.
@@ -136,6 +153,20 @@ export function listItems(db: Database, query: ListQuery): ListResult {
     const limit = query.limit !== undefined && Number.isFinite(query.limit) ? query.limit : 500;
 
     return { ok: true, rows: all.slice(from, from + Math.max(0, Math.trunc(limit))) };
+}
+
+/** How many items `listItems` gives for the query, with no page, cursor or order (w_5spr2xrb). */
+export function countListItems(
+    db: Database,
+    query: ListQuery
+): { ok: true; count: number } | { ok: false; missing: string } {
+    const scope = listScope(db, { ...query, after: undefined });
+
+    if (!scope.ok) {
+        return scope;
+    }
+
+    return { ok: true, count: scope.empty ? 0 : countItems(db, scope.filter) };
 }
 
 /** The same 500-item page per container as list --under, read for all containers together. */
@@ -195,6 +226,8 @@ export interface ShowResult {
     watching: boolean;
     /** The git repository its work happened in, with the forge's commit pages; absent when no change names one. */
     repository?: ItemRepository;
+    /** The pages of the bare references its proofs and comments name, by `linkify.ts` key; only the ones that resolve. */
+    links?: Record<string, string>;
 }
 
 /** A comment's payload as `show` gives it: its id, its newest text, and when it was edited or that it was deleted. */
@@ -259,6 +292,38 @@ export function foldComments(log: Change[]): Change[] {
     });
 }
 
+/**
+ * The proofs as a reader sees them: a finish carries the newest text of its proof and when it was edited
+ * (`proof.edited`). Each edit also stays in the log as its own row (`proof-edited`, with the text before and after,
+ * its writer and its time), so the item's history says who corrected the proof and what it said before. The journal
+ * keeps every version.
+ */
+export function foldProofs(log: Change[]): Change[] {
+    const edits = new Map<number, { text: string; ts: string }>();
+
+    for (const change of log) {
+        const payload = change.payload !== null && typeof change.payload === "object" ? change.payload : {};
+        const finish = Reflect.get(payload, "finish");
+        const text = Reflect.get(payload, "text");
+
+        if (change.kind === "proof-edited" && typeof finish === "number" && typeof text === "string") {
+            edits.set(finish, { text, ts: change.ts });
+        }
+    }
+
+    return log.flatMap((change) => {
+        const edit = change.kind === "moved" ? edits.get(change.seq) : undefined;
+        const payload = change.payload !== null && typeof change.payload === "object" ? change.payload : {};
+        const proof = Reflect.get(payload, "proof");
+
+        if (edit === undefined || proof === null || typeof proof !== "object") {
+            return [change];
+        }
+
+        return [{ ...change, payload: { ...payload, proof: { ...proof, text: edit.text, edited: edit.ts } } }];
+    });
+}
+
 /** One item with its context; `watcher` (see `watcherOf`) sets `watching`. */
 export function showItem(db: Database, ref: string, watcher?: string): ShowResult | null {
     const view = sqlView(db);
@@ -281,7 +346,7 @@ export function showItem(db: Database, ref: string, watcher?: string): ShowResul
         item,
         refs: { out, in: view.refsTo(item.id) },
         pointers: view.pointers(item.id),
-        log: foldComments(view.changes(item.id)),
+        log: foldProofs(foldComments(view.changes(item.id))),
         ancestors: ancestorsOf(db, item.id),
         children,
         watching: watcher !== undefined && isWatching(db, item.id, watcher),

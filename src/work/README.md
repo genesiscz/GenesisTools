@@ -34,6 +34,7 @@ tools work doctor --parity      # a pure read: 0 differences expected
 ```text
 tools work spot "<title>" --type <type> [--where <path:line>] [--why "<text>"] [--user-sees "<text>"]
      [--severity <level>] [--cost "<text>"] [--existed-before] [--production] [--during <ref>]
+     [--start <day>] [--due <day>] [--estimate <hours>]
 tools work add "<title>" (--type <type> | --template <id|name>) [--parent <ref>] [--under <handoff>] [--for <who>]
      [--start <day>] [--due <day>] [--estimate <hours>] [--tags <t,…>] [--severity] [--where] [--why]
      [--user-sees] [--cost] [--measured] [--production]
@@ -43,18 +44,23 @@ tools work edit <ref> [--type] [--severity | --no-severity] [--parent | --no-par
 tools work move <ref> [--parent <ref> | --no-parent] [--before <ref>] [--after <ref>] [--project <p>] [--if-rev <n>]
 tools work outline [--project <p>] [--root <ref>] [--depth <n>] [--q "<text>"] [--closed] [--state] [--type] [--tag]
 tools work facets [--project <p> | --projects <p,…>] [--root <ref>]
-tools work changes [--project <p>] [--item <ref>] [--actor <who>] [--kinds <k,…>] [--since <seq|time>] [--before <seq>] [--follow]
+tools work sessions [--project <p>] [--q "<text>"] [--live] [--hours <n>] [--limit <n>]   (sessions by name, live first;
+     a session T3 Code runs goes by the title of its T3 thread)
+tools work changes [--project <p>] [--item <ref>] [--actor <who>] [--kinds <k,…>] [--since <seq|time>] [--before <seq>]
 tools work link|unlink <ref> <related|duplicate-of|recheck-of|follow-up-of|blocks> <ref>
 tools work list [--project <p>] [--under <ref> [--deep]] [--top] [--q "<text>"] [--spotted-in <handoff>]
      [--state <s,…>] [--type <t,…>]
      [--tag <t>] [--severity <l,…>] [--worker <me|session>] [--order created|updated]
      [--pairing <failed,drift,…>] [--fields …] [--json]
+tools work count [the filters of list]      (how many items list gives for them, without the rows and the 5000 cap)
 tools work show <ref> [--section body|log|refs|context]      tools work dump <ref> --out <file>
 tools work triage [--project <p>]
 tools work accept <ref,…> [--type] [--severity]      tools work drop <ref,…> --why "<text>"
 tools work unaccept <ref,…>      (takes back an accept that nothing followed: open becomes spotted again)
-tools work handoff "<title>" --from <ref,…> [--target <agent>]
-tools work finish <ref> --proof "<text>" [--commits <sha,…>]      tools work confirm <ref,…>
+tools work handoff "<title>" --from <ref,…> [--target <agent>] [--start <day>] [--due <day>] [--estimate <hours>]
+     (each task without its own start, due day or estimate takes the one given; PLAN_KEPT names the ones that kept theirs)
+tools work finish <ref> --proof "<text>" [--commits <sha,…>]      tools work confirm <ref,…> [--note "<what you checked>"]
+tools work proof-edit <ref> "<text>"      (a new text for the proof of the newest finish; the journal keeps the old one)
 tools work log <ref> --result <fixed|partly|failed|limit> [--note "<text>"] [--measured "<number, unit, target>"] [--hours <h>]
 tools work reopen <ref> --why "<text>" [--deliver never]
 tools work comment <ref> "<text>"      tools work comment-edit <ref> <id> "<text>"      tools work comment-delete <ref> <id>
@@ -98,7 +104,9 @@ every level as a flat list, `list --top` only the tops, and `show` prints the pa
 `move` puts an item under another parent (`--no-parent` takes it out) and gives it a place in the manual order
 (`--before <ref>`, `--after <ref>`). The order is one for the whole store, so the tree and a board column agree. A
 move changes no revision and no update time, and a connector does not send it. `--start`, `--due` (both
-`YYYY-MM-DD`) and `--estimate` (hours) are optional planning fields; `--no-due` clears one.
+`YYYY-MM-DD`) and `--estimate` (hours) are optional planning fields; `--no-due` clears one. Every door that makes an
+item takes them: `add`, `spot`, `handoff` (for its tasks), `batch`, the MCP tools (`work_spot`, `work_write`), and
+each task of `handoff_post` and of the `add_tasks` action of `handoff_action` (`start`, `due`, `estimate`).
 
 ## Across projects, filters and the changes feed
 
@@ -108,14 +116,15 @@ move changes no revision and no update time, and a connector does not send it. `
 or reopened, unclaimed, not blocked, no open item below it) and `hours` (its estimate plus the estimates below it; `spent` and `left` once a `log --hours` names hours).
 `list` and `outline` take `--tag a,b` (any; `--tag-mode all`), `--not-tag`, `--worker me,none,<session>`,
 `--ready`, `--blocked`, `--created-after` and `--created-before`; `outline --order created|updated|due` and
-`list --order rank|due` sort by another key. Tags match without case. `changes` reads the journal newest first, one
-summary line per change; `head` is the cursor for the next `--since`. A `--since` read cut at
-its limit gives the newest matches. With `--follow` it gives the oldest matches after `--since` (and no `--before`),
-so reading on from `head` skips nothing.
+`list --order rank|due` sort by another key. `list --due none` (or `--start none`) keeps only the items without that
+day, and `any` only the ones with it. Tags match without case. `changes` reads the journal newest first, one summary
+line per change; `head` is the cursor for the next `--since`.
 
 ## UI state
 
-The dashboard keeps its settings, saved views, favourites, recent items and item templates in `work.db` (table
+The dashboard keeps its settings (`web.settings`), saved views (`web.views`), favourites (`web.favorites`), recent items
+(`web.recents`), recent searches (`web.searches`), label looks (`web.labels`) and item templates (`work.templates`) in
+`work.db` (table
 `ui_state`, ADR 0058), so a browser reset or a second browser loses nothing. `ui-get web.settings,web.views` reads
 keys, each value read up to its newest shape (an older value, such as a bare list a browser kept, comes back in the
 new shape); `ui-set <key> '<json>' --if-rev <n>` writes one, and a write since the revision you read is refused with
@@ -127,7 +136,9 @@ journal entry and starts no sync.
 `show` gives each comment its `id` (the seq of its change). `comment-edit <ref> <id> "<text>"` changes its text and
 `comment-delete <ref> <id>` takes it back; only the comment's writer (the same session) or the owner may, else
 `NOT_YOUR_COMMENT`. The journal keeps every version: the new change carries the text it replaced. `show` folds the
-changes into the comment: the newest text, `edited` (when), or `deleted: true` with no text. `watch <ref>` marks an
+changes into the comment: the newest text, `edited` (when), or `deleted: true` with no text. `proof-edit <ref> "<text>"`
+gives the proof of the item's newest finish a new text, by the same rule (`NOT_YOUR_PROOF`), and `show` gives the finish
+its newest proof with `proof.edited`. `watch <ref>` marks an
 item or an epic as watched by the caller (the owner on every surface, the web included, else the session), `--off`
 stops it, `watching` lists the watched ids, and `show` says `watching`. A watch makes no journal entry. Telling a
 watcher about a change is not built yet.
@@ -183,7 +194,7 @@ a scratch HOME folder before `./tools work dashboard dev`; the store is then
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
@@ -269,6 +280,9 @@ tools work finish <ref> --run-check [--proof "<text>"]
 - A firing writes one `triggered` change and one inbox line. Its notify action is `triggered` (default level
   `inbox`):
   `tools work config-set --scope global --notify '{"type":"*","action":"triggered","level":"banner"}'`.
+- A proof is markdown: the command, where it ran and the commit, with MRs, commits and files as links. The web
+  links a bare `!12`, `#12`, commit SHA or `File.ts:12` only when it resolves (the item's repositories, its commit
+  pointers, a tracked file); anything else stays text.
 - A finish without a proof refuses `PROOF_REQUIRED` and names the close check. `--run-check` runs the stored
   command in a terminal after a y/N question and adds its result to the proof. It refuses `CLOSE_CHECK_NEEDS_TTY`
   without a terminal, `NO_CLOSE_CHECK_COMMAND` when the check has no command, and `CLOSE_CHECK_DECLINED` on no.
@@ -320,8 +334,9 @@ view "Waiting on others". Settings has a read-only card "Triggers" with the comm
 ## Assignee, snooze, outside blockers and sprints
 
 ```text
-tools work add|edit <ref> --assignee <who|me>      tools work edit <ref> --no-assignee
+tools work add|edit <ref> --assignee <who|me> [--tell false]      tools work edit <ref> --no-assignee
 tools work list|outline --assignee <me|any|none|who,…>
+tools work list|outline|count --about <me|who,…>
 tools work snooze <ref> --until <YYYY-MM-DD[THH:mm]> [--note "<why>"]      tools work unsnooze <ref>
 tools work list|outline [--snoozed hide|show|only]
 tools work block <ref> <MR or PR URL | #ADO id | text> [--on <event> [--arg <value>]] [--note "<why>"]
@@ -335,7 +350,13 @@ tools work sprint-set [<new name>] --id <s_…> [--start <day>] [--end <day>]   
   the session id for an agent. The filter matches without case: `me`, `any` (every assigned item), `none` (no
   assignee) or a name; `any` and `none` are refused as a name (`BAD_ASSIGNEE`). A list row, an outline node
   and a tree member carry `assignee`, the text row prints it as `@alice` after the worker, and `facets` counts
-  `assignees`.
+  `assignees`. When the assignee becomes the id of an agent session (one the store or the history index knows), an
+  add or an edit tells that session once, as a mention tells the holder: the message names the item's ref and title,
+  a `delivered` change keeps the receipt (key `work-assign:<item>:<seq>`), and the reply carries `told`. A session
+  that gives an item to itself, a person, the same assignee again and `--tell false` tell nobody.
+- **About** (`--about dana`): every item of one person: given to them (the assignee), for them, waiting for them,
+  or naming them with `@dana` in the title, the text, the acceptance or the current text of a comment. A person
+  mention of the dashboard opens `/all?about=dana`, which shows the filter as the chip "About dana".
 - **Snooze**: `snooze` puts an item away until a local day (or minute): a wait on `me` with `until`, and a date
   trigger that clears the wait on that day. `list` and `outline` leave it out until the day (`--snoozed show` lists
   it too, `--snoozed only` lists only snoozed items), and a default list says how many it left out

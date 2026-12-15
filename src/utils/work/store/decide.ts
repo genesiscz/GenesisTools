@@ -10,6 +10,7 @@ import type {
     ItemFields,
     ItemFieldsPatch,
     ItemId,
+    ItemPlan,
     OutsideBlocker,
     Pointer,
     WaitingFor,
@@ -127,19 +128,23 @@ export type WorkCommand =
     | { verb: "unaccept"; refs: string[]; ifRev?: number }
     | { verb: "drop"; refs: string[]; why: string; ifRev?: number }
     | { verb: "finish"; ref: string; proof: string; commits?: string[]; ifRev?: number }
-    | { verb: "confirm"; refs: string[]; ifRev?: number }
+    /** `note`: what the confirmer checked, kept on the move to done (w_fqri4tt1). */
+    | { verb: "confirm"; refs: string[]; note?: string; ifRev?: number }
     | { verb: "log"; ref: string; result: LogResult; note?: string; measured?: string; hours?: number }
     | { verb: "comment"; ref: string; text: string; mentions?: string[] }
     /** `comment` is the comment's id (the seq of its change). */
     | { verb: "comment-edit"; ref: string; comment: string; text: string }
     | { verb: "comment-delete"; ref: string; comment: string }
+    /** A new text for the proof of the item's newest finish. */
+    | { verb: "proof-edit"; ref: string; text: string; ifRev?: number }
     | { verb: "point"; ref: string; pointer: Pointer }
     | { verb: "unpoint"; ref: string; kind: string; target: string }
     | { verb: "claim" | "release"; ref: string; ifRev?: number }
     | { verb: "add-member"; refs: string[]; to: string }
     | { verb: "reopen"; ref: string; why: string; ifRev?: number }
     | { verb: "delivered"; ref: string; key: string; receipt: DeliveryReceipt }
-    | { verb: "handoff"; title: string; from: string[]; target?: string; body?: string }
+    /** `plan` goes to each task that has no value of its own (w_otrhv5dg). */
+    | { verb: "handoff"; title: string; from: string[]; target?: string; body?: string; plan?: ItemPlan }
     /** A rename (`to`) or a delete (`null`) of one tag on these items, in any spelling: one edit per item. */
     | { verb: "retag"; refs: string[]; from: string; to: string | null }
     /** Arm a one-shot trigger; the kind's code normalized the target and checked the event before this. */
@@ -303,7 +308,7 @@ function move(
     env: WriteEnv,
     item: Item,
     to: ItemState,
-    extra: { why?: string; proof?: { text: string; commits?: string[] } } = {}
+    extra: { why?: string; note?: string; proof?: { text: string; commits?: string[] } } = {}
 ): NewChange {
     return { ...base(env, item.id), kind: "moved", payload: { from: item.state, to, ...extra } };
 }
@@ -1569,7 +1574,7 @@ function decideConfirm(cmd: Extract<WorkCommand, { verb: "confirm" }>, view: Sto
             continue;
         }
 
-        changes.push(move(env, item, "done"));
+        changes.push(move(env, item, "done", cmd.note !== undefined ? { note: cmd.note } : {}));
     }
 
     return {
@@ -1712,6 +1717,66 @@ function commentText(payload: unknown): string {
 function commentOf(payload: unknown): number | undefined {
     const comment = payload !== null && typeof payload === "object" ? Reflect.get(payload, "comment") : undefined;
     return typeof comment === "number" ? comment : undefined;
+}
+
+/** The proof text of a finish's `moved` change, when it carries one. */
+function proofText(payload: unknown): string | undefined {
+    const proof = payload !== null && typeof payload === "object" ? Reflect.get(payload, "proof") : undefined;
+    const text = proof !== null && typeof proof === "object" ? Reflect.get(proof, "text") : undefined;
+    return typeof text === "string" ? text : undefined;
+}
+
+/**
+ * A new text for the proof of the item's newest finish. Only the session that finished it or the owner may change it.
+ * The finish stays in the journal as it was; the new change keeps the text it replaces, and `show` folds it in.
+ */
+function decideProofEdit(cmd: Extract<WorkCommand, { verb: "proof-edit" }>, view: StoreView, env: WriteEnv): Decision {
+    if (cmd.text.trim().length === 0) {
+        return fail("FIELD_REQUIRED", "The proof needs a text: the command, where it ran, the commit.", "text");
+    }
+
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const id = resolved.item.id;
+    const log = view.changes(id);
+    const finish = log.findLast((change) => change.kind === "moved" && proofText(change.payload) !== undefined);
+
+    if (finish === undefined) {
+        return fail("NO_PROOF", `${id} has no proof to edit: nobody finished it in the store yet.`, "ref");
+    }
+
+    if (env.actor.kind !== "owner" && !sameAuthor(finish.actor, env.actor)) {
+        return fail(
+            "NOT_YOUR_PROOF",
+            `The proof of ${id} is another writer's; only the session that finished it or the owner may change it.`,
+            "ref"
+        );
+    }
+
+    let current = proofText(finish.payload) ?? "";
+
+    for (const change of log) {
+        const edited = change.payload !== null && typeof change.payload === "object" ? change.payload : {};
+
+        if (change.kind === "proof-edited" && Reflect.get(edited, "finish") === finish.seq) {
+            current = commentText(change.payload);
+        }
+    }
+
+    if (cmd.text === current) {
+        return noopDecision([id], "NOOP", `The proof of ${id} has this text already.`);
+    }
+
+    const change: NewChange = {
+        ...base(env, id),
+        kind: "proof-edited",
+        payload: { finish: finish.seq, text: cmd.text, previous: current },
+    };
+    return { ok: true, changes: [change], legacy: [], items: [id], diagnostics: [], next: [] };
 }
 
 function decideComment(cmd: Extract<WorkCommand, { verb: "comment" }>, view: StoreView, env: WriteEnv): Decision {
@@ -2090,6 +2155,7 @@ function decideHandoff(cmd: Extract<WorkCommand, { verb: "handoff" }>, view: Sto
     const tasks: { text: string; acceptanceCriteria?: string; item: string }[] = [];
     const items: ItemId[] = [];
     const projects = new Set<string>();
+    const diagnostics: Diagnostic[] = [];
 
     for (const ref of cmd.from) {
         const resolved = view.resolve(ref);
@@ -2126,6 +2192,14 @@ function decideHandoff(cmd: Extract<WorkCommand, { verb: "handoff" }>, view: Sto
             ...(item.acceptance !== undefined ? { acceptanceCriteria: item.acceptance } : {}),
             item: item.id,
         });
+
+        const fill = fillPlanFields(item, cmd.plan);
+
+        if (Object.keys(fill.set).length > 0) {
+            changes.push({ ...base(env, item.id), kind: "edited", payload: { set: { fields: fill.set } } });
+        }
+
+        diagnostics.push(...fill.kept);
     }
 
     const project = projects.size === 1 ? [...projects][0] : env.project;
@@ -2139,7 +2213,32 @@ function decideHandoff(cmd: Extract<WorkCommand, { verb: "handoff" }>, view: Sto
             ...(cmd.target !== undefined ? { target: { agent: cmd.target } } : {}),
         },
     ];
-    return { ok: true, changes, legacy, items, diagnostics: [], next: [] };
+    return { ok: true, changes, legacy, items, diagnostics, next: [] };
+}
+
+const PLAN_WORDS: Record<keyof ItemPlan, string> = { start: "start", due: "due day", estimate: "estimate" };
+
+/** The plan values a task takes from its handoff: only the ones it has none of; the ones it keeps are said. */
+function fillPlanFields(item: Item, plan: ItemPlan | undefined): { set: ItemPlan; kept: Diagnostic[] } {
+    const set: ItemPlan = {};
+    const kept: Diagnostic[] = [];
+
+    for (const key of ["start", "due", "estimate"] as const) {
+        const given = plan?.[key];
+        const own = item.fields[key];
+
+        if (given === undefined) {
+            continue;
+        }
+
+        if (own === undefined) {
+            Object.assign(set, { [key]: given });
+        } else if (own !== given) {
+            kept.push(infoDiagnostic("PLAN_KEPT", `${item.id} keeps its own ${PLAN_WORDS[key]} ${own}.`));
+        }
+    }
+
+    return { set, kept };
 }
 
 type GuardResult = { refused: Decision } | { uses: OverrideUse[]; waits: OwnerWait[] };
@@ -2447,6 +2546,8 @@ function guardRoles(input: {
             return first(command.refs.map((ref) => check(ref, "edit")));
         case "comment-edit":
         case "comment-delete":
+        // A proof edit is judged as a comment edit: the role rule of a comment, then the writer rule of the decision.
+        case "proof-edit":
             return check(command.ref, "comment");
     }
 }
@@ -2481,6 +2582,8 @@ function fieldsOfChange(change: Change): string[] {
         case "comment-edited":
         case "comment-deleted":
             return ["comments"];
+        case "proof-edited":
+            return ["proof"];
         case "logged":
             return ["log"];
         default:
@@ -2627,6 +2730,8 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
         case "comment-edit":
         case "comment-delete":
             return decideCommentEdit(command, view, env);
+        case "proof-edit":
+            return decideProofEdit(command, view, env);
         case "point":
             return decidePoint(command, view, env);
         case "unpoint":

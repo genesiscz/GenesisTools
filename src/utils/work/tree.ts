@@ -11,7 +11,7 @@ import type { ItemState, ItemType } from "./model/vocab";
 import { isOpenState, OPEN_STATES } from "./model/vocab";
 import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
 import { rowToItem, type ItemRow as StoredItemRow } from "./store/rows";
-import { filterClauses, type ListFilter, sqlView } from "./store/view";
+import { COMMENT_CURRENT_SQL, filterClauses, type ListFilter, sqlView } from "./store/view";
 
 export interface Rollup {
     total: number;
@@ -54,6 +54,8 @@ export interface OutlineNode extends Omit<ItemRow, "type"> {
     createdTs: string;
     /** When it entered its state: its newest state change, else its creation. */
     stateSinceTs: string;
+    /** When it was done or dropped; absent while it is open. */
+    closedTs?: string;
     /** Open items that block it (a "blocks" link from them). */
     blockedBy: number;
     /** Open items it blocks. */
@@ -105,6 +107,11 @@ export interface Facets {
     waiting: Record<string, number>;
     /** Items per assignee (w_vzmvwho2), counted and spelled the same way. */
     assignees: Record<string, number>;
+    /**
+     * Items per name their comments mention now ("@dana" is "dana": lower case, as a mention holds it), so a picker can
+     * offer a person who was only ever named (W-10).
+     */
+    mentioned: Record<string, number>;
 }
 
 const DEFAULT_DEPTH = 8;
@@ -676,6 +683,7 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
             updatedTs: item.updatedTs,
             createdTs: item.createdTs,
             stateSinceTs: facts.stateSince.get(node.id) ?? item.createdTs,
+            ...(item.closedTs !== undefined ? { closedTs: item.closedTs } : {}),
             blockedBy,
             blocks: facts.blocks.get(node.id) ?? 0,
             ready:
@@ -904,6 +912,7 @@ export function facets(
         workers: [],
         waiting: {},
         assignees: {},
+        mentioned: {},
     };
     const waits = new Map<string, Map<string, number>>();
     const assignees = new Map<string, Map<string, number>>();
@@ -973,5 +982,19 @@ export function facets(
 
     result.tags = ranked(tags).map(({ name, count: n }) => ({ tag: name, count: n }));
     result.workers = ranked(workers).map(({ name, count: n }) => ({ worker: name, count: n }));
+    // The names the comments of these items mention in their words now: an edit that took a name out takes it away.
+    const mentioned = db
+        .query<{ name: string; n: number }, string[]>(
+            `SELECT m.value AS name, COUNT(DISTINCT c.item) AS n FROM changes c, json_each(c.payload, '$.mentions') m
+            WHERE c.kind IN ('commented', 'comment-edited') AND typeof(m.value) = 'text'
+            AND c.item IN (SELECT id FROM items${where}) AND ${COMMENT_CURRENT_SQL}
+            GROUP BY m.value ORDER BY n DESC, m.value`
+        )
+        .all(...params);
+
+    for (const row of mentioned) {
+        result.mentioned[row.name] = row.n;
+    }
+
     return result;
 }

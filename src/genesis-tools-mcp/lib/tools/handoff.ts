@@ -138,7 +138,8 @@ export async function handleHandoffAction(args: HandoffActionArgs, deps: Handoff
 
 export const HANDOFF_POST_DESCRIPTION =
     "Create a handoff — a task list for ANOTHER agent session (cross-repo/cross-project ok). Give title and " +
-    "tasks (each has text and optional acceptanceCriteria); optional description (context body), target " +
+    "tasks (each has text and optional acceptanceCriteria, start and due as YYYY-MM-DD, and estimate in hours, which " +
+    "the workload and the calendar read); optional description (context body), target " +
     "{sessionId|sessionName|agent}, refs, and name. target.agent names the INTENDED RECIPIENT harness " +
     "(claude | codex | grok | copilot) — a session on another harness gets a warning telling it not to work " +
     "the handoff; it never says who wrote it (that is postedBy). name is a readable slug the receiver can " +
@@ -224,6 +225,9 @@ const TASK_ITEM_SCHEMA = {
             type: "string",
             description: "how the worker knows the task is done — optional but strongly recommended",
         },
+        start: { type: "string", description: "the day the task starts, YYYY-MM-DD; optional" },
+        due: { type: "string", description: "the day the task is due, YYYY-MM-DD; optional" },
+        estimate: { type: "number", minimum: 0, description: "the task's hours; optional" },
     },
     required: ["text"],
 } as const;
