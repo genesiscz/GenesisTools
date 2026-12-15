@@ -10,7 +10,11 @@ import { accountEnvVarFor, type Harness, harnessFor } from "./harness";
 const SafeJSON = JSON;
 
 /**
- * SessionStart hook: record which account this session runs as.
+ * SessionStart and PostModelSwitch hook: record which account this session runs as, and on which model.
+ *
+ * The model of a pin was the launch model until 2026-12-15, so a session that switched with `/model` kept a stale
+ * pin: `tools claude cmux pins` and a restore named the model it was started with. Claude Code's PostModelSwitch
+ * carries the new model (`to_model`), and the pin is written again with it. Codex and Grok send no such event.
  *
  * Nothing in any agent's own transcripts says which account paid for a session, but
  * `tools <agent> run` exports `TOOLS_<AGENT>_ACCOUNT` into the launch env — and a hook is a
@@ -39,6 +43,8 @@ interface HookInput {
     transcriptPath?: string;
     /** Codex 0.155 requires this on SessionStart. Absent on the Grok 1.0.44 common fields. */
     model?: string;
+    /** Claude Code's PostModelSwitch: the resolved model the session runs after a `/model` switch. */
+    to_model?: string;
     /** Grok sends the event name; with no transcript path it is what marks the payload as Grok. */
     hookEventName?: string;
 }
@@ -576,7 +582,9 @@ function main(raw: string): void {
     const provider = facts.accountHomeProvider;
     // The journal's default harness writes no `provider`, so no earlier pin of it can match `pinAccount`.
     const journalDefault = harness === JOURNAL_DEFAULT_HARNESS;
-    const fromPayload = typeof input.model === "string" ? input.model.trim() : "";
+    // A model switch names the new model as `to_model`; a session start names its model as `model`.
+    const switched = typeof input.to_model === "string" ? input.to_model.trim() : "";
+    const fromPayload = switched || (typeof input.model === "string" ? input.model.trim() : "");
     const host = hostFromEnv(process.env);
     // `launchAuthFromAncestor` again: the launch tag is `tools claude run`'s, and the walk looks for a claude process.
     const launchId = facts.launchAuthFromAncestor ? launchIdFor(process.env, claudeAncestor()) : null;
