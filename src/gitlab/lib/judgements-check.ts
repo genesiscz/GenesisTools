@@ -7,6 +7,7 @@
 
 import type { DraftRules } from "@app/gitlab/lib/config";
 import { wrongFixLinkForms } from "@app/gitlab/lib/fix-links";
+import { HypothesesSkeleton, hypothesesWarnings } from "@app/gitlab/lib/hypotheses";
 import {
     ACTIONS,
     actionTextField,
@@ -45,6 +46,8 @@ export interface SkeletonInput {
     mode: "receive" | "give";
     headSha: string;
     items: KnownItem[];
+    /** A give file carries an empty `# Hypotheses` section (`review.hypotheses`). */
+    hypotheses?: boolean;
 }
 
 const flat = (text: string, max: number): string => {
@@ -145,6 +148,7 @@ export function skeletonText(input: SkeletonInput): string {
         "",
         "- ",
         "",
+        ...(input.mode === "give" && input.hypotheses ? HypothesesSkeleton : []),
         ...(input.mode === "give" ? ["# Gates", "", "| Gate | Exit code |", "|---|---|", ""] : []),
         "# Decisions",
         "",
@@ -192,6 +196,8 @@ export interface CheckInput {
     /** The MR diff, for new findings' anchors; null in receive mode. */
     files: DiffFile[] | null;
     rules: DraftRules;
+    /** Warn while the file names no hypothesis and the MR changes a source file (`review.hypotheses`). */
+    hypotheses?: boolean;
     /** The MR the command targets; a file written for another MR is refused as a whole. */
     iid?: number;
 }
@@ -518,6 +524,10 @@ export function checkJudgements(input: CheckInput): CheckResult {
 
     if (input.files) {
         warnings.push(...pathWarnings(input.judgements, input.files));
+    }
+
+    if (input.hypotheses) {
+        warnings.push(...hypothesesWarnings(input.judgements, input.files));
     }
 
     return { errors, warnings };
