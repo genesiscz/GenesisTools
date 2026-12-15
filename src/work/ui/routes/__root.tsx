@@ -370,6 +370,10 @@ function UnknownProject({ project, projects }: { project: string; projects: read
 
 const LIVE_LABEL: Record<LiveStatus, string> = { connecting: "Connecting", live: "Live", offline: "Offline" };
 
+/** The counts of every project: the sidebar reads them, and the tab's title, which a hidden tab still shows. */
+const COUNTS_QUERY = workQuery("outline", { all: true, depth: 1 });
+const TITLE_KEYS = [COUNTS_QUERY.queryKey] as const;
+
 function WorkShell({ children }: { children: ReactNode }) {
     const theme = useDashboardTheme("work");
     const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -379,6 +383,7 @@ function WorkShell({ children }: { children: ReactNode }) {
     const { settings } = useWorkSettings(project);
     useUndoKeys();
     const live = useLiveWork({
+        hiddenKeys: settings.tab.count === "none" ? undefined : TITLE_KEYS,
         onRemoteChange: (change) => {
             const count = settings.toastOnRemoteChange ? changedOnScreen(client, change.items) : 0;
 
@@ -410,7 +415,7 @@ function WorkShell({ children }: { children: ReactNode }) {
     }, [onProjectView, project, searchKey]);
 
     // The project nodes of a shallow read across projects carry the counts of every project (M2-21, M2-29).
-    const counts = useQuery({ ...workQuery("outline", { all: true, depth: 1 }), select: projectCounts });
+    const counts = useQuery({ ...COUNTS_QUERY, select: projectCounts });
     const tabCount = titleCount(counts.data, settings.tab.count);
     const handoffs = useHandoffsNavGroup(missing ? undefined : project);
     const under = search.under;

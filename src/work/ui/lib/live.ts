@@ -1,7 +1,8 @@
 /**
  * The live link of a tab to the store. The server reports every change of the journal on one event stream; the tab
  * marks the queries stale that the changed items can touch, and drops the report of a write it made itself, because
- * that write already refreshed its own queries. A hidden tab only notes what changed and reads when it shows again.
+ * that write already refreshed its own queries. A hidden tab only notes what changed and reads when it shows again;
+ * what it still shows meanwhile (the count in its title) is read at most once in HIDDEN_READ_MS.
  */
 import { isOwnRequest } from "@app/work/ui/lib/api";
 import { workKeys } from "@app/work/ui/lib/hooks";
@@ -9,13 +10,51 @@ import { type FeedStatus, openWorkFeed } from "@app/work/ui/lib/live-feed";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkChange } from "@genesiscz/utils/work/store/feed";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
-import { type Query, type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { type Query, type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 export type LiveStatus = "connecting" | "live" | "offline";
 
 /** Changes that arrive within this time mark the queries stale once. A burst of agent writes is one read. */
 export const LIVE_SETTLE_MS = 400;
+
+/** A hidden tab reads the queries its title needs at most once in this time, however many changes arrive. */
+export const HIDDEN_READ_MS = 15_000;
+
+/**
+ * Runs at once, then at most once per `everyMs`: a call made inside that time is kept (one, not each) and runs when
+ * the time is over, so the last change of a burst is never lost.
+ */
+export function pacedCall(run: () => void, everyMs: number): { call: () => void; cancel: () => void } {
+    let last = Number.NEGATIVE_INFINITY;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const fire = () => {
+        timer = undefined;
+        last = Date.now();
+        run();
+    };
+
+    return {
+        call() {
+            if (timer !== undefined) {
+                return;
+            }
+
+            const wait = last + everyMs - Date.now();
+
+            if (wait <= 0) {
+                fire();
+            } else {
+                timer = setTimeout(fire, wait);
+            }
+        },
+        cancel() {
+            clearTimeout(timer);
+            timer = undefined;
+        },
+    };
+}
 
 /** True when every change of the report came from a write of this tab. */
 export function isEcho(change: Pick<WorkChange, "requests" | "unnamed">): boolean {
@@ -75,6 +114,8 @@ export function changedOnScreen(client: QueryClient, items: readonly string[]): 
 export interface LiveWorkOptions {
     /** Called for each report of a change that another surface made. */
     onRemoteChange?: (change: WorkChange) => void;
+    /** The queries a hidden tab still shows (the count in its title): they stay fresh while nobody looks at the tab. */
+    hiddenKeys?: readonly QueryKey[];
 }
 
 /** Keeps this tab's queries in step with the store, and says whether the stream is open. */
@@ -83,9 +124,15 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
     const [status, setStatus] = useState<LiveStatus>("connecting");
     const onRemoteChange = useRef(options.onRemoteChange);
 
+    const hiddenKeys = useRef(options.hiddenKeys);
+
     useEffect(() => {
         onRemoteChange.current = options.onRemoteChange;
     }, [options.onRemoteChange]);
+
+    useEffect(() => {
+        hiddenKeys.current = options.hiddenKeys;
+    }, [options.hiddenKeys]);
 
     useEffect(() => {
         let seq: number | null = null;
@@ -93,15 +140,20 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
         let waiting = new Set<string>();
         let missed = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
+        const hiddenRead = pacedCall(() => {
+            for (const queryKey of hiddenKeys.current ?? []) {
+                void client.invalidateQueries({ queryKey, exact: true });
+            }
+        }, HIDDEN_READ_MS);
 
         const flush = () => {
             timer = undefined;
 
             // A tab that nobody looks at keeps what changed and reads once when it shows again. Agents write to the
             // journal all the time, and each change made every open tab read all its queries again: a hidden tab sent
-            // 168 requests and read 8.9 MB in 30 s, and two tabs left open for 30 minutes ended at 100% CPU and
-            // 11 GB each (2026-12-15).
+            // 168 requests and read 8.9 MB in 30 s (2026-12-15). Its title stays true: the queries behind it are read.
             if (document.visibilityState === "hidden") {
+                hiddenRead.call();
                 return;
             }
 
@@ -191,6 +243,7 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
         return () => {
             close();
             clearTimeout(timer);
+            hiddenRead.cancel();
             document.removeEventListener("visibilitychange", onShown);
             window.removeEventListener("offline", show);
             window.removeEventListener("online", show);

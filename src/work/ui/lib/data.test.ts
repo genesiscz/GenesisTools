@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { globalNotices, type NoticeConfig, noticeSummary, overrideWords } from "@app/work/ui/features/settings/notice";
 import { isOwnRequest, WorkCallError } from "@app/work/ui/lib/api";
 import { notifyRestoreParams, workKeys, writeWork } from "@app/work/ui/lib/hooks";
-import { applyWorkChange } from "@app/work/ui/lib/live";
+import { applyWorkChange, pacedCall } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { retag, tagsOfRefs, typedTags } from "@app/work/ui/lib/tags";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -266,6 +266,25 @@ describe("a write through the web door", () => {
         expect(byRef(fresh.client.getQueryData(fresh.key) as OutlineResult, "w_a1").above).toBe("w_a");
         expect(fresh.client.getQueryState(fresh.key)?.isInvalidated).toBe(false);
         expect(sent.at(-1)?.body.call.request).toBeUndefined();
+    });
+
+    test("a paced call runs at once, keeps one call made inside its time and runs it when the time is over", async () => {
+        let runs = 0;
+        const paced = pacedCall(() => {
+            runs += 1;
+        }, 20);
+
+        paced.call();
+        paced.call();
+        paced.call();
+        expect(runs).toBe(1);
+        await Bun.sleep(150);
+        expect(runs).toBe(2);
+        paced.call();
+        paced.call();
+        paced.cancel();
+        await Bun.sleep(150);
+        expect(runs).toBe(3);
     });
 
     test("the live link drops the echo of this tab's write and marks the rest stale by item", async () => {
