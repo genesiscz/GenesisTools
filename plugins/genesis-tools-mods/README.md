@@ -46,7 +46,7 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   with its whole path (`⎿ Read(src/a.ts) exists? ✗`, a run of one call as `×n`), and `hide` folds it again. A Write, an
   Edit, an Agent or a question always draws as its own row and splits the fold (`breaks`): the summary above it counts
   the calls before it, and the calls after it fold apart. Edits of one file one after another (`edit(path, [...])`) are one row with the whole
-  run's diff and `· 7 edits`. A group line of a script's calls ("Read 1 file") unfolds into the calls' rows, and those rows still fold. A shown row of a call that
+  run's diff and `· 7 edits`: one diff from the file before the first edit to the file after the last one, so a line shows once and not once per step. A group line of a script's calls ("Read 1 file") unfolds into the calls' rows, and those rows still fold. A shown row of a call that
   did not fail is one line, `Read(<path>)`, with no result under it (`results line`). A click on the mod's own row of a
   call, or on its line in the `show` list, opens its result under it (`openResult click`): its first 100 lines (`resultLines`) with a `more lines` button for
   the rest, and for an output Claude Code saved to a file a `whole output` button that reads the file; the terminal
@@ -57,7 +57,7 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   row only and quotes the whole script. A shown call that is not a write draws as the mod's own `Tool(<what>)` line
   (`rows label`), because Claude Code draws a script's SendMessage, Skill or TaskStop as nothing. A script draws a header,
   `⏺ script <description> [hide code]` with its code under it, above its earliest row or group line (`code open`;
-  `button` keeps the code closed until pressed). A script's calls draw with a hollow dot, `◦ Read(...)`, because their
+  `button` keeps the code closed until pressed). The mod colours the code itself (`codeColors mod`), so a template literal or a block comment keeps its colour on each of its lines. A script's calls draw with a hollow dot, `◦ Read(...)`, because their
   output stays in the script unless it returns it; a call of the model draws `⏺ Read(...)` and enters the context (`mark dot`). A script that threw draws one red line. The spinner names the running script.
   After 3 missing probes a loop gets one note that suggests one Glob instead (`hint once`). `writes line` draws a
   script's Write as one line, `Wrote 12 lines to <path>`, with no preview. Each step is a `tools metrics` event,
@@ -65,7 +65,7 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   hint's value is its length in characters): `tools metrics query agent-context codemode.intervention --group-by kind`.
   Off by default. Settings and defaults: `enabled` false, `side` first (all, none), `probes` line (full), `paths`
   relative (absolute), `fold` auto (always, never), `foldAt` 5, `repeatAt` 4 (0 off), `spinner` true, `hint` once (off),
-  `errors` line (full), `writes` full (line), `breaks` shown (writes: only Write and Edit, none), `results` line (full), `openResult` click (off), `resultLines` 100 (1 to 10,000), `rows` label (engine), `code` open (button, summary), `codeLines` 5 (a `more lines` button shows the rest), `codeWrap` cut (wrap: long lines continue on rows under them), `mark` dot (none). `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`.
+  `errors` line (full), `writes` full (line), `breaks` shown (writes: only Write and Edit, none), `results` line (full), `openResult` click (off), `resultLines` 100 (1 to 10,000), `rows` label (engine), `code` open (button, summary), `codeLines` 5 (a `more lines` button shows the rest), `codeWrap` cut (wrap: long lines continue on rows under them), `codeColors` mod (engine: Claude Code's highlighter, which loses a token's colour after its first line), `mark` dot (none). `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`.
 - `idleCompact` (on): compacts an idle session 56 minutes after its last turn, before the 1-hour prompt cache expires.
 - `agentModel`: a subagent's model in front of its description on its rows (in auto mode only on the agents panel row
   and the finished line, because auto mode's classifier refuses an Agent call whose streamed input a hook changed).

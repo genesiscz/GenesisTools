@@ -1,5 +1,6 @@
 import type { On, ToolCallInput } from "claude-code";
 import { type Engine, expect, mock, test } from "claude-code/testing";
+import { PAINT_COLORS, paintLines } from "../hooks/code-paint";
 import {
     callLabel,
     errorLine,
@@ -18,6 +19,7 @@ import {
     spinnerScriptLabel,
     summaryText,
 } from "../hooks/codemode";
+import { mergeHunks } from "../hooks/hunks";
 import { MODS_DEFAULTS, type ModsSettings, modsSettings } from "../hooks/settings";
 import { forgetSettings, type Host } from "../hooks/shared";
 
@@ -281,6 +283,19 @@ async function textOf(ui: Pick<Awaited<ReturnType<typeof mountRow>>, "findAll">)
     return (await ui.findAll({ type: "Text" })).map((text) => text.text ?? "").join("");
 }
 
+/** The text of a drawn tree: its string leaves in order, whatever spans the mod coloured them in. */
+function leaves(node: unknown): string {
+    if (typeof node === "string") {
+        return node;
+    }
+
+    if (Array.isArray(node)) {
+        return node.map(leaves).join("");
+    }
+
+    return typeof node === "object" && node !== null && "children" in node ? leaves(node.children) : "";
+}
+
 test("a folded script draws one summary row; show lists its calls under the same summary", async ($, on) => {
     engine(on, CODE_ON, []);
     const session = mock.session(on);
@@ -346,12 +361,12 @@ test("a folded script draws one summary row; show lists its calls under the same
     expect(await textOf(sixth)).toBe("");
 
     // `code open` (the default) shows the script's code under the summary; its button hides it and shows it again.
-    expect(await first.find({ type: "Code" })).toBeDefined();
-    expect(JSON.stringify(await first.drawn())).toContain("await Read(...)");
+    expect(await first.find({ key: "toolu_s1:code:1" })).toBeDefined();
+    expect(leaves(await first.drawn())).toContain("await Read(...)");
     await first.press({ key: "toolu_s1:hide-code" });
     expect(JSON.stringify(await first.drawn())).not.toContain("await Read(...)");
     await first.press({ key: "toolu_s1:code" });
-    expect(JSON.stringify(await first.drawn())).toContain("await Read(...)");
+    expect(leaves(await first.drawn())).toContain("await Read(...)");
     expect(await (await mountResult("repl_6", "Bash")).find({ text: "engine result" })).toBeUndefined();
 });
 
@@ -493,7 +508,8 @@ test("edits of one file one after another are one row with the whole run's diff"
             },
             requestId: id,
         });
-    expect(await textOf(await mountResult("repl_e1"))).toBe("engine result hunks:3");
+    // The three edits change lines 1 to 3: one hunk, each line once.
+    expect(await textOf(await mountResult("repl_e1"))).toBe("engine result hunks:1");
     expect(await textOf(await mountResult("repl_e3"))).toBe("");
 });
 
@@ -605,13 +621,13 @@ test("a script's code shows after the mods reload: its facts keep it, not only t
     });
 
     const row = await mountRow($, "repl_old", "Bash", { command: "date" });
-    const drawn = JSON.stringify(await row.drawn());
+    const drawn = leaves(await row.drawn());
     expect(drawn).toContain("await $`date`");
     expect(drawn).not.toContain("the code of this script is not kept");
 });
 
 test("a script's header shows its first lines cut at the edge, and more lines shows the rest wrapped", async ($, on) => {
-    engine(on, { codemode: { enabled: true, fold: "never" } }, []);
+    engine(on, { codemode: { enabled: true, fold: "never", codeColors: "engine" } }, []);
     const code = Array.from({ length: 8 }, (_, n) => `const line${n} = ${"x".repeat(200)};`).join("\n");
     on("turn.step", async function* () {
         yield { kind: "tool", index: 0, id: "toolu_s1", name: "REPL" };
@@ -633,6 +649,103 @@ test("a script's header shows its first lines cut at the edge, and more lines sh
     expect((await source()).wrap).toBe("wrap");
     await first.press({ key: "toolu_s1:fewer-lines" });
     expect((await source()).source.split("\n")).toHaveLength(5);
+});
+
+test("the mod colours a script's code itself, and a template literal keeps its colour on each of its lines", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "never" } }, []);
+    const code = ["const block = `first", "second line", "last`;", "send(block);"].join("\n");
+    on("turn.step", async function* () {
+        yield { kind: "tool", index: 0, id: "toolu_s1", name: "REPL" };
+        yield { kind: "input", index: 0, json: JSON.stringify({ description: "paint", code }) };
+        yield { kind: "stop", stopReason: "tool_use", usage: null };
+
+        return { turnId: "t1", index: 0, answer: "", toolUses: [], stopReason: "tool_use", usage: null };
+    });
+    await runThroughEngine($, on, new Set());
+
+    const first = await mountRow($, "repl_1", "Read", { file_path: "/work/app/src/env.tsx", limit: 1 });
+    expect(await first.find({ type: "Code" })).toBeUndefined();
+    expect(await first.find({ key: "toolu_s1:code:4" })).toBeDefined();
+    // The second line stands inside the template literal: it draws in the string colour, not plain.
+    expect(JSON.stringify(await first.find({ key: "toolu_s1:code:2" }))).toContain(PAINT_COLORS.string);
+    expect(JSON.stringify(await first.find({ key: "toolu_s1:code:4" }))).toContain(PAINT_COLORS.call);
+});
+
+test("a script's colours: a token that spans lines keeps its kind on each line, and a substitution is code again", () => {
+    const kinds = (source: string) =>
+        paintLines(source).map((line) => line.map((span) => `${span.kind}:${span.text}`).join("|"));
+    const open = "$" + "{";
+
+    expect(kinds(`const block = \`one\ntwo ${open}f(1)} three\nfour\`;\nreturn block;`)).toEqual([
+        "storage:const|plain: block = |string:`one",
+        `string:two |plain:${open}|call:f|plain:(|literal:1|plain:)}|string: three`,
+        "string:four`|plain:;",
+        "keyword:return|plain: block;",
+    ]);
+    expect(kinds("/* a\n b */ let x = 1; // end")).toEqual([
+        "comment:/* a",
+        "comment: b */|plain: |storage:let|plain: x = |literal:1|plain:; |comment:// end",
+    ]);
+    // A slash after a value divides; after an operator it starts a regex.
+    expect(kinds("a / b / c")).toEqual(["plain:a / b / c"]);
+    expect(kinds("x = /[/]\\d+/g.test(s)")).toEqual(["plain:x = |string:/[/]\\d+/g|plain:.|call:test|plain:(s)"]);
+    // A word after a dot is a member, never a keyword.
+    expect(kinds("p.catch(e).default")).toEqual(["plain:p.|call:catch|plain:(e).default"]);
+});
+
+test("a run of edits is one diff: a line shows once, and steps that do not fit each other stay apart", () => {
+    const box = (n: number, done: boolean) => `- [${done ? "x" : " "}] AC${n}`;
+    // Four edits tick lines 4 to 7 one after another; each hunk carries the three lines around its change.
+    const fileWith = (ticked: number) =>
+        Array.from({ length: 10 }, (_, n) => box(n + 1, n + 1 >= 4 && n + 1 < 4 + ticked));
+    const step = (line: number, ticked: number) => {
+        const from = line - 3;
+
+        return [
+            {
+                oldStart: from,
+                oldLines: 7,
+                newStart: from,
+                newLines: 7,
+                lines: fileWith(ticked)
+                    .slice(from - 1, from + 6)
+                    .flatMap((text, at) => (from + at === line ? [`-${text}`, `+${box(line, true)}`] : [` ${text}`])),
+            },
+        ];
+    };
+
+    expect(mergeHunks([step(4, 0), step(5, 1), step(6, 2), step(7, 3)])).toEqual([
+        {
+            oldStart: 1,
+            oldLines: 10,
+            newStart: 1,
+            newLines: 10,
+            lines: [
+                ...[1, 2, 3].map((n) => ` ${box(n, false)}`),
+                ...[4, 5, 6, 7].map((n) => `-${box(n, false)}`),
+                ...[4, 5, 6, 7].map((n) => `+${box(n, true)}`),
+                ...[8, 9, 10].map((n) => ` ${box(n, false)}`),
+            ],
+        },
+    ]);
+
+    // A line one step adds and a later step removes is in neither file.
+    const add = [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: [" a", "+tmp"] }];
+    const drop = [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: [" a", "-tmp", "+kept", " b"] }];
+    expect(mergeHunks([add, drop])).toEqual([
+        { oldStart: 1, oldLines: 2, newStart: 1, newLines: 3, lines: [" a", "+kept", " b"] },
+    ]);
+
+    // Changes far apart stay two hunks, numbered in the first file and in the last.
+    const far = [{ oldStart: 41, oldLines: 1, newStart: 41, newLines: 1, lines: ["-old", "+next"] }];
+    expect(mergeHunks([add, far])).toEqual([
+        { oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: [" a", "+tmp"] },
+        { oldStart: 40, oldLines: 1, newStart: 41, newLines: 1, lines: ["-old", "+next"] },
+    ]);
+
+    // A step that does not fit the step before it (the file changed in between) gives no merged diff.
+    const other = [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-other", "+x"] }];
+    expect(mergeHunks([add, other])).toBeUndefined();
 });
 
 test("a script of Agent calls draws no summary above each Agent row", async ($, on) => {

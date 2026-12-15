@@ -913,6 +913,7 @@ describe("applySetting", () => {
             code: "open",
             codeLines: 5,
             codeWrap: "cut",
+            codeColors: "mod",
             mark: "dot",
         });
         expect(set("mods.codemode.enabled", "true").enabled).toBe(true);
@@ -929,6 +930,8 @@ describe("applySetting", () => {
         expect(set("mods.codemode.codeLines", "12").codeLines).toBe(12);
         expect(set("mods.codemode.codeWrap", "wrap").codeWrap).toBe("wrap");
         expect(() => set("mods.codemode.codeWrap", "fold")).toThrow("cut or wrap");
+        expect(set("mods.codemode.codeColors", "engine").codeColors).toBe("engine");
+        expect(() => set("mods.codemode.codeColors", "none")).toThrow("mod or engine");
         expect(set("mods.codemode.side", "none").side).toBe("none");
         expect(set("mods.codemode.fold", "never").fold).toBe("never");
         expect(set("mods.codemode.repeatAt", "0").repeatAt).toBe(0);

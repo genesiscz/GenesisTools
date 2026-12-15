@@ -27,7 +27,9 @@ import type {
 import { atom, read, update } from "claude-code";
 import type { OpenScripts, ScriptCall, ScriptFacts, ScriptPart } from "../types";
 import { askOnRow } from "./ask-row";
+import { PAINT_COLORS, type PaintSpan, paintLines } from "./code-paint";
 import { moreLinesButton } from "./context-ledger";
+import { type Hunk, hunksOf, mergeHunks } from "./hunks";
 import { grouped, shownPath } from "./line-fold";
 import { CODEMODE_DEFINITION, METRICS_SPOOL_VERSION, type SpoolEvent, spoolEvents } from "./metrics";
 import { noteRedraw } from "./render-profile";
@@ -128,8 +130,9 @@ export function forgetScripts(): void {
 }
 
 /**
- * The output the first edit of a run draws: its own hunks, then the hunks of the edits that joined it, so the run of
- * one file is one row with one diff. An edit whose result the mod did not keep (a reload) adds nothing.
+ * The output the first edit of a run draws: the run's edits as one diff, from the file before the first edit to the
+ * file after the last one (`mergeHunks`), so a line shows once and not once per step. An edit whose result the mod did
+ * not keep (a reload) adds nothing.
  */
 export function runOutput(callId: string, output: unknown): unknown {
     const id = callIndex.get(callId);
@@ -140,13 +143,22 @@ export function runOutput(callId: string, output: unknown): unknown {
         return output;
     }
 
-    const hunks = members.flatMap((member) => {
+    const joined = members.flatMap((member) => {
         const held = runOutputs.get(member.id);
 
-        return isRecord(held) && Array.isArray(held.structuredPatch) ? held.structuredPatch : [];
+        return isRecord(held) && Array.isArray(held.structuredPatch) ? [held.structuredPatch] : [];
     });
 
-    return hunks.length === 0 ? output : { ...output, structuredPatch: [...output.structuredPatch, ...hunks] };
+    if (joined.length === 0) {
+        return output;
+    }
+
+    // Steps that do not read as hunks, or that do not fit each other (another writer changed the file between two
+    // edits), draw one after another.
+    const steps = [output.structuredPatch, ...joined].map(hunksOf);
+    const merged = steps.every((step): step is Hunk[] => step !== undefined) ? mergeHunks(steps) : undefined;
+
+    return { ...output, structuredPatch: merged ?? [...output.structuredPatch, ...joined.flat()] };
 }
 
 /** Whether every call of a group line is a call of a code-mode script the mod knows: such a group unfolds to rows. */
@@ -1921,6 +1933,61 @@ export async function setCodeOpen($: EngineInterface, id: string, isOpen: boolea
     await update($, codeOpen, (list) => [...list.filter((item) => item !== id), ...(isOpen ? [id] : [])].slice(-200));
 }
 
+/** The painted lines of the scripts whose code shows, by script id: a row redraws often, and a scan reads the whole code. */
+const painted = new Map<string, { code: string; lines: PaintSpan[][] }>();
+
+function paintedCode(id: string, code: string): PaintSpan[][] {
+    const held = painted.get(id);
+
+    if (held?.code === code) {
+        return held.lines;
+    }
+
+    const lines = paintLines(code);
+    keepNewest(painted, id, { code, lines }, 20);
+
+    return lines;
+}
+
+/**
+ * A script's code as the mod colours it (`codeColors mod`): one row per line with a dim line number, and each token
+ * in its colour on every line it spans. The whole code is scanned, so a line knows that it stands inside a template
+ * literal that opened above it.
+ */
+function paintedRows(
+    ui: ElementTable,
+    args: { id: string; code: string; count: number; wrap: "wrap" | "truncate-end" }
+): RenderElement[] {
+    const { Box, Text } = ui;
+    const lines = paintedCode(args.id, args.code).slice(0, args.count);
+    const width = String(lines.length).length;
+
+    return lines.map((spans, index) => {
+        const row = `${args.id}:code:${index + 1}`;
+
+        return (
+            <Box key={row} flexDirection="row">
+                <Box flexShrink={0}>
+                    <Text dimColor>{`${String(index + 1).padStart(width)} `}</Text>
+                </Box>
+                <Text wrap={args.wrap}>
+                    {spans.length === 0
+                        ? " "
+                        : spans.map((span, at) =>
+                              span.kind === "plain" ? (
+                                  span.text
+                              ) : (
+                                  <Text key={`${row}:${at}`} color={PAINT_COLORS[span.kind]}>
+                                      {span.text}
+                                  </Text>
+                              )
+                          )}
+                </Text>
+            </Box>
+        );
+    });
+}
+
 /** A script's code as dim lines, cut at `max` lines; a note when the mods reloaded since it was sent. */
 /**
  * A script's code: its first `codeLines` lines, each cut at the terminal's edge under `codeWrap cut`, and a
@@ -1952,6 +2019,7 @@ function codeLines(
     const whole = lines.length > code.codeLines && args.whole;
     const shown = whole ? lines : lines.slice(0, code.codeLines);
     const hidden = script.total - shown.length;
+    const wrap = whole || code.codeWrap === "wrap" ? "wrap" : "truncate-end";
     const more =
         lines.length > code.codeLines ? (
             <Button key={`${id}:${whole ? "fewer" : "more"}-lines`} dimColor onPress={() => args.toggle(!whole)}>
@@ -1961,13 +2029,17 @@ function codeLines(
 
     return (
         <Box key={`${id}:code`} flexDirection="column" paddingLeft={2}>
-            <Code
-                key={`${id}:code:source`}
-                source={shown.join("\n")}
-                language="javascript"
-                startLine={1}
-                wrap={whole || code.codeWrap === "wrap" ? "wrap" : "truncate-end"}
-            />
+            {code.codeColors === "engine" ? (
+                <Code
+                    key={`${id}:code:source`}
+                    source={shown.join("\n")}
+                    language="javascript"
+                    startLine={1}
+                    wrap={wrap}
+                />
+            ) : (
+                paintedRows(ui, { id, code: script.code, count: shown.length, wrap })
+            )}
             {more}
             {hidden > 0 && whole ? (
                 <Text key={`${id}:code:cut`} dimColor>{`… ${grouped(hidden)} more lines the mod did not keep`}</Text>

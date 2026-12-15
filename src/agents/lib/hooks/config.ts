@@ -448,6 +448,9 @@ export interface ModsConfig {
      *   the rest of the code, and `fewer lines` folds it back.
      * - `codeWrap`: a line of those first lines that is wider than the terminal is cut at the edge (`cut`), so the
      *   header takes `codeLines` rows at most, or wraps onto rows under it (`wrap`). The whole code always wraps.
+     * - `codeColors`: `mod` colours the code with the mod's own scanner, so a token that spans lines (a template
+     *   literal, a block comment) keeps its colour on each of its lines; `engine` draws it with Claude Code's
+     *   highlighter, which loses that colour after the token's first line (2026-12-15).
      * - `mark`: `dot` draws a script's calls with a hollow dot (`◦ Read(...)`), because their output stays in the
      *   script unless it returns it, while a call of the model (`⏺ Read(...)`) enters the context; `none` does not.
      */
@@ -471,6 +474,7 @@ export interface ModsConfig {
         code: "open" | "button" | "summary";
         codeLines: number;
         codeWrap: "cut" | "wrap";
+        codeColors: "mod" | "engine";
         mark: "dot" | "none";
     };
     /**

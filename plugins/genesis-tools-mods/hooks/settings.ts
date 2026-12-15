@@ -60,7 +60,9 @@ export interface ModsSettings {
      * line (`mods.diff.scriptWrites` until 2026-12-07; works with `enabled` off), `breaks` which calls always draw
      * as a row and split the fold in two (`shown`: writes, edits, agents and questions; `writes`; `none`), `results` a shown row of a call that did not
      * fail as one line (`line`) or with its result under it (`full`), `openResult` a click on a call's own row opens its
-     * result under it (`click`) or does nothing (`off`), `resultLines` how many lines it shows before `more lines`.
+     * result under it (`click`) or does nothing (`off`), `resultLines` how many lines it shows before `more lines`,
+     * `codeColors` who colours a script's code: the mod (`mod`, a token keeps its colour on each of its lines) or
+     * Claude Code's highlighter (`engine`).
      */
     codemode: {
         enabled: boolean;
@@ -82,6 +84,7 @@ export interface ModsSettings {
         code: "open" | "button" | "summary";
         codeLines: number;
         codeWrap: "cut" | "wrap";
+        codeColors: "mod" | "engine";
         mark: "dot" | "none";
     };
     cacheBand: { enabled: boolean; warnMinutes: number; cautionMinutes: number; others: boolean };
@@ -302,6 +305,7 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             code: pick(code.code, ["open", "button", "summary"], d.codemode.code),
             codeLines: whole(code.codeLines, 1, 500, d.codemode.codeLines),
             codeWrap: pick(code.codeWrap, ["cut", "wrap"], d.codemode.codeWrap),
+            codeColors: pick(code.codeColors, ["mod", "engine"], d.codemode.codeColors),
             mark: pick(code.mark, ["dot", "none"], d.codemode.mark),
         },
         cacheBand: {
