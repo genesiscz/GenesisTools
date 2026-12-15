@@ -163,6 +163,21 @@ describe("record-session-account hook", () => {
         expect((await readPins()).map((p) => p.account)).toEqual(["first", "second"]);
     });
 
+    test("a model switch pins the session again with the model it runs now", async () => {
+        await runHook('{"session_id":"abc","cwd":"/tmp/project","source":"startup","model":"claude-opus-5-5"}', {
+            TOOLS_CLAUDE_ACCOUNT: "work",
+        });
+        await runHook(
+            '{"session_id":"abc","cwd":"/tmp/project","hook_event_name":"PostModelSwitch","from_model":"claude-opus-5-5","to_model":"claude-fable-5-2"}',
+            { TOOLS_CLAUDE_ACCOUNT: "work" }
+        );
+
+        expect((await readPins()).map((pin) => [pin.account, pin.model])).toEqual([
+            ["work", "claude-opus-5-5"],
+            ["work", "claude-fable-5-2"],
+        ]);
+    });
+
     test("a payload with no session id writes nothing and still exits 0", async () => {
         expect(await runHook('{"cwd":"/tmp"}')).toBe(0);
         expect(await runHook("not json")).toBe(0);
