@@ -55,6 +55,12 @@ before you edit any recording that you did not just record with demo mode.
   from ffmpeg frame numbers: the fps filter takes the NEAREST frame (up to half a step later), and the frame numbers
   of a variable-frame-rate screen recording drift by seconds. Editors who surveyed with ffmpeg placed boxes up to 2 s
   wrong.
+- When the editor cannot show you the frames (an HDR movie whose `sheet()` and `still()` come out black), survey the
+  EXPORTED file, never the source file, and turn each time into a source second with the editor:
+  `(await m.itemsAt(outputSeconds)).source`. Cut and speed by those source seconds, export again and look at the same
+  place in the new export before you move on. On 2026-12-15 an editor cut by `ffmpeg -ss` times of the source file
+  (a joined iPhone recording, 240 fps then 60 fps): those times were 1.5 s off the editor's source clock, and two cuts
+  missed the text they were meant to remove. The offset is not caused by the cuts.
 
 ## 2. Available now: the calls of an edit
 
