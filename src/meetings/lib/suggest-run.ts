@@ -30,6 +30,8 @@ import { contextEntryText } from "./context-file";
 import { indicatorGapLine, indicatorGapSummary, indicatorGaps } from "./indicator-facts";
 
 import { localSpeechDuring } from "./local-speech";
+import { type ModeName, planMeeting } from "./modes";
+import { captureSuggestionRevision } from "./modes/snapshot";
 import { OpenedMeeting } from "./opened-meeting";
 import { type MeetingReviewDoor, requestMeetingQuestionReview } from "./person-door";
 import { roomDeviceOffers } from "./room-devices";
@@ -38,7 +40,6 @@ import { preparePreviewLabels, proposeSpeakerLabels } from "./speaker-labels";
 import { directoryMatcher, type SamePerson } from "./speaker-scores";
 import {
     applySuggestionChanges,
-    planSuggestions,
     StaleSuggestionError,
     type SuggestInputs,
     type SuggestRule,
@@ -131,6 +132,7 @@ function entrySpans(entries: TranscriptEntry[]): Array<{ index: number; fromSec:
 const SUGGEST_ATTEMPTS = 5;
 
 export interface RunSuggestOptions {
+    mode?: ModeName;
     store: MeetingStore;
     record: MeetingRecord;
     rules: SuggestRule[];
@@ -178,7 +180,8 @@ export async function runSuggest(
         options.signal?.throwIfAborted();
         const snapshot = store.read(record.id) ?? collected;
         // If another writer changed seats or decisions during collection, derive every input from the new snapshot.
-        const opened = Bun.deepEquals(snapshot, source.record) ? source : OpenedMeeting.of(store, snapshot);
+        const opened =
+            attempt === 1 && Bun.deepEquals(snapshot, source.record) ? source : OpenedMeeting.of(store, snapshot);
         let saved: Awaited<ReturnType<typeof suggestFromSnapshot>>;
 
         try {
@@ -226,6 +229,7 @@ export async function runSuggest(
  * inputs leaves the file as it was, byte for byte.
  */
 async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMeeting, snapshot: MeetingRecord) {
+    const verify = captureSuggestionRevision({ store: options.store, record: snapshot });
     const warnings: string[] = [];
     const config = await prof.measureAsync("config", () => opened.config());
     let ranVoicePass = false;
@@ -254,10 +258,11 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
             command: "suggest",
             change: ranVoicePass ? VOICE_PASS_HISTORY : "suggest findings and questions",
         };
-        const changes = configuredPlan(inputs, config, features);
+        const changes = configuredPlan(inputs, config, features, options.mode);
         await options.store.update(options.record.id, history, (current) => {
             options.signal?.throwIfAborted();
             using _mutate = prof.section("save.compute");
+            verify();
             applySuggestionChanges(current, changes);
             // Quality questions are visible results. Their private per-line decision targets stay in the record.
             fresh = changes.fresh.filter((item) => item.kind !== "speaker-range" || !item.evidence?.qualitySource);
@@ -610,33 +615,42 @@ export async function previewSuggestionRuns(
     }
 }
 
-function configuredPlan(inputs: SuggestInputs, config: MeetingsConfig, features?: LineVoice[]) {
+function configuredPlan(inputs: SuggestInputs, config: MeetingsConfig, features?: LineVoice[], mode?: ModeName) {
     return prof.measure("suggestItems", () =>
-        planSuggestions({
-            ...inputs,
-            applyAbove: config.global.suggest.applyAbove,
-            fusion: config.global.speakerLabels.fusion,
-            seatRetire: config.global.speakerLabels.seat.retire,
-            termThresholds: config.global.suggest.terms,
-            listenBelow: config.global.suggest.listenBelow,
-            questionBudget: config.global.suggest.questionCap,
-            minPriority: config.global.playback.listen.minPriority,
-            wordQuestions: { minOccurrences: config.global.suggest.words.minOccurrences },
-            retireTerms: true,
-            quality: { longStretchWords: config.global.suggest.longStretchWords, features },
-        })
+        planMeeting(
+            {
+                ...inputs,
+                applyAbove: config.global.suggest.applyAbove,
+                fusion: config.global.speakerLabels.fusion,
+                seatRetire: config.global.speakerLabels.seat.retire,
+                termThresholds: config.global.suggest.terms,
+                listenBelow: config.global.suggest.listenBelow,
+                questionBudget: config.global.suggest.questionCap,
+                minPriority: config.global.playback.listen.minPriority,
+                wordQuestions: { minOccurrences: config.global.suggest.words.minOccurrences },
+                retireTerms: true,
+                quality: { longStretchWords: config.global.suggest.longStretchWords, features },
+            },
+            mode
+        )
     );
 }
 
 /** Preview the next suggest on this exact saved record, keeping pending items and their IDs. */
 export async function previewSuggestions(options: {
+    mode?: ModeName;
+    opened?: OpenedMeeting;
+    wordCheck?: WordCheckChoice;
     store: MeetingStore;
     record: MeetingRecord;
     rules: SuggestRule[];
     signal?: AbortSignal;
 }) {
     options.signal?.throwIfAborted();
-    const opened = OpenedMeeting.of(options.store, options.record);
+    const opened = options.opened ?? OpenedMeeting.of(options.store, options.record);
+    if (options.opened && (opened.store !== options.store || !Bun.deepEquals(opened.record, options.record))) {
+        throw new StaleSuggestionError(options.record.id);
+    }
     const config = await opened.config();
     const warnings: string[] = [];
     const { inputs, features } = await readSuggestInputs(opened, options.record, config, options, warnings, true);
@@ -653,7 +667,7 @@ export async function previewSuggestions(options: {
             inputs.labels = await score(config.global.speakerLabels.voice, config.global.suggest.applyAbove);
         }
         return {
-            changes: configuredPlan(inputs, config, features),
+            changes: configuredPlan(inputs, config, features, options.mode),
             warnings,
             ...suggestDeviceOffers(opened, options.rules, config),
         };

@@ -409,3 +409,53 @@ describe("public behavior before a speaker replacement", () => {
         }
     });
 });
+
+describe("one planning boundary for all modes", () => {
+    test("legacy and automatic start from the same real control, and three-pass changes only the review", async () => {
+        const { driverFor } = await import("./testing/behavior-driver");
+        const control = await exercise(legacyDriver, ordinary);
+        expect(await exercise(driverFor("automatic"), ordinary)).toEqual(control);
+        expect(await exercise(driverFor("three-pass"), ordinary)).toEqual(control);
+    });
+    test("the captured source is detached, a missing prior item or concurrent refusal invalidates a plan", async () => {
+        const { captureInputs } = await import("./modes/snapshot");
+        const { makeCall } = await import("./testing/scenarios");
+        const { store, record, meeting } = await makeCall({ scenario: ordinary });
+        const { runSuggest } = await import("./suggest-run");
+        await runSuggest({ store, record, rules: ["speakers"] });
+        const prior = store.read(record.id)!;
+        prior.items[1]!.status = "rejected";
+        const snap = captureInputs({
+            record: prior,
+            meeting,
+            dictionary: { abbrExpansion: "every", entries: [] },
+            sourceWords: [],
+            rules: ["speakers"],
+            now: record.start!,
+        });
+        const changes = planSuggestions(snap.inputs);
+        expect(changes.fresh.some((item) => item.id === "i2")).toBe(false);
+        const missing = structuredClone(prior);
+        missing.items.pop();
+        expect(() => applySuggestionChanges(missing, changes)).toThrow();
+        prior.items[0]!.status = "confirmed";
+        expect(() => applySuggestionChanges(prior, changes)).toThrow();
+        expect(snap.inputs.record.items.map((i) => i.status)).toEqual(["suggested", "rejected"]);
+        expect(Object.isFrozen(snap.inputs.record.items)).toBe(true);
+        expect(snap.inputs.meeting).not.toBe(meeting);
+    });
+    test("a changed local clock invalidates a pending publication even when the record is unchanged", async () => {
+        const { captureSuggestionRevision } = await import("./modes/snapshot");
+        const { makeCall } = await import("./testing/scenarios");
+        const { store, record } = await makeCall({ scenario: ordinary });
+        const { saveSourceCopy } = await import("./source-copy");
+        const { joinedCopyRef } = await import("./joined-source");
+        const verify = captureSuggestionRevision({ store, record });
+        verify();
+        saveSourceCopy(store.folder(record.id), "clock", joinedCopyRef(record.join!.parts), {
+            startedAt: "2026-02-02T10:00:02.000Z",
+        });
+        expect(verify).toThrow(/changed/);
+        expect(store.read(record.id)).toEqual(record);
+    });
+});
