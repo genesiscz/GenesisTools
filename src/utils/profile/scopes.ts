@@ -16,6 +16,7 @@ export const PROFILER_SCOPE_NAMES = [
     "clones",
     "teams",
     "meetings-suggest",
+    "meetings-parts",
     "hub-agents",
     // One line per call the resident hub server answers: the door, its exit code, wall time and process CPU.
     "hub-server",

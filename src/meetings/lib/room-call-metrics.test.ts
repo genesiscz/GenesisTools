@@ -348,3 +348,144 @@ test("seal a private source once, detect tampering, refuse shared inputs and amb
         removeRecursive(folder);
     }
 });
+
+describe("private same-input operation comparison", () => {
+    test("isolates mutable inputs, reports absent capabilities and caches only completed independent work", async () => {
+        const { ProbeSession } = await import("./modes/session");
+        const { probe } = await import("./modes/compare");
+        const input = { bytes: new Uint8Array([5, 8]) };
+        const session = new ProbeSession();
+        let runs = 0;
+        const run = async (data: typeof input) => {
+            const value = data.bytes[0];
+            data.bytes[0] = 42;
+            runs++;
+            return { kind: "ok" as const, value };
+        };
+        const options = {
+            operation: "sample" as const,
+            input,
+            adapters: [
+                { id: "whole-line", version: 1, run },
+                { id: "clean-interior", version: 1, run },
+                {
+                    id: "bounded-window",
+                    version: 1,
+                    run: async () => ({ kind: "unavailable" as const, reason: "missing mask" }),
+                },
+            ],
+            session,
+            upstream: ["source-a"],
+        };
+        const first = await probe({ ...options, jobs: 2 });
+        expect(first.map((r) => r.kind)).toEqual(["ok", "ok", "unavailable"]);
+        expect(first[0]?.outputDigest).toEqual(first[1]?.outputDigest);
+        expect(new Set(first.map((r) => r.inputDigest)).size).toBe(1);
+        expect(input.bytes[0]).toBe(5);
+        expect((await probe({ ...options, adapters: options.adapters.toReversed() })).map((r) => r.hit)).toEqual([
+            false,
+            true,
+            true,
+        ]);
+        expect(runs).toBe(2);
+        expect((await probe({ ...options, upstream: ["source-b"] })).some((r) => r.hit)).toBe(false);
+        expect(runs).toBe(4);
+        await expect(probe({ ...options, adapters: [options.adapters[0]!, options.adapters[0]!] })).rejects.toThrow(
+            "duplicate"
+        );
+        await expect(probe({ ...options, expectedDigest: "changed" })).rejects.toThrow("digest");
+    });
+    test("a deadline, stale generation and a failing profiler leave no usable result behind", async () => {
+        const { ProbeSession } = await import("./modes/session");
+        const { probe } = await import("./modes/compare");
+        const session = new ProbeSession();
+        const controller = new AbortController();
+        let released = 0;
+        const good = { id: "whole-line", version: 1, run: async () => ({ kind: "ok" as const, value: 1 }) };
+        const options = { operation: "sample" as const, session, input: [1], upstream: ["a"], adapters: [good] };
+        const blocked = await probe({
+            ...options,
+            timeoutMs: 15,
+            adapters: [
+                {
+                    ...good,
+                    run: async (_, scope) => {
+                        scope.dispose(() => {
+                            released++;
+                        });
+                        await new Promise<void>((resolve) =>
+                            scope.signal.addEventListener("abort", () => resolve(), { once: true })
+                        );
+                        return { kind: "ok", value: 0 };
+                    },
+                },
+            ],
+        });
+        expect(blocked[0]?.kind).toBe("timeout");
+        expect(released).toBe(1);
+        const stale = await probe({
+            ...options,
+            adapters: [
+                {
+                    ...good,
+                    run: async () => {
+                        session.invalidate();
+                        return { kind: "ok", value: 0 };
+                    },
+                },
+            ],
+        });
+        expect(stale[0]?.kind).toBe("stale");
+        controller.abort();
+        expect((await probe({ ...options, signal: controller.signal }))[0]?.kind).toBe("cancelled");
+        const result = await probe({
+            ...options,
+            observe: () => {
+                throw new Error("broken sink");
+            },
+        });
+        expect(result[0]).toMatchObject({ kind: "ok", value: 1, hit: false });
+        expect(
+            (
+                await probe({
+                    ...options,
+                    adapters: [
+                        {
+                            ...good,
+                            version: 2,
+                            run: async () => {
+                                throw new Error("missing inputs");
+                            },
+                        },
+                    ],
+                })
+            )[0]?.kind
+        ).toBe("failed");
+    });
+});
+
+test("comparison queue keeps its deadline when an in-process arm ignores cancellation", async () => {
+    const { probe } = await import("./modes/compare");
+    let otherStarted = false;
+    const rows = await probe({
+        operation: "sample",
+        input: { line: 1 },
+        upstream: ["abc"],
+        timeoutMs: 20,
+        jobs: 1,
+        adapters: [
+            { id: "whole-line", version: 1, run: () => new Promise<never>(() => {}) },
+            {
+                id: "clean-interior",
+                version: 1,
+                run: async () => {
+                    otherStarted = true;
+                    return { kind: "empty", reason: "none" };
+                },
+            },
+        ],
+    });
+    expect(rows.map((r) => r.kind)).toEqual(["timeout", "timeout"]);
+    expect(otherStarted).toBe(false);
+    expect(rows[1]!.queueMs).toBeGreaterThan(rows[0]!.queueMs);
+});
