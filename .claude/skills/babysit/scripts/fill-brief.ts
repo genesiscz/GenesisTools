@@ -4,7 +4,7 @@
  * them in one commit and writes the reply file. Use it for a worker's FIRST brief; a later round of the same worker
  * is a short steer (SKILL.md, "The run ledger").
  *
- *   bun fill-brief.ts --run <dir> --pr 499 --round 1 --model "GPT-6 Astra" --scopes "GenesisKit, markdown"
+ *   bun fill-brief.ts --run <dir> --pr 499 --round 1 --model "GPT-6.3 Astra" --scopes "GenesisKit, markdown"
  *                     [--swift] [--judge <findings.md>] [--dedicated-review] [--out <file>]
  */
 import { readFileSync, writeFileSync } from "node:fs";
@@ -104,7 +104,7 @@ function defaultVerify(): string {
 }
 /** Codex workers (GPT models) run in a sandbox that cannot build Swift (2026-10-16: #533 round 1 stopped on it). */
 function codexWorker(): boolean {
-    return /gpt|sol|astra|luna|codex/i.test(flag("--model") ?? "GPT-6.1 Sol");
+    return /gpt|sol|astra|luna|codex/i.test(flag("--model") ?? "GPT-6.2 Sol");
 }
 
 const judgeSection = judgeFile
@@ -123,7 +123,7 @@ const text = readFileSync(join(import.meta.dir, "../references/brief-self-fetch.
     .replaceAll("{{STACK}}", stack)
     .replaceAll("{{FILES}}", files)
     .replaceAll("{{SCOPES}}", flag("--scopes") ?? "tools")
-    .replaceAll("{{MODEL_LABEL}}", flag("--model") ?? "GPT-6.1 Sol")
+    .replaceAll("{{MODEL_LABEL}}", flag("--model") ?? "GPT-6.2 Sol")
     .replaceAll("{{ROUND_POLICY}}", policy)
     .replaceAll("{{VERIFY}}", verify)
     .replace("## 2. Fix", `${judgeSection}## 2. Fix`)

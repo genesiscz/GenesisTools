@@ -1,5 +1,5 @@
 import type { ProviderDefinition } from "@app/ai-proxy/lib/providers/definition";
-import { listOpenAiProxyModels } from "@app/ai-proxy/lib/providers/openai-api-key.models";
+import { listOpenAiProxyModels, resolveOpenAiApiModel } from "@app/ai-proxy/lib/providers/openai-api-key.models";
 
 export const openAiApiKeyDefinition: ProviderDefinition = {
     title: "OpenAI API",
@@ -12,7 +12,7 @@ export const openAiApiKeyDefinition: ProviderDefinition = {
     models: {
         list: (account) => listOpenAiProxyModels(account),
         cacheFiles: () => [],
-        bookedId: (upstreamId) => upstreamId,
+        bookedId: resolveOpenAiApiModel,
         servesCatalogIds: false,
         emptyHint: null,
         catalogEntry: null,
@@ -23,6 +23,6 @@ export const openAiApiKeyDefinition: ProviderDefinition = {
     upstreamEndpoints: null,
     create: async (account) =>
         (await import("@app/ai-proxy/lib/providers/openai-api-key")).OpenAiApiKeyProvider.create(account),
-    suggestedModel: (account) => `${account.name}/${account.providerSlug}/gpt-6.1-sol`,
+    suggestedModel: (account) => `${account.name}/${account.providerSlug}/${resolveOpenAiApiModel("sol")}`,
     introspect: async () => [],
 };

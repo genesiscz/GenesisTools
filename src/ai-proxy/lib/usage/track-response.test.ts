@@ -225,19 +225,30 @@ describe("trackCompletedRequest", () => {
         expect(dropped.status).toBe(200);
     });
 
-    it("books a Claude subscription alias as its concrete model, and another provider's id as it was sent", () => {
+    it("books the concrete model served by each provider and preserves explicit IDs", () => {
         recordUsageRequest.mockClear();
 
         for (const [provider, upstreamId] of [
             ["anthropic-subscription", "sonnet"],
             ["openai-subscription", "sol"],
+            ["openai-subscription", "astra"],
+            ["openai-subscription", "custom"],
+            ["openai", "astra"],
+            ["openai", "sol"],
+            ["openai", "gpt-6-astra"],
         ] as const) {
             trackCompletedRequest({
                 route: {
                     accountName: "work",
                     providerSlug: "slug",
                     upstreamId,
-                    account: { name: "work", provider, providerSlug: "slug", enabled: true },
+                    account: {
+                        name: "work",
+                        provider,
+                        providerSlug: "slug",
+                        enabled: true,
+                        openaiSub: { aliases: { custom: "gpt-6.2-astra" } },
+                    },
                 },
                 client: "alice",
                 proxyModel: `work/slug/${upstreamId}`,
@@ -252,7 +263,15 @@ describe("trackCompletedRequest", () => {
         }
 
         const booked = recordUsageRequest.mock.calls.map(([record]) => (record as UsageRequestRecord).upstreamModel);
-        expect(booked).toEqual([resolveAnthropicSubModel("sonnet"), "sol"]);
+        expect(booked).toEqual([
+            resolveAnthropicSubModel("sonnet"),
+            "gpt-6.2-sol",
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "gpt-6.3-astra",
+            "gpt-6.2-sol",
+            "gpt-6-astra",
+        ]);
         expect(booked[0]).toStartWith("claude-sonnet-");
     });
 });

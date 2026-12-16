@@ -16,7 +16,15 @@ describe("estimateCostUsd", () => {
     it("bills GPT-6 at its own rates, doubling input above 272K", () => {
         const million = { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 };
 
-        for (const model of ["gpt-6.1-sol", "gpt-6-sol"]) {
+        for (const model of ["gpt-6.3-astra", "gpt-6.2-astra"]) {
+            expect(estimateCostUsd(model, { prompt_tokens: 272_000, completion_tokens: 1_000 })).toBeCloseTo(2.216, 10);
+            expect(estimateCostUsd(model, { prompt_tokens: 272_001, completion_tokens: 1_000 })).toBeCloseTo(
+                4.412016,
+                10
+            );
+        }
+
+        for (const model of ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"]) {
             expect(estimateCostUsd(model, { prompt_tokens: 100_000, completion_tokens: 100_000 })).toBeCloseTo(1.2, 10);
             expect(estimateCostUsd(model, million)).toBeCloseTo(4 + 15, 10);
         }
@@ -40,7 +48,15 @@ describe("estimateCostUsd", () => {
     it("bills GPT-5.6 at its published rates", () => {
         const small = { prompt_tokens: 100_000, completion_tokens: 100_000 };
 
-        expect(estimateCostUsd("gpt-5.6-sol", small)).toBeCloseTo(2.4, 10);
+        const promo = new Date("2026-11-29T23:59:59Z");
+        const regular = new Date("2026-11-30T00:00:00Z");
+        const long = { prompt_tokens: 300_000, completion_tokens: 100_000 };
+        expect(estimateCostUsd("gpt-5.6-sol", small, promo)).toBeCloseTo(2.4, 10);
+        expect(estimateCostUsd("gpt-5.6-sol", long, promo)).toBeCloseTo(5.4, 10);
+        expect(estimateCostUsd("gpt-5.6-sol", small, regular)).toBeCloseTo(3.5, 10);
+        expect(estimateCostUsd("gpt-5.6-sol", long, regular)).toBeCloseTo(7.5, 10);
+        expect(estimateCostUsd("gpt-5.5", long)).toBeCloseTo(7.5, 10);
+        expect(estimateCostUsd("gpt-5.4", long)).toBeCloseTo(3.75, 10);
         expect(estimateCostUsd("gpt-5.6-terra", small)).toBeCloseTo(1.4, 10);
         expect(estimateCostUsd("gpt-5.6-luna", small)).toBeCloseTo(0.14, 10);
     });
@@ -148,6 +164,14 @@ describe("billing table coverage", () => {
 
         return false;
     }
+
+    it("has a ledger rate for every curated OpenAI and Codex model", () => {
+        const ids = STATIC_CATALOG.filter(
+            (model) => model.provider === "openai" || model.provider === "openai-sub"
+        ).map((model) => model.id);
+        expect(ids).toContain("gpt-6.3-astra");
+        expect(ids.filter((id) => !estimateCostUsd(id, { prompt_tokens: 1000 }))).toEqual([]);
+    });
 
     it("prices every current Claude model the catalog advertises", () => {
         // A missing row bills $0: that happened to opus/sonnet/haiku/fable before (track-response.ts).

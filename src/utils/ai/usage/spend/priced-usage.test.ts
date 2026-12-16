@@ -54,6 +54,13 @@ const write = (cacheWrite1h?: number): UsageToPrice => ({
 });
 
 const CASES: Case[] = [
+    {
+        name: "6.3 Astra one token over the band, including cached input",
+        usage: codex("gpt-6.3-astra", "2026-12-15T12:00:00Z", tokens(2_001, 270_000)),
+        costUSD: 0.308016,
+        basis: "catalog",
+        longContext: true,
+    },
     // Astra: the long-context band bills the whole cache-heavy request only above 272000 input tokens.
     {
         name: "astra at the band edge",
@@ -313,7 +320,7 @@ describe("a missing cache rate prices alike in both families", () => {
         );
 
         expect(viaSpend.costUSD).toBe(viaAsk);
-        // $5 input + $0.50 cached read + $5 cache write (OpenAI bills a write at the plain input rate).
-        expect(viaAsk).toBeCloseTo(10.5, 10);
+        // The long band bills $10 input + $1 cached read + $10 cache write.
+        expect(viaAsk).toBeCloseTo(21, 10);
     });
 });

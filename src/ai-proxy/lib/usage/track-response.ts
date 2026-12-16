@@ -68,8 +68,10 @@ export function trackCompletedRequest(input: {
     // Resolved once here, so the transcript, the usage row and the invoice all carry the concrete id an alias names
     // (the provider's `bookedId`). Unknown ids pass through unchanged.
     const upstreamModel =
-        providerDefinition(input.route.account.provider)?.models.bookedId(input.route.upstreamId) ??
-        input.route.upstreamId;
+        providerDefinition(input.route.account.provider)?.models.bookedId(
+            input.route.upstreamId,
+            input.route.account
+        ) ?? input.route.upstreamId;
 
     const transcript = writeTranscript({
         ts,

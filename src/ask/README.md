@@ -9,6 +9,8 @@ transcribe an audio file, compare model prices, and see what your calls cost.
 
 ```bash
 tools ask                                                # open the chat: pick a provider and a model, then type
+tools ask -p openai -m astra "Review this algorithm"    # GPT-6.3 Astra on an account that lists it
+tools ask -p openai -m sol "Explain this function"       # GPT-6.2 Sol
 tools ask -p openai -m gpt-4o-mini "What is a monad?"    # one question; the answer streams to the terminal
 echo "Name three sorting algorithms" | tools ask -p openai -m gpt-4o-mini --raw   # stdin is the question
 tools ask -m sonnet "Summarize @README.md"               # part of a model name; @ attaches a file that must exist

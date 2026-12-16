@@ -55,7 +55,7 @@ Write it to `/tmp/cc/<project>/<session>/babysit/run.json` at the start; the scr
 | Field | Default | Notes |
 |---|---|---|
 | `prs` | asked | PR numbers. Small PRs first; never a PR another session owns (step 3.1). |
-| `worker` per PR | `grok` | `grok` (model `grok-4.7-build-fast`, `--auth subscription`) or `codex` (model `gpt-6.1-sol`, `--write ask`). Mix freely; one worker per PR. |
+| `worker` per PR | `grok` | `grok` (model `grok-4.7-build-fast`, `--auth subscription`) or `codex` (model `gpt-6.2-sol`, `--write ask`). Mix freely; one worker per PR. |
 | `effort` per PR | from the work | Codex `--effort`: `low`, `medium`, `high`, `xhigh` or `max`. A fix round: `medium`, `high` for a Critical or a cross-file finding. 🛑 Terra (`gpt-6.1-terra`): `xhigh` for every task longer than one small chunk (Martin, 2026-11-05; at `high` a Terra worker ended each turn after about 70,000 input tokens). An independent review (step 7a): no effort; `--mode review` picks high or xhigh from the diff size and gates the depth (handoff-to, "Effort is the review's depth"). |
 | `mode` | from `scripts/mode.ts` | `worktree` or `unified`, step 2. |
 | `maxParallel` | 3 | Workers at once. The master is the bottleneck, not the workers. |
@@ -67,7 +67,7 @@ Write it to `/tmp/cc/<project>/<session>/babysit/run.json` at the start; the scr
 | `worktrees` | `<run>/worktrees` | Parent of the per-PR worker worktrees `bs-<N>`. |
 
 **Codex model: Sol unless a finding needs Astra.** A large PR is not a hard PR: its findings are mostly Medium and Low
-fixes that Sol handles. Use `gpt-6-astra` only when the user names it for a PR, when a Sol worker missed the same
+fixes that Sol handles. Use `gpt-6.3-astra` only when the user names it for a PR, when a Sol worker missed the same
 finding twice after the judge's correction, or for a finding that crosses systems (process lifecycle, concurrency,
 kernel or OS APIs, a stacked chain that must stay consistent). Steering the same session keeps its model, so decide
 again at each round: an Astra session that finished its hard finding hands the next round to a Sol session. On
@@ -194,7 +194,7 @@ summary go to `.claude/work/babysit/` inside that cwd (ignored by git; Grok's ja
 
 - Grok: `tools grok spawn --name bs-<N>-grok --cwd <cwd> -m grok-4.7-build-fast --auth subscription
   --label "babysit pr<N>" --prompt-file <brief>` with Bash `run_in_background` (it blocks for the whole turn).
-- Codex: `tools codex spawn --name bs-<N>-sol --model gpt-6.1-sol --effort <run card effort> --write ask --cwd <cwd> --session
+- Codex: `tools codex spawn --name bs-<N>-sol --model gpt-6.2-sol --effort <run card effort> --write ask --cwd <cwd> --session
   <bus session> --label "babysit pr<N>" --prompt-file <brief>`.
 
 The `--label` tags every cost-ledger row of the session, so a run's spend is one query later (step 9).
@@ -223,7 +223,7 @@ reconstruct at the end:
 - `correction`, `push` (`range`), `post`, `decision`, `incident`, `note`.
 
 `bun .claude/skills/babysit/scripts/ledger.ts append --run <dir> --kind steer --pr 501 --round 2 --worker bs-gk
---model gpt-6-astra --file steer.md`; import `appendEvent` when a script of the run already does the step (the
+--model gpt-6.3-astra --file steer.md`; import `appendEvent` when a script of the run already does the step (the
 integrate script logs `push` and `post` itself). The Markdown is built on demand, never kept by hand:
 `ledger.ts render --run <dir> --out <vault run folder>/<date>-<topic>-Ledger.md` (an overview table per PR, then each
 PR's events in time order, prompts and final messages folded into `<details>`). Render it into the vault with every
