@@ -385,7 +385,40 @@ export function othersTouches({
     since: number;
     path?: string;
 }): Map<string, Touch[]> {
-    return readTouches({ since, path, keep: (owner) => owner !== session });
+    return othersIn(readTouches({ since, path }), session);
+}
+
+/** Every ledger row whose command ended at or after `since`, by file: the one read a call's two questions share. */
+export function touchesSince({ since, path = touchesPath() }: { since: number; path?: string }): Map<string, Touch[]> {
+    return readTouches({ since, path });
+}
+
+/** The rows of every owner but `actor`. */
+export function othersIn(all: Map<string, Touch[]>, actor: string): Map<string, Touch[]> {
+    const found = new Map<string, Touch[]>();
+
+    for (const [file, touches] of all) {
+        const theirs = touches.filter((touch) => touch.session !== actor);
+
+        if (theirs.length > 0) {
+            found.set(file, theirs);
+        }
+    }
+
+    return found;
+}
+
+/** The files `actor` named in rows that ended at or after `from`. */
+export function namedBy(all: Map<string, Touch[]>, actor: string, from: number): Set<string> {
+    const found = new Set<string>();
+
+    for (const [file, touches] of all) {
+        if (touches.some((touch) => touch.session === actor && touch.kind === "named" && touch.end >= from)) {
+            found.add(file);
+        }
+    }
+
+    return found;
 }
 
 /**
@@ -402,27 +435,11 @@ export function ownNamedSince({
     since: number;
     path?: string;
 }): Set<string> {
-    const found = new Set<string>();
-
-    for (const [file, touches] of readTouches({ since, path, keep: (owner) => owner === actor })) {
-        if (touches.some((touch) => touch.kind === "named")) {
-            found.add(file);
-        }
-    }
-
-    return found;
+    return namedBy(readTouches({ since, path }), actor, since);
 }
 
-/** The ledger rows whose command ended at or after `since` and whose owner `keep` accepts, by file. */
-function readTouches({
-    since,
-    path,
-    keep,
-}: {
-    since: number;
-    path: string;
-    keep: (owner: string) => boolean;
-}): Map<string, Touch[]> {
+/** The ledger rows whose command ended at or after `since`, by file. */
+function readTouches({ since, path }: { since: number; path: string }): Map<string, Touch[]> {
     const found = new Map<string, Touch[]>();
     let fd: number;
 
@@ -446,7 +463,7 @@ function readTouches({
             const [end, begun, owner, kind, file] = line.split("\t");
             const endMs = Number(end);
 
-            if (!file || !keep(owner ?? "") || !Number.isFinite(endMs) || endMs < since) {
+            if (!file || !Number.isFinite(endMs) || endMs < since) {
                 continue;
             }
 

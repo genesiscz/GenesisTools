@@ -1678,3 +1678,22 @@ test("activeSince names a Codex thread that wrote since the moment, with the fol
         ["01a2809e-0000-7000-8000-000000000001", "/repo"],
     ]);
 });
+
+test("activeSince reads the Codex thread database: a thread started weeks ago that writes now counts, an archived one does not", () => {
+    const home = mkdtempSync(join(tmpdir(), "gt-codex-active-db-"));
+    const now = Date.parse("2026-12-16T20:00:00Z");
+    const db = new Database(join(home, "state_5.sqlite"));
+    db.run(
+        "CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, updated_at INTEGER, updated_at_ms INTEGER, archived INTEGER)"
+    );
+    const row = db.query("INSERT INTO threads VALUES (?, ?, ?, ?, ?)");
+    row.run("old-start", "/repo", Math.floor((now - 2_000) / 1000), now - 2_000, 0);
+    row.run("archived", "/repo", Math.floor((now - 2_000) / 1000), now - 2_000, 1);
+    row.run("idle", "/repo", Math.floor((now - 600_000) / 1000), now - 600_000, 0);
+    db.close();
+
+    const read = codexActiveSince(now - 60_000, [home], now);
+    expect(read.supported ? read.sessions.map((session) => [session.sessionId, session.cwd]) : read).toEqual([
+        ["old-start", "/repo"],
+    ]);
+});

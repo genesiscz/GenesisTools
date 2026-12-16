@@ -45,6 +45,7 @@ import {
 import { isDeleted, statusEntries, untrackedFilesIn, untrackedFilesInEach } from "../git";
 import { callDir, claimsRoot, mentionsRoot, sessionDir, touchesPath } from "../paths";
 import { type HookPayload, parseHookPayload } from "../payload";
+import { activeSessionsSince, SNAPSHOT_TTL_MS } from "./active-snapshot";
 import {
     type AttributionContext,
     attribute,
@@ -7036,6 +7037,25 @@ describe("the rule that decides whose a changed file is", () => {
         const mainOf = (cwd: string) => (cwd.startsWith("/t3/worktrees/repo/t3-x") ? root : null);
         expect(unseenWriterIn({ roots: [root], session: "mine", active: [linked], seen, mainOf })).toEqual(linked);
         expect(unseenWriterIn({ roots: ["/other"], session: "mine", active: [linked], seen, mainOf })).toBeNull();
+    });
+
+    it("one snapshot of the sessions at work serves the calls of the next two seconds", () => {
+        const path = join(mkdtempSync(join(tmpdir(), "gt-active-snapshot-")), "active-sessions.json");
+        let reads = 0;
+        const read = (from: number) => {
+            reads++;
+            return [{ sessionId: "codex", cwd: root, at: from + 60_000 }];
+        };
+        const now = since + 120_000;
+
+        expect(activeSessionsSince({ since, read, now, path }).map((s) => s.sessionId)).toEqual(["codex"]);
+        expect(activeSessionsSince({ since: since + 1_000, read, now: now + 1_000, path })).toHaveLength(1);
+        expect(reads).toBe(1);
+        // NEGATIVE CONTROLS: an expired snapshot, and a call that began before the snapshot reaches.
+        activeSessionsSince({ since, read, now: now + SNAPSHOT_TTL_MS, path });
+        expect(reads).toBe(2);
+        activeSessionsSince({ since: since - 600_000, read, now: now + SNAPSHOT_TTL_MS + 1, path });
+        expect(reads).toBe(3);
     });
 
     it("the main checkout of a path, through a linked worktree's .git file", () => {

@@ -41,6 +41,7 @@ import { hookDiag } from "../log";
 import { modsPluginDisabled } from "../mods";
 import { callDir, safeSegment } from "../paths";
 import { HARNESS_HOOK_FACTS, type HookPayload, isHarnessName, normalizeEvent } from "../payload";
+import { activeSessionsSince } from "./active-snapshot";
 import {
     ACTIVE_LOOKBACK_MS,
     type Attribution,
@@ -51,8 +52,8 @@ import {
     gitOperation,
     inFlightRoots,
     isOurs,
-    othersTouches,
-    ownNamedSince,
+    namedBy,
+    othersIn,
     type Rule,
     readOnlyCommand,
     recordTouches,
@@ -61,6 +62,7 @@ import {
     sessionWrites,
     summaryLine,
     type Touch,
+    touchesSince,
     unseenWriterIn,
     type Writes,
 } from "./attribution";
@@ -2251,6 +2253,8 @@ function attributionContext({
     let scripts: Array<{ path: string; text: string }> | undefined;
     let worked: string[] | undefined;
     let ownCalls: Set<string> | undefined;
+    /** The touches ledger, read once for `others` and `ownCalls`. */
+    let touches: Map<string, Touch[]> | undefined;
     let contested: boolean | undefined;
     const ownRoots = new Map<string, boolean>();
     const context: AttributionContext = {
@@ -2267,7 +2271,8 @@ function attributionContext({
             return readOnly;
         },
         others: () => {
-            others ??= othersTouches({ session: actor, since });
+            touches ??= touchesSince({ since });
+            others ??= othersIn(touches, actor);
             return others;
         },
         ownCalls: () => {
@@ -2276,7 +2281,8 @@ function attributionContext({
                 // session that ended in that second, before this one began, named its files before this call ran.
                 const startedPath = join(dir, "started-ms");
                 const exact = existsSync(startedPath) ? Number(readFileSync(startedPath, "utf8").trim()) : Number.NaN;
-                ownCalls = ownNamedSince({ actor, since: Number.isFinite(exact) ? exact : since });
+                touches ??= touchesSince({ since });
+                ownCalls = namedBy(touches, actor, Number.isFinite(exact) ? exact : since);
             }
 
             return ownCalls;
@@ -2307,10 +2313,18 @@ function attributionContext({
         },
         contested: () => {
             if (contested === undefined) {
-                const active = Object.values(HARNESS_HOOK_FACTS).flatMap((facts) => {
-                    const read = facts.activeSince(since - ACTIVE_LOOKBACK_MS);
-                    return read.supported ? read.sessions : [];
-                });
+                // A test never reads the real session folders under the home folder, as `writes` never reads the real
+                // change logs: the attribution tests pass `contested` themselves.
+                const active = isTestProcess()
+                    ? []
+                    : activeSessionsSince({
+                          since: since - ACTIVE_LOOKBACK_MS,
+                          read: (from) =>
+                              Object.values(HARNESS_HOOK_FACTS).flatMap((facts) => {
+                                  const read = facts.activeSince(from);
+                                  return read.supported ? read.sessions : [];
+                              }),
+                      });
                 const seen = new Set(
                     activeSessions({ since: since - FOREIGN_WINDOW_MS }).map((other) => other.session)
                 );
