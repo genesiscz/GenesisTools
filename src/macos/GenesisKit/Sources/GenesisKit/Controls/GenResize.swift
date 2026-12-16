@@ -279,12 +279,15 @@ public struct GenResizeHandle: View {
     public var tooltip: String
     public var onChanged: (CGFloat) -> Void
     public var onEnded: () -> Void
+    /// A double click on the edge: the host puts the panel back to its default length. Nil leaves a double click as two
+    /// presses that move nothing.
+    public var onReset: (() -> Void)?
 
     @State private var hovering = false
 
     public init(drag: GenResizeDrag, axis: Axis, panelSide: Side, tint: Color, collapseTint: Color? = nil, line: Color,
                 gripAtRest: Bool = false, throughTitlebar: Bool = false, tooltip: String,
-                onChanged: @escaping (CGFloat) -> Void, onEnded: @escaping () -> Void) {
+                onChanged: @escaping (CGFloat) -> Void, onEnded: @escaping () -> Void, onReset: (() -> Void)? = nil) {
         self.drag = drag
         self.axis = axis
         self.panelSide = panelSide
@@ -296,6 +299,7 @@ public struct GenResizeHandle: View {
         self.tooltip = tooltip
         self.onChanged = onChanged
         self.onEnded = onEnded
+        self.onReset = onReset
     }
 
     public var body: some View {
@@ -317,7 +321,7 @@ public struct GenResizeHandle: View {
             }
             // The hit area is an AppKit view (`GenResizeDragSurface`), so a window-addressed drag reaches it too.
             .overlay(
-                GenResizeDragSurface(axis: axis, onChanged: onChanged, onEnded: onEnded)
+                GenResizeDragSurface(axis: axis, onChanged: onChanged, onEnded: onEnded, onReset: onReset)
                     .frame(width: horizontal ? 10 : nil, height: horizontal ? nil : 10)
                     .offset(x: horizontal ? towardPanel : 0, y: horizontal ? 0 : towardPanel)
                     .onHover { inside in
@@ -345,6 +349,7 @@ struct GenResizeDragSurface: NSViewRepresentable {
     let axis: Axis
     let onChanged: (CGFloat) -> Void
     let onEnded: () -> Void
+    var onReset: (() -> Void)?
 
     func makeNSView(context: Context) -> SurfaceView { SurfaceView() }
 
@@ -352,12 +357,14 @@ struct GenResizeDragSurface: NSViewRepresentable {
         view.axis = axis
         view.onChanged = onChanged
         view.onEnded = onEnded
+        view.onReset = onReset
     }
 
     final class SurfaceView: NSView {
         var axis: Axis = .horizontal
         var onChanged: (CGFloat) -> Void = { _ in }
         var onEnded: () -> Void = {}
+        var onReset: (() -> Void)?
         private var origin: CGPoint?
 
         override var acceptsFirstResponder: Bool { false }
@@ -367,6 +374,13 @@ struct GenResizeDragSurface: NSViewRepresentable {
         override var mouseDownCanMoveWindow: Bool { false }
 
         override func mouseDown(with event: NSEvent) {
+            // The second press of a double click resets the length and starts no drag; the first press, released
+            // where it began, moved nothing. `clickCount` is safe here: this is a mouse event.
+            if event.clickCount == 2, let onReset {
+                origin = nil
+                onReset()
+                return
+            }
             origin = event.locationInWindow
         }
 

@@ -421,6 +421,9 @@ public final class WorkScreenModel: ObservableObject {
     /// The web's saved settings ("web.settings") for the open project: the time tones, the label fill and the history
     /// time. A document nobody saved gives the web's defaults; a failed read keeps the last values.
     @Published public private(set) var webSettings: WorkWebSettings = .defaults
+    /// The sessions, the label looks and the time settings as the item list's rows draw them. It is a new value only
+    /// when one of them changed, so the rows compare it by identity.
+    @Published public private(set) var rowLooks: WorkRowLooks = .plain
     static let webDocumentKeys = ["web.labels", "web.settings"]
     /// The read of the sessions and the web's documents beside the list read; a test awaits it.
     private(set) var looksRead: Task<Void, Never>?
@@ -524,10 +527,18 @@ public final class WorkScreenModel: ObservableObject {
 
     private func updateLabelWorld() {
         let inputs = WorldInputs(doc: savedLooks, projects: Set(projects), fill: webSettings.labelFill)
-        guard inputs != worldInputs else { return }
-        worldInputs = inputs
-        let next = WorkLabelWorld(doc: savedLooks, projects: projects, fill: webSettings.labelFill)
-        if labelWorld != next { labelWorld = next }
+        if inputs != worldInputs {
+            worldInputs = inputs
+            let next = WorkLabelWorld(doc: savedLooks, projects: projects, fill: webSettings.labelFill)
+            if labelWorld != next { labelWorld = next }
+        }
+        updateRowLooks()
+    }
+
+    private func updateRowLooks() {
+        let next = WorkRowLooks(world: labelWorld, sessions: sessions, time: webSettings.time,
+                                stateDays: webSettings.stateDays)
+        if rowLooks != next { rowLooks = next }
     }
 
     // MARK: - Find and select
@@ -567,6 +578,20 @@ public final class WorkScreenModel: ObservableObject {
     @Published public private(set) var indexLoading = false
     @Published public private(set) var indexFailure: String?
     @Published public private(set) var listFailure: String?
+    /// When the rows on screen were read. It changes with every read, and only a failure shows it, so it does not
+    /// publish.
+    public private(set) var listReadAt: Date?
+    /// A read of the list that failed while the rows of an earlier read stay on screen: the list draws one line over
+    /// them that says so and from when. A first read that failed has no rows to keep, so it is nil there.
+    public var staleRead: WorkStaleRead? {
+        guard snapshot != nil, let reason = listFailure ?? (itemRef == nil ? failure : nil) else { return nil }
+        return WorkStaleRead(reason: reason, readAt: listReadAt)
+    }
+
+    /// The Try again of that line: the list again, beside the open item when one is open.
+    public func retryList() {
+        if itemRef == nil { reload() } else { readListBesideDetail() }
+    }
     @Published public private(set) var movedFrom: String?
     @Published public private(set) var filterNotice: String?
     public var selection: String? { itemRef }
@@ -1187,6 +1212,7 @@ public final class WorkScreenModel: ObservableObject {
     private func adopt(_ confirmed: WorkSnapshotValue) {
         PerfSpans.measure("work.reload") {
             confirmedSnapshot = confirmed
+            listReadAt = Date()
             let next = confirmed.previewing(pendingItemStates)
             if snapshot != next {
                 PerfMainBusy.measure("work.reload")

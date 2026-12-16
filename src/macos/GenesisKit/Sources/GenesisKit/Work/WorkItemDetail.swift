@@ -192,12 +192,16 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         public var summary: String?
         /// The event's verb and subject, derived from its payload before the view reads it.
         public var action: String
+        /// The other item a link names (`linked`, `unlinked`): the history writes its title after the action, so the
+        /// row names the item and not its ref.
+        public var subject: String?
         public var id: Int { seq }
 
         public init(seq: Int, ts: Date, kind: String, actor: String, summary: String? = nil,
-                    action: String? = nil, byActor: WorkDetailActor? = nil) {
+                    action: String? = nil, byActor: WorkDetailActor? = nil, subject: String? = nil) {
             self.seq = seq; self.ts = ts; self.kind = kind; self.actor = actor; self.summary = summary
             self.byActor = byActor
+            self.subject = subject
             self.action = action ?? Self.action(kind, payload: [:])
         }
 
@@ -228,6 +232,9 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             if kind == "triggered", let url = payload["url"]?.workDetailString {
                 summary = [summary, url].compactMap { $0 }.joined(separator: "\n")
             }
+            if kind == "linked" || kind == "unlinked" {
+                subject = payload["to"]?.workDetailString.flatMap { $0.isEmpty ? nil : $0 }
+            }
             action = Self.action(kind, payload: payload)
         }
 
@@ -253,24 +260,38 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
                 }
                 return names.isEmpty ? "edited it" : "edited " + names.map(WorkWords.field).joined(separator: ", ")
             case "linked", "unlinked":
+                // The other item is `subject`: the view names it by its title after these words.
+                let verb = kind == "linked" ? "linked it" : "removed a link"
+                guard payload["to"]?.workDetailString?.isEmpty == false else { return verb }
                 let relationship = WorkWords.ref(kind: payload["kind"]?.workDetailString ?? "related", outgoing: true)
-                let target = payload["to"]?.workDetailString ?? ""
-                return "\(kind == "linked" ? "linked" : "unlinked") \(relationship.lowercased()) \(target)".trimmingCharacters(in: .whitespaces)
+                return "\(verb): \(relationship.lowercased())"
             case "commented": return "commented"
             case "pointed":
                 guard let pointer = payload["pointer"]?.workDetailObject else { return "added a reference" }
                 let label = WorkWords.pointer(pointer["kind"]?.workDetailString ?? "reference").lowercased()
+                // A pointer somebody named reads by its name, as its attachment row does.
+                if let named = pointer["meta"]?.workDetailObject?["label"]?.workDetailString, !named.isEmpty {
+                    return "added \(label) “\(named)”"
+                }
                 return "added \(label) \(pointer["target"]?.workDetailString ?? "")".trimmingCharacters(in: .whitespaces)
             case "logged":
-                let outcome = payload["result"]?.workDetailString.map(WorkWords.word) ?? "unknown"
-                return "logged an attempt: \(outcome.lowercased())"
+                // An attempt with no known result says only that it was logged.
+                guard let result = payload["result"]?.workDetailString, !result.isEmpty, result != "unknown" else {
+                    return "logged an attempt"
+                }
+                return "logged an attempt: \(WorkWords.word(result).lowercased())"
             case "delivered":
                 let receipt = payload["receipt"]?.workDetailObject
-                if let target = receipt?["to"]?.workDetailObject {
-                    let label = target["sessionTitle"]?.workDetailString ?? target["harness"]?.workDetailString
-                    if let label { return "delivered to \(label)" }
+                let target = receipt?["to"]?.workDetailObject
+                let label = (target?["sessionTitle"]?.workDetailString ?? target?["harness"]?.workDetailString)
+                    .flatMap { $0.isEmpty ? nil : $0 }
+                // The outcomes of the store's receipt (ports.ts `DeliveryReceipt`); an unknown one leaves the outcome out.
+                switch receipt?["outcome"]?.workDetailString {
+                case "delivered": return label.map { "delivered to \($0)" } ?? "delivered a message"
+                case "queued": return label.map { "queued a message for \($0)" } ?? "queued a message"
+                case "nobody-alive": return label.map { "could not reach \($0): it is not live" } ?? "could not reach a live session"
+                default: return label.map { "sent a message to \($0)" } ?? "sent a message"
                 }
-                return "delivery: " + (receipt?["outcome"]?.workDetailString.map(WorkWords.word) ?? "Unknown").lowercased()
             case "paired": return "paired it"
             case "triggered": return "fired a trigger"
             // A reminder of the triggers run: its text (the summary) says what it told.
@@ -375,11 +396,36 @@ public struct WorkDetailActor: Decodable, Equatable, Sendable {
 private extension GenesisToolsJSON {
     var workDetailString: String? { if case .string(let value) = self { return value }; return nil }
     var workDetailObject: [String: GenesisToolsJSON]? { if case .object(let value) = self { return value }; return nil }
+    /// A field's value as words: a list of plain values as its items, a small record of plain values as its pairs
+    /// ("Height: 80, Width: 120"), anything deeper as how many entries it has, never as JSON; null as nothing, so the
+    /// row is left out.
     var workDetailText: String {
-        if let value = workDetailString { return value }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard let data = try? encoder.encode(self) else { return "null" }
-        return String(decoding: data, as: UTF8.self)
+        switch self {
+        case let .string(value): return value
+        case .null: return ""
+        case let .array(items):
+            let words = items.compactMap(\.workDetailScalar)
+            return words.count == items.count ? words.joined(separator: ", ") : Plural.count(items.count, "entry", "entries")
+        case let .object(fields):
+            let pairs = fields.keys.sorted().compactMap { key in
+                fields[key]?.workDetailScalar.map { "\(WorkWords.field(key)): \($0)" }
+            }
+            return pairs.count == fields.count && pairs.count <= 4 ? pairs.joined(separator: ", ")
+                : Plural.count(fields.count, "entry", "entries")
+        case .bool, .number: return workDetailScalar ?? ""
+        }
+    }
+
+    /// A string, a number or a flag as its text ("2", "1.5", "true"); nil for null, a list or a record.
+    var workDetailScalar: String? {
+        switch self {
+        case let .string(value): return value
+        case let .bool(flag): return flag ? "true" : "false"
+        case let .number(number):
+            let encoder = JSONEncoder()
+            guard let data = try? encoder.encode(number) else { return nil }
+            return String(decoding: data, as: UTF8.self)
+        case .null, .array, .object: return nil
+        }
     }
 }

@@ -14,6 +14,8 @@ public struct WorkFindBar: View {
     private let snoozedCount: Int
     /// The project's sprint that holds today.
     private let sprint: WorkSprintValue?
+    /// The sessions of the project, so the worker facet reads by the session's name.
+    private let sessions: [WorkSessionValue]
     private let onClear: () -> Void
     private let onSubmit: () -> Void
     @FocusState private var searchFocused: Bool
@@ -22,7 +24,7 @@ public struct WorkFindBar: View {
 
     public init(filter: Binding<WorkFilter>, matchedCount: Int, totalCount: Int,
                 focusRequest: Int = 0, clearRequest: Int = 0, filterNotice: String? = nil,
-                snoozedCount: Int = 0, sprint: WorkSprintValue? = nil,
+                snoozedCount: Int = 0, sprint: WorkSprintValue? = nil, sessions: [WorkSessionValue] = [],
                 onClear: @escaping () -> Void, onSubmit: @escaping () -> Void) {
         _filter = filter
         _query = State(initialValue: filter.wrappedValue.text)
@@ -33,6 +35,7 @@ public struct WorkFindBar: View {
         self.filterNotice = filterNotice
         self.snoozedCount = snoozedCount
         self.sprint = sprint
+        self.sessions = sessions
         self.onClear = onClear
         self.onSubmit = onSubmit
     }
@@ -47,6 +50,7 @@ public struct WorkFindBar: View {
                 mineButton
                 assignedButton
             }
+            if let worker = filter.worker { workerFacet(worker) }
             if filter.isActive {
                 HStack(spacing: 12) {
                     Text(verbatim: "\(matchedCount) of \(Plural.count(totalCount, "item"))")
@@ -195,6 +199,33 @@ public struct WorkFindBar: View {
               tooltip: "Show items whose assignee is you, whoever claimed them", identifier: "work.find.assigned")
     }
 
+    /// The worker the list shows, by name, with the control that shows every worker's items again.
+    private func workerFacet(_ worker: String) -> some View {
+        let face = WorkSessionFace(actor: nil, label: worker, sessions: sessions)
+        return HStack(spacing: 6) {
+            Image(systemName: "person.crop.circle")
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            Text("Worker").foregroundStyle(.secondary)
+            WorkSessionName(face: face, showModel: true)
+                .foregroundStyle(Color.accentColor)
+                .layoutPriority(1)
+            IconButton(systemName: "xmark.circle.fill", tooltip: "Show the items of every worker", size: 11) {
+                filter.worker = nil
+            }
+            .accessibilityLabel("Clear the worker")
+            .accessibilityIdentifier("work.find.worker.clear")
+        }
+        .font(.system(size: 11))
+        .padding(.leading, 8)
+        .padding(.trailing, 2)
+        .frame(minHeight: 24)
+        .background(Color.accentColor.opacity(0.12), in: Capsule())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: "Worker \(face.spoken)"))
+        .accessibilityIdentifier("work.find.worker")
+    }
+
     private func check(_ title: String, isOn: Binding<Bool>, tooltip: String, identifier: String) -> some View {
         Button { isOn.wrappedValue.toggle() } label: {
             HStack(spacing: 5) {
@@ -295,11 +326,11 @@ struct WorkSprintLine: View {
     /// "Dec 8 to Dec 19 · ends in 9 days".
     nonisolated static func words(_ sprint: WorkSprintValue, now: Date = Date()) -> String {
         let calendar = Calendar.current
-        let days = WorkWaitWords.date(sprint.end).flatMap {
-            calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: $0).day
-        } ?? 0
+        let days = WorkDateWords.daysFrom(sprint.end, now: now, calendar: calendar) ?? 0
         let end = days <= 0 ? "last day today" : days == 1 ? "ends tomorrow" : "ends in \(days) days"
-        return "\(WorkWaitWords.day(sprint.start, now: now)) to \(WorkWaitWords.day(sprint.end, now: now)) · \(end)"
+        let start = WorkDateWords.text(sprint.start, style: "day", now: now, calendar: calendar)
+        let last = WorkDateWords.text(sprint.end, style: "day", now: now, calendar: calendar)
+        return "\(start) to \(last) · \(end)"
     }
 }
 

@@ -52,6 +52,178 @@ public enum WorkStateLook {
     }
 }
 
+/// What the rows of the item list draw their names, labels and times with: the sessions of the project, the label looks
+/// and the web's time settings, as one value. The list stays a value view, and a row compares this value: the sessions
+/// compare by identity first, so a list of rows does not compare every session once per row.
+public struct WorkRowLooks: Equatable, Sendable {
+    public let world: WorkLabelWorld
+    public let time: WorkTimeOptions
+    /// The days a state may last before a row's time reads stale (`WorkWebSettings.stateDays`).
+    public let stateDays: [String: Int]
+    private let book: SessionBook
+
+    public init(world: WorkLabelWorld = .empty, sessions: [WorkSessionValue] = [], time: WorkTimeOptions = .web,
+                stateDays: [String: Int] = WorkTimeRules.stateStaleDays) {
+        self.world = world
+        self.time = time
+        self.stateDays = stateDays
+        book = SessionBook(sessions)
+    }
+
+    /// No sessions, the generated looks and the web's default times: a list drawn before the model read anything.
+    public static let plain = WorkRowLooks()
+
+    public var sessions: [WorkSessionValue] { book.sessions }
+
+    /// A worker label ("claude-code 3f4e9da4", a whole session id, "Owner · web", "dana") as a face: the session's
+    /// title when the sessions name it, else its harness and short id, never the whole id.
+    public func face(_ label: String?) -> WorkSessionFace? {
+        guard let label, !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return WorkSessionFace(actor: nil, label: label, sessions: book.sessions)
+    }
+
+    /// The maker of a spotted item. The store gives the session's title, else its whole id, else the harness. A whole
+    /// id reads as its session (the title, else the harness and the short id) with the harness that spotted it, so a
+    /// session the read does not name still never shows as its id.
+    public func maker(by: String?, harness: String?) -> WorkSessionFace? {
+        guard let face = face(by) else { return nil }
+        guard face.kind == .session, face.harness == nil, let id = face.sessionId, let harness, !harness.isEmpty else {
+            return face
+        }
+        return WorkSessionFace(actor: WorkDetailActor(kind: "agent", harness: harness, sessionId: id), label: nil,
+                               sessions: book.sessions)
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.world == rhs.world && lhs.time == rhs.time && lhs.stateDays == rhs.stateDays
+            && (lhs.book === rhs.book || lhs.book.sessions == rhs.book.sessions)
+    }
+
+    private final class SessionBook: Sendable {
+        let sessions: [WorkSessionValue]
+        init(_ sessions: [WorkSessionValue]) { self.sessions = sessions }
+    }
+}
+
+/// A read of the list that failed after an earlier read worked: the rows of that read stay on screen, under one line
+/// that says so, from when, and why (the web's `readErrorWords` with rows kept).
+public struct WorkStaleRead: Equatable, Sendable {
+    public let reason: String
+    /// When the rows on screen were read; nil when the screen does not know.
+    public let readAt: Date?
+
+    public init(reason: String, readAt: Date?) {
+        self.reason = reason
+        self.readAt = readAt
+    }
+
+    /// "The items could not be read again; this is from Dec 15, 22:18.", and the reason as a sentence of its own.
+    public func words(now: Date = Date(), calendar: Calendar = .current) -> (lead: String, detail: String?) {
+        let since = readAt.map {
+            WorkDateWords.text(Self.iso.string(from: $0), style: "dayTime", now: now, calendar: calendar)
+        } ?? "the last read"
+        return ("The items could not be read again; this is from \(since).", Self.sentence(reason))
+    }
+
+    /// The first line of a reason as a sentence: a leading "Not read: " goes, the first letter is a capital, and it
+    /// ends with a stop.
+    static func sentence(_ reason: String) -> String? {
+        var text = (reason.components(separatedBy: .newlines).first ?? reason).trimmingCharacters(in: .whitespaces)
+        if let lead = text.range(of: #"^Not \w+: "#, options: .regularExpression) { text.removeSubrange(lead) }
+        guard let first = text.first else { return nil }
+        text = first.uppercased() + text.dropFirst()
+        if let last = text.last, !".!?".contains(last) { text += "." }
+        return text
+    }
+
+    private static let iso = ISO8601DateFormatter()
+}
+
+/// One line of an item row: the title with its marks at the leading edge, the row's other facts at the trailing edge.
+/// The facts take what the title leaves, and at most `factsShare` of the line when the title needs more; there
+/// they give way by their own parts (the snoozed words, then the model, then the short id), down to the least each
+/// keeps. The title wraps instead of losing words to them.
+struct WorkRowLine: Layout {
+    var spacing: CGFloat = 8
+    static let factsShare: CGFloat = 0.4
+
+    struct Cache {
+        var leadIdeal: CGFloat
+        var trailIdeal: CGFloat
+        var trailLeast: CGFloat
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        guard subviews.count == 2 else { return Cache(leadIdeal: 0, trailIdeal: 0, trailLeast: 0) }
+        return Cache(leadIdeal: subviews[0].sizeThatFits(.unspecified).width,
+                     trailIdeal: subviews[1].sizeThatFits(.unspecified).width,
+                     trailLeast: subviews[1].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width)
+    }
+
+    /// The widths of the title part and the facts part on a line of `available` points.
+    static func widths(available: CGFloat, leadIdeal: CGFloat, trailIdeal: CGFloat, trailLeast: CGFloat,
+                       spacing: CGFloat) -> (lead: CGFloat, trail: CGFloat) {
+        guard trailIdeal > 0 else { return (max(0, available), 0) }
+        let room = max(0, available - spacing)
+        if leadIdeal + trailIdeal <= room { return (leadIdeal, trailIdeal) }
+        let trail = min(trailIdeal, max(trailLeast, room - leadIdeal, room * factsShare))
+        return (max(0, room - trail), trail)
+    }
+
+    private func split(_ width: CGFloat, _ cache: Cache) -> (lead: CGFloat, trail: CGFloat) {
+        Self.widths(available: width, leadIdeal: cache.leadIdeal, trailIdeal: cache.trailIdeal,
+                    trailLeast: cache.trailLeast, spacing: spacing)
+    }
+
+    private func idealWidth(_ cache: Cache) -> CGFloat {
+        cache.trailIdeal > 0 ? cache.leadIdeal + spacing + cache.trailIdeal : cache.leadIdeal
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let proposed = proposal.width ?? idealWidth(cache)
+        let width = proposed.isFinite ? proposed : idealWidth(cache)
+        let parts = split(width, cache)
+        let lead = subviews[0].sizeThatFits(ProposedViewSize(width: parts.lead, height: nil))
+        let trail = subviews[1].sizeThatFits(ProposedViewSize(width: parts.trail, height: nil))
+        return CGSize(width: proposed, height: max(lead.height, trail.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        guard subviews.count == 2 else { return }
+        let parts = split(bounds.width, cache)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(width: parts.lead, height: nil))
+        subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing,
+                          proposal: ProposedViewSize(width: parts.trail, height: nil))
+    }
+}
+
+/// Takes the room it is offered up to its whole width, and never less than `floor` (or its whole width when that is
+/// less), so a name in a squeezed row keeps a part that can be read.
+struct WorkKeepAtLeast: Layout {
+    let floor: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        let ideal = view.sizeThatFits(.unspecified)
+        let offered = proposal.width.map { $0.isFinite ? $0 : ideal.width } ?? ideal.width
+        let width = max(min(ideal.width, floor), min(offered, ideal.width))
+        return view.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+extension View {
+    /// Gives way when its row is short, but keeps `floor` points (or its whole width when that is less).
+    func workKeepsAtLeast(_ floor: CGFloat) -> some View {
+        WorkKeepAtLeast(floor: floor) { self }
+    }
+}
+
 /// The Items pane consumes the model's projection; the legacy initializer renders the same rows.
 /// The host owns the find bar and scroll view.
 public struct WorkItemsView: View, Equatable {
@@ -82,6 +254,11 @@ public struct WorkItemsView: View, Equatable {
     @ObservedObject private var outlineDrag = WorkOutlineDrag.shared
     private let foundElsewhere: WorkItemDetail?
     private let openElsewhere: (String) -> Void
+    /// The sessions, label looks and time settings the rows draw with.
+    private let looks: WorkRowLooks
+    /// A read of the list that failed after an earlier one: the rows stay, under one line that says so.
+    private let staleRead: WorkStaleRead?
+    private let retryRead: (() -> Void)?
 
     /// Reason actions clear their draft only when `perform` acknowledges the write.
     public init(snapshot: WorkSnapshotValue, pending: Set<String>, expandAll: Bool = false,
@@ -93,6 +270,7 @@ public struct WorkItemsView: View, Equatable {
         self.perform = { action in Task { await perform(action) } }
         projection = nil; filter = .default; selection = nil; chosen = []
         foundElsewhere = nil; openElsewhere = { _ in }
+        looks = .plain; staleRead = nil; retryRead = nil
         indexLoading = false; indexFailure = nil
         select = { _ in }; toggleExpansion = nil; showMore = {}; clearFilters = {}; retryIndex = {}
         self.foldedSections = foldedSections
@@ -109,7 +287,8 @@ public struct WorkItemsView: View, Equatable {
                 foundElsewhere: WorkItemDetail? = nil, openElsewhere: @escaping (String) -> Void = { _ in },
                 select: @escaping (String) -> Void, toggleExpansion: @escaping (String, Bool) -> Void,
                 showMore: @escaping () -> Void, clearFilters: @escaping () -> Void,
-                retryIndex: @escaping () -> Void, perform: @escaping @MainActor (WorkScreenAction) async -> Bool) {
+                retryIndex: @escaping () -> Void, looks: WorkRowLooks = .plain, staleRead: WorkStaleRead? = nil,
+                retryRead: (() -> Void)? = nil, perform: @escaping @MainActor (WorkScreenAction) async -> Bool) {
         self.snapshot = snapshot; self.projection = projection; self.filter = filter
         self.foundElsewhere = foundElsewhere; self.openElsewhere = openElsewhere
         _outlinePreferences = ObservedObject(wrappedValue: outlinePreferences ?? .shared)
@@ -117,6 +296,7 @@ public struct WorkItemsView: View, Equatable {
         self.indexLoading = indexLoading; self.indexFailure = indexFailure
         self.select = select; self.toggleExpansion = toggleExpansion; self.showMore = showMore
         self.clearFilters = clearFilters; self.retryIndex = retryIndex
+        self.looks = looks; self.staleRead = staleRead; self.retryRead = retryRead
         self.perform = { action in Task { await perform(action) } }
         self.foldedSections = foldedSections
         self.drafts = drafts
@@ -136,7 +316,8 @@ public struct WorkItemsView: View, Equatable {
             && lhs.indexLoading == rhs.indexLoading
             && lhs.indexFailure == rhs.indexFailure && lhs.foundElsewhere == rhs.foundElsewhere
             && lhs.foldedSections?.wrappedValue == rhs.foldedSections?.wrappedValue && lhs.drafts === rhs.drafts
-            && lhs.outlinePreferences === rhs.outlinePreferences
+            && lhs.outlinePreferences === rhs.outlinePreferences && lhs.looks == rhs.looks
+            && lhs.staleRead == rhs.staleRead
     }
 
     /// The scroll ID of a section's header, so a count elsewhere (the hub's title bar) can bring that section into view.
@@ -169,35 +350,48 @@ public struct WorkItemsView: View, Equatable {
     public var body: some View {
         let _ = RenderProbe.hit("work.items.body")
         let items = items
-        VStack(alignment: .leading, spacing: 22) {
-            if filter.isActive && items.isEmpty && !indexLoading && indexFailure == nil && items.outlineFailure == nil {
-                // A ref names one item in the whole store, so the empty list of this project says where it is.
-                if let found = foundElsewhere, let home = found.item.project {
-                    EmptyState(symbol: "arrow.turn.up.right", text: "\(found.item.id) is in \(home)", detail: found.item.title,
-                               actionTitle: "Open it in \(home)", action: { openElsewhere(found.item.id) },
-                               secondary: .init("Clear filters", symbol: "xmark", perform: clearFilters))
-                        .accessibilityIdentifier("work-found-elsewhere")
-                } else {
-                    EmptyState(symbol: "magnifyingglass", text: "No item matches", detail: filter.text,
-                               actionTitle: "Clear filters", action: clearFilters)
-                        .accessibilityIdentifier("work-clear-empty-filters")
-                }
-            } else {
-                // A match in this project's text does not stand for the item the full ref names, which is elsewhere.
-                if let found = foundElsewhere, let home = found.item.project {
-                    InfoStrip("\(found.item.id) is in \(home): \(found.item.title)", symbol: "arrow.turn.up.right",
-                              action: { openElsewhere(found.item.id) }, actionTooltip: "Open it in \(home)")
-                        .accessibilityIdentifier("work-found-elsewhere")
-                }
-                sections(items)
+        VStack(alignment: .leading, spacing: 12) {
+            // A read that failed after an earlier one keeps its rows: one line over them says so, from when and why.
+            if let staleRead { staleLine(staleRead) }
+            VStack(alignment: .leading, spacing: 22) {
+                if filter.isActive && items.isEmpty && !indexLoading && indexFailure == nil {
+                    // A ref names one item in the whole store, so the empty list of this project says where it is.
+                    if let found = foundElsewhere, let home = found.item.project {
+                        EmptyState(symbol: "arrow.turn.up.right", text: Self.foundElsewhereWords(found.item, home: home), detail: found.item.id,
+                                   actionTitle: "Open it in \(home)", action: { openElsewhere(found.item.id) },
+                                   secondary: .init("Clear filters", symbol: "xmark", perform: clearFilters))
+                            .accessibilityIdentifier("work-found-elsewhere")
+                    } else {
+                        EmptyState(symbol: "magnifyingglass", text: "No item matches", detail: filter.text,
+                                   actionTitle: "Clear filters", action: clearFilters)
+                            .accessibilityIdentifier("work-clear-empty-filters")
+                    }
+                } else { sections(items) }
             }
+            .overlay(alignment: .topTrailing) { listOptions(hasOutline: items.hasOutline) }
         }
-        .overlay(alignment: .topTrailing) { listOptions(hasOutline: items.hasOutline) }
         .accessibilityIdentifier("work-items")
         .environment(\.compactWorkRows, compact)
         // A list with an inspector beside it keeps the verbs there; a list without one (a preview) keeps them on rows.
         .environment(\.workRowActions, projection == nil || outlinePreferences.actionsOnRows)
         .onGeometryChange(for: Bool.self) { $0.size.width < 510 } action: { compact = $0 }
+    }
+
+    /// The line over rows that a failed read kept: what failed, from when the rows are, why, and Try again.
+    private func staleLine(_ stale: WorkStaleRead) -> some View {
+        let words = stale.words()
+        var report = FailureReport.unexpected(stale.reason, outcome: words.lead, action: "Read the work items",
+                                              app: .launch)
+        report.headline = words.lead
+        report.summary = words.detail
+        return FailureInline(report, form: .compact, identifier: "work-list-stale",
+                             retry: retryRead.map { retry in { @MainActor in retry() } })
+    }
+
+    /// "“Repair the export” is in Orchard": the item by its title; the ref it was found by is the detail under it.
+    static func foundElsewhereWords(_ item: WorkItemDetail.Item, home: String) -> String {
+        let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "\(item.id) is in \(home)" : "\u{201C}\(title)\u{201D} is in \(home)"
     }
 
     /// An epic with a place in the plan tree shows there, so the empty text names only what is missing.
@@ -226,7 +420,7 @@ public struct WorkItemsView: View, Equatable {
                                      if let toggleExpansion { toggleExpansion(container.ref, open) }
                                      else if open { expanded.insert(container.ref) }
                                      else { expanded.remove(container.ref) }
-                                 }, perform: perform)
+                                 }, perform: perform, looks: looks)
                         .equatable()
                 }
             }
@@ -304,7 +498,7 @@ public struct WorkItemsView: View, Equatable {
         ItemRow(value: value, detail: nil, summary: nil, accept: value.state == "spotted", archive: archive,
                 showActions: true, showsRef: showsRef, choices: choices, pending: pending.contains(value.ref),
                 selected: isSelected(value.ref), selectable: projection != nil, drafts: drafts ?? localDrafts,
-                select: select, perform: perform, marks: marks(for: value)).equatable()
+                select: select, perform: perform, marks: marks(for: value), looks: looks).equatable()
     }
 
     /// A row's marks from the projection; a list without one (a preview) has the row's own outside blockers.
@@ -324,7 +518,8 @@ public struct WorkItemsView: View, Equatable {
                 accept: accept, archive: false, showActions: true, showsRef: showsRef, choices: handoffs.forRow(row),
                 pending: pending.contains(value.ref),
                 selected: isSelected(value.ref), selectable: projection != nil, drafts: drafts ?? localDrafts,
-                select: select, perform: perform, origin: value.origin, marks: marks(for: row)).equatable()
+                select: select, perform: perform, origin: value.origin, marks: marks(for: row),
+                looks: looks).equatable()
     }
 
     @ViewBuilder
@@ -364,7 +559,7 @@ public struct WorkItemsView: View, Equatable {
                                    dropping: outlineDrag.ref != nil,
                                    drafts: drafts ?? localDrafts, select: select,
                                    toggle: { open in toggleExpansion?(row.id, open) },
-                                   beginDrag: { outlineDrag.begin($0); return outlineDrag.provider() }, perform: perform)
+                                   beginDrag: { outlineDrag.begin($0) }, perform: perform, looks: looks)
                         .equatable()
                 }
                 if items.outlineDepthCut {
@@ -470,12 +665,14 @@ public struct WorkItemsView: View, Equatable {
 
         private func isSelected(_ ref: String) -> Bool { selection == ref || chosen.contains(ref) }
         let perform: @MainActor (WorkScreenAction) -> Task<Bool, Never>
+        let looks: WorkRowLooks
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.container == rhs.container && lhs.filtered == rhs.filtered && lhs.showsRef == rhs.showsRef
                 && lhs.handoffs == rhs.handoffs && lhs.marks == rhs.marks && lhs.pending == rhs.pending
                 && lhs.selection == rhs.selection
                 && lhs.chosen == rhs.chosen && lhs.selectable == rhs.selectable && lhs.drafts === rhs.drafts
+                && lhs.looks == rhs.looks
         }
 
         var body: some View {
@@ -497,7 +694,7 @@ public struct WorkItemsView: View, Equatable {
                             showsRef: showsRef, choices: [], pending: pending.contains(value.ref),
                             selected: isSelected(value.ref),
                             selectable: selectable, drafts: drafts, select: select, perform: perform,
-                            marks: marks[value.ref] ?? .init()).equatable()
+                            marks: marks[value.ref] ?? .init(), looks: looks).equatable()
                 }
                 if container.isExpanded {
                     VStack(alignment: .leading, spacing: 2) {
@@ -511,7 +708,7 @@ public struct WorkItemsView: View, Equatable {
                                     choices: handoffs.forRow(member), pending: pending.contains(member.ref),
                                     selected: isSelected(member.ref), selectable: selectable,
                                     drafts: drafts, select: select, perform: perform,
-                                    marks: marks[member.ref] ?? .init()).equatable()
+                                    marks: marks[member.ref] ?? .init(), looks: looks).equatable()
                         }
                     }
                     .padding(.leading, 24)
@@ -542,12 +739,14 @@ public struct WorkItemsView: View, Equatable {
         /// Starts a plan-tree drag; the parent owns the drag state, so the row does not observe it.
         let beginDrag: (String) -> NSItemProvider
         let perform: @MainActor (WorkScreenAction) -> Task<Bool, Never>
+        let looks: WorkRowLooks
         @State private var targeted = false
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.row == rhs.row && lhs.showsRef == rhs.showsRef && lhs.choices == rhs.choices && lhs.marks == rhs.marks
                 && lhs.pending == rhs.pending && lhs.selected == rhs.selected && lhs.selectable == rhs.selectable
                 && lhs.dragToMove == rhs.dragToMove && lhs.dropping == rhs.dropping && lhs.drafts === rhs.drafts
+                && lhs.looks == rhs.looks
         }
 
         var body: some View {
@@ -573,7 +772,7 @@ public struct WorkItemsView: View, Equatable {
                         accept: node.state == "spotted", archive: false,
                         showActions: node.children == 0 && !["epic", "handoff"].contains(node.type), showsRef: showsRef,
                         choices: choices, pending: pending, selected: selected, selectable: selectable,
-                        drafts: drafts, select: select, perform: perform, marks: marks).equatable()
+                        drafts: drafts, select: select, perform: perform, marks: marks, looks: looks).equatable()
             }
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(Color.accentColor, lineWidth: targeted ? 2 : 0))
@@ -622,10 +821,12 @@ public struct WorkItemsView: View, Equatable {
         var origin: WorkRowOrigin?
         /// What blocks it and until when it is snoozed.
         var marks = WorkRowMarks()
+        /// The sessions, label looks and time settings of the list.
+        var looks = WorkRowLooks.plain
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.value == rhs.value && lhs.detail == rhs.detail && lhs.summary == rhs.summary && lhs.origin == rhs.origin
-                && lhs.marks == rhs.marks
+                && lhs.marks == rhs.marks && lhs.looks == rhs.looks
                 && lhs.accept == rhs.accept && lhs.archive == rhs.archive && lhs.showActions == rhs.showActions
                 && lhs.showsRef == rhs.showsRef && lhs.choices == rhs.choices && lhs.pending == rhs.pending
                 && lhs.selected == rhs.selected && lhs.selectable == rhs.selectable && lhs.drafts === rhs.drafts
@@ -633,14 +834,16 @@ public struct WorkItemsView: View, Equatable {
 
         var body: some View {
             let _ = RenderProbe.hit("work.row.body")
+            // Read once: a face reads its label by patterns, and the line and VoiceOver both need it.
+            let worker = workerFace
             VStack(alignment: .leading, spacing: 2) {
                 Group {
                     if selectable {
-                        label.rowButton { select(value.ref) }
-                            .accessibilityLabel("\(value.title), \(WorkWords.state(value.state))")
+                        label(worker).rowButton { select(value.ref) }
+                            .accessibilityLabel(Text(verbatim: spokenRow(worker)))
                             .accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityIdentifier("work-select-\(value.ref)")
-                    } else { label }
+                    } else { label(worker) }
                 }
                 .contextMenu {
                     Button("Copy item ID") { Clipboard.copy(value.ref, what: "Item ID") }
@@ -679,14 +882,17 @@ public struct WorkItemsView: View, Equatable {
             .liveRow(selected: selected)
         }
 
-        @ViewBuilder private var label: some View {
+        @ViewBuilder private func label(_ worker: WorkSessionFace?) -> some View {
             if compact, selectable, summary == nil {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: value.title).font(.system(size: 12)).lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 6) {
                         stateGlyph(value.state)
-                        rowFacts
+                        typeMark
+                        titleMarks
+                        Spacer(minLength: 4)
+                        facts(worker)
                     }
                 }
                 .padding(.vertical, 4).contentShape(Rectangle())
@@ -695,68 +901,138 @@ public struct WorkItemsView: View, Equatable {
                     if summary != nil {
                         Image(systemName: value.type == "epic" ? "square.stack.3d.up" : "tray.full")
                             .foregroundStyle(KitPalette.dim)
-                    } else { stateGlyph(value.state) }
-                    Text(value.title).font(.system(size: summary == nil ? 12 : 12.5,
-                                                   weight: summary == nil ? .regular : .medium))
-                        .lineLimit(summary == nil ? 3 : 2)
-                        .foregroundStyle(value.isOpen ? KitPalette.text : KitPalette.dim)
-                    rowFacts
+                    } else {
+                        stateGlyph(value.state)
+                        typeMark
+                    }
+                    // The title keeps the room: the facts at the end give way by their parts first, and it wraps.
+                    WorkRowLine(spacing: 8) {
+                        HStack(spacing: 6) {
+                            Text(value.title).font(.system(size: summary == nil ? 12 : 12.5,
+                                                           weight: summary == nil ? .regular : .medium))
+                                .lineLimit(summary == nil ? 3 : 2)
+                                .foregroundStyle(value.isOpen ? KitPalette.text : KitPalette.dim)
+                                .layoutPriority(1)
+                            titleMarks
+                        }
+                        facts(worker)
+                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
                 .contentShape(Rectangle())
             }
         }
 
-        @ViewBuilder private var rowFacts: some View {
-            if let severity = value.severity {
-                Badge(WorkWords.severity(severity),
-                      color: severity == "critical" || severity == "high" ? KitPalette.removed : KitPalette.dim,
-                      look: .tone)
+        /// A name keeps at least this much of a squeezed row, so it is never cut to a letter.
+        static let nameFloor: CGFloat = 96
+
+        /// The row's worker as a session, the owner or a person, by the sessions the model read.
+        private var workerFace: WorkSessionFace? { looks.face(value.worker) }
+
+        /// What VoiceOver reads for the row: the title, its type, its state, its severity and who works on it.
+        private func spokenRow(_ worker: WorkSessionFace?) -> String {
+            [value.title, WorkLabelWords.words(.type, value.type), WorkWords.state(value.state),
+             value.severity.map { "\(WorkLabelWords.words(.severity, $0)) severity" },
+             worker.map { "worker \($0.spoken)" }]
+                .compactMap { $0 }.joined(separator: ", ")
+        }
+
+        /// The type as a label mark (its glyph in its colour); the words are in its tooltip and for VoiceOver.
+        @ViewBuilder private var typeMark: some View {
+            if summary == nil || !["epic", "handoff"].contains(value.type) {
+                WorkLabelChip(kind: .type, value: value.type, world: looks.world, compact: true)
+            }
+        }
+
+        /// The marks that belong to the title: its severity, Blocked, and the ID while the reader searches by words.
+        @ViewBuilder private var titleMarks: some View {
+            if let severity = value.severity, !severity.isEmpty {
+                WorkLabelChip(kind: .severity, value: severity, world: looks.world, compact: true)
             }
             if let blocks = marks.blocks, blocks.total > 0 {
                 Badge("Blocked", color: KitPalette.removed, look: .tone)
                     .instantTooltip(blocks.words)
                     .accessibilityLabel(blocks.words)
                     .accessibilityIdentifier("work-blocked-\(value.ref)")
+                    .fixedSize()
             }
             if showsRef {
                 Text(verbatim: value.slot ?? value.ref).font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(KitPalette.faint).lineLimit(1).truncationMode(.middle)
             }
-            Spacer(minLength: 4)
-            if let until = marks.snoozedUntil {
-                Label { Text(verbatim: "Snoozed until \(WorkWaitWords.day(until))") } icon: { Image(systemName: "moon.zzz") }
-                    .font(.system(size: 11))
-                    .foregroundStyle(KitPalette.dim)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .instantTooltip("It comes back to the list on \(WorkWaitWords.day(until, time: true)). Its menu ends the snooze.")
-                    .accessibilityIdentifier("work-snoozed-\(value.ref)")
-            }
-            if let summary {
-                Text(verbatim: summary).font(.system(size: 11)).foregroundStyle(KitPalette.dim)
-                    .fixedSize(horizontal: true, vertical: false)
-            } else if let worker = value.worker {
-                Text(worker).font(.system(size: 11)).foregroundStyle(KitPalette.dim).lineLimit(1)
-            }
-            if let origin {
-                HStack(spacing: 4) {
-                    if let harness = origin.harness { ProviderBadge(provider: harness, size: 13, tooltip: origin.tooltip) }
-                    if value.worker == nil, let by = origin.by {
-                        Text(verbatim: by).font(.system(size: 11)).foregroundStyle(KitPalette.dim).lineLimit(1)
-                            .truncationMode(.middle).frame(maxWidth: 140, alignment: .trailing)
-                    }
-                    if let created = UsageTime.date(origin.createdTs) {
-                        LiveAgo(date: created, style: .briefCompact).font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(KitPalette.faint)
-                    }
+        }
+
+        /// The facts at the row's end. The snoozed words and the summary give way first, then the maker, then the
+        /// worker by its parts (the model, then the short id); the due day stays whole.
+        private func facts(_ worker: WorkSessionFace?) -> some View {
+            HStack(spacing: 8) {
+                if let until = marks.snoozedUntil { snoozed(until) }
+                if summary == nil, let due = value.due, !due.isEmpty {
+                    WorkTimeCell(kind: "due", at: due, state: value.state, options: looks.time, room: .cell,
+                                 stateDays: looks.stateDays)
+                        .fixedSize()
+                        .accessibilityIdentifier("work-due-\(value.ref)")
                 }
-                .fixedSize(horizontal: true, vertical: false)
-                .instantTooltip(origin.tooltip)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(origin.tooltip)
-                .accessibilityIdentifier("work-origin-\(value.ref)")
+                if let summary {
+                    Text(verbatim: summary).lineLimit(1)
+                } else if let worker {
+                    WorkSessionName(face: worker, showModel: true)
+                        .workKeepsAtLeast(Self.nameFloor)
+                        .layoutPriority(2)
+                        .accessibilityIdentifier("work-worker-\(value.ref)")
+                }
+                if let origin { maker(origin).layoutPriority(1) }
             }
+            .font(.system(size: 11))
+            .foregroundStyle(KitPalette.dim)
+        }
+
+        /// "Snoozed until Dec 20", then "Dec 20", then the moon alone; the exact day and time are in the tooltip.
+        private func snoozed(_ until: String) -> some View {
+            let now = Date()
+            let day = WorkDateWords.text(until, style: "day", now: now, calendar: .current)
+            let exact = WorkDateWords.text(until, style: "dayTime", now: now, calendar: .current)
+            return ViewThatFits(in: .horizontal) {
+                Label { Text(verbatim: "Snoozed until \(day)") } icon: { Image(systemName: "moon.zzz") }
+                Label { Text(verbatim: day) } icon: { Image(systemName: "moon.zzz") }
+                Image(systemName: "moon.zzz")
+            }
+            .lineLimit(1)
+            .instantTooltip("It comes back to the list on \(exact). Its menu ends the snooze.")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: "Snoozed until \(exact)"))
+            .accessibilityIdentifier("work-snoozed-\(value.ref)")
+        }
+
+        /// A spotted item's maker by name (a session by its title, else its harness and short id, never its whole
+        /// id) while nobody works on it, and how long ago it was made.
+        private func maker(_ origin: WorkRowOrigin) -> some View {
+            let face = value.worker == nil ? looks.maker(by: origin.by, harness: origin.harness) : nil
+            return HStack(spacing: 4) {
+                if let harness = origin.harness, face?.kind != .session {
+                    ProviderBadge(provider: harness, size: 13, tooltip: "Spotted in \(Self.harnessWords(harness))")
+                }
+                if let face { WorkSessionName(face: face).workKeepsAtLeast(Self.nameFloor) }
+                if let created = origin.createdTs, !created.isEmpty {
+                    WorkTimeCell(kind: "created", at: created, state: value.state, options: looks.time, room: .cell,
+                                 stateDays: looks.stateDays)
+                        .fixedSize()
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: Self.makerWords(origin, face: face)))
+            .accessibilityIdentifier("work-origin-\(value.ref)")
+        }
+
+        static func harnessWords(_ harness: String) -> String {
+            Harness(rawValue: harness.lowercased())?.label ?? harness
+        }
+
+        /// "Spotted by Claude Code, session e5f6a7b8, made Dec 14, 09:30".
+        static func makerWords(_ origin: WorkRowOrigin, face: WorkSessionFace?, now: Date = Date()) -> String {
+            let who = face.map { "Spotted by \($0.spoken)" } ?? origin.harness.map { "Spotted in \(harnessWords($0))" }
+            let when = origin.createdTs.map { "made \(WorkDateWords.text($0, style: "dayTime", now: now, calendar: .current))" }
+            return [who, when].compactMap { $0 }.joined(separator: ", ")
         }
 
         private func stateGlyph(_ state: String) -> some View {
