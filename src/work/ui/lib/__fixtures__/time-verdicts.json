@@ -1,0 +1,1779 @@
+{
+    "v": 1,
+    "timeZone": "Europe/Prague",
+    "cases": [
+        {
+            "kind": "due",
+            "at": "2026-11-28",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "danger",
+            "words": "10 days overdue",
+            "cell": "Nov 28",
+            "row": "Nov 28",
+            "rowMark": "10 d late",
+            "tip": "Due Nov 28 (10 days overdue)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-07",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "danger",
+            "words": "1 day overdue",
+            "cell": "Dec 7",
+            "row": "Dec 7",
+            "rowMark": "1 d late",
+            "tip": "Due Dec 7 (1 day overdue)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-08",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "today",
+            "tone": "warn",
+            "words": "due today",
+            "cell": "Dec 8",
+            "row": "Dec 8",
+            "rowMark": "today",
+            "tip": "Due Dec 8 (due today)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-09",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "soon",
+            "tone": "info",
+            "words": "due tomorrow",
+            "cell": "Dec 9",
+            "row": "Dec 9",
+            "rowMark": "tomorrow",
+            "tip": "Due Dec 9 (due tomorrow)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-11",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "soon",
+            "tone": "info",
+            "words": "due in 3 days",
+            "cell": "Dec 11",
+            "row": "Dec 11",
+            "rowMark": "in 3 d",
+            "tip": "Due Dec 11 (due in 3 days)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-12",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Dec 12",
+            "row": "Dec 12",
+            "rowMark": null,
+            "tip": "Due Dec 12"
+        },
+        {
+            "kind": "due",
+            "at": "2027-02-06",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Feb 6",
+            "row": "Feb 6, 2027",
+            "rowMark": null,
+            "tip": "Due Feb 6, 2027"
+        },
+        {
+            "kind": "due",
+            "at": "2027-06-26",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Jun 2027",
+            "row": "Jun 26, 2027",
+            "rowMark": null,
+            "tip": "Due Jun 26, 2027"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-07",
+            "state": "done",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "done",
+            "tone": "muted",
+            "words": null,
+            "cell": "Dec 7",
+            "row": "Dec 7",
+            "rowMark": null,
+            "tip": "Due Dec 7"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-07",
+            "state": "dropped",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "done",
+            "tone": "muted",
+            "words": null,
+            "cell": "Dec 7",
+            "row": "Dec 7",
+            "rowMark": null,
+            "tip": "Due Dec 7"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-07",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": false,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": null,
+            "words": "1 day overdue",
+            "cell": "Dec 7",
+            "row": "Dec 7",
+            "rowMark": null,
+            "tip": "Due Dec 7 (1 day overdue)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-07",
+            "state": "done",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": false,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "done",
+            "tone": null,
+            "words": null,
+            "cell": "Dec 7",
+            "row": "Dec 7",
+            "rowMark": null,
+            "tip": "Due Dec 7"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-13",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 5,
+                "staleDays": 14
+            },
+            "status": "soon",
+            "tone": "info",
+            "words": "due in 5 days",
+            "cell": "Dec 13",
+            "row": "Dec 13",
+            "rowMark": "in 5 d",
+            "tip": "Due Dec 13 (due in 5 days)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-14",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 5,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Dec 14",
+            "row": "Dec 14",
+            "rowMark": null,
+            "tip": "Due Dec 14"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-10",
+            "state": "fixed",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "soon",
+            "tone": "info",
+            "words": "due in 2 days",
+            "cell": "Dec 10",
+            "row": "Dec 10",
+            "rowMark": "in 2 d",
+            "tip": "Due Dec 10 (due in 2 days)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-05",
+            "state": "reopened",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "danger",
+            "words": "3 days overdue",
+            "cell": "Dec 5",
+            "row": "Dec 5",
+            "rowMark": "3 d late",
+            "tip": "Due Dec 5 (3 days overdue)"
+        },
+        {
+            "kind": "start",
+            "at": "2026-12-07",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "warn",
+            "words": "not started, 1 day late",
+            "cell": "Dec 7",
+            "row": "Dec 7",
+            "rowMark": "1 d late",
+            "tip": "Starts Dec 7 (not started, 1 day late)"
+        },
+        {
+            "kind": "start",
+            "at": "2026-12-07",
+            "state": "spotted",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "warn",
+            "words": "not started, 1 day late",
+            "cell": "Dec 7",
+            "row": "Dec 7",
+            "rowMark": "1 d late",
+            "tip": "Starts Dec 7 (not started, 1 day late)"
+        },
+        {
+            "kind": "start",
+            "at": "2026-12-08",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "today",
+            "tone": "info",
+            "words": "starts today",
+            "cell": "Dec 8",
+            "row": "Dec 8",
+            "rowMark": "today",
+            "tip": "Starts Dec 8 (starts today)"
+        },
+        {
+            "kind": "start",
+            "at": "2026-12-09",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Dec 9",
+            "row": "Dec 9",
+            "rowMark": null,
+            "tip": "Starts Dec 9"
+        },
+        {
+            "kind": "start",
+            "at": "2026-12-07",
+            "state": "active",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "Dec 7",
+            "row": "Dec 7",
+            "rowMark": null,
+            "tip": "Starts Dec 7"
+        },
+        {
+            "kind": "start",
+            "at": "2026-12-03",
+            "state": "fixed",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "Dec 3",
+            "row": "Dec 3",
+            "rowMark": null,
+            "tip": "Starts Dec 3"
+        },
+        {
+            "kind": "start",
+            "at": "2026-12-03",
+            "state": "dropped",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "done",
+            "tone": "muted",
+            "words": null,
+            "cell": "Dec 3",
+            "row": "Dec 3",
+            "rowMark": null,
+            "tip": "Starts Dec 3"
+        },
+        {
+            "kind": "snoozedUntil",
+            "at": "2026-12-08",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "today",
+            "tone": "info",
+            "words": "comes back today",
+            "cell": "Dec 8",
+            "row": "Dec 8",
+            "rowMark": "today",
+            "tip": "Snoozed until Dec 8 (comes back today)"
+        },
+        {
+            "kind": "snoozedUntil",
+            "at": "2026-12-08T09:00",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "today",
+            "tone": "info",
+            "words": "comes back today",
+            "cell": "09:00",
+            "row": "Dec 8, 09:00",
+            "rowMark": "today",
+            "tip": "Snoozed until Dec 8, 09:00 (comes back today)"
+        },
+        {
+            "kind": "snoozedUntil",
+            "at": "2026-12-09",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Dec 9",
+            "row": "Dec 9",
+            "rowMark": null,
+            "tip": "Snoozed until Dec 9"
+        },
+        {
+            "kind": "snoozedUntil",
+            "at": "2026-12-06",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "today",
+            "tone": "info",
+            "words": "comes back today",
+            "cell": "Dec 6",
+            "row": "Dec 6",
+            "rowMark": "today",
+            "tip": "Snoozed until Dec 6 (comes back today)"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-11-25T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "13 d",
+            "row": "Nov 25, 21:00",
+            "rowMark": null,
+            "tip": "Changed Nov 25, 21:00"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-11-24T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "14 d",
+            "row": "Nov 24, 21:00",
+            "rowMark": null,
+            "tip": "Changed Nov 24, 21:00"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-11-23T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "stale",
+            "tone": "warn",
+            "words": "no change in 15 days",
+            "cell": "Nov 23",
+            "row": "Nov 23, 21:00",
+            "rowMark": "stale",
+            "tip": "Changed Nov 23, 21:00 (no change in 15 days)"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-11-08T20:00:00.000Z",
+            "state": "done",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "Nov 8",
+            "row": "Nov 8, 21:00",
+            "rowMark": null,
+            "tip": "Changed Nov 8, 21:00"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-11-30T20:00:00.000Z",
+            "state": "active",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 7
+            },
+            "status": "stale",
+            "tone": "warn",
+            "words": "no change in 8 days",
+            "cell": "8 d",
+            "row": "Nov 30, 21:00",
+            "rowMark": "stale",
+            "tip": "Changed Nov 30, 21:00 (no change in 8 days)"
+        },
+        {
+            "kind": "waitingSince",
+            "at": "2026-11-23T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "stale",
+            "tone": "warn",
+            "words": "waiting 15 days",
+            "cell": "Nov 23",
+            "row": "Nov 23, 21:00",
+            "rowMark": "stale",
+            "tip": "Waiting since Nov 23, 21:00 (waiting 15 days)"
+        },
+        {
+            "kind": "waitingSince",
+            "at": "2026-11-23T20:00:00.000Z",
+            "state": "fixed",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "stale",
+            "tone": "warn",
+            "words": "waiting 15 days",
+            "cell": "Nov 23",
+            "row": "Nov 23, 21:00",
+            "rowMark": "stale",
+            "tip": "Waiting since Nov 23, 21:00 (waiting 15 days)"
+        },
+        {
+            "kind": "waitingSince",
+            "at": "2026-12-05T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "3 d",
+            "row": "Dec 5, 21:00",
+            "rowMark": null,
+            "tip": "Waiting since Dec 5, 21:00"
+        },
+        {
+            "kind": "stateSince",
+            "at": "2026-12-05T20:00:00.000Z",
+            "state": "active",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "3 d",
+            "row": "Dec 5, 21:00",
+            "rowMark": null,
+            "tip": "In this state since Dec 5, 21:00"
+        },
+        {
+            "kind": "stateSince",
+            "at": "2026-12-04T20:00:00.000Z",
+            "state": "active",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "stale",
+            "tone": "warn",
+            "words": "active for 4 days, longer than the 3 days it may",
+            "cell": "4 d",
+            "row": "Dec 4, 21:00",
+            "rowMark": "stale",
+            "tip": "In this state since Dec 4, 21:00 (active for 4 days, longer than the 3 days it may)"
+        },
+        {
+            "kind": "stateSince",
+            "at": "2026-11-30T20:00:00.000Z",
+            "state": "fixed",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "stale",
+            "tone": "warn",
+            "words": "fixed for 8 days, longer than the 7 days it may",
+            "cell": "8 d",
+            "row": "Nov 30, 21:00",
+            "rowMark": "stale",
+            "tip": "In this state since Nov 30, 21:00 (fixed for 8 days, longer than the 7 days it may)"
+        },
+        {
+            "kind": "stateSince",
+            "at": "2026-12-05T20:00:00.000Z",
+            "state": "reopened",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "stale",
+            "tone": "warn",
+            "words": "reopened for 3 days, longer than the 2 days it may",
+            "cell": "3 d",
+            "row": "Dec 5, 21:00",
+            "rowMark": "stale",
+            "tip": "In this state since Dec 5, 21:00 (reopened for 3 days, longer than the 2 days it may)"
+        },
+        {
+            "kind": "stateSince",
+            "at": "2026-10-29T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "Oct 29",
+            "row": "Oct 29, 21:00",
+            "rowMark": null,
+            "tip": "In this state since Oct 29, 21:00"
+        },
+        {
+            "kind": "stateSince",
+            "at": "2026-10-29T20:00:00.000Z",
+            "state": "done",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "Oct 29",
+            "row": "Oct 29, 21:00",
+            "rowMark": null,
+            "tip": "In this state since Oct 29, 21:00"
+        },
+        {
+            "kind": "stateSince",
+            "at": "2026-12-06T20:00:00.000Z",
+            "state": "active",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "stateDays": {
+                "active": 1
+            },
+            "status": "stale",
+            "tone": "warn",
+            "words": "active for 2 days, longer than the 1 day it may",
+            "cell": "2 d",
+            "row": "Dec 6, 21:00",
+            "rowMark": "stale",
+            "tip": "In this state since Dec 6, 21:00 (active for 2 days, longer than the 1 day it may)"
+        },
+        {
+            "kind": "stateSince",
+            "at": "2026-12-06T20:00:00.000Z",
+            "state": "active",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "stateDays": {
+                "active": 5
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "2 d",
+            "row": "Dec 6, 21:00",
+            "rowMark": null,
+            "tip": "In this state since Dec 6, 21:00"
+        },
+        {
+            "kind": "created",
+            "at": "2026-02-11T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "Feb 2026",
+            "row": "Feb 11, 21:00",
+            "rowMark": null,
+            "tip": "Created Feb 11, 21:00"
+        },
+        {
+            "kind": "closed",
+            "at": "2026-12-07T20:00:00.000Z",
+            "state": "done",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "1 d",
+            "row": "Dec 7, 21:00",
+            "rowMark": null,
+            "tip": "Closed Dec 7, 21:00"
+        },
+        {
+            "kind": "due",
+            "at": "not a date",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "not a date",
+            "row": "not a date",
+            "rowMark": null,
+            "tip": "Due not a date"
+        },
+        {
+            "kind": "updated",
+            "at": "not a date",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "not a date",
+            "row": "not a date",
+            "rowMark": null,
+            "tip": "Changed not a date"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T19:55:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "5 m",
+            "row": "Dec 8, 20:55",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 20:55"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T20:40:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "in 40 m",
+            "row": "Dec 8, 21:40",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 21:40"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T08:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "12 h",
+            "row": "Dec 8, 09:00",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 09:00"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T19:59:50.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "now",
+            "row": "Dec 8, 20:59",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 20:59"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T19:55:00+01:00",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "1 h",
+            "row": "Dec 8, 19:55",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 19:55"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T18:00:00Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "2 h",
+            "row": "Dec 8, 19:00",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 19:00"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-06T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "2 d",
+            "row": "Dec 6, 21:00",
+            "rowMark": null,
+            "tip": "Changed Dec 6, 21:00"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-11-18T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "stale",
+            "tone": "warn",
+            "words": "no change in 20 days",
+            "cell": "Nov 18",
+            "row": "Nov 18, 21:00",
+            "rowMark": "stale",
+            "tip": "Changed Nov 18, 21:00 (no change in 20 days)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-11",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "soon",
+            "tone": "info",
+            "words": "due in 3 days",
+            "cell": "Dec 11",
+            "row": "Dec 11",
+            "rowMark": "in 3 d",
+            "tip": "Due Dec 11 (due in 3 days)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-06",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "danger",
+            "words": "2 days overdue",
+            "cell": "Dec 6",
+            "row": "Dec 6",
+            "rowMark": "2 d late",
+            "tip": "Due Dec 6 (2 days overdue)"
+        },
+        {
+            "kind": "due",
+            "at": "2027-01-15",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Jan 15",
+            "row": "Jan 15, 2027",
+            "rowMark": null,
+            "tip": "Due Jan 15, 2027"
+        },
+        {
+            "kind": "due",
+            "at": "2028-03-01",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Mar 2028",
+            "row": "Mar 1, 2028",
+            "rowMark": null,
+            "tip": "Due Mar 1, 2028"
+        },
+        {
+            "kind": "due",
+            "at": "2025-01-15",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "danger",
+            "words": "692 days overdue",
+            "cell": "Jan 2025",
+            "row": "Jan 15, 2025",
+            "rowMark": "692 d late",
+            "tip": "Due Jan 15, 2025 (692 days overdue)"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T19:55:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "5 m",
+            "row": "5 min ago",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 20:55"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T20:40:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "in 40 m",
+            "row": "in 40 min",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 21:40"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T08:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "12 h",
+            "row": "12 h ago",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 09:00"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T19:59:50.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "now",
+            "row": "now",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 20:59"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T19:55:00+01:00",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "1 h",
+            "row": "1 h ago",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 19:55"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T18:00:00Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "2 h",
+            "row": "2 h ago",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 19:00"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-06T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "2 d",
+            "row": "2 d ago",
+            "rowMark": null,
+            "tip": "Changed Dec 6, 21:00"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-11-18T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "stale",
+            "tone": "warn",
+            "words": "no change in 20 days",
+            "cell": "Nov 18",
+            "row": "Nov 18",
+            "rowMark": null,
+            "tip": "Changed Nov 18, 21:00 (no change in 20 days)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-11",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "soon",
+            "tone": "info",
+            "words": "due in 3 days",
+            "cell": "in 3 d",
+            "row": "in 3 d",
+            "rowMark": null,
+            "tip": "Due Dec 11 (due in 3 days)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-06",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "danger",
+            "words": "2 days overdue",
+            "cell": "2 d",
+            "row": "2 d ago",
+            "rowMark": null,
+            "tip": "Due Dec 6 (2 days overdue)"
+        },
+        {
+            "kind": "due",
+            "at": "2027-01-15",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Jan 15",
+            "row": "Jan 15, 2027",
+            "rowMark": null,
+            "tip": "Due Jan 15, 2027"
+        },
+        {
+            "kind": "due",
+            "at": "2028-03-01",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Mar 2028",
+            "row": "Mar 1, 2028",
+            "rowMark": null,
+            "tip": "Due Mar 1, 2028"
+        },
+        {
+            "kind": "due",
+            "at": "2025-01-15",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "danger",
+            "words": "692 days overdue",
+            "cell": "Jan 2025",
+            "row": "Jan 15, 2025",
+            "rowMark": null,
+            "tip": "Due Jan 15, 2025 (692 days overdue)"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T19:55:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "20:55",
+            "row": "Dec 8, 20:55",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 20:55"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T20:40:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "21:40",
+            "row": "Dec 8, 21:40",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 21:40"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T08:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "09:00",
+            "row": "Dec 8, 09:00",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 09:00"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T19:59:50.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "20:59",
+            "row": "Dec 8, 20:59",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 20:59"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T19:55:00+01:00",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "19:55",
+            "row": "Dec 8, 19:55",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 19:55"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-08T18:00:00Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "19:00",
+            "row": "Dec 8, 19:00",
+            "rowMark": null,
+            "tip": "Changed Dec 8, 19:00"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-12-06T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "Dec 6",
+            "row": "Dec 6, 21:00",
+            "rowMark": null,
+            "tip": "Changed Dec 6, 21:00"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-11-18T20:00:00.000Z",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "stale",
+            "tone": "warn",
+            "words": "no change in 20 days",
+            "cell": "Nov 18",
+            "row": "Nov 18, 21:00",
+            "rowMark": "stale",
+            "tip": "Changed Nov 18, 21:00 (no change in 20 days)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-11",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "soon",
+            "tone": "info",
+            "words": "due in 3 days",
+            "cell": "Dec 11",
+            "row": "Dec 11",
+            "rowMark": "in 3 d",
+            "tip": "Due Dec 11 (due in 3 days)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-12-06",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "danger",
+            "words": "2 days overdue",
+            "cell": "Dec 6",
+            "row": "Dec 6",
+            "rowMark": "2 d late",
+            "tip": "Due Dec 6 (2 days overdue)"
+        },
+        {
+            "kind": "due",
+            "at": "2027-01-15",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Jan 15",
+            "row": "Jan 15, 2027",
+            "rowMark": null,
+            "tip": "Due Jan 15, 2027"
+        },
+        {
+            "kind": "due",
+            "at": "2028-03-01",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Mar 2028",
+            "row": "Mar 1, 2028",
+            "rowMark": null,
+            "tip": "Due Mar 1, 2028"
+        },
+        {
+            "kind": "due",
+            "at": "2025-01-15",
+            "state": "open",
+            "now": "2026-12-08T20:00:00.000Z",
+            "options": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "danger",
+            "words": "692 days overdue",
+            "cell": "Jan 2025",
+            "row": "Jan 15, 2025",
+            "rowMark": "692 d late",
+            "tip": "Due Jan 15, 2025 (692 days overdue)"
+        },
+        {
+            "kind": "due",
+            "at": "2027-01-02",
+            "state": "open",
+            "now": "2026-12-30T09:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "soon",
+            "tone": "info",
+            "words": "due in 3 days",
+            "cell": "Jan 2",
+            "row": "Jan 2, 2027",
+            "rowMark": "in 3 d",
+            "tip": "Due Jan 2, 2027 (due in 3 days)"
+        },
+        {
+            "kind": "due",
+            "at": "2027-01-15",
+            "state": "open",
+            "now": "2026-12-30T09:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "later",
+            "tone": null,
+            "words": null,
+            "cell": "Jan 15",
+            "row": "Jan 15, 2027",
+            "rowMark": null,
+            "tip": "Due Jan 15, 2027"
+        },
+        {
+            "kind": "start",
+            "at": "2026-12-29",
+            "state": "open",
+            "now": "2026-12-30T09:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "warn",
+            "words": "not started, 1 day late",
+            "cell": "Dec 29",
+            "row": "Dec 29",
+            "rowMark": "1 d late",
+            "tip": "Starts Dec 29 (not started, 1 day late)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-03-27",
+            "state": "open",
+            "now": "2026-03-30T07:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "danger",
+            "words": "3 days overdue",
+            "cell": "Mar 27",
+            "row": "Mar 27",
+            "rowMark": "3 d late",
+            "tip": "Due Mar 27 (3 days overdue)"
+        },
+        {
+            "kind": "due",
+            "at": "2026-03-29",
+            "state": "open",
+            "now": "2026-03-30T07:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "overdue",
+            "tone": "danger",
+            "words": "1 day overdue",
+            "cell": "Mar 29",
+            "row": "Mar 29",
+            "rowMark": "1 d late",
+            "tip": "Due Mar 29 (1 day overdue)"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-03-29T00:30:00.000Z",
+            "state": "open",
+            "now": "2026-03-30T07:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "plain",
+            "tone": null,
+            "words": null,
+            "cell": "1 d",
+            "row": "Mar 29, 01:30",
+            "rowMark": null,
+            "tip": "Changed Mar 29, 01:30"
+        },
+        {
+            "kind": "updated",
+            "at": "2026-03-15T08:00:00.000Z",
+            "state": "open",
+            "now": "2026-03-30T07:00:00.000Z",
+            "options": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "status": "stale",
+            "tone": "warn",
+            "words": "no change in 15 days",
+            "cell": "Mar 15",
+            "row": "Mar 15, 09:00",
+            "rowMark": "stale",
+            "tip": "Changed Mar 15, 09:00 (no change in 15 days)"
+        }
+    ]
+}

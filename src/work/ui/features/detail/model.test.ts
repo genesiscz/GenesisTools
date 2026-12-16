@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { faceTooltip, faceWords, personRows, pickerNames, workerFace } from "@app/work/ui/components/worker-face";
 import { workerWords } from "@app/work/ui/components/worker-words";
+import { WORKER_FACES_PATH, workerFaceText } from "@app/work/ui/lib/__fixtures__/make-worker-faces";
 import { activityMoment } from "@app/work/ui/lib/dates";
 import { parseSettings } from "@app/work/ui/lib/settings";
 import { gripReach } from "@genesiscz/utils/ui/components/reading-column";
@@ -244,6 +245,12 @@ describe("item detail model", () => {
         expect(childTypes("epic")).not.toContain("epic");
         expect(childTypes("task")[0]).toBe("task");
         expect(childTypes("task")).toContain("epic");
+    });
+});
+
+describe("the native session face (worker-faces.json, native P2)", () => {
+    test("the table the native Work screen checks its session names against is what workerFace answers today", async () => {
+        expect(await Bun.file(WORKER_FACES_PATH).text()).toBe(workerFaceText());
     });
 });
 

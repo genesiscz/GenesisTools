@@ -1,0 +1,2079 @@
+{
+    "v": 1,
+    "colors": [
+        "neutral",
+        "muted",
+        "info",
+        "progress",
+        "success",
+        "warn",
+        "danger",
+        "chart-1",
+        "chart-2",
+        "chart-3",
+        "chart-4",
+        "chart-5",
+        "mix-1",
+        "mix-2"
+    ],
+    "icons": [
+        "layers",
+        "arrow-right-left",
+        "puzzle",
+        "bug",
+        "siren",
+        "clipboard-list",
+        "flask-conical",
+        "brush",
+        "list-checks",
+        "lightbulb",
+        "triangle-alert",
+        "gauge",
+        "sticky-note",
+        "chevrons-up",
+        "chevron-up",
+        "equal",
+        "chevron-down",
+        "circle",
+        "flag",
+        "star",
+        "flame",
+        "zap",
+        "rocket",
+        "shield",
+        "target",
+        "sparkles",
+        "heart",
+        "folder",
+        "box",
+        "book-open",
+        "code",
+        "wrench",
+        "globe",
+        "server",
+        "database",
+        "hash",
+        "tag",
+        "letters",
+        "dot",
+        "none"
+    ],
+    "cases": [
+        {
+            "name": "nothing saved, no projects",
+            "doc": null,
+            "projects": [],
+            "fill": "soft",
+            "looks": [
+                {
+                    "kind": "type",
+                    "value": "epic",
+                    "color": "info",
+                    "icon": "layers",
+                    "fill": "soft",
+                    "words": "Epic",
+                    "letters": "E"
+                },
+                {
+                    "kind": "type",
+                    "value": "handoff",
+                    "color": "info",
+                    "icon": "arrow-right-left",
+                    "fill": "soft",
+                    "words": "Handoff",
+                    "letters": "H"
+                },
+                {
+                    "kind": "type",
+                    "value": "feature",
+                    "color": "neutral",
+                    "icon": "puzzle",
+                    "fill": "soft",
+                    "words": "Feature",
+                    "letters": "F"
+                },
+                {
+                    "kind": "type",
+                    "value": "bug",
+                    "color": "chart-4",
+                    "icon": "bug",
+                    "fill": "soft",
+                    "words": "Bug",
+                    "letters": "B"
+                },
+                {
+                    "kind": "type",
+                    "value": "incident",
+                    "color": "chart-4",
+                    "icon": "siren",
+                    "fill": "soft",
+                    "words": "Incident",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "task",
+                    "color": "neutral",
+                    "icon": "clipboard-list",
+                    "fill": "soft",
+                    "words": "Task",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "test",
+                    "color": "neutral",
+                    "icon": "flask-conical",
+                    "fill": "soft",
+                    "words": "Test",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "cleanup",
+                    "color": "muted",
+                    "icon": "brush",
+                    "fill": "soft",
+                    "words": "Cleanup",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "check",
+                    "color": "neutral",
+                    "icon": "list-checks",
+                    "fill": "soft",
+                    "words": "Check",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "idea",
+                    "color": "muted",
+                    "icon": "lightbulb",
+                    "fill": "soft",
+                    "words": "Idea",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "risk",
+                    "color": "progress",
+                    "icon": "triangle-alert",
+                    "fill": "soft",
+                    "words": "Risk",
+                    "letters": "R"
+                },
+                {
+                    "kind": "type",
+                    "value": "limit",
+                    "color": "progress",
+                    "icon": "gauge",
+                    "fill": "soft",
+                    "words": "Limit",
+                    "letters": "L"
+                },
+                {
+                    "kind": "type",
+                    "value": "todo",
+                    "color": "neutral",
+                    "icon": "sticky-note",
+                    "fill": "soft",
+                    "words": "Todo",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "release-note",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "soft",
+                    "words": "Release note",
+                    "letters": "RN"
+                },
+                {
+                    "kind": "severity",
+                    "value": "critical",
+                    "color": "chart-4",
+                    "icon": "chevrons-up",
+                    "fill": "soft",
+                    "words": "Critical",
+                    "letters": "C"
+                },
+                {
+                    "kind": "severity",
+                    "value": "high",
+                    "color": "progress",
+                    "icon": "chevron-up",
+                    "fill": "soft",
+                    "words": "High",
+                    "letters": "H"
+                },
+                {
+                    "kind": "severity",
+                    "value": "medium",
+                    "color": "neutral",
+                    "icon": "equal",
+                    "fill": "soft",
+                    "words": "Medium",
+                    "letters": "M"
+                },
+                {
+                    "kind": "severity",
+                    "value": "low",
+                    "color": "muted",
+                    "icon": "chevron-down",
+                    "fill": "soft",
+                    "words": "Low",
+                    "letters": "L"
+                },
+                {
+                    "kind": "severity",
+                    "value": "urgent",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "soft",
+                    "words": "Urgent",
+                    "letters": "U"
+                }
+            ]
+        },
+        {
+            "name": "saved looks win field by field",
+            "doc": {
+                "v": 1,
+                "kinds": {
+                    "type": {
+                        "bug": {
+                            "color": "chart-3",
+                            "fill": "solid"
+                        },
+                        "idea": {
+                            "icon": "star"
+                        }
+                    },
+                    "severity": {
+                        "low": {
+                            "icon": "zap",
+                            "color": "mix-2"
+                        }
+                    },
+                    "project": {
+                        "atlas-web": {
+                            "color": "chart-4",
+                            "icon": "rocket"
+                        }
+                    }
+                }
+            },
+            "projects": [
+                "atlas-web",
+                "infra"
+            ],
+            "fill": "outline",
+            "looks": [
+                {
+                    "kind": "type",
+                    "value": "epic",
+                    "color": "info",
+                    "icon": "layers",
+                    "fill": "outline",
+                    "words": "Epic",
+                    "letters": "E"
+                },
+                {
+                    "kind": "type",
+                    "value": "handoff",
+                    "color": "info",
+                    "icon": "arrow-right-left",
+                    "fill": "outline",
+                    "words": "Handoff",
+                    "letters": "H"
+                },
+                {
+                    "kind": "type",
+                    "value": "feature",
+                    "color": "neutral",
+                    "icon": "puzzle",
+                    "fill": "outline",
+                    "words": "Feature",
+                    "letters": "F"
+                },
+                {
+                    "kind": "type",
+                    "value": "bug",
+                    "color": "chart-3",
+                    "icon": "bug",
+                    "fill": "solid",
+                    "words": "Bug",
+                    "letters": "B"
+                },
+                {
+                    "kind": "type",
+                    "value": "incident",
+                    "color": "chart-4",
+                    "icon": "siren",
+                    "fill": "outline",
+                    "words": "Incident",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "task",
+                    "color": "neutral",
+                    "icon": "clipboard-list",
+                    "fill": "outline",
+                    "words": "Task",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "test",
+                    "color": "neutral",
+                    "icon": "flask-conical",
+                    "fill": "outline",
+                    "words": "Test",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "cleanup",
+                    "color": "muted",
+                    "icon": "brush",
+                    "fill": "outline",
+                    "words": "Cleanup",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "check",
+                    "color": "neutral",
+                    "icon": "list-checks",
+                    "fill": "outline",
+                    "words": "Check",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "idea",
+                    "color": "muted",
+                    "icon": "star",
+                    "fill": "outline",
+                    "words": "Idea",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "risk",
+                    "color": "progress",
+                    "icon": "triangle-alert",
+                    "fill": "outline",
+                    "words": "Risk",
+                    "letters": "R"
+                },
+                {
+                    "kind": "type",
+                    "value": "limit",
+                    "color": "progress",
+                    "icon": "gauge",
+                    "fill": "outline",
+                    "words": "Limit",
+                    "letters": "L"
+                },
+                {
+                    "kind": "type",
+                    "value": "todo",
+                    "color": "neutral",
+                    "icon": "sticky-note",
+                    "fill": "outline",
+                    "words": "Todo",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "release-note",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "outline",
+                    "words": "Release note",
+                    "letters": "RN"
+                },
+                {
+                    "kind": "severity",
+                    "value": "critical",
+                    "color": "chart-4",
+                    "icon": "chevrons-up",
+                    "fill": "outline",
+                    "words": "Critical",
+                    "letters": "C"
+                },
+                {
+                    "kind": "severity",
+                    "value": "high",
+                    "color": "progress",
+                    "icon": "chevron-up",
+                    "fill": "outline",
+                    "words": "High",
+                    "letters": "H"
+                },
+                {
+                    "kind": "severity",
+                    "value": "medium",
+                    "color": "neutral",
+                    "icon": "equal",
+                    "fill": "outline",
+                    "words": "Medium",
+                    "letters": "M"
+                },
+                {
+                    "kind": "severity",
+                    "value": "low",
+                    "color": "mix-2",
+                    "icon": "zap",
+                    "fill": "outline",
+                    "words": "Low",
+                    "letters": "L"
+                },
+                {
+                    "kind": "severity",
+                    "value": "urgent",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "outline",
+                    "words": "Urgent",
+                    "letters": "U"
+                },
+                {
+                    "kind": "project",
+                    "value": "atlas-web",
+                    "color": "chart-4",
+                    "icon": "rocket",
+                    "fill": "outline",
+                    "words": "atlas-web",
+                    "letters": "AW"
+                },
+                {
+                    "kind": "project",
+                    "value": "infra",
+                    "color": "mix-1",
+                    "icon": "letters",
+                    "fill": "outline",
+                    "words": "infra",
+                    "letters": "I"
+                }
+            ]
+        },
+        {
+            "name": "four projects against three free colours",
+            "doc": {
+                "v": 1,
+                "kinds": {
+                    "type": {},
+                    "severity": {},
+                    "project": {}
+                }
+            },
+            "projects": [
+                "atlas-web",
+                "atlas-api",
+                "infra",
+                "beacon"
+            ],
+            "fill": "plain",
+            "looks": [
+                {
+                    "kind": "type",
+                    "value": "epic",
+                    "color": "info",
+                    "icon": "layers",
+                    "fill": "plain",
+                    "words": "Epic",
+                    "letters": "E"
+                },
+                {
+                    "kind": "type",
+                    "value": "handoff",
+                    "color": "info",
+                    "icon": "arrow-right-left",
+                    "fill": "plain",
+                    "words": "Handoff",
+                    "letters": "H"
+                },
+                {
+                    "kind": "type",
+                    "value": "feature",
+                    "color": "neutral",
+                    "icon": "puzzle",
+                    "fill": "plain",
+                    "words": "Feature",
+                    "letters": "F"
+                },
+                {
+                    "kind": "type",
+                    "value": "bug",
+                    "color": "chart-4",
+                    "icon": "bug",
+                    "fill": "plain",
+                    "words": "Bug",
+                    "letters": "B"
+                },
+                {
+                    "kind": "type",
+                    "value": "incident",
+                    "color": "chart-4",
+                    "icon": "siren",
+                    "fill": "plain",
+                    "words": "Incident",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "task",
+                    "color": "neutral",
+                    "icon": "clipboard-list",
+                    "fill": "plain",
+                    "words": "Task",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "test",
+                    "color": "neutral",
+                    "icon": "flask-conical",
+                    "fill": "plain",
+                    "words": "Test",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "cleanup",
+                    "color": "muted",
+                    "icon": "brush",
+                    "fill": "plain",
+                    "words": "Cleanup",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "check",
+                    "color": "neutral",
+                    "icon": "list-checks",
+                    "fill": "plain",
+                    "words": "Check",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "idea",
+                    "color": "muted",
+                    "icon": "lightbulb",
+                    "fill": "plain",
+                    "words": "Idea",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "risk",
+                    "color": "progress",
+                    "icon": "triangle-alert",
+                    "fill": "plain",
+                    "words": "Risk",
+                    "letters": "R"
+                },
+                {
+                    "kind": "type",
+                    "value": "limit",
+                    "color": "progress",
+                    "icon": "gauge",
+                    "fill": "plain",
+                    "words": "Limit",
+                    "letters": "L"
+                },
+                {
+                    "kind": "type",
+                    "value": "todo",
+                    "color": "neutral",
+                    "icon": "sticky-note",
+                    "fill": "plain",
+                    "words": "Todo",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "release-note",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "plain",
+                    "words": "Release note",
+                    "letters": "RN"
+                },
+                {
+                    "kind": "severity",
+                    "value": "critical",
+                    "color": "chart-4",
+                    "icon": "chevrons-up",
+                    "fill": "plain",
+                    "words": "Critical",
+                    "letters": "C"
+                },
+                {
+                    "kind": "severity",
+                    "value": "high",
+                    "color": "progress",
+                    "icon": "chevron-up",
+                    "fill": "plain",
+                    "words": "High",
+                    "letters": "H"
+                },
+                {
+                    "kind": "severity",
+                    "value": "medium",
+                    "color": "neutral",
+                    "icon": "equal",
+                    "fill": "plain",
+                    "words": "Medium",
+                    "letters": "M"
+                },
+                {
+                    "kind": "severity",
+                    "value": "low",
+                    "color": "muted",
+                    "icon": "chevron-down",
+                    "fill": "plain",
+                    "words": "Low",
+                    "letters": "L"
+                },
+                {
+                    "kind": "severity",
+                    "value": "urgent",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "plain",
+                    "words": "Urgent",
+                    "letters": "U"
+                },
+                {
+                    "kind": "project",
+                    "value": "atlas-web",
+                    "color": "chart-3",
+                    "icon": "letters",
+                    "fill": "plain",
+                    "words": "atlas-web",
+                    "letters": "AW"
+                },
+                {
+                    "kind": "project",
+                    "value": "atlas-api",
+                    "color": "mix-2",
+                    "icon": "letters",
+                    "fill": "plain",
+                    "words": "atlas-api",
+                    "letters": "AA"
+                },
+                {
+                    "kind": "project",
+                    "value": "infra",
+                    "color": "mix-1",
+                    "icon": "letters",
+                    "fill": "plain",
+                    "words": "infra",
+                    "letters": "I"
+                },
+                {
+                    "kind": "project",
+                    "value": "beacon",
+                    "color": "mix-1",
+                    "icon": "letters",
+                    "fill": "plain",
+                    "words": "beacon",
+                    "letters": "B"
+                }
+            ]
+        },
+        {
+            "name": "a project colour a person gave to a type (Z-03)",
+            "doc": {
+                "v": 1,
+                "kinds": {
+                    "type": {
+                        "bug": {
+                            "color": "chart-3"
+                        }
+                    },
+                    "severity": {},
+                    "project": {}
+                }
+            },
+            "projects": [
+                "infra",
+                "atlas-web",
+                "atlas-api"
+            ],
+            "fill": "solid",
+            "looks": [
+                {
+                    "kind": "type",
+                    "value": "epic",
+                    "color": "info",
+                    "icon": "layers",
+                    "fill": "solid",
+                    "words": "Epic",
+                    "letters": "E"
+                },
+                {
+                    "kind": "type",
+                    "value": "handoff",
+                    "color": "info",
+                    "icon": "arrow-right-left",
+                    "fill": "solid",
+                    "words": "Handoff",
+                    "letters": "H"
+                },
+                {
+                    "kind": "type",
+                    "value": "feature",
+                    "color": "neutral",
+                    "icon": "puzzle",
+                    "fill": "solid",
+                    "words": "Feature",
+                    "letters": "F"
+                },
+                {
+                    "kind": "type",
+                    "value": "bug",
+                    "color": "chart-3",
+                    "icon": "bug",
+                    "fill": "solid",
+                    "words": "Bug",
+                    "letters": "B"
+                },
+                {
+                    "kind": "type",
+                    "value": "incident",
+                    "color": "chart-4",
+                    "icon": "siren",
+                    "fill": "solid",
+                    "words": "Incident",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "task",
+                    "color": "neutral",
+                    "icon": "clipboard-list",
+                    "fill": "solid",
+                    "words": "Task",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "test",
+                    "color": "neutral",
+                    "icon": "flask-conical",
+                    "fill": "solid",
+                    "words": "Test",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "cleanup",
+                    "color": "muted",
+                    "icon": "brush",
+                    "fill": "solid",
+                    "words": "Cleanup",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "check",
+                    "color": "neutral",
+                    "icon": "list-checks",
+                    "fill": "solid",
+                    "words": "Check",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "idea",
+                    "color": "muted",
+                    "icon": "lightbulb",
+                    "fill": "solid",
+                    "words": "Idea",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "risk",
+                    "color": "progress",
+                    "icon": "triangle-alert",
+                    "fill": "solid",
+                    "words": "Risk",
+                    "letters": "R"
+                },
+                {
+                    "kind": "type",
+                    "value": "limit",
+                    "color": "progress",
+                    "icon": "gauge",
+                    "fill": "solid",
+                    "words": "Limit",
+                    "letters": "L"
+                },
+                {
+                    "kind": "type",
+                    "value": "todo",
+                    "color": "neutral",
+                    "icon": "sticky-note",
+                    "fill": "solid",
+                    "words": "Todo",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "release-note",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "solid",
+                    "words": "Release note",
+                    "letters": "RN"
+                },
+                {
+                    "kind": "severity",
+                    "value": "critical",
+                    "color": "chart-4",
+                    "icon": "chevrons-up",
+                    "fill": "solid",
+                    "words": "Critical",
+                    "letters": "C"
+                },
+                {
+                    "kind": "severity",
+                    "value": "high",
+                    "color": "progress",
+                    "icon": "chevron-up",
+                    "fill": "solid",
+                    "words": "High",
+                    "letters": "H"
+                },
+                {
+                    "kind": "severity",
+                    "value": "medium",
+                    "color": "neutral",
+                    "icon": "equal",
+                    "fill": "solid",
+                    "words": "Medium",
+                    "letters": "M"
+                },
+                {
+                    "kind": "severity",
+                    "value": "low",
+                    "color": "muted",
+                    "icon": "chevron-down",
+                    "fill": "solid",
+                    "words": "Low",
+                    "letters": "L"
+                },
+                {
+                    "kind": "severity",
+                    "value": "urgent",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "solid",
+                    "words": "Urgent",
+                    "letters": "U"
+                },
+                {
+                    "kind": "project",
+                    "value": "infra",
+                    "color": "mix-2",
+                    "icon": "letters",
+                    "fill": "solid",
+                    "words": "infra",
+                    "letters": "I"
+                },
+                {
+                    "kind": "project",
+                    "value": "atlas-web",
+                    "color": "mix-1",
+                    "icon": "letters",
+                    "fill": "solid",
+                    "words": "atlas-web",
+                    "letters": "AW"
+                },
+                {
+                    "kind": "project",
+                    "value": "atlas-api",
+                    "color": "mix-2",
+                    "icon": "letters",
+                    "fill": "solid",
+                    "words": "atlas-api",
+                    "letters": "AA"
+                }
+            ]
+        },
+        {
+            "name": "a tone that paints like a project colour counts as that colour",
+            "doc": {
+                "v": 1,
+                "kinds": {
+                    "type": {},
+                    "severity": {
+                        "high": {
+                            "color": "success"
+                        }
+                    },
+                    "project": {}
+                }
+            },
+            "projects": [
+                "infra",
+                "atlas-web",
+                "atlas-api",
+                "comet",
+                "delta-ops"
+            ],
+            "fill": "soft",
+            "looks": [
+                {
+                    "kind": "type",
+                    "value": "epic",
+                    "color": "info",
+                    "icon": "layers",
+                    "fill": "soft",
+                    "words": "Epic",
+                    "letters": "E"
+                },
+                {
+                    "kind": "type",
+                    "value": "handoff",
+                    "color": "info",
+                    "icon": "arrow-right-left",
+                    "fill": "soft",
+                    "words": "Handoff",
+                    "letters": "H"
+                },
+                {
+                    "kind": "type",
+                    "value": "feature",
+                    "color": "neutral",
+                    "icon": "puzzle",
+                    "fill": "soft",
+                    "words": "Feature",
+                    "letters": "F"
+                },
+                {
+                    "kind": "type",
+                    "value": "bug",
+                    "color": "chart-4",
+                    "icon": "bug",
+                    "fill": "soft",
+                    "words": "Bug",
+                    "letters": "B"
+                },
+                {
+                    "kind": "type",
+                    "value": "incident",
+                    "color": "chart-4",
+                    "icon": "siren",
+                    "fill": "soft",
+                    "words": "Incident",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "task",
+                    "color": "neutral",
+                    "icon": "clipboard-list",
+                    "fill": "soft",
+                    "words": "Task",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "test",
+                    "color": "neutral",
+                    "icon": "flask-conical",
+                    "fill": "soft",
+                    "words": "Test",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "cleanup",
+                    "color": "muted",
+                    "icon": "brush",
+                    "fill": "soft",
+                    "words": "Cleanup",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "check",
+                    "color": "neutral",
+                    "icon": "list-checks",
+                    "fill": "soft",
+                    "words": "Check",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "idea",
+                    "color": "muted",
+                    "icon": "lightbulb",
+                    "fill": "soft",
+                    "words": "Idea",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "risk",
+                    "color": "progress",
+                    "icon": "triangle-alert",
+                    "fill": "soft",
+                    "words": "Risk",
+                    "letters": "R"
+                },
+                {
+                    "kind": "type",
+                    "value": "limit",
+                    "color": "progress",
+                    "icon": "gauge",
+                    "fill": "soft",
+                    "words": "Limit",
+                    "letters": "L"
+                },
+                {
+                    "kind": "type",
+                    "value": "todo",
+                    "color": "neutral",
+                    "icon": "sticky-note",
+                    "fill": "soft",
+                    "words": "Todo",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "release-note",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "soft",
+                    "words": "Release note",
+                    "letters": "RN"
+                },
+                {
+                    "kind": "severity",
+                    "value": "critical",
+                    "color": "chart-4",
+                    "icon": "chevrons-up",
+                    "fill": "soft",
+                    "words": "Critical",
+                    "letters": "C"
+                },
+                {
+                    "kind": "severity",
+                    "value": "high",
+                    "color": "success",
+                    "icon": "chevron-up",
+                    "fill": "soft",
+                    "words": "High",
+                    "letters": "H"
+                },
+                {
+                    "kind": "severity",
+                    "value": "medium",
+                    "color": "neutral",
+                    "icon": "equal",
+                    "fill": "soft",
+                    "words": "Medium",
+                    "letters": "M"
+                },
+                {
+                    "kind": "severity",
+                    "value": "low",
+                    "color": "muted",
+                    "icon": "chevron-down",
+                    "fill": "soft",
+                    "words": "Low",
+                    "letters": "L"
+                },
+                {
+                    "kind": "severity",
+                    "value": "urgent",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "soft",
+                    "words": "Urgent",
+                    "letters": "U"
+                },
+                {
+                    "kind": "project",
+                    "value": "infra",
+                    "color": "mix-2",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "infra",
+                    "letters": "I"
+                },
+                {
+                    "kind": "project",
+                    "value": "atlas-web",
+                    "color": "mix-1",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "atlas-web",
+                    "letters": "AW"
+                },
+                {
+                    "kind": "project",
+                    "value": "atlas-api",
+                    "color": "mix-2",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "atlas-api",
+                    "letters": "AA"
+                },
+                {
+                    "kind": "project",
+                    "value": "comet",
+                    "color": "mix-2",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "comet",
+                    "letters": "C"
+                },
+                {
+                    "kind": "project",
+                    "value": "delta-ops",
+                    "color": "mix-1",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "delta-ops",
+                    "letters": "DO"
+                }
+            ]
+        },
+        {
+            "name": "every project colour worn by a type, so the projects take all three again",
+            "doc": {
+                "v": 1,
+                "kinds": {
+                    "type": {
+                        "bug": {
+                            "color": "chart-3"
+                        },
+                        "task": {
+                            "color": "mix-1"
+                        },
+                        "epic": {
+                            "color": "mix-2"
+                        }
+                    },
+                    "severity": {},
+                    "project": {}
+                }
+            },
+            "projects": [
+                "infra",
+                "atlas-web"
+            ],
+            "fill": "soft",
+            "looks": [
+                {
+                    "kind": "type",
+                    "value": "epic",
+                    "color": "mix-2",
+                    "icon": "layers",
+                    "fill": "soft",
+                    "words": "Epic",
+                    "letters": "E"
+                },
+                {
+                    "kind": "type",
+                    "value": "handoff",
+                    "color": "info",
+                    "icon": "arrow-right-left",
+                    "fill": "soft",
+                    "words": "Handoff",
+                    "letters": "H"
+                },
+                {
+                    "kind": "type",
+                    "value": "feature",
+                    "color": "neutral",
+                    "icon": "puzzle",
+                    "fill": "soft",
+                    "words": "Feature",
+                    "letters": "F"
+                },
+                {
+                    "kind": "type",
+                    "value": "bug",
+                    "color": "chart-3",
+                    "icon": "bug",
+                    "fill": "soft",
+                    "words": "Bug",
+                    "letters": "B"
+                },
+                {
+                    "kind": "type",
+                    "value": "incident",
+                    "color": "chart-4",
+                    "icon": "siren",
+                    "fill": "soft",
+                    "words": "Incident",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "task",
+                    "color": "mix-1",
+                    "icon": "clipboard-list",
+                    "fill": "soft",
+                    "words": "Task",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "test",
+                    "color": "neutral",
+                    "icon": "flask-conical",
+                    "fill": "soft",
+                    "words": "Test",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "cleanup",
+                    "color": "muted",
+                    "icon": "brush",
+                    "fill": "soft",
+                    "words": "Cleanup",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "check",
+                    "color": "neutral",
+                    "icon": "list-checks",
+                    "fill": "soft",
+                    "words": "Check",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "idea",
+                    "color": "muted",
+                    "icon": "lightbulb",
+                    "fill": "soft",
+                    "words": "Idea",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "risk",
+                    "color": "progress",
+                    "icon": "triangle-alert",
+                    "fill": "soft",
+                    "words": "Risk",
+                    "letters": "R"
+                },
+                {
+                    "kind": "type",
+                    "value": "limit",
+                    "color": "progress",
+                    "icon": "gauge",
+                    "fill": "soft",
+                    "words": "Limit",
+                    "letters": "L"
+                },
+                {
+                    "kind": "type",
+                    "value": "todo",
+                    "color": "neutral",
+                    "icon": "sticky-note",
+                    "fill": "soft",
+                    "words": "Todo",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "release-note",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "soft",
+                    "words": "Release note",
+                    "letters": "RN"
+                },
+                {
+                    "kind": "severity",
+                    "value": "critical",
+                    "color": "chart-4",
+                    "icon": "chevrons-up",
+                    "fill": "soft",
+                    "words": "Critical",
+                    "letters": "C"
+                },
+                {
+                    "kind": "severity",
+                    "value": "high",
+                    "color": "progress",
+                    "icon": "chevron-up",
+                    "fill": "soft",
+                    "words": "High",
+                    "letters": "H"
+                },
+                {
+                    "kind": "severity",
+                    "value": "medium",
+                    "color": "neutral",
+                    "icon": "equal",
+                    "fill": "soft",
+                    "words": "Medium",
+                    "letters": "M"
+                },
+                {
+                    "kind": "severity",
+                    "value": "low",
+                    "color": "muted",
+                    "icon": "chevron-down",
+                    "fill": "soft",
+                    "words": "Low",
+                    "letters": "L"
+                },
+                {
+                    "kind": "severity",
+                    "value": "urgent",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "soft",
+                    "words": "Urgent",
+                    "letters": "U"
+                },
+                {
+                    "kind": "project",
+                    "value": "infra",
+                    "color": "mix-1",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "infra",
+                    "letters": "I"
+                },
+                {
+                    "kind": "project",
+                    "value": "atlas-web",
+                    "color": "mix-2",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "atlas-web",
+                    "letters": "AW"
+                }
+            ]
+        },
+        {
+            "name": "a stored document read field by field",
+            "doc": {
+                "v": 1,
+                "kinds": {
+                    "type": {
+                        "bug": {
+                            "color": "#ff0000",
+                            "icon": "bug",
+                            "fill": "glow"
+                        },
+                        "idea": {
+                            "color": "chart-2"
+                        },
+                        "task": "x"
+                    },
+                    "project": {
+                        "atlas-web": {
+                            "icon": "letters",
+                            "fill": "outline"
+                        },
+                        "ember": {
+                            "icon": "dot"
+                        }
+                    },
+                    "state": {
+                        "done": {
+                            "color": "success"
+                        }
+                    }
+                }
+            },
+            "projects": [
+                "atlas-web",
+                "ember"
+            ],
+            "fill": "soft",
+            "looks": [
+                {
+                    "kind": "type",
+                    "value": "epic",
+                    "color": "info",
+                    "icon": "layers",
+                    "fill": "soft",
+                    "words": "Epic",
+                    "letters": "E"
+                },
+                {
+                    "kind": "type",
+                    "value": "handoff",
+                    "color": "info",
+                    "icon": "arrow-right-left",
+                    "fill": "soft",
+                    "words": "Handoff",
+                    "letters": "H"
+                },
+                {
+                    "kind": "type",
+                    "value": "feature",
+                    "color": "neutral",
+                    "icon": "puzzle",
+                    "fill": "soft",
+                    "words": "Feature",
+                    "letters": "F"
+                },
+                {
+                    "kind": "type",
+                    "value": "bug",
+                    "color": "chart-4",
+                    "icon": "bug",
+                    "fill": "soft",
+                    "words": "Bug",
+                    "letters": "B"
+                },
+                {
+                    "kind": "type",
+                    "value": "incident",
+                    "color": "chart-4",
+                    "icon": "siren",
+                    "fill": "soft",
+                    "words": "Incident",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "task",
+                    "color": "neutral",
+                    "icon": "clipboard-list",
+                    "fill": "soft",
+                    "words": "Task",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "test",
+                    "color": "neutral",
+                    "icon": "flask-conical",
+                    "fill": "soft",
+                    "words": "Test",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "cleanup",
+                    "color": "muted",
+                    "icon": "brush",
+                    "fill": "soft",
+                    "words": "Cleanup",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "check",
+                    "color": "neutral",
+                    "icon": "list-checks",
+                    "fill": "soft",
+                    "words": "Check",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "idea",
+                    "color": "chart-2",
+                    "icon": "lightbulb",
+                    "fill": "soft",
+                    "words": "Idea",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "risk",
+                    "color": "progress",
+                    "icon": "triangle-alert",
+                    "fill": "soft",
+                    "words": "Risk",
+                    "letters": "R"
+                },
+                {
+                    "kind": "type",
+                    "value": "limit",
+                    "color": "progress",
+                    "icon": "gauge",
+                    "fill": "soft",
+                    "words": "Limit",
+                    "letters": "L"
+                },
+                {
+                    "kind": "type",
+                    "value": "todo",
+                    "color": "neutral",
+                    "icon": "sticky-note",
+                    "fill": "soft",
+                    "words": "Todo",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "release-note",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "soft",
+                    "words": "Release note",
+                    "letters": "RN"
+                },
+                {
+                    "kind": "severity",
+                    "value": "critical",
+                    "color": "chart-4",
+                    "icon": "chevrons-up",
+                    "fill": "soft",
+                    "words": "Critical",
+                    "letters": "C"
+                },
+                {
+                    "kind": "severity",
+                    "value": "high",
+                    "color": "progress",
+                    "icon": "chevron-up",
+                    "fill": "soft",
+                    "words": "High",
+                    "letters": "H"
+                },
+                {
+                    "kind": "severity",
+                    "value": "medium",
+                    "color": "neutral",
+                    "icon": "equal",
+                    "fill": "soft",
+                    "words": "Medium",
+                    "letters": "M"
+                },
+                {
+                    "kind": "severity",
+                    "value": "low",
+                    "color": "muted",
+                    "icon": "chevron-down",
+                    "fill": "soft",
+                    "words": "Low",
+                    "letters": "L"
+                },
+                {
+                    "kind": "severity",
+                    "value": "urgent",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "soft",
+                    "words": "Urgent",
+                    "letters": "U"
+                },
+                {
+                    "kind": "project",
+                    "value": "atlas-web",
+                    "color": "mix-2",
+                    "icon": "letters",
+                    "fill": "outline",
+                    "words": "atlas-web",
+                    "letters": "AW"
+                },
+                {
+                    "kind": "project",
+                    "value": "ember",
+                    "color": "mix-1",
+                    "icon": "dot",
+                    "fill": "soft",
+                    "words": "ember",
+                    "letters": "E"
+                }
+            ]
+        },
+        {
+            "name": "a bare kinds map of an older build",
+            "doc": {
+                "severity": {
+                    "low": {
+                        "icon": "zap"
+                    }
+                },
+                "type": {
+                    "chore": {
+                        "color": "warn",
+                        "icon": "none"
+                    }
+                }
+            },
+            "projects": [
+                "GenesisTools"
+            ],
+            "fill": "soft",
+            "looks": [
+                {
+                    "kind": "type",
+                    "value": "epic",
+                    "color": "info",
+                    "icon": "layers",
+                    "fill": "soft",
+                    "words": "Epic",
+                    "letters": "E"
+                },
+                {
+                    "kind": "type",
+                    "value": "handoff",
+                    "color": "info",
+                    "icon": "arrow-right-left",
+                    "fill": "soft",
+                    "words": "Handoff",
+                    "letters": "H"
+                },
+                {
+                    "kind": "type",
+                    "value": "feature",
+                    "color": "neutral",
+                    "icon": "puzzle",
+                    "fill": "soft",
+                    "words": "Feature",
+                    "letters": "F"
+                },
+                {
+                    "kind": "type",
+                    "value": "bug",
+                    "color": "chart-4",
+                    "icon": "bug",
+                    "fill": "soft",
+                    "words": "Bug",
+                    "letters": "B"
+                },
+                {
+                    "kind": "type",
+                    "value": "incident",
+                    "color": "chart-4",
+                    "icon": "siren",
+                    "fill": "soft",
+                    "words": "Incident",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "task",
+                    "color": "neutral",
+                    "icon": "clipboard-list",
+                    "fill": "soft",
+                    "words": "Task",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "test",
+                    "color": "neutral",
+                    "icon": "flask-conical",
+                    "fill": "soft",
+                    "words": "Test",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "cleanup",
+                    "color": "muted",
+                    "icon": "brush",
+                    "fill": "soft",
+                    "words": "Cleanup",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "check",
+                    "color": "neutral",
+                    "icon": "list-checks",
+                    "fill": "soft",
+                    "words": "Check",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "idea",
+                    "color": "muted",
+                    "icon": "lightbulb",
+                    "fill": "soft",
+                    "words": "Idea",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "risk",
+                    "color": "progress",
+                    "icon": "triangle-alert",
+                    "fill": "soft",
+                    "words": "Risk",
+                    "letters": "R"
+                },
+                {
+                    "kind": "type",
+                    "value": "limit",
+                    "color": "progress",
+                    "icon": "gauge",
+                    "fill": "soft",
+                    "words": "Limit",
+                    "letters": "L"
+                },
+                {
+                    "kind": "type",
+                    "value": "todo",
+                    "color": "neutral",
+                    "icon": "sticky-note",
+                    "fill": "soft",
+                    "words": "Todo",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "release-note",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "soft",
+                    "words": "Release note",
+                    "letters": "RN"
+                },
+                {
+                    "kind": "type",
+                    "value": "chore",
+                    "color": "warn",
+                    "icon": "none",
+                    "fill": "soft",
+                    "words": "Chore",
+                    "letters": "C"
+                },
+                {
+                    "kind": "severity",
+                    "value": "critical",
+                    "color": "chart-4",
+                    "icon": "chevrons-up",
+                    "fill": "soft",
+                    "words": "Critical",
+                    "letters": "C"
+                },
+                {
+                    "kind": "severity",
+                    "value": "high",
+                    "color": "progress",
+                    "icon": "chevron-up",
+                    "fill": "soft",
+                    "words": "High",
+                    "letters": "H"
+                },
+                {
+                    "kind": "severity",
+                    "value": "medium",
+                    "color": "neutral",
+                    "icon": "equal",
+                    "fill": "soft",
+                    "words": "Medium",
+                    "letters": "M"
+                },
+                {
+                    "kind": "severity",
+                    "value": "low",
+                    "color": "muted",
+                    "icon": "zap",
+                    "fill": "soft",
+                    "words": "Low",
+                    "letters": "L"
+                },
+                {
+                    "kind": "severity",
+                    "value": "urgent",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "soft",
+                    "words": "Urgent",
+                    "letters": "U"
+                },
+                {
+                    "kind": "project",
+                    "value": "GenesisTools",
+                    "color": "chart-3",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "GenesisTools",
+                    "letters": "GT"
+                }
+            ]
+        },
+        {
+            "name": "names with case, outer spaces and letters beyond ASCII",
+            "doc": "broken",
+            "projects": [
+                " Atlas-Web ",
+                "Údržba",
+                "fjord-app",
+                "GenesisTools",
+                "harbor_2026"
+            ],
+            "fill": "soft",
+            "looks": [
+                {
+                    "kind": "type",
+                    "value": "epic",
+                    "color": "info",
+                    "icon": "layers",
+                    "fill": "soft",
+                    "words": "Epic",
+                    "letters": "E"
+                },
+                {
+                    "kind": "type",
+                    "value": "handoff",
+                    "color": "info",
+                    "icon": "arrow-right-left",
+                    "fill": "soft",
+                    "words": "Handoff",
+                    "letters": "H"
+                },
+                {
+                    "kind": "type",
+                    "value": "feature",
+                    "color": "neutral",
+                    "icon": "puzzle",
+                    "fill": "soft",
+                    "words": "Feature",
+                    "letters": "F"
+                },
+                {
+                    "kind": "type",
+                    "value": "bug",
+                    "color": "chart-4",
+                    "icon": "bug",
+                    "fill": "soft",
+                    "words": "Bug",
+                    "letters": "B"
+                },
+                {
+                    "kind": "type",
+                    "value": "incident",
+                    "color": "chart-4",
+                    "icon": "siren",
+                    "fill": "soft",
+                    "words": "Incident",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "task",
+                    "color": "neutral",
+                    "icon": "clipboard-list",
+                    "fill": "soft",
+                    "words": "Task",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "test",
+                    "color": "neutral",
+                    "icon": "flask-conical",
+                    "fill": "soft",
+                    "words": "Test",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "cleanup",
+                    "color": "muted",
+                    "icon": "brush",
+                    "fill": "soft",
+                    "words": "Cleanup",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "check",
+                    "color": "neutral",
+                    "icon": "list-checks",
+                    "fill": "soft",
+                    "words": "Check",
+                    "letters": "C"
+                },
+                {
+                    "kind": "type",
+                    "value": "idea",
+                    "color": "muted",
+                    "icon": "lightbulb",
+                    "fill": "soft",
+                    "words": "Idea",
+                    "letters": "I"
+                },
+                {
+                    "kind": "type",
+                    "value": "risk",
+                    "color": "progress",
+                    "icon": "triangle-alert",
+                    "fill": "soft",
+                    "words": "Risk",
+                    "letters": "R"
+                },
+                {
+                    "kind": "type",
+                    "value": "limit",
+                    "color": "progress",
+                    "icon": "gauge",
+                    "fill": "soft",
+                    "words": "Limit",
+                    "letters": "L"
+                },
+                {
+                    "kind": "type",
+                    "value": "todo",
+                    "color": "neutral",
+                    "icon": "sticky-note",
+                    "fill": "soft",
+                    "words": "Todo",
+                    "letters": "T"
+                },
+                {
+                    "kind": "type",
+                    "value": "release-note",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "soft",
+                    "words": "Release note",
+                    "letters": "RN"
+                },
+                {
+                    "kind": "severity",
+                    "value": "critical",
+                    "color": "chart-4",
+                    "icon": "chevrons-up",
+                    "fill": "soft",
+                    "words": "Critical",
+                    "letters": "C"
+                },
+                {
+                    "kind": "severity",
+                    "value": "high",
+                    "color": "progress",
+                    "icon": "chevron-up",
+                    "fill": "soft",
+                    "words": "High",
+                    "letters": "H"
+                },
+                {
+                    "kind": "severity",
+                    "value": "medium",
+                    "color": "neutral",
+                    "icon": "equal",
+                    "fill": "soft",
+                    "words": "Medium",
+                    "letters": "M"
+                },
+                {
+                    "kind": "severity",
+                    "value": "low",
+                    "color": "muted",
+                    "icon": "chevron-down",
+                    "fill": "soft",
+                    "words": "Low",
+                    "letters": "L"
+                },
+                {
+                    "kind": "severity",
+                    "value": "urgent",
+                    "color": "neutral",
+                    "icon": "circle",
+                    "fill": "soft",
+                    "words": "Urgent",
+                    "letters": "U"
+                },
+                {
+                    "kind": "project",
+                    "value": " Atlas-Web ",
+                    "color": "mix-2",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": " Atlas-Web ",
+                    "letters": "AW"
+                },
+                {
+                    "kind": "project",
+                    "value": "Údržba",
+                    "color": "chart-3",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "Údržba",
+                    "letters": "Ú"
+                },
+                {
+                    "kind": "project",
+                    "value": "fjord-app",
+                    "color": "mix-1",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "fjord-app",
+                    "letters": "FA"
+                },
+                {
+                    "kind": "project",
+                    "value": "GenesisTools",
+                    "color": "chart-3",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "GenesisTools",
+                    "letters": "GT"
+                },
+                {
+                    "kind": "project",
+                    "value": "harbor_2026",
+                    "color": "mix-2",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "harbor_2026",
+                    "letters": "H2"
+                },
+                {
+                    "kind": "project",
+                    "value": "atlas-web",
+                    "color": "mix-2",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "atlas-web",
+                    "letters": "AW"
+                },
+                {
+                    "kind": "project",
+                    "value": "a project nobody listed",
+                    "color": "mix-1",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "a project nobody listed",
+                    "letters": "AP"
+                },
+                {
+                    "kind": "project",
+                    "value": "ŽlutýKůň",
+                    "color": "mix-1",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "ŽlutýKůň",
+                    "letters": "ŽK"
+                },
+                {
+                    "kind": "project",
+                    "value": "---",
+                    "color": "mix-1",
+                    "icon": "letters",
+                    "fill": "soft",
+                    "words": "---",
+                    "letters": "?"
+                }
+            ]
+        }
+    ]
+}
