@@ -27,8 +27,8 @@ import { CAPTURE_FILE_MODE } from "@genesiscz/utils/screen-recorder/frame-output
 import { RECORDING_MANIFEST } from "@genesiscz/utils/screen-recorder/library";
 import { atomicWriteFileStreamed } from "@genesiscz/utils/storage/atomic-file";
 import pLimit from "p-limit";
-import { FRAME_INDEX_FILE, OCR_FILE, ocrBacklog, SOURCE_FRAME_FILE } from "./frame-index";
-import { OCR_PID_FILE } from "./ocr-worker";
+import { FRAME_INDEX_FILE, failedOcrRowsDue, OCR_FILE, ocrBacklog, SOURCE_FRAME_FILE } from "./frame-index";
+import { OCR_MAX_ATTEMPTS, OCR_PID_FILE } from "./ocr-worker";
 import { errorText, readRecorderState } from "./recorder-shared";
 
 const { log } = logger.scoped("meetings-frame-compress");
@@ -100,8 +100,9 @@ function sizeOf(path: string): number {
 
 /**
  * What the pass would do with a meeting: its JPEG and PNG frames, or why it waits. A meeting is ready once its
- * recorder stopped, no OCR worker holds it, every kept frame has its OCR row (the text is read from the recorder's
- * own picture, never from the smaller one), and its capture is `afterMinutes` old (absent: no wait).
+ * recorder stopped, no OCR worker holds it, every kept frame has its OCR row and no failed read has a try left (the
+ * text is read from the recorder's own picture, never from the smaller one), and its capture is `afterMinutes` old
+ * (absent: no wait).
  */
 export function planFrameCompression({
     store,
@@ -140,7 +141,7 @@ export function planFrameCompression({
         return { ...plan, skip: "ocr-running" };
     }
 
-    if (ocrBacklog(folder).length > 0) {
+    if (ocrBacklog(folder).length > 0 || failedOcrRowsDue(join(folder, OCR_FILE), OCR_MAX_ATTEMPTS) > 0) {
         return { ...plan, skip: "ocr-pending" };
     }
 
