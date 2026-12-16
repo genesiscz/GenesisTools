@@ -134,6 +134,6 @@ export class ProbeSession {
             }
             this.cache.set(r.key, structuredClone(result));
         }
-        return { ...result, ...cost, outputDigest: sha256Json(result) };
+        return { ...cost, ...result, outputDigest: sha256Json(result) };
     }
 }

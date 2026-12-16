@@ -312,6 +312,24 @@ async function main() {
         return arg;
     };
     switch (positionals[0]) {
+        case "probe": {
+            const { compareAcoustics } = await import("./regression-probe");
+            const { EMBEDDING_MODEL, SEGMENTATION_MODEL } = await import(
+                "@genesiscz/utils/ai/local/runtimes/sherpa/models"
+            );
+            const report = await compareAcoustics({
+                embedding: EMBEDDING_MODEL.file,
+                segmentation: SEGMENTATION_MODEL.file,
+            });
+            writeReceipt(need("out"), report);
+            assert.ok(report.repeatable, "unstable sampler control");
+            return report.arms.map(({ name, kind, keptSamples, contaminatedSamples }) => ({
+                name,
+                kind,
+                keptSamples,
+                contaminatedSamples,
+            }));
+        }
         case "inspect": {
             const { files, ...summary } = await inspectInventory(need("inventory"));
             return { ...summary, total: files.length, unique: new Set(files.map((x) => x.sha256)).size };
@@ -360,7 +378,7 @@ async function main() {
             return { repeats: report.runs.length, hash: report.runs[0]?.semanticHash };
         }
         default:
-            throw new Error("use inspect, freeze, archive, compare or self-test");
+            throw new Error("use inspect, freeze, archive, probe, compare or self-test");
     }
 }
 const result = await main();
