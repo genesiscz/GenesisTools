@@ -7,7 +7,7 @@ import { embedVoiceWindows } from "../embedding/encode";
 import type { AttributionMode } from "../evidence/attribution";
 import type { IdentityMatcher } from "../identity/matching";
 import { matchers } from "../identity/registry";
-import type { LearningSupport } from "../learning/profile-view";
+import { libraries } from "../learning/registry";
 import { reviewPolicies } from "../review/registry";
 import { samplers } from "../sampling/registry";
 import { clocks } from "../signal/clock";
@@ -61,11 +61,7 @@ export const meetingParts = defineMeetingParts({
         contextual: () => ({ select: (context) => context.terms }),
     }),
     review: reviewPolicies,
-    learn: defineMeetingPart<LearningSupport["policy"]>()({
-        current: () => "current",
-        "meeting-only": () => "meeting-only",
-        verified: () => "verified",
-    }),
+    learn: libraries,
     publish: defineMeetingPart<Publication>()({
         authored: () => ({
             build() {

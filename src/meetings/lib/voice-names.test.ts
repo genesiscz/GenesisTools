@@ -1028,7 +1028,8 @@ test("X6 saves only opted-in voice support, compares the frozen library and refu
 });
 
 test("E10 preview consumes verified journal support, keeps refusals and withholds a missing proof", async () => {
-    const { learningMaterialDigest, readLearningSnapshot } = await import("./engine/learning/profile-view");
+    const { learningMaterialDigest } = await import("./engine/learning/material");
+    const { readLearningSnapshot } = await import("./engine/learning/profile-view");
     const project = "verified-fixture";
     const { store, opened, record } = await sampledMeeting(project);
     const training = await store.create(

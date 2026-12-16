@@ -16,17 +16,17 @@ import {
     type VoiceLibrarySnapshot,
     type VoiceOwner,
     type VoiceSample,
-    voicePrintSchema,
 } from "@genesiscz/utils/meetings/voice-library";
 import { z } from "zod";
 import type { JournalEntry } from "../../decision-actions";
 import { DecisionJournal } from "../../decision-journal";
-import { journalVoices } from "../../voice-samples";
 import { sampleVoiceWindows } from "../sampling/registry";
 import type { VoiceSamplingInput } from "../sampling/VoiceSampler";
 import { channelForSeat } from "../signal/channel";
 import { type PieceClockMap, transcriptToSamples } from "../signal/clock";
-import { type AuthorityInput, authorityAt } from "./authority";
+import type { AuthorityInput } from "./authority";
+import { learningMaterialDigest } from "./material";
+import { libraries } from "./registry";
 
 /** Evidence from an independent check of this physical clip, not an inference from its owner's name. */
 export interface LearningProof {
@@ -35,18 +35,6 @@ export interface LearningProof {
     checkedAt: string;
     route: "verified" | "unknown";
     speech: "single" | "mixed" | "unknown";
-}
-
-export function learningMaterialDigest(sample: VoiceSample, model: string) {
-    return sha256Json([
-        model,
-        sample.id,
-        sample.owner,
-        sample.project,
-        voicePrintSchema.parse(sample),
-        sample.source,
-        sourceClockMs(sample.source),
-    ]);
 }
 
 /** Replay the whole saved cut against an independent mask. A clean sub-window never approves its parent clip. */
@@ -114,7 +102,7 @@ interface Selection {
     ratifications?: AuthorityInput["ratifications"];
 }
 
-interface FrozenLearning extends Selection {
+export interface FrozenLearning extends Selection {
     /** Supply the actual point-in-time library, including the then-current directory and refusals. */
     view: VoiceLibrarySnapshot;
     asOf: string;
@@ -123,9 +111,7 @@ interface FrozenLearning extends Selection {
 
 function selected(input: Pick<FrozenLearning, "view" | "project" | "meeting" | "scope" | "policy" | "owners">) {
     const pool = predictionPrints({ ...input, scope: input.scope ?? "project" }).samples;
-    return input.policy === "meeting-only"
-        ? pool.filter((sample) => sample.source.rootMeeting === input.meeting)
-        : pool;
+    return libraries.create(input.policy).select(pool, input.meeting);
 }
 
 /** Use the full eligible profile, including a previously absent rival, as the invalidation boundary.
@@ -251,68 +237,6 @@ export function currentProfileDigest(view: VoiceLibrarySnapshot, support: Learni
     );
 }
 
-function verifiedCheck(input: FrozenLearning) {
-    const { view, asOf, journals } = input;
-    const proofs = Map.groupBy(input.proofs, (row) => row.id);
-    const claims = authorityAt({ journal: journals, asOf, ratifications: input.ratifications });
-    const receipts = Map.groupBy(
-        view.library.receipts.filter((r) => r.kind === "learn" && r.active !== false),
-        (r) => (r.kind === "learn" ? r.id : "")
-    );
-    return (sample: VoiceSample) => {
-        const evidence = proofs.get(sample.id);
-        const proof = evidence?.[0];
-        if (
-            !proof ||
-            evidence?.length !== 1 ||
-            proof.digest !== learningMaterialDigest(sample, input.model) ||
-            !(Date.parse(proof.checkedAt) <= Date.parse(asOf))
-        ) {
-            return "missing-proof";
-        }
-        if (proof.route !== "verified" || proof.speech !== "single") {
-            return proof.speech === "mixed" ? "mixed" : "unverified-audio";
-        }
-        const rows = receipts.get(sample.id);
-        const receipt = rows?.[0];
-        if (
-            rows?.length !== 1 ||
-            receipt?.kind !== "learn" ||
-            receipt.revision > view.library.revision ||
-            sample.transferred ||
-            receipt.project !== sample.project ||
-            receipt.item !== sample.question ||
-            ownerKey(sample.owner) !== ownerKey(receipt.owner) ||
-            !isDeepStrictEqual(receipt.source, sample.source)
-        ) {
-            return "missing-receipt";
-        }
-        const claim = claims.find(
-            (row) => row.meeting === sample.meeting && row.item === receipt.item && row.token === receipt.token
-        );
-        if (claim?.disposition !== "confirmed" || (claim.origin !== "direct" && claim.origin !== "ratified")) {
-            return claim?.disposition === "disputed" ? "disputed" : "inactive-authority";
-        }
-        const entry = journals.find((row) => row.meeting === sample.meeting && row.token === receipt.token);
-        const print = voicePrintSchema.parse(sample);
-        if (
-            !entry ||
-            entry.at !== sample.confirmedAt ||
-            entry.action.kind !== sample.origin ||
-            !journalVoices(entry, receipt.item, sample.project).some(
-                (row) =>
-                    row.id === sample.id &&
-                    row.model === input.model &&
-                    ownerKey(row.owner ?? { name: row.person }) === ownerKey(sample.owner) &&
-                    isDeepStrictEqual(row.after, print)
-            )
-        ) {
-            return "unproven-source";
-        }
-        return undefined;
-    };
-}
-
 export function learningSnapshot(input: FrozenLearning) {
     const { project, model, policy, meeting, asOf, owners, scope = "project" } = input;
     const cutoff = Date.parse(asOf);
@@ -333,7 +257,7 @@ export function learningSnapshot(input: FrozenLearning) {
     }
     const pool = selected({ ...input, view });
     const proposed = new Set(pool);
-    const checked = policy === "verified" ? verifiedCheck(input) : undefined;
+    const checked = libraries.create(policy).validator(input);
     const allowed = new Set<SampleId>();
     const excluded: Array<{ id: SampleId; reason: string }> = [];
     const families = new Map<string, VoiceSample[]>();
@@ -409,7 +333,7 @@ export function learningSnapshot(input: FrozenLearning) {
 export function readLearningSnapshot(input: Selection & { store: MeetingStore }) {
     const view = readVoiceLibrary();
     const journals: JournalEntry[] = [];
-    if (input.policy === "verified") {
+    if (libraries.create(input.policy).needsJournal) {
         const requested = new Set(input.proofs.map((row) => row.id));
         const journal = new DecisionJournal({ store: input.store });
         for (const [meeting, samples] of Map.groupBy(

@@ -104,7 +104,7 @@ export class MeetingEngine {
         ) {
             throw new Error("Verified sampling inputs unavailable");
         }
-        if (!inputs.learning && this.learning !== "current") {
+        if (!inputs.learning && this.learning.needsArchive) {
             throw new Error("Frozen learning inputs unavailable");
         }
         if (!inputs.turns && this.mode.parts.diarize !== "captured") {
@@ -117,7 +117,7 @@ export class MeetingEngine {
             return undefined;
         }
         const { learningSnapshot } = await import("./learning/profile-view");
-        return learningSnapshot({ ...input, policy: this.learning });
+        return learningSnapshot({ ...input, policy: this.mode.parts.learn });
     }
 
     async projection(input: ComparisonInputs["turns"], signal?: AbortSignal) {
