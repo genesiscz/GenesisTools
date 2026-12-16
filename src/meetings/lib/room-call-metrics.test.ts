@@ -490,12 +490,51 @@ test("comparison queue keeps its deadline when an in-process arm ignores cancell
     expect(rows[1]!.queueMs).toBeGreaterThan(rows[0]!.queueMs);
 });
 
+test("fragmentation and wrongful joins are scored separately within a single physical route", async () => {
+    const { scoreExcerpts } = await import("../../../scripts/benchmarks/meetings/turn-reference");
+    const references = ["a", "b", "a", null].map((speaker, i) => ({
+        speaker,
+        fromSample: i * 1000,
+        toSample: (i + 1) * 1000,
+    }));
+    const predictions = ["1", "2", "3", "4"].map((group, i) => ({
+        group,
+        fromSample: i * 1000,
+        toSample: (i + 1) * 1000,
+    }));
+    const rate = 1000;
+    const score = (turns: typeof predictions) => scoreExcerpts({ references, turns, rate });
+    expect(score(predictions)).toMatchObject({
+        splits: 1,
+        joins: 0,
+        same: 1,
+        different: 2,
+        unresolved: 0,
+        mixedLost: 1,
+    });
+    expect(score(predictions.map((t) => ({ ...t, group: "1" })))).toMatchObject({ splits: 0, joins: 2 });
+    const overlap = { group: "9", fromSample: 100, toSample: 400 };
+    const partial = score([...predictions, overlap, overlap, { group: "7", fromSample: 3000, toSample: 3400 }]);
+    expect(partial.rows[0]).toMatchObject({ groups: 2, exclusiveGroups: 1, overlapSamples: 300, dominant: "1" });
+    expect(partial.mixedLost).toBe(0);
+    expect(score([])).toMatchObject({ unresolved: 3, joins: 0, splits: 0, same: 0, different: 0, mixedLost: 1 });
+    expect(score([{ group: "1", fromSample: 0, toSample: 399 }]).rows[0]!.dominant).toBeNull();
+    expect(
+        score([
+            { group: "1", fromSample: 0, toSample: 500 },
+            { group: "2", fromSample: 500, toSample: 1000 },
+        ]).rows[0]!.dominant
+    ).toBeNull();
+    expect(() => scoreExcerpts({ references: [...references, references[0]!], turns: [], rate })).toThrow();
+});
+
 test("the sealed acoustic comparison varies one implementation at a time", async () => {
     const { compareAcoustics } = await import("../../../scripts/benchmarks/meetings/regression-probe");
     const result = await compareAcoustics();
-    expect(result.arms.map((a) => a.name)).toEqual(["D0+S0", "D0+S1", "D0+S2", "D1+S0", "D2+S0"]);
+    expect(result.arms.map((a) => a.name)).toEqual(["D0+S0", "D0+S1", "D0+S2", "D1+S0", "D2+S0", "D3+S0"]);
     expect(new Set(result.arms.map((a) => a.pcmDigest)).size).toBe(1);
-    expect(result.arms.slice(3).map((a) => a.kind)).toEqual(["unavailable", "unavailable"]);
+    expect(result.arms.slice(3).map((a) => a.kind)).toEqual(["unavailable", "unavailable", "unavailable"]);
+    expect(result.arms.slice(3).map((a) => a.parts.diarize)).toEqual(["sherpa", "sherpa-wespeaker", "constrained"]);
     expect(result.arms.slice(0, 3).map((a) => a.contaminatedSamples)).toEqual([8000, 0, 0]);
     expect(result.arms.slice(0, 3).map((a) => a.keptSamples)).toEqual([96000, 85440, 88000]);
     expect(result.repeatable).toBe(true);

@@ -1,0 +1,159 @@
+import type { Detection, TurnRequest } from "../../../src/meetings/lib/engine/diarization/Diarizer";
+import type { AnonymousTurn } from "../../../src/meetings/lib/engine/diarization/turns";
+import { MeetingEngine } from "../../../src/meetings/lib/engine/MeetingEngine";
+import { modes, substitute } from "../../../src/meetings/lib/engine/modes";
+import { type PhysicalSpan, validPhysicalSpan } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
+
+const backends = ["sherpa", "sherpa-wespeaker", "constrained"] as const;
+
+/** A single request fixes the physical route. No references or captured labels enter inference. */
+export async function probeTurnBackends(
+    request: Omit<TurnRequest, "lines" | "models"> & Pick<Partial<TurnRequest>, "models">,
+    reverse = false
+) {
+    const rows = [];
+    for (const adapter of reverse ? backends.toReversed() : backends) {
+        const mode = substitute(modes.automatic, { operation: "diarize", adapter });
+        const start = performance.now();
+        const result: Detection = request.models
+            ? await new MeetingEngine(mode).diarizer.detect({ ...request, models: request.models, lines: [] })
+            : { kind: "unavailable", reason: "No model capability in this run" };
+        if (
+            (result.kind === "ok" || result.kind === "empty") &&
+            (result.pcmDigest !== request.pcm.address.pcmDigest || result.runtime?.backend !== adapter)
+        ) {
+            throw new Error("Unpaired detection");
+        }
+        rows.push({ adapter, parts: mode.parts, elapsedMs: performance.now() - start, result });
+    }
+
+    const ordered = reverse ? rows.reverse() : rows;
+    const [control, other, constrained] = ordered.map((r) => r.result.runtime);
+    if (
+        control &&
+        ((other &&
+            (other.embeddingDigest === control.embeddingDigest ||
+                other.segmentationDigest !== control.segmentationDigest)) ||
+            (constrained &&
+                (control.nativeDigest !== constrained.nativeDigest ||
+                    control.segmentationDigest !== constrained.segmentationDigest ||
+                    control.embeddingDigest !== constrained.embeddingDigest)))
+    ) {
+        throw new Error("Unexpected acoustic comparison inputs");
+    }
+    return ordered;
+}
+
+interface Excerpt extends PhysicalSpan {
+    /** null is an explicitly judged mixture. Omit unjudged excerpts. */
+    speaker: string | null;
+}
+
+function observe(span: PhysicalSpan, turns: readonly AnonymousTurn[], rate: number) {
+    const active = new Map<string, number>();
+    const exclusive = new Map<string, number>();
+    const events = turns
+        .filter((t) => t.toSample > span.fromSample && t.fromSample < span.toSample)
+        .flatMap((t) => [
+            { at: Math.max(span.fromSample, t.fromSample), delta: 1, group: t.group },
+            { at: Math.min(span.toSample, t.toSample), delta: -1, group: t.group },
+        ])
+        .sort((a, b) => a.at - b.at);
+
+    let overlapSamples = 0;
+    let exclusiveSamples = 0;
+    let last = span.fromSample;
+    for (const { at, delta, group } of events) {
+        const length = at - last;
+        if (length && active.size === 1) {
+            const id = active.keys().next().value!;
+            exclusive.set(id, (exclusive.get(id) ?? 0) + length);
+            exclusiveSamples += length;
+        } else if (active.size > 1) {
+            overlapSamples += length;
+        }
+        const count = (active.get(group) ?? 0) + delta;
+        if (count) {
+            active.set(group, count);
+        } else {
+            active.delete(group);
+        }
+        last = at;
+    }
+    // Require a strict majority of exclusive speech and at least the matcher's minimum window.
+    const dominant =
+        [...exclusive].find(([, samples]) => samples >= Math.ceil(0.4 * rate) && samples * 2 > exclusiveSamples)?.[0] ??
+        null;
+    return {
+        groups: new Set(events.map((e) => e.group)).size,
+        exclusiveGroups: exclusive.size,
+        exclusiveSamples,
+        overlapSamples,
+        dominant,
+    };
+}
+
+/** For sparse listening labels. Only compare within one inference call. This is not a frame error rate. */
+export function scoreExcerpts({
+    references,
+    turns,
+    rate,
+}: {
+    references: readonly Excerpt[];
+    turns: readonly AnonymousTurn[];
+    rate: number;
+}) {
+    const sorted = references.toSorted((a, b) => a.fromSample - b.fromSample);
+    if (
+        !Number.isSafeInteger(rate) ||
+        rate < 1 ||
+        references.length > 512 ||
+        turns.length > 10000 ||
+        sorted.some(
+            (r, i) =>
+                !validPhysicalSpan(r) ||
+                (r.speaker !== null && !r.speaker.trim()) ||
+                (i > 0 && r.fromSample < sorted[i - 1]!.toSample)
+        ) ||
+        turns.some((t) => !validPhysicalSpan(t) || !t.group.trim())
+    ) {
+        throw new Error("Invalid excerpt reference or prediction");
+    }
+    const rows = references.map((span) => observe(span, turns, rate));
+    let same = 0,
+        different = 0,
+        splits = 0,
+        joins = 0,
+        unresolved = 0,
+        mixedLost = 0;
+    for (const [i, left] of references.entries()) {
+        if (left.speaker === null) {
+            if (rows[i]!.groups < 2) {
+                mixedLost++;
+            }
+            continue;
+        }
+        for (let j = 0; j < i; j++) {
+            const right = references[j]!;
+            if (right.speaker === null) {
+                continue;
+            }
+            const a = rows[i]!.dominant,
+                b = rows[j]!.dominant;
+            if (a === null || b === null) {
+                unresolved++;
+            } else if (left.speaker === right.speaker) {
+                same++;
+                if (a !== b) {
+                    splits++;
+                }
+            } else {
+                different++;
+                if (a === b) {
+                    joins++;
+                }
+            }
+        }
+    }
+    return { rows, same, different, splits, joins, unresolved, mixedLost };
+}
