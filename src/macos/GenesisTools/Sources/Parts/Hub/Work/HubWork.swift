@@ -93,21 +93,42 @@ struct WorkProjectsList: View {
     var clearFilter: (() -> Void)?
     @FocusState private var focused: Bool
 
+    private func readProjectsAgain() {
+        Task { await screen.loadProjects() }
+    }
+
+    /// The list could not be read: the reason, and Retry unless the pane beside the list already offers it, so that
+    /// one Retry is on screen.
+    private func projectsFailure(_ failure: String) -> some View {
+        let paneRetries = screen.project == nil && screen.itemRef == nil
+        var retry: (@MainActor () -> Void)?
+        if !paneRetries {
+            retry = { readProjectsAgain() }
+        }
+        return FailureInline(.unexpected(failure, outcome: "The projects did not load", action: "Read the Work projects"),
+                             form: .compact, identifier: "work.projects.failure", retry: retry)
+            .padding(.horizontal, 4)
+    }
+
     var body: some View {
         let words = filter.lowercased().split(whereSeparator: \.isWhitespace)
         let shown = screen.projects.filter { name in words.allSatisfy { name.lowercased().contains($0) } }
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    if screen.projects.isEmpty {
-                        Text(screen.failure != nil ? "Projects unavailable" : screen.projectsLoaded ? "No projects with work items" : "Reading the projects…")
+                    if screen.projects.isEmpty, let failure = screen.failure {
+                        projectsFailure(failure)
+                    } else if screen.projects.isEmpty {
+                        Text(screen.projectsLoaded ? "No projects with work items" : "Reading the projects…")
                             .font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 10)
                     } else if shown.isEmpty {
                         EmptyState(text: "No matching projects", detail: filter.trimmingCharacters(in: .whitespacesAndNewlines),
                                    actionTitle: clearFilter == nil ? nil : "Clear filter", action: clearFilter)
                     }
                     ForEach(shown, id: \.self) { name in
-                        WorkProjectRow(name: name, selected: screen.project == name) { openProject(name) }
+                        WorkProjectRow(name: name, selected: screen.project == name, world: screen.labelWorld) {
+                            openProject(name)
+                        }
                             .equatable()
                             .id(name)
                             .contextMenu {
@@ -132,15 +153,18 @@ struct WorkProjectsList: View {
 struct WorkProjectRow: View, Equatable {
     let name: String
     let selected: Bool
+    /// The label looks: the mark beside the name wears the project's look, as its label does in the inspector.
+    var world: WorkLabelWorld = .empty
     let action: () -> Void
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.name == rhs.name && lhs.selected == rhs.selected }
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.name == rhs.name && lhs.selected == rhs.selected
+            && lhs.world.look(.project, lhs.name) == rhs.world.look(.project, rhs.name)
+    }
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "folder")
-                .font(.system(size: 11.5))
-                .foregroundColor(selected ? .white : ReviewPalette.dim)
+            WorkLabelChip(kind: .project, value: name, world: world, compact: true)
                 .frame(width: 18)
             Text(name)
                 .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
@@ -167,7 +191,7 @@ struct WorkMain: View {
     @FocusState private var workFocus: Bool
     @GenReduceMotion private var reduceMotion
     /// One draft store for the rows and the inspector, outside the beside/replace branches.
-    @StateObject private var drafts = WorkItemInspectorDrafts()
+    @StateObject private var drafts: WorkItemInspectorDrafts
     @ObservedObject var screen: WorkScreenModel
     /// A section a title bar count asked for; the Items scroll view brings its header to the top.
     private struct SectionJump: Equatable {
@@ -197,6 +221,8 @@ struct WorkMain: View {
          openCommit: @escaping (String, String?) -> Void = { _, _ in },
          openPullRequest: @escaping (String) -> Void = { _ in }) {
         self.screen = screen
+        // The screen's own store: a hub mode switch removes this view, and a half-typed edit must outlive it.
+        _drafts = StateObject(wrappedValue: WorkItemInspectorDrafts.store(for: screen))
         self.preferences = preferences ?? HubDefaults.preferences
         self.mainCheckout = mainCheckout
         self.openCommit = openCommit
@@ -281,8 +307,14 @@ struct WorkMain: View {
         }
     }
 
+    /// The inspector's width beside the list at first and after a double click on its edge.
+    static let inspectorWidth: CGFloat = 420
+    /// The room the inspector may take beside the list: all but the 270 pt the list keeps, never under its minimum.
+    static func inspectorRoom(_ width: CGFloat) -> CGFloat { max(320, width - 270) }
+
     private var inspector: some View {
-        WorkItemInspector(model: screen, drafts: drafts, projectRoot: mainCheckout, openCommit: { sha in
+        WorkItemInspector(model: screen, drafts: drafts, projectRoot: mainCheckout, foldsLongLists: foldLongLists,
+                          openCommit: { sha in
             openCommit(sha, mainCheckout ?? screen.itemDetail?.item.project)
         }, openPullRequest: openPullRequest, externalLink: { text, url in
             AnyView(ExternalLink(text: text, url: url))
@@ -335,9 +367,10 @@ struct WorkMain: View {
                         HStack(spacing: 0) {
                             itemList
                             ResizableSidePanel(key: "work.inspector", edge: .trailing, title: "Item details",
-                                               defaultWidth: 420, minWidth: 320,
-                                               maxWidth: min(640, max(320, geometry.size.width - 270)),
-                                               collapsedStore: HubDefaults.store) { inspector }
+                                               defaultWidth: Self.inspectorWidth, minWidth: 320,
+                                               maxWidth: Self.inspectorRoom(geometry.size.width),
+                                               collapsedStore: HubDefaults.store,
+                                               resetWidth: Self.inspectorWidth) { inspector }
                         }
                     } else if screen.selection != nil && !screen.isMultiSelection {
                         VStack(alignment: .leading, spacing: 0) {
@@ -406,6 +439,7 @@ struct WorkMain: View {
                         totalCount: screen.results?.totalCount ?? 0,
                         focusRequest: findRequest, clearRequest: findClearRequest, filterNotice: screen.filterNotice,
                         snoozedCount: screen.snapshot?.snoozed.count ?? 0, sprint: screen.snapshot?.sprint,
+                        sessions: screen.sessions,
                         onClear: { screen.filter = .default },
                         onSubmit: { if let ref = screen.filter.fullRef { screen.select(ref) } })
                 .id(screen.project)
@@ -432,7 +466,8 @@ struct WorkMain: View {
                                           findClearRequest += 1
                                           screen.filter = .default
                                       },
-                                      retryIndex: screen.loadIndexIfNeeded, perform: screen.write)
+                                      retryIndex: screen.loadIndexIfNeeded, looks: screen.rowLooks,
+                                      staleRead: screen.staleRead, retryRead: screen.retryList, perform: screen.write)
                             // The detail arriving, a notice or the header's counts redraw this body; the list skips its own.
                             .equatable()
                             .environment(\.workSelectionReveal, reveal)
