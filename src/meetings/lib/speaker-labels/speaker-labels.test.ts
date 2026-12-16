@@ -27,6 +27,8 @@ import { rawMeeting } from "../raw";
 import { reviewRow } from "../review-rows";
 import { suggestItems } from "../suggest";
 import { previewSuggestionRuns, runSuggest } from "../suggest-run";
+import { observeCall } from "../testing/behavior-driver";
+import { makeCall, ordinary } from "../testing/scenarios";
 import { correctTranscript } from "../transcript-corrections";
 import * as labelers from "./index";
 import { mergeLineLabels, proposeSpeakerLabels, strangerSettled } from "./index";
@@ -2047,4 +2049,67 @@ describe("voice worker start", () => {
         expect(settings.clearBackground).toBe(false);
         expect(reads).toBe(2);
     });
+});
+
+test("legacy visibility with and without a supporting energy observation on one 51 percent turn", async () => {
+    const render = async (level?: number) => {
+        const { store, record } = await makeCall({ scenario: { ...ordinary, firstMicFraction: 0.51 } });
+        const meter = spyOn(OpenedMeeting.prototype, "energy").mockResolvedValue(
+            level === undefined ? {} : { share: (from) => (from === 0 ? level : 0) }
+        );
+        try {
+            await runSuggest({ store, record, rules: ["speakers"] });
+            return await observeCall({ store, record: store.read(record.id)! });
+        } finally {
+            meter.mockRestore();
+        }
+    };
+    const missing = await render();
+    const weak = await render(0.51);
+    const positive = await render(0.9);
+    const contrary = await render(0.2);
+    const first = missing.lines[0]!;
+    expect(first).toMatchObject({ name: "Alex Elm", disposition: "supported", score: 0.95 });
+    expect(weak.lines[0]).toMatchObject({ key: first.key, disposition: "guess" });
+    expect(positive.lines[0]).toMatchObject({ key: first.key, name: "Alex Elm", disposition: "supported" });
+    expect(contrary.lines[0]?.name).not.toBe("Alex Elm");
+    const promotion = (before: typeof weak, after: typeof weak) =>
+        after.lines
+            .filter((l, i) => l.disposition === "supported" && before.lines[i]?.disposition === "guess")
+            .map((l) => l.key.line);
+    // Characterize the bug without making the future policy true inside the adapter.
+    expect(promotion(weak, missing)).toEqual([0]);
+    expect(promotion(weak, weak)).toEqual([]);
+    expect(missing.samples).toEqual(weak.samples);
+    expect(missing.receipts).toEqual([]);
+});
+
+test("cancel after collection saves no suggestions and a retry writes exactly two", async () => {
+    const { store, record } = await makeCall({ scenario: ordinary });
+    const { participants: priorPeople, history: priorHistory, ...before } = store.read(record.id)!;
+    let atCancellation = "";
+    const controller = new AbortController();
+    const update = store.update.bind(store);
+    const saves = spyOn(store, "update").mockImplementation(async (id, history, mutate, beside) => {
+        if (history.command === "suggest") {
+            atCancellation = readFileSync(store.path(record.id), "utf8");
+            controller.abort(new Error("cancel before save"));
+        }
+        return update(id, history, mutate, beside);
+    });
+    try {
+        await expect(runSuggest({ store, record, rules: ["speakers"], signal: controller.signal })).rejects.toThrow(
+            "cancel before save"
+        );
+        expect(atCancellation).not.toBe("");
+        expect(readFileSync(store.path(record.id), "utf8")).toEqual(atCancellation);
+        const { participants, history, ...after } = store.read(record.id)!;
+        expect(history.slice(priorHistory.length).map((h) => h.command)).toEqual(["collect"]);
+        expect(participants.map((p) => p.name)).toEqual(priorPeople.map((p) => p.name));
+        expect(after).toEqual(before);
+    } finally {
+        saves.mockRestore();
+    }
+    await runSuggest({ store, record, rules: ["speakers"] });
+    expect(new MeetingStore(store.storage).read(record.id)?.items.map((i) => i.id)).toEqual(["i1", "i2"]);
 });
