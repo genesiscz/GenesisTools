@@ -222,6 +222,10 @@ export function auditDiffLog({
             siblings: () => new Set(),
             writes: () => proof,
             scripts: () => scriptTexts({ paths: named.paths, command: entry.command }),
+            workFolders: () =>
+                entry.command && entry.cwd
+                    ? workDirs(entry.command, entry.cwd, readOnlyCommand(entry.command)).map(canonical)
+                    : null,
             ownRoot: (root) => {
                 const known = ownRoots.get(root);
 

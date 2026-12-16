@@ -50,7 +50,8 @@ import { assertPrivateFile } from "./private-dir";
  *                      file (a Read, an Edit, a Write), or an earlier command named the exact path.
  *                      Never a folder, a glob or a search. Ours.
  *   8. `own-root`      nothing above, and the root is this session's alone: its path holds this
- *                      session's id, or no other session worked in it for an hour. Ours.
+ *                      session's id, or no other session worked in it for an hour and the file is
+ *                      inside a folder the command works in or names (its cwd, a `cd`, `git -C`). Ours.
  *   9. `unproven`      nothing above. Not shown as a diff; the note names the files.
  *
  * Measured 2026-11-12 on two days of decisions (1,693 printed files) joined with every session's
@@ -61,7 +62,10 @@ import { assertPrivateFile } from "./private-dir";
  * session's agent wrote into the same folder). `tools agents hooks diff audit` repeats the join.
  *
  * 🛑 Residual risk: a writer that leaves no trace (the user's editor, a session without these
- * hooks) that changes a file this session has proof on (rules 4, 5, 7), during this call.
+ * hooks, a Codex thread's apply_patch) that changes a file this session has proof on (rules 4, 5,
+ * 7), or a file inside a folder the command works in (rule 8), during this call. 2026-12-16: a
+ * background `composer install` in one project of a repository was shown 15 files that a Codex
+ * thread edited in a sibling project while it ran, because rule 8 then covered the whole root.
  */
 export type Attribution = "named" | "mentioned" | "runner" | "others" | "ambiguous";
 
@@ -581,7 +585,7 @@ export function rootIsOwn({
     /** Other sessions that began a Bash call in the window, with the roots they work in. */
     active: Array<{ session: string; roots: string[] }>;
 }): boolean {
-    if (session.length > 0 && root.includes(session)) {
+    if (rootHoldsSession(root, session)) {
         return true;
     }
 
@@ -814,6 +818,30 @@ export interface AttributionContext {
     scripts: () => Array<{ path: string; text: string }>;
     /** Whether a root is this session's alone (`rootIsOwn`); asked once per root, not per file. */
     ownRoot: (root: string) => boolean;
+    /**
+     * The folders the command works in (the session's cwd, each `cd`), canonical; `null` when they are not known
+     * (an audit row without its transcript). Outside this session's own folder, rule `own-root` covers only a file
+     * inside one of them or inside a path the command names.
+     */
+    workFolders: () => string[] | null;
+}
+
+/** Whether the root is a folder of this session's own (a worktree under its scratch folder): its path holds the id. */
+export function rootHoldsSession(root: string, session: string): boolean {
+    return session.length > 0 && root.includes(session);
+}
+
+/** Whether `file` is inside a folder the command works in or names; folders that are not known restrict nothing. */
+function inCommandArea(file: string, context: AttributionContext): boolean {
+    const folders = context.workFolders();
+
+    if (folders === null) {
+        return true;
+    }
+
+    return [...folders, ...context.named.paths].some(
+        (folder) => file === folder || file.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`)
+    );
 }
 
 export function attribute({
@@ -884,8 +912,14 @@ export function attribute({
         return { kind: "mentioned", rule: "own-file" };
     }
 
-    // A file another actor took during this call without naming it is nobody's to prove.
-    if (!context.others().has(file) && context.ownRoot(root)) {
+    // A file another actor took during this call without naming it is nobody's to prove. Outside this session's own
+    // folder, neither is a file outside every folder the command works in or names: a writer that leaves no trace
+    // may be editing a sibling project of the root.
+    if (
+        !context.others().has(file) &&
+        (rootHoldsSession(root, context.session) || inCommandArea(file, context)) &&
+        context.ownRoot(root)
+    ) {
         return { kind: "runner", rule: "own-root" };
     }
 

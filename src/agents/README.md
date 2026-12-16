@@ -671,12 +671,15 @@ links its full diff.
   | `scripted` | ours | A script the command names spells the file's path. |
   | `foreign-owned` | not ours | Another session wrote the file in the hour before, and this session has no later proof. |
   | `own-file` | ours | This session wrote the file before (any age), or read or named that exact file. |
-  | `own-root` | ours | The root is this session's alone: its path holds the session id, or no other session worked in it for an hour. |
+  | `own-root` | ours | The root is this session's alone: its path holds the session id, or no other session worked in it for an hour and the file is inside a folder the command works in or names (its cwd, a `cd`, `git -C`). |
   | `unproven` | not shown | Nothing above. A second line names the files: "changed while the command ran, with no proof they are this session's". |
 
   So a build that writes files it never names shows its diff in a worktree of the session, and only a line in a
   checkout that other sessions work in. Only Claude sessions write the change log today: a Codex or Grok session's
-  own edits are seen through its Bash calls in the root (rule `own-root`), not through `other-wrote`.
+  own edits are seen through its Bash calls in the root (rule `own-root`), not through `other-wrote`. A Codex thread
+  that edits a sibling project with apply_patch while its Bash calls run in another folder leaves no trace at all, so
+  `own-root` covers only the folders the command works in or names: a command in one project of a repository is never
+  shown another project's files by this rule (2026-12-16).
 - A rebase that stopped, a cherry-pick, a merge or a `stash pop` brought content the command did not write: one line
   names how many files git changed. A commit made after it still renders.
 - A file moved without a change (`git mv`) is one "moved unchanged" line, not a Deleted and an Added block.

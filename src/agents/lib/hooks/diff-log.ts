@@ -817,7 +817,7 @@ export const RULE_MEANING: Record<string, string> = {
     scripted: "a script the command runs names it",
     "foreign-owned": "another session wrote it in the hour before, this session did not after that",
     "own-file": "this session wrote or read this file before",
-    "own-root": "changed while it ran, in a root only this session works in",
+    "own-root": "changed while it ran, in a root only this session works in, inside a folder it works in or names",
     unproven: "changed while it ran, no proof it was this session",
 };
 

@@ -2227,16 +2227,14 @@ function attributionContext({
 }): AttributionContext {
     const session = payload.sessionId ?? "";
     const actor = actorOf(payload);
+    const folders = workDirs(payload.command, payload.cwd, readOnlyCommand(payload.command));
     const now = Date.now();
     // The capture parser's paths too: it resolves `F=rel/a.ts; cd $R && edit $F` against the folder
     // `$F` is USED in, where the mention parser resolved it against the folder it was SET in, and the
     // file fell to "others" (11 calls on 2026-10-14).
     const named = mentionsFrom([
         ...mentionsOf({ tool: "Bash", input: { command: payload.command }, cwd: payload.cwd }),
-        ...namedArguments(
-            payload.command,
-            workDirs(payload.command, payload.cwd, readOnlyCommand(payload.command))
-        ).map(canonical),
+        ...namedArguments(payload.command, folders).map(canonical),
     ]);
     let siblings: Set<string> | undefined;
     let mentions: Mentions | undefined;
@@ -2245,6 +2243,7 @@ function attributionContext({
     let busy: Set<string> | undefined;
     let writes: Writes | undefined;
     let scripts: Array<{ path: string; text: string }> | undefined;
+    let worked: string[] | undefined;
     const ownRoots = new Map<string, boolean>();
     const context: AttributionContext = {
         session,
@@ -2282,6 +2281,10 @@ function attributionContext({
         scripts: () => {
             scripts ??= scriptTexts({ paths: named.paths, command: payload.command });
             return scripts;
+        },
+        workFolders: () => {
+            worked ??= folders.map(canonical);
+            return worked;
         },
         ownRoot: (root) => {
             let own = ownRoots.get(root);

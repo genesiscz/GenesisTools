@@ -6825,6 +6825,7 @@ describe("the rule that decides whose a changed file is", () => {
         writes: () => ({ mine: new Map(), theirs: new Map() }),
         scripts: () => [],
         ownRoot: () => false,
+        workFolders: () => null,
         ...over,
     });
     const plain = { ...DEFAULT_HOOKS_CONFIG, diff: { ...DEFAULT_HOOKS_CONFIG.diff, highlight: "none" as const } };
@@ -6954,6 +6955,34 @@ describe("the rule that decides whose a changed file is", () => {
                     ]),
             })
         ).toEqual({ kind: "ambiguous", rule: "unproven" });
+    });
+
+    it("a runner's unnamed change outside every folder the command works in is nobody's to prove", () => {
+        // 2026-12-16: a background `composer install` in one project of a repository ran for 8 minutes and was shown
+        // 15 files a Codex thread edited in a sibling project meanwhile. Codex edits leave no change-log row, so the
+        // root looked like this session's alone.
+        const own = (folders: string[] | null) => rule({ ownRoot: () => true, workFolders: () => folders });
+
+        expect(own(["/checkout/other"])).toEqual({ kind: "ambiguous", rule: "unproven" });
+        // A folder whose name only starts the same is not that folder.
+        expect(own(["/checkout/sr"])).toEqual({ kind: "ambiguous", rule: "unproven" });
+        // NEGATIVE CONTROLS: the folder that holds the file, the root itself, and a row whose folders are not known.
+        expect(own(["/checkout/other", "/checkout/src"])).toEqual({ kind: "runner", rule: "own-root" });
+        expect(own([root])).toEqual({ kind: "runner", rule: "own-root" });
+        expect(own(null)).toEqual({ kind: "runner", rule: "own-root" });
+        // A folder the command names counts as one it works in (`git -C /checkout merge …` from another cwd).
+        expect(rule({ ownRoot: () => true, workFolders: () => ["/elsewhere"], named: mentionsFrom([root]) })).toEqual({
+            kind: "runner",
+            rule: "own-root",
+        });
+        // A root under this session's own folder is its own wherever the command runs.
+        const worktree = "/tmp/cc/project/mine/worktrees/a";
+        const inWorktree = attribute({
+            file: `${worktree}/src/a.ts`,
+            root: worktree,
+            context: context({ ownRoot: () => true, workFolders: () => ["/elsewhere"] }),
+        });
+        expect(inWorktree).toEqual({ kind: "runner", rule: "own-root" });
     });
 
     it("a command that cannot write and a file another call named stay first", () => {
