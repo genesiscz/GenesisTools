@@ -176,10 +176,11 @@ const captureSchema = z.object({
     /** The longest side of a frame in pixels. Smaller text than this keeps is lost to OCR on a large display. */
     resolutionCap: z.number().int().min(640).max(8192).default(2880),
     /**
-     * The watcher moves a meeting's frames and OCR (`frames/`, `frames.jsonl`, `ocr.jsonl`) to the trash this many
-     * days after its newest capture file; the meeting record stays. The recorded sound follows `audioRetentionDays`.
+     * The watcher moves a meeting's pictures (`frames/` and the editor files made from them) to the trash this many
+     * days after its newest capture file. The screen text (`ocr.jsonl`), the frame list (`frames.jsonl`) and the
+     * meeting record stay. The recorded sound follows `audioRetentionDays`.
      */
-    retentionDays: z.number().int().positive().default(30),
+    retentionDays: z.number().int().positive().default(365),
     /**
      * The recorded sound (`audio/`, `audio.jsonl`) is kept this many days after the meeting's newest capture file.
      * Unset: the recorded sound is kept for ever.
@@ -195,7 +196,7 @@ const captureSchema = z.object({
         .object({
             enabled: z.boolean().default(true),
             /** Each frame at most this many KB (1 KB = 1,000 bytes). */
-            maxKb: z.number().int().min(20).max(10_000).default(200),
+            maxKb: z.number().int().min(20).max(10_000).default(400),
             /** The highest cwebp quality tried (10 to 100). */
             quality: z.number().int().min(10).max(100).default(80),
             /** The pass waits this many minutes after the meeting's newest capture file. */

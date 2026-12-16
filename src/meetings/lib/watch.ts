@@ -709,8 +709,8 @@ async function compressDueFrames(store: MeetingStore): Promise<void> {
 }
 
 /**
- * Once a day: the frames, OCR and editor files of meetings past `capture.retentionDays` go to the trash. Never fails
- * a look.
+ * Once a day: the pictures and editor files of meetings past `capture.retentionDays` go to the trash; the screen text
+ * stays. Never fails a look.
  */
 async function pruneOldCaptures(store: MeetingStore): Promise<void> {
     try {
@@ -724,10 +724,10 @@ async function pruneOldCaptures(store: MeetingStore): Promise<void> {
             ...(audioDays !== undefined ? { audioDays } : {}),
         });
 
-        if (result && result.plans.length > 0) {
+        if (result && result.batch !== null) {
             log.info(
                 { meetings: result.plans.length, batch: result.batch, days: config.global.capture.retentionDays },
-                "frames and OCR past capture.retentionDays moved to the trash"
+                "pictures past capture.retentionDays moved to the trash"
             );
         }
     } catch (err) {

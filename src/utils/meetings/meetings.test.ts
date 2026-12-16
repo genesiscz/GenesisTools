@@ -196,7 +196,7 @@ describe("meetings config", () => {
             displays: "follow-focus",
             activeFps: 1,
             idleFps: 0.1,
-            retentionDays: 30,
+            retentionDays: 365,
             soundWithoutScreen: true,
         });
         expect(config.sources.wisprflow.autoRecord).toEqual({
