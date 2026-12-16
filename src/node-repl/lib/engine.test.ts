@@ -553,6 +553,7 @@ describe("toolsets", () => {
             "work.pair": "reversible · user",
             "work.reopen": "reversible · user",
             "work.sync": "reversible · user",
+            "work.triggersRun": "reversible · user",
         });
     });
 
