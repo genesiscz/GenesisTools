@@ -16,6 +16,7 @@ import { z } from "zod";
 import { prepareFindings } from "./add-findings";
 import { findingItems, findingSchema } from "./findings";
 import { lineSpeakerFacts } from "./look";
+import { speakerRows } from "./polish/rows";
 import { answerQuestion } from "./question-answers";
 import { reviewRows } from "./review-rows";
 import { composedMeeting } from "./sources";
@@ -1787,4 +1788,35 @@ describe("one speaker per line in every view", () => {
             "Bob Roe",
         ]);
     });
+});
+
+test("the legacy polish comparison omits a review-only restriction visible in the transcript", () => {
+    const transcript = [{ ...line("Speaker 1", 0, "A long enough sentence."), endSec: 10 }];
+    const render = (reviewOnly: boolean) => {
+        const range = item({
+            id: "i1",
+            status: "suggested",
+            kind: "speaker-range",
+            label: "Speaker 1",
+            speaker: "Alex Elm",
+            fromSec: 0,
+            toSec: 0,
+            confidence: 0.95,
+            rules: [MeetingRule.Attendance],
+            evidence: { reviewOnly, labeler: "seat", transcriptLine: 0 },
+        });
+        const record = { ...base, items: [range] };
+        const entry = correctTranscript({ record, transcript, config, format: "json", withSuggested: true })
+            .entries[0]!;
+        const row = speakerRows(record, transcript, { confirmed: "heard" })[0]!;
+        return { entry, diff: { name: row.name, score: row.confidence } };
+    };
+    const plain = render(false),
+        review = render(true);
+    expect(plain.entry).toMatchObject({ speaker: "Alex Elm", band: "applied" });
+    expect(review.entry.band).toBe("guess");
+    expect(review.diff).toEqual(plain.diff);
+    const conflict = (result: typeof review) => result.entry.band === "guess" && result.diff.name === "Alex Elm";
+    expect(conflict(review)).toBe(true);
+    expect(conflict(plain)).toBe(false);
 });
