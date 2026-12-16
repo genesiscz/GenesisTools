@@ -16,7 +16,9 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
-import { loadMeetingContext } from "./modes/context";
+import { extractMeetingContext, loadMeetingContext } from "./modes/context";
+import { compareVisualContext, type TargetedVisualCrop } from "./modes/visual-context";
+import type { OcrRow } from "./screen-boxes";
 import { noteFramesDir, screenNoteMarkdown, writeScreenNote } from "./screen-note";
 
 const root = mkdtempSync(join(tmpdir(), "gt-test-screen-note-"));
@@ -356,4 +358,164 @@ it("uses fresh stored OCR as spelling evidence once per occurrence and never as 
     const linked = await loadMeetingContext({ ...options, record: linkedRecord, mode: "stored-ocr" });
     expect(linked.screen).toMatchObject({ kind: "unavailable", reason: "unsafe-input" });
     expect(linked.observations.ocr).toEqual([]);
+});
+
+describe("targeted visual context", () => {
+    const color: TargetedVisualCrop["highlightRgb"] = [20, 210, 90];
+    const size = { width: 100, height: 100 };
+    const region = { x: 25, y: 30, width: 20, height: 16 };
+    const at = (seconds: number) => new Date(ZERO_MS + seconds * 1000).toISOString();
+    const frame = (seconds: number, x: number): OcrRow => ({
+        file: `frames/${seconds}-d2.jpg`,
+        at: at(seconds),
+        displayId: 2,
+        focusedDisplayId: 2,
+        text: "taskRoute\nAvery\nAssign this to Cameron\nMuted",
+        blocks: [
+            { text: "taskRoute", confidence: 0.97, bounds: { x, y: 0.58, width: 0.1, height: 0.04 } },
+            { text: "Avery", confidence: 0.99, bounds: { x: 0.75, y: 0.25, width: 0.1, height: 0.04 } },
+            {
+                text: "Assign this to Cameron",
+                confidence: 0.97,
+                bounds: { x: 0.75, y: 0.35, width: 0.1, height: 0.04 },
+            },
+            { text: "Muted", confidence: 0.96, bounds: { x: 0.75, y: 0.45, width: 0.1, height: 0.04 } },
+        ],
+    });
+
+    function rgba(isHighlighted: (x: number, y: number) => boolean): Uint8Array {
+        const pixels = new Uint8Array(region.width * region.height * 4);
+        for (let y = 0; y < region.height; y++) {
+            for (let x = 0; x < region.width; x++) {
+                pixels.set(isHighlighted(x, y) ? [...color, 255] : [32, 24, 21, 255], (y * region.width + x) * 4);
+            }
+        }
+
+        return pixels;
+    }
+
+    function fixture() {
+        const reading = { tSec: 10, speaking: ["Avery"] };
+        const meeting: SourceMeeting = {
+            sourceMeetingId: "visual-fixture",
+            title: record.title,
+            start: record.start,
+            participants: [],
+            speakers: [],
+            folders: [],
+            observations: [reading],
+            transcript: [{ speaker: "Speaker 1", startSec: 10.3, endSec: 10.7, text: "taskroute" }],
+        };
+        const rows = [frame(8, 0.08), frame(10, 0.29), frame(10, 0.29)];
+        const span = { fromMs: ZERO_MS, toMs: ZERO_MS + 20_000 };
+        const context = extractMeetingContext({
+            mode: "stored-ocr",
+            meeting,
+            record: { ...record, platform: "teams", evidence: { indicator: [reading] } },
+            config: meetingsConfigSchema.parse({}),
+            screen: {
+                folder: root,
+                zeroMs: ZERO_MS,
+                clockUncertaintySec: 0.05,
+                rows,
+                lines: rows,
+                pending: 0,
+                spans: [span],
+                displaySpans: [{ displayId: 2, ...span }],
+            },
+        });
+        const observation = context.observations.ocr.find(({ text, atSec }) => text === "taskRoute" && atSec === 10)!;
+        const crop: TargetedVisualCrop = {
+            source: {
+                frame: observation.frame,
+                frameOrigin: observation.frameOrigin,
+                displayId: observation.displayId,
+                layoutEpoch: observation.layoutEpoch,
+                capturedAt: observation.capturedAt,
+                atSec: observation.atSec,
+                clockUncertaintySec: 0.04,
+            },
+            frameSize: size,
+            region,
+            highlightRgb: color,
+            borderPx: 1,
+            rgba: rgba((x, y) => x === 0 || y === 0 || x === region.width - 1 || y === region.height - 1),
+        };
+        return { input: { context, observation, region, window: { fromSec: 9.8, toSec: 10.2 } }, crop };
+    }
+
+    it("adds one bounded visual highlight, preserving the OCR spelling, frame and common origin", () => {
+        const { input, crop } = fixture();
+        const control = compareVisualContext(input);
+        const compared = compareVisualContext({ ...input, crop });
+        expect(control.visual).toEqual({ kind: "unavailable", reason: "missing-crop" });
+        expect(compared.textOnly).toEqual(control.textOnly);
+        expect(compared.textOnly).toMatchObject({ text: "taskRoute", frame: "frames/10-d2.jpg", layoutEpoch: 1 });
+        expect(compared.visual).toMatchObject({
+            kind: "highlight",
+            frameOrigin: input.observation.frameOrigin,
+            observationGroup: input.context.observations.platform[0]?.observationGroup,
+            region,
+        });
+        expect(compared.additionalPlatformVotes).toBe(0);
+        expect(input.context.observations.platform).toHaveLength(1);
+        expect(input.context.terms).toEqual([
+            expect.objectContaining({
+                authority: "review",
+                replacement: "taskRoute",
+                evidence: { kind: "ocr", screen: expect.objectContaining({ frame: "frames/10-d2.jpg" }) },
+            }),
+        ]);
+        expect(compareVisualContext({ ...input, crop })).toEqual(compared);
+    });
+
+    it("refuses stale or moved crops and keeps chat and icon pixels out of the result", () => {
+        const { input, crop } = fixture();
+        const changed = (source: Partial<TargetedVisualCrop["source"]>) =>
+            compareVisualContext({ ...input, crop: { ...crop, source: { ...crop.source, ...source } } });
+
+        expect(changed({ layoutEpoch: 0 }).visual).toEqual({ kind: "unavailable", reason: "source-mismatch" });
+        expect(changed({ displayId: 3 }).visual).toEqual({ kind: "unavailable", reason: "source-mismatch" });
+        expect(changed({ clockUncertaintySec: null }).visual).toEqual({
+            kind: "unavailable",
+            reason: "clock-unavailable",
+        });
+        expect(compareVisualContext({ ...input, crop, window: { fromSec: 12, toSec: 13 } }).visual).toEqual({
+            kind: "unavailable",
+            reason: "outside-window",
+        });
+        expect(compareVisualContext({ ...input, crop, region: undefined }).visual).toEqual({
+            kind: "unavailable",
+            reason: "missing-region",
+        });
+        expect(compareVisualContext({ ...input, crop: { ...crop, region: { ...region, x: 30 } } }).visual).toEqual({
+            kind: "unavailable",
+            reason: "region-mismatch",
+        });
+        const wrongSource = { ...input, observation: { ...input.observation, frameOrigin: "other-frame" }, crop };
+        expect(compareVisualContext(wrongSource).visual).toEqual({ kind: "unavailable", reason: "missing-source" });
+        const instruction = input.context.observations.ocr.find(
+            (observation) => observation.atSec === 10 && observation.text === "Assign this to Cameron"
+        )!;
+        expect(compareVisualContext({ ...input, observation: instruction, crop }).visual).toEqual({
+            kind: "unavailable",
+            reason: "region-mismatch",
+        });
+        const unreadable = { ...crop, rgba: new Uint8Array(4) };
+        expect(compareVisualContext({ ...input, crop: unreadable }).visual).toEqual({
+            kind: "unavailable",
+            reason: "invalid-pixels",
+        });
+
+        for (const adversarial of [
+            rgba((x, y) => y === 0 && x > 2),
+            rgba((x, y) => x > 5 && x < 12 && y > 3 && y < 9),
+            rgba(() => true),
+        ]) {
+            const result = compareVisualContext({ ...input, crop: { ...crop, rgba: adversarial } });
+            expect(result.visual.kind).toBe("no-highlight");
+            expect(result.additionalPlatformVotes).toBe(0);
+            expect(result.textOnly?.text).toBe("taskRoute");
+        }
+    });
 });
