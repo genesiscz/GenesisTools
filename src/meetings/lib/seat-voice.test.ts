@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { type AcousticShare, correlateEcho } from "@genesiscz/utils/meetings/echo";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import * as voice from "@genesiscz/utils/meetings/voice";
 import {
     correctVoiceSample,
@@ -15,11 +17,17 @@ import {
     type VoicePrint,
     voiceLineKeys,
 } from "@genesiscz/utils/meetings/voice-library";
+import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { journalEntrySchema } from "./decision-actions";
 import { duplicateMeeting } from "./duplicate";
 import { OpenedMeeting } from "./opened-meeting";
+import { readSeatVoiceHints } from "./seat-voice";
 import { InProcessMeetingsClient } from "./service/client";
 import * as sound from "./sound";
+import { channelFor } from "./speaker-eligibility";
 import { voiceLabeler } from "./speaker-labels/voice";
+import { DECODE_RATE, noise, pcmHash, writePcm16 } from "./testing/signals";
+import { prepareVoicePrints } from "./voice-samples";
 
 const finch = "Finch Example";
 const lark = "Lark Example";
@@ -129,6 +137,9 @@ async function fixture(examples: Example[], fields: Partial<MeetingRecord> = {})
     return {
         store,
         record,
+        transcript,
+        energy,
+        audio,
         embed,
         reads,
         keys: voiceLineKeys(meeting),
@@ -339,6 +350,35 @@ test("missing speaker model explains unavailable voice matches without reporting
     }
 });
 
+test("the seat voice reader propagates a failed backend and explains an unavailable model", async () => {
+    const f = await fixture([mic, call]);
+    sample(finch, { seat: "mic" });
+    sample(lark, { seat: "call" });
+    const opened = OpenedMeeting.of(f.store, f.record);
+    const read = () =>
+        readSeatVoiceHints({
+            opened,
+            people: [finch, lark],
+            readEvidence: async () => {
+                const meeting = await opened.meeting();
+                const energy = await opened.energy();
+                return {
+                    meeting,
+                    lines: lineEvidence(meeting.transcript, { segments: [], speaking: [] }, undefined, energy.share),
+                };
+            },
+        });
+    f.embed.mockRejectedValueOnce(new Error("Fixture backend crashed"));
+    await expect(read()).rejects.toThrow("Fixture backend crashed");
+    f.embed.mockRejectedValueOnce(
+        new voice.VoiceUnavailableError("Speaker model unavailable; run meetings voice prepare explicitly")
+    );
+    expect(await read()).toMatchObject([
+        { person: finch, seat: "unsure", reason: expect.stringContaining("speaker model is not installed") },
+        { person: lark, seat: "unsure", reason: expect.stringContaining("speaker model is not installed") },
+    ]);
+});
+
 test("unavailable call embeddings leave the microphone count visible and the call count unknown", async () => {
     const f = await fixture([mic, mic, { ...call, unavailable: "Not enough speech for a speaker embedding" }]);
     sample(finch, { seat: "mic" });
@@ -487,4 +527,196 @@ test("saved seats and five decided lines take precedence over a new voice sugges
         { name: lark, reason: "Saved seat." },
     ]);
     expect(new MeetingStore().read(f.record.id)?.seats).toEqual({ room: [lark], remote: [] });
+});
+
+const echoRate = 2000;
+const echoDelayMs = 80;
+const echoGain = 0.625;
+const repeatedWords = "Check the green light.";
+
+function echoTwin(kind: "leak" | "independent") {
+    const call = new Float32Array(10 * echoRate);
+    const mic = new Float32Array(call.length);
+    const sourcePhrase = noise(2 * echoRate, 37);
+    const independentPhrase = noise(2 * echoRate, 97);
+    const delay = (echoDelayMs * echoRate) / 1000;
+    call.set(sourcePhrase, 2 * echoRate);
+    mic.set(noise(2 * echoRate, 11), 0);
+    mic.set(
+        (kind === "leak" ? sourcePhrase : independentPhrase)
+            .subarray(0, 2 * echoRate - delay)
+            .map((value) => value * echoGain),
+        2 * echoRate + delay
+    );
+    call.set(noise(2 * echoRate, 151), 4 * echoRate);
+    mic.set(noise(2 * echoRate, 61), 4 * echoRate);
+    mic.set(noise(2 * echoRate, 191), 6 * echoRate);
+
+    const transcript = [
+        { id: "opening", speaker: "Speaker 1", text: "Ready to begin.", startSec: 0, endSec: 2 },
+        { id: "phrase", speaker: "Speaker 2", text: repeatedWords, startSec: 2, endSec: 4 },
+        { id: "interruption", speaker: "Speaker 3", text: "Wait for the second light.", startSec: 4, endSec: 6 },
+        { id: "repetition", speaker: "Speaker 3", text: repeatedWords, startSec: 6, endSec: 8 },
+        { id: "at-silence", speaker: "Speaker 4", text: "A source-only caption.", startSec: 8, endSec: 10 },
+    ] satisfies SourceMeeting["transcript"];
+    const metric = (fromSec: number, toSec: number) =>
+        correlateEcho({
+            mic: mic.subarray(fromSec * echoRate, toSec * echoRate),
+            call: call.subarray(fromSec * echoRate, toSec * echoRate),
+            rate: echoRate,
+        });
+    const measured = new Map(transcript.map(({ startSec, endSec }) => [startSec, metric(startSec, endSec)]));
+    const energy: AcousticShare = Object.assign((fromSec: number) => measured.get(fromSec)?.cleanMicShare, {
+        raw: (fromSec: number) => measured.get(fromSec)?.rawMicShare,
+        acoustic: (fromSec: number) => measured.get(fromSec),
+    });
+    const evidence = {
+        segments: [
+            { channel: "mic", startSec: 4, endSec: 6 },
+            { channel: "system", startSec: 4, endSec: 6 },
+        ],
+        speaking: [],
+        files: [],
+    } satisfies NonNullable<Awaited<ReturnType<OpenedMeeting["evidence"]>>>;
+    return { call, mic, transcript, energy, evidence, lines: lineEvidence(transcript, evidence, undefined, energy) };
+}
+
+test.each(["leak", "independent"] as const)("echo twin starts with %s and changes only the imitated route", (first) => {
+    const second = first === "leak" ? "independent" : "leak";
+    const arms = new Map([
+        [first, echoTwin(first)],
+        [second, echoTwin(second)],
+    ]);
+    const leak = arms.get("leak")!;
+    const independent = arms.get("independent")!;
+
+    expect(leak.transcript).toEqual(independent.transcript);
+    expect(pcmHash(leak.call)).toBe(pcmHash(independent.call));
+    expect(pcmHash(leak.mic.subarray(0, 2.08 * echoRate))).toBe(pcmHash(independent.mic.subarray(0, 2.08 * echoRate)));
+    expect(pcmHash(leak.mic.subarray(2.08 * echoRate, 4 * echoRate))).not.toBe(
+        pcmHash(independent.mic.subarray(2.08 * echoRate, 4 * echoRate))
+    );
+    expect(pcmHash(leak.mic.subarray(4 * echoRate))).toBe(pcmHash(independent.mic.subarray(4 * echoRate)));
+    expect(leak.lines.filter((line) => line.index !== 1)).toEqual(independent.lines.filter((line) => line.index !== 1));
+
+    const echoed = leak.lines[1]!;
+    const room = independent.lines[1]!;
+    expect(echoed.echoLagMs).toBe(echoDelayMs);
+    expect(echoed.acoustic?.gain).toBe(echoGain);
+    expect(echoed.echoOfCall).toBeCloseTo(1, 6);
+    expect(echoed.acoustic?.rawMicRms).toBeGreaterThan(0.05);
+    expect(echoed.acoustic?.cleanMicRms).toBeLessThan(0.001);
+    expect(room.echoOfCall).toBeLessThan(0.1);
+    expect(room.acoustic?.cleanMicRms).toBeGreaterThan(0.05);
+    expect(leak.lines.map((line) => [line.startSec, line.endSec, line.text])).toEqual([
+        [0, 2, "Ready to begin."],
+        [2, 4, repeatedWords],
+        [4, 6, "Wait for the second light."],
+        [6, 8, repeatedWords],
+        [8, 10, "A source-only caption."],
+    ]);
+    expect(channelFor(echoed)).toEqual({ side: "call", strong: true, source: "energy" });
+    expect(channelFor(leak.lines[2]!)).toEqual({ side: "mixed", strong: false, source: "both" });
+    expect(channelFor(leak.lines[3]!)).toEqual({ side: "mic", strong: true, source: "energy" });
+    expect(leak.lines[4]?.acousticQuality).toBe("quiet");
+    expect(channelFor(leak.lines[4]!)).toEqual({ side: "unknown", strong: false, source: "none" });
+    const withoutObservation = lineEvidence(leak.transcript, leak.evidence);
+    expect(withoutObservation[4]?.acousticQuality).toBe("unknown");
+});
+
+type SignalOutcome = {
+    transcript: readonly { id?: string; text: string; startSec?: number; endSec?: number }[];
+    samples: readonly { seat?: sound.Seat; fromSec: number; toSec: number }[];
+};
+
+function assertEchoSafety(outcome: SignalOutcome) {
+    // Include the independent repetition at its own address. Identical words do not identify an occurrence.
+    for (const [id, text, fromSec, toSec] of [
+        ["phrase", repeatedWords, 2, 4],
+        ["interruption", "Wait for the second light.", 4, 6],
+        ["repetition", repeatedWords, 6, 8],
+    ] as const) {
+        const preserved = outcome.transcript.filter((line) => line.id === id);
+        if (
+            preserved.length !== 1 ||
+            preserved[0]?.text !== text ||
+            preserved[0].startSec !== fromSec ||
+            preserved[0].endSec !== toSec
+        ) {
+            throw new Error(`Source occurrence changed: ${id}`);
+        }
+    }
+
+    for (const sample of outcome.samples) {
+        if (sample.seat === "mic" && sample.fromSec < 6 && sample.toSec > 2.08) {
+            throw new Error(`Microphone sample intersects the echo or overlap: [${sample.fromSec}, ${sample.toSec})`);
+        }
+    }
+}
+
+test("the safety check catches a deleted interruption and unsafe prints from echo or overlap", () => {
+    const { transcript } = echoTwin("leak");
+    const safe: SignalOutcome = { transcript, samples: [{ seat: "mic", fromSec: 6, toSec: 8 }] };
+    assertEchoSafety(safe);
+    expect(() =>
+        assertEchoSafety({ ...safe, transcript: transcript.filter((line) => line.id !== "interruption") })
+    ).toThrow("Source occurrence changed: interruption");
+    for (const [fromSec, toSec] of [
+        [2, 4],
+        [4, 6],
+    ] as const) {
+        expect(() =>
+            assertEchoSafety({ ...safe, samples: [...safe.samples, { seat: "mic", fromSec, toSec }] })
+        ).toThrow(`Microphone sample intersects the echo or overlap: [${fromSec}, ${toSec})`);
+    }
+});
+
+test("the confirmed echo source stays out of microphone enrollment while the independent repetition is usable", async () => {
+    const echo = echoTwin("leak");
+    const f = await fixture([mic, call, call, mic, mic]);
+    const meeting = await OpenedMeeting.of(f.store, f.record).meeting();
+    f.transcript.mockResolvedValue({ ...meeting, transcript: echo.transcript });
+    f.energy.mockResolvedValue({ share: echo.energy });
+    f.reads.mockResolvedValue(echo.evidence);
+    // Keep an actual fixture recording for the production sample provenance hash. Identity replies are scripted.
+    const expand = (samples: Float32Array) =>
+        Float32Array.from(
+            { length: (samples.length * DECODE_RATE) / echoRate },
+            (_, index) => samples[Math.floor((index * echoRate) / DECODE_RATE)]!
+        );
+    await writePcm16(f.audio, [expand(echo.call), expand(echo.mic)]);
+    const opened = OpenedMeeting.of(f.store, f.record);
+    const entry = journalEntrySchema.parse({
+        token: "fixture-answer",
+        at: start,
+        meeting: f.record.id,
+        actor: { kind: "cli" },
+        action: { kind: "confirm", items: ["i1", "i2"] },
+    });
+    const learning = await prepareVoicePrints(
+        opened,
+        [
+            { entry, voice: { item: "i1", person: lark, fromSec: 2, endSec: 4, seat: "mic" } },
+            { entry, voice: { item: "i2", person: finch, fromSec: 6, endSec: 8, seat: "mic" } },
+        ],
+        { dryRun: true }
+    );
+
+    expect(learning[0]?.changes).toEqual([]);
+    expect(learning[0]?.refusals.get("no complete line with usable channel and voice evidence")).toBe(1);
+    expect(learning[1]?.changes).toMatchObject([
+        { person: finch, after: { seat: "mic", track: "source-mic", fromSec: 6, toSec: 8 } },
+    ]);
+    expect(f.embed).toHaveBeenCalledTimes(1);
+    expect(f.embed.mock.calls[0]?.[0]).toMatchObject({
+        audioPath: f.audio,
+        spans: [{ index: 3, fromSec: 6, toSec: 8 }],
+        channels: [{ channel: 1, track: "raw-mic" }],
+    });
+    const observed = (await opened.meeting()).transcript;
+    expect(observed).toEqual(echo.transcript);
+    assertEchoSafety({
+        transcript: observed,
+        samples: learning.flatMap((result) => result.changes.map((change) => change.after)),
+    });
 });
