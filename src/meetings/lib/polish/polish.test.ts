@@ -782,6 +782,36 @@ describe("authorless document", () => {
         },
     } as const satisfies AutomaticPolishInput;
 
+    test("a clearly stated promise within a longer Czech or Slovak turn retains its own quote and source", () => {
+        const claimsFor = (text: string) =>
+            buildAutomaticPolished({
+                ...input,
+                transcript: { ...input.transcript, entries: [{ speaker: "Speaker 1", startSec: 42, text }] },
+            }).claims.filter((c) => c.kind === "action");
+        expect(claimsFor("Je tabulka hotová? Já vám ji pošlu po obědě. Díky.")).toEqual([
+            expect.objectContaining({
+                quote: "Já vám ji pošlu po obědě.",
+                owner: null,
+                due: null,
+                citation: expect.objectContaining({ line: 1, startSec: 42 }),
+            }),
+        ]);
+        expect(claimsFor("Ja ti to pošlem zajtra.")).toHaveLength(1);
+        expect(claimsFor("Hotovo. Já to připravím.")).toHaveLength(1);
+        for (const text of [
+            "Já ti to pošlu? Potom se uvidí.",
+            "Já to pošlu, pokud mi odpoví.",
+            "Já to nepošlu.",
+            "Já to připravím, ale jen pokud to půjde.",
+            "Já to pošlu. Vlastně ne, počkám.",
+            "Já připravím… pak uvidíme.",
+            "Napsal mi: „Já vám to pošlu.“",
+            "Já vám to pošlu. Já vám to pošlu zítra.",
+        ]) {
+            expect(claimsFor(text)).toEqual([]);
+        }
+    });
+
     test("builds cited claims and a timed transcript from source facts alone", () => {
         const document = buildAutomaticPolished(input);
         expect(document.status).toBe("complete");

@@ -197,6 +197,24 @@ function within(time: number | null, from: number, to: number): boolean {
     return time !== null && time >= from && time <= to;
 }
 
+// A provider turn can contain a question, a reply and a sign-off. Extract
+// only one complete first-person promise. Keep the original line citation.
+function firstPersonPromise(text: string): string | undefined {
+    if (
+        /[„“”"«»…]|\.{2}|[—–]|(?<!\p{L})(?:ne|nie|raději ne|ale|jenže|ledaže|pokiaľ)(?!\p{L})/iu.test(text) ||
+        HEDGED.test(text) ||
+        RETRACTED.test(text) ||
+        UNCLEAR_TEXT.test(text)
+    ) {
+        return;
+    }
+    const matches = text.split(/(?<=[.!?])\s+/u).filter((sentence) => {
+        const subject = /^j[áa]\s+(?:(?:ti|vám|mu|jí|jej|to|ho|ji|ju)\s+){0,3}/iu.exec(sentence);
+        return subject && /[.!]$/u.test(sentence) && I_WILL.test(sentence.slice(subject[0].length));
+    });
+    return matches.length === 1 ? matches[0] : undefined;
+}
+
 function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     const { text: quote, citation } = passage;
     const text = quote.trim();
@@ -214,6 +232,12 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     }
     if (suggestion || ((decision || action) && /\?$/.test(text) && !/[.!]\s/u.test(text))) {
         return [{ kind: "suggestion", ...evidence }];
+    }
+    if (!action && !decision) {
+        const promise = firstPersonPromise(text);
+        if (promise) {
+            return [{ kind: "action", quote: promise, citation, owner: passage.owner, due: explicitDeadline(promise) }];
+        }
     }
     const claims: AutomaticClaim[] = [];
     if (decision || (action && NEGATIVE_ACTION.test(text))) {
