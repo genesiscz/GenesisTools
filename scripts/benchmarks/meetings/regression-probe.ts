@@ -1,7 +1,8 @@
 import { sha256Json } from "@genesiscz/utils/hash";
 import { probe } from "../../../src/meetings/lib/engine/comparison/compare";
 import { ProbeSession } from "../../../src/meetings/lib/engine/comparison/ProbeSession";
-import { detectTurns, type SherpaRequest } from "../../../src/meetings/lib/engine/diarization/SherpaDiarizer";
+import { detectTurns } from "../../../src/meetings/lib/engine/diarization/registry";
+import type { SherpaRequest } from "../../../src/meetings/lib/engine/diarization/SherpaDiarizer";
 import { modes, substitute } from "../../../src/meetings/lib/engine/modes";
 import { catalog } from "../../../src/meetings/lib/engine/modes/catalog";
 import { sampleVoiceWindows } from "../../../src/meetings/lib/engine/sampling/registry";

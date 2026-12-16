@@ -1,8 +1,13 @@
+import { defineMeetingPart } from "../modes/defineMeetingPart";
+import { FixedOffsetClock } from "./FixedOffsetClock";
+import { PieceDriftClock } from "./PieceDriftClock";
 import { acousticDigest, type PhysicalSpan, validPhysicalSpan } from "./VerifiedPcm";
 
-export type ClockBinding = "fixed-offset" | "piece-drift";
+const factories = { "fixed-offset": () => new FixedOffsetClock(), "piece-drift": () => new PieceDriftClock() };
+export type ClockBinding = keyof typeof factories;
+export const clocks = defineMeetingPart<ClockModel>()(factories);
 
-interface ClockMarker {
+export interface ClockMarker {
     readonly sample: number;
     readonly transcriptSec: number;
 }
@@ -39,29 +44,14 @@ export interface TranscriptSpan {
 
 type ClockFit = { kind: "ok"; value: PieceClockMap } | { kind: "unavailable"; reason: string };
 
-const modelOf = {
-    "fixed-offset": (first: ClockMarker, last: ClockMarker, sampleRate: number) => {
-        const secPerSample = 1 / sampleRate;
-        // The midpoint of the two measured offsets is the fixed model's estimate.
-        const firstZero = first.transcriptSec - first.sample * secPerSample;
-        const lastZero = last.transcriptSec - last.sample * secPerSample;
-        return { zeroSec: (firstZero + lastZero) / 2, secPerSample };
-    },
-    "piece-drift": (first: ClockMarker, last: ClockMarker) => {
-        const secPerSample = (last.transcriptSec - first.transcriptSec) / (last.sample - first.sample);
-        return { zeroSec: first.transcriptSec - first.sample * secPerSample, secPerSample };
-    },
-} satisfies Record<
-    ClockBinding,
-    (
-        first: ClockMarker,
-        last: ClockMarker,
-        sampleRate: number
-    ) => {
-        zeroSec: number;
-        secPerSample: number;
-    }
->;
+export interface ClockEndpoints {
+    first: ClockMarker;
+    last: ClockMarker;
+    sampleRate: number;
+}
+export interface ClockModel {
+    fit(endpoints: ClockEndpoints): { zeroSec: number; secPerSample: number };
+}
 
 /** A separate measurement inside the interval verifies the fit made from its endpoints. */
 export function fitPieceClock(binding: ClockBinding, input: PieceClockInput): ClockFit {
@@ -94,7 +84,7 @@ export function fitPieceClock(binding: ClockBinding, input: PieceClockInput): Cl
 
     const first = markers[0]!;
     const last = markers[markers.length - 1]!;
-    const { zeroSec, secPerSample } = modelOf[binding](first, last, sampleRate);
+    const { zeroSec, secPerSample } = clocks.create(binding).fit({ first, last, sampleRate });
     const maxResidualSec = markers.reduce(
         (max, { sample, transcriptSec }) => Math.max(max, Math.abs(zeroSec + sample * secPerSample - transcriptSec)),
         0

@@ -32,7 +32,7 @@ export interface IdentityRequest {
     readonly gate: { readonly score: number; readonly margin: number };
 }
 
-interface Match {
+export interface Match {
     id: string;
     kind: "observed" | "supported" | "proposed" | "unresolved" | "mixed" | "answered";
     person?: string;
@@ -166,7 +166,7 @@ function measure(request: IdentityRequest, target: IdentityTarget): Match {
     return { ...result, kind: "supported", person: best.person, reason: "independent match" };
 }
 
-function groupMatches(request: IdentityRequest, measured: Match[]): Match[] {
+export function groupMatches(request: IdentityRequest, measured: Match[]): Match[] {
     const entries = request.targets.map((target, i) => ({ target, feature: target.feature, match: measured[i]! }));
     const grouped = Map.groupBy(entries, ({ target, feature }) => {
         const { lineageId, channel, track, pcmDigest, pieceId, clockMapId } = feature.address;
@@ -235,12 +235,11 @@ function groupMatches(request: IdentityRequest, measured: Match[]): Match[] {
     return measured.map((m) => output.get(m.id) ?? m);
 }
 
-const identityBindings = {
-    independent: (_request, measured) => measured,
-    "group-supported": groupMatches,
-} satisfies Record<"independent" | "group-supported", typeof groupMatches>;
+export interface IdentityMatcher {
+    match(request: IdentityRequest): Match[];
+}
 
-export function matchIdentities(binding: keyof typeof identityBindings, request: IdentityRequest): Match[] {
+export function measureIdentities(request: IdentityRequest): Match[] {
     const { targets, references, gate } = request;
     if (
         new Set(targets.map((t) => t.id)).size !== targets.length ||
@@ -250,10 +249,7 @@ export function matchIdentities(binding: keyof typeof identityBindings, request:
         throw new Error("Ambiguous identity addresses or invalid match gates");
     }
 
-    return identityBindings[binding](
-        request,
-        targets.map((target) => measure(request, target))
-    );
+    return targets.map((target) => measure(request, target));
 }
 
 /** Score named identities without anonymous relabelling. A missing verified name is an explicit coverage loss. */

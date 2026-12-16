@@ -21,11 +21,13 @@ import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check
 import { groupTurns, transcriptMarkdown, transcriptTextLines } from "@genesiscz/utils/transcribe/render";
 import * as terms from "@genesiscz/utils/transcribe/terms";
 import { alignTurns } from "../engine/diarization/alignment";
-import { detectTurns, nativeSegments, sherpaTurns } from "../engine/diarization/SherpaDiarizer";
+import { detectTurns } from "../engine/diarization/registry";
+import { nativeSegments, sherpaTurns } from "../engine/diarization/SherpaDiarizer";
 import { capturedTurns, projectTurnClusters, scoreTurns, type TurnProjection } from "../engine/diarization/turns";
 import { embedVoiceWindows, type WindowEmbedding } from "../engine/embedding/encode";
-import { type IdentityTarget, matchIdentities, scoreIdentities } from "../engine/identity/matching";
+import { type IdentityTarget, scoreIdentities } from "../engine/identity/matching";
 import { provisionalOccupancy } from "../engine/identity/occupancy";
+import { matchIdentities } from "../engine/identity/registry";
 import { sampleVoiceWindows } from "../engine/sampling/registry";
 import type { VoiceSamplingInput } from "../engine/sampling/VoiceSampler";
 import { VerifiedPcm } from "../engine/signal/VerifiedPcm";

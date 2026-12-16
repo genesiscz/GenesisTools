@@ -3,8 +3,9 @@ import { join, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import type { VerifiedPcm } from "../signal/VerifiedPcm";
+import type { Diarizer } from "./Diarizer";
 import { settings } from "./sherpa-worker";
-import { type AnonymousTurn, capturedTurns, type TurnResult } from "./turns";
+import { capturedTurns, type TurnResult } from "./turns";
 
 const segments = z
     .array(
@@ -30,7 +31,7 @@ export interface SherpaRequest {
     readonly signal?: AbortSignal;
 }
 
-type SherpaResult = TurnResult & {
+export type SherpaResult = TurnResult & {
     runtime?: { version: string; embeddingDigest: string; segmentationDigest: string; settings: typeof settings };
     child?: { pid: number; cpuMicros?: number; maxRSS?: number; exit: number };
 };
@@ -80,107 +81,102 @@ function readOnlyPolicy(segmentation: string, embedding: string) {
 }
 
 /** One bounded, independently decoded 16 kHz route per process. Never call the model provisioning helper. */
-export async function sherpaTurns({ pcm, models, signal, timeoutMs }: SherpaRequest): Promise<SherpaResult> {
-    if (signal?.aborted) {
-        return { kind: "cancelled", reason: "aborted" };
-    }
-
-    if (
-        process.platform !== "darwin" ||
-        pcm.address.sampleRate !== 16000 ||
-        pcm.address.toSample - pcm.address.fromSample > 300 * 16000 ||
-        !Number.isSafeInteger(timeoutMs) ||
-        timeoutMs <= 0 ||
-        timeoutMs > 300000
-    ) {
-        return { kind: "unavailable", reason: "unsupported route, sandbox or budget" };
-    }
-
-    const deadline = Date.now() + timeoutMs;
-    let stage = "missing local models";
-    try {
-        const segmentation = modelPath(models.segmentation);
-        const embedding = modelPath(models.embedding);
-        stage = "native worker unavailable";
-        const proc = Bun.spawn(
-            [
-                "/usr/bin/sandbox-exec",
-                "-p",
-                readOnlyPolicy(segmentation, embedding),
-                process.execPath,
-                "--no-install",
-                "--no-env-file",
-                join(import.meta.dir, "sherpa-worker.ts"),
-                String(process.pid),
-                String(deadline),
-                segmentation,
-                embedding,
-            ],
-            {
-                cwd: import.meta.dir,
-                env: {
-                    HOME: "/var/empty",
-                    TMPDIR: "/var/empty",
-                    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-                    OMP_NUM_THREADS: "1",
-                },
-                stdin: pcm.copySamples(),
-                stdout: "pipe",
-                stderr: "ignore",
-            }
-        );
-        const stop = () => proc.kill("SIGKILL");
-        signal?.addEventListener("abort", stop, { once: true });
-        const timer = setTimeout(stop, Math.max(1, deadline - Date.now()));
-        try {
-            const [exit, wire] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
-            const usage = proc.resourceUsage();
-            const child = {
-                pid: proc.pid,
-                exit,
-                cpuMicros: usage ? Number(usage.cpuTime.total) : undefined,
-                maxRSS: usage?.maxRSS,
-            };
-            if (signal?.aborted || Date.now() >= deadline) {
-                return { kind: "cancelled", reason: signal?.aborted ? "aborted" : "deadline", child };
-            }
-
-            if (exit !== 0 || !wire || wire.length > 1024 * 1024) {
-                return { kind: "unavailable", reason: stage, child };
-            }
-
-            stage = "invalid worker response";
-            const result = receipt.safeParse(SafeJSON.parse(wire, { strict: true }));
-            if (!result.success || result.data.pcmDigest !== pcm.address.pcmDigest) {
-                return { kind: "unavailable", reason: stage, child };
-            }
-
-            const { segments, version, embeddingDigest, segmentationDigest } = result.data;
-            return {
-                ...nativeSegments(pcm, segments),
-                runtime: { version, embeddingDigest, segmentationDigest, settings },
-                child,
-            };
-        } finally {
-            clearTimeout(timer);
-            signal?.removeEventListener("abort", stop);
-            if (proc.exitCode === null && proc.signalCode === null) {
-                stop();
-                await proc.exited;
-            }
+export class SherpaDiarizer implements Diarizer {
+    async detect({ pcm, models, signal, timeoutMs }: SherpaRequest): Promise<SherpaResult> {
+        if (signal?.aborted) {
+            return { kind: "cancelled", reason: "aborted" };
         }
-    } catch (error) {
-        return { kind: "unavailable", reason: error instanceof Error ? `${stage} (${error.name})` : stage };
+
+        if (
+            process.platform !== "darwin" ||
+            pcm.address.sampleRate !== 16000 ||
+            pcm.address.toSample - pcm.address.fromSample > 300 * 16000 ||
+            !Number.isSafeInteger(timeoutMs) ||
+            timeoutMs <= 0 ||
+            timeoutMs > 300000
+        ) {
+            return { kind: "unavailable", reason: "unsupported route, sandbox or budget" };
+        }
+
+        const deadline = Date.now() + timeoutMs;
+        let stage = "missing local models";
+        try {
+            const segmentation = modelPath(models.segmentation);
+            const embedding = modelPath(models.embedding);
+            stage = "native worker unavailable";
+            const proc = Bun.spawn(
+                [
+                    "/usr/bin/sandbox-exec",
+                    "-p",
+                    readOnlyPolicy(segmentation, embedding),
+                    process.execPath,
+                    "--no-install",
+                    "--no-env-file",
+                    join(import.meta.dir, "sherpa-worker.ts"),
+                    String(process.pid),
+                    String(deadline),
+                    segmentation,
+                    embedding,
+                ],
+                {
+                    cwd: import.meta.dir,
+                    env: {
+                        HOME: "/var/empty",
+                        TMPDIR: "/var/empty",
+                        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+                        OMP_NUM_THREADS: "1",
+                    },
+                    stdin: pcm.copySamples(),
+                    stdout: "pipe",
+                    stderr: "ignore",
+                }
+            );
+            const stop = () => proc.kill("SIGKILL");
+            signal?.addEventListener("abort", stop, { once: true });
+            const timer = setTimeout(stop, Math.max(1, deadline - Date.now()));
+            try {
+                const [exit, wire] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
+                const usage = proc.resourceUsage();
+                const child = {
+                    pid: proc.pid,
+                    exit,
+                    cpuMicros: usage ? Number(usage.cpuTime.total) : undefined,
+                    maxRSS: usage?.maxRSS,
+                };
+                if (signal?.aborted || Date.now() >= deadline) {
+                    return { kind: "cancelled", reason: signal?.aborted ? "aborted" : "deadline", child };
+                }
+
+                if (exit !== 0 || !wire || wire.length > 1024 * 1024) {
+                    return { kind: "unavailable", reason: stage, child };
+                }
+
+                stage = "invalid worker response";
+                const result = receipt.safeParse(SafeJSON.parse(wire, { strict: true }));
+                if (!result.success || result.data.pcmDigest !== pcm.address.pcmDigest) {
+                    return { kind: "unavailable", reason: stage, child };
+                }
+
+                const { segments, version, embeddingDigest, segmentationDigest } = result.data;
+                return {
+                    ...nativeSegments(pcm, segments),
+                    runtime: { version, embeddingDigest, segmentationDigest, settings },
+                    child,
+                };
+            } finally {
+                clearTimeout(timer);
+                signal?.removeEventListener("abort", stop);
+                if (proc.exitCode === null && proc.signalCode === null) {
+                    stop();
+                    await proc.exited;
+                }
+            }
+        } catch (error) {
+            return { kind: "unavailable", reason: error instanceof Error ? `${stage} (${error.name})` : stage };
+        }
     }
 }
 
-type TurnRequest = SherpaRequest & { readonly lines: readonly AnonymousTurn[] };
-const backends = {
-    captured: async (request: TurnRequest): Promise<SherpaResult> =>
-        request.signal?.aborted ? { kind: "cancelled", reason: "aborted" } : capturedTurns(request),
-    sherpa: sherpaTurns,
-} satisfies Record<"captured" | "sherpa", (request: TurnRequest) => Promise<SherpaResult>>;
-
-export function detectTurns(binding: keyof typeof backends, request: TurnRequest) {
-    return backends[binding](request);
+export function sherpaTurns(request: SherpaRequest) {
+    return new SherpaDiarizer().detect(request);
 }
