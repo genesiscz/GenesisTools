@@ -46,6 +46,7 @@ import { journalEntrySchema } from "./decision-actions";
 import { DecisionJournal, JOURNAL_FILE } from "./decision-journal";
 import { duplicateMeeting } from "./duplicate";
 import { FRAME_INDEX_FILE } from "./frame-index";
+import { joinedCopyRef } from "./joined-source";
 import { meetingListRow, selectMeetings } from "./list-rows";
 import { momentCacheDir, planMoment } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
@@ -62,11 +63,13 @@ import * as soundModule from "./sound";
 import { appendAudioRow, meetingSound } from "./sound";
 import { cutSlice, playbackRange, playSoundSlice, slicePlaybackPlan } from "./sound-playback";
 import { preserveSourceAudio } from "./source-audio";
+import { saveSourceCopy } from "./source-copy";
 import * as sourcesModule from "./sources";
 import { linkedSource } from "./sources";
 import * as labelsModule from "./speaker-labels";
 import * as suggestRun from "./suggest-run";
 import { compareRoute, isolatedRoutes, publicCall } from "./testing/public-drivers";
+import { makeCall, ordinary } from "./testing/scenarios";
 import * as voicesModule from "./voices";
 import {
     applyVoices,
@@ -4796,7 +4799,10 @@ test("finish reports the same partial and complete receipts from the CLI and the
     );
     const before = readFileSync(store.path(record.id));
     const partial = { ref: record.id, intent: "finish-without-transcript" };
-    const target = await publicCall(store);
+    const { record: target, meeting: captured } = await makeCall({ store, scenario: ordinary });
+    const decision = "We decided to keep the printed plan.";
+    const transcript = [{ ...captured.transcript[0]!, text: decision }, ...captured.transcript.slice(1)];
+    saveSourceCopy(store.folder(target.id), "meeting", joinedCopyRef(target.join!.parts), { ...captured, transcript });
     await store.update(target.id, { command: "test", change: "Name speakers" }, (current) => {
         current.speakers.labels = { "Speaker 1": "Alex Elm", "Speaker 2": "Robin Vale" };
     });
@@ -4852,7 +4858,7 @@ test("finish reports the same partial and complete receipts from the CLI and the
             }
             const document = receipt.document!;
             const markdown = readFileSync(document.path);
-            expect(markdown.toString()).toContain("I will send the updated notes on Friday.");
+            expect(markdown.toString()).toContain(`## Decisions\n\n- ${decision}`);
             expect(createHash("sha256").update(markdown).digest("hex")).toBe(document.digest);
             expect(store.read(target.id)?.history.filter((event) => event.command === "finish")).toHaveLength(1);
         } finally {
@@ -4860,5 +4866,36 @@ test("finish reports the same partial and complete receipts from the CLI and the
             start.service.stop(`finish fixture ${attempt} ended`);
             await start.service.stopped;
         }
+    }
+});
+
+test("finish publishes a partial document when an action owner remains unresolved", async () => {
+    using _guard = isolatedRoutes();
+    const { store, record } = await makeCall({ scenario: ordinary });
+    await store.update(record.id, { command: "test", change: "Leave action owner open" }, (current) => {
+        current.items.push({
+            id: "i90",
+            kind: "question",
+            status: "suggested",
+            rules: [],
+            suggestedAt: record.start,
+            question: "Who will send the updated notes?",
+            about: "speaker",
+            fromSec: 0,
+            toSec: 10,
+            choices: ["Alex Elm", "Robin Vale"],
+            decides: [],
+        });
+    });
+    const client = new InProcessMeetingsClient({ deps: { store: () => store } });
+    try {
+        const receipt = await client.call("meeting.finish", { ref: record.id, intent: "finish-unresolved-action" });
+        expect(receipt).toMatchObject({ status: "partial", committed: true, document: { version: 1 } });
+        expect(receipt.reasons).toContain("Consequential questions remain open.");
+        const markdown = readFileSync(receipt.document!.path, "utf8");
+        expect(markdown).toContain("I will send the updated notes on Friday. (**Owner** unassigned");
+        expect(store.read(record.id)?.items.find((item) => item.id === "i90")?.status).toBe("suggested");
+    } finally {
+        client.close();
     }
 });
