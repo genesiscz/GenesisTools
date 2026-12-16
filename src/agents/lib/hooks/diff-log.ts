@@ -55,7 +55,8 @@ export interface DiffLogEntry {
     fullDiff?: string;
     /**
      * The rule that made each printed file the call's. Since 2026-11-12 a `Rule` of `diff/attribution.ts` (named,
-     * named-folder, scripted, own-file, own-root) or writer; older rows: named, named folder, mentioned, runner.
+     * named-folder, scripted, own-file, own-root) or writer; older rows: named, named folder, mentioned, runner. A
+     * declined file may carry `contested` (since 2026-12-16).
      */
     attributed?: Record<string, string>;
     /** The rule that kept each file of `others` out (logged since 2026-11-12). */
@@ -813,11 +814,13 @@ export const RULE_MEANING: Record<string, string> = {
     named: "named by the command",
     "other-named": "another call named it while this one ran",
     "other-wrote": "another session wrote it while this command ran",
+    "other-call": "another call or file tool of this session named it while this one ran",
     "named-folder": "inside a folder the command names",
     scripted: "a script the command runs names it",
     "foreign-owned": "another session wrote it in the hour before, this session did not after that",
     "own-file": "this session wrote or read this file before",
-    "own-root": "changed while it ran, in a root only this session works in",
+    "own-root": "changed while it ran, in a root only this session works in, inside a folder it works in or names",
+    contested: "changed while it ran, while an agent the hook cannot see worked in the same repository",
     unproven: "changed while it ran, no proof it was this session",
 };
 

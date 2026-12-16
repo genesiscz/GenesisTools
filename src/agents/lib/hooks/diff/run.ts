@@ -41,7 +41,9 @@ import { hookDiag } from "../log";
 import { modsPluginDisabled } from "../mods";
 import { callDir, safeSegment } from "../paths";
 import { HARNESS_HOOK_FACTS, type HookPayload, isHarnessName, normalizeEvent } from "../payload";
+import { activeSessionsSince } from "./active-snapshot";
 import {
+    ACTIVE_LOOKBACK_MS,
     type Attribution,
     type AttributionContext,
     actorOf,
@@ -50,7 +52,8 @@ import {
     gitOperation,
     inFlightRoots,
     isOurs,
-    othersTouches,
+    namedBy,
+    othersIn,
     type Rule,
     readOnlyCommand,
     recordTouches,
@@ -59,6 +62,8 @@ import {
     sessionWrites,
     summaryLine,
     type Touch,
+    touchesSince,
+    unseenWriterIn,
     type Writes,
 } from "./attribution";
 import { alreadyGone, beforeCopier, beforeCopy, leftOutOfCapture } from "./before";
@@ -306,13 +311,6 @@ export function readHead(path: string): string | null {
         return null;
     }
 }
-
-/**
- * The rendered block for one changed file, or `null` when the diff turned out empty. A
- * DELETED file always renders: its block is the header alone when git has no patch for it.
- */
-/** The patch characters the full-diff mod draws per view (`MAX_CHARS` in plugins/genesis-tools-mods/hooks/register.tsx). */
-export const MOD_MAX_PATCH_CHARS = 60_000;
 
 /**
  * Columns a band leaves free: Claude Code draws a hook message 6 columns in (under its `⎿`), so a
@@ -1720,7 +1718,7 @@ export function runDiffPost({
     let scratch = 0;
     let created = 0;
     const suppressed = new Map<DiffCategory, number>();
-    const attribution = attributionContext({ payload, since, dir, changeLogs });
+    const attribution = attributionContext({ payload, since, dir, changeLogs, roots });
     let operation: string | null | undefined;
     const operationOf = (): string | null => {
         operation ??= gitOperation(payload.command);
@@ -2142,17 +2140,15 @@ export function runDiffPost({
         });
 
         if (path) {
-            // The mod draws only the patches that fit its budget, and nothing of a call past the file cap: keep
-            // the link then, or such a diff has no visible trace at all.
-            const undrawn =
-                unpatched.length > 0 ||
-                parts.reduce((total, part) => total + part.patch.length, 0) > MOD_MAX_PATCH_CHARS;
             // The mod draws a file from its first `@@` hunk (`sectionsOf`); a file with none (an empty file deleted
             // or created, a binary, a mode change) keeps its own header line here, or it vanished from the view.
             const hunkless = blocks
                 .filter((block) => !/^@@ /m.test(block.source?.patch ?? ""))
                 .map((block) => block.head);
-            const message = [...hunkless, ...notes, ...(undrawn ? [`Full diff: ${path}`] : [])].join("\n");
+            // A file the mod does not draw (past its budget, which the calls of a group share, or past the file cap) is
+            // named by the mod with its counts beside the link to this note (`omittedLine`), so this message holds
+            // neither: a call's row showed the link twice, and only the mod knows what a group of calls left out.
+            const message = [...hunkless, ...notes].join("\n");
 
             return {
                 decision: message ? "noted" : "silent",
@@ -2219,24 +2215,25 @@ function attributionContext({
     since,
     dir,
     changeLogs,
+    roots,
 }: {
     payload: HookPayload;
     since: number;
     dir: string;
     changeLogs?: string;
+    /** The roots this call captured: an unseen writer in any of them contests the call (`unseenWriterIn`). */
+    roots: readonly string[];
 }): AttributionContext {
     const session = payload.sessionId ?? "";
     const actor = actorOf(payload);
+    const folders = workDirs(payload.command, payload.cwd, readOnlyCommand(payload.command));
     const now = Date.now();
     // The capture parser's paths too: it resolves `F=rel/a.ts; cd $R && edit $F` against the folder
     // `$F` is USED in, where the mention parser resolved it against the folder it was SET in, and the
     // file fell to "others" (11 calls on 2026-10-14).
     const named = mentionsFrom([
         ...mentionsOf({ tool: "Bash", input: { command: payload.command }, cwd: payload.cwd }),
-        ...namedArguments(
-            payload.command,
-            workDirs(payload.command, payload.cwd, readOnlyCommand(payload.command))
-        ).map(canonical),
+        ...namedArguments(payload.command, folders).map(canonical),
     ]);
     let siblings: Set<string> | undefined;
     let mentions: Mentions | undefined;
@@ -2245,6 +2242,11 @@ function attributionContext({
     let busy: Set<string> | undefined;
     let writes: Writes | undefined;
     let scripts: Array<{ path: string; text: string }> | undefined;
+    let worked: string[] | undefined;
+    let ownCalls: Set<string> | undefined;
+    /** The touches ledger, read once for `others` and `ownCalls`. */
+    let touches: Map<string, Touch[]> | undefined;
+    let contested: boolean | undefined;
     const ownRoots = new Map<string, boolean>();
     const context: AttributionContext = {
         session,
@@ -2260,8 +2262,21 @@ function attributionContext({
             return readOnly;
         },
         others: () => {
-            others ??= othersTouches({ session: actor, since });
+            touches ??= touchesSince({ since });
+            others ??= othersIn(touches, actor);
             return others;
+        },
+        ownCalls: () => {
+            if (ownCalls === undefined) {
+                // From the exact start (`started-ms`), not the stamp: the stamp is cut to the second, and a call of this
+                // session that ended in that second, before this one began, named its files before this call ran.
+                const startedPath = join(dir, "started-ms");
+                const exact = existsSync(startedPath) ? Number(readFileSync(startedPath, "utf8").trim()) : Number.NaN;
+                touches ??= touchesSince({ since });
+                ownCalls = namedBy(touches, actor, Number.isFinite(exact) ? exact : since);
+            }
+
+            return ownCalls;
         },
         siblings: () => {
             siblings ??= siblingNamed({ ownDir: dir, since, actor });
@@ -2282,6 +2297,45 @@ function attributionContext({
         scripts: () => {
             scripts ??= scriptTexts({ paths: named.paths, command: payload.command });
             return scripts;
+        },
+        workFolders: () => {
+            worked ??= folders.map(canonical);
+            return worked;
+        },
+        contested: () => {
+            if (contested === undefined) {
+                // A test never reads the real session folders under the home folder, as `writes` never reads the real
+                // change logs: the attribution tests pass `contested` themselves.
+                const active = isTestProcess()
+                    ? []
+                    : activeSessionsSince({
+                          since: since - ACTIVE_LOOKBACK_MS,
+                          read: (from) =>
+                              Object.values(HARNESS_HOOK_FACTS).flatMap((facts) => {
+                                  const read = facts.activeSince(from);
+                                  return read.supported ? read.sessions : [];
+                              }),
+                      });
+                const seen = new Set(
+                    activeSessions({ since: since - FOREIGN_WINDOW_MS }).map((other) => other.session)
+                );
+                const writer = unseenWriterIn({ roots: roots.map(canonical), session, active, seen });
+
+                if (writer !== null) {
+                    hookDiag(
+                        "An agent this hook cannot see worked in the call's roots, so inferred files are contested",
+                        {
+                            session,
+                            writer: writer.sessionId,
+                            cwd: writer.cwd,
+                        }
+                    );
+                }
+
+                contested = writer !== null;
+            }
+
+            return contested;
         },
         ownRoot: (root) => {
             let own = ownRoots.get(root);
