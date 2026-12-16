@@ -114,6 +114,11 @@ Benchmark `scripts/benchmarks/meetings/speaker-precision.ts`.
 | Number | Decision | Status | Date | Source |
 | --- | --- | --- | --- | --- |
 | 0062 | [Run one meeting plan and publish its result under a recoverable intent](0062-meetings-finish-intent.md) | Accepted | 2026-12-16 | Local automatic and three-pass completion |
+| 0063 | [Resolve a meeting mode from typed implementations](0063-meetings-composition.md) | Accepted | 2026-12-16 | Mode composition |
+| 0064 | [Bind acoustic evidence to exact physical samples](0064-meetings-physical-samples.md) | Accepted | 2026-12-16 | Audio provenance |
+| 0065 | [Separate a spoken identity from permission to reuse a sample](0065-meetings-answer-scope.md) | Accepted | 2026-12-16 | Evidence authority |
+| 0066 | [Verify a substituted operation through independent readers](0066-meetings-comparison.md) | Accepted | 2026-12-16 | Comparison and promotion |
+| 0067 | [Keep portable inference separate from meeting authority](0067-meetings-local-inference.md) | Accepted | 2026-12-16 | Local process boundary |
 
 ## Pairing and publishing
 

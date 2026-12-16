@@ -145,6 +145,31 @@ Run `bun scripts/benchmarks/meetings/regression.ts probe --out "$new_report"` fo
 overlap. The generated signal checks which samples a selector keeps. It cannot establish how well
 a recognizer identifies a person. A missing reference backend is reported as unavailable.
 
+### Changing one engine implementation locally
+
+The [mode recipes](lib/engine/modes/index.ts) are immutable selections. The [parts table](lib/engine/modes/parts.ts)
+owns their legal implementations. Keep experimental choices private. A missing model, physical route, verified
+cut or frozen knowledge view is unavailable. The [engine](lib/engine/MeetingEngine.ts) checks for those inputs.
+
+For a new sampler, extend [VoiceSampler](lib/engine/sampling/VoiceSampler.ts) in a PascalCase file beside
+[CleanInteriorSampler](lib/engine/sampling/CleanInteriorSampler.ts). Implement the cut over already verified
+intervals, give the class a unique ID and add its constructor to the [sampling registry](lib/engine/sampling/registry.ts).
+The identifier union follows the registry. The base class checks bounds, computes exclusions and accounts for
+eligibility. Preserve the independent overlap and model checks.
+
+```ts
+const recipe = defineMeetingsMode({ extends: modes.automatic, parts: { sample: "clean-interior" } });
+const engine = new MeetingEngine(recipe);
+const selection = engine.sampler.select(input);
+const result = await previewComparison({ store, record, rules: ["speakers"], recipe, resources: { sampling } });
+```
+
+Here `sampling` supplies the verified audio, clock and encoder. It has no selector. Compare the same input
+under the whole-line control, inspect the encoder's bytes and check the resulting speaker proposal.
+See [the integration test](lib/seat-voice.test.ts) and [the composition decision](../../docs/adr/0063-meetings-composition.md).
+A proposal preview never publishes a document. The finish operation additionally reads the selected context,
+prepares authorized terms and builds the document. Ordinary recording behavior remains unchanged.
+
 ## Permanent source audio
 
 `source-audio/` inside each meeting record holds verified, content-addressed source media. The record stores its source ID, source meeting ID, SHA256, byte count, saved time and path under `audio.sources`. `show` prints the hash, `list` marks preserved audio, and the native list shows Audio preserved. These files are independent of screen recordings. Capture retention and automatic cleanup presets keep them. Explicit deletion of a meeting remains a separate user action.
