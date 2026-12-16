@@ -260,10 +260,10 @@ describe("monitor report", () => {
         // file is dropped rather than reported under a guessed account.
         buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0 });
         const written = SafeJSON.parse(readFileSync(cacheFile, "utf8"), { strict: true }) as { version: number };
-        expect(written.version).toBe(11);
+        expect(written.version).toBe(12);
 
         // 10 is the last version before Claude's fast-tier rates: its rows hold standard-rate costs.
-        for (const version of [5, 10]) {
+        for (const version of [5, 10, 11]) {
             writeFileSync(cacheFile, SafeJSON.stringify({ ...written, version }, { strict: true }));
             const afterDowngrade = buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0 });
             expect(afterDowngrade.parsedFiles).toBe(3);

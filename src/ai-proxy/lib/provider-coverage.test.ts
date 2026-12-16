@@ -152,10 +152,10 @@ describe("each provider type answers with its own facts", () => {
             "grok-subscription": "work/grok/grok-composer-2.5-fast",
             "github-copilot-subscription": "work/github-copilot/claude-sonnet-4",
             "xai-api-key": "work/slug/grok-4.7",
-            openai: "work/slug/gpt-6.1-sol",
+            openai: "work/slug/gpt-6.2-sol",
             openrouter: "work/slug/anthropic/claude-sonnet-5.5",
             "anthropic-subscription": "work/slug/sonnet",
-            "openai-subscription": "work/slug/gpt-6.1-sol",
+            "openai-subscription": "work/slug/gpt-6.2-sol",
         });
         expect(suggestedModelFor(unknownProviderAccount())).toBeUndefined();
     });
@@ -326,7 +326,7 @@ describe("each provider type answers with its own facts", () => {
             cursorExampleModel([]),
         ]).toEqual([
             "work/grok/grok-composer-2.5-fast",
-            "work/codex/gpt-6.1-sol",
+            "work/codex/gpt-6.2-sol",
             "work/slug/anthropic/claude-sonnet-5.5",
             undefined,
             undefined,

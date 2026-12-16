@@ -51,8 +51,9 @@ export function seriesRetentionCutoffMs(now: Date): number {
  * cached `costUsd` was computed under the old rules. 7: GPT-6.1 Terra got catalog prices, and a
  * Terra entry cached before them holds a $0 cost. 8: a Claude fast-mode call got its fast-tier rates and Fable 5.2
  * got catalog prices, so a fast entry cached before holds a standard-rate cost and a Fable 5.2 entry a $0 cost.
+ * 9: restore missing Astra and Sol prices and apply the dated GPT-5.6 Sol discount.
  */
-const CACHE_VERSION = 8;
+const CACHE_VERSION = 9;
 
 /** Same bound as the monitor: duplicates of one event sit adjacent in a transcript. */
 const RECENT_ID_WINDOW = 50;

@@ -220,6 +220,18 @@ describe("the forwards that use the exchange", () => {
         });
     });
 
+    it("forwards the same Astra and Sol IDs that the ledger books", async () => {
+        const { fetch, sent } = fakeFetch(() => new Response("{}"));
+        const provider = new OpenAiApiKeyProvider(openai, "sk-test-key-0000", fetch);
+        const req = new Request("http://proxy/v1/responses");
+        await provider.responses(req, "astra", SafeJSON.stringify({ model: "work/openai/astra" }));
+        await provider.chatCompletions(req, "sol", SafeJSON.stringify({ model: "work/openai/sol" }));
+        expect(sent.map((call) => SafeJSON.parse(String(call.init?.body), { strict: true }))).toEqual([
+            { model: "gpt-6.3-astra" },
+            { model: "gpt-6.2-sol" },
+        ]);
+    });
+
     it("openai-api-key answers a thrown fetch with its own 502 code", async () => {
         const provider = new OpenAiApiKeyProvider(openai, "sk-test-key-0000", async () => {
             throw new Error("offline");

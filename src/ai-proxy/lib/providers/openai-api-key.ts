@@ -3,6 +3,7 @@ import { assertApiKeySourceAllowed, resolveAccountApiKey } from "@app/ai-proxy/l
 import { defaultApiKeyEnvName, maskApiKey } from "@app/ai-proxy/lib/providers/api-key-state";
 import { OPENAI_API_BASE_URL } from "@app/ai-proxy/lib/providers/endpoints";
 import { type ExchangeFetch, exchange, rewriteSessionModel, toWsBase } from "@app/ai-proxy/lib/providers/http-relay";
+import { resolveOpenAiApiModel } from "@app/ai-proxy/lib/providers/openai-api-key.models";
 import type { OpenAiModel, ProxyProvider, RealtimeConnectTarget } from "@app/ai-proxy/lib/providers/types";
 import { rewriteBodyModel } from "@app/ai-proxy/lib/rewrite-upstream-body";
 import type { AiProxyAccountConfig, UsageSummary } from "@app/ai-proxy/lib/types";
@@ -89,11 +90,11 @@ export class OpenAiApiKeyProvider implements ProxyProvider {
     }
 
     async chatCompletions(req: Request, model: string, bodyText: string): Promise<Response> {
-        return this.forward("/chat/completions", model, bodyText, req);
+        return this.forward("/chat/completions", resolveOpenAiApiModel(model), bodyText, req);
     }
 
     async responses(req: Request, model: string, bodyText: string): Promise<Response> {
-        return this.forward("/responses", model, bodyText, req);
+        return this.forward("/responses", resolveOpenAiApiModel(model), bodyText, req);
     }
 
     async getUsage(): Promise<UsageSummary> {

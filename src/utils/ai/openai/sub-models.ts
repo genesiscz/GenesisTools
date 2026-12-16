@@ -1,7 +1,7 @@
 import { logger } from "@genesiscz/utils/logger";
 import { fetchDirect } from "@genesiscz/utils/net/fetch-direct";
 import { WHAM_BASE_URL } from "./codex-auth";
-import { OPENAI_SUB_STATIC_CATALOG, type WhamModelRecord } from "./sub-models-static";
+import { OPENAI_FAMILY_MODELS, OPENAI_SUB_STATIC_CATALOG, type WhamModelRecord } from "./sub-models-static";
 
 export { OPENAI_SUB_STATIC_CATALOG, type WhamModelRecord } from "./sub-models-static";
 
@@ -23,10 +23,10 @@ export const OPENAI_SUB_BUILTIN_ALIAS_NAMES = [
 ] as const;
 
 const OPENAI_SUB_BUILTIN_ALIASES: Record<string, (catalog: WhamModelRecord[]) => string | undefined> = {
-    astra: () => "gpt-6.2-astra",
+    astra: () => OPENAI_FAMILY_MODELS.astra,
     terra: () => "gpt-6.1-terra",
     luna: () => "gpt-6-luna",
-    sol: () => "gpt-6.2-sol",
+    sol: () => OPENAI_FAMILY_MODELS.sol,
     sol6: () => "gpt-6-sol",
     // The Sol for review and fix workers: 6.2 runs only under a strict plan-it spec.
     sol61: () => "gpt-6.1-sol",

@@ -88,7 +88,7 @@ export type ModelOverridesConfig = Pick<AiProxyConfig, "modelOverrides" | "codex
 
 /** A provider's catalog of per-model facts (window, usable tokens, efforts). */
 export interface ModelFactsSource {
-    /** The provider's name in a picker entry: `GPT-6.1-Sol (Codex)`. */
+    /** The provider's name in a picker entry: `GPT-6.2-Sol (Codex)`. */
     readonly label: string;
     /** Takes the proxy config of this request, whose model overrides change the facts. */
     configure(config: ModelOverridesConfig): void;
@@ -103,7 +103,7 @@ export interface ModelSource {
     /** Files whose change must rebuild the account's cached list, because the list depends on the login in them. */
     cacheFiles(account: AiProxyAccountConfig): string[];
     /** The id a usage row and an invoice book for `upstreamId`: an alias as its concrete model, any other id as is. */
-    bookedId(upstreamId: string): string;
+    bookedId(upstreamId: string, account: AiProxyAccountConfig): string;
     /** True when the account serves any slashed id the shared OpenRouter catalog lists (`anthropic/claude-sonnet-5`). */
     readonly servesCatalogIds: boolean;
     /** What `accounts list` says about an enabled account with no model; null for the wording every provider shares. */

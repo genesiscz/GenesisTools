@@ -45,7 +45,7 @@ describe("model and effort", () => {
         const astra = resolveSessionModel("astra", codexModel);
 
         expect(isError(sol) ? sol.error : sol.slug).toBe("gpt-6.2-sol");
-        expect(isError(astra) ? astra.error : astra.slug).toBe("gpt-6.2-astra");
+        expect(isError(astra) ? astra.error : astra.slug).toBe("gpt-6.3-astra");
         const terra = resolveSessionModel("terra", codexModel);
         expect(isError(terra) ? terra.error : terra.slug).toBe("gpt-6.1-terra");
         expect(resolveSessionModel("gpt-9-nope", codexModel)).toEqual({

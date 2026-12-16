@@ -58,7 +58,7 @@ export interface ModelPricing {
  * intro price on input/output leaves the cache rates alone.
  */
 export interface PricingRule {
-    /** Inclusive UTC date (YYYY-MM-DD) the rule starts applying. Open-ended when absent. */
+    /** Inclusive UTC start, YYYY-MM-DD or an exact instant in Date.toISOString() format. */
     from?: string;
     /** Inclusive UTC date the rule stops applying. Open-ended when absent. */
     to?: string;
