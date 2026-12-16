@@ -29,6 +29,7 @@ import { withSpawnCounter } from "@app/benchmark/lib/spawn-counter";
 import { changeLogPathIn } from "@genesiscz/utils/agents/change-log";
 import { env } from "@genesiscz/utils/env";
 import { underCloudRoot } from "@genesiscz/utils/fs/cloud-placeholder";
+import { mainCheckoutOf } from "@genesiscz/utils/git/repo-root";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { stripAnsi } from "@genesiscz/utils/string";
 import { DEFAULT_HOOKS_CONFIG, type DiffConfig, defaultLogPath } from "../config";
@@ -44,16 +45,19 @@ import {
 import { isDeleted, statusEntries, untrackedFilesIn, untrackedFilesInEach } from "../git";
 import { callDir, claimsRoot, mentionsRoot, sessionDir, touchesPath } from "../paths";
 import { type HookPayload, parseHookPayload } from "../payload";
+import { activeSessionsSince, SNAPSHOT_TTL_MS } from "./active-snapshot";
 import {
     type AttributionContext,
     attribute,
     executedScripts,
+    ownNamedSince,
     readOnlyCommand,
     recordTouches,
     rootIsOwn,
     scriptNames,
     scriptTexts,
     sessionWrites,
+    unseenWriterIn,
 } from "./attribution";
 import { beforeCopier, beforeCopy, leftOutOfCapture } from "./before";
 import { type CaptureResult, capturePre, captureRoots, harnessOwnFile } from "./capture";
@@ -5397,10 +5401,14 @@ describe("the claude theme: Claude Code's own Bash diff, drawn by the hook", () 
         }
     });
 
-    it("keeps the full-diff link when the mod cannot draw the patch: past its budget", () => {
-        const current = begin({ command: "perl -pi -e 1 huge.ts", toolUseId: `call-mod-big-${calls}` }, quiet);
+    it("leaves a file past the mod's budget to the mod, which names it beside the link: the message holds neither", () => {
+        const current = begin(
+            { command: "perl -pi -e 1 a-drawn.ts b-past.ts", toolUseId: `call-mod-past-${calls}` },
+            quiet
+        );
+        writeFileSync(join(repo, "a-drawn.ts"), "one\ntwo\n");
         writeFileSync(
-            join(repo, "huge.ts"),
+            join(repo, "b-past.ts"),
             `${Array.from({ length: 4_000 }, (_, i) => `row ${i} ${"y".repeat(20)}`).join("\n")}\n`
         );
         const decision = runDiffPost({
@@ -5411,10 +5419,14 @@ describe("the claude theme: Claude Code's own Bash diff, drawn by the hook", () 
         const path = decision.stats?.fullDiff ?? "";
 
         try {
-            expect(decision.decision).toBe("noted");
-            expect(decision.message).toContain(`Full diff: ${path}`);
+            // The message named the file and linked the note while the mod's line under the row linked it again; the
+            // mod names it from the note, where it keeps its counts.
+            expect(decision.decision).toBe("silent");
+            expect(decision.message).toBeUndefined();
+            expect(readFileSync(path, "utf8")).toContain("b-past.ts (+4000 -0)");
         } finally {
-            rmSync(join(repo, "huge.ts"), { force: true });
+            rmSync(join(repo, "a-drawn.ts"), { force: true });
+            rmSync(join(repo, "b-past.ts"), { force: true });
             rmSync(path, { force: true });
         }
     });
@@ -6820,11 +6832,14 @@ describe("the rule that decides whose a changed file is", () => {
         mentions: () => mentionsFrom([]),
         readOnly: () => false,
         others: () => new Map(),
+        ownCalls: () => new Set(),
         busyRoots: () => new Set(),
         siblings: () => new Set(),
         writes: () => ({ mine: new Map(), theirs: new Map() }),
         scripts: () => [],
         ownRoot: () => false,
+        workFolders: () => null,
+        contested: () => false,
         ...over,
     });
     const plain = { ...DEFAULT_HOOKS_CONFIG, diff: { ...DEFAULT_HOOKS_CONFIG.diff, highlight: "none" as const } };
@@ -6954,6 +6969,155 @@ describe("the rule that decides whose a changed file is", () => {
                     ]),
             })
         ).toEqual({ kind: "ambiguous", rule: "unproven" });
+    });
+
+    it("a runner's unnamed change outside every folder the command works in is nobody's to prove", () => {
+        // 2026-12-16: a background `composer install` in one project of a repository ran for 8 minutes and was shown
+        // 15 files a Codex thread edited in a sibling project meanwhile. Codex edits leave no change-log row, so the
+        // root looked like this session's alone.
+        const own = (folders: string[] | null) => rule({ ownRoot: () => true, workFolders: () => folders });
+
+        expect(own(["/checkout/other"])).toEqual({ kind: "ambiguous", rule: "unproven" });
+        // A folder whose name only starts the same is not that folder.
+        expect(own(["/checkout/sr"])).toEqual({ kind: "ambiguous", rule: "unproven" });
+        // NEGATIVE CONTROLS: the folder that holds the file, the root itself, and a row whose folders are not known.
+        expect(own(["/checkout/other", "/checkout/src"])).toEqual({ kind: "runner", rule: "own-root" });
+        expect(own([root])).toEqual({ kind: "runner", rule: "own-root" });
+        expect(own(null)).toEqual({ kind: "runner", rule: "own-root" });
+        // A folder the command names counts as one it works in (`git -C /checkout merge …` from another cwd).
+        expect(rule({ ownRoot: () => true, workFolders: () => ["/elsewhere"], named: mentionsFrom([root]) })).toEqual({
+            kind: "runner",
+            rule: "own-root",
+        });
+        // A root under this session's own folder is its own wherever the command runs.
+        const worktree = "/tmp/cc/project/mine/worktrees/a";
+        const inWorktree = attribute({
+            file: `${worktree}/src/a.ts`,
+            root: worktree,
+            context: context({ ownRoot: () => true, workFolders: () => ["/elsewhere"] }),
+        });
+        expect(inWorktree).toEqual({ kind: "runner", rule: "own-root" });
+    });
+
+    it("an agent the hook cannot see in the call's roots contests every rule that only infers ownership", () => {
+        // 2026-12-16: three days of decisions judged call by call: 75 of 82 files another agent wrote and these rules
+        // showed in the wrong session came while a Codex thread worked in the same repository (apply_patch, its own
+        // formatter, genesis_replace), and none of the 449 files judged the call's own did.
+        const contested = { contested: () => true };
+        const folder = mentionsFrom([`${root}/src`]);
+
+        expect(rule({ ...contested, ownRoot: () => true })).toEqual({ kind: "ambiguous", rule: "contested" });
+        expect(rule({ ...contested, mentions: () => mentionsFrom([file]) })).toEqual({
+            kind: "ambiguous",
+            rule: "contested",
+        });
+        expect(rule({ ...contested, named: folder })).toEqual({ kind: "ambiguous", rule: "contested" });
+        // NEGATIVE CONTROLS: a file the command names, a root under this session's own folder, an uncontested call.
+        expect(rule({ ...contested, named: mentionsFrom([file]) })).toEqual({ kind: "named", rule: "named" });
+        const worktree = "/tmp/cc/project/mine/worktrees/a";
+        const own = attribute({
+            file: `${worktree}/src/a.ts`,
+            root: worktree,
+            context: context({ ...contested, ownRoot: () => true }),
+        });
+        expect(own).toEqual({ kind: "runner", rule: "own-root" });
+        expect(rule({ named: folder })).toEqual({ kind: "named", rule: "named-folder" });
+    });
+
+    it("an unseen writer works in a root, is not this session, and ran no call this hook saw", () => {
+        const at = since;
+        const active = [
+            { sessionId: "mine", cwd: root, at },
+            { sessionId: "mine:agent-1", cwd: `${root}/src`, at },
+            { sessionId: "hooked", cwd: root, at },
+            { sessionId: "elsewhere", cwd: "/other-repo", at },
+            { sessionId: "prefix", cwd: "/checkout-two", at },
+            { sessionId: "home", cwd: "/", at },
+        ];
+        const seen = new Set(["hooked"]);
+
+        expect(unseenWriterIn({ roots: [root], session: "mine", active, seen })).toBeNull();
+        const codex = { sessionId: "codex", cwd: `${root}/src`, at };
+        expect(unseenWriterIn({ roots: [root], session: "mine", active: [...active, codex], seen })).toEqual(codex);
+        // A thread in a linked worktree of the root's repository writes into the main checkout too (its plans):
+        // 2026-12-16, a Codex thread in a T3 worktree of GenesisPlayground wrote the main checkout's plan file.
+        const linked = { sessionId: "linked", cwd: "/t3/worktrees/repo/t3-x/src", at };
+        const mainOf = (cwd: string) => (cwd.startsWith("/t3/worktrees/repo/t3-x") ? root : null);
+        expect(unseenWriterIn({ roots: [root], session: "mine", active: [linked], seen, mainOf })).toEqual(linked);
+        expect(unseenWriterIn({ roots: ["/other"], session: "mine", active: [linked], seen, mainOf })).toBeNull();
+    });
+
+    it("one snapshot of the sessions at work serves the calls of the next two seconds", () => {
+        const path = join(mkdtempSync(join(tmpdir(), "gt-active-snapshot-")), "active-sessions.json");
+        let reads = 0;
+        const read = (from: number) => {
+            reads++;
+            return [{ sessionId: "codex", cwd: root, at: from + 60_000 }];
+        };
+        const now = since + 120_000;
+
+        expect(activeSessionsSince({ since, read, now, path }).map((s) => s.sessionId)).toEqual(["codex"]);
+        expect(activeSessionsSince({ since: since + 1_000, read, now: now + 1_000, path })).toHaveLength(1);
+        expect(reads).toBe(1);
+        // NEGATIVE CONTROLS: an expired snapshot, and a call that began before the snapshot reaches.
+        activeSessionsSince({ since, read, now: now + SNAPSHOT_TTL_MS, path });
+        expect(reads).toBe(2);
+        activeSessionsSince({ since: since - 600_000, read, now: now + SNAPSHOT_TTL_MS + 1, path });
+        expect(reads).toBe(3);
+    });
+
+    it("the main checkout of a path, through a linked worktree's .git file", () => {
+        const base = mkdtempSync(join(tmpdir(), "gt-main-checkout-"));
+        const main = join(base, "repo");
+        const linked = join(base, "wt");
+        mkdirSync(join(main, ".git", "worktrees", "wt"), { recursive: true });
+        mkdirSync(join(linked, "src"), { recursive: true });
+        writeFileSync(join(linked, ".git"), `gitdir: ${join(main, ".git", "worktrees", "wt")}\n`);
+
+        expect(mainCheckoutOf(join(linked, "src"))).toBe(main);
+        expect(mainCheckoutOf(main)).toBe(main);
+        expect(mainCheckoutOf(base)).toBeNull();
+    });
+
+    it("a file another call or a file tool of this session named while this call ran is that call's", () => {
+        // 2026-12-16: a background `bun` run of this session was shown two test files that its own code-mode script
+        // edited 2 seconds before the task ended; the file tool had recorded both as named touches of the session.
+        expect(rule({ ownCalls: () => new Set([file]), mentions: () => mentionsFrom([file]) })).toEqual({
+            kind: "others",
+            rule: "other-call",
+        });
+        // NEGATIVE CONTROL: the command names the file itself.
+        expect(rule({ ownCalls: () => new Set([file]), named: mentionsFrom([file]) })).toEqual({
+            kind: "named",
+            rule: "named",
+        });
+    });
+
+    it("the session's own named touches since the call began count, and no one else's", () => {
+        const ledger = join(mkdtempSync(join(tmpdir(), "gt-own-touches-")), "touches.log");
+        recordTouches(
+            [
+                { session: "mine", start: since + 1_000, end: since + 1_000, kind: "named", path: file },
+                { session: "mine", start: since - 9_000, end: since - 9_000, kind: "named", path: "/checkout/old.ts" },
+                {
+                    session: "mine",
+                    start: since + 2_000,
+                    end: since + 2_000,
+                    kind: "mentioned",
+                    path: "/checkout/read.ts",
+                },
+                {
+                    session: "theirs",
+                    start: since + 1_000,
+                    end: since + 1_000,
+                    kind: "named",
+                    path: "/checkout/theirs.ts",
+                },
+            ],
+            ledger
+        );
+
+        expect([...ownNamedSince({ actor: "mine", since, path: ledger })]).toEqual([file]);
     });
 
     it("a command that cannot write and a file another call named stay first", () => {
