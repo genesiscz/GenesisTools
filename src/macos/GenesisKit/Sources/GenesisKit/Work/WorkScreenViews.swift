@@ -882,14 +882,21 @@ public struct WorkItemsView: View, Equatable {
         @ViewBuilder private func label(_ worker: WorkSessionFace?) -> some View {
             if compact, selectable, summary == nil {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: value.title).font(.system(size: 12)).lineLimit(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 6) {
-                        stateGlyph(value.state)
+                    // The state and the type stay before the title on its first line; the title wraps only when it
+                    // is long. The marks and the facts take the line under it, when the row has any.
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        stateGlyph(value.state).frameProbe("work.row.state.\(value.ref)")
                         typeMark
-                        titleMarks
-                        Spacer(minLength: 4)
-                        facts(worker)
+                        Text(verbatim: value.title).font(.system(size: 12)).lineLimit(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frameProbe("work.row.title.\(value.ref)")
+                    }
+                    if hasMarksOrFacts(worker) {
+                        HStack(spacing: 6) {
+                            titleMarks
+                            Spacer(minLength: 4)
+                            facts(worker)
+                        }
                     }
                 }
                 .padding(.vertical, 4).contentShape(Rectangle())
@@ -922,6 +929,12 @@ public struct WorkItemsView: View, Equatable {
 
         /// A name keeps at least this much of a squeezed row, so it is never cut to a letter.
         static let nameFloor: CGFloat = 96
+
+        /// Whether `titleMarks` or `facts` draw anything, so a compact row with neither keeps to one line.
+        private func hasMarksOrFacts(_ worker: WorkSessionFace?) -> Bool {
+            value.severity?.isEmpty == false || (marks.blocks?.total ?? 0) > 0 || showsRef || marks.snoozedUntil != nil
+                || value.due?.isEmpty == false || summary != nil || worker != nil || origin != nil
+        }
 
         /// The row's worker as a session, the owner or a person, by the sessions the model read.
         private var workerFace: WorkSessionFace? { looks.face(value.worker) }
@@ -1022,7 +1035,7 @@ public struct WorkItemsView: View, Equatable {
         }
 
         static func harnessWords(_ harness: String) -> String {
-            Harness(rawValue: harness.lowercased())?.label ?? harness
+            WorkSessionFace.harnessName(harness) ?? harness
         }
 
         /// "Spotted by Claude Code, session e5f6a7b8, made Dec 14, 09:30".

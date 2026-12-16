@@ -1360,6 +1360,35 @@ final class WorkScreenTests: XCTestCase {
         XCTAssertEqual(model.results?.containers.map(\.ref), ["h_build001", "w_epic0001"])
     }
 
+    /// F6: in a narrow list a row with a short title keeps its state and its type before the title on its first line.
+    func testANarrowListKeepsTheStateAndTypeBeforeAShortTitle() async throws {
+        let (snapshot, outline) = planFixture()
+        let items = WorkItemsProjection(snapshot: snapshot, outline: outline, openDepth: .max)
+        let suite = "genesiskit-tests-work-narrow-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = WorkOutlinePreferences(store: defaults)
+        preferences.dragToMove = false
+        FrameProbe.reset()
+        FrameProbe.enabled = true
+        defer { FrameProbe.enabled = false; FrameProbe.reset() }
+        let size = NSSize(width: 300, height: 900)
+        let view = WorkItemsView(snapshot: snapshot, projection: items, filter: .default, selection: nil,
+                                 pending: [], outlinePreferences: preferences, select: { _ in },
+                                 toggleExpansion: { _, _ in }, showMore: {}, clearFilters: {}, retryIndex: {},
+                                 perform: { _ in false })
+            .frame(width: size.width, height: size.height, alignment: .top)
+            .environment(\.colorScheme, .dark)
+        let window = QuietWindow(AnyView(view), size: size)
+        defer { window.close() }
+        await window.settle(0.6)
+        let state = try XCTUnwrap(FrameProbe.frames["work.row.state.w_feat0002"], "the compact row's state")
+        let title = try XCTUnwrap(FrameProbe.frames["work.row.title.w_feat0002"], "the compact row's title")
+        XCTAssertLessThanOrEqual(state.maxX, title.minX + 0.5, "the state stands before the title: \(state) \(title)")
+        XCTAssertLessThan(state.midY, title.minY + 16, "the state stands on the title's first line: \(state) \(title)")
+        XCTAssertLessThan(title.height, 22, "a short title keeps to one line at 300 pt: \(title)")
+    }
+
     func testThePlanTreeRendersItsLevelsAndCounts() throws {
         let (snapshot, outline) = planFixture()
         let items = WorkItemsProjection(snapshot: snapshot, outline: outline, openDepth: .max)
@@ -1537,7 +1566,8 @@ extension WorkScreenTests {
         XCTAssertEqual(face.shortId, "e5f6a7b8")
         XCTAssertEqual(face.sessionId, Self.otherSession, "the whole id stays behind the name, for its tooltip and copy")
         let unknown = try XCTUnwrap(WorkRowLooks.plain.maker(by: Self.otherSession, harness: "claude"))
-        XCTAssertEqual(unknown.name, "claude", "a session the read does not name reads as the harness that spotted it")
+        XCTAssertEqual(unknown.name, "Claude Code",
+                       "a session the read does not name reads as the harness that spotted it, by the harness's name")
         XCTAssertEqual(unknown.shortId, "e5f6a7b8")
         XCTAssertEqual(WorkRowLooks.plain.maker(by: "Tidy the parser", harness: "claude")?.name, "Tidy the parser")
 

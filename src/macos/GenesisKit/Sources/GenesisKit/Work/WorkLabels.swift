@@ -471,8 +471,9 @@ struct WorkLabelMark: View {
                 .foregroundStyle(color)
                 .accessibilityHidden(true)
         } else if icon == "letters" {
+            // The default design: in the monospaced one an "O" reads as the digit zero.
             Text(verbatim: WorkLabelWords.letters(value))
-                .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                .font(.system(size: 8, weight: .semibold))
                 .foregroundStyle(color)
                 .accessibilityHidden(true)
         } else if icon == "dot" || fallbackDot {

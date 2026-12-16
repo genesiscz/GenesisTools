@@ -8,14 +8,17 @@ public struct CopyChip: View {
     let value: String
     let tooltip: String
     var what: String?
+    /// Whether the chip shows its label; without it the glyph, the tooltip and the copy stay.
+    var showsLabel = true
     @State private var copied = false
 
     /// `what` names the value in the toast ("Copied session id").
-    public init(label: String, value: String, tooltip: String, what: String? = nil) {
+    public init(label: String, value: String, tooltip: String, what: String? = nil, showsLabel: Bool = true) {
         self.label = label
         self.value = value
         self.tooltip = tooltip
         self.what = what
+        self.showsLabel = showsLabel
     }
 
     public var body: some View {
@@ -28,9 +31,11 @@ public struct CopyChip: View {
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundColor(copied ? KitPalette.added : KitPalette.dim)
                     .frame(width: 11)
-                Text(verbatim: label)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(copied ? KitPalette.added : Color.white.opacity(0.8))
+                if showsLabel {
+                    Text(verbatim: label)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(copied ? KitPalette.added : Color.white.opacity(0.8))
+                }
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 2)

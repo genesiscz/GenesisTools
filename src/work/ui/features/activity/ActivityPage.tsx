@@ -5,7 +5,7 @@ import { LabelChip } from "@app/work/ui/components/LabelChip";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { CreateAction } from "@app/work/ui/features/create";
-import { describeChange } from "@app/work/ui/features/detail/model";
+import { describeChange, feedRowPerAction } from "@app/work/ui/features/detail/model";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { toneClass } from "@app/work/ui/lib/vocab";
@@ -78,7 +78,8 @@ export function ActivityPage({ search, onSearchChange }: ActivityPageProps) {
     });
     const rows = useMemo(
         () =>
-            (changes.data?.changes ?? []).filter(
+            // One row for one action: the move a claim or a give-back wrote beside it joins its row.
+            feedRowPerAction(changes.data?.changes ?? []).filter(
                 (change) => search.what === undefined || changeBucket(change) === search.what
             ),
         [changes.data, search.what]
