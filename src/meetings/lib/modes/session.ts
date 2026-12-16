@@ -26,6 +26,7 @@ interface Request<T> {
     submitted: number;
     generation: number;
     timeoutMs: number;
+    deadline: AbortSignal;
     signal?: AbortSignal;
     run: (scope: ProbeScope) => Promise<ProbeResult<T>>;
     observe?: (data: Measure) => void;
@@ -55,14 +56,12 @@ export class ProbeSession {
             /* optional instrumentation */
         }
         const queueMs = start - r.submitted;
-        const controller = new AbortController();
-        const signal = r.signal ? AbortSignal.any([r.signal, controller.signal]) : controller.signal;
-        const timer = setTimeout(() => controller.abort(), Math.max(1, r.timeoutMs - queueMs));
+        const signal = r.signal ? AbortSignal.any([r.signal, r.deadline]) : r.deadline;
         const interrupted = (): ProbeResult<T> | undefined => {
             if (r.signal?.aborted) {
                 return { kind: "cancelled", reason: "caller aborted" };
             }
-            if (controller.signal.aborted || performance.now() - r.submitted >= r.timeoutMs) {
+            if (r.deadline.aborted || performance.now() - r.submitted >= r.timeoutMs) {
                 return { kind: "timeout", reason: "deadline reached" };
             }
             if (this.epoch !== r.generation) {
@@ -101,8 +100,6 @@ export class ProbeSession {
                 kind: "failed",
                 reason: error instanceof Error ? error.message : "adapter failed",
             };
-        } finally {
-            clearTimeout(timer);
         }
         const completed = performance.now();
         for (const release of cleanups.reverse()) {

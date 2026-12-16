@@ -56,6 +56,9 @@ export async function probe<I, O>({
     }
     const dependencies = [...upstream];
     const submitted = performance.now();
+    // A timer can wake fractionally before the wall-clock limit. Once it
+    // fires, even work still in the queue must see that same terminal event.
+    const deadline = AbortSignal.timeout(timeoutMs);
     const generation = session.generation;
     return mapPool({
         items: [...adapters],
@@ -69,6 +72,7 @@ export async function probe<I, O>({
                 operation,
                 submitted,
                 generation,
+                deadline,
                 timeoutMs,
                 signal,
                 observe,
