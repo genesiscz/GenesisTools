@@ -7,11 +7,12 @@ import type { SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
 import { frameIndexPath, ocrPath } from "../../frame-index";
 import { type ContextProject, contextProject } from "../../project-suggestions";
 import { readScreenRecord, type ScreenRecordRead } from "../../screen-boxes";
-import { alignScreenContext, type ScreenContextTimeline, type TimedScreenText } from "../../screen-timeline";
+import type { TimedScreenText } from "../../screen-timeline";
 import { sourceRefOf } from "../../sources";
-import { type ContextTermLead, contextTermLeads } from "../../suggest-terms";
+import { readers } from "./registry";
+import { type ContextTermLead, contextTermLeads } from "./term-leads";
 
-export type MeetingContextMode = "metadata-only" | "stored-ocr";
+export type MeetingContextMode = (typeof readers.ids)[number];
 
 type ScreenUnavailable = "missing" | "unsafe-input" | "unreadable" | "unverified-clock" | "unbound";
 
@@ -110,48 +111,6 @@ function unavailable(reason: Exclude<ScreenUnavailable, "unbound">, frames = 0):
     return { kind: "unavailable", reason, frames };
 }
 
-function storedContextScreen(
-    input: MeetingContextInput,
-    observationGroup: string
-): {
-    screen: MeetingContextScreen;
-    timeline?: ScreenContextTimeline;
-} {
-    const { screen: read } = input;
-    if (!read) {
-        return { screen: unavailable("missing") };
-    }
-
-    const ref = sourceRefOf(input.record);
-    if (
-        !Number.isFinite(read.zeroMs) ||
-        (read.clockUncertaintySec !== undefined &&
-            (!Number.isFinite(read.clockUncertaintySec) || read.clockUncertaintySec < 0)) ||
-        (read.meetingId !== undefined && read.meetingId !== input.record.id) ||
-        (ref && ref.sourceMeetingId !== input.meeting.sourceMeetingId)
-    ) {
-        return { screen: unavailable("unverified-clock", read.rows.length) };
-    }
-
-    const timeline = alignScreenContext({ read, observationGroup });
-    const { frames, pending, unbound, duplicates, observations } = timeline;
-    if (observations.length) {
-        return { screen: { kind: "ready", frames, pending, unbound, duplicates }, timeline };
-    }
-
-    return {
-        screen: frames
-            ? { kind: "unavailable", reason: "unbound", frames, pending, unbound, duplicates }
-            : unavailable("missing"),
-    };
-}
-
-type ScreenAdapter = typeof storedContextScreen;
-const SCREEN_ADAPTERS: Record<MeetingContextMode, ScreenAdapter> = {
-    "metadata-only": () => ({ screen: { kind: "omitted" } }),
-    "stored-ocr": storedContextScreen,
-};
-
 /** Cross-checks already collected context. The result has no write, provider, or identity authority. */
 export function extractMeetingContext(input: MeetingContextInput): MeetingContextResult {
     const { record, meeting, config, mode } = input;
@@ -159,7 +118,7 @@ export function extractMeetingContext(input: MeetingContextInput): MeetingContex
     const bound = ref ? ref.sourceMeetingId === meeting.sourceMeetingId : record.start === meeting.start;
     const observationGroup = `meeting-ui:${record.id}`;
     const project = contextProject({ record, meeting: bound ? meeting : { ...meeting, calendar: undefined }, config });
-    const { screen, timeline } = SCREEN_ADAPTERS[mode](input, observationGroup);
+    const { screen, timeline } = readers.create(mode).read(input, observationGroup);
     const attendance = record.attendance;
     return {
         mode,
@@ -198,7 +157,7 @@ export async function loadMeetingContext(
         ...fallback(),
         screen: unavailable(reason),
     });
-    if (input.mode === "metadata-only") {
+    if (!readers.create(input.mode).screen) {
         return fallback();
     }
 

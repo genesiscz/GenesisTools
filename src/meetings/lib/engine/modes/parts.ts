@@ -1,6 +1,7 @@
 import type { AutomaticPolishInput } from "../../polish/automatic";
 import { buildAutomaticPolished } from "../../polish/automatic";
 import type { MeetingContextResult } from "../context/observations";
+import { readers } from "../context/registry";
 import { diarizers } from "../diarization/registry";
 import { embedVoiceWindows } from "../embedding/encode";
 import type { AttributionMode } from "../evidence/attribution";
@@ -53,10 +54,7 @@ export const meetingParts = defineMeetingParts({
         independent: () => ({ kind: "comparison", matcher: matchers.create("independent") }),
         "group-supported": () => ({ kind: "comparison", matcher: matchers.create("group-supported") }),
     }),
-    observe: defineMeetingPart<{ screen: boolean }>()({
-        "metadata-only": () => ({ screen: false }),
-        "stored-ocr": () => ({ screen: true }),
-    }),
+    observe: readers,
     assign: defineMeetingPart<AttributionMode>()({ legacy: () => "legacy", guarded: () => "guarded" }),
     terms: defineMeetingPart<Terms>()({
         legacy: () => ({ select: () => [] }),
