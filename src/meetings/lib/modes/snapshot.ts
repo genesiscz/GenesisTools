@@ -4,6 +4,7 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { type MeetingRecord, type MeetingStore, SOURCE_COPY_FOLDER } from "@genesiscz/utils/meetings/record";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { frameIndexPath, ocrPath } from "../frame-index";
 import { StaleSuggestionError, type SuggestInputs } from "../suggest";
 
 // Clone plain inputs once at the planner boundary. The owner of a capability
@@ -43,12 +44,21 @@ export function captureInputs(source: SuggestInputs) {
 // Record content is checked by applySuggestionChanges under the writer lock.
 // Files beside the record can be replaced without editing the record itself.
 // Compare their identity cheaply, without reading audio inside that lock.
-export function captureSuggestionRevision({ store, record }: { store: MeetingStore; record: MeetingRecord }) {
+export function captureSuggestionRevision({
+    store,
+    record,
+    screen,
+}: {
+    store: MeetingStore;
+    record: MeetingRecord;
+    screen?: boolean;
+}) {
     const folder = store.folder(record.id);
     const paths = [
         new MeetingsConfigStore().path,
         ...["clock", "meeting", "evidence"].map((name) => join(folder, SOURCE_COPY_FOLDER, `${name}.json`)),
         join(folder, "decisions.ndjson"),
+        ...(screen ? [frameIndexPath(folder), ocrPath(folder)] : []),
         toolDataDir("meetings", "voice-library", "library.json"),
         ...(record.project ? [toolDataDir("meetings", "voices", `${record.project}.json`)] : []),
         ...record.context.flatMap((c) => (c.kind === "file" && !c.file ? [c.ref] : [])),

@@ -17,7 +17,8 @@ import {
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { z } from "zod";
 import type { FinishContext, FinishParams, FinishResult } from "./finish";
-import { extractMeetingContext } from "./modes/context";
+import { modes } from "./modes";
+import { loadMeetingContext } from "./modes/context";
 import { prepareMeetingReview, reconcileBlindReview, reviewDeferralsSchema } from "./modes/review";
 import { captureSuggestionRevision } from "./modes/snapshot";
 import { OpenedMeeting } from "./opened-meeting";
@@ -238,7 +239,8 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         }
 
         signal?.throwIfAborted();
-        const guard = captureSuggestionRevision({ store, record });
+        const recipe = modes[mode];
+        const guard = captureSuggestionRevision({ store, record, screen: recipe.parts.observe === "stored-ocr" });
         const source = await sourceSnapshot(store, record);
         const revision = sha256Json({ record, source: source.revision, inputs: guard.digest });
         const parentKey = review?.sourceRevision.split(".")[0] ?? key;
@@ -276,7 +278,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         applySuggestionChanges(proposed, changes);
         signal?.throwIfAborted();
         const issues: string[] = [];
-        if (mode === "three-pass") {
+        if (recipe.review === "blind-expert") {
             // Bind the reply to the exact private plan. The salt stays local, so a reviewer
             // cannot test possible machine answers against the public revision.
             const salt = pending?.kind === "review" ? pending.salt : crypto.randomUUID();
@@ -313,7 +315,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             }
         }
 
-        const deferrals = "review" in changes ? reviewDeferralsSchema.optional().parse(changes.review) : undefined;
+        const deferrals = changes.review;
         const deferred = Object.entries(deferrals?.deferredCounts ?? {}).flatMap(([reason, count]) =>
             count ? [`Review deferred ${count} ${count === 1 ? "target" : "targets"} (${reason}).`] : []
         );
@@ -325,12 +327,22 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             format: "json",
             flags: { withSuggested: false },
         });
-        const contextResult = extractMeetingContext({
-            mode: "metadata-only",
+        const contextResult = await loadMeetingContext({
+            mode: recipe.parts.observe,
+            store,
             record: corrections.record,
             meeting: source.meeting,
             config: source.config,
         });
+        // Screen text is a lead only. Do not copy it into a claim, user
+        // instruction or the glossary without an addressed human decision.
+        const screenTerms = contextResult.terms.filter((term) => term.authority === "review" && term.evidence.screen);
+        if (screenTerms.length) {
+            const lines = [...new Set(screenTerms.map((term) => term.occurrence.entry + 1))];
+            warnings.push(
+                `Screen spelling evidence available on ${lines.length} transcript lines (first: ${lines.slice(0, 3).join(", ")}). Unconfirmed spellings were left unchanged.`
+            );
+        }
         const glossary = contextResult.terms
             .filter((term) => term.authority === "confirmed")
             .map((lead) => ({

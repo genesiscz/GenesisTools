@@ -492,3 +492,15 @@ test("trial selections are ephemeral, sealed to the source and reject missing ac
     await expect(previewComparison(request)).rejects.toThrow("unavailable");
     expect(store.read(record.id)).toEqual(before);
 });
+
+test("a new OCR revision invalidates a prepared document without invalidating a speaker-only save", async () => {
+    const { ocrPath } = await import("./frame-index");
+    const { captureSuggestionRevision } = await import("./modes/snapshot");
+    const { makeCall } = await import("./testing/scenarios");
+    const { record, store } = await makeCall({ scenario: ordinary });
+    const speakers = captureSuggestionRevision({ store, record });
+    const document = captureSuggestionRevision({ store, record, screen: true });
+    await Bun.write(ocrPath(store.folder(record.id)), "{}\n");
+    expect(speakers).not.toThrow();
+    expect(document).toThrow(/changed/);
+});

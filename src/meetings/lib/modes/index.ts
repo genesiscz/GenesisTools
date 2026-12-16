@@ -6,7 +6,15 @@ export { defineMeetingsMode, substitute } from "./catalog";
 
 const initial = defineMeetingsMode({ parts: legacyParts });
 const guarded = defineMeetingsMode({ parts: { ...legacyParts, identity: "guarded", assign: "guarded" } });
-const automatic = defineMeetingsMode({ parts: { ...guarded.parts, review: "consequential", publish: "extract" } });
+const automatic = defineMeetingsMode({
+    parts: {
+        ...guarded.parts,
+        observe: "stored-ocr",
+        terms: "contextual",
+        review: "consequential",
+        publish: "extract",
+    },
+});
 export const modes = Object.freeze({
     legacy: initial,
     guarded,
