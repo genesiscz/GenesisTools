@@ -52,6 +52,7 @@ import {
     patchOf,
     rateLimitPause,
     readTasks,
+    remoteOf,
     syncLinks,
     trackerFacts,
     trackerSettings,
@@ -1081,10 +1082,12 @@ describe("the tracker connector", () => {
         );
         expect(factsOfPatch(patch)).toMatchObject({ title: "short", type: "story", state: "todo", body: render });
         const ours = factsOfPatch(patch);
-        expect(outsideFacts({ body: older, status: "todo", parentId: null }, { base: {}, ours }).body).toBe("");
-        expect(outsideFacts({ body: render }, { base: {}, ours }).body).toBe(render);
-        expect(outsideFacts({ body: older }, { base: { body: older }, ours }).body).toBe(older);
-        expect(outsideFacts({ body: "written by hand", parentId: 3540 }, { base: {}, ours })).toMatchObject({
+        const own = { base: {}, ours, ownRender: true };
+        expect(outsideFacts({ body: older, status: "todo", parentId: null }, own).body).toBe("");
+        expect(outsideFacts({ body: older }, { ...own, ownRender: false }).body).toBe(older);
+        expect(outsideFacts({ body: render }, own).body).toBe(render);
+        expect(outsideFacts({ body: older }, { ...own, base: { body: older } }).body).toBe(older);
+        expect(outsideFacts({ body: "written by hand", parentId: 3540 }, own)).toMatchObject({
             body: "written by hand",
             parent: "3540",
         });
@@ -1173,12 +1176,18 @@ describe("the tracker connector", () => {
 
     test("type round-trip labels participate in the three-way type comparison", () => {
         const mapped = { ...settings, types: { feature: "task", cleanup: "task" } };
-        const ours = trackerFacts({ type: "task", labels: ["type:feature"] }, { base: {}, ours: {}, settings: mapped });
-        const edited = trackerFacts(
-            { type: "task", labels: ["type:cleanup"] },
-            { base: {}, ours: {}, settings: mapped }
-        );
+        const input = { base: {}, ours: {}, settings: mapped, ownRender: false };
+        const ours = trackerFacts({ type: "task", labels: ["type:feature"] }, input);
+        const edited = trackerFacts({ type: "task", labels: ["type:cleanup"] }, input);
         expect(ours.type).not.toBe(edited.type);
+    });
+
+    test("a backlog task reads back as spotted, the state that goes out as backlog", () => {
+        const { body: _body, ...bare } = item;
+        const patch = patchOf({ item: { ...bare, state: "spotted" }, pairing: null, labels: [] }, true, settings);
+        expect(patch.status).toBe("backlog");
+        expect(remoteOf({ id: 3001, status: "backlog" }, "3001", settings).state).toBe("spotted");
+        expect(remoteOf({ id: 3002, status: "todo" }, "3002", settings).state).toBe("open");
     });
 
     test("a paced call defers a server delay beyond its operation deadline", async () => {

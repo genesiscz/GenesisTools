@@ -58,7 +58,8 @@ const STATUS_OF: Record<ItemState, string> = {
 };
 
 const STATE_OF: Record<string, ItemState> = {
-    backlog: "open",
+    // A spotted item goes out as backlog (STATUS_OF), so a backlog task reads back as spotted and a pull keeps it.
+    backlog: "spotted",
     todo: "open",
     in_progress: "active",
     in_review: "active",
@@ -302,12 +303,14 @@ export function factsOfPatch(patch: Record<string, unknown>): SentFacts {
 }
 
 /**
- * The same facts as the task holds them. With no base for the body (a pairing from before the check), an untouched
- * render of the fields counts as empty, so the newer render replaces it.
+ * The same facts as the task holds them. With no base for the body, an untouched render of the fields counts as empty,
+ * so the newer render replaces it, but only when `ownRender` says the render is this item's own: a pairing that pushed
+ * before the base was kept. A new pair holds no base either, and the render on its task is another item's text (a
+ * reconciliation on 2026-12-16 overwrote one that way).
  */
 export function outsideFacts(
     task: Record<string, unknown>,
-    { base, ours }: { base: SentFacts; ours: SentFacts }
+    { base, ours, ownRender }: { base: SentFacts; ours: SentFacts; ownRender: boolean }
 ): SentFacts {
     const text = (value: unknown): string | undefined =>
         typeof value === "string" || typeof value === "number" ? String(value) : undefined;
@@ -315,7 +318,7 @@ export function outsideFacts(
     const facts: SentFacts = {
         state: text(task.status),
         title: text(task.title),
-        body: base.body === undefined && body !== ours.body && isUntouchedRender(body) ? "" : body,
+        body: ownRender && base.body === undefined && body !== ours.body && isUntouchedRender(body) ? "" : body,
         type: text(task.type),
         parent: text(task.parentId) ?? "",
     };
@@ -328,7 +331,7 @@ function typeFact(native: string, label: string): string {
 
 export function trackerFacts(
     task: Record<string, unknown>,
-    input: { base: SentFacts; ours: SentFacts; settings: TrackerSettings }
+    input: { base: SentFacts; ours: SentFacts; settings: TrackerSettings; ownRender: boolean }
 ): SentFacts {
     const result = outsideFacts(task, input);
     if (result.type !== undefined) {
@@ -793,6 +796,11 @@ export const trackerConnector: Connector<unknown> = {
                             // Read the task first: a fact edited outside since the last push is never overwritten.
                             const patch = patchOf(intent, bornHere, settings);
                             const base = { ...intent.pairing?.sent };
+                            // Only a pairing that pushed before the base was kept owns the render on the task.
+                            const ownRender =
+                                intent.pairing !== null &&
+                                intent.pairing.sent === undefined &&
+                                intent.pairing.state !== "pending";
                             const ours = factsOfPatch(patch);
                             const desiredType = ours.type;
                             const desiredLabel = types.add[0] ?? "";
@@ -804,7 +812,7 @@ export const trackerConnector: Connector<unknown> = {
                             }
                             const judged = judgeFacts({
                                 ours,
-                                theirs: trackerFacts(taskOf(await outsideTask()), { base, ours, settings }),
+                                theirs: trackerFacts(taskOf(await outsideTask()), { base, ours, settings, ownRender }),
                                 base,
                                 ...(intent.force !== undefined ? { force: intent.force } : {}),
                             });
@@ -824,7 +832,12 @@ export const trackerConnector: Connector<unknown> = {
                             }
                             sent = judged.sent;
                             if (judged.send.includes("type") && desiredType !== undefined) {
-                                const prior = trackerFacts(taskOf(await outsideTask()), { base, ours, settings }).type;
+                                const prior = trackerFacts(taskOf(await outsideTask()), {
+                                    base,
+                                    ours,
+                                    settings,
+                                    ownRender,
+                                }).type;
                                 const decoded: unknown = prior ? SafeJSON.parse(prior) : undefined;
                                 const priorLabel = Array.isArray(decoded) ? decoded[1] : "";
                                 sent.type = typeFact(desiredType, typeof priorLabel === "string" ? priorLabel : "");
