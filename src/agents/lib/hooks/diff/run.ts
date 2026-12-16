@@ -59,6 +59,7 @@ import {
     sessionWrites,
     summaryLine,
     type Touch,
+    unseenWriterIn,
     type Writes,
 } from "./attribution";
 import { alreadyGone, beforeCopier, beforeCopy, leftOutOfCapture } from "./before";
@@ -1720,7 +1721,7 @@ export function runDiffPost({
     let scratch = 0;
     let created = 0;
     const suppressed = new Map<DiffCategory, number>();
-    const attribution = attributionContext({ payload, since, dir, changeLogs });
+    const attribution = attributionContext({ payload, since, dir, changeLogs, roots });
     let operation: string | null | undefined;
     const operationOf = (): string | null => {
         operation ??= gitOperation(payload.command);
@@ -2219,11 +2220,14 @@ function attributionContext({
     since,
     dir,
     changeLogs,
+    roots,
 }: {
     payload: HookPayload;
     since: number;
     dir: string;
     changeLogs?: string;
+    /** The roots this call captured: an unseen writer in any of them contests the call (`unseenWriterIn`). */
+    roots: readonly string[];
 }): AttributionContext {
     const session = payload.sessionId ?? "";
     const actor = actorOf(payload);
@@ -2244,6 +2248,7 @@ function attributionContext({
     let writes: Writes | undefined;
     let scripts: Array<{ path: string; text: string }> | undefined;
     let worked: string[] | undefined;
+    let contested: boolean | undefined;
     const ownRoots = new Map<string, boolean>();
     const context: AttributionContext = {
         session,
@@ -2285,6 +2290,33 @@ function attributionContext({
         workFolders: () => {
             worked ??= folders.map(canonical);
             return worked;
+        },
+        contested: () => {
+            if (contested === undefined) {
+                const active = Object.values(HARNESS_HOOK_FACTS).flatMap((facts) => {
+                    const read = facts.activeSince(since);
+                    return read.supported ? read.sessions : [];
+                });
+                const seen = new Set(
+                    activeSessions({ since: since - FOREIGN_WINDOW_MS }).map((other) => other.session)
+                );
+                const writer = unseenWriterIn({ roots: roots.map(canonical), session, active, seen });
+
+                if (writer !== null) {
+                    hookDiag(
+                        "An agent this hook cannot see worked in the call's roots, so inferred files are contested",
+                        {
+                            session,
+                            writer: writer.sessionId,
+                            cwd: writer.cwd,
+                        }
+                    );
+                }
+
+                contested = writer !== null;
+            }
+
+            return contested;
         },
         ownRoot: (root) => {
             let own = ownRoots.get(root);

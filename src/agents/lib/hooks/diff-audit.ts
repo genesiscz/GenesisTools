@@ -226,6 +226,12 @@ export function auditDiffLog({
                 entry.command && entry.cwd
                     ? workDirs(entry.command, entry.cwd, readOnlyCommand(entry.command)).map(canonical)
                     : null,
+            // Whether an agent the hook cannot see worked in the call's roots is a fact of that moment, kept in the log
+            // as rule `contested`; nothing a replay reads rebuilds it.
+            contested: () =>
+                [...Object.values(entry.attributed ?? {}), ...Object.values(entry.declined ?? {})].includes(
+                    "contested"
+                ),
             ownRoot: (root) => {
                 const known = ownRoots.get(root);
 

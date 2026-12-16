@@ -72,6 +72,7 @@ test("a registered fourth history provider can be resolved without an account al
             scanInsights: () => ({ native: null, defaultModel: null }),
             classifyPath: classifiesNoPath,
             readChangesWindow: noChangesWindow("test reader"),
+            activeSince: () => ({ supported: false, reason: "test reader" }),
             readChanges: noSessionChanges,
             readToolCalls: noToolCalls,
             rowAnchors: noRowAnchors,

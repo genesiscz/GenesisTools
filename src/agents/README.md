@@ -667,6 +667,7 @@ links its full diff.
   | `named` | ours | The command's text names the file. |
   | `other-named` | not ours | Another call named the file while this one ran. |
   | `other-wrote` | not ours | Another session's Edit or Write of the file falls inside this call's window. |
+  | `contested` | not shown | An agent the hook cannot see worked in one of the call's repositories while it ran: a session that worked since the call began (each harness's `activeSince`), ran no Bash call this hook saw, and works inside the repository. Every rule below only infers ownership. A worktree under this session's own folder is never contested. |
   | `named-folder` | ours | The command names a folder inside the root that holds the file. |
   | `scripted` | ours | A script the command names spells the file's path. |
   | `foreign-owned` | not ours | Another session wrote the file in the hour before, and this session has no later proof. |
@@ -679,7 +680,11 @@ links its full diff.
   own edits are seen through its Bash calls in the root (rule `own-root`), not through `other-wrote`. A Codex thread
   that edits a sibling project with apply_patch while its Bash calls run in another folder leaves no trace at all, so
   `own-root` covers only the folders the command works in or names: a command in one project of a repository is never
-  shown another project's files by this rule (2026-12-16).
+  shown another project's files by this rule (2026-12-16). Rule `contested` closes the rest: a Codex thread in T3 runs
+  none of these hooks, edits with apply_patch, runs its own formatter and writes through genesis_replace, so while one
+  works in a repository, a file there that the command does not name is not shown. Three days judged call by call
+  (2026-12-16): 75 of the 82 files other agents wrote that the inferring rules showed came while a Codex thread worked
+  there, and none of the 449 files judged the call's own did.
 - A rebase that stopped, a cherry-pick, a merge or a `stash pop` brought content the command did not write: one line
   names how many files git changed. A commit made after it still renders.
 - A file moved without a change (`git mv`) is one "moved unchanged" line, not a Deleted and an Added block.

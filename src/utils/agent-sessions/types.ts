@@ -205,6 +205,18 @@ export interface NativeToolCall {
     at?: number;
 }
 
+/** A session whose transcript grew at or after a moment, and the folder it works in (`NativeSessionReader.activeSince`). */
+export interface ActiveSession {
+    sessionId: string;
+    /** Its working folder as the harness recorded it, absolute. */
+    cwd: string;
+    /** When it last worked (its transcript or registry entry last changed), epoch ms. */
+    at: number;
+}
+
+/** What `activeSince` answers: the sessions at work since a moment, or why the provider cannot say. */
+export type ActiveSessionsRead = { supported: true; sessions: ActiveSession[] } | { supported: false; reason: string };
+
 /** What `readToolCalls` answers: the calls since an offset, or why the provider keeps none this way. */
 export type ToolCallsRead =
     | {
@@ -594,6 +606,14 @@ export interface NativeSessionReader<Kind extends string = AgentKind> {
      * loading a reader. `{ supported: false, reason }` where the harness keeps no tool calls a hook can read this way.
      */
     readToolCalls(transcriptPath: string, fromOffset: number): ToolCallsRead;
+    /**
+     * The sessions that worked at or after `since` (epoch ms), each with its working folder. Cheap and synchronous:
+     * file times, a registry entry or one head record per session, never a whole transcript, so a hook can ask it.
+     * The diff hook asks every harness which agent could have written a file while a command ran, so a writer that
+     * runs no hook (a Codex thread in T3) still counts. The same function is each harness's `HookFacts.activeSince`.
+     * `{ supported: false, reason }` where the harness keeps no such trace.
+     */
+    activeSince(since: number): ActiveSessionsRead;
     /**
      * Whether the agent was still working when its transcript was last written, from the parsed records of the
      * transcript's tail (oldest first). An empty list counts as working: the file holds only a spawn with no answer

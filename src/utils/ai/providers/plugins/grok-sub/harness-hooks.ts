@@ -1,3 +1,4 @@
+import { grokActiveSince } from "@genesiscz/utils/agent-sessions/readers/grok-active";
 import { grokCompactedSince } from "@genesiscz/utils/agent-sessions/readers/grok-compaction";
 import { grokCurrentModel } from "@genesiscz/utils/agent-sessions/readers/grok-model";
 import { grokToolCalls } from "@genesiscz/utils/agent-sessions/readers/grok-tool-calls";
@@ -7,6 +8,7 @@ import type { HookFacts } from "@genesiscz/utils/harness/parts";
 export const grokHooks: HookFacts = {
     diffLogFromTranscript: true,
     readToolCalls: grokToolCalls,
+    activeSince: grokActiveSince,
     modsDrawDiffs: false,
     // Grok has no code mode whose calls lack a row.
     scriptCalls: null,

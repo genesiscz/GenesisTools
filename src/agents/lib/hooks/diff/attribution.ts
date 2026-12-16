@@ -10,6 +10,7 @@ import {
     statSync,
 } from "node:fs";
 import { basename, extname, join, relative, sep } from "node:path";
+import type { ActiveSession } from "@genesiscz/utils/agent-sessions/types";
 import { changeLogPath, changeLogPathIn, readChangeLogFile, walkChangeLogs } from "@genesiscz/utils/agents/change-log";
 import { cloudReadRisk } from "@genesiscz/utils/fs/cloud-placeholder";
 import { SCRIPT_RUNNERS } from "@genesiscz/utils/session-changes/stages";
@@ -42,6 +43,10 @@ import { assertPrivateFile } from "./private-dir";
  *                      this session still in flight). Theirs.
  *      `other-wrote`   another session's change log holds a write of the file inside this call's
  *                      window, and this session has no later proof on it. Theirs.
+ *      `contested`     nothing above, the root does not hold this session's id, and an agent this hook
+ *                      cannot see (a Codex thread in T3, a session without these hooks) worked in one of
+ *                      this call's roots while it ran (`unseenWriterIn`). Every rule below only infers
+ *                      ownership, and such a writer leaves nothing to infer against. Not shown.
  *   4. `named-folder`  the command names a folder strictly inside the root that holds the file. Ours.
  *   5. `scripted`      a script the command names holds the file's path. Ours.
  *   6. `foreign-owned` another session wrote the file in the hour before the call, and this session
@@ -61,11 +66,13 @@ import { assertPrivateFile } from "./private-dir";
  * as proof with no evidence at all (`timeout 40 docker system df` was shown a patch another
  * session's agent wrote into the same folder). `tools agents hooks diff audit` repeats the join.
  *
- * 🛑 Residual risk: a writer that leaves no trace (the user's editor, a session without these
- * hooks, a Codex thread's apply_patch) that changes a file this session has proof on (rules 4, 5,
- * 7), or a file inside a folder the command works in (rule 8), during this call. 2026-12-16: a
- * background `composer install` in one project of a repository was shown 15 files that a Codex
- * thread edited in a sibling project while it ran, because rule 8 then covered the whole root.
+ * 🛑 Residual risk: a writer that leaves no trace AND shows no session at work (the user's editor,
+ * a script outside any agent, an agent whose folder is outside this call's roots) that changes a
+ * file this session has proof on (rules 4, 5, 7), or a file inside a folder the command works in
+ * (rule 8), during this call. A session that works but runs no hook (a Codex thread in T3) is seen
+ * through its harness's `activeSince` and contests the call. 2026-12-16: a background
+ * `composer install` was shown 15 files a Codex thread edited in a sibling project, and a session
+ * in its own worktree was shown main-checkout files that Codex threads patched and formatted.
  */
 export type Attribution = "named" | "mentioned" | "runner" | "others" | "ambiguous";
 
@@ -80,6 +87,7 @@ export type Rule =
     | "foreign-owned"
     | "own-file"
     | "own-root"
+    | "contested"
     | "unproven";
 
 /** `kind` is what the touches ledger and the render pass act on; `rule` is why. */
@@ -824,11 +832,53 @@ export interface AttributionContext {
      * inside one of them or inside a path the command names.
      */
     workFolders: () => string[] | null;
+    /** An agent the hook cannot see worked in one of this call's roots while it ran (`unseenWriterIn`). */
+    contested: () => boolean;
 }
 
 /** Whether the root is a folder of this session's own (a worktree under its scratch folder): its path holds the id. */
 export function rootHoldsSession(root: string, session: string): boolean {
     return session.length > 0 && root.includes(session);
+}
+
+/**
+ * An agent the hook cannot see that worked in one of this call's roots while it ran: a session that worked since the
+ * call began (each harness's `HookFacts.activeSince`), that is not this session, that began no Bash call this hook
+ * saw in the hour before (`activeSessions`), and whose folder is a root or inside one. A session whose folder only
+ * holds a root (a thread in the home folder) does not count, or one such thread would hide every diff. Such a writer leaves no
+ * touch and no change-log row: a Codex thread in T3 edits with apply_patch, runs its own formatter and writes through
+ * genesis_replace. Measured 2026-12-16 over three days of decisions, with eight read-only auditors judging 178 calls:
+ * 75 of the 82 files that another agent wrote and the inferring rules showed in the wrong session came while a Codex
+ * thread worked in one of the call's roots, and none of the 449 files the auditors judged the call's own did.
+ */
+export function unseenWriterIn({
+    roots,
+    session,
+    active,
+    seen,
+}: {
+    roots: readonly string[];
+    session: string;
+    active: readonly ActiveSession[];
+    /** Sessions that began a Bash call this hook saw: their writes leave touches and change-log rows. */
+    seen: ReadonlySet<string>;
+}): ActiveSession | null {
+    const inside = (path: string, folder: string) =>
+        path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
+
+    for (const other of active) {
+        if (other.sessionId === session || other.sessionId.startsWith(`${session}:`) || seen.has(other.sessionId)) {
+            continue;
+        }
+
+        const cwd = canonical(other.cwd);
+
+        if (roots.some((root) => inside(cwd, root))) {
+            return other;
+        }
+    }
+
+    return null;
 }
 
 /** Whether `file` is inside a folder the command works in or names; folders that are not known restrict nothing. */
@@ -887,6 +937,13 @@ export function attribute({
     // another session edited under `src/` while the tests ran.
     if (theirs && theirsIsNewer && theirs.at >= context.since) {
         return { kind: "others", rule: "other-wrote" };
+    }
+
+    // From here on every rule infers ownership, and a writer this hook cannot see leaves nothing to infer against:
+    // the whole call is contested while one worked in its roots (`unseenWriterIn`). A root under this session's own
+    // folder is not: no other agent works in a worktree of this session.
+    if (!rootHoldsSession(root, context.session) && context.contested()) {
+        return { kind: "ambiguous", rule: "contested" };
     }
 
     // A FOLDER the command names covers every file in it, which says less than naming the file: it

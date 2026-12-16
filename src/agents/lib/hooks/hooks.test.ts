@@ -19,12 +19,15 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withSpawnCounter } from "@app/benchmark/lib";
+import { claudeActiveSince } from "@genesiscz/utils/agent-sessions/readers/claude-active";
 import { claudeCompactedSince } from "@genesiscz/utils/agent-sessions/readers/claude-compaction";
 import { claudeCurrentModel } from "@genesiscz/utils/agent-sessions/readers/claude-model";
 import { claudeToolCalls } from "@genesiscz/utils/agent-sessions/readers/claude-tool-calls";
+import { codexActiveSince } from "@genesiscz/utils/agent-sessions/readers/codex-active";
 import { codexCompactedSince } from "@genesiscz/utils/agent-sessions/readers/codex-compaction";
 import { codexCurrentModel } from "@genesiscz/utils/agent-sessions/readers/codex-model";
 import { codexToolCalls } from "@genesiscz/utils/agent-sessions/readers/codex-tool-calls";
+import { grokActiveSince } from "@genesiscz/utils/agent-sessions/readers/grok-active";
 import { grokCompactedSince } from "@genesiscz/utils/agent-sessions/readers/grok-compaction";
 import { grokCurrentModel } from "@genesiscz/utils/agent-sessions/readers/grok-model";
 import { grokToolCalls } from "@genesiscz/utils/agent-sessions/readers/grok-tool-calls";
@@ -3216,6 +3219,7 @@ describe("HARNESS_HOOK_FACTS", () => {
         expect(HARNESS_HOOK_FACTS.claude).toEqual({
             diffLogFromTranscript: true,
             readToolCalls: claudeToolCalls,
+            activeSince: claudeActiveSince,
             modsDrawDiffs: true,
             scriptCalls: expect.objectContaining({ prefix: "repl_", rowPrefix: "toolu_" }),
             settingsModel: true,
@@ -3237,6 +3241,7 @@ describe("HARNESS_HOOK_FACTS", () => {
         expect(HARNESS_HOOK_FACTS.grok).toEqual({
             diffLogFromTranscript: true,
             readToolCalls: grokToolCalls,
+            activeSince: grokActiveSince,
             modsDrawDiffs: false,
             scriptCalls: null,
             settingsModel: false,
@@ -3258,6 +3263,7 @@ describe("HARNESS_HOOK_FACTS", () => {
         expect(HARNESS_HOOK_FACTS.codex).toEqual({
             diffLogFromTranscript: false,
             readToolCalls: codexToolCalls,
+            activeSince: codexActiveSince,
             modsDrawDiffs: false,
             scriptCalls: null,
             settingsModel: false,

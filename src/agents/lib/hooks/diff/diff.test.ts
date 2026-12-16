@@ -54,6 +54,7 @@ import {
     scriptNames,
     scriptTexts,
     sessionWrites,
+    unseenWriterIn,
 } from "./attribution";
 import { beforeCopier, beforeCopy, leftOutOfCapture } from "./before";
 import { type CaptureResult, capturePre, captureRoots, harnessOwnFile } from "./capture";
@@ -6826,6 +6827,7 @@ describe("the rule that decides whose a changed file is", () => {
         scripts: () => [],
         ownRoot: () => false,
         workFolders: () => null,
+        contested: () => false,
         ...over,
     });
     const plain = { ...DEFAULT_HOOKS_CONFIG, diff: { ...DEFAULT_HOOKS_CONFIG.diff, highlight: "none" as const } };
@@ -6983,6 +6985,48 @@ describe("the rule that decides whose a changed file is", () => {
             context: context({ ownRoot: () => true, workFolders: () => ["/elsewhere"] }),
         });
         expect(inWorktree).toEqual({ kind: "runner", rule: "own-root" });
+    });
+
+    it("an agent the hook cannot see in the call's roots contests every rule that only infers ownership", () => {
+        // 2026-12-16: three days of decisions judged call by call: 75 of 82 files another agent wrote and these rules
+        // showed in the wrong session came while a Codex thread worked in the same repository (apply_patch, its own
+        // formatter, genesis_replace), and none of the 449 files judged the call's own did.
+        const contested = { contested: () => true };
+        const folder = mentionsFrom([`${root}/src`]);
+
+        expect(rule({ ...contested, ownRoot: () => true })).toEqual({ kind: "ambiguous", rule: "contested" });
+        expect(rule({ ...contested, mentions: () => mentionsFrom([file]) })).toEqual({
+            kind: "ambiguous",
+            rule: "contested",
+        });
+        expect(rule({ ...contested, named: folder })).toEqual({ kind: "ambiguous", rule: "contested" });
+        // NEGATIVE CONTROLS: a file the command names, a root under this session's own folder, an uncontested call.
+        expect(rule({ ...contested, named: mentionsFrom([file]) })).toEqual({ kind: "named", rule: "named" });
+        const worktree = "/tmp/cc/project/mine/worktrees/a";
+        const own = attribute({
+            file: `${worktree}/src/a.ts`,
+            root: worktree,
+            context: context({ ...contested, ownRoot: () => true }),
+        });
+        expect(own).toEqual({ kind: "runner", rule: "own-root" });
+        expect(rule({ named: folder })).toEqual({ kind: "named", rule: "named-folder" });
+    });
+
+    it("an unseen writer works in a root, is not this session, and ran no call this hook saw", () => {
+        const at = since;
+        const active = [
+            { sessionId: "mine", cwd: root, at },
+            { sessionId: "mine:agent-1", cwd: `${root}/src`, at },
+            { sessionId: "hooked", cwd: root, at },
+            { sessionId: "elsewhere", cwd: "/other-repo", at },
+            { sessionId: "prefix", cwd: "/checkout-two", at },
+            { sessionId: "home", cwd: "/", at },
+        ];
+        const seen = new Set(["hooked"]);
+
+        expect(unseenWriterIn({ roots: [root], session: "mine", active, seen })).toBeNull();
+        const codex = { sessionId: "codex", cwd: `${root}/src`, at };
+        expect(unseenWriterIn({ roots: [root], session: "mine", active: [...active, codex], seen })).toEqual(codex);
     });
 
     it("a command that cannot write and a file another call named stay first", () => {
