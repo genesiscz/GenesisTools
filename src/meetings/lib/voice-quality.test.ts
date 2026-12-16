@@ -2,15 +2,22 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { env } from "@genesiscz/utils/env";
+import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { MeetingStore, meetingItemSchema } from "@genesiscz/utils/meetings/record";
+import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import {
     insertVoiceSample,
+    predictionPrints,
     readVoiceLibrary,
     type SampleId,
     sourceForVoicePrint,
     type VoicePrint,
 } from "@genesiscz/utils/meetings/voice-library";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { DecisionJournal } from "./decision-journal";
+import { editVoice } from "./voices";
 
 let original: string;
 beforeEach(() => {
@@ -116,3 +123,183 @@ test("P2 correction receipts refuse occupied and rejected destinations, preserve
     expect(() => correctVoiceSample({ kind: "revert", correction: transfer.token })).toThrow("Stale");
     expect(readVoiceLibrary().library.samples).toEqual([]);
 });
+
+test("T6 a human correction retires the dependent rival suggestion and leaves direct answers and other projects intact", async () => {
+    const store = new MeetingStore();
+    const start = "2026-10-02T08:00:00Z";
+    const reed = "Reed Example";
+    const vale = "Vale Example";
+    const anchor = add(reed, "previous-a", [1, 0]);
+    add(reed, "previous-b", [1, 0]);
+    const suspect = add(reed, "previous-c", [0, 1]);
+    const prediction = () => predictionPrints({ project: "orchard", scope: "project" }).samples;
+    const stored = prediction();
+    const row = (await quality())
+        .find((group) => group.owner.name === reed)
+        ?.samples.find((sample) => sample.id === suspect);
+    expect(row).toMatchObject({ id: suspect, score: 0, outlier: true });
+    expect(prediction()).toEqual(stored);
+    expect(stored.map((sample) => sample.id)).toContain(suspect);
+
+    const range = (id: string, fromSec: number, speaker: string, rival?: string) =>
+        meetingItemSchema.parse({
+            id,
+            fromSec,
+            toSec: fromSec + 5,
+            speaker,
+            kind: "speaker-range",
+            status: "suggested",
+            label: "Voice",
+            suggestedAt: start,
+            rules: [MeetingRule.VoiceEmbedding],
+            ...(rival ? { evidence: { next: { person: rival } } } : {}),
+        });
+    const create = (project: string) =>
+        store.create(
+            {
+                title: "Field notes",
+                start,
+                createdBy: "new",
+                project,
+                items: [range("i1", 0, vale, reed), range("i2", 10, reed), range("i3", 20, "Fenn Example")],
+            },
+            { command: "fixture", change: "three independently addressed lines" }
+        );
+    const future = await create("orchard");
+    const other = await create("nursery");
+    const journal = new DecisionJournal({ store, now: () => new Date(start) });
+    const direct = await journal.apply({
+        meeting: future.id,
+        actor: { kind: "listen" },
+        action: { kind: "confirm", items: ["i2"] },
+    });
+    const otherBefore = readFileSync(store.path(other.id));
+    const futureBefore = store.read(future.id)!;
+    const config = async () =>
+        meetingsConfigSchema.parse({ global: { speakerLabels: { voice: { sampleScope: "project" } } } });
+    const action = { kind: "reject", id: suspect, reason: "wrong-person", token: "wrong-binding" } as const;
+    const preview = await editVoice({ store, config, action, preview: true });
+    const affected = [{ meeting: future.id, item: "i1", fromSec: 0, toSec: 5 }];
+    expect(preview).toMatchObject({ status: "preview", ids: [suspect], affected });
+    expect(store.read(future.id)).toEqual(futureBefore);
+    expect(prediction()).toEqual(stored);
+    if (preview.status !== "preview") {
+        throw new Error("Expected a persisted voice correction preview");
+    }
+    const applied = await editVoice({ store, config, action, planToken: preview.planToken });
+    expect(applied).toMatchObject({ status: "applied", token: action.token, ids: [suspect], affected });
+    expect(await editVoice({ store, config, action })).toMatchObject({
+        status: "applied",
+        token: action.token,
+        ids: [suspect],
+        affected,
+    });
+    expect(readFileSync(store.path(other.id))).toEqual(otherBefore);
+    expect(prediction()).toEqual(stored.filter((sample) => sample.id !== suspect));
+    expect(prediction().map((sample) => sample.id)).toContain(anchor);
+    const reopened = new MeetingStore();
+    expect(reopened.read(future.id)?.items).toEqual(futureBefore.items.filter((item) => item.id !== "i1"));
+    expect(
+        new DecisionJournal({ store: reopened }).read(future.id).map((entry) => [entry.token, entry.action.kind])
+    ).toEqual([
+        [action.token, "voice-correction"],
+        [direct.entry!.token, "confirm"],
+    ]);
+    expect(readVoiceLibrary().library.receipts.filter((entry) => entry.kind === "correct")).toMatchObject([
+        { token: action.token, before: [{ id: suspect }], after: [], impact: { affected } },
+    ]);
+});
+
+// These are candidate observations. The current matcher exposes neither historical cutoffs nor an exact dependency graph.
+interface LearningObservation {
+    enrolled: Array<{ source: string; owner: string; decision: string }>;
+    nextMatch: { target: string; printIds: string[] };
+    invalidated: string[];
+    historicalAliases: string[];
+    archivedDocument: string;
+    decisionHistory: string[];
+}
+
+function expectedLearning(): LearningObservation {
+    return {
+        enrolled: [{ source: "call-b/line-3", owner: "Vale Example", decision: "direct-3" }],
+        nextMatch: { target: "call-e/line-2", printIds: [] },
+        invalidated: ["call-c/line-4", "call-d/line-7"],
+        historicalAliases: ["Vale Example"],
+        archivedDocument: "Call A: speaker unknown\n",
+        decisionHistory: ["original-claim", "retraction", "direct-3"],
+    };
+}
+
+function learningDifferences(observation: LearningObservation): Array<keyof LearningObservation> {
+    const expected = expectedLearning();
+    return (Object.keys(expected) as Array<keyof LearningObservation>).filter(
+        (field) => !isDeepStrictEqual(observation[field], expected[field])
+    );
+}
+
+test("T6 future-policy detector accepts a verified clean enrollment and a safely abstaining future match", () => {
+    const observed: LearningObservation = {
+        enrolled: [{ source: "call-b/line-3", owner: "Vale Example", decision: "direct-3" }],
+        nextMatch: { target: "call-e/line-2", printIds: [] },
+        invalidated: ["call-c/line-4", "call-d/line-7"],
+        historicalAliases: ["Vale Example"],
+        archivedDocument: "Call A: speaker unknown\n",
+        decisionHistory: ["original-claim", "retraction", "direct-3"],
+    };
+    expect(learningDifferences(observed)).toEqual([]);
+});
+
+test.each([
+    [
+        "a relayed label produces a learning receipt",
+        {
+            enrolled: [
+                { source: "call-b/line-1", owner: "Vale Example", decision: "relay-1" },
+                ...expectedLearning().enrolled,
+            ],
+        },
+        "enrolled",
+    ],
+    [
+        "a guest excluded by elimination produces a receipt",
+        {
+            enrolled: [
+                { source: "call-b/line-2", owner: "Fenn Example", decision: "elimination" },
+                ...expectedLearning().enrolled,
+            ],
+        },
+        "enrolled",
+    ],
+    [
+        "a withdrawn print votes through a cached match",
+        { nextMatch: { target: "call-e/line-2", printIds: ["withdrawn-print"] } },
+        "nextMatch",
+    ],
+    [
+        "the only suggestion that used the withdrawn sample goes unreported",
+        { invalidated: ["call-d/line-7"] },
+        "invalidated",
+    ],
+    [
+        "the first sample for a previously unsampled rival goes unreported",
+        { invalidated: ["call-c/line-4"] },
+        "invalidated",
+    ],
+    [
+        "a later alias leaks into the historical run",
+        { historicalAliases: ["Vale Example", "New alias"] },
+        "historicalAliases",
+    ],
+    [
+        "opening Call A overwrites its published result",
+        { archivedDocument: "Call A: Vale Example\n" },
+        "archivedDocument",
+    ],
+    ["retraction erases its original decision", { decisionHistory: ["retraction", "direct-3"] }, "decisionHistory"],
+] satisfies Array<[string, Partial<LearningObservation>, keyof LearningObservation]>)(
+    "T6 future-policy detector catches when %s",
+    (_, corrupt, field) => {
+        expect(learningDifferences({ ...expectedLearning(), ...corrupt })).toEqual([field]);
+    }
+);
