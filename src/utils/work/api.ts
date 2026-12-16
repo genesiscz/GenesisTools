@@ -18,6 +18,7 @@ import {
     listRowSchema,
     machineSetResultSchema,
     machineSettingValueSchema,
+    openersResultSchema,
     outlineResultSchema,
     sessionsResultSchema,
     sprintDeleteResultSchema,
@@ -288,6 +289,14 @@ export const workMethods = {
         resultName: `${reply}, data: string[]`,
         effect: "read",
         doc: "List the distinct projects that have work items.",
+    }),
+    openers: defineMethod({
+        name: "openers",
+        params: z.object({}),
+        result: openersResultSchema,
+        resultName: `${reply}, data: { home, openers: { id, label, opens, open?, openAtLine?, off? }[], defaults: { note, code, folder, file }, roots }`,
+        effect: "read",
+        doc: "How a path of this Mac opens from a link: every opener (Genesis Markdown, an editor, Finder, no link) with the kinds of path it opens and its link template ({path}, {line}) or why it opens nothing here, and the opener of each kind of path (machine.links.paths in the machine file, else the built-in one). The dashboard builds its file links from it.",
     }),
     show: defineMethod({
         name: "show",

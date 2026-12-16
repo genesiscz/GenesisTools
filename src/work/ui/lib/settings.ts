@@ -16,6 +16,7 @@ import { LABEL_FILLS } from "@app/work/ui/lib/labels";
 import { followOtherTabs } from "@app/work/ui/lib/other-tabs";
 import { WORK_VIEWS } from "@app/work/ui/lib/search";
 import { TIME_DEFAULTS, TIME_TEXTS } from "@app/work/ui/lib/time-tone";
+import { PATH_OPENER_IDS, type PathKind } from "@genesiscz/utils/app-links/path-links";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { type ReactNode, useEffect, useMemo, useSyncExternalStore } from "react";
@@ -27,6 +28,16 @@ export const DETAIL_PLACEMENTS = ["drawer", "page", "modal"] as const;
 /** The levels of the tree below an item that its Children block shows open. */
 export const CHILD_LEVELS = [1, 2, 3, "all"] as const;
 export type ChildLevels = (typeof CHILD_LEVELS)[number];
+/** What a person picks as the app that opens one kind of path: an opener, or "default" for the server's choice. */
+export const PATH_LINK_CHOICES = ["default", ...PATH_OPENER_IDS] as const;
+export type PathLinkChoice = (typeof PATH_LINK_CHOICES)[number];
+const pathLinkChoice = z.catch(z.enum(PATH_LINK_CHOICES), "default");
+const PATH_LINK_DEFAULTS: Record<PathKind, PathLinkChoice> = {
+    note: "default",
+    code: "default",
+    folder: "default",
+    file: "default",
+};
 export const BOARD_CARD_FIELDS = ["type", "ref", "severity", "worker", "tags", "due", "parent", "progress"] as const;
 export const GRID_COLUMNS = [
     "type",
@@ -293,6 +304,19 @@ const settingsShape = {
         }),
         {}
     ),
+    /**
+     * Links to things of this Mac. `paths`: the app that opens each kind of path (a note, source, a folder, another
+     * file) from a link in a text, an attachment or a field; "default" takes the server's choice (`tools work openers`).
+     */
+    links: z.catch(
+        z.object({
+            paths: z.catch(
+                z.object({ note: pathLinkChoice, code: pathLinkChoice, folder: pathLinkChoice, file: pathLinkChoice }),
+                { ...PATH_LINK_DEFAULTS }
+            ),
+        }),
+        { paths: { ...PATH_LINK_DEFAULTS } }
+    ),
     /** People and workers (work UX round 4): how recent an agent session must be for the pickers to offer it. */
     people: z.catch(
         z.object({
@@ -364,6 +388,7 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
         "A row of an item's activity and of the Activity page shows its day and time (9. 12. 17:48), the time alone under a day's heading, or for today's rows how long ago (54 min ago). The exact time is on hover in each.",
     detailAside:
         "Where the two columns of an item on its own page and in the dialog meet, as the grip between them left it; the side column is 20rem before the first drag.",
+    links: "The app that opens a path of this Mac from a link in a text, an attachment or a field: one choice for notes, source files, folders and other files. Default takes the server's choice.",
     people: "Which agent sessions the person pickers offer (the ones active in the last hours, live ones first), and what the Workers page opens with.",
 };
 

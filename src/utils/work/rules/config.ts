@@ -2,6 +2,7 @@
  * The shapes of the work rules: the machine file `~/.genesis-tools/work/config.json` and the `work` section of a
  * repository's `genesis-tools.config.json`. A shape on disk changes only through a migration of this file.
  */
+import { PATH_KINDS, PATH_OPENER_IDS } from "@genesiscz/utils/app-links/path-links";
 import { z } from "zod";
 import { FIELD_NAMES } from "../model/item";
 import { ITEM_TYPES, type ItemType, ROLES, type Role, SEVERITIES, type Severity } from "../model/vocab";
@@ -135,6 +136,10 @@ export const workConfigFileSchema = z.object({
             prefix: z.string().optional(),
             triggers: triggerSettingsSchema.optional(),
             reminders: reminderSettingsSchema.optional(),
+            /** How a link to a thing of this Mac opens. `paths`: the opener of each kind of path (a note, source, a folder, another file). */
+            links: z
+                .object({ paths: z.partialRecord(z.enum(PATH_KINDS), z.enum(PATH_OPENER_IDS)).optional() })
+                .optional(),
         })
         .optional(),
     global: z.object({ rules: projectRulesSchema.optional() }).optional(),

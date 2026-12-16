@@ -210,6 +210,23 @@
     background: var(--work-wash);
 }
 
+/* A stored link to a path of this Mac (BackendLink). It reads as a link where an app opens it; one that nothing opens
+   says why on hover. */
+a[data-backend-link="path"] {
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklch, currentColor 35%, transparent);
+    text-underline-offset: 3px;
+}
+
+a[data-backend-link="path"]:hover {
+    text-decoration-color: currentColor;
+}
+
+[data-backend-link="off"] {
+    cursor: help;
+    text-decoration: none;
+}
+
 /* A link that is a switch (the timeline's "Dated only") shows when it is on. */
 .work-link[aria-pressed="true"] {
     color: var(--foreground);

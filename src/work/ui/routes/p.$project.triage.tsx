@@ -1,3 +1,4 @@
+import { BackendLinkScope } from "@app/work/ui/components/BackendLink";
 import { TriagePage } from "@app/work/ui/features/overview/TriagePage";
 import { createFileRoute } from "@tanstack/react-router";
 
@@ -21,11 +22,14 @@ function Triage() {
 
     return (
         <div className="work-page">
-            <TriagePage
-                project={project}
-                item={item}
-                onOpenItem={(ref) => void navigate({ search: ref === undefined ? {} : { item: ref } })}
-            />
+            {/* A row's Where is a path from the project's checkout. */}
+            <BackendLinkScope project={project}>
+                <TriagePage
+                    project={project}
+                    item={item}
+                    onOpenItem={(ref) => void navigate({ search: ref === undefined ? {} : { item: ref } })}
+                />
+            </BackendLinkScope>
         </div>
     );
 }
