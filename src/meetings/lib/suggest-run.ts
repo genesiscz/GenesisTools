@@ -713,7 +713,10 @@ export function previewForFinish(options: Omit<PreviewOptions, "mode"> & { engin
 
 async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine, resources: ComparisonInputs) {
     engine.requireInputs(resources);
-    if (resources.turns && !options.rules.includes("evidence")) {
+    if (resources.turns && !resources.turns.project && (!resources.sampling || !options.rules.includes("speakers"))) {
+        throw new Error("Anonymous turn comparison requires a sampling consumer");
+    }
+    if (resources.turns?.project && !options.rules.includes("evidence")) {
         throw new Error("Turn comparison unavailable without evidence rules");
     }
     options.signal?.throwIfAborted();
@@ -723,11 +726,14 @@ async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine,
     }
     const config = await opened.config();
     const warnings: string[] = [];
+    const route = resources.turns
+        ? await engine.detectRoute({ request: resources.turns.request, signal: options.signal })
+        : undefined;
     const { inputs, features } = await readSuggestInputs(
         opened,
         options.record,
         config,
-        { ...options, engine, projection: await engine.projection({ input: resources.turns, signal: options.signal }) },
+        { ...options, engine, projection: route && resources.turns?.project?.(route.result) },
         warnings,
         true
     );
@@ -735,10 +741,21 @@ async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine,
         options.signal?.throwIfAborted();
         if (options.rules.some((rule) => rule !== "terms")) {
             const learning = await engine.knowledge(resources.learning);
+            let observedExcerpts = false;
             const readLines = resources.sampling
                 ? engine.voiceReader({
                       sound: await opened.sound(),
-                      evidence: resources.sampling,
+                      evidence: {
+                          encoder: resources.sampling.encoder,
+                          requestFor: resources.sampling.requestFor.bind(resources.sampling),
+                          onWindows(line, selection, windows) {
+                              observedExcerpts ||= windows.some(
+                                  (w) => w.kind === "ok" && (route || w.window.turnGroup !== undefined)
+                              );
+                              resources.sampling?.onWindows?.(line, selection, windows);
+                          },
+                      },
+                      route,
                       signal: options.signal,
                   })
                 : undefined;
@@ -774,7 +791,10 @@ async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine,
                 measuredEnergy: inputs.energyMicShare,
             });
             inputs.labels = await score(config.global.speakerLabels.voice, config.global.suggest.applyAbove);
-            if ((readLines && !readVoice) || (learning && !readLibrary)) {
+            if (readLines && !readVoice && observedExcerpts) {
+                warnings.push("Anonymous speech was measured. It cannot identify a whole line.");
+            }
+            if ((readLines && !readVoice && !observedExcerpts) || (learning && !readLibrary)) {
                 throw new Error("Voice comparison unavailable for the selected inputs");
             }
         }

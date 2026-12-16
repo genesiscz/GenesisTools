@@ -22,6 +22,8 @@ export interface VoiceSamplingInput {
     readonly pcm: VerifiedPcm;
     readonly span: PhysicalSpan;
     readonly targetGroup?: string;
+    /** A detector cannot certify that an apparent single voice is safe to attribute or reuse. */
+    readonly anonymousOnly?: true;
     readonly upstream: {
         readonly line: string;
         /** Identity of the independently declared turn artifact, or a label for its absence. */
@@ -172,7 +174,7 @@ export function voiceSamplingDigest(input: VoiceSamplingInput): string {
     const { address } = input.pcm;
     const u = input.upstream;
     return acousticDigest([
-        "voice-sampling-input/1",
+        input.anonymousOnly ? "anonymous-sampling-input/1" : "voice-sampling-input/1",
         address.sourceRevision,
         address.pieceId,
         address.presentationId,
@@ -236,7 +238,10 @@ export abstract class VoiceSampler {
                 return {
                     fromSample,
                     toSample,
-                    canTeach: canTeach && toSample - fromSample >= Math.ceil(TEACH_MIN_SEC * sampleRate),
+                    canTeach:
+                        !input.anonymousOnly &&
+                        canTeach &&
+                        toSample - fromSample >= Math.ceil(TEACH_MIN_SEC * sampleRate),
                 };
             })
             // The current matcher consumes its first ready channel. Use the longest cut first, with a stable tie break.

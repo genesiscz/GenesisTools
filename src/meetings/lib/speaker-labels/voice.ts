@@ -226,7 +226,7 @@ async function embedSampledSeatLines(options: {
             if (window.kind !== "ok") {
                 return { ...provenance, quality: "unknown", reason: window.reason };
             }
-            if (window.window.turnGroup !== undefined) {
+            if (input.anonymousOnly || window.window.turnGroup !== undefined) {
                 // onWindows retains the excerpt for comparison. The line matcher must not claim its neighbours.
                 return { ...provenance, quality: "unknown", reason: "Evidence covers only an anonymous turn" };
             }

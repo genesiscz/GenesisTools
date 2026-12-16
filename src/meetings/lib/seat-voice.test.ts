@@ -974,21 +974,32 @@ test("the selected window reaches the speaker labeler with its ordinary library 
     const partialEngine = new MeetingEngine(
         substitute(modes.automatic, { operation: "sample", adapter: "exclusive-turn" })
     );
+    // The supplied line still carries the old single group. Only the selected detector sees the split.
+    const request = {
+        pcm,
+        models: { segmentation: "missing", embedding: "missing" },
+        timeoutMs: 1000,
+        lines: [
+            { fromSample: 0, toSample: 3000, group: "a" },
+            { fromSample: 3000, toSample: 6000, group: "b" },
+        ],
+    };
+    const route = await partialEngine.detectRoute({ request });
+    expect(route.bind(input).turns).toEqual(request.lines);
+    const apparentlySolo = await partialEngine.detectRoute({ request: { ...request, lines: input.turns } });
+    expect(partialEngine.sampler.select(apparentlySolo.bind(input)).windows).toMatchObject([{ canTeach: false }]);
+    expect(() => route.bind({ ...input, targetGroup: "room" })).toThrow();
+    const wrongClock = VerifiedPcm.create(pcm.copySamples(), { ...pcm.address, clockMapId: "other" });
+    expect(() => route.bind({ ...input, pcm: wrongClock })).toThrow();
+    const nativeEngine = new MeetingEngine(substitute(partialEngine.mode, { operation: "diarize", adapter: "sherpa" }));
+    expect(() => nativeEngine.voiceReader({ sound: meetingSound, evidence })).toThrow();
+    expect(() => nativeEngine.voiceReader({ sound: meetingSound, evidence, route })).toThrow();
     const heard: string[] = [];
     const partialReader = partialEngine.voiceReader({
         sound: meetingSound,
+        route,
         evidence: {
             ...evidence,
-            requestFor: () => ({
-                clock: fitted.value,
-                input: {
-                    ...input,
-                    turns: [
-                        { fromSample: 0, toSample: 3000, group: "a" },
-                        { fromSample: 3000, toSample: 6000, group: "b" },
-                    ],
-                },
-            }),
             onWindows: (_line, _selection, windows) => {
                 for (const w of windows) {
                     expect(w.kind).toBe("ok");
@@ -1004,6 +1015,20 @@ test("the selected window reaches the speaker labeler with its ordinary library 
     expect(partial.some((r) => r.person || r.reason === "named")).toBe(false);
 
     const { previewComparison } = await import("./suggest-run");
+    const measured = await previewComparison({
+        store: f.store,
+        record: f.record,
+        rules: ["speakers"],
+        recipe: partialEngine.mode,
+        resources: {
+            sampling: evidence,
+            turns: {
+                request: { ...request, lines: input.turns },
+            },
+        },
+    });
+    expect(measured.warnings).toContain("Anonymous speech was measured. It cannot identify a whole line.");
+    expect(measured.changes.fresh.some((item) => item.kind === "speaker-range")).toBe(false);
     for (const [adapter, expected] of [
         ["clean-interior", finch],
         ["whole-line", lark],
