@@ -484,12 +484,17 @@ test("trial selections are ephemeral, sealed to the source and reject missing ac
     expect(comparison.parts.speech).toBe("sherpa");
     expect(modes.automatic.parts.speech).toBe("captured");
     expect(modes.legacy.parts.assign).toBe("legacy");
-    const trial = {
-        operation: "diarize" as const,
-        projection: { lines: [], mappingDigest: "a".repeat(64), anchorPolicy: "confirmed" as const },
-    };
-    const request = { record, store, rules: ["speakers" as const], mode: "automatic" as const, trial };
+    const request = { record, store, rules: ["speakers" as const], recipe: comparison };
     await expect(previewComparison(request)).rejects.toThrow("unavailable");
+    for (const recipe of [
+        substitute(modes.automatic, { operation: "sample", adapter: "bounded-window" }),
+        substitute(modes.automatic, { operation: "clock", adapter: "piece-drift" }),
+        substitute(modes.automatic, { operation: "channel", adapter: "verified" }),
+        substitute(modes.automatic, { operation: "learn", adapter: "verified" }),
+        substitute(modes.automatic, { operation: "identity", adapter: "group-supported" }),
+    ]) {
+        await expect(previewComparison({ ...request, recipe })).rejects.toThrow("unavailable");
+    }
     expect(store.read(record.id)).toEqual(before);
 });
 

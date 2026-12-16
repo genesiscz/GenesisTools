@@ -38,10 +38,9 @@ import {
 import { backgroundPrefix } from "@genesiscz/utils/process/priority";
 import { profiler } from "@genesiscz/utils/profile";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import { embedVoiceWindows, type VoiceWindowEncoder, type WindowEmbedding } from "../engine/embedding/encode";
+import type { embedVoiceWindows, VoiceWindowEncoder, WindowEmbedding } from "../engine/embedding/encode";
 import type { LearningSupport } from "../engine/learning/profile-view";
-import { type SamplerId, sampleVoiceWindows } from "../engine/sampling/registry";
-import type { VoiceSamplingInput, VoiceWindowSelection } from "../engine/sampling/VoiceSampler";
+import type { VoiceSampler, VoiceSamplingInput, VoiceWindowSelection } from "../engine/sampling/VoiceSampler";
 import { type PieceClockMap, transcriptToSamples } from "../engine/signal/clock";
 import type { OpenedMeeting } from "../opened-meeting";
 import {
@@ -134,8 +133,7 @@ export const voiceSignalForMeeting = new WeakMap<OpenedMeeting, AbortSignal>();
 type SeatLine = LabelContext["lines"][number];
 type SampledVoiceLine = VoiceLine & { canUseAsSeed?: boolean };
 
-export interface SeatVoiceSampling {
-    readonly selector: SamplerId;
+export interface SamplingEvidence {
     readonly encoder: VoiceWindowEncoder;
     requestFor(
         line: SeatLine,
@@ -145,6 +143,12 @@ export interface SeatVoiceSampling {
         | { clock: PieceClockMap; input: VoiceSamplingInput }
         | undefined;
     onWindows?(line: SeatLine, selection: VoiceWindowSelection, embeddings: readonly WindowEmbedding[]): void;
+}
+
+interface SeatVoiceSampling extends SamplingEvidence {
+    sampler: VoiceSampler;
+    embed: typeof embedVoiceWindows;
+    clock: PieceClockMap["binding"];
 }
 
 async function embedSampledSeatLines(options: {
@@ -180,6 +184,7 @@ async function embedSampledSeatLines(options: {
         const expected = transcriptToSamples(clock, line);
         if (
             !expected ||
+            clock.binding !== sampling.clock ||
             input.span.fromSample !== expected.fromSample ||
             input.span.toSample !== expected.toSample ||
             address.channel !== (slice.channel ?? 0) ||
@@ -207,8 +212,8 @@ async function embedSampledSeatLines(options: {
             throw new Error("Sampled PCM comes from a different recording revision");
         }
 
-        const selection = sampleVoiceWindows(sampling.selector, input);
-        const embeddings = await embedVoiceWindows({ input, selection, encoder: sampling.encoder, signal });
+        const selection = sampling.sampler.select(input);
+        const embeddings = await sampling.embed({ input, selection, encoder: sampling.encoder, signal });
         const track = line.seat === "mic" ? "raw-mic" : "isolated-call";
         const channels: ChannelEmbedding[] = embeddings.map((window) => {
             const provenance = {

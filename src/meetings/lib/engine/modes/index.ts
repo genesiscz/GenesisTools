@@ -1,35 +1,16 @@
-import type { SuggestInputs } from "../../suggest";
-import { defineMeetingsMode } from "./catalog";
-import { legacyParts, planWithExistingRules } from "./legacy";
+import { automatic } from "./automatic";
+import { guarded } from "./guarded";
+import { legacy } from "./legacy";
+import { threePass } from "./three-pass";
 
 export { defineMeetingsMode, substitute } from "./catalog";
 
-const initial = defineMeetingsMode({ parts: legacyParts });
-const guarded = defineMeetingsMode({ parts: { ...legacyParts, identity: "guarded", assign: "guarded" } });
-const automatic = defineMeetingsMode({
-    parts: {
-        ...guarded.parts,
-        observe: "stored-ocr",
-        terms: "contextual",
-        review: "consequential",
-        publish: "extract",
-    },
-});
-export const modes = Object.freeze({
-    legacy: initial,
-    guarded,
-    automatic,
-    "three-pass": defineMeetingsMode({ ...automatic, review: "blind-expert" }),
-});
+export const modes = Object.freeze({ legacy, guarded, automatic, "three-pass": threePass });
 export type ModeName = keyof typeof modes;
-export function planMeeting(inputs: SuggestInputs, mode: ModeName = "legacy") {
-    if (!Object.hasOwn(modes, mode)) {
+
+export function namedMode(name: ModeName) {
+    if (!Object.hasOwn(modes, name)) {
         throw new Error("Unknown meeting mode");
     }
-    const { parts } = modes[mode];
-    return planWithExistingRules({
-        ...inputs,
-        attributionMode: parts.assign,
-        materialReview: parts.review === "consequential",
-    });
+    return modes[name];
 }

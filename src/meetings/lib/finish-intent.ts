@@ -18,11 +18,11 @@ import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { z } from "zod";
 import { loadMeetingContext } from "./engine/context/observations";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
-import { modes } from "./engine/modes";
+import { MeetingEngine } from "./engine/MeetingEngine";
 import { prepareMeetingReview, reconcileBlindReview, reviewDeferralsSchema } from "./engine/review/blind";
 import type { FinishContext, FinishParams, FinishResult } from "./finish";
 import { OpenedMeeting } from "./opened-meeting";
-import { automaticCorrectionRecord, buildAutomaticPolished } from "./polish/automatic";
+import { automaticCorrectionRecord } from "./polish/automatic";
 import { errorText } from "./shared";
 import { copyBackedSource } from "./source-copy";
 import { linkedSource } from "./sources";
@@ -239,8 +239,8 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         }
 
         signal?.throwIfAborted();
-        const recipe = modes[mode];
-        const guard = captureSuggestionRevision({ store, record, screen: recipe.parts.observe === "stored-ocr" });
+        const engine = MeetingEngine.named(mode);
+        const guard = captureSuggestionRevision({ store, record, screen: engine.observation.screen });
         const source = await sourceSnapshot(store, record);
         const revision = sha256Json({ record, source: source.revision, inputs: guard.digest });
         const parentKey = review?.sourceRevision.split(".")[0] ?? key;
@@ -278,7 +278,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         applySuggestionChanges(proposed, changes);
         signal?.throwIfAborted();
         const issues: string[] = [];
-        if (recipe.review === "blind-expert") {
+        if (engine.mode.review === "blind-expert") {
             // Bind the reply to the exact private plan. The salt stays local, so a reviewer
             // cannot test possible machine answers against the public revision.
             const salt = pending?.kind === "review" ? pending.salt : crypto.randomUUID();
@@ -328,7 +328,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             flags: { withSuggested: false },
         });
         const contextResult = await loadMeetingContext({
-            mode: recipe.parts.observe,
+            mode: engine.mode.parts.observe,
             store,
             record: corrections.record,
             meeting: source.meeting,
@@ -336,14 +336,15 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         });
         // Screen text is a lead only. Do not copy it into a claim, user
         // instruction or the glossary without an addressed human decision.
-        const screenTerms = contextResult.terms.filter((term) => term.authority === "review" && term.evidence.screen);
+        const terms = engine.terms.select(contextResult);
+        const screenTerms = terms.filter((term) => term.authority === "review" && term.evidence.screen);
         if (screenTerms.length) {
             const lines = [...new Set(screenTerms.map((term) => term.occurrence.entry + 1))];
             warnings.push(
                 `Screen spelling evidence available on ${lines.length} transcript lines (first: ${lines.slice(0, 3).join(", ")}). Unconfirmed spellings were left unchanged.`
             );
         }
-        const glossary = contextResult.terms
+        const glossary = terms
             .filter((term) => term.authority === "confirmed")
             .map((lead) => ({
                 term: lead.replacement,
@@ -352,7 +353,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
                 entry: lead.occurrence.entry,
                 atSec: lead.occurrence.atSec,
             }));
-        const document = buildAutomaticPolished({
+        const document = engine.publisher.build({
             record: corrections.record,
             glossary,
             issues: [...corrections.issues, ...issues],

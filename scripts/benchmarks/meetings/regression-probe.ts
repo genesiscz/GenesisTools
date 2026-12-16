@@ -1,11 +1,10 @@
 import { sha256Json } from "@genesiscz/utils/hash";
 import { probe } from "../../../src/meetings/lib/engine/comparison/compare";
 import { ProbeSession } from "../../../src/meetings/lib/engine/comparison/ProbeSession";
-import { detectTurns } from "../../../src/meetings/lib/engine/diarization/registry";
 import type { SherpaRequest } from "../../../src/meetings/lib/engine/diarization/SherpaDiarizer";
+import { MeetingEngine } from "../../../src/meetings/lib/engine/MeetingEngine";
 import { modes, substitute } from "../../../src/meetings/lib/engine/modes";
-import { catalog } from "../../../src/meetings/lib/engine/modes/catalog";
-import { sampleVoiceWindows } from "../../../src/meetings/lib/engine/sampling/registry";
+import { meetingParts } from "../../../src/meetings/lib/engine/modes/parts";
 import type { VoiceSamplingInput } from "../../../src/meetings/lib/engine/sampling/VoiceSampler";
 import { VerifiedPcm } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
 
@@ -50,12 +49,14 @@ export async function compareAcoustics(models?: SherpaRequest["models"]) {
             input,
             upstream: [sourceRevision, pcmDigest],
             session: reuse,
-            adapters: catalog.sample.map((id) => ({
+            adapters: meetingParts.sample.ids.map((id) => ({
                 id,
                 version: 1,
                 run: async (row: typeof input) => ({
                     kind: "ok" as const,
-                    value: sampleVoiceWindows(id, { ...row, pcm }),
+                    value: new MeetingEngine(
+                        substitute(modes.automatic, { operation: "sample", adapter: id })
+                    ).sampler.select({ ...row, pcm }),
                 }),
             })),
         });
@@ -85,7 +86,7 @@ export async function compareAcoustics(models?: SherpaRequest["models"]) {
     const native = substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" });
     const start = performance.now();
     const result = models
-        ? await detectTurns(native.parts.diarize, { models, lines: turns, pcm, timeoutMs: 30000 })
+        ? await new MeetingEngine(native).diarizer.detect({ models, lines: turns, pcm, timeoutMs: 30000 })
         : { kind: "unavailable" as const, reason: "No model capability in this run" };
     const grouping = [
         {

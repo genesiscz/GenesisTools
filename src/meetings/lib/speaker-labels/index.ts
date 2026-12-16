@@ -307,6 +307,7 @@ export async function proposeSpeakerLabels(
         energyMicShare?: AcousticShare;
         warnings?: string[];
         attributionMode?: AttributionMode;
+        assignmentMode?: AttributionMode;
     } = {}
 ): Promise<LineLabel[]> {
     const enabled = SPEAKER_LABELER_IDS.filter((id) => settings[id].enabled);
@@ -338,7 +339,7 @@ export async function proposeSpeakerLabels(
         ? (byLabeler.get("voice") ?? []).filter(
               (label) => !(label.reason === "not-the-seat-person" && settled(label.index))
           )
-        : mergeLineLabels(byLabeler, settled, options.attributionMode);
+        : mergeLineLabels(byLabeler, settled, options.assignmentMode ?? options.attributionMode);
 }
 
 /** One sentence per person the voice left out of a split for too few samples, with the count of lines that wait. */
@@ -404,6 +405,7 @@ export async function preparePreviewLabels(options: {
     signal?: AbortSignal;
     measuredEnergy?: AcousticShare;
     attributionMode?: AttributionMode;
+    assignmentMode?: AttributionMode;
     readVoiceLines?: (context: LabelContext, model: string) => Promise<VoiceLine[]>;
     /** Both sides of one threshold preview score against the same voice library snapshot. */
     voiceLibrary?: () => VoiceLibrarySnapshot;
@@ -471,7 +473,7 @@ export async function preparePreviewLabels(options: {
                 ["voice", voices],
             ]),
             settledFor(seats),
-            options.attributionMode
+            options.assignmentMode ?? options.attributionMode
         );
     };
 }

@@ -29,8 +29,9 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { contextEntryText } from "./context-file";
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
-import type { learningSnapshot } from "./engine/learning/profile-view";
-import { type ModeName, modes, planMeeting, substitute } from "./engine/modes";
+import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
+import type { ModeName } from "./engine/modes";
+import type { MeetingsMode } from "./engine/modes/catalog";
 import { indicatorGapLine, indicatorGapSummary, indicatorGaps } from "./indicator-facts";
 import { localSpeechDuring } from "./local-speech";
 import { OpenedMeeting } from "./opened-meeting";
@@ -38,7 +39,6 @@ import { type MeetingReviewDoor, requestMeetingQuestionReview } from "./person-d
 import { roomDeviceOffers } from "./room-devices";
 import { errorText } from "./shared";
 import { preparePreviewLabels, proposeSpeakerLabels } from "./speaker-labels";
-import type { SeatVoiceSampling } from "./speaker-labels/voice";
 import { directoryMatcher, type SamePerson } from "./speaker-scores";
 import {
     applySuggestionChanges,
@@ -250,7 +250,16 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
         }
     }
 
-    const { inputs, features } = await readSuggestInputs(opened, snapshot, config, options, warnings, false);
+    const engine = MeetingEngine.named(options.mode ?? "legacy");
+    engine.requireInputs({});
+    const { inputs, features } = await readSuggestInputs(
+        opened,
+        snapshot,
+        config,
+        { ...options, engine },
+        warnings,
+        false
+    );
     let fresh: MeetingItem[] = [];
     let retired: string[] = [];
     try {
@@ -260,7 +269,7 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
             command: "suggest",
             change: ranVoicePass ? VOICE_PASS_HISTORY : "suggest findings and questions",
         };
-        const changes = configuredPlan(inputs, config, features, options.mode);
+        const changes = configuredPlan(inputs, config, features, engine);
         await options.store.update(options.record.id, history, (current) => {
             options.signal?.throwIfAborted();
             using _mutate = prof.section("save.compute");
@@ -330,7 +339,7 @@ async function readSuggestInputs(
         wordCheck?: WordCheckChoice;
         attendance?: string;
         attendanceId?: string;
-        mode?: ModeName;
+        engine?: MeetingEngine;
         projection?: TurnProjection;
     },
     warnings: string[],
@@ -493,7 +502,8 @@ async function readSuggestInputs(
             needsSpeakerInputs && !preview
                 ? await prof.measureAsync("speakers.labels", () =>
                       proposeSpeakerLabels(opened, config.global.speakerLabels, storedPresence, {
-                          attributionMode: modes[options.mode ?? "legacy"].parts.assign,
+                          attributionMode: options.engine?.labelPolicy,
+                          assignmentMode: options.engine?.assignment,
                           applyAbove: config.global.suggest.applyAbove,
                           energyMicShare: share,
                           warnings,
@@ -643,24 +653,26 @@ export async function previewSuggestionRuns(
     }
 }
 
-function configuredPlan(inputs: SuggestInputs, config: MeetingsConfig, features?: LineVoice[], mode?: ModeName) {
+function configuredPlan(
+    inputs: SuggestInputs,
+    config: MeetingsConfig,
+    features?: LineVoice[],
+    engine = MeetingEngine.named("legacy")
+) {
     return prof.measure("suggestItems", () =>
-        planMeeting(
-            {
-                ...inputs,
-                applyAbove: config.global.suggest.applyAbove,
-                fusion: config.global.speakerLabels.fusion,
-                seatRetire: config.global.speakerLabels.seat.retire,
-                termThresholds: config.global.suggest.terms,
-                listenBelow: config.global.suggest.listenBelow,
-                questionBudget: config.global.suggest.questionCap,
-                minPriority: config.global.playback.listen.minPriority,
-                wordQuestions: { minOccurrences: config.global.suggest.words.minOccurrences },
-                retireTerms: true,
-                quality: { longStretchWords: config.global.suggest.longStretchWords, features },
-            },
-            mode
-        )
+        engine.plan({
+            ...inputs,
+            applyAbove: config.global.suggest.applyAbove,
+            fusion: config.global.speakerLabels.fusion,
+            seatRetire: config.global.speakerLabels.seat.retire,
+            termThresholds: config.global.suggest.terms,
+            listenBelow: config.global.suggest.listenBelow,
+            questionBudget: config.global.suggest.questionCap,
+            minPriority: config.global.playback.listen.minPriority,
+            wordQuestions: { minOccurrences: config.global.suggest.words.minOccurrences },
+            retireTerms: true,
+            quality: { longStretchWords: config.global.suggest.longStretchWords, features },
+        })
     );
 }
 
@@ -674,37 +686,31 @@ interface PreviewOptions {
     signal?: AbortSignal;
 }
 
-type Trial =
-    | { operation: "sample"; sampling: SeatVoiceSampling }
-    | { operation: "learn"; snapshot: ReturnType<typeof learningSnapshot> }
-    | { operation: "diarize"; projection: TurnProjection };
-
-/** Lab-only entry. No runtime factory, model path or comparison is accepted over the wire. */
-export async function previewComparison({ trial, ...options }: PreviewOptions & { trial: Trial }) {
+/** Private only. Resolve the actual implementation once and derive the report from that engine. */
+export async function previewComparison({
+    recipe,
+    resources = {},
+    ...options
+}: Omit<PreviewOptions, "mode"> & { recipe: MeetingsMode; resources?: ComparisonInputs }) {
     if (!options.rules.some((rule) => rule !== "terms")) {
-        throw new Error("A voice trial requires speaker inputs");
+        throw new Error("A voice comparison requires speaker inputs");
     }
-    const control = modes[options.mode ?? "legacy"];
-    const selected = substitute(
-        control,
-        trial.operation === "sample"
-            ? { operation: "sample", adapter: trial.sampling.selector }
-            : trial.operation === "diarize"
-              ? { operation: "diarize", adapter: "sherpa" }
-              : { operation: "learn", adapter: trial.snapshot.support.policy }
-    );
+    const engine = new MeetingEngine(recipe);
     const revision = captureSuggestionRevision(options);
-    const result = await previewWithInputs(options, trial);
+    const result = await previewWithInputs(options, engine, resources);
     revision();
-    return { ...result, parts: selected.parts, revision: revision.digest };
+    return { ...result, parts: engine.mode.parts, revision: revision.digest };
 }
 
-/** Preview the next suggest on this exact saved record, keeping pending items and their IDs. */
 export function previewSuggestions(options: PreviewOptions) {
-    return previewWithInputs(options);
+    return previewWithInputs(options, MeetingEngine.named(options.mode ?? "legacy"), {});
 }
 
-async function previewWithInputs(options: PreviewOptions, trial?: Trial) {
+async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine, resources: ComparisonInputs) {
+    engine.requireInputs(resources);
+    if (resources.turns && !options.rules.includes("evidence")) {
+        throw new Error("Turn comparison unavailable without evidence rules");
+    }
     options.signal?.throwIfAborted();
     const opened = options.opened ?? OpenedMeeting.of(options.store, options.record);
     if (options.opened && (opened.store !== options.store || !Bun.deepEquals(opened.record, options.record))) {
@@ -716,28 +722,28 @@ async function previewWithInputs(options: PreviewOptions, trial?: Trial) {
         opened,
         options.record,
         config,
-        { ...options, projection: trial?.operation === "diarize" ? trial.projection : undefined },
+        { ...options, engine, projection: await engine.projection(resources.turns, options.signal) },
         warnings,
         true
     );
     try {
         options.signal?.throwIfAborted();
         if (options.rules.some((rule) => rule !== "terms")) {
-            const sampling = trial?.operation === "sample" ? trial.sampling : undefined;
-            const learning = trial?.operation === "learn" ? trial.snapshot : undefined;
-            const readLines = sampling
-                ? (await import("./speaker-labels/voice")).readSampledSeatLines({
+            const learning = await engine.knowledge(resources.learning);
+            const readLines = resources.sampling
+                ? engine.voiceReader({
                       sound: await opened.sound(),
-                      sampling,
+                      evidence: resources.sampling,
                       signal: options.signal,
                   })
                 : undefined;
-            let invoked = false;
+            let readVoice = false,
+                readLibrary = false;
             const score = await preparePreviewLabels({
                 ...(learning
                     ? {
                           voiceLibrary: () => {
-                              invoked = true;
+                              readLibrary = true;
                               return learning.voiceLibrary();
                           },
                           learningSupport: learning.support,
@@ -745,13 +751,17 @@ async function previewWithInputs(options: PreviewOptions, trial?: Trial) {
                     : {}),
                 ...(readLines
                     ? {
-                          readVoiceLines: (context, model) => {
-                              invoked = true;
-                              return readLines(context, model);
+                          readVoiceLines: async (context, model) => {
+                              const rows = await readLines(context, model);
+                              readVoice = rows.some((row) =>
+                                  row.channels.some((channel) => channel.quality === "ready")
+                              );
+                              return rows;
                           },
                       }
                     : {}),
-                attributionMode: modes[options.mode ?? "legacy"].parts.assign,
+                attributionMode: engine.labelPolicy,
+                assignmentMode: engine.assignment,
                 opened,
                 settings: config.global.speakerLabels,
                 presence: inputs.presence,
@@ -759,12 +769,12 @@ async function previewWithInputs(options: PreviewOptions, trial?: Trial) {
                 measuredEnergy: inputs.energyMicShare,
             });
             inputs.labels = await score(config.global.speakerLabels.voice, config.global.suggest.applyAbove);
-            if ((sampling || learning) && !invoked) {
+            if ((readLines && !readVoice) || (learning && !readLibrary)) {
                 throw new Error("Voice comparison unavailable for the selected inputs");
             }
         }
         return {
-            changes: configuredPlan(inputs, config, features, options.mode),
+            changes: configuredPlan(inputs, config, features, engine),
             warnings,
             ...suggestDeviceOffers(opened, options.rules, config),
         };

@@ -1,8 +1,8 @@
 import { planSuggestions, type SuggestInputs } from "../../suggest";
 import { captureInputs } from "../input/snapshot";
-import type { Parts } from "./catalog";
+import { defineMeetingsMode, type Parts } from "./catalog";
 
-export const legacyParts = Object.freeze({
+const legacyParts = Object.freeze({
     clock: "fixed-offset",
     channel: "recorded",
     speech: "captured",
@@ -17,6 +17,8 @@ export const legacyParts = Object.freeze({
     learn: "current",
     publish: "authored",
 } as const satisfies Parts);
+
+export const legacy = defineMeetingsMode({ parts: legacyParts });
 
 export function planWithExistingRules(inputs: SuggestInputs) {
     const snapshot = captureInputs(inputs);

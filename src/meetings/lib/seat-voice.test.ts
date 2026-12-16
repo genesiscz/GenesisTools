@@ -31,7 +31,7 @@ import { readSeatVoiceHints } from "./seat-voice";
 import { InProcessMeetingsClient } from "./service/client";
 import * as sound from "./sound";
 import { channelFor } from "./speaker-eligibility";
-import { readSampledSeatLines, voiceLabeler } from "./speaker-labels/voice";
+import { voiceLabeler } from "./speaker-labels/voice";
 import { DECODE_RATE, noise, pcmHash, writePcm16 } from "./testing/signals";
 import { prepareVoicePrints } from "./voice-samples";
 
@@ -840,7 +840,18 @@ test("embeddings consume exact per-window PCM and report changed digests without
 });
 
 test("the selected window reaches the speaker labeler with its ordinary library and no disk-cache effects", async () => {
-    const f = await fixture([mic]);
+    const f = await fixture([mic], { seats: { room: [finch, lark], remote: [] } });
+    f.transcript.mockResolvedValue({
+        sourceMeetingId: "garden-review",
+        title: f.record.title,
+        start,
+        folders: [],
+        speakers: [],
+        participants: [],
+        transcript: [
+            { id: "entry-0", speaker: "Speaker 1", text: "I will send the updated file.", startSec: 0, endSec: 4 },
+        ],
+    });
     sample(finch, { seat: "mic" });
     sample(lark, { seat: "mic", fromSec: 60, toSec: 64 });
     const libraryBefore = readVoiceLibrary();
@@ -889,30 +900,57 @@ test("the selected window reaches the speaker labeler with its ordinary library 
         ],
     };
     const seen: string[] = [];
-    const readLines = readSampledSeatLines({
-        sound: meetingSound,
-        sampling: {
-            selector: "clean-interior",
-            requestFor: () => ({ clock: fitted.value, input }),
-            encoder: {
-                id: "fixture-encoder/1",
-                model,
-                sampleRate: echoRate,
-                embed(samples) {
-                    seen.push(pcmHash(samples));
-                    return { kind: "ok", embedding: [1, 0] };
-                },
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const evidence = {
+        requestFor: () => ({ clock: fitted.value, input }),
+        encoder: {
+            id: "fixture-encoder/1",
+            model,
+            sampleRate: echoRate,
+            embed(samples: Float32Array) {
+                seen.push(pcmHash(samples));
+                return { kind: "ok" as const, embedding: samples.length === 5680 ? [1, 0] : [0, 1] };
             },
         },
-    });
-    const labeler = voiceLabeler({ opened, settings, readLines });
-    const result = await labeler.propose({
-        lines: [line],
-        project: f.record.project,
-        attended: [finch, lark].map((person) => ({ person, seat: "mic", fromSec: 0, toSec: 30 })),
-    });
-    expect(result).toMatchObject([{ person: finch, reason: "named", next: { person: lark } }]);
-    expect(seen).toEqual([pcmHash(pcm.copySamples({ fromSample: 160, toSample: 5840 }))]);
+    };
+    const people = [finch, lark].map((person) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 30 }));
+    for (const [adapter, expected] of [
+        ["clean-interior", finch],
+        ["whole-line", lark],
+        ["bounded-window", lark],
+    ] as const) {
+        const engine = new MeetingEngine(substitute(modes.automatic, { operation: "sample", adapter }));
+        const readLines = engine.voiceReader({ sound: meetingSound, evidence });
+        const labeler = voiceLabeler({ opened, settings, readLines });
+        const result = await labeler.propose({ lines: [line], project: f.record.project, attended: people });
+        expect(result).toMatchObject([
+            { person: expected, reason: "named", next: { person: expected === finch ? lark : finch } },
+        ]);
+    }
+    expect(seen).toEqual(
+        [
+            [160, 5840],
+            [0, 8000],
+            [0, 3000],
+            [3000, 6000],
+        ].map(([fromSample, toSample]) => pcmHash(pcm.copySamples({ fromSample: fromSample!, toSample: toSample! })))
+    );
+    const { previewComparison } = await import("./suggest-run");
+    for (const [adapter, expected] of [
+        ["clean-interior", finch],
+        ["whole-line", lark],
+    ] as const) {
+        const run = await previewComparison({
+            store: f.store,
+            record: f.record,
+            rules: ["speakers"],
+            recipe: substitute(modes.legacy, { operation: "sample", adapter }),
+            resources: { sampling: evidence },
+        });
+        expect(run.changes.fresh).toContainEqual(expect.objectContaining({ kind: "speaker-range", speaker: expected }));
+    }
+    expect(f.store.read(f.record.id)).toEqual(f.record);
     expect(f.embed).not.toHaveBeenCalled();
     expect(f.evidenceFiles()).toEqual(evidenceBefore);
     expect(readVoiceLibrary()).toEqual(libraryBefore);

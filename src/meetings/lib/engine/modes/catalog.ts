@@ -1,39 +1,9 @@
-import { samplers } from "../sampling/registry";
-// A binding is data. Runtime objects (stores, decoders, workers) never travel
-// with a mode and settings cannot register or supply executable code.
-export const operations = [
-    "clock",
-    "channel",
-    "speech",
-    "diarize",
-    "sample",
-    "embed",
-    "identity",
-    "observe",
-    "assign",
-    "terms",
-    "review",
-    "learn",
-    "publish",
-] as const;
-export type Operation = (typeof operations)[number];
-
-export const catalog = {
-    clock: ["fixed-offset", "piece-drift"],
-    channel: ["recorded", "verified"],
-    speech: ["captured", "sherpa"],
-    diarize: ["captured", "sherpa"],
-    sample: samplers.ids,
-    embed: ["current"],
-    identity: ["legacy", "guarded", "independent", "group-supported"],
-    observe: ["metadata-only", "stored-ocr"],
-    assign: ["legacy", "guarded"],
-    terms: ["legacy", "contextual"],
-    review: ["ordinary", "consequential"],
-    learn: ["current", "meeting-only", "verified"],
-    publish: ["authored", "extract"],
-} as const satisfies Record<Operation, readonly string[]>;
-export type Parts = { readonly [K in Operation]: (typeof catalog)[K][number] };
+import { meetingParts } from "./parts";
+export type Operation = keyof typeof meetingParts;
+export const operations = Object.freeze(
+    Object.keys(meetingParts).filter((key): key is Operation => Object.hasOwn(meetingParts, key))
+);
+export type Parts = { readonly [K in Operation]: (typeof meetingParts)[K]["ids"][number] };
 export type BindingChange = { [K in Operation]: { operation: K; adapter: Parts[K] } }[Operation];
 
 export interface MeetingsMode {
@@ -54,7 +24,7 @@ export function defineMeetingsMode(definition: ModeDefinition): MeetingsMode {
         throw new Error("Missing or extra meeting operation");
     }
     for (const op of operations) {
-        if (!Object.hasOwn(parts, op) || !catalog[op].some((id) => id === parts[op])) {
+        if (!Object.hasOwn(parts, op) || !meetingParts[op].ids.some((id) => id === parts[op])) {
             throw new Error(`Invalid binding for ${op}`);
         }
     }

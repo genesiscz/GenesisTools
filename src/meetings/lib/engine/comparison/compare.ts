@@ -1,6 +1,7 @@
 import { mapPool } from "@genesiscz/utils/async";
 import { sha256Json } from "@genesiscz/utils/hash";
-import { catalog, type Operation } from "../modes/catalog";
+import type { Operation } from "../modes/catalog";
+import { meetingParts } from "../modes/parts";
 import { type ProbeResult, type ProbeScope, ProbeSession } from "./ProbeSession";
 
 export interface ComparisonAdapter<I, O> {
@@ -45,7 +46,11 @@ export async function probe<I, O>({
         throw new Error("invalid probe limits");
     }
     for (const a of adapters) {
-        if (!catalog[operation].some((id) => id === a.id) || !Number.isSafeInteger(a.version) || a.version < 1) {
+        if (
+            !meetingParts[operation].ids.some((id) => id === a.id) ||
+            !Number.isSafeInteger(a.version) ||
+            a.version < 1
+        ) {
             throw new Error("unknown or unversioned adapter");
         }
     }
