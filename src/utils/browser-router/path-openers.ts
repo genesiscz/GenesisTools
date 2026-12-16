@@ -14,6 +14,8 @@ import {
     type PathOpenerFact,
     type PathOpenerId,
 } from "@genesiscz/utils/app-links/path-links";
+import { APP_LINKS } from "@genesiscz/utils/app-links/targets";
+import { linkState, readProbeFacts } from "@genesiscz/utils/genesis-tools/probe";
 import { type CapabilityCheck, hasCapability } from "./capabilities";
 import { type LinkGate, linkGate } from "./link-gate";
 import { type LinkError, routerLink } from "./router-link";
@@ -27,11 +29,18 @@ interface OpenerLinks {
     openAtLine?: string;
 }
 
+/** What an opener asks about this Mac beside the router's gate. */
+export interface OpenerChecks {
+    has: CapabilityCheck;
+    /** Whether the router's own config routes this link: a Mac can route a link by a route of its own, with its preset off. */
+    routes: (url: string) => boolean;
+}
+
 interface PathOpener {
     label: string;
     opens: readonly PathKind[];
     /** Its link templates on this Mac, the reason it opens nothing here, or null when it draws no link by design. */
-    links: (gate: LinkGate, has: CapabilityCheck) => OpenerLinks | { off: string } | null;
+    links: (gate: LinkGate, checks: OpenerChecks) => OpenerLinks | { off: string } | null;
 }
 
 function template(link: string): string {
@@ -81,7 +90,7 @@ export const PATH_OPENERS: Record<PathOpenerId, PathOpener> = {
     finder: {
         label: "Finder",
         opens: PATH_KINDS,
-        links: (gate, has) => {
+        links: (gate, checks) => {
             const reveal = routerLink({
                 preset: "finder",
                 action: "reveal",
@@ -89,25 +98,44 @@ export const PATH_OPENERS: Record<PathOpenerId, PathOpener> = {
                 gate,
                 fallback: () => "",
             });
+            // The preset can be off while a route of the Mac's own config serves the same link; the config decides.
+            const own =
+                gate.linkHost === null
+                    ? null
+                    : `https://${gate.linkHost}/${APP_LINKS.finder.reveal.path({ target: PATH_MARK })}`;
+            const link = reveal.link ?? (own !== null && checks.routes(own) ? own : null);
 
-            if (reveal.link === null) {
+            if (link === null) {
                 return { off: why(reveal.error) };
             }
 
             // No app scheme shows a path in Finder: only the router does, and a web page reaches it by the extension.
-            return has("browser-extension:installed")
-                ? { open: template(reveal.link) }
+            return checks.has("browser-extension:installed")
+                ? { open: template(link) }
                 : { off: "a Finder link on a web page needs the GenesisTools browser extension" };
         },
     },
     none: { label: "No link", opens: PATH_KINDS, links: () => null },
 };
 
+/** The checks of this Mac itself. The router's config is read once, at the first link that asks. */
+function machineChecks(): OpenerChecks {
+    let facts: ReturnType<typeof readProbeFacts> | undefined;
+
+    return {
+        has: hasCapability,
+        routes: (url) => {
+            facts ??= readProbeFacts();
+            return linkState(url, facts).opens;
+        },
+    };
+}
+
 /** Every opener with what it does on this Mac. */
-export function pathOpenerFacts(gate: LinkGate = linkGate(), has: CapabilityCheck = hasCapability): PathOpenerFact[] {
+export function pathOpenerFacts(gate: LinkGate = linkGate(), checks: OpenerChecks = machineChecks()): PathOpenerFact[] {
     return PATH_OPENER_IDS.map((id) => {
         const opener = PATH_OPENERS[id];
-        const links = opener.links(gate, has);
+        const links = opener.links(gate, checks);
 
         return {
             id,
@@ -125,12 +153,12 @@ export function pathOpenerFacts(gate: LinkGate = linkGate(), has: CapabilityChec
 export function pathLinkFacts({
     chosen = {},
     gate,
-    has,
+    checks,
     home = homedir(),
 }: {
     chosen?: Partial<Record<PathKind, PathOpenerId>>;
     gate?: LinkGate;
-    has?: CapabilityCheck;
+    checks?: OpenerChecks;
     home?: string;
 } = {}): PathLinkFacts {
     const defaults = { ...DEFAULT_PATH_OPENERS };
@@ -143,5 +171,5 @@ export function pathLinkFacts({
         }
     }
 
-    return { home, openers: pathOpenerFacts(gate, has), defaults };
+    return { home, openers: pathOpenerFacts(gate, checks), defaults };
 }

@@ -584,7 +584,7 @@ describe("path openers", () => {
     const byId = (facts: ReturnType<typeof pathOpenerFacts>) => new Map(facts.map((fact) => [fact.id, fact]));
 
     test("each opener says the link it takes on this Mac: an app by its own scheme, Finder by the router", () => {
-        const facts = byId(pathOpenerFacts(gate, () => true));
+        const facts = byId(pathOpenerFacts(gate, { has: () => true, routes: () => false }));
         expect(facts.get("genesis-md")).toMatchObject({
             open: "genesis-md://open?path={path}",
             openAtLine: "genesis-md://open?path={path}&range={line}",
@@ -598,20 +598,44 @@ describe("path openers", () => {
     });
 
     test("an opener that cannot work here says why, and takes no link", () => {
-        const noExtension = byId(pathOpenerFacts(gate, () => false)).get("finder");
+        const noExtension = byId(pathOpenerFacts(gate, { has: () => false, routes: () => false })).get("finder");
         expect(noExtension?.open).toBeUndefined();
         expect(noExtension?.off).toContain("browser extension");
-        const noRouter = byId(pathOpenerFacts({ ...gate, configured: false, linkHost: null, presets: {} }, () => true));
+        const noRouter = byId(
+            pathOpenerFacts(
+                { ...gate, configured: false, linkHost: null, presets: {} },
+                { has: () => true, routes: () => true }
+            )
+        );
         expect(noRouter.get("finder")?.off).toBeDefined();
         expect(noRouter.get("genesis-md")?.off).toBeDefined();
         expect(noRouter.get("cursor")?.off).toBeUndefined();
+    });
+
+    test("Finder works with its preset off when the router's own config routes its link", () => {
+        const presetOff: LinkGate = { ...gate, presets: { "genesis-md": routed } };
+        const asked: string[] = [];
+        const own = byId(
+            pathOpenerFacts(presetOff, {
+                has: () => true,
+                routes: (url) => {
+                    asked.push(url);
+                    return true;
+                },
+            })
+        ).get("finder");
+        expect(own).toMatchObject({ open: "https://links.example.test/finder/reveal?target={path}" });
+        expect(asked).toEqual(["https://links.example.test/finder/reveal?target=/__path__"]);
+        expect(
+            byId(pathOpenerFacts(presetOff, { has: () => true, routes: () => false })).get("finder")?.off
+        ).toBeDefined();
     });
 
     test("the machine's choice replaces the built-in opener of a kind only when that opener opens the kind", () => {
         const facts = pathLinkFacts({
             chosen: { code: "vscode", folder: "genesis-md" },
             gate,
-            has: () => true,
+            checks: { has: () => true, routes: () => false },
             home: "/Users/alice",
         });
         expect(facts.defaults).toEqual({ note: "genesis-md", code: "vscode", folder: "finder", file: "finder" });
