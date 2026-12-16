@@ -1,5 +1,19 @@
 import { describe, expect, test } from "bun:test";
+import { linkSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeRecursive } from "@genesiscz/utils/fs/remove";
 import { sha256Json } from "@genesiscz/utils/hash";
+import { SafeJSON } from "@genesiscz/utils/json";
+import {
+    alignTargets,
+    freezeInventory,
+    guardInputs,
+    type HistoricalInput,
+    inspectInventory,
+    readArchive,
+} from "../../../scripts/benchmarks/meetings/regression-inputs";
+import { classifyTargets, mutationChecks } from "../../../scripts/benchmarks/meetings/regression-score";
 import {
     freezeRoomCall,
     type HoldoutManifest,
@@ -216,4 +230,121 @@ describe("held-out room/call measurement", () => {
             expect(() => measureRoomCall(input)).toThrow(/overlap|cached|seed|library|seats|revision/i);
         }
     });
+});
+
+describe("recording families and held-out comparisons", () => {
+    const target = { family: "orchard", sha256: "a".repeat(64), cutoff: 100 };
+    const prior: HistoricalInput = {
+        id: "stable",
+        kind: "voice",
+        at: 40,
+        roots: ["garden"],
+        hashes: ["b".repeat(64)],
+        digest: "c".repeat(64),
+    };
+    const guard = (input: HistoricalInput) => guardInputs({ target, history: [input] });
+    test("the entire prior input is committed, including changes to unrelated history", () => {
+        expect(guard(prior)).toMatch(/^[a-f0-9]{64}$/);
+        expect(guard({ ...prior, at: 41 })).not.toBe(guard(prior));
+    });
+    for (const [label, row] of Object.entries({
+        duplicate: { ...prior, id: "copy", hashes: [target.sha256] },
+        join: { ...prior, roots: ["garden", "orchard"] },
+        alias: { ...prior, id: "alias", parents: ["shadow"] },
+        dictionary: { ...prior, kind: "dictionary" as const, at: 101 },
+        cache: { ...prior, kind: "prediction" as const },
+        decision: { ...prior, kind: "answer" as const, at: 100 },
+        incomplete: { ...prior, roots: [] },
+        unknown: { ...prior, parents: ["missing"] },
+    })) {
+        test(`refuse ${label} before inference`, () => {
+            expect(() =>
+                guardInputs({
+                    target,
+                    history: [row, ...(label === "alias" ? [{ ...prior, id: "shadow", roots: ["orchard"] }] : [])],
+                })
+            ).toThrow();
+        });
+    }
+    test("word extents survive an unambiguous split and merge, never an overlapping guess", () => {
+        const range = (start: number, end: number) => ({ source: "one", revision: "r1", start, end });
+        const all = range(0, 4),
+            left = range(0, 2),
+            right = range(2, 4);
+        expect(alignTargets([all], [left, right])).toEqual([[0, 1]]);
+        expect(alignTargets([left, right], [all])).toEqual([[0], [0]]);
+        expect(alignTargets([all], [left])).toEqual([null]);
+        expect(alignTargets([all], [{ ...all, revision: "r2" }])).toEqual([null]);
+        expect(alignTargets([all], [all, right])).toEqual([null]);
+        expect(() => alignTargets([left, left], [all])).toThrow("duplicate");
+        expect(() => alignTargets([left], [all, all])).toThrow("duplicate");
+    });
+    test("a tied first place gives no extra credit and a withheld answer remains in the denominator", () => {
+        const answer = "A";
+        const options = [
+            { person: answer, score: 1 },
+            { person: "B", score: 1 },
+        ];
+        const rows = [
+            { named: "A" },
+            { named: "B" },
+            { choices: options.slice(0, 1) },
+            { choices: options },
+            { choices: options.slice(1) },
+            {},
+        ].map((row, i) => ({ id: String(i), answer, named: null, choices: [], ...row }));
+        expect(Object.values(classifyTargets(rows).counts)).toEqual([1, 1, 1, 1, 1, 1]);
+        expect(() => classifyTargets([...rows, rows[0]!])).toThrow("duplicate");
+        expect(() => classifyTargets([{ ...rows[0]!, choices: options }])).toThrow("ambiguous");
+    });
+    test("seven bad outputs fail their own checks and a scoped change cannot excuse its neighbor", async () => {
+        expect(await mutationChecks()).toHaveLength(7);
+    });
+});
+
+test("seal a private source once, detect tampering, refuse shared inputs and ambiguous families", async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), "archive-test-")));
+    try {
+        const input = join(folder, "inventory.json");
+        const destination = join(folder, "seal");
+        const audio = join(folder, "copy");
+        const bytes = "invented";
+        writeFileSync(audio, bytes);
+        const row = {
+            family: "orchard",
+            file: "copy",
+            sha256: Bun.SHA256.hash(bytes, "hex"),
+            bytes: bytes.length,
+            type: "source-audio",
+            role: "source-candidate",
+        };
+        const write = (artifacts: unknown[], checkout = "a".repeat(40)) =>
+            writeFileSync(input, SafeJSON.stringify({ artifacts, checkout }));
+        const freeze = () => freezeInventory({ input, destination, family: row.family });
+        write([row], "");
+        await expect(freeze()).rejects.toThrow();
+        write([{ ...row, type: "unknown" }]);
+        await expect(freeze()).rejects.toThrow();
+        write([{ ...row, file: "../unlisted" }]);
+        await expect(freeze()).rejects.toThrow("unsafe");
+        writeFileSync(join(folder, "other"), bytes);
+        write([row, { ...row, file: "other", family: "renamed" }]);
+        expect((await inspectInventory(input)).families[0]?.connected).toEqual(["orchard", "renamed"]);
+        await expect(freeze()).rejects.toThrow("ambiguous");
+        write([row]);
+        expect(await freeze()).toMatchObject({ files: 1, unique: 1 });
+        await expect(freeze()).rejects.toThrow();
+        writeFileSync(audio, "modified");
+        expect((await inspectInventory(input)).files[0]?.status).toBe("drift");
+        const copy = await readArchive(join(destination, "manifest.json"));
+        expect(() => copy.read("source-audio")).toThrow("missing");
+        symlinkSync(audio, join(folder, "alias"));
+        write([{ ...row, file: "alias" }]);
+        await expect(inspectInventory(input)).rejects.toThrow("linked");
+        linkSync(audio, join(folder, "shared"));
+        write([row]);
+        await expect(inspectInventory(input)).rejects.toThrow("shared");
+    } finally {
+        removeRecursive(folder);
+    }
 });
