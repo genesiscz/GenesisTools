@@ -23,12 +23,17 @@ import * as terms from "@genesiscz/utils/transcribe/terms";
 import * as speechHistory from "../local-speech";
 import { VerifiedPcm } from "../modes/address";
 import { alignTurns } from "../modes/alignment";
+import { embedVoiceWindows, type WindowEmbedding } from "../modes/embedding";
+import { type IdentityTarget, matchIdentities, scoreIdentities } from "../modes/identity";
+import { provisionalOccupancy } from "../modes/occupancy";
+import { sampleVoiceWindows, type VoiceSamplingInput } from "../modes/sampling";
 import { detectTurns, nativeSegments, sherpaTurns } from "../modes/sherpa";
 import { capturedTurns, projectTurnClusters, scoreTurns, type TurnProjection } from "../modes/turns";
 import { OpenedMeeting } from "../opened-meeting";
 import { questionView } from "../questions";
 import { rawMeeting } from "../raw";
 import { reviewRow } from "../review-rows";
+import type { SpeakerFacts } from "../speaker-eligibility";
 import { suggestItems } from "../suggest";
 import { previewSuggestionRuns, runSuggest } from "../suggest-run";
 import { observeCall } from "../testing/behavior-driver";
@@ -2307,5 +2312,251 @@ describe("anonymous turns on one measured route", () => {
             meetingItemSchema.parse({ ...record.items[0], id: "i2", speaker: people[2], fromSec: 10, toSec: 10 })
         );
         expect(run(projection)[2]?.cluster).toBeUndefined();
+    });
+});
+
+describe("provisional occupancy and independent voice evidence", () => {
+    const a = "Alice Example";
+    const b = "Bob Example";
+    const guest = "Cara Example";
+    const model = `campplus:${"b".repeat(64)}`;
+    const gate = { score: 0.9, margin: 0.15 };
+    const facts: SpeakerFacts = {
+        speaking: {},
+        micShare: 1,
+        energyMic: 1,
+        muted: [a],
+        seats: { room: [a, b], remote: [] },
+    };
+    const line = { index: 1, fromSec: 10, toSec: 12 };
+    const occupancy = provisionalOccupancy({ line, before: facts, after: facts });
+    const feature = (index: number, embedding: number[]): Extract<WindowEmbedding, { kind: "ok" }> => {
+        const fromSample = index * 100;
+        const toSample = fromSample + 100;
+        return {
+            kind: "ok",
+            window: { fromSample, toSample, canTeach: false },
+            embedding,
+            model,
+            encoder: "synthetic",
+            pcmDigest: `sample-${index}`,
+            address: {
+                fromSample: 0,
+                toSample: 10000,
+                sourceRevision: "f".repeat(64),
+                track: "source-mic",
+                channel: 0,
+                pieceId: "part",
+                presentationId: "p1",
+                lineageId: "source",
+                sampleRate: 10,
+                clockMapId: "clock",
+                decodeOrigin: "0",
+                pcmDigest: "route",
+            },
+        };
+    };
+    const references = [
+        { person: a, id: "a", feature: feature(0, [1, 0]) },
+        { person: b, id: "b", feature: feature(1, [0, 1]) },
+    ];
+    const target = (index: number, embedding: number[]): IdentityTarget => ({
+        id: String(index),
+        feature: feature(index, embedding),
+        occupancy,
+        group: "g",
+        speech: "single",
+        groupModelDigest: "b".repeat(64),
+    });
+    const weak = target(2, [0.85, 0.5]);
+    const good = target(3, [1, 0]);
+    const other = target(4, [1, 0]);
+    const request = { model, references, gate, targets: [weak, good, other] };
+
+    test("a personal mute does not mute the shared room, and a stay must still cover the line after refinement", () => {
+        expect(occupancy.eligible).toEqual([a, b]);
+        const refined = provisionalOccupancy({
+            line,
+            before: facts,
+            after: {
+                ...facts,
+                seats: {
+                    room: [
+                        { name: a, fromSec: 11 },
+                        { name: b, toSec: 11 },
+                    ],
+                    remote: [],
+                },
+            },
+        });
+        expect(refined.before.choices).toEqual([a, b]);
+        expect(refined.eligible).toEqual([]);
+        expect(
+            matchIdentities("group-supported", {
+                ...request,
+                targets: [{ ...weak, occupancy: refined }, good, other],
+            })[0]?.person
+        ).toBeUndefined();
+        const anonymous = provisionalOccupancy({
+            line,
+            before: { ...facts, seats: undefined },
+            after: { ...facts, seats: undefined },
+            observation: {
+                span: { fromSample: 100, toSample: 120 },
+                turns: [
+                    { fromSample: 99, toSample: 120, group: "first" },
+                    { fromSample: 112, toSample: 130, group: "second" },
+                    { fromSample: 120, toSample: 140, group: "outside" },
+                ],
+            },
+        });
+        expect(anonymous.side).toBe("mic");
+        expect(anonymous.groups).toEqual(["first", "second"]);
+        expect(anonymous.eligible).toEqual([]);
+        expect(
+            matchIdentities("independent", { ...request, targets: [{ ...good, occupancy: anonymous }] })[0]?.kind
+        ).toBe("mixed");
+        expect(
+            matchIdentities("independent", {
+                ...request,
+                targets: [{ ...good, occupancy: { ...anonymous, groups: ["g"] } }],
+            })[0]?.kind
+        ).toBe("observed");
+    });
+
+    test("a group helps only a compatible, clean target with distinct support and one identity vote", () => {
+        const independent = matchIdentities("independent", request);
+        expect(independent[0]?.kind).toBe("unresolved");
+        expect(independent[1]).toMatchObject({ kind: "supported", person: a });
+        const grouped = matchIdentities("group-supported", request);
+        expect(grouped[0]).toMatchObject({ kind: "proposed", person: a, sharedModel: true, support: ["3", "4"] });
+        const distant = target(8, [0.1, -1]);
+        expect(
+            matchIdentities("group-supported", { ...request, targets: [distant, good, other] })[0]?.person
+        ).toBeUndefined();
+        const duplicate = {
+            ...good,
+            id: "5",
+            feature: { ...good.feature, address: { ...good.feature.address, presentationId: "p2" } },
+        };
+        expect(matchIdentities("group-supported", { ...request, targets: [weak, good, duplicate] })[0]?.kind).toBe(
+            "unresolved"
+        );
+        const switched = matchIdentities("group-supported", {
+            ...request,
+            targets: [...request.targets, target(6, [0, 1])],
+        });
+        expect(switched.every((row) => !row.person)).toBe(true);
+        expect(
+            matchIdentities("group-supported", { ...request, targets: [{ ...weak, negative: [a] }, good, other] })[0]
+                ?.person
+        ).toBeUndefined();
+        expect(
+            matchIdentities("group-supported", {
+                ...request,
+                targets: [{ ...weak, speech: "overlap" }, good, other],
+            })[0]?.kind
+        ).toBe("mixed");
+        expect(
+            matchIdentities("group-supported", {
+                ...request,
+                targets: [{ ...weak, speech: "unknown" }, good, other],
+            })[0]?.person
+        ).toBeUndefined();
+        expect(
+            matchIdentities("group-supported", { ...request, targets: [{ ...weak, direct: b }, good, other] })[0]
+        ).toMatchObject({ kind: "answered", person: b });
+    });
+
+    test("unsampled rivals, lookalikes and changed model spaces remain explicit and block propagation", () => {
+        const shared = { ...facts, seats: { room: [a, b, guest], remote: [] } };
+        const expanded = provisionalOccupancy({ line, before: shared, after: shared });
+        const arrivals = { ...request, targets: [{ ...good, occupancy: expanded }] };
+        expect(matchIdentities("independent", arrivals)[0]).toMatchObject({ kind: "unresolved", missing: [guest] });
+        expect(matchIdentities("independent", request)[1]?.person).toBe(a);
+        expect(
+            matchIdentities("independent", {
+                ...arrivals,
+                references: [...references, { person: guest, id: "c", feature: feature(7, [1, 0.05]) }],
+            })[0]?.person
+        ).toBeUndefined();
+        const changed = { ...request, model: "new-model" };
+        expect(matchIdentities("independent", changed)[1]?.person).toBeUndefined();
+        const targets = changed.targets.map((t) => ({ ...t, feature: { ...t.feature, model: changed.model } }));
+        expect(matchIdentities("independent", { ...changed, targets })[1]?.person).toBeUndefined();
+        const wrongChannel = references.map((r) => ({
+            ...r,
+            feature: { ...r.feature, address: { ...r.feature.address, channel: 1 as const } },
+        }));
+        expect(matchIdentities("independent", { ...request, references: wrongChannel })[1]?.person).toBeUndefined();
+        expect(matchIdentities("independent", { ...request, targets: [target(0, [1, 0])] })[0]?.person).toBeUndefined();
+        expect(
+            scoreIdentities(
+                [
+                    { id: "3", person: b },
+                    { id: "4", person: a },
+                ],
+                matchIdentities("independent", request)
+            )
+        ).toEqual({ correct: 1, wrong: 1, missing: 0 });
+    });
+
+    test("changing encoder rebuilds enrollment and test cuts, preserving each cut's physical bytes", async () => {
+        const samples = new Float32Array(60);
+        samples.fill(0.5, 0, 20).fill(-0.5, 20, 40).fill(0.8, 40);
+        const pcm = VerifiedPcm.create(samples, {
+            sourceRevision: "f".repeat(64),
+            pieceId: "part",
+            track: "source-mic",
+            channel: 0,
+            decodeOrigin: "0",
+            sampleRate: 10,
+            fromSample: 0,
+            clockMapId: "clock",
+        });
+        const calls: string[] = [];
+        const encode = async (model: string, index: number) => {
+            const span = { fromSample: index * 20, toSample: (index + 1) * 20 };
+            const input: VoiceSamplingInput = {
+                pcm,
+                span,
+                turns: [{ ...span, group: "v" }],
+                masks: [{ ...span, kind: "speech" }],
+                upstream: { line: String(index), model, turns: "fixed", masks: "fixed" },
+            };
+            const [cut] = await embedVoiceWindows({
+                input,
+                selection: sampleVoiceWindows("whole-line", input),
+                encoder: {
+                    id: "fixture",
+                    model,
+                    sampleRate: 10,
+                    embed: (values) => {
+                        calls.push(model);
+                        const vector = values[0]! > 0 ? [1, 0] : [0, 1];
+                        return { kind: "ok", embedding: model === "one" ? vector : vector.reverse() };
+                    },
+                },
+            });
+            if (cut?.kind !== "ok") {
+                throw new Error("Fixture embedding missing");
+            }
+            return cut;
+        };
+        for (const model of ["one", "two"]) {
+            const enrolled = await Promise.all(
+                references.map(async (row, index) => ({ ...row, feature: await encode(model, index) }))
+            );
+            const feature = await encode(model, 2);
+            expect(
+                matchIdentities("independent", {
+                    model,
+                    gate,
+                    references: enrolled,
+                    targets: [{ ...good, feature }],
+                })[0]?.person
+            ).toBe(a);
+        }
+        expect(calls).toEqual(["one", "one", "one", "two", "two", "two"]);
     });
 });
