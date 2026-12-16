@@ -2,11 +2,13 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { foldText } from "@genesiscz/utils/macos/ocr-boxes";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { docIdentifiers } from "@genesiscz/utils/transcribe/doc-match";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { type RawTermEvidence, SoundMatcher, type UnknownWord } from "@genesiscz/utils/transcribe/terms";
 import { CallTimeline } from "./call-timeline";
 import { hasFrameIndex, ocrPath } from "./frame-index";
 import { readScreenRecord, type ScreenRecordRead, screenFramesAt } from "./screen-boxes";
+import type { TimedScreenText } from "./screen-timeline";
 import type { DocumentEvidence } from "./suggest-terms";
 
 /**
@@ -43,6 +45,29 @@ const WORD_END_PENALTY = 0.9;
  * spoken word; under it, 2 of 15 were.
  */
 const WORD_END_MIN_SCORE = 85;
+
+const CONTEXT_OCR_CONFIDENCE = 0.85;
+
+/** Code spellings can seed a review lead. This deliberately excludes plain acronyms, prose and partial words. */
+export function contextScreenIdentifiers(observation: TimedScreenText): string[] {
+    if (observation.confidence < CONTEXT_OCR_CONFIDENCE) {
+        return [];
+    }
+
+    const whole = new Set(observation.text.match(/[\p{L}\p{N}_-]+/gu) ?? []);
+    return docIdentifiers(observation.text).filter((term) => term.length >= 6 && whole.has(term));
+}
+
+/** OCR may corroborate an already grounded spelling. Correlated frames and regions grant one support reference. */
+export function contextSpellingEvidence(
+    nearby: readonly TimedScreenText[],
+    spelling: string
+): TimedScreenText | undefined {
+    const tokens = (text: string): string[] => text.match(/[\p{L}\p{N}\p{M}_-]+/gu) ?? [];
+    return nearby
+        .filter((seen) => seen.confidence >= CONTEXT_OCR_CONFIDENCE && tokens(seen.text).includes(spelling))
+        .sort((a, b) => b.atSec - a.atSec || b.confidence - a.confidence)[0];
+}
 
 /** One OCR line of a frame near a lead whose words sound like it. */
 export interface ScreenLine {

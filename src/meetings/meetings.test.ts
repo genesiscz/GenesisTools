@@ -111,6 +111,7 @@ import { joinedTranscript, mergedParticipants } from "./lib/joined-source";
 import { chunkLineTable, type LineTableRow, lineTable, lineTableTsv } from "./lib/line-table";
 import { localSpeechDuring, localSpeechLines } from "./lib/local-speech";
 import { askProjectAtEnd } from "./lib/meeting-end";
+import { extractMeetingContext } from "./lib/modes/context";
 import { OpenedMeeting } from "./lib/opened-meeting";
 import { personInitials } from "./lib/person-initials";
 import { MEETING_PLATFORMS, platformOfSourceName, speakingEvidence } from "./lib/platforms";
@@ -211,6 +212,119 @@ const record = meetingRecordSchema.parse({
     start: meeting.start,
     createdAt: meeting.start,
     createdBy: "new",
+});
+
+describe("addressed contextual terms", () => {
+    test("keeps a confirmed correction on its original line and restricts glossary leads to an assigned project", () => {
+        const words: SourceMeeting = {
+            ...meeting,
+            title: "Relay planning",
+            transcript: [
+                line("Speaker 1", 2, "Do not send flowgrid."),
+                line("Speaker 2", 2, "flowgrid stays here."),
+                line("Speaker 1", 8, "Use relaypulse and relaypulse."),
+                line("Speaker 1", 10, "Leave the api and flowgridem alone."),
+            ],
+        };
+        const config = meetingsConfigSchema.parse({
+            projects: {
+                relay: {
+                    match: { title: { words: ["relay"] } },
+                    dictionary: { entries: [{ type: "term", value: "relayPulse", spoken: ["relaypulse"] }] },
+                },
+                second: { match: { title: { words: ["planning"] } } },
+            },
+        });
+        const current = meetingRecordSchema.parse({
+            ...record,
+            title: words.title,
+            items: [
+                {
+                    id: "i1",
+                    kind: "term",
+                    status: "confirmed",
+                    heard: "flowgrid",
+                    proposed: "FlowGrid",
+                    scope: "line",
+                    atSec: 2,
+                    evidence: { transcriptLine: 0 },
+                    suggestedAt: record.start,
+                    decision: {
+                        token: "fixture-person",
+                        previous: { status: "suggested" },
+                        actor: { kind: "listen" },
+                        entry: { action: "answer" },
+                    },
+                },
+                {
+                    id: "i2",
+                    kind: "term",
+                    status: "confirmed",
+                    heard: "api",
+                    proposed: "API",
+                    scope: "line",
+                    atSec: 10,
+                    evidence: { transcriptLine: 3 },
+                    suggestedAt: record.start,
+                    decision: {
+                        token: "fixture-agent",
+                        previous: { status: "suggested" },
+                        actor: { kind: "agent", harness: "fixture", session: null },
+                        entry: { action: "confirm" },
+                    },
+                },
+            ],
+        });
+        const opts = { meeting: words, config, mode: "metadata-only" } as const;
+        const ambiguous = extractMeetingContext({ ...opts, record: current });
+        const assigned = extractMeetingContext({ ...opts, record: { ...current, project: "relay" } });
+
+        expect(ambiguous.project).toEqual({ kind: "ambiguous", projects: ["relay", "second"] });
+        expect(ambiguous.terms).toEqual([
+            expect.objectContaining({
+                authority: "confirmed",
+                itemId: "i1",
+                replacement: "FlowGrid",
+                occurrence: { entry: 0, atSec: 2, from: 12, to: 20, heard: "flowgrid" },
+            }),
+        ]);
+        expect(
+            assigned.terms.map(({ authority, replacement, occurrence }) => ({
+                authority,
+                replacement,
+                entry: occurrence.entry,
+                from: occurrence.from,
+            }))
+        ).toEqual([
+            { authority: "confirmed", replacement: "FlowGrid", entry: 0, from: 12 },
+            { authority: "review", replacement: "relayPulse", entry: 2, from: 4 },
+            { authority: "review", replacement: "relayPulse", entry: 2, from: 19 },
+        ]);
+        expect(words.transcript.map((entry) => entry.text)).toEqual([
+            "Do not send flowgrid.",
+            "flowgrid stays here.",
+            "Use relaypulse and relaypulse.",
+            "Leave the api and flowgridem alone.",
+        ]);
+        expect(current.project).toBeUndefined();
+        const oneMatch = extractMeetingContext({
+            ...opts,
+            record: current,
+            config: { ...config, projects: { relay: config.projects.relay! } },
+        });
+        expect(oneMatch.project).toEqual({ kind: "match", project: "relay" });
+        expect(oneMatch.terms).toEqual(ambiguous.terms);
+
+        const corrected = applyCorrections(
+            words.transcript,
+            correctionsOf(current, config, { format: "txt", dictionary: false })
+        );
+        expect(corrected.entries.slice(0, 3).map((entry) => entry.text)).toEqual([
+            "Do not send FlowGrid.",
+            "flowgrid stays here.",
+            "Use relaypulse and relaypulse.",
+        ]);
+    });
 });
 
 describe("suggestItems", () => {

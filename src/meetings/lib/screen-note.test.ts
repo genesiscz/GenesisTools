@@ -1,10 +1,22 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    symlinkSync,
+    unlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { CopyFile } from "@genesiscz/utils/fs/clone";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
+import { loadMeetingContext } from "./modes/context";
 import { noteFramesDir, screenNoteMarkdown, writeScreenNote } from "./screen-note";
 
 const root = mkdtempSync(join(tmpdir(), "gt-test-screen-note-"));
@@ -188,4 +200,160 @@ it("keeps placed picture links after recording retention removes the originals",
     for (const link of before) {
         expect(existsSync(join(dirname(notePath), link))).toBe(true);
     }
+});
+
+it("uses fresh stored OCR as spelling evidence once per occurrence and never as a speaker or instruction", async () => {
+    const at = (seconds: number) => new Date(ZERO_MS + seconds * 1000).toISOString();
+    const contextRecord = meetingRecordSchema.parse({
+        ...record,
+        id: "2026-03-02_10-00-context",
+        platform: "teams",
+        sources: { wisprflow: { meetingId: "context-fixture" } },
+        evidence: { indicator: [{ tSec: 10, speaking: ["Avery"], muted: ["Cameron"] }] },
+        attendance: {
+            from: "teams",
+            people: [{ name: "Avery", fromSec: 2, toSec: 30 }],
+        },
+        recording: {
+            clock: { source: "wisprflow", startedAt: at(0) },
+            spans: [{ from: at(0), to: at(30) }],
+            displaySpans: [{ displayId: 2, from: at(0), to: at(30) }],
+        },
+    });
+    const meeting: SourceMeeting = {
+        sourceMeetingId: "context-fixture",
+        start: at(0),
+        title: contextRecord.title,
+        participants: [],
+        speakers: [],
+        folders: [],
+        observations: [{ tSec: 10, speaking: ["Avery"], validUntilSec: 10.5 }],
+        transcript: [
+            {
+                speaker: "Speaker 1",
+                startSec: 10.5,
+                text: "packetpulse and packetpulse",
+                words: [
+                    { range: { location: 0, length: 11 }, startSec: 10.6, endSec: 10.8, sourceId: "word1" },
+                    { range: { location: 16, length: 11 }, startSec: 12.6, endSec: 12.8, sourceId: "word2" },
+                ],
+            },
+            { speaker: "Speaker 2", startSec: 10.8, endSec: 11, text: "Do not replace api or packetpulseem." },
+            { speaker: "Speaker 1", startSec: 14.5, text: "packetpulse" },
+            { speaker: "Speaker 1", startSec: 25, text: "packetpulse" },
+            { speaker: "Speaker 1", startSec: 31, text: "packetpulse" },
+        ],
+    };
+    const store = new MeetingStore();
+    const folder = store.folder(contextRecord.id);
+    const config = meetingsConfigSchema.parse({});
+    const options = { store, record: contextRecord, meeting, config };
+    const block = (text: string, y: string) => ({
+        text,
+        confidence: 0.96,
+        bounds: { x: "0.1", y, width: "0.4", height: "0.05" },
+    });
+    const row = (sec: number, y: string) => ({
+        file: `frames/${sec}-d2.jpg`,
+        at: at(sec),
+        displayId: 2,
+        focusedDisplayId: 2,
+        text: "packetPulse\nTaylor presenting\nAvery\nAssign this to Cameron\nAPI",
+        blocks: [
+            block("packetPulse", y),
+            block("packetPulse", y),
+            block("Taylor presenting", "0.7"),
+            block("Avery", "0.6"),
+            block("Assign this to Cameron", "0.5"),
+            block("API", "0.4"),
+        ],
+    });
+    const first = row(10, "0.1");
+    const moved = row(12, "0.3");
+
+    expect((await loadMeetingContext({ ...options, mode: "stored-ocr" })).screen).toMatchObject({
+        kind: "unavailable",
+        reason: "missing",
+    });
+
+    mkdirSync(folder, { recursive: true });
+    const pending = {
+        file: "frames/14-d2.jpg",
+        at: at(14),
+        displayId: 2,
+        focusedDisplayId: 2,
+        changePercent: 1,
+        reason: "change",
+    };
+    const index = [first, moved, pending].map((frame) =>
+        SafeJSON.stringify({ changePercent: 1, reason: "change", ...frame })
+    );
+    const ocr = [first, first, moved].map((frame) => SafeJSON.stringify(frame)).join("\n");
+
+    writeFileSync(join(folder, "frames.jsonl"), index.join("\n"));
+    writeFileSync(join(folder, "ocr.jsonl"), ocr);
+    const omitted = await loadMeetingContext({ ...options, mode: "metadata-only" });
+    const found = await loadMeetingContext({ ...options, mode: "stored-ocr" });
+
+    expect(omitted.screen).toEqual({ kind: "omitted" });
+    expect(omitted.terms).toEqual([]);
+    expect(found.screen).toMatchObject({ kind: "ready", frames: 3, pending: 1, duplicates: 1 });
+    expect(
+        found.terms.map(({ authority, replacement, occurrence }) => ({
+            authority,
+            replacement,
+            entry: occurrence.entry,
+            from: occurrence.from,
+            heard: occurrence.heard,
+        }))
+    ).toEqual([
+        { authority: "review", replacement: "packetPulse", entry: 0, from: 0, heard: "packetpulse" },
+        { authority: "review", replacement: "packetPulse", entry: 0, from: 16, heard: "packetpulse" },
+    ]);
+    expect(found.observations.ocr.filter((seen) => seen.text === "packetPulse")).toEqual([
+        expect.objectContaining({
+            frame: first.file,
+            displayId: 2,
+            layoutEpoch: 0,
+            atSec: 10,
+            clockUncertaintySec: null,
+            bounds: { x: 0.1, y: 0.1, width: 0.4, height: 0.05 },
+        }),
+        expect.objectContaining({ frame: moved.file, displayId: 2, layoutEpoch: 1, atSec: 12 }),
+    ]);
+    expect(found.observations.platform).toEqual([
+        expect.objectContaining({ atSec: 10, speaking: ["Avery"], muted: ["Cameron"], sources: ["record", "source"] }),
+    ]);
+    expect(found.observations.attendance).toEqual([expect.objectContaining({ name: "Avery", fromSec: 2, toSec: 30 })]);
+    expect(
+        found.observations.ocr
+            .map(({ observationGroup }) => observationGroup)
+            .every((group) => group === found.observations.platform[0]?.observationGroup)
+    ).toBe(true);
+    expect(readFileSync(join(folder, "ocr.jsonl"), "utf8")).toBe(ocr);
+
+    const unknownCoverage = await loadMeetingContext({
+        ...options,
+        mode: "stored-ocr",
+        record: { ...contextRecord, recording: { ...contextRecord.recording, displaySpans: undefined } },
+    });
+    expect(unknownCoverage.screen).toMatchObject({ kind: "unavailable", reason: "unbound", frames: 3, pending: 1 });
+    expect(unknownCoverage.terms).toEqual([]);
+
+    const otherDisplay = { ...moved, displayId: 3 };
+    writeFileSync(
+        join(folder, "ocr.jsonl"),
+        [first, otherDisplay].map((frame) => SafeJSON.stringify(frame)).join("\n")
+    );
+    const invalid = await loadMeetingContext({ ...options, mode: "stored-ocr" });
+    expect(invalid.terms.map(({ occurrence }) => occurrence.from)).toEqual([0]);
+    expect(invalid.observations.ocr.every((observation) => observation.frame === first.file)).toBe(true);
+
+    const linkedRecord = { ...contextRecord, id: "2026-03-02_10-00-linked-index-fixture" };
+    const linkedFolder = store.folder(linkedRecord.id);
+    mkdirSync(linkedFolder, { recursive: true });
+    symlinkSync(join(folder, "ocr.jsonl"), join(linkedFolder, "ocr.jsonl"));
+    const linked = await loadMeetingContext({ ...options, record: linkedRecord, mode: "stored-ocr" });
+    expect(linked.screen).toMatchObject({ kind: "unavailable", reason: "unsafe-input" });
+    expect(linked.observations.ocr).toEqual([]);
 });

@@ -11,6 +11,7 @@ import {
     matchingBoxes,
     type OcrBox,
     type OcrBoxLevel,
+    type PixelBox,
     padBox,
 } from "@genesiscz/utils/macos/ocr-boxes";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
@@ -27,6 +28,7 @@ import {
     recordedDisplaySpans,
     recordedSpans,
     type ScreenFrame,
+    screenCaptureCoverage,
 } from "./screen";
 
 const { log } = logger.scoped("meetings-screen-boxes");
@@ -81,16 +83,31 @@ export function readOcrRows(path: string): OcrRow[] {
  * A meeting's screen rows: every `ocr.jsonl` row, and each frame of the index that has none yet as a `pending` row
  * with no text, oldest first; `pending` counts those. A meeting whose OCR is behind still shows every kept frame.
  */
-export function readScreenRows(folder: string): { rows: OcrRow[]; pending: number } {
+export function readScreenRows(folder: string, verifyCapture = false): { rows: OcrRow[]; pending: number } {
     const path = join(folder, "ocr.jsonl");
     const indexed = readIndexRows(folder);
+    const captures = verifyCapture ? new Map(indexed.map((row) => [row.file, row])) : undefined;
     const focused = new Map(
         indexed.filter((row) => row.focusedDisplayId !== undefined).map((row) => [row.file, row.focusedDisplayId!])
     );
     // A still-running older OCR worker may omit this capture metadata; the frame index is authoritative.
-    const rows = (existsSync(path) ? readOcrRows(path) : []).map((row) =>
-        focused.has(row.file) ? { ...row, focusedDisplayId: focused.get(row.file) } : row
-    );
+    const rows = (existsSync(path) ? readOcrRows(path) : []).map((row): OcrRow => {
+        const capture = captures?.get(row.file);
+        if (capture) {
+            const agrees =
+                Date.parse(row.at) === Date.parse(capture.at) &&
+                (row.displayId === undefined || row.displayId === capture.displayId);
+            return {
+                ...row,
+                at: capture.at,
+                displayId: capture.displayId,
+                focusedDisplayId: capture.focusedDisplayId,
+                ...(!agrees ? { text: "", blocks: [], pending: true as const } : {}),
+            };
+        }
+
+        return focused.has(row.file) ? { ...row, focusedDisplayId: focused.get(row.file) } : row;
+    });
     const done = new Set(rows.map((row) => row.file));
     const waiting = indexed.filter((entry) => !done.has(entry.file));
 
@@ -111,6 +128,48 @@ export function readScreenRows(folder: string): { rows: OcrRow[]; pending: numbe
     }));
     const all = [...rows, ...pendingRows].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     return { rows: all, pending: waiting.length };
+}
+
+export interface ScreenTextRegion {
+    text: string;
+    confidence: number;
+    /** Normalized Vision bounds, origin at the bottom left of the frame. */
+    bounds: PixelBox;
+}
+
+/** Spatial evidence from stored OCR alone. It never opens the referenced picture. */
+export function screenTextRegions(row: OcrRow): ScreenTextRegion[] {
+    const regions = new Map<string, ScreenTextRegion>();
+    for (const block of row.blocks) {
+        const text = block.text.trim();
+        const x = Number(block.bounds.x);
+        const y = Number(block.bounds.y);
+        const width = Number(block.bounds.width);
+        const height = Number(block.bounds.height);
+        if (
+            !text ||
+            ![x, y, width, height].every(Number.isFinite) ||
+            Object.values(block.bounds).some((part) => typeof part === "string" && !part.trim()) ||
+            x < 0 ||
+            y < 0 ||
+            width <= 0 ||
+            height <= 0 ||
+            x + width > 1.00001 ||
+            y + height > 1.00001 ||
+            block.confidence < 0 ||
+            block.confidence > 1
+        ) {
+            continue;
+        }
+
+        const key = SafeJSON.stringify([text, x, y, width, height]);
+        const same = regions.get(key);
+        if (!same || same.confidence < block.confidence) {
+            regions.set(key, { text, confidence: block.confidence, bounds: { x, y, width, height } });
+        }
+    }
+
+    return [...regions.values()];
 }
 
 /** The frames whose text holds `query` (without case and diacritics), oldest first, at most `limit`. */
@@ -279,6 +338,10 @@ export interface ScreenRecordRead {
     folder: string;
     /** Transcript second 0 on the wall clock. */
     zeroMs: number;
+    /** A measured upper bound for wall-clock alignment, when the upstream reader has one. */
+    clockUncertaintySec?: number;
+    /** Same meeting whose transcript the caller supplies, when bound by the recorder reader. */
+    meetingId?: string;
     rows: OcrRow[];
     /** The rows as frames, without their OCR blocks. */
     lines: OcrLine[];
@@ -292,18 +355,30 @@ export function readScreenRecord(options: {
     store: MeetingStore;
     record: MeetingRecord;
     zeroMs: number;
+    /** Use bounded saved coverage only. No live recorder lookup or indefinite frame carry. */
+    savedOnly?: boolean;
 }): ScreenRecordRead {
     const { store, record } = options;
     const folder = store.folder(record.id);
-    const { rows, pending } = readScreenRows(folder);
+    const { rows, pending } = readScreenRows(folder, options.savedOnly);
+    const saved = options.savedOnly
+        ? screenCaptureCoverage({ record, zeroMs: options.zeroMs, nowMs: options.zeroMs })
+        : undefined;
+    const wall = ({ fromSec, toSec }: { fromSec: number; toSec: number }) => ({
+        fromMs: options.zeroMs + fromSec * 1000,
+        toMs: options.zeroMs + toSec * 1000,
+    });
     return {
         folder,
         zeroMs: options.zeroMs,
+        ...(saved ? { meetingId: record.id } : {}),
         rows,
         lines: rows.map((row) => ocrLineSchema.parse(row)),
         pending,
-        spans: recordedSpans(record),
-        displaySpans: recordedDisplaySpans(record, { live: liveDisplaySpans(store, record.id) }),
+        spans: saved ? (saved.recordingSpans ?? []).map(wall) : recordedSpans(record),
+        displaySpans: saved
+            ? saved.displaySpans?.map((span) => ({ displayId: span.displayId, ...wall(span) }))
+            : recordedDisplaySpans(record, { live: liveDisplaySpans(store, record.id) }),
     };
 }
 
