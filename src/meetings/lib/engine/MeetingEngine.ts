@@ -40,6 +40,9 @@ export class MeetingEngine {
         const { parts } = this.mode;
         this.sampler = meetingParts.sample.create(parts.sample);
         this.diarizer = meetingParts.diarize.create(parts.diarize);
+        if (this.diarizer.id !== parts.diarize) {
+            throw new Error("Diarizer factory does not match the selected mode");
+        }
         this.clock = meetingParts.clock.create(parts.clock);
         if (this.sampler.id !== parts.sample) {
             throw new Error("Sampler factory does not match the selected mode");

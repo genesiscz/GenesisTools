@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import type { VerifiedPcm } from "../signal/VerifiedPcm";
-import type { Diarizer } from "./Diarizer";
+import type { Detection, Diarizer, TurnRequest } from "./Diarizer";
 import { settings } from "./sherpa-worker";
 import { capturedTurns, type TurnResult } from "./turns";
 
@@ -24,17 +24,7 @@ const receipt = z.object({
     segmentationDigest: digest,
     pcmDigest: digest,
 });
-export interface SherpaRequest {
-    readonly pcm: VerifiedPcm;
-    readonly models: { readonly segmentation: string; readonly embedding: string };
-    readonly timeoutMs: number;
-    readonly signal?: AbortSignal;
-}
-
-export type SherpaResult = TurnResult & {
-    runtime?: { version: string; embeddingDigest: string; segmentationDigest: string; settings: typeof settings };
-    child?: { pid: number; cpuMicros?: number; maxRSS?: number; exit: number };
-};
+type NativeRequest = Omit<TurnRequest, "lines">;
 
 export function nativeSegments(pcm: VerifiedPcm, raw: unknown): TurnResult {
     const parsed = segments.safeParse(raw);
@@ -82,8 +72,9 @@ function readOnlyPolicy(segmentation: string, embedding: string) {
 
 /** One bounded, independently decoded 16 kHz route per process. Never call the model provisioning helper. */
 export class SherpaDiarizer implements Diarizer {
+    readonly id: string = "sherpa";
     readonly needsProjection = true;
-    async detect({ pcm, models, signal, timeoutMs }: SherpaRequest): Promise<SherpaResult> {
+    async detect({ pcm, models, signal, timeoutMs }: NativeRequest): Promise<Detection> {
         if (signal?.aborted) {
             return { kind: "cancelled", reason: "aborted" };
         }
@@ -161,7 +152,7 @@ export class SherpaDiarizer implements Diarizer {
                 const { segments, version, embeddingDigest, segmentationDigest } = result.data;
                 return {
                     ...nativeSegments(pcm, segments),
-                    runtime: { version, embeddingDigest, segmentationDigest, settings },
+                    runtime: { backend: this.id, version, embeddingDigest, segmentationDigest, settings },
                     child,
                 };
             } finally {
@@ -178,6 +169,6 @@ export class SherpaDiarizer implements Diarizer {
     }
 }
 
-export function sherpaTurns(request: SherpaRequest) {
+export function sherpaTurns(request: NativeRequest) {
     return new SherpaDiarizer().detect(request);
 }

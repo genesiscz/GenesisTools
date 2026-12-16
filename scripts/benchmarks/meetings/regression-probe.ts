@@ -1,7 +1,7 @@
 import { sha256Json } from "@genesiscz/utils/hash";
 import { probe } from "../../../src/meetings/lib/engine/comparison/compare";
 import { ProbeSession } from "../../../src/meetings/lib/engine/comparison/ProbeSession";
-import type { SherpaRequest } from "../../../src/meetings/lib/engine/diarization/SherpaDiarizer";
+import type { TurnModels } from "../../../src/meetings/lib/engine/diarization/Diarizer";
 import { MeetingEngine } from "../../../src/meetings/lib/engine/MeetingEngine";
 import { modes, substitute } from "../../../src/meetings/lib/engine/modes";
 import { meetingParts } from "../../../src/meetings/lib/engine/modes/parts";
@@ -10,7 +10,7 @@ import { VerifiedPcm } from "../../../src/meetings/lib/engine/signal/VerifiedPcm
 
 // Physical selector control. Two generated signals overlap only in the first
 // half second. A speech model is free to call these tones silence.
-export async function compareAcoustics(models?: SherpaRequest["models"]) {
+export async function compareAcoustics(models?: TurnModels) {
     const sampleRate = 16000;
     const span = { fromSample: 0, toSample: 6 * sampleRate };
     const overlap = sampleRate / 2;

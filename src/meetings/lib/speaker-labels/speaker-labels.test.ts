@@ -28,6 +28,8 @@ import { embedVoiceWindows, type WindowEmbedding } from "../engine/embedding/enc
 import { type IdentityTarget, scoreIdentities } from "../engine/identity/matching";
 import { provisionalOccupancy } from "../engine/identity/occupancy";
 import { matchIdentities } from "../engine/identity/registry";
+import { MeetingEngine } from "../engine/MeetingEngine";
+import { modes, substitute } from "../engine/modes";
 import { sampleVoiceWindows } from "../engine/sampling/registry";
 import type { VoiceSamplingInput } from "../engine/sampling/VoiceSampler";
 import { VerifiedPcm } from "../engine/signal/VerifiedPcm";
@@ -2228,6 +2230,12 @@ describe("anonymous turns on one measured route", () => {
         }
         const models = { segmentation: "/missing/segmentation", embedding: "/missing/embedding" };
         const request = { pcm, models, timeoutMs: 1000, lines: [turn("0", 80, 400)] };
+        for (const adapter of ["captured", "sherpa"] as const) {
+            const engine = new MeetingEngine(substitute(modes.automatic, { operation: "diarize", adapter }));
+            expect(engine.mode.parts.speech).toBe(adapter);
+            expect(engine.diarizer.id).toBe(adapter);
+            expect((await engine.diarizer.detect(request)).kind).toBe(adapter === "captured" ? "ok" : "unavailable");
+        }
         expect(await detectTurns("captured", request)).toMatchObject({ kind: "ok", pcmDigest: pcm.address.pcmDigest });
         expect((await detectTurns("sherpa", request)).kind).toBe("unavailable");
         expect((await sherpaTurns({ pcm, models, timeoutMs: 1000 })).kind).toBe("unavailable");
