@@ -246,7 +246,6 @@ public struct WorkTriggerForm: Equatable, Sendable {
 public enum WorkWaitWords {
     public static let kinds = ["answer", "review", "decision", "merge", "deploy", "other"]
     public static let effects = ["ready", "note"]
-    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     /// What a wait waits for, as a person reads it.
     public static func kind(_ value: String) -> String {
@@ -266,15 +265,15 @@ public enum WorkWaitWords {
         return days == 0 ? "today" : "\(days) d"
     }
 
-    /// "Dec 4" (with the year when it is another year), or "Dec 4, 14:05" for a moment when `time` is set.
+    /// "Dec 4" (with the year when it is another year), or "Dec 4, 14:05" for a moment when `time` is set: the web's
+    /// `formatDate` styles "day" and "dayTime", through `WorkDateWords`, the one date format of the Work screen.
     public static func day(_ iso: String, time: Bool = false, now: Date = Date()) -> String {
-        guard let date = date(iso) else { return iso }
-        let calendar = Calendar.current
-        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-        var label = "\(months[(parts.month ?? 1) - 1]) \(parts.day ?? 1)"
-        if parts.year != calendar.component(.year, from: now) { label += ", \(parts.year ?? 0)" }
-        guard time, !isDay(iso) else { return label }
-        return label + String(format: ", %02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        WorkDateWords.text(iso, style: time ? "dayTime" : "day", now: now, calendar: .current)
+    }
+
+    /// A moment as the web's "dayTime" writes it: "Dec 15, 17:48", with the year when it is another year.
+    static func moment(_ date: Date, now: Date = Date()) -> String {
+        "\(WorkDateWords.dayLabel(date, now: now, calendar: .current)), \(WorkDateWords.clock(date, calendar: .current))"
     }
 
     /// The event of a trigger in its kind's words, with its argument: "approved by alice", "reaches the state Done".
@@ -303,23 +302,10 @@ public enum WorkWaitWords {
         return url
     }
 
-    private static func isDay(_ iso: String) -> Bool { iso.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil }
-
     /// A YYYY-MM-DD day at local midnight, a local YYYY-MM-DDTHH:mm minute (a snooze's end), or a timestamp with or
-    /// without fractional seconds.
+    /// without fractional seconds, read by the same rule as the date words (`WorkMoment`).
     static func date(_ iso: String) -> Date? {
-        if isDay(iso) {
-            let parts = iso.split(separator: "-").compactMap { Int($0) }
-            return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
-        }
-        if iso.range(of: #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$"#, options: .regularExpression) != nil {
-            let parts = iso.split(whereSeparator: { $0 == "-" || $0 == "T" || $0 == ":" }).compactMap { Int($0) }
-            return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2],
-                                                              hour: parts[3], minute: parts[4]))
-        }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
+        WorkMoment(iso, calendar: .current)?.date
     }
 }
 
@@ -576,10 +562,7 @@ private struct WorkWaitBlock: View {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 WorkHint("Not waiting for anyone. Name a person, a role or a team; a trigger can clear the wait later.")
-                WorkInlineText(value: "", empty: "Set who it waits for", label: "Who it waits for",
-                               identifier: "work.detail.wait.who", disabled: pending, required: true) { who in
-                    await save(.init(waitingFor: .of(who)))
-                }
+                whoField(nil)
             }
         }
     }
@@ -602,10 +585,7 @@ private struct WorkWaitBlock: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 7) {
                 GridRow {
                     label("Who")
-                    WorkInlineText(value: wait.who, empty: "Set who it waits for", label: "Who it waits for",
-                                   identifier: "work.detail.wait.who", disabled: pending, required: true) { who in
-                        await save(.init(waitingFor: .of(who)))
-                    }
+                    whoField(wait.who)
                 }
                 GridRow {
                     label("What")
@@ -633,7 +613,7 @@ private struct WorkWaitBlock: View {
                     label("Note")
                     WorkInlineText(value: wait.note ?? "", empty: "Add what exactly it waits for",
                                    label: "What exactly it waits for", identifier: "work.detail.wait.note",
-                                   multiline: true, disabled: pending) { note in
+                                   multiline: true, disabled: pending, ref: item.id) { note in
                         await save(.init(waitingNote: .of(note)))
                     }
                 }
@@ -642,7 +622,7 @@ private struct WorkWaitBlock: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         WorkInlineText(value: wait.link ?? "", empty: "Add the MR, PR or page it waits on",
                                        label: "What it waits on, as an address", identifier: "work.detail.wait.link",
-                                       disabled: pending) { link in
+                                       disabled: pending, ref: item.id) { link in
                             await save(.init(waitingLink: .of(link)))
                         }
                         if let url = WorkWaitWords.webAddress(wait.link) {
@@ -665,6 +645,16 @@ private struct WorkWaitBlock: View {
 
     private func label(_ text: String) -> some View {
         Text(text).foregroundStyle(.secondary).gridColumnAlignment(.leading).frame(minWidth: 44, alignment: .leading)
+    }
+
+    /// Whom it waits for, picked from the sessions and people of the project or typed. A session is stored by its
+    /// worker label, as the web's picker stores it; stopping the wait is its own action, so the picker has no Nobody.
+    private func whoField(_ who: String?) -> some View {
+        WorkPersonField(value: who, empty: "Set who it waits for", label: "Who it waits for",
+                        identifier: "work.detail.wait.who", stores: .label, nobody: false, disabled: pending) { picked in
+            guard let picked else { return false }
+            return await save(.init(waitingFor: .of(picked)))
+        }
     }
 
     private func save(_ edit: WorkItemEdit) async -> Bool {
@@ -904,7 +894,7 @@ private struct WorkCloseCheckBlock: View {
         VStack(alignment: .leading, spacing: 8) {
             WorkInlineText(value: check?.text ?? "", empty: "Add how to verify it can be closed",
                            label: "How to verify it can be closed", identifier: "work.detail.close-check.text",
-                           multiline: true, markdown: true, disabled: pending) { text in
+                           multiline: true, markdown: true, disabled: pending, ref: item.id) { text in
                 await save(.init(closeCheck: .of(text)))
             }
             if let check {
@@ -927,7 +917,7 @@ private struct WorkCloseCheckBlock: View {
                         WorkInlineText(value: command, empty: "Add a shell command that verifies it",
                                        label: "The command that verifies it",
                                        identifier: "work.detail.close-check.edit-command", monospaced: true,
-                                       editTitle: "Change the command", disabled: pending) { next in
+                                       editTitle: "Change the command", disabled: pending, ref: item.id) { next in
                             await save(.init(closeCheckCommand: .of(next)))
                         }
                         Button("Remove the command") { Task { await save(.init(closeCheckCommand: .clear)) } }
@@ -939,7 +929,7 @@ private struct WorkCloseCheckBlock: View {
                     WorkInlineText(value: "", empty: "Add a shell command that verifies it",
                                    label: "A shell command that verifies it",
                                    identifier: "work.detail.close-check.command", monospaced: true,
-                                   disabled: pending) { command in
+                                   disabled: pending, ref: item.id) { command in
                         await save(.init(closeCheckCommand: .of(command)))
                     }
                 }
@@ -957,7 +947,9 @@ private struct WorkCloseCheckBlock: View {
 /// One value of the open item that the reader changes in place. At rest: the value as selectable text with a pencil
 /// button beside it, or, when it is empty, a button with the words that ask for it (`editTitle` shows only a button).
 /// A click opens a field with Save and Cancel: Return saves a one-line value, ⌘Return a multi-line one, Esc cancels. A
-/// refused write keeps the field open with what was typed; the screen's notice says why.
+/// refused write keeps the field open with what was typed; the screen's notice says why. With the inspector's drafts
+/// (`workEditContext`) and the item's `ref`, a half-typed edit outlives the field: another item, a switch of the hub's
+/// mode and a closed inspector bring it back open, with a line that says from when; Cancel and Esc throw it away.
 struct WorkInlineText: View {
     let value: String
     /// The words shown at rest when they differ from the value the field edits ("session 3f4e9da4" for a session id).
@@ -975,29 +967,62 @@ struct WorkInlineText: View {
     var disabled = false
     /// An empty value cannot be saved.
     var required = false
+    /// The item whose field this is: the drafts keep a half-typed edit by it and `identifier`. Nil keeps the edit
+    /// only while the field lives.
+    var ref: String?
     let save: @MainActor (String) async -> Bool
+    @Environment(\.workEditContext) private var context
     @State private var editing = false
     @State private var draft = ""
     @State private var saving = false
+    /// When the edit that came back was typed last; nil for an edit begun here.
+    @State private var kept: Date? = nil
 
     var body: some View {
-        if editing {
-            WorkInlineEditor(label: label, identifier: identifier, multiline: multiline, monospaced: monospaced,
-                             required: required, saving: saving, draft: $draft, cancel: cancel, commit: commit)
-        } else if let editTitle {
-            openButton(editTitle)
-        } else if value.isEmpty {
-            // Secondary, as every prompt of the inspector is: in the value's colour it read as a saved value.
-            openButton(empty).foregroundStyle(.secondary)
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                shown.frame(maxWidth: .infinity, alignment: .leading)
-                IconButton(systemName: "pencil", tooltip: "Change \(label.prefix(1).lowercased() + label.dropFirst())",
-                           size: 11, action: begin)
-                    .disabled(disabled)
-                    .accessibilityIdentifier("\(identifier).edit")
+        Group {
+            if editing {
+                WorkInlineEditor(label: label, identifier: identifier, multiline: multiline, monospaced: monospaced,
+                                 required: required, saving: saving, kept: kept, draft: $draft, cancel: cancel,
+                                 commit: commit)
+            } else if let editTitle {
+                openButton(editTitle)
+            } else if value.isEmpty {
+                // Secondary, as every prompt of the inspector is: in the value's colour it read as a saved value.
+                openButton(empty).foregroundStyle(.secondary)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    shown.frame(maxWidth: .infinity, alignment: .leading)
+                    IconButton(systemName: "pencil", tooltip: "Change \(label.prefix(1).lowercased() + label.dropFirst())",
+                               size: 11, action: begin)
+                        .disabled(disabled)
+                        .accessibilityIdentifier("\(identifier).edit")
+                }
             }
         }
+        .onAppear(perform: restore)
+        .onChange(of: draft) { _, text in keep(text) }
+    }
+
+    /// The drafts of the inspector, when this field has an item to keep its edit by.
+    private var drafts: WorkItemInspectorDrafts? { ref == nil ? nil : context?.drafts }
+
+    /// A half-typed edit of this field waits in the drafts: the field opens with it, and says from when.
+    private func restore() {
+        guard !editing, let ref, let drafts, let text = drafts.inline(ref, identifier) else { return }
+        draft = text
+        kept = drafts.inlineSince(ref, identifier)
+        editing = true
+    }
+
+    /// Every change of an open edit goes to the drafts; the value the item holds removes the draft.
+    private func keep(_ text: String) {
+        guard editing, let ref else { return }
+        drafts?.setInline(text, ref, identifier, saved: value)
+    }
+
+    private func forget() {
+        if let ref { drafts?.setInline(nil, ref, identifier) }
+        kept = nil
     }
 
     @ViewBuilder private var shown: some View {
@@ -1024,23 +1049,71 @@ struct WorkInlineText: View {
     private func begin() {
         guard !disabled else { return }
         draft = value
+        kept = nil
         editing = true
     }
 
+    /// Cancel and Esc throw the edit away, a kept one too.
     private func cancel() {
         guard !saving else { return }
+        forget()
         editing = false
     }
 
     private func commit() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !saving, !(required && text.isEmpty) else { return }
-        guard text != value else { editing = false; return }
+        guard text != value else {
+            forget()
+            editing = false
+            return
+        }
         saving = true
         Task { @MainActor in
             let saved = await save(text)
             saving = false
-            if saved { editing = false }
+            if saved {
+                forget()
+                editing = false
+            }
+        }
+    }
+}
+
+/// Puts the caret after the text of the field that takes the keys once it has focus. AppKit selects a field's whole
+/// text when it takes the keys; for an edit that came back that would make the next key replace it.
+private struct WorkCaretAtEnd: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> Probe { Probe(text: text) }
+    func updateNSView(_ view: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        private let text: String
+        private var tries = 0
+
+        init(text: String) {
+            self.text = text
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil, tries == 0 { place() }
+        }
+
+        /// The focus lands a turn or two after the field appears; a few short tries, then it gives up.
+        private func place() {
+            tries += 1
+            if let editor = window?.firstResponder as? NSTextView, editor.string == text {
+                editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+                return
+            }
+            guard tries < 8 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in self?.place() }
         }
     }
 }
@@ -1053,6 +1126,8 @@ private struct WorkInlineEditor: View {
     let monospaced: Bool
     let required: Bool
     let saving: Bool
+    /// When the edit that came back was typed last; nil for an edit begun here.
+    let kept: Date?
     @Binding var draft: String
     let cancel: () -> Void
     let commit: () -> Void
@@ -1060,6 +1135,12 @@ private struct WorkInlineEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let kept {
+                Text(verbatim: "Not saved yet: your edit from \(WorkWaitWords.moment(kept)). Cancel or Esc throws it away.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("\(identifier).kept")
+            }
             Group {
                 if multiline {
                     TextField(label, text: $draft, axis: .vertical).lineLimit(2...8)
@@ -1072,6 +1153,9 @@ private struct WorkInlineEditor: View {
             .focused($typing)
             // The reader clicked to change this value: the field takes the keys at once, no second click.
             .onAppear { typing = true }
+            // A kept edit goes on where it stopped: the caret after its text, not the text selected whole, so the next
+            // key does not replace it.
+            .background { if kept != nil { WorkCaretAtEnd(text: draft) } }
             .onExitCommand(perform: cancel)
             .accessibilityLabel(label)
             .accessibilityIdentifier("\(identifier).field")

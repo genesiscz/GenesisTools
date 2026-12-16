@@ -186,7 +186,8 @@ struct WorkBlockerAddForm: View {
 }
 
 /// Who should do the item, known before anyone claims it (`fields.assignee`). `me` names the one who saves it, and
-/// the owner's own name reads as `me`.
+/// the owner's own name reads as the owner. The value reads by its name through `WorkSessionName`, and the pencil opens
+/// the session picker: a picked session is stored by its whole id, as the web's picker stores an assignee.
 struct WorkAssigneeBlock: View {
     let item: WorkItemDetail.Item
     let pending: Bool
@@ -196,15 +197,15 @@ struct WorkAssigneeBlock: View {
     static let owner = "owner"
 
     var body: some View {
-        let shown = item.assignee.map { $0.caseInsensitiveCompare(Self.owner) == .orderedSame ? "me" : $0 } ?? ""
+        let mine = item.assignee.map { WorkSessionFace(actor: nil, label: $0, sessions: []).kind == .owner } ?? false
         VStack(alignment: .leading, spacing: 4) {
-            WorkInlineText(value: shown, display: item.assignee.map(WorkPropertyWords.assignee),
-                           empty: "Nobody assigned", label: "Who should do it",
-                           identifier: "work.detail.assignee", disabled: pending) { who in
-                await save(.of(who))
+            WorkPersonField(value: item.assignee, empty: "Nobody assigned", label: "Who should do it",
+                            identifier: "work.detail.assignee", stores: .sessionId, nobody: true,
+                            disabled: pending) { who in
+                await save(Self.assignee(who))
             }
             HStack(spacing: 12) {
-                if shown != "me" {
+                if !mine {
                     Button("Assign to me") { Task { await save(.set("me")) } }
                         .buttonStyle(.genHoverPlain())
                         .disabled(pending)
@@ -220,6 +221,11 @@ struct WorkAssigneeBlock: View {
                 }
             }
         }
+    }
+
+    /// What a pick of the picker writes: the picked value, or nothing for Nobody.
+    static func assignee(_ picked: String?) -> WorkItemEdit.Text {
+        picked.map(WorkItemEdit.Text.of) ?? .clear
     }
 
     private func save(_ assignee: WorkItemEdit.Text) async -> Bool {

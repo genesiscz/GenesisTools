@@ -1,12 +1,20 @@
 import SwiftUI
 
 /// The create sheet of the Work screen (Cmd N): the fields of the web's create dialog (type, title, project, parent,
-/// severity, tags, for, start, due, estimate, description). Return adds the item, Esc closes; the new item opens when
-/// the store answers. A refusal stays in the sheet with the store's words, and the fields stay as typed.
+/// severity, tags, for, start, due, estimate, description). Return adds the item; the new item opens when the store
+/// answers. A refusal stays in the sheet with the store's words, and the fields stay as typed. Esc and any other close
+/// keep typed words in the screen's drafts store, and the next opening shows them with a line that says from when;
+/// Cancel throws them away, as the web's dialog does (work UX round 4, P6).
 public struct WorkCreateSheet: View {
     @ObservedObject var model: WorkScreenModel
     @State private var item: WorkNewItem
     let close: () -> Void
+    /// Where the typed fields wait while the sheet is closed.
+    private let drafts: WorkItemInspectorDrafts
+    /// What the sheet was opened with: Discard of kept fields starts from it again.
+    private let opened: WorkNewItem
+    /// When the kept fields the sheet opened with were typed; nil for a sheet that opened fresh.
+    @State private var restored: Date?
     @State private var parentTitle: String?
     @State private var choosingParent = false
     @State private var start: Date?
@@ -16,13 +24,64 @@ public struct WorkCreateSheet: View {
     @State private var failure: String?
     @FocusState private var titleFocused: Bool
 
-    public init(model: WorkScreenModel, item: WorkNewItem, close: @escaping () -> Void) {
+    /// `drafts` is the screen's drafts store; nil takes the one of `model` (`WorkItemInspectorDrafts.store(for:)`).
+    @MainActor public init(model: WorkScreenModel, item: WorkNewItem, drafts: WorkItemInspectorDrafts? = nil,
+                close: @escaping () -> Void) {
         self.model = model
-        _item = State(initialValue: item)
-        _start = State(initialValue: Self.date(item.start))
-        _due = State(initialValue: Self.date(item.due))
-        _estimate = State(initialValue: item.estimate.map { $0.formatted(.number.grouping(.never)) } ?? "")
+        let drafts = drafts ?? WorkItemInspectorDrafts.store(for: model)
+        self.drafts = drafts
+        opened = item
+        let fields = Self.opening(item, kept: drafts.createDraft)
+        _item = State(initialValue: fields.item)
+        _start = State(initialValue: fields.start)
+        _due = State(initialValue: fields.due)
+        _estimate = State(initialValue: fields.estimate)
+        _parentTitle = State(initialValue: fields.parentTitle)
+        _restored = State(initialValue: drafts.createDraft?.at)
         self.close = close
+    }
+
+    /// The fields a sheet opens with: the kept ones when an earlier sheet closed with typed words, else `item`'s.
+    static func opening(_ item: WorkNewItem, kept: WorkCreateDraft?) -> WorkCreateDraft {
+        kept ?? WorkCreateDraft(item: item, start: date(item.start), due: date(item.due),
+                                estimate: item.estimate.map { $0.formatted(.number.grouping(.never)) } ?? "")
+    }
+
+    /// Typed words worth keeping, as the web's `hasTypedWords`: a title, a description, who it is for, an estimate or a tag.
+    static func hasTypedWords(_ fields: WorkCreateDraft) -> Bool {
+        let words = [fields.item.title, fields.item.body ?? "", fields.item.for ?? "", fields.estimate]
+        return !fields.item.tags.isEmpty || words.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// The fields as they stand.
+    private var fields: WorkCreateDraft {
+        WorkCreateDraft(item: item, start: start, due: due, estimate: estimate, parentTitle: parentTitle)
+    }
+
+    /// Keeps the fields for the next opening at each change, or forgets them when no words are typed. Kept at once,
+    /// every way the sheet can go (Esc, a switch of the hub's mode, a closed window) leaves them; only Add and Cancel
+    /// forget them.
+    private func keep() {
+        let now = fields
+        drafts.keepCreate(Self.hasTypedWords(now) ? WorkCreateDraft(now, at: Date()) : nil)
+    }
+
+    /// Cancel: the typed fields go, and the sheet closes.
+    private func discard() {
+        drafts.keepCreate(nil)
+        close()
+    }
+
+    /// Discard of the kept line: the fields start again from what the sheet was opened with.
+    private func discardKept() {
+        let fresh = Self.opening(opened, kept: nil)
+        item = fresh.item
+        start = fresh.start
+        due = fresh.due
+        estimate = fresh.estimate
+        parentTitle = nil
+        restored = nil
+        drafts.keepCreate(nil)
     }
 
     /// A `YYYY-MM-DD` day as the start of that day in the local calendar.
@@ -61,6 +120,9 @@ public struct WorkCreateSheet: View {
 
     public var body: some View {
         VStack(spacing: 0) {
+            if let restored {
+                keptLine(restored)
+            }
             Form {
                 Section {
                     Picker("Type", selection: $item.type) {
@@ -117,8 +179,9 @@ public struct WorkCreateSheet: View {
             HStack(spacing: 10) {
                 if submitting { ProgressView().controlSize(.small).accessibilityLabel("Adding the item") }
                 Spacer()
-                KitButton("Cancel", kind: .ghost, identifier: "work.create.cancel") { close() }
-                    .keyboardShortcut(.cancelAction)
+                KitButton("Cancel", kind: .ghost, identifier: "work.create.cancel", action: discard)
+                    .instantTooltip("Close and throw the typed fields away. Esc closes and keeps them for the next new item.")
+                    .frameProbe("work.create.cancel")
                 KitButton("Add item", kind: .primary, identifier: "work.create.add") { Task { await submit() } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(title.isEmpty || !estimateReadable || submitting)
@@ -127,7 +190,29 @@ public struct WorkCreateSheet: View {
         }
         .frame(width: 480, height: 680)
         .onAppear { titleFocused = true }
+        .onChange(of: fields.withoutTime) { keep() }
+        // Esc closes and keeps what was typed; Cancel throws it away.
+        .onExitCommand(perform: close)
         .accessibilityIdentifier("work.create")
+    }
+
+    /// The line over the fields that came back: since when they wait, and Discard to start again.
+    private func keptLine(_ since: Date) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(verbatim: "Not created yet: your item from \(WorkWaitWords.moment(since)).")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("work.create.kept.words")
+            Spacer(minLength: 0)
+            Button("Discard", action: discardKept)
+                .buttonStyle(.genHoverPlain())
+                .instantTooltip("Throw the kept words away and start from where this sheet was opened")
+                .accessibilityIdentifier("work.create.kept.discard")
+        }
+        .padding(.horizontal, 20).padding(.top, 14)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work.create.kept")
     }
 
     private var projectChoices: [String] {
@@ -193,6 +278,51 @@ public struct WorkCreateSheet: View {
         failure = nil
         let reason = await model.create(filled)
         submitting = false
-        if let reason { failure = reason } else { close() }
+        if let reason {
+            failure = reason
+        } else {
+            drafts.keepCreate(nil)
+            close()
+        }
+    }
+}
+
+/// The typed fields of a create sheet that closed without Add or Cancel, kept in the screen's drafts store
+/// (`WorkItemInspectorDrafts.createDraft`) for the next opening.
+public struct WorkCreateDraft: Equatable, Sendable {
+    public var item: WorkNewItem
+    public var start: Date?
+    public var due: Date?
+    /// The estimate as typed.
+    public var estimate: String
+    public var parentTitle: String?
+    /// When the fields last changed.
+    public var at: Date
+
+    public init(item: WorkNewItem, start: Date? = nil, due: Date? = nil, estimate: String = "", parentTitle: String? = nil,
+                at: Date = Date()) {
+        self.item = item; self.start = start; self.due = due; self.estimate = estimate; self.parentTitle = parentTitle
+        self.at = at
+    }
+
+    init(_ fields: WorkCreateDraft, at: Date) {
+        self = fields
+        self.at = at
+    }
+
+    /// The fields without their time: a change of this is a change somebody made.
+    var withoutTime: WorkCreateDraft { WorkCreateDraft(self, at: .distantPast) }
+}
+
+extension WorkItemInspectorDrafts {
+    private static let stores = NSMapTable<WorkScreenModel, WorkItemInspectorDrafts>.weakToStrongObjects()
+
+    /// The drafts store of `model`'s screen, one per screen model. The model lives as long as the hub, so typed words
+    /// outlive the views that show them: a switch of the hub's mode removes the Work view and each `@StateObject` in it.
+    public static func store(for model: WorkScreenModel) -> WorkItemInspectorDrafts {
+        if let store = stores.object(forKey: model) { return store }
+        let store = WorkItemInspectorDrafts()
+        stores.setObject(store, forKey: model)
+        return store
     }
 }
