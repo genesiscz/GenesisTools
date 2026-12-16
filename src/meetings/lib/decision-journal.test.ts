@@ -333,6 +333,68 @@ describe("speaker answers and their project voice prints", () => {
     });
     afterEach(() => env.testing.set("GENESIS_TOOLS_HOME", previousHome));
 
+    test("E9 a retry returns only its original effect, and an unlinked conflict never becomes authority", async () => {
+        const { authorityAt } = await import("./modes/authority");
+        const fx = await fixture(
+            ["i1", "i2"].map((id) =>
+                speakerRange(id, 4, {
+                    speaker: "Alice Example",
+                    rules: [MeetingRule.VoiceEmbedding],
+                })
+            )
+        );
+        const meeting = fx.meeting.id;
+        const request = { meeting, actor: person, action: { kind: "confirm" as const, items: ["i1"] } };
+        const a = (await fx.journal.apply(request)).entry!;
+        const retry = { ...request, retryToken: a.token };
+        expect((await fx.journal.apply(retry)).entry?.token).toBe(a.token);
+        await expect(fx.journal.apply({ ...retry, action: { ...request.action, items: ["i2"] } })).rejects.toThrow(
+            "payload"
+        );
+        await expect(fx.journal.apply({ ...retry, actor: { kind: "window" } })).rejects.toThrow("payload");
+        const current = () => authorityAt({ journal: fx.journal.read(meeting), asOf: now });
+        const past = current();
+        expect(past).toMatchObject([
+            { item: "i1", origin: "direct", disposition: "confirmed", shown: "Alice Example" },
+        ]);
+        const b = (
+            await fx.journal.apply({ ...request, action: { kind: "confirm", items: ["i2"], speaker: "Bob Example" } })
+        ).entry!;
+        expect(current().map((row) => row.disposition)).toEqual(["disputed", "disputed"]);
+        expect(past[0]?.disposition).toBe("confirmed");
+        await fx.journal.revert({ meeting, token: b.token, actor: person });
+        expect(current()).toEqual(past);
+        expect(authorityAt({ journal: fx.journal.read(meeting), asOf: "2026-11-09T17:59:59Z" })).toEqual([]);
+        expect(fx.journal.read(meeting)).toHaveLength(3);
+    });
+
+    test("E9 aliases, seats, and an explicit rejection never supply a substitute speaker", async () => {
+        const { authorityAt } = await import("./modes/authority");
+        const fx = await fixture([
+            speakerRange("i1", 4, { speaker: "Alice Example", rules: [MeetingRule.VoiceEmbedding] }),
+            term("i2", 5, { scope: "line", proposed: "ADA" }),
+        ]);
+        const meeting = fx.meeting.id;
+        const apply = (action: DecisionAction) => fx.journal.apply({ meeting, actor: person, action });
+        await apply({ kind: "rename", label: "Voice", name: "Bob Example" });
+        await apply({ kind: "set", seats: { room: [{ name: "Bob Example", fromSec: 4, toSec: 5 }], remote: [] } });
+        await apply({ kind: "reject", items: ["i1"] });
+        await apply({ kind: "confirm", items: ["i2"] });
+        const journal = fx.journal.read(meeting);
+        const claims = authorityAt({ journal, asOf: now });
+        expect(claims).toMatchObject([
+            { item: "i2", target: { kind: "term", scope: "line", atSec: 5 } },
+            { item: "i1", disposition: "negative", target: { kind: "speaker-range", speaker: "Alice Example" } },
+        ]);
+        expect(journal.flatMap((entry) => answeredVoiceTargets(entry, ["Alice Example", "Bob Example"]))).toEqual([]);
+        expect(
+            authorityAt({
+                journal: journal.map((entry) => ({ ...entry, actor: { kind: "unknown" as const } })),
+                asOf: now,
+            }).map((c) => c.origin)
+        ).toEqual(["unverified", "unverified"]);
+    });
+
     test("T6 a confirmed relay labels its clip, while only the direct clean window supplies a later match", async () => {
         const fx = await voiceAnswerFixture(undefined, [
             speakerRange("i4", 0, { toSec: 4 }),
@@ -418,6 +480,21 @@ describe("speaker answers and their project voice prints", () => {
             const relayedEntry = await fx.learn(adoption.entry!.token);
             expect(relayedEntry).toMatchObject({ actor: { kind: "request", relayedBy: relayer }, decided: ["i4"] });
             expect(relayedEntry.voices).toBeUndefined();
+            const { authorityAt } = await import("./modes/authority");
+            const state = { asOf: now, journal: journal.read(meeting) };
+            expect(authorityAt(state)[0]?.origin).toBe("unverified");
+            const request = {
+                id: "relayed:fixture",
+                status: "done",
+                picked: [row],
+                rows: [{ id: row, title: "First clip", quote: relayedQuote(agent.entry!) }],
+            };
+            expect(authorityAt({ ...state, ratifications: new Map([[request.id, request]]) })[0]?.origin).toBe(
+                "ratified"
+            );
+            expect(
+                authorityAt({ ...state, ratifications: new Map([[request.id, { ...request, picked: [] }]]) })[0]?.origin
+            ).toBe("unverified");
             expect(
                 correctTranscript({
                     record: store.read(meeting)!,
@@ -572,6 +649,23 @@ describe("speaker answers and their project voice prints", () => {
             expect(live).toMatchObject({ token: newToken, voices: expected });
             expect(superseded).toMatchObject({ token: oldToken, revertedBy: newToken });
             expect(superseded?.voices).toBeUndefined();
+            const { authorityAt } = await import("./modes/authority");
+            const history = journal.read(meeting);
+            expect(authorityAt({ journal: history, asOf: now }).find((row) => row.item === "i2")).toMatchObject({
+                token: oldToken,
+                origin: "direct",
+                target: { answer: "Alice Example" },
+            });
+            expect(authorityAt({ journal: history, asOf: live!.at }).find((row) => row.item === "i2")).toMatchObject({
+                token: newToken,
+                parent: oldToken,
+                origin: "direct",
+                target: { answer: "Bob Example" },
+            });
+            expect(authorityAt({ journal: history, asOf: live!.at }).find((row) => row.item === "i1")).toMatchObject({
+                origin: "derived",
+                parent: newToken,
+            });
             await expect(journal.revert({ meeting, token: oldToken, actor: person })).rejects.toThrow(
                 "nothing was reopened"
             );
