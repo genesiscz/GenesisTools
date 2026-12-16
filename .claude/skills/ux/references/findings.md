@@ -7,6 +7,46 @@ An entry is specific: it names the screen and the element by the words on them, 
 what the owner said, and gives the code line that drew it. An entry that could describe another app stops nobody
 from making the mistake again.
 
+- 2026-12-16 03:04 — **Native Work screen: the first check of the installed app found 8 defects (one major) that 145 kit
+  tests and 40 hub tests had passed, and 23 of its 52 checks could not run.** The app was built from `a46804336e`;
+  the fixes are `a48ad50285` on the unified branch. Kinds of the web round came back on the native screen, and the
+  method added two of its own:
+  - *One action, two rows with the same words.* In the inspector's History one claim read as two rows "Claude Code
+    5e55a0b1 claimed it 16. 12. 01:27". The store writes a `claimed` change and the `moved` change it causes (open
+    to active) in one moment with the next seq, and `WorkItemDetail.swift:244` and `:249` each said "claimed it".
+    The web's item activity, its Activity page and its Watching list drew the same pair. Now a move joins the row of
+    its claim or give-back when the moment, the actor and the words are the same (`WorkItemDetail.oneRowPerAction`,
+    and `oneRowPerAction` in the web's `features/detail/model.ts`). Look for: every command that writes more than
+    one change; read its rows in every list of changes, on both screens.
+  - *The fixed chip won over the name.* At the default 640 pt the Worker row read "Claude C…" and kept "# 5e55a0b1"
+    whole: the copy chip had `.fixedSize()`, so only the name could give way. This is "the wrong part gave way" of
+    the web round, in a piece that the web's fix never reached. Now the chip's short id gives way first (its glyph,
+    its copy and its tooltip stay). Look for: a fixed-size neighbour of a name, at the default width and not only at
+    the widest.
+  - *A raw id until a slow read landed.* For the first 4 s the Worker and "Created by" rows read "claude-c…" and
+    "claude-code 7a1c0de5", because the harness name came only from the `sessions` read. The web's worker face had
+    the same hole. Both now name a harness from the table that the harness drivers generate. Look for: every name
+    that comes from a read; look at the screen before that read ends, and with the read failed.
+  - *An id twice and no name.* An Assignee that is a session id nobody knows read "a5516e…" beside "# a5516e0e". It
+    now reads "Session" beside the chip. Look for: the last step of each fallback chain, where two parts can fall
+    back to the same value.
+  - *A word of the schema, and a stale name.* The list header said "0 containers" right over "Plan tree 1". The hub
+    window was named "Agents" while it showed Work, and the Window menu and Mission Control read that name. Look for:
+    each noun on screen against the heading of the section it counts; the window's title after every mode switch.
+  - *Two smaller ones.* The letter mark "O" of the project "orchard" read as a zero ("0 orchard"), because the mark
+    was monospaced. At a 300 pt list the state circle and the type glyph of "Repair the lantern import" stood under
+    the short title.
+  - *The check itself touched the owner's app.* The live hub ran on a sandbox home and still wrote the owner's hub
+    defaults (the Work inspector width from 640 to 800, the window frame), because `UserDefaults` are per app. A
+    background click and an accessibility press each made it the front app, and one moved its window to another
+    display. `live-testing.md` holds both traps now.
+  - Rule for the process: 23 checks need the keyboard or the pointer (the session picker with a typed name, the
+    inline draft, the create sheet draft, the failure lines, the double-click reset of the panel, every hover
+    tooltip). The kit's tests cover their logic, and no running app showed them. A plan for a native round names
+    these checks before the build, and either has the owner's consent for a live window with his focus or lists them
+    as not run. Also: no app-target file compiled until the join, because no package ran the app's tests, and three
+    compile errors in `HubWork.swift` waited there.
+
 - 2026-12-15 22:23 — **Work web: the verifier, the second walk and the third check of the same round found 19, 18 and 17
   defects, and the last check found 6 (none major).** Each check ran after a fix round, on the fixes of the round
   before. For three checks the count did not fall, because each fix round added surface; only the severity fell (major
