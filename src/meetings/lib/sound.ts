@@ -326,7 +326,7 @@ function sourceTracks(source: NonNullable<SoundInputs["source"]>, verified = fal
         durationSec: Math.min(one.durationSec, (listed[index + 1]?.zeroSec ?? Number.POSITIVE_INFINITY) - one.zeroSec),
         // Each recording's microphone sits on its own channel; one calibrated as unknown takes the record's layout.
         channels: sourceChannels(layout && layout !== "unknown" ? layout : source.layout),
-        verifiedLayout: layout ?? source.layout,
+        verifiedLayout: layout ?? (source.pieces ? "unknown" : source.layout),
     }));
     return SOURCE_TRACK_KINDS.map((kind) => ({
         kind,

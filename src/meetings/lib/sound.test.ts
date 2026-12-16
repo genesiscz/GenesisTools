@@ -1399,10 +1399,10 @@ test.skipIf(missingDecoder)(
             const source = {
                 path,
                 source: "wisprflow",
-                layout: "unknown",
+                layout: "left-mic",
                 durationSec: 4,
                 pieces: [
-                    { path, durationSec: 4, zeroSec: 0, layout: "unknown" },
+                    { path, durationSec: 4, zeroSec: 0 },
                     { path, durationSec: 4, zeroSec: 6, layout: "right-mic" },
                 ],
             } as const;
@@ -1413,6 +1413,7 @@ test.skipIf(missingDecoder)(
                 source,
                 tracks: "best",
             });
+            expect(sound.slice({ seat: "mic", fromSec: 2, toSec: 3, purpose: "voice" })?.channel).toBe(0);
             expect(sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 2, toSec: 3 })).toBeUndefined();
             expect(sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 3, toSec: 7 })).toBeUndefined();
             const span = { fromSec: 8, toSec: 9 };
