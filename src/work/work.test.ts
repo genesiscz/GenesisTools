@@ -1138,6 +1138,18 @@ describe("the tracker connector", () => {
         expect(factsOfPatch(root).parent).toBe("");
         const child = patchOf({ item, pairing: null, labels: [], parentKey: "3540" }, true, workspaceSettings);
         expect(createArgs(workspaceSettings, child, []).parentId).toBe(3540);
+        // A retry: the failed create left the pairing with an empty remote key, so the push takes the create path again.
+        const failed = {
+            item: item.id,
+            connector: "tracker",
+            remoteKey: "",
+            born: "local" as const,
+            origin: originFor("local"),
+            state: "failed" as const,
+            updatedTs: "2026-12-16T19:44:00.000Z",
+        };
+        const retry = patchOf({ item, pairing: failed, labels: [], parentKey: null }, true, workspaceSettings);
+        expect("parentId" in createArgs(workspaceSettings, retry, [])).toBe(false);
         // NEGATIVE CONTROL: an update still sends null, which clears the parent outside.
         expect(root.parentId).toBeNull();
     });
