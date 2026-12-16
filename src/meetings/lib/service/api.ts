@@ -34,6 +34,7 @@ import type { SpeakerHint, SpeakerLeave } from "@genesiscz/utils/transcribe/spea
 import { z } from "zod";
 import { commentListenerSchema, meetingCommentSchema } from "../comment-schema";
 import { decisionActionSchema, journalEntrySchema, skipSchema } from "../decision-actions";
+import { finishParamsSchema, finishResultSchema } from "../finish";
 import {
     configEditSchema,
     dictionaryShowSchema,
@@ -1549,6 +1550,19 @@ const meetingSuggest = defineMethod({
     effect: "reversible",
 });
 
+/** Time to wait for a finish reply or service heartbeat. */
+export const MEETINGS_FINISH_TIMEOUT_MS = 60_000;
+
+export const meetingFinish = defineMethod({
+    name: "meeting.finish",
+    params: finishParamsSchema,
+    result: finishResultSchema,
+    resultName: "FinishResult",
+    doc: "Finish a stored meeting from local evidence. Return the status, reasons, whether changes committed, and the local document or a blind review packet when available. Reuse the intent and payload to recover a lost reply.",
+    effect: "reversible",
+    mcp: { openWorld: false },
+});
+
 export const meetingPeopleEdit = defineMethod({
     name: "meeting.people.edit",
     params: z
@@ -2011,6 +2025,7 @@ export const meetingsApi = defineApi({
         meetingLink,
         meetingVoice,
         meetingSuggest,
+        meetingFinish,
         meetingSeatsSuggest,
         meetingThresholdsPreview,
         transcript,

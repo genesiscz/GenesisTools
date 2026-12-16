@@ -32,6 +32,7 @@
             "meeting.link",
             "meeting.voice",
             "meeting.suggest",
+            "meeting.finish",
             "meeting.seats.suggest",
             "meeting.thresholds.preview",
             "meeting.transcript",
@@ -124,7 +125,7 @@
             "people.changed",
             "voices.job"
           ],
-          "version": "f4f90608b655"
+          "version": "2f93d47378c5"
         }
       }
     },
@@ -1427,6 +1428,7 @@
             "meeting.link",
             "meeting.voice",
             "meeting.suggest",
+            "meeting.finish",
             "meeting.seats.suggest",
             "meeting.thresholds.preview",
             "meeting.transcript",
@@ -1519,7 +1521,7 @@
             "people.changed",
             "voices.job"
           ],
-          "version": "f4f90608b655"
+          "version": "2f93d47378c5"
         }
       }
     },
@@ -6116,6 +6118,7 @@
             "meeting.link",
             "meeting.voice",
             "meeting.suggest",
+            "meeting.finish",
             "meeting.seats.suggest",
             "meeting.thresholds.preview",
             "meeting.transcript",
@@ -6208,7 +6211,7 @@
             "people.changed",
             "voices.job"
           ],
-          "version": "f4f90608b655"
+          "version": "2f93d47378c5"
         }
       }
     },
@@ -7396,6 +7399,33 @@
             }
           ],
           "offers": []
+        }
+      }
+    },
+    {
+      "method": "meeting.finish",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 133,
+        "method": "meeting.finish",
+        "params": {
+          "ref": "nope",
+          "intent": "finish-fixture"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 133,
+        "result": {
+          "ref": "nope",
+          "intent": "finish-fixture",
+          "mode": "automatic",
+          "status": "partial",
+          "reasons": [
+            "The meeting is unavailable."
+          ],
+          "committed": false
         }
       }
     }

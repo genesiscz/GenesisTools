@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { toRpcTable } from "@genesiscz/utils/api-descriptor";
 import { withTimeout } from "@genesiscz/utils/async";
 import { env } from "@genesiscz/utils/env";
@@ -50,6 +51,7 @@ import { CallTimeline } from "../call-timeline";
 import { MeetingComments } from "../comments";
 import { DecisionJournal } from "../decision-journal";
 import { findingsFileSchema } from "../findings";
+import { finishMeeting, finishParamsSchema, finishResultSchema } from "../finish";
 import { ocrPath } from "../frame-index";
 import { lookMeeting } from "../look";
 import { screenTextChanges } from "../look-screen";
@@ -62,6 +64,7 @@ import { errorText } from "../shared";
 import type { LinkedSource } from "../sources";
 import { assignmentConflicts } from "../speaker-assign";
 import { isolatedRoutes, publicCall } from "../testing/public-drivers";
+import { makeCall, ordinary } from "../testing/scenarios";
 import { correctTranscript } from "../transcript-corrections";
 import { wordTimingModelFiles } from "../word-timing-worker";
 import { generateWordTimings, type WordTimingGenerateDeps, type WordTimingInput } from "../word-timings";
@@ -4261,6 +4264,7 @@ async function captureExamples(): Promise<Example[]> {
     });
     await ask(window, "people.devices.decide", { action: "map", account: "Boardroom PC", group: "table" });
     await ask(window, "people.devices.list", {});
+    await ask(window, "meeting.finish", { ref: "nope", intent: "finish-fixture" });
     return examples;
 }
 
@@ -4965,3 +4969,274 @@ for (const route of ["socket", "in-process"] as const) {
         }
     });
 }
+
+describe("recoverable meeting finish", () => {
+    async function fixture() {
+        const { store, record } = await makeCall({ scenario: ordinary });
+        const params = { ref: record.id, intent: crypto.randomUUID() };
+        const reopen = () => new MeetingStore(store.storage);
+        const saved = () => readFileSync(store.path(record.id));
+        return { store, params, reopen, saved };
+    }
+
+    test("one write across concurrent requests and lost replies, with a pinned payload and no hand edit lost", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, saved } = await fixture();
+        const commits: string[] = [];
+        const onCommit = (id: string) => commits.push(id);
+        const [first, repeated] = await Promise.all([
+            finishMeeting(params, { store, onCommit }),
+            finishMeeting({ ...params, mode: "automatic" }, { store: reopen(), onCommit }),
+        ]);
+        expect(first).toMatchObject({ ...params, mode: "automatic", committed: true, document: { version: 1 } });
+        expect(finishResultSchema.parse(repeated)).toEqual(first);
+        expect(commits).toEqual([params.ref]);
+        expect(
+            reopen()
+                .read(params.ref)!
+                .items.filter((item) => item.kind === "speaker-range")
+        ).toHaveLength(2);
+        const snapshot = saved();
+        const file = first.document!.path;
+        const body = readFileSync(file);
+        expect(body.toString()).toContain("send the updated notes");
+        expect(first.document!.digest).toBe(new Bun.CryptoHasher("sha256").update(body).digest("hex"));
+        expect(await finishMeeting(params, { store: reopen() })).toEqual(first);
+        expect(await finishMeeting({ ...params, mode: "three-pass" }, { store })).toMatchObject({ status: "conflict" });
+        expect(finishParamsSchema.safeParse({ ...params, out: file }).success).toBe(false);
+        expect(finishParamsSchema.safeParse({ ...params, mode: "legacy" }).success).toBe(false);
+        writeFileSync(file, "hand edit\n");
+        expect(await finishMeeting(params, { store: reopen() })).toMatchObject({ status: "conflict", committed: true });
+        expect(readFileSync(file, "utf8")).toBe("hand edit\n");
+        expect(saved()).toEqual(snapshot);
+    });
+
+    test("a cancellation before the write preserves the record, one after it recovers the committed version", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, saved } = await fixture();
+        const before = saved();
+        expect(await finishMeeting(params, { store, signal: AbortSignal.abort() })).toMatchObject({
+            status: "cancelled",
+            committed: false,
+        });
+        expect(saved()).toEqual(before);
+        const early = new AbortController();
+        const lock = store.withRecords.bind(store);
+        const race = spyOn(store, "withRecords").mockImplementationOnce((input) => {
+            early.abort();
+            return lock(input);
+        });
+        try {
+            expect(await finishMeeting(params, { store, signal: early.signal })).toMatchObject({
+                status: "cancelled",
+                committed: false,
+            });
+            expect(race).toHaveBeenCalledTimes(1);
+            expect(saved()).toEqual(before);
+        } finally {
+            race.mockRestore();
+        }
+        const controller = new AbortController();
+        const cancelled = await finishMeeting(params, {
+            store,
+            signal: controller.signal,
+            onCommit: () => controller.abort(),
+        });
+        expect(cancelled).toMatchObject({ status: "cancelled", committed: true });
+        const written = saved();
+        expect(written).not.toEqual(before);
+        const recovered = await finishMeeting(params, { store: reopen() });
+        expect(recovered.committed).toBe(true);
+        expect(existsSync(recovered.document!.path)).toBe(true);
+        expect(saved()).toEqual(written);
+    });
+
+    test("a retry of last keeps the original meeting even after a later call arrives", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen } = await fixture();
+        const input = { ...params, ref: "last" };
+        const receipt = await finishMeeting(input, { store });
+        expect(receipt).toMatchObject({ ref: params.ref, committed: true });
+        const next = await store.create(
+            { title: "Later call", start: "2026-02-02T18:00:00.000Z", createdBy: "new" },
+            { command: "new", change: "fixture" }
+        );
+        expect(store.resolve("last")?.id).toBe(next.id);
+        expect(await finishMeeting(input, { store: reopen() })).toEqual(receipt);
+        expect(await finishMeeting({ ...input, ref: next.id }, { store: reopen() })).toMatchObject({
+            status: "conflict",
+        });
+        expect(reopen().read(next.id)).toEqual(next);
+    });
+
+    test("a crash after the exclusive publish recovers the existing bytes without a second publish", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, saved } = await fixture();
+        const link = atomicFile.atomicWriteIo.linkSync;
+        let published: string | undefined;
+        const crash = spyOn(atomicFile.atomicWriteIo, "linkSync").mockImplementation((from, to) => {
+            link(from, to);
+            if (to.endsWith(".md")) {
+                published = to;
+                throw new Error("lost after publish");
+            }
+        });
+        try {
+            expect(await finishMeeting(params, { store })).toMatchObject({ status: "partial", committed: true });
+            expect(published).toBeDefined();
+            const count = crash.mock.calls.length;
+            const written = saved();
+            const recovered = await finishMeeting(params, { store: reopen() });
+            expect(recovered.document?.path).toBe(published);
+            expect(crash.mock.calls).toHaveLength(count);
+            expect(saved()).toEqual(written);
+        } finally {
+            crash.mockRestore();
+        }
+    });
+
+    test("an intervening user edit invalidates the plan under the existing record lock", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen } = await fixture();
+        const withRecords = store.withRecords.bind(store);
+        const race = spyOn(store, "withRecords").mockImplementationOnce(async (input) => {
+            await reopen().update(params.ref, { command: "edit", change: "new title" }, (current) => {
+                current.title = "My revised title";
+            });
+            return withRecords(input);
+        });
+        try {
+            expect(await finishMeeting(params, { store })).toMatchObject({ status: "conflict", committed: false });
+            expect(reopen().read(params.ref)).toMatchObject({ title: "My revised title", items: [] });
+            expect(race).toHaveBeenCalledTimes(1);
+        } finally {
+            race.mockRestore();
+        }
+    });
+
+    test("an uncopied meeting cannot fall back to a remote transcript or clock", async () => {
+        const store = new MeetingStore(new Storage(`finish-${crypto.randomUUID()}`));
+        const record = await store.create(
+            {
+                title: "Not available",
+                createdBy: "new",
+                start: "2026-02-02T10:00:00.000Z",
+                sources: { wisprflow: { meetingId: "local-only" } },
+            },
+            { command: "new", change: "fixture" }
+        );
+        const load = spyOn(wisprflowSource, "load").mockRejectedValue(new Error("local transcript unavailable"));
+        const clock = spyOn(wisprflowSource, "recordingClock").mockResolvedValue(null);
+        const dictionary = spyOn(wisprflowSource, "dictionary").mockResolvedValue([]);
+        const evidence = spyOn(wisprflowSource, "evidence").mockResolvedValue(null);
+        try {
+            const before = readFileSync(store.path(record.id));
+            const outcome = await finishMeeting({ ref: record.id, intent: crypto.randomUUID() }, { store });
+            expect(outcome).toMatchObject({ status: "partial", committed: false });
+            expect(outcome.reasons.join(" ")).toContain("local transcript unavailable");
+            expect(load.mock.calls).toEqual([["local-only", { remote: false }]]);
+            expect(clock.mock.calls).toEqual([["local-only", { remote: false }]]);
+            expect(readFileSync(store.path(record.id))).toEqual(before);
+        } finally {
+            for (const spy of [load, clock, dictionary, evidence]) {
+                spy.mockRestore();
+            }
+        }
+    });
+
+    test("a destination claimed between staging and publication is never overwritten", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, saved } = await fixture();
+        const link = atomicFile.atomicWriteIo.linkSync;
+        let destination: string | undefined;
+        const race = spyOn(atomicFile.atomicWriteIo, "linkSync").mockImplementation((from, to) => {
+            if (to.endsWith(".md")) {
+                destination = to;
+                writeFileSync(to, "my notes", { flag: "wx" });
+            }
+            link(from, to);
+        });
+        try {
+            expect(await finishMeeting(params, { store })).toMatchObject({ status: "conflict", committed: true });
+            expect(destination).toBeDefined();
+            const written = saved();
+            expect(await finishMeeting(params, { store: reopen() })).toMatchObject({
+                status: "conflict",
+                committed: true,
+            });
+            expect(readFileSync(destination!, "utf8")).toBe("my notes");
+            expect(saved()).toEqual(written);
+        } finally {
+            race.mockRestore();
+        }
+    });
+
+    test("a blind reply cannot apply to edited input, and expert observations never teach a voice", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, saved } = await fixture();
+        await store.update(params.ref, { command: "add", change: "material dispute" }, (record) => {
+            record.items.push({
+                id: "i2",
+                kind: "term",
+                atSec: 0,
+                heard: "notes",
+                proposed: "votes",
+                status: "suggested",
+                rules: [],
+                suggestedAt: record.start,
+            });
+            record.items.push({
+                id: "i1",
+                kind: "question",
+                status: "suggested",
+                rules: [],
+                suggestedAt: record.start,
+                question: "Which term?",
+                about: "term",
+                fromSec: 0,
+                toSec: 10,
+                heard: "notes",
+                choices: ["notes", "votes"],
+                decides: ["i2"],
+            });
+        });
+        const before = saved();
+        const offered = await finishMeeting({ ...params, mode: "three-pass" }, { store });
+        expect(offered).toMatchObject({ status: "review", committed: false });
+        expect(saved()).toEqual(before);
+        const { packetId, sourceRevision, targets } = offered.packet!;
+        expect(targets.length).toBeGreaterThan(0);
+        const review = {
+            packetId,
+            sourceRevision,
+            observations: targets.map(({ targetId }) => ({ targetId, answer: { kind: "unclear" as const } })),
+        };
+        const next = { ref: params.ref, intent: crypto.randomUUID(), mode: "three-pass" as const, review };
+        expect(await finishMeeting({ ...params, mode: "three-pass" }, { store: reopen() })).toEqual(offered);
+        expect(await finishMeeting({ ...next, intent: params.intent }, { store })).toMatchObject({
+            status: "conflict",
+        });
+        const wrong = { ...review, packetId: "stale" };
+        expect(await finishMeeting({ ...next, intent: crypto.randomUUID(), review: wrong }, { store })).toMatchObject({
+            status: "conflict",
+            committed: false,
+        });
+        expect(saved()).toEqual(before);
+        const voices = readVoiceLibrary();
+        const resolved = await finishMeeting(next, { store: reopen() });
+        expect(resolved).toMatchObject({ status: "partial", committed: true });
+        expect(readVoiceLibrary()).toEqual(voices);
+        expect(
+            reopen()
+                .read(params.ref)!
+                .items.find((item) => item.id === "i1")!.status
+        ).toBe("suggested");
+        const after = saved();
+        expect(await finishMeeting(next, { store: reopen() })).toEqual(resolved);
+        expect(await finishMeeting({ ...next, intent: crypto.randomUUID() }, { store })).toMatchObject({
+            status: "conflict",
+            committed: false,
+        });
+        expect(saved()).toEqual(after);
+    });
+});

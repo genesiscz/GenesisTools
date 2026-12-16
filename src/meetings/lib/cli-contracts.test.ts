@@ -51,10 +51,11 @@ import { momentCacheDir, planMoment } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
 import { MEETING_OUTPUT_NAMES, undeclaredOutputKeys } from "./output-types";
 import { choosePlayer, PLAYERS, pastTheEnd, playbackPlan } from "./players";
-import { decisionReachSchema, voicesList, voicesMove, voicesRemove, voicesRename } from "./service/api";
-import { InProcessMeetingsClient } from "./service/client";
+import { decisionReachSchema, meetingFinish, voicesList, voicesMove, voicesRemove, voicesRename } from "./service/api";
+import { InProcessMeetingsClient, openMeetingsClient } from "./service/client";
 import { MeetingsServiceError } from "./service/handlers";
 import * as momentHandlers from "./service/moment-handlers";
+import { startMeetingsService } from "./service/service";
 import { meetingsToolsetApi } from "./service/toolset-api";
 import { errorJSON, errorText, fail, formatFlag, TOOL } from "./shared";
 import * as soundModule from "./sound";
@@ -4777,5 +4778,87 @@ test("real suggestion JSON agrees with a separate reload and CLI decision", asyn
         await target.check(true);
     } finally {
         json.mockRestore();
+    }
+});
+
+test("finish reports the same partial and complete receipts from the CLI and the restarted Meetings socket", async () => {
+    using _guard = isolatedRoutes();
+    const store = new MeetingStore();
+    const record = await store.create(
+        {
+            title: "Finish without a transcript",
+            start: "2026-02-02T10:00:00Z",
+            end: "2026-02-02T10:01:00Z",
+            createdBy: "new",
+            project: "orchard",
+        },
+        { command: "new", change: "fixture" }
+    );
+    const before = readFileSync(store.path(record.id));
+    const partial = { ref: record.id, intent: "finish-without-transcript" };
+    const target = await publicCall(store);
+    await store.update(target.id, { command: "test", change: "Name speakers" }, (current) => {
+        current.speakers.labels = { "Speaker 1": "Alex Elm", "Speaker 2": "Robin Vale" };
+    });
+    const complete = { ref: target.id, intent: "finish-with-transcript" };
+    async function cli({ ref, intent }: { ref: string; intent: string }) {
+        const output = spyOn(out, "result").mockImplementation(() => {});
+        try {
+            const program = new Command().exitOverride();
+            await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "finish" });
+            await program.parseAsync(["finish", ref, "--intent", intent, "--json"], { from: "user" });
+            expect(output).toHaveBeenCalledTimes(1);
+            return meetingFinish.result.parse(SafeJSON.parse(String(output.mock.calls[0]![0]), { strict: true }));
+        } finally {
+            output.mockRestore();
+            process.exitCode = 0;
+        }
+    }
+    const partialReceipt = await cli(partial);
+    expect(partialReceipt).toMatchObject({ ...partial, mode: "automatic", status: "partial", committed: false });
+
+    const dir = mkdtempSync(join(tmpdir(), "mtg-finish-"));
+    let completedReceipt: Awaited<ReturnType<typeof cli>> | undefined;
+    for (const attempt of ["first", "restart"]) {
+        const start = await startMeetingsService({ dir, store: () => store, watch: false });
+        expect(start.status).toBe("started");
+        if (start.status !== "started") {
+            throw new Error("fixture service already running");
+        }
+        const client = await openMeetingsClient({ dir });
+        try {
+            expect(client.kind).toBe("socket");
+            const unsupported = { ...partial, out: "other.md", adapter: "external" };
+            await expect(client.call("meeting.finish", unsupported)).rejects.toThrow(/unrecognized keys/i);
+            expect(await client.call("meeting.finish", partial)).toEqual(partialReceipt);
+            expect(readFileSync(store.path(record.id))).toEqual(before);
+
+            const changes: unknown[] = [];
+            await client.subscribe({ meeting: target.id, events: ["meeting.changed"] }, (event) => changes.push(event));
+            const receipt = await client.call("meeting.finish", complete);
+            expect(receipt).toMatchObject({ ...complete, mode: "automatic", status: "complete", committed: true });
+            if (completedReceipt) {
+                expect(receipt).toEqual(completedReceipt);
+                expect(changes).toEqual([]);
+            } else {
+                expect(changes).toEqual([
+                    {
+                        method: "meeting.changed",
+                        params: { meeting: target.id, parts: ["show", "speakers", "transcript"] },
+                    },
+                ]);
+                expect(await cli(complete)).toEqual(receipt);
+                completedReceipt = receipt;
+            }
+            const document = receipt.document!;
+            const markdown = readFileSync(document.path);
+            expect(markdown.toString()).toContain("I will send the updated notes on Friday.");
+            expect(createHash("sha256").update(markdown).digest("hex")).toBe(document.digest);
+            expect(store.read(target.id)?.history.filter((event) => event.command === "finish")).toHaveLength(1);
+        } finally {
+            client.close();
+            start.service.stop(`finish fixture ${attempt} ended`);
+            await start.service.stopped;
+        }
     }
 });

@@ -1,10 +1,14 @@
+import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { colorizeUnifiedDiff } from "@genesiscz/utils/diff";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
+import { finishParamsSchema } from "../lib/finish";
 import { initPolished } from "../lib/polish/adopt";
 import { buildPolished, type PolishBuildResult, PolishedModuleUnlinkedError } from "../lib/polish/build";
+import { MEETINGS_FINISH_TIMEOUT_MS } from "../lib/service/api";
+import { withMeetingsClient } from "../lib/service/client";
 import { fail } from "../lib/shared";
 
 /** The diff lines `--check` prints; a first build over a hand-written file differs on thousands of lines. */
@@ -80,6 +84,46 @@ function report(result: PolishBuildResult): void {
 }
 
 export function registerPolishCommands(program: Command): void {
+    program
+        .command("finish <meeting>")
+        .description("Finish a meeting from local evidence and return a recoverable receipt")
+        .requiredOption(
+            "--intent <id>",
+            "a unique ID for this attempt. Reuse it with the same input after an interruption"
+        )
+        .option("--mode <mode>", "automatic (default) or three-pass")
+        .option("--review <file>", "blind observations as JSON, for three-pass mode")
+        .option("--json", "print the full receipt, including any review packet")
+        .action(async (ref: string, opts: { intent: string; mode?: string; review?: string; json?: boolean }) => {
+            const review = opts.review
+                ? SafeJSON.parse(await Bun.file(opts.review).text(), { strict: true })
+                : undefined;
+            const params = finishParamsSchema.parse({
+                ref,
+                intent: opts.intent,
+                mode: opts.mode,
+                review,
+            });
+            await withInterrupt(async (signal) => {
+                const result = await withMeetingsClient((client) =>
+                    client.call("meeting.finish", params, { signal, timeoutMs: MEETINGS_FINISH_TIMEOUT_MS })
+                );
+                if (opts.json) {
+                    out.result(SafeJSON.stringify(result, { strict: true }, 2));
+                    return;
+                }
+
+                out.result(
+                    [
+                        `${result.ref} — ${result.status}`,
+                        ...(result.document ? [result.document.path] : []),
+                        ...result.reasons,
+                        ...(result.packet ? ["Rerun with --json to read the blind review packet."] : []),
+                    ].join("\n")
+                );
+            });
+        });
+
     const polish = program
         .command("polish")
         .description("The polished meeting file: build it from its .polished.ts and the live records");

@@ -874,6 +874,20 @@ it("discovery covers handle names, missing names and ambiguous names", async () 
     expect(notes).not.toContain("computer.read_image");
 });
 
+it("describe meetings.finish names the CLI and the recoverable result", async () => {
+    const engine = new ReplEngine({ toolsets: ["meetings"] });
+    try {
+        const result = await engine.run('describe("meetings.finish")');
+        expect(result.ok).toBe(true);
+        expect(result.text).toContain("tools meetings finish");
+        expect(result.text).toContain("FinishResult");
+        expect(result.text).toContain("committed");
+        expect(result.text).toContain("intent");
+    } finally {
+        await engine.shutdown();
+    }
+});
+
 // NR15: search("cut") listed run_workflow ("execution") and movies.record ("shortcuts") before movies.Movie.cut.
 // R2-NR1: and it answered 15,532 chars, each hit with its whole doc.
 it("search ranks an exact method name first, then whole words, then substrings, and names what is past ten lines", async () => {
