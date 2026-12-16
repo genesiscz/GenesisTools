@@ -814,6 +814,7 @@ export const RULE_MEANING: Record<string, string> = {
     named: "named by the command",
     "other-named": "another call named it while this one ran",
     "other-wrote": "another session wrote it while this command ran",
+    "other-call": "another call or file tool of this session named it while this one ran",
     "named-folder": "inside a folder the command names",
     scripted: "a script the command runs names it",
     "foreign-owned": "another session wrote it in the hour before, this session did not after that",

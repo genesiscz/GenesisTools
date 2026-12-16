@@ -48,6 +48,7 @@ import {
     type AttributionContext,
     attribute,
     executedScripts,
+    ownNamedSince,
     readOnlyCommand,
     recordTouches,
     rootIsOwn,
@@ -6821,6 +6822,7 @@ describe("the rule that decides whose a changed file is", () => {
         mentions: () => mentionsFrom([]),
         readOnly: () => false,
         others: () => new Map(),
+        ownCalls: () => new Set(),
         busyRoots: () => new Set(),
         siblings: () => new Set(),
         writes: () => ({ mine: new Map(), theirs: new Map() }),
@@ -7027,6 +7029,47 @@ describe("the rule that decides whose a changed file is", () => {
         expect(unseenWriterIn({ roots: [root], session: "mine", active, seen })).toBeNull();
         const codex = { sessionId: "codex", cwd: `${root}/src`, at };
         expect(unseenWriterIn({ roots: [root], session: "mine", active: [...active, codex], seen })).toEqual(codex);
+    });
+
+    it("a file another call or a file tool of this session named while this call ran is that call's", () => {
+        // 2026-12-16: a background `bun` run of this session was shown two test files that its own code-mode script
+        // edited 2 seconds before the task ended; the file tool had recorded both as named touches of the session.
+        expect(rule({ ownCalls: () => new Set([file]), mentions: () => mentionsFrom([file]) })).toEqual({
+            kind: "others",
+            rule: "other-call",
+        });
+        // NEGATIVE CONTROL: the command names the file itself.
+        expect(rule({ ownCalls: () => new Set([file]), named: mentionsFrom([file]) })).toEqual({
+            kind: "named",
+            rule: "named",
+        });
+    });
+
+    it("the session's own named touches since the call began count, and no one else's", () => {
+        const ledger = join(mkdtempSync(join(tmpdir(), "gt-own-touches-")), "touches.log");
+        recordTouches(
+            [
+                { session: "mine", start: since + 1_000, end: since + 1_000, kind: "named", path: file },
+                { session: "mine", start: since - 9_000, end: since - 9_000, kind: "named", path: "/checkout/old.ts" },
+                {
+                    session: "mine",
+                    start: since + 2_000,
+                    end: since + 2_000,
+                    kind: "mentioned",
+                    path: "/checkout/read.ts",
+                },
+                {
+                    session: "theirs",
+                    start: since + 1_000,
+                    end: since + 1_000,
+                    kind: "named",
+                    path: "/checkout/theirs.ts",
+                },
+            ],
+            ledger
+        );
+
+        expect([...ownNamedSince({ actor: "mine", since, path: ledger })]).toEqual([file]);
     });
 
     it("a command that cannot write and a file another call named stay first", () => {

@@ -43,6 +43,8 @@ import { assertPrivateFile } from "./private-dir";
  *                      this session still in flight). Theirs.
  *      `other-wrote`   another session's change log holds a write of the file inside this call's
  *                      window, and this session has no later proof on it. Theirs.
+ *      `other-call`    another call or a file tool of this same session named the file while this
+ *                      call ran (a code-mode script's edit() during a background run). That call's.
  *      `contested`     nothing above, the root does not hold this session's id, and an agent this hook
  *                      cannot see (a Codex thread in T3, a session without these hooks) worked in one of
  *                      this call's roots while it ran (`unseenWriterIn`). Every rule below only infers
@@ -82,6 +84,7 @@ export type Rule =
     | "named"
     | "other-named"
     | "other-wrote"
+    | "other-call"
     | "named-folder"
     | "scripted"
     | "foreign-owned"
@@ -381,6 +384,44 @@ export function othersTouches({
     since: number;
     path?: string;
 }): Map<string, Touch[]> {
+    return readTouches({ since, path, keep: (owner) => owner !== session });
+}
+
+/**
+ * Files this actor's OTHER calls and file tools named at or after `since`. An Edit, a Write or a code-mode script's
+ * edit() records a `named` touch the moment it runs (`noteFileToolInput`), and a Bash call records its own files when
+ * its diff is done. The call that asks has recorded nothing yet, so every row found here is another call's.
+ */
+export function ownNamedSince({
+    actor,
+    since,
+    path = touchesPath(),
+}: {
+    actor: string;
+    since: number;
+    path?: string;
+}): Set<string> {
+    const found = new Set<string>();
+
+    for (const [file, touches] of readTouches({ since, path, keep: (owner) => owner === actor })) {
+        if (touches.some((touch) => touch.kind === "named")) {
+            found.add(file);
+        }
+    }
+
+    return found;
+}
+
+/** The ledger rows whose command ended at or after `since` and whose owner `keep` accepts, by file. */
+function readTouches({
+    since,
+    path,
+    keep,
+}: {
+    since: number;
+    path: string;
+    keep: (owner: string) => boolean;
+}): Map<string, Touch[]> {
     const found = new Map<string, Touch[]>();
     let fd: number;
 
@@ -404,7 +445,7 @@ export function othersTouches({
             const [end, begun, owner, kind, file] = line.split("\t");
             const endMs = Number(end);
 
-            if (!file || owner === session || !Number.isFinite(endMs) || endMs < since) {
+            if (!file || !keep(owner ?? "") || !Number.isFinite(endMs) || endMs < since) {
                 continue;
             }
 
@@ -814,6 +855,8 @@ export interface AttributionContext {
     mentions: () => Mentions;
     readOnly: () => boolean;
     others: () => Map<string, Touch[]>;
+    /** Files another call or a file tool of this session named while this call ran (`ownNamedSince`). */
+    ownCalls: () => Set<string>;
     busyRoots: () => Set<string>;
     /**
      * Files another call of this session still in flight names (a parallel call, a subagent's call,
@@ -925,6 +968,14 @@ export function attribute({
             ?.some((touch) => touch.kind === "named")
     ) {
         return { kind: "others", rule: "other-named" };
+    }
+
+    // A file tool of this session (an Edit, a Write, a code-mode script's edit()) or another call of it named the file
+    // while this call ran: that call shows its own change. 2026-12-16: a background `bun` run was shown two test files
+    // that the session's own script edited 2 seconds before the task ended, and a REPL write() during a vault script run
+    // was shown under the script; the file tool had recorded each one as a named touch of the session.
+    if (context.ownCalls().has(file)) {
+        return { kind: "others", rule: "other-call" };
     }
 
     const writes = context.writes();

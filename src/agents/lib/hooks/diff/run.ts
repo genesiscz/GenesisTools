@@ -51,6 +51,7 @@ import {
     inFlightRoots,
     isOurs,
     othersTouches,
+    ownNamedSince,
     type Rule,
     readOnlyCommand,
     recordTouches,
@@ -2248,6 +2249,7 @@ function attributionContext({
     let writes: Writes | undefined;
     let scripts: Array<{ path: string; text: string }> | undefined;
     let worked: string[] | undefined;
+    let ownCalls: Set<string> | undefined;
     let contested: boolean | undefined;
     const ownRoots = new Map<string, boolean>();
     const context: AttributionContext = {
@@ -2266,6 +2268,17 @@ function attributionContext({
         others: () => {
             others ??= othersTouches({ session: actor, since });
             return others;
+        },
+        ownCalls: () => {
+            if (ownCalls === undefined) {
+                // From the exact start (`started-ms`), not the stamp: the stamp is cut to the second, and a call of this
+                // session that ended in that second, before this one began, named its files before this call ran.
+                const startedPath = join(dir, "started-ms");
+                const exact = existsSync(startedPath) ? Number(readFileSync(startedPath, "utf8").trim()) : Number.NaN;
+                ownCalls = ownNamedSince({ actor, since: Number.isFinite(exact) ? exact : since });
+            }
+
+            return ownCalls;
         },
         siblings: () => {
             siblings ??= siblingNamed({ ownDir: dir, since, actor });

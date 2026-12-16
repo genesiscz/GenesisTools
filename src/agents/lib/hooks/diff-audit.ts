@@ -218,6 +218,14 @@ export function auditDiffLog({
             },
             readOnly: () => entry.command !== undefined && readOnlyCommand(entry.command),
             others: () => new Map(),
+            // Which of this session's other calls named a file during the call is a fact of that moment (the touches
+            // ledger rolls over), kept in the log as rule `other-call`.
+            ownCalls: () =>
+                new Set(
+                    Object.entries(entry.declined ?? {}).flatMap(([file, rule]) =>
+                        rule === "other-call" ? [file] : []
+                    )
+                ),
             busyRoots: () => new Set(),
             siblings: () => new Set(),
             writes: () => proof,

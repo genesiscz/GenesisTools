@@ -667,6 +667,7 @@ links its full diff.
   | `named` | ours | The command's text names the file. |
   | `other-named` | not ours | Another call named the file while this one ran. |
   | `other-wrote` | not ours | Another session's Edit or Write of the file falls inside this call's window. |
+  | `other-call` | not ours | Another call or a file tool of this same session named the file while this call ran (a code-mode script's edit() during a background run); that call shows it. |
   | `contested` | not shown | An agent the hook cannot see worked in one of the call's repositories while it ran: a session that worked since the call began (each harness's `activeSince`), ran no Bash call this hook saw, and works inside the repository. Every rule below only infers ownership. A worktree under this session's own folder is never contested. |
   | `named-folder` | ours | The command names a folder inside the root that holds the file. |
   | `scripted` | ours | A script the command names spells the file's path. |
