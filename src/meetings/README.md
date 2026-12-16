@@ -145,6 +145,34 @@ Run `bun scripts/benchmarks/meetings/regression.ts probe --out "$new_report"` fo
 overlap. The generated signal checks which samples a selector keeps. It cannot establish how well
 a recognizer identifies a person. A missing reference backend is reported as unavailable.
 
+The private probe runs four sampling controls and three [diarizers](lib/engine/diarization/registry.ts).
+`sherpa` uses the installed segmentation and CAM++ files. `sherpa-wespeaker` changes the clustering
+encoder to the local WeSpeaker ResNet34 LM asset. `constrained` checks exclusive CAM++ speech for
+possible joins while retaining the original time boundaries. All three use the same local ONNX
+runtime. No model is downloaded. Compare `detectionChecks` for repeated outputs in reverse order.
+A repeated failure is unavailable. The synthetic timing mask alone is unsuitable for ranking voices.
+
+For a real local comparison, pass one verified channel at a time to
+[probeTurnBackends](../../scripts/benchmarks/meetings/turn-reference.ts). Give only the scorer the
+independently reviewed intervals. Compute same-person splits, different-person joins and unresolved
+pairs inside each request. Preserve a separate mixed-voice control. Exporting a roster, switching a
+default or adding a Python fallback is outside this comparison.
+
+To inspect a selected backend and sampler together, supply a verified `pcm`, local `models` and a
+sampling input with independent masks on that same physical clock. The detector replaces the old
+turns. Omit any previous `targetGroup`. This example uses only private engine APIs.
+
+```ts
+const detector = substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" });
+const engine = new MeetingEngine(substitute(detector, { operation: "sample", adapter: "exclusive-turn" }));
+const route = await engine.detectRoute({ request: { pcm, models, timeoutMs: 45000, lines: [] } });
+const selection = engine.sampler.select(route.bind(input));
+```
+
+A sampling preview supplies `resources.turns.request` and `resources.sampling`. Its `onWindows` callback
+can inspect the anonymous evidence. Only a separate, calibrated `resources.turns.project` can offer
+a mapping to the evidence rule. See [the decision](../../docs/adr/0068-meetings-anonymous-turns.md).
+
 ### Changing one engine implementation locally
 
 The [mode recipes](lib/engine/modes/index.ts) are immutable selections. The [parts table](lib/engine/modes/parts.ts)
