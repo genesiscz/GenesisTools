@@ -7,10 +7,10 @@ import type { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { TranscriptLines as Lines } from "@genesiscz/utils/transcribe/lines";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { type ClipPlan, cutClip, probeAudio } from "./audio";
-import { clipPlan, itemMoment, type ListenSettings, meetingWordTimedLines } from "./moment";
+import { clipPlan, itemMoment, type ListenSettings, meetingWordTimedLines, SPEAKER_PAD_SEC } from "./moment";
 import { type AudioSpan, onFileClock, onRecordClock } from "./opened-meeting";
-import { type QuestionItem, questionLabel } from "./questions";
-import { resolveToneSound, type ToneSound } from "./tone-sound";
+import { type QuestionItem, questionLabel, reviewEvidenceOf } from "./questions";
+import { resolveToneSound, sineToneSound, type ToneSound } from "./tone-sound";
 
 export type { ClipPlan } from "./audio";
 export { type ListenSettings, SPEAKER_PAD_SEC } from "./moment";
@@ -49,17 +49,43 @@ export async function wordTimedClips(
 
 /**
  * The clip of one question, the same for the terminal and for `listen --clip-out`: the question's Moment (moment.ts)
- * as `cutClip` takes it. A word plays its own occurrence, a split part its quoted words, and a speaker question
- * the passages its answer decides.
+ * as `cutClip` takes it. The opt-in review takes a representative excerpt, with separate context and counterexample
+ * playback. Other questions use their existing word occurrence, split or decided passages.
  */
 export function questionClip(
     options: {
         record: MeetingRecord;
         question: QuestionItem;
         transcript: readonly TranscriptEntry[] | TranscriptLines;
+        playback?: "representative" | "context" | "counterexample";
     } & ClipSettings
 ): ClipPlan {
-    const { question, pads, toneSound, wordTimedLines, ...input } = options;
+    const { question, pads, toneSound, wordTimedLines, playback = "representative", ...input } = options;
+    const review = reviewEvidenceOf(question);
+    const excerpt = review?.[playback];
+    if (excerpt) {
+        const { fromSec, toSec } = excerpt;
+        const voice = playback === "representative" && question.about === "speaker";
+        const leadSec = input.listen.tone.leadSec;
+        const padSec = voice ? leadSec + SPEAKER_PAD_SEC : playback === "representative" ? pads.beforeSec : 0;
+        const padAfterSec = voice ? padSec : playback === "representative" ? pads.afterSec : 0;
+        const tone =
+            playback === "representative" && input.listen.tone.enabled
+                ? (toneSound ?? sineToneSound(input.listen.tone.sound))
+                : undefined;
+        return {
+            fromSec,
+            toSec,
+            padSec,
+            ...(padAfterSec === padSec ? {} : { padAfterSec }),
+            ...(tone ? { toneAtSec: fromSec - leadSec, toneSound: tone } : {}),
+        };
+    }
+
+    if (playback !== "representative") {
+        throw new Error(`This question has no ${playback} excerpt.`);
+    }
+
     const entries = options.transcript instanceof Lines ? options.transcript.entries : options.transcript;
     const quote = question.question.match(/^Who says "(.+)"/s)?.[1];
     if (quote) {
