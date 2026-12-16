@@ -19,6 +19,15 @@ import { Timeline } from "@ui/arc/timeline/timeline";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+    belowWords,
+    childTree,
+    levelChoice,
+    levelChoices,
+    levelsBelow,
+    siblingRefs,
+    type TreeNode,
+} from "./children-model";
+import {
     actorLabel,
     addTags,
     allowedVerbs,
@@ -636,5 +645,146 @@ describe("detail layout helpers", () => {
         expect(bad.detailAside).toEqual({});
         expect(parseSettings({}).detailAside).toEqual({});
         expect(parseSettings({}).activityTime).toBe("dayTime");
+    });
+});
+
+describe("the tree under an item's Children heading", () => {
+    /** A node by its path from the item ("epic>a>a1"), with its state and what hangs below it (all, open). */
+    const at = (
+        path: string,
+        title: string,
+        state: TreeNode["state"] = "open",
+        below: [number, number] = [0, 0],
+        via: TreeNode["via"] = "parent"
+    ): TreeNode => {
+        const refs = path.split(">");
+
+        return {
+            key: path,
+            ref: refs.at(-1) ?? path,
+            title,
+            state,
+            depth: refs.length - 1,
+            above: refs.at(-2) ?? null,
+            via: refs.length === 1 ? "root" : via,
+            rollup: { total: below[0], open: below[1], states: {} },
+        };
+    };
+    const nodes: TreeNode[] = [
+        at("epic", "Probe epic", "open", [7, 4]),
+        at("epic>a", "Alpha", "open", [3, 2]),
+        // A closed row with an open item below it.
+        at("epic>a>a1", "Alpha one", "done", [1, 1]),
+        at("epic>a>a1>x", "Deep leaf"),
+        at("epic>a>a2", "Alpha two"),
+        at("epic>b", "Beta", "done"),
+        at("epic>c", "Gamma", "open", [1, 0]),
+        at("epic>c>c1", "Gamma one", "dropped"),
+    ];
+    const ask = { levels: 2, closed: true, find: "", opened: {} } as const;
+    /** The shown rows as lines: two spaces per level, then the ref. */
+    const lines = (rows: ReturnType<typeof childTree>["rows"]): string[] =>
+        rows.flatMap((row) => [`${"  ".repeat(row.level - 1)}${row.ref}`, ...lines(row.rows)]);
+
+    test("the asked levels show open, and a row that a hand opened or folded wins over them", () => {
+        expect(levelsBelow(nodes)).toBe(3);
+        expect(lines(childTree(nodes, ask).rows)).toEqual(["a", "  a1", "  a2", "b", "c", "  c1"]);
+        expect(lines(childTree(nodes, { ...ask, levels: 1 }).rows)).toEqual(["a", "b", "c"]);
+        expect(lines(childTree(nodes, { ...ask, levels: "all" }).rows)).toEqual([
+            "a",
+            "  a1",
+            "    x",
+            "  a2",
+            "b",
+            "c",
+            "  c1",
+        ]);
+        expect(lines(childTree(nodes, { ...ask, levels: 1, opened: { "epic>a": true } }).rows)).toEqual([
+            "a",
+            "  a1",
+            "  a2",
+            "b",
+            "c",
+        ]);
+        expect(lines(childTree(nodes, { ...ask, levels: "all", opened: { "epic>a": false } }).rows)).toEqual([
+            "a",
+            "b",
+            "c",
+            "  c1",
+        ]);
+    });
+
+    test("a folded row still says how many rows hang under it and how far they are", () => {
+        const [alpha, beta] = childTree(nodes, { ...ask, levels: 1 }).rows;
+        expect({ below: alpha.below, open: alpha.open, rows: alpha.rows.length }).toEqual({
+            below: 2,
+            open: false,
+            rows: 0,
+        });
+        expect(alpha.progress).toEqual({ closed: 1, done: 0, total: 3, share: 1 / 3 });
+        expect({ below: beta.below, progress: beta.progress }).toEqual({ below: 0, progress: null });
+    });
+
+    test("Open only takes the closed rows out, but a closed row stays while something open hangs below it", () => {
+        const tree = childTree(nodes, { ...ask, levels: "all", closed: false });
+        expect(lines(tree.rows)).toEqual(["a", "  a1", "    x", "  a2", "c"]);
+        expect(tree.hiddenClosed).toBe(2);
+        // Gamma lost its only row, so it has nothing to open.
+        expect(tree.rows.at(-1)).toMatchObject({ ref: "c", below: 0, open: false });
+    });
+
+    test("a find keeps the found rows of every level with the rows above them, and marks those as the way only", () => {
+        const deep = childTree(nodes, { ...ask, levels: 1, find: " deep " });
+        expect(lines(deep.rows)).toEqual(["a", "  a1", "    x"]);
+        expect(deep.found).toBe(1);
+        expect(deep.rows[0].path).toBe(true);
+        expect(deep.rows[0].rows[0].rows[0].path).toBe(false);
+        // Every word must be there, in the title or the ref, in any case.
+        expect(lines(childTree(nodes, { ...ask, find: "ALPHA a2" }).rows)).toEqual(["a", "  a2"]);
+        const none = childTree(nodes, { ...ask, find: "nothing" });
+        expect({ rows: none.rows, found: none.found }).toEqual({ rows: [], found: 0 });
+        expect(childTree(nodes, ask).found).toBeNull();
+    });
+
+    test("the level choices follow the depth of the tree, and a saved number that reaches the last level is All", () => {
+        expect(levelChoices(1)).toEqual([]);
+        expect(levelChoices(2)).toEqual([1, "all"]);
+        expect(levelChoices(3)).toEqual([1, 2, "all"]);
+        expect(levelChoices(6)).toEqual([1, 2, 3, "all"]);
+        expect(levelChoice(2, 3)).toBe(2);
+        expect(levelChoice(2, 2)).toBe("all");
+        expect(levelChoice("all", 5)).toBe("all");
+        expect(parseSettings({}).detailChildren).toEqual({ levels: 2, closed: true });
+        expect(parseSettings({ detailChildren: { levels: 9, closed: false } }).detailChildren).toEqual({
+            levels: 2,
+            closed: false,
+        });
+        expect(parseSettings({ detailChildren: { levels: "all" } }).detailChildren.levels).toBe("all");
+    });
+
+    test("the line beside the bar names the levels its count covers, and what closed means", () => {
+        expect(belowWords({ closed: 7, done: 7, total: 46, share: 7 / 46 }, 3)).toBe("46 items in 3 levels · 7 done");
+        expect(belowWords({ closed: 7, done: 5, total: 8, share: 7 / 8 }, 1)).toBe(
+            "8 items in 1 level · 7 closed (2 dropped)"
+        );
+        expect(belowWords({ closed: 0, done: 0, total: 1, share: 0 }, undefined)).toBe(
+            "1 item in all levels · none closed"
+        );
+    });
+
+    test("a move reads the siblings of one row in the store's order, without the slots of a handoff", () => {
+        // The store lists the slots of a row before its children.
+        const withSlot = [
+            ...nodes.slice(0, 2),
+            at("epic>a>t1", "A task in a slot", "open", [0, 0], "member"),
+            ...nodes.slice(2),
+        ];
+        expect(siblingRefs(withSlot, "a")).toEqual(["a1", "a2"]);
+        expect(siblingRefs(withSlot, "epic")).toEqual(["a", "b", "c"]);
+        expect(childTree(withSlot, { ...ask }).rows[0].rows.map((row) => [row.ref, row.member])).toEqual([
+            ["t1", true],
+            ["a1", false],
+            ["a2", false],
+        ]);
     });
 });

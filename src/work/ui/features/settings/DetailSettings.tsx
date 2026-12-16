@@ -1,6 +1,7 @@
 /** The rows of the item detail on the settings page: the times of its activity, and the widths its grips keep. */
 import { Choice, Setting } from "@app/work/ui/features/settings/parts";
-import { useWorkSettings, type WebSettings } from "@app/work/ui/lib/settings";
+import { type ChildLevels, useWorkSettings, type WebSettings } from "@app/work/ui/lib/settings";
+import { Switch } from "@genesiscz/utils/ui/components/switch";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
 import { RotateCcw } from "lucide-react";
 
@@ -43,6 +44,19 @@ const CREATE_CLOSE_LABEL: Record<CreateClose, string> = {
     ask: "Ask first",
 };
 
+/** The levels of an item's Children block as the choice's words (a choice holds strings). */
+const CHILD_LEVEL_NAMES = ["1", "2", "3", "all"] as const;
+type ChildLevelName = (typeof CHILD_LEVEL_NAMES)[number];
+
+const CHILD_LEVEL_OF: Record<ChildLevelName, ChildLevels> = { "1": 1, "2": 2, "3": 3, all: "all" };
+
+const CHILD_LEVEL_LABEL: Record<ChildLevelName, string> = {
+    "1": "1 level",
+    "2": "2 levels",
+    "3": "3 levels",
+    all: "All levels",
+};
+
 export function DetailSettings() {
     const { settings, updateSettings } = useWorkSettings();
     const { drawer, page, modal } = settings.detailWidth;
@@ -61,8 +75,38 @@ export function DetailSettings() {
             },
         });
 
+    const children = settings.detailChildren;
+
     return (
         <>
+            <Setting
+                name="detailChildren"
+                label="Children of an item"
+                detail="How many levels of the tree below an item its Children block shows open. A chevron opens or folds one row, and the Levels choice in the block changes this setting."
+                keywords="tree levels layers nested children depth"
+            >
+                <Choice
+                    label="Children of an item"
+                    list={CHILD_LEVEL_NAMES}
+                    labels={CHILD_LEVEL_LABEL}
+                    value={CHILD_LEVEL_NAMES.find((name) => CHILD_LEVEL_OF[name] === children.levels)}
+                    onChange={(name) =>
+                        updateSettings({ detailChildren: { ...children, levels: CHILD_LEVEL_OF[name] } })
+                    }
+                />
+            </Setting>
+            <Setting
+                name="detailChildren.closed"
+                label="Closed children"
+                detail="The Children block of an item lists the done and dropped items below it too. Open only in the block changes this setting."
+                keywords="tree done dropped closed open only"
+            >
+                <Switch
+                    aria-label="Closed children"
+                    checked={children.closed}
+                    onCheckedChange={(closed) => updateSettings({ detailChildren: { ...children, closed } })}
+                />
+            </Setting>
             <Setting
                 name="activityTime"
                 label="Times in the activity"
