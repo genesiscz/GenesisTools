@@ -1,18 +1,23 @@
 /**
- * The children of an item in the plan tree, in the manual order, with a bar of how far the work below it is. A child
- * moves by drag, or by Alt and an arrow key on its handle; a new child is added below. The tasks of a handoff keep
- * their slot order, so they are listed without moves.
+ * The children of an item in the plan tree as a tree: every level below it, in the manual order, with a bar of how
+ * far the work below it is. The block shows as many levels open as its Levels choice says, a row opens and folds by
+ * its chevron, "Open only" hides the closed rows, and a find keeps the rows whose title or ref has the words. A row
+ * moves among its siblings by drag, or by Alt and an arrow key on its handle; a new child is added below. The tasks
+ * of a handoff keep their slot order, so they are listed without moves.
  */
 import { InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { ItemPicker as FindItem } from "@app/work/ui/components/pickers";
 import { openPower } from "@app/work/ui/features/power/open";
 import { LinkGraph } from "@app/work/ui/features/views/LinkGraph";
 import { openCreate } from "@app/work/ui/lib/create";
-import { useMove, useWorkWrite } from "@app/work/ui/lib/hooks";
+import { useMove, useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
+import { type ChildLevels, useWorkSettings } from "@app/work/ui/lib/settings";
 import { typeFace } from "@app/work/ui/lib/vocab";
+import { formatCount } from "@genesiscz/utils/format";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
 import {
     DropdownMenu,
@@ -23,19 +28,44 @@ import {
 import { Input } from "@ui/vitrinka/atoms/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
-import { Ellipsis, GripVertical, ListPlus } from "lucide-react";
-import { type DragEvent, useEffect, useRef, useState } from "react";
+import { ChevronRight, Ellipsis, GripVertical, ListPlus, X } from "lucide-react";
+import { type DragEvent, useMemo, useState } from "react";
+import {
+    belowWords,
+    type ChildRow,
+    childTree,
+    levelChoice,
+    levelChoices,
+    siblingRefs,
+    type TreeNode,
+} from "./children-model";
 import { useKeptText } from "./drafts";
 import { childMove, childTypes, type Progress, progressOf } from "./model";
 import { ItemLine } from "./parts";
 
 const DRAG_TYPE = "application/x-work-ref";
+/** Every level below the item: the store's own most. */
+const TREE_DEPTH = 32;
+/** From this many items below it, the block has a find. */
+const FIND_FROM = 10;
+/** The rows a person opened or folded by hand, per item, while the tab lives: a way back to the item finds them. */
+const keptOpen = new Map<string, Record<string, boolean>>();
 
-export function ProgressBar({ progress }: { progress: Progress }) {
+type Side = "before" | "after";
+
+/** Every level below one item, the closed rows too: the Children block draws its tree from it. */
+export function useChildOutline(ref: string | undefined) {
+    return useQuery({
+        ...workQuery("outline", { root: ref ?? "", depth: TREE_DEPTH, closed: true }),
+        enabled: ref !== undefined,
+    });
+}
+
+export function ProgressBar({ progress, deep }: { progress: Progress; deep?: number }) {
     return (
-        <div className="flex items-center gap-2" data-field="rollup">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-field="rollup">
             <div
-                className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--work-wash-strong)]"
+                className="h-1 min-w-24 flex-1 overflow-hidden rounded-full bg-[var(--work-wash-strong)]"
                 role="progressbar"
                 aria-label="Closed below this item"
                 aria-valuemin={0}
@@ -47,145 +77,396 @@ export function ProgressBar({ progress }: { progress: Progress }) {
                     style={{ width: `${Math.round(progress.share * 100)}%` }}
                 />
             </div>
-            {/* The heading counts the direct children; this line counts every item below, and says so (W-14). */}
-            <span className="work-count">
-                {progress.total} {progress.total === 1 ? "item" : "items"} below it, {progress.closed} closed ·{" "}
-                {progress.done} done
-            </span>
+            {/* The heading counts the direct children; this line counts every level below, and names the levels (W-14). */}
+            <span className="work-count min-w-0 shrink text-end">{belowWords(progress, deep)}</span>
         </div>
     );
 }
 
-export function Children({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: string) => void }) {
+/** The rows of the detail's own read, as the first level of a tree, until the read of every level answers. */
+function shownNodes(data: ShowResult): TreeNode[] {
     const item = data.item;
-    const move = useMove(item.project);
+    const none = { total: 0, open: 0, states: {} };
     const stored = data.children.map((child) => child.ref);
-    const signature = stored.join(" ");
-    // The order the person just made, shown until the store's answer replaces the list.
-    const [moved, setMoved] = useState<string[] | null>(null);
-    const [dragging, setDragging] = useState<string | null>(null);
-    const [over, setOver] = useState<{ ref: string; side: "before" | "after" } | null>(null);
+    const slots = (data.members ?? []).filter((member) => !stored.includes(member.ref));
+    const below = (row: ShowResult["children"][number], via: TreeNode["via"]): TreeNode => ({
+        key: `${item.id}>${row.ref}`,
+        ref: row.ref,
+        title: row.title,
+        state: row.state,
+        depth: 1,
+        above: item.id,
+        via,
+        rollup: none,
+        ...(via === "member" && row.slot !== undefined ? { slot: row.slot } : {}),
+    });
 
-    // A new stored order (the signature) replaces the one shown while the move was on its way.
-    useEffect(() => setMoved(null), [signature]);
+    return [
+        {
+            key: item.id,
+            ref: item.id,
+            title: item.title,
+            state: item.state,
+            depth: 0,
+            above: null,
+            via: "root",
+            rollup: data.rollup ?? none,
+        },
+        ...slots.map((member) => below(member, "member")),
+        ...data.children.map((child) => below(child, "parent")),
+    ];
+}
 
-    const order = moved ?? stored;
-    // Drag-over redraws this on every move, so the children are looked up, not searched.
-    const byRef = new Map(data.children.map((child) => [child.ref, child]));
-    const rows = order.flatMap((ref) => byRef.get(ref) ?? []);
-    const progress = progressOf(data.rollup);
-    // The store lists an epic's children as its members too; only the members that are no child are new here.
-    const members = (data.members ?? []).filter((member) => !byRef.has(member.ref));
+interface TreeHandle {
+    /** Some row has rows under it, so every row keeps the chevron's place and the titles of a level line up. */
+    parents: boolean;
+    /** A find is on: every found row's path is open, and a chevron folds nothing. */
+    finding: boolean;
+    drag: { ref: string; above: string } | null;
+    over: { key: string; side: Side } | null;
+    setDrag: (drag: { ref: string; above: string } | null) => void;
+    setOver: (over: { key: string; side: Side } | null) => void;
+    place: (row: { ref: string; above: string }, target: string, side: Side) => void;
+    toggle: (row: ChildRow) => void;
+    onOpenItem: (ref: string) => void;
+}
 
-    const place = (ref: string, target: string, side: "before" | "after"): void => {
-        const step = childMove(order, ref, target, side);
+/** One list of the tree. A drag that no row of it takes leaves no drop line. */
+function TreeList({ rows, label, handle }: { rows: readonly ChildRow[]; label: string; handle: TreeHandle }) {
+    return (
+        <ul
+            className="flex flex-col"
+            aria-label={label}
+            onDragOver={() => {
+                if (handle.over !== null) {
+                    handle.setOver(null);
+                }
+            }}
+            onDragLeave={(event) => {
+                const next = event.relatedTarget;
 
-        if (step === null) {
-            return;
-        }
+                if (!(next instanceof Node) || !event.currentTarget.contains(next)) {
+                    handle.setOver(null);
+                }
+            }}
+        >
+            {rows.map((row) => (
+                <Branch key={row.key} row={row} siblings={rows} handle={handle} />
+            ))}
+        </ul>
+    );
+}
 
-        const rest = order.filter((entry) => entry !== ref);
-        const at = rest.indexOf(target) + (side === "after" ? 1 : 0);
-        setMoved([...rest.slice(0, at), ref, ...rest.slice(at)]);
-        move.mutate(step, { onError: () => setMoved(null) });
+/** A row of the tree with the rows under it. It takes the drop of a sibling: above its own line, or after its rows. */
+function Branch({ row, siblings, handle }: { row: ChildRow; siblings: readonly ChildRow[]; handle: TreeHandle }) {
+    const { drag, over } = handle;
+    const movers = siblings.filter((sibling) => !sibling.member);
+    const at = movers.findIndex((sibling) => sibling.key === row.key);
+    const takes = drag !== null && !row.member && drag.above === row.above && drag.ref !== row.ref;
+    // The row's own line decides the side, so a pointer over the rows under it means "after it".
+    const sideOf = (event: DragEvent<HTMLLIElement>): Side => {
+        const line = (event.currentTarget.firstElementChild ?? event.currentTarget).getBoundingClientRect();
+        return event.clientY < line.top + line.height / 2 ? "before" : "after";
     };
 
-    const sideOf = (event: DragEvent<HTMLElement>): "before" | "after" => {
-        const box = event.currentTarget.getBoundingClientRect();
-        return event.clientY < box.top + box.height / 2 ? "before" : "after";
+    return (
+        <li
+            className={cn(
+                "border-y border-transparent",
+                drag?.ref === row.ref && "opacity-50",
+                over?.key === row.key && over.side === "before" && "border-t-[var(--primary)]",
+                over?.key === row.key && over.side === "after" && "border-b-[var(--primary)]"
+            )}
+            data-level={row.level}
+            onDragOver={(event) => {
+                if (!takes) {
+                    return;
+                }
+
+                event.preventDefault();
+                event.stopPropagation();
+                const side = sideOf(event);
+
+                if (over?.key !== row.key || over.side !== side) {
+                    handle.setOver({ key: row.key, side });
+                }
+            }}
+            onDrop={(event) => {
+                if (!takes || drag === null) {
+                    return;
+                }
+
+                event.preventDefault();
+                event.stopPropagation();
+                handle.place(drag, row.ref, sideOf(event));
+                handle.setOver(null);
+                handle.setDrag(null);
+            }}
+        >
+            <div className="flex items-center gap-1">
+                {row.member ? (
+                    movers.length > 0 && <span className="work-glyph" aria-hidden="true" />
+                ) : (
+                    <button
+                        type="button"
+                        draggable
+                        className="work-glyph cursor-grab text-muted-foreground hover:text-foreground"
+                        aria-label={`Move ${row.title} among the rows of its level. Drag it, or press Alt with the up or down arrow`}
+                        onDragStart={(event) => {
+                            event.dataTransfer.setData(DRAG_TYPE, row.ref);
+                            event.dataTransfer.effectAllowed = "move";
+                            handle.setDrag({ ref: row.ref, above: row.above });
+                        }}
+                        onDragEnd={() => {
+                            handle.setDrag(null);
+                            handle.setOver(null);
+                        }}
+                        onKeyDown={(event) => {
+                            if (!event.altKey) {
+                                return;
+                            }
+
+                            if (event.key === "ArrowUp" && at > 0) {
+                                event.preventDefault();
+                                handle.place(row, movers[at - 1].ref, "before");
+                            }
+
+                            if (event.key === "ArrowDown" && at < movers.length - 1) {
+                                event.preventDefault();
+                                handle.place(row, movers[at + 1].ref, "after");
+                            }
+                        }}
+                    >
+                        <GripVertical className="size-3.5" />
+                    </button>
+                )}
+                {handle.parents &&
+                    (row.below > 0 ? (
+                        <button
+                            type="button"
+                            className="work-glyph rounded text-muted-foreground hover:bg-[var(--work-wash)] hover:text-foreground disabled:pointer-events-none"
+                            aria-expanded={row.open}
+                            aria-label={`${row.open ? "Hide" : "Show"} the ${formatCount(row.below, "item")} under ${row.title}`}
+                            disabled={handle.finding}
+                            onClick={() => handle.toggle(row)}
+                        >
+                            <ChevronRight
+                                className={cn("size-3.5 motion-safe:transition-transform", row.open && "rotate-90")}
+                                aria-hidden="true"
+                            />
+                        </button>
+                    ) : (
+                        <span className="work-glyph" aria-hidden="true" />
+                    ))}
+                <div className={cn("min-w-0 flex-1", row.path && "opacity-60")}>
+                    <ItemLine
+                        itemRef={row.ref}
+                        known={row}
+                        onOpenItem={handle.onOpenItem}
+                        trailing={
+                            <>
+                                {row.slot !== undefined && <span className="work-ref">{row.slot}</span>}
+                                {row.progress !== null && (
+                                    <span className="work-count" data-field="row-progress">
+                                        {row.progress.closed} of {row.progress.total} closed
+                                    </span>
+                                )}
+                            </>
+                        }
+                    />
+                </div>
+            </div>
+            {row.rows.length > 0 && (
+                <ul className="flex flex-col ps-6">
+                    {row.rows.map((under) => (
+                        <Branch key={under.key} row={under} siblings={row.rows} handle={handle} />
+                    ))}
+                </ul>
+            )}
+        </li>
+    );
+}
+
+const LEVEL_LABEL: Record<ChildLevels, string> = { 1: "1", 2: "2", 3: "3", all: "All" };
+
+export function Children({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: string) => void }) {
+    // An item's find, hand-opened rows and drag are its own: another item starts clean.
+    return <ChildBlock key={data.item.id} data={data} onOpenItem={onOpenItem} />;
+}
+
+function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: string) => void }) {
+    const item = data.item;
+    const move = useMove(item.project);
+    const [settings, setSettings] = useWorkSettings(item.project);
+    const prefs = settings.detailChildren;
+    const outline = useChildOutline(item.id);
+    const read = outline.data?.nodes;
+    const [find, setFind] = useState("");
+    const [opened, setOpened] = useState<Record<string, boolean>>(() => keptOpen.get(item.id) ?? {});
+    const [drag, setDrag] = useState<{ ref: string; above: string } | null>(null);
+    const [over, setOver] = useState<{ key: string; side: Side } | null>(null);
+    const nodes = useMemo(() => read ?? shownNodes(data), [read, data]);
+    // Until every level is read, a closed row cannot say whether something open hangs below it: it stays.
+    const closed = prefs.closed || read === undefined;
+    const tree = useMemo(
+        () => childTree(nodes, { levels: prefs.levels, closed, find, opened }),
+        [nodes, prefs.levels, closed, find, opened]
+    );
+    const stored = useMemo(() => new Set(data.children.map((child) => child.ref)), [data.children]);
+    // The store lists an epic's children as its members too; only the members that are no child are a list of their own.
+    const kids = tree.rows.filter((row) => !row.member || stored.has(row.ref));
+    const members = tree.rows.filter((row) => row.member && !stored.has(row.ref));
+    const progress = progressOf(data.rollup);
+    const choices = levelChoices(tree.deep);
+    const picked = levelChoice(prefs.levels, tree.deep);
+    const finding = tree.found !== null;
+    const below = nodes.length - 1;
+
+    const showLevels = (levels: ChildLevels): void => {
+        // The new levels are the tree's new start: what a hand opened or folded under the old ones goes.
+        keptOpen.delete(item.id);
+        setOpened({});
+        setSettings({ detailChildren: { ...prefs, levels } });
+    };
+
+    const handle: TreeHandle = {
+        parents: tree.deep > 1,
+        finding,
+        drag,
+        over,
+        setDrag,
+        setOver,
+        place: (row, target, side) => {
+            const step = childMove(siblingRefs(nodes, row.above), row.ref, target, side);
+
+            if (step !== null) {
+                move.mutate(step);
+            }
+        },
+        toggle: (row) =>
+            setOpened((before) => {
+                const next = { ...before, [row.key]: !row.open };
+                keptOpen.set(item.id, next);
+                return next;
+            }),
+        onOpenItem,
     };
 
     return (
         <div className="flex flex-col gap-2" data-section="children">
-            {progress !== null && <ProgressBar progress={progress} />}
-            {rows.length === 0 ? null : (
-                <ul className="flex flex-col" aria-label="Children">
-                    {rows.map((child, index) => (
-                        <li
-                            key={child.ref}
-                            className={cn(
-                                "flex items-center gap-1 border-y border-transparent",
-                                dragging === child.ref && "opacity-50",
-                                over?.ref === child.ref && over.side === "before" && "border-t-[var(--primary)]",
-                                over?.ref === child.ref && over.side === "after" && "border-b-[var(--primary)]"
+            {progress !== null && <ProgressBar progress={progress} deep={read === undefined ? undefined : tree.deep} />}
+            {(below >= FIND_FROM || choices.length > 0 || (progress?.closed ?? 0) > 0) && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1" data-field="tree-controls">
+                    {below >= FIND_FROM && (
+                        <span className="flex min-w-40 flex-1 items-center gap-1">
+                            <Input
+                                size="sm"
+                                className="min-w-0 flex-1"
+                                value={find}
+                                aria-label="Find in the items below it, by title or ref"
+                                placeholder={`Find in these ${formatCount(below, "item")}`}
+                                onChange={(event) => setFind(event.target.value)}
+                                onKeyDown={(event) => {
+                                    // Escape empties a find first; an empty field leaves the key to the panel.
+                                    if (event.key === "Escape" && find !== "") {
+                                        event.preventDefault();
+                                        event.stopPropagation();
+                                        setFind("");
+                                    }
+                                }}
+                            />
+                            {tree.found !== null && (
+                                <>
+                                    <span className="work-count" aria-live="polite">
+                                        {tree.found} found
+                                    </span>
+                                    <button
+                                        type="button"
+                                        className="work-glyph rounded text-muted-foreground hover:bg-[var(--work-wash)] hover:text-foreground"
+                                        aria-label="Clear the find"
+                                        onClick={() => setFind("")}
+                                    >
+                                        <X className="size-3.5" aria-hidden="true" />
+                                    </button>
+                                </>
                             )}
-                            onDragOver={(event) => {
-                                if (dragging === null) {
-                                    return;
-                                }
-
-                                event.preventDefault();
-                                setOver({ ref: child.ref, side: sideOf(event) });
-                            }}
-                            onDragLeave={() => setOver(null)}
-                            onDrop={(event) => {
-                                event.preventDefault();
-                                const ref = event.dataTransfer.getData(DRAG_TYPE) || dragging;
-
-                                if (ref) {
-                                    place(ref, child.ref, sideOf(event));
-                                }
-
-                                setOver(null);
-                                setDragging(null);
-                            }}
+                        </span>
+                    )}
+                    {choices.length > 0 && (
+                        <span className="flex items-center gap-0.5" role="group" aria-label="Levels that show open">
+                            <span className="pe-1 text-xs text-muted-foreground">Levels</span>
+                            {choices.map((levels) => (
+                                <button
+                                    key={levels}
+                                    type="button"
+                                    className="work-link px-1.5 py-0.5 text-xs disabled:opacity-50"
+                                    aria-pressed={!finding && picked === levels}
+                                    disabled={finding}
+                                    title={
+                                        finding
+                                            ? "A find shows the found rows of every level"
+                                            : levels === "all"
+                                              ? `Every level (${tree.deep})`
+                                              : `${formatCount(levels, "level")} open`
+                                    }
+                                    onClick={() => showLevels(levels)}
+                                >
+                                    {LEVEL_LABEL[levels]}
+                                </button>
+                            ))}
+                        </span>
+                    )}
+                    {(progress?.closed ?? 0) > 0 && (
+                        <button
+                            type="button"
+                            className="work-link px-1.5 py-0.5 text-xs"
+                            aria-pressed={!prefs.closed}
+                            title={
+                                prefs.closed ? "Hide the done and dropped items" : "Show the done and dropped items too"
+                            }
+                            onClick={() => setSettings({ detailChildren: { ...prefs, closed: !prefs.closed } })}
                         >
+                            Open only
+                        </button>
+                    )}
+                </div>
+            )}
+            {kids.length > 0 && <TreeList rows={kids} label="Children" handle={handle} />}
+            {tree.rows.length === 0 && below > 0 && (
+                <p className="m-0 text-xs text-muted-foreground" data-field="tree-empty">
+                    {finding ? (
+                        `No title or ref below it has "${find.trim()}".`
+                    ) : (
+                        <>
+                            Every item below it is closed.{" "}
                             <button
                                 type="button"
-                                draggable
-                                className="work-glyph cursor-grab text-muted-foreground hover:text-foreground"
-                                aria-label={`Move ${child.title}. Drag it, or press Alt with the up or down arrow`}
-                                onDragStart={(event) => {
-                                    event.dataTransfer.setData(DRAG_TYPE, child.ref);
-                                    event.dataTransfer.effectAllowed = "move";
-                                    setDragging(child.ref);
-                                }}
-                                onDragEnd={() => {
-                                    setDragging(null);
-                                    setOver(null);
-                                }}
-                                onKeyDown={(event) => {
-                                    if (!event.altKey) {
-                                        return;
-                                    }
-
-                                    if (event.key === "ArrowUp" && index > 0) {
-                                        event.preventDefault();
-                                        place(child.ref, rows[index - 1].ref, "before");
-                                    }
-
-                                    if (event.key === "ArrowDown" && index < rows.length - 1) {
-                                        event.preventDefault();
-                                        place(child.ref, rows[index + 1].ref, "after");
-                                    }
-                                }}
+                                className="work-link px-1.5 py-0.5 text-xs"
+                                onClick={() => setSettings({ detailChildren: { ...prefs, closed: true } })}
                             >
-                                <GripVertical className="size-3.5" />
+                                Show closed
                             </button>
-                            <div className="min-w-0 flex-1">
-                                <ItemLine itemRef={child.ref} known={child} onOpenItem={onOpenItem} />
-                            </div>
-                        </li>
-                    ))}
-                </ul>
+                        </>
+                    )}
+                </p>
+            )}
+            {outline.data?.truncated === true && (
+                <p className="m-0 text-xs text-muted-foreground">
+                    The tree is cut after {formatCount(below, "item")}. The project's tree view shows the rest.
+                </p>
             )}
             <InlineError error={move.error} onRetry={retryOf(move)} typed={false} />
+            <InlineError error={outline.error} verb="read" typed={false} onRetry={() => void outline.refetch()} />
             {members.length > 0 && (
                 <div className="flex flex-col" data-field="members">
                     <p className="text-xs text-muted-foreground">
                         {item.type === "handoff" ? "Tasks of this handoff, in slot order" : "Members"}
                     </p>
-                    {members.map((member) => (
-                        <ItemLine
-                            key={member.ref}
-                            itemRef={member.ref}
-                            known={member}
-                            onOpenItem={onOpenItem}
-                            trailing={
-                                member.slot !== undefined ? <span className="work-ref">{member.slot}</span> : null
-                            }
-                        />
-                    ))}
+                    <TreeList
+                        rows={members}
+                        label={item.type === "handoff" ? "Tasks of this handoff" : "Members"}
+                        handle={handle}
+                    />
                 </div>
             )}
             {item.type === "epic" && (data.members ?? []).length > 1 && (

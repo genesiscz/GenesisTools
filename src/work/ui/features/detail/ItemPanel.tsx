@@ -47,7 +47,7 @@ import {
     useSyncExternalStore,
 } from "react";
 import { Activity } from "./Activity";
-import { ChildActions, Children } from "./Children";
+import { ChildActions, Children, useChildOutline } from "./Children";
 import { revConflictOf } from "./conflict";
 import { useDraft } from "./drafts";
 import { EditPlacesProvider } from "./edit-place";
@@ -276,6 +276,8 @@ function useDrawerWidth(on: boolean): DrawerSizing {
 
 export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps) {
     const shown = useItem(itemRef);
+    // The levels below the item are read beside the item, so its Children block draws its tree with the first paint.
+    useChildOutline(itemRef);
     const inBrowser = useInBrowser();
     const close = onClose ?? noop;
     const data = shown.data;

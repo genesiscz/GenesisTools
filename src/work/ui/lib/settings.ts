@@ -24,6 +24,9 @@ import { z } from "zod/mini";
 export const WORK_LOOKS = ["native", "vitrinka"] as const;
 export const WORK_DENSITIES = ["compact", "comfortable"] as const;
 export const DETAIL_PLACEMENTS = ["drawer", "page", "modal"] as const;
+/** The levels of the tree below an item that its Children block shows open. */
+export const CHILD_LEVELS = [1, 2, 3, "all"] as const;
+export type ChildLevels = (typeof CHILD_LEVELS)[number];
 export const BOARD_CARD_FIELDS = ["type", "ref", "severity", "worker", "tags", "due", "parent", "progress"] as const;
 export const GRID_COLUMNS = [
     "type",
@@ -102,6 +105,14 @@ const settingsShape = {
     showClosed: z.catch(z.boolean(), false),
     /** How many levels of the tree are open at first. */
     treeOpenLevels: z.catch(z.int().check(z.minimum(0), z.maximum(8)), 2),
+    /** The Children block of an item: the levels of its tree that show open, and whether closed items are listed. */
+    detailChildren: z.catch(
+        z.object({
+            levels: z.catch(z.literal([...CHILD_LEVELS]), 2),
+            closed: z.catch(z.boolean(), true),
+        }),
+        { levels: 2, closed: true }
+    ),
     /** A quiet toast when another session or the CLI changes an item on screen. */
     toastOnRemoteChange: z.catch(z.boolean(), true),
     /** Ask before an item is dropped. */
@@ -316,6 +327,8 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
         "What Escape or a click outside does to a New item dialog with typed words: close it and keep the words for the next New, or ask first. Cancel always throws them away.",
     showClosed: "Show done and dropped items when the address does not say.",
     treeOpenLevels: "How many levels of the tree are open when a project opens.",
+    detailChildren:
+        "The Children block of an item: how many levels of the tree below it show open, and whether done and dropped items are listed. The block's own Levels and Open only change the same setting.",
     toastOnRemoteChange: "A short note when another session or the CLI changes an item on screen.",
     confirmDrop: "Ask for a reason before an item is dropped.",
     boardCardFields: "The fields a board card shows.",
