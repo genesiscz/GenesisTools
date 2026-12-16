@@ -282,3 +282,21 @@ describe("per-line speaker evidence", () => {
         expect(statusAfter({ line: quiet(0.9) })).toEqual(["suggested", undefined]);
     });
 });
+
+test("a zero threshold keeps a disputed indicator out of the anchors and two observations of it are one event", () => {
+    const ordinary = evaluate(scene([callLine(7, 0)]), 0);
+    expect([...ordinary.seeds]).toEqual([[7, eli]]);
+    const disputed = evaluate(scene([{ ...callLine(7, 0), micShare: 0.2 }]), 0);
+    expect([...disputed.seeds]).toEqual([]);
+    // The future evidence report must preserve the identity of the event that
+    // a caption and a tile describe. This is a corruption control on reports.
+    const platform = { source: "platform", event: "call-7", at: 0, person: eli };
+    const views = [
+        { ...platform, view: "tile" },
+        { ...platform, view: "caption" },
+    ];
+    const independent = new Set(views.map((v) => [v.source, v.event, v.at].join("/")));
+    const inflated = (claimed: number) => claimed > independent.size;
+    expect(inflated(views.length)).toBe(true);
+    expect(inflated(ordinary.seeds.size)).toBe(false);
+});
