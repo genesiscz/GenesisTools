@@ -109,6 +109,12 @@ Benchmark `scripts/benchmarks/meetings/speaker-precision.ts`.
 | --- | --- | --- | --- | --- |
 | 0050 | [Count agreeing speaker findings once per kind of evidence](0050-agreeing-evidence.md) | Accepted | 2026-11-25 | Speaker precision measurement |
 
+## Meeting completion
+
+| Number | Decision | Status | Date | Source |
+| --- | --- | --- | --- | --- |
+| 0062 | [Run one meeting plan and publish its result under a recoverable intent](0062-meetings-finish-intent.md) | Accepted | 2026-12-16 | Local automatic and three-pass completion |
+
 ## Pairing and publishing
 
 | Number | Decision | Status | Date | Source |

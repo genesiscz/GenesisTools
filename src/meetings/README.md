@@ -117,6 +117,34 @@ tools meetings finish "$meeting" --intent "$(uuidgen)" --mode three-pass --json
 tools meetings finish "$meeting" --intent "$(uuidgen)" --mode three-pass --review review.json --json
 ```
 
+The two modes share the same speaker and term proposals. A three-pass response is independent
+evidence. It does not enroll a voice or silently confirm a proposed owner. Both modes use local
+extracts. A missing owner can leave an action unassigned. A screen spelling is a lead until a
+person confirms the exact occurrence. Ordinary `suggest` and manual polishing remain available.
+
+### After a voice correction
+
+Use `tools meetings voices corrections "$meeting" --json` to compare tentative voice suggestions
+with their recorded support. Older items without that evidence are reported as unavailable. A change
+to a compatible rival can make a suggestion stale even when the displayed person has not changed.
+Use the returned comparison key and item ID to withdraw one stale suggestion through the decision journal.
+
+```bash
+tools meetings voices corrections "$meeting" --item "$item" --apply "$key" --json
+```
+
+By default comparisons run on request. The optional
+`global.speakerLabels.voice.prepareCorrectionDrafts` setting prepares private local proposals during
+job discovery. It does not change a published document or confirm a different person.
+
+### Comparing local implementations
+
+From the repository root, run `bun scripts/benchmarks/meetings/regression.ts self-test` on macOS.
+The harness runs independent private processes, checks known corruptions and never selects a default.
+Run `bun scripts/benchmarks/meetings/regression.ts probe --out "$new_report"` for a controlled
+overlap. The generated signal checks which samples a selector keeps. It cannot establish how well
+a recognizer identifies a person. A missing reference backend is reported as unavailable.
+
 ## Permanent source audio
 
 `source-audio/` inside each meeting record holds verified, content-addressed source media. The record stores its source ID, source meeting ID, SHA256, byte count, saved time and path under `audio.sources`. `show` prints the hash, `list` marks preserved audio, and the native list shows Audio preserved. These files are independent of screen recordings. Capture retention and automatic cleanup presets keep them. Explicit deletion of a meeting remains a separate user action.
