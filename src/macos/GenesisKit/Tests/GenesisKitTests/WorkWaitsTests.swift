@@ -385,7 +385,7 @@ extension WorkWaitsTests {
         request.usesLanguageCorrection = false
         try recognizeText(in: try XCTUnwrap(bitmap.cgImage), with: request)
         let drawn = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-        for expected in ["me", "Clear", "alice", "Assign to me", "Snoozed", "Snoozed until Dec 15", "Move the snooze",
+        for expected in ["Owner", "Clear", "alice", "Assign to me", "Snoozed", "Snoozed until Dec 15", "Move the snooze",
                          "Unsnooze now", "Outside blockers", "GitLab MR", "acme/shop", "The API change lands first",
                          "Design sign-off", "Add blocker"] {
             XCTAssertTrue(drawn.contains(expected), "missing \(expected) in:\n\(drawn)")
@@ -472,5 +472,229 @@ extension WorkWaitsTests {
         let flag = try JSONDecoder().decode(WorkMachineReply.self, from: Data(#"{"path":"reminders.due.enabled","from":true,"to":false,"file":"/x"}"#.utf8))
         XCTAssertEqual(flag.from.machine, .flag(true))
         XCTAssertEqual(flag.to.machine, .flag(false))
+    }
+}
+
+
+// MARK: - The session picker, and typed text that survives (work UX round 4, P6)
+
+/// A source that answers the reads a write needs and records every write. Its sessions are invented; no test names a
+/// real session.
+@MainActor
+private final class PickerFixtureSource: WorkSource {
+    var performed: [WorkScreenAction] = []
+
+    func projects() async throws -> [String] { ["App"] }
+    func snapshot(project: String) async throws -> WorkSnapshotValue {
+        WorkSnapshotValue(project: project, containers: [], triage: [])
+    }
+    func detail(ref: String) async throws -> WorkItemDetail { throw WorkSourceError("No fixture item \(ref)") }
+    func notify(project: String) async throws -> [WorkNotifyRow] { [] }
+    func perform(_ action: WorkScreenAction, project: String) async throws -> WorkActionOutcome {
+        performed.append(action)
+        return WorkActionOutcome(ok: true, message: action.done)
+    }
+    func changes() -> AsyncStream<WorkSourceEvent> { AsyncStream { _ in } }
+}
+
+private enum PickerFixture {
+    static let now = Date()
+    static let badge = WorkSessionValue(sessionId: "11111111-aaaa-4bbb-8ccc-000000000001", harness: "claude-code",
+                                        harnessLabel: "Claude Code", title: "Wire the badge", project: "App",
+                                        lastAt: now.addingTimeInterval(-600), live: true, projects: ["App"])
+    static let sync = WorkSessionValue(sessionId: "22222222-aaaa-4bbb-8ccc-000000000002", harness: "codex",
+                                       harnessLabel: "Codex", title: "Fix the sync", project: "App",
+                                       lastAt: now.addingTimeInterval(-60), live: true, projects: ["App"])
+    static let review = WorkSessionValue(sessionId: "33333333-aaaa-4bbb-8ccc-000000000003", harness: "claude-code",
+                                         harnessLabel: "Claude Code", title: "Old review", project: "App",
+                                         lastAt: now.addingTimeInterval(-3 * 86_400), live: false, projects: ["App"])
+    static let elsewhere = WorkSessionValue(sessionId: "44444444-aaaa-4bbb-8ccc-000000000004", harness: "codex",
+                                            title: "Another project", project: "Other", live: true, projects: ["Other"])
+    static let sessions = [review, badge, sync, elsewhere]
+}
+
+/// Holds which item the field shows, as the inspector does with `.id(ref)`.
+@MainActor
+private final class ShownItem: ObservableObject {
+    @Published var ref = "w_draft0001"
+}
+
+private struct InlineDraftHost: View {
+    @ObservedObject var shown: ShownItem
+    let context: WorkEditContext
+
+    var body: some View {
+        WorkInlineText(value: "The API lands", empty: "Add what exactly it waits for",
+                       label: "What exactly it waits for", identifier: "work.detail.wait.note", ref: shown.ref) { _ in true }
+            .id(shown.ref)
+            .padding(12)
+            .frame(width: 380, alignment: .topLeading)
+            .environment(\.workEditContext, context)
+            .environment(\.colorScheme, .dark)
+    }
+}
+
+@MainActor
+extension WorkWaitsTests {
+    /// Two live sessions (the most recent first), then the old one, then the people, then the roles; a person named
+    /// twice in two spellings is one row, a worker label of a known session is that session, and another project's
+    /// session is left out. A typed name that is none of them is the last row.
+    func testThePickerListsTheLiveSessionsThenTheOldOneThenPeopleAndATypedName() {
+        let rows = WorkSessionPicker.choices(sessions: PickerFixture.sessions,
+                                             people: ["dana", "Dana", "claude-code 33333333", "me"], current: nil,
+                                             project: "App", query: "").rows
+        XCTAssertEqual(rows.map(\.group), [.live, .live, .sessions, .people, .roles, .roles, .roles, .roles])
+        XCTAssertEqual(rows.prefix(3).map(\.value), [PickerFixture.sync.sessionId, PickerFixture.badge.sessionId,
+                                                     PickerFixture.review.sessionId])
+        XCTAssertEqual(rows.prefix(4).map(\.face.name), ["Fix the sync", "Wire the badge", "Old review", "dana"])
+        XCTAssertEqual(rows.suffix(4).map(\.value), ["owner", "lead", "worker", "poster"])
+        XCTAssertFalse(rows.contains { $0.face.sessionId == PickerFixture.elsewhere.sessionId }, "another project's session")
+
+        let typed = WorkSessionPicker.choices(sessions: PickerFixture.sessions, people: ["dana"], current: nil,
+                                              project: "App", query: "alice").rows
+        XCTAssertEqual(typed.map(\.group), [.typed])
+        XCTAssertEqual(typed.map(\.value), ["alice"], "a typed name that is no session and no person stays a pick")
+        let found = WorkSessionPicker.choices(sessions: PickerFixture.sessions, people: ["dana"], current: nil,
+                                              project: "App", query: "dana").rows
+        XCTAssertEqual(found.map(\.group), [.people], "a typed name that is a person offers that person, not a copy")
+        let bySync = WorkSessionPicker.choices(sessions: PickerFixture.sessions, people: [], current: nil,
+                                               project: "App", query: "sync").rows
+        XCTAssertEqual(bySync.first?.value, PickerFixture.sync.sessionId, "typing finds a session by its title")
+
+        let labels = WorkSessionPicker.choices(sessions: PickerFixture.sessions, people: [], current: nil,
+                                               project: "App", query: "", stores: .label).rows
+        XCTAssertEqual(labels.first?.value, "codex 22222222", "who an item waits for stores the worker label")
+        let assigned = WorkSessionPicker.choices(sessions: PickerFixture.sessions, people: [], current: "dana",
+                                                 project: "App", query: "").rows
+        XCTAssertEqual(assigned.first?.group, .nobody, "Nobody comes first while somebody is picked")
+        XCTAssertTrue(assigned.contains { $0.group == .people && $0.value == "dana" }, "the picked name is a row")
+        XCTAssertEqual(WorkSessionPicker.people(["dana", "alice", "Dana", "bob", "alice", "dana"]), ["dana", "alice", "bob"])
+    }
+
+    /// Up, Down and Return in a window that never becomes key: Return with nothing typed picks nothing, typing finds a
+    /// session, Return picks it, and the assignee edit it makes sends the whole session id to the source.
+    func testThePickerPicksWithTheKeysAndAPickedSessionIsSentAsTheAssignee() async throws {
+        let source = PickerFixtureSource()
+        let model = WorkScreenModel(source: source)
+        model.project = "App"
+        var picks: [String?] = []
+        var closed = 0
+        let picker = WorkSessionPicker(sessions: PickerFixture.sessions, people: ["dana"], current: nil, project: "App",
+                                       cancel: { closed += 1 }) { picks.append($0) }
+        let window = QuietWindow(AnyView(picker.environment(\.colorScheme, .dark)), size: NSSize(width: 360, height: 480))
+        defer { window.close() }
+        window.claimKey()
+        await window.settle(0.4)
+        XCTAssertNotNil(window.editingText, "the find field takes the keys when the picker opens")
+        window.press(.returnKey)
+        await window.settle(0.1)
+        XCTAssertTrue(picks.isEmpty, "Return with nothing typed picks nothing")
+        window.type("badge")
+        await window.settle(0.2)
+        window.press(.down)
+        await window.settle(0.1)
+        window.press(.returnKey)
+        await window.settle(0.1)
+        XCTAssertEqual(picks, [PickerFixture.badge.sessionId], "Return picks the highlighted session")
+        window.press(.escape)
+        await window.settle(0.1)
+        XCTAssertEqual(closed, 1, "Esc closes the picker")
+
+        let edit = WorkItemEdit(assignee: WorkAssigneeBlock.assignee(picks.first ?? nil))
+        let saved = await model.write(.edit(ref: "w_assign0001", edit: edit), undo: nil)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(source.performed, [.edit(ref: "w_assign0001",
+                                                edit: WorkItemEdit(assignee: .set(PickerFixture.badge.sessionId)))])
+        let params = try LiveWorkSource.editParams(ref: "w_assign0001", edit: edit, project: "App")
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(params)) as? [String: Any])
+        XCTAssertEqual(sent["assignee"] as? String, PickerFixture.badge.sessionId)
+        XCTAssertEqual(WorkAssigneeBlock.assignee(nil), .clear, "Nobody clears the assignee")
+    }
+
+    /// A half-typed edit waits in the drafts while another item shows, comes back open with a line that says from
+    /// when, and Esc throws it away.
+    func testAnInlineDraftComesBackAfterAnotherItemWasShownAndEscThrowsItAway() async throws {
+        let model = WorkScreenModel(source: PickerFixtureSource())
+        let drafts = WorkItemInspectorDrafts()
+        let context = WorkEditContext(model: model, drafts: drafts, sessions: [])
+        let field = "work.detail.wait.note"
+        drafts.setInline("The API lands after the review", "w_draft0001", field, saved: "The API lands")
+        let shown = ShownItem()
+        let window = QuietWindow(AnyView(InlineDraftHost(shown: shown, context: context)), size: NSSize(width: 380, height: 200))
+        defer { window.close() }
+        window.claimKey()
+        await window.settle(0.4)
+        XCTAssertEqual(window.editingText?.string, "The API lands after the review", "the kept edit opens the field")
+        window.type(" today")
+        await window.settle(0.1)
+        XCTAssertEqual(drafts.inline("w_draft0001", field), "The API lands after the review today", "each key is kept")
+
+        shown.ref = "w_draft0002"
+        await window.settle(0.3)
+        XCTAssertNil(window.editingText, "another item's field is at rest")
+        XCTAssertNil(drafts.inline("w_draft0002", field))
+        shown.ref = "w_draft0001"
+        await window.settle(0.4)
+        XCTAssertEqual(window.editingText?.string, "The API lands after the review today", "the edit comes back")
+        let content = try XCTUnwrap(window.window.contentView)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try recognizeText(in: try XCTUnwrap(HostedShot.bitmap(content)?.cgImage), with: request)
+        let drawn = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        XCTAssertTrue(drawn.contains("Not saved yet"), "a line says the edit waits: \(drawn)")
+
+        window.press(.escape)
+        await window.settle(0.2)
+        XCTAssertNil(drafts.inline("w_draft0001", field), "Esc throws the kept edit away")
+        XCTAssertNil(window.editingText, "Esc closes the field")
+    }
+
+    /// The create sheet keeps typed words at once, so Esc closes it and the next opening shows them with its line;
+    /// Cancel throws them away.
+    func testACreateDraftSurvivesACloseAndDiesOnCancel() async throws {
+        let model = WorkScreenModel(source: PickerFixtureSource())
+        let drafts = WorkItemInspectorDrafts()
+        var closed = 0
+        let size = NSSize(width: 480, height: 720)
+        let first = QuietWindow(AnyView(WorkCreateSheet(model: model, item: WorkNewItem(project: "App"), drafts: drafts) {
+            closed += 1
+        }.environment(\.colorScheme, .dark)), size: size)
+        first.claimKey()
+        await first.settle(0.5)
+        XCTAssertNotNil(first.editingText, "the title takes the keys when the sheet opens")
+        first.type("Fix the login")
+        await first.settle(0.2)
+        XCTAssertEqual(drafts.createDraft?.item.title, "Fix the login", "typed words are kept at once")
+        first.press(.escape)
+        await first.settle(0.2)
+        XCTAssertEqual(closed, 1, "Esc closes the sheet")
+        XCTAssertEqual(drafts.createDraft?.item.title, "Fix the login", "Esc keeps the typed words")
+        first.close()
+        XCTAssertEqual(WorkCreateSheet.opening(WorkNewItem(project: "App"), kept: drafts.createDraft).item.title,
+                       "Fix the login", "the next opening starts from the kept words")
+
+        FrameProbe.reset()
+        FrameProbe.enabled = true
+        defer { FrameProbe.enabled = false; FrameProbe.reset() }
+        let again = QuietWindow(AnyView(WorkCreateSheet(model: model, item: WorkNewItem(project: "App"), drafts: drafts) {
+            closed += 1
+        }.environment(\.colorScheme, .dark)), size: size)
+        defer { again.close() }
+        again.claimKey()
+        await again.settle(0.5)
+        XCTAssertEqual(again.editingText?.string, "Fix the login", "the title field holds the kept words")
+        let content = try XCTUnwrap(again.window.contentView)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try recognizeText(in: try XCTUnwrap(HostedShot.bitmap(content)?.cgImage), with: request)
+        let drawn = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        XCTAssertTrue(drawn.contains("Not created yet"), "a line says the words were kept: \(drawn)")
+        let cancel = try XCTUnwrap(FrameProbe.frames["work.create.cancel"], "the Cancel button")
+        await again.click(at: NSPoint(x: cancel.midX, y: size.height - cancel.midY))
+        await again.settle(0.2)
+        XCTAssertEqual(closed, 2, "Cancel closes the sheet")
+        XCTAssertNil(drafts.createDraft, "Cancel throws the typed words away")
     }
 }

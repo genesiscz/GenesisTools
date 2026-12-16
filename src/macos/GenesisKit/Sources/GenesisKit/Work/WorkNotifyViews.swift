@@ -64,6 +64,21 @@ enum WorkNotifyWords {
     static func symbol(_ token: String) -> String { choice(token).symbol }
     static func color(_ token: String) -> Color { choice(token).color }
 
+    /// The mark of a rule that is not the built-in one, beside its level's glyph.
+    static let changedSymbol = "pencil.circle.fill"
+
+    /// Whether a cell's rule is not the built-in one: a layer sets it, or its level differs.
+    static func differs(_ cell: WorkNotifyCell, level: String) -> Bool {
+        cell.from != "default" || level != cell.builtInLevel
+    }
+
+    /// What the mark says in words (VoiceOver reads it with the cell): nil for the built-in rule.
+    static func changed(_ cell: WorkNotifyCell, level: String) -> String? {
+        guard differs(cell, level: level) else { return nil }
+        if level != cell.builtInLevel { return "Changed from the built-in \(self.level(cell.builtInLevel).lowercased())" }
+        return "Set by \(layer(cell.from).lowercased()), the same as built in"
+    }
+
     static func layer(_ token: String) -> String {
         switch token {
         case "config.global": return "All projects"
@@ -299,7 +314,7 @@ public struct WorkNotifyGridView: View {
         }
     }
 
-    private var legend: some View {
+    @ViewBuilder private var legend: some View {
         ForEach(WorkNotifyWords.levels, id: \.self) { level in
             HStack(alignment: .top, spacing: 7) {
                 Image(systemName: WorkNotifyWords.symbol(level)).foregroundStyle(WorkNotifyWords.color(level))
@@ -312,6 +327,16 @@ public struct WorkNotifyGridView: View {
             }
             .accessibilityElement(children: .combine)
         }
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: WorkNotifyWords.changedSymbol).font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary).frame(width: 16).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Changed").font(.system(size: 11, weight: .medium))
+                Text("Not the built-in rule. A cell's tooltip says who set it.").font(.system(size: 11))
+                    .foregroundStyle(KitPalette.dim).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -666,7 +691,10 @@ private struct WorkNotifyValueRow: View, Equatable {
                     .contentShape(Rectangle())
                     .instantTooltip(editable && !enabled ? "Changes need the GenesisTools service. It is not running." : WorkNotifyWords.tooltip(type: row.type, cell: cell, level: level, pending: optimistic != nil))
                     .accessibilityLabel("\(WorkNotifyWords.type(row.type)), \(WorkNotifyWords.action(action)), \(WorkNotifyWords.level(level))")
-                    .accessibilityValue(optimistic == nil ? WorkNotifyWords.layer(cell.from) : "Saving")
+                    .accessibilityValue(optimistic == nil
+                        ? [WorkNotifyWords.layer(cell.from), WorkNotifyWords.changed(cell, level: level)].compactMap { $0 }
+                            .joined(separator: ". ")
+                        : "Saving")
                     .accessibilityIdentifier("work-notify-cell-\(row.type)-\(action)")
                     .frameProbe("work-notify-cell-\(row.type)-\(action)")
                     .onHover { hover(coordinate, $0) }
@@ -685,8 +713,13 @@ private struct WorkNotifyValueRow: View, Equatable {
             .font(.system(size: 13)).foregroundStyle(WorkNotifyWords.color(level))
             .frame(width: 24, height: 24)
             .overlay(alignment: .topTrailing) {
-                if cell.from != "default" || level != cell.builtInLevel {
-                    Circle().fill(WorkNotifyWords.color(level)).frame(width: 4, height: 4)
+                // A rule that is not the built-in one has a mark of its own shape, not a dot of the level's colour;
+                // the cell's VoiceOver value says it in words.
+                if WorkNotifyWords.differs(cell, level: level) {
+                    Image(systemName: WorkNotifyWords.changedSymbol)
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .offset(x: 1, y: -1)
                 }
             }
             .opacity(pending ? 0.5 : 1)

@@ -936,3 +936,25 @@ private final class WorkNativeMenuDrawing: NSView {
         }
     }
 }
+
+
+extension WorkNotifyTests {
+    /// A rule that is not the built-in one has a mark of its own shape and says so in words; the built-in rule has
+    /// neither.
+    func testARuleThatIsNotTheBuiltInOneHasAMarkAndWords() {
+        let builtIn = WorkNotifyCell(action: "spotted", level: "list", from: "default", layers: [], builtInLevel: "list")
+        XCTAssertFalse(WorkNotifyWords.differs(builtIn, level: "list"))
+        XCTAssertNil(WorkNotifyWords.changed(builtIn, level: "list"))
+
+        let louder = WorkNotifyCell(action: "spotted", level: "banner", from: "config.project", layers: [], builtInLevel: "list")
+        XCTAssertTrue(WorkNotifyWords.differs(louder, level: "banner"))
+        XCTAssertEqual(WorkNotifyWords.changed(louder, level: "banner"),
+                       "Changed from the built-in \(WorkNotifyWords.level("list").lowercased())")
+        let same = WorkNotifyCell(action: "spotted", level: "list", from: "config.project", layers: [], builtInLevel: "list")
+        XCTAssertEqual(WorkNotifyWords.changed(same, level: "list"), "Set by this project, the same as built in")
+        XCTAssertNotNil(WorkNotifyWords.changed(builtIn, level: "off"), "a level being saved differs too")
+        for level in WorkNotifyWords.levels {
+            XCTAssertNotEqual(WorkNotifyWords.symbol(level), WorkNotifyWords.changedSymbol, "the mark is not a level's glyph")
+        }
+    }
+}
