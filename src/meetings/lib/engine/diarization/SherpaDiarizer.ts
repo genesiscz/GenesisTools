@@ -1,24 +1,18 @@
 import { realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { sha256File } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import type { VerifiedPcm } from "../signal/VerifiedPcm";
-import type { Detection, Diarizer, TurnRequest } from "./Diarizer";
-import { settings } from "./sherpa-worker";
+import type { Detection, Diarizer, TurnModels, TurnRequest } from "./Diarizer";
+import { groupingMethod, segments, settings } from "./native-protocol";
 import { capturedTurns, type TurnResult } from "./turns";
 
-const segments = z
-    .array(
-        z.object({
-            start: z.number().nonnegative(),
-            end: z.number().positive(),
-            speaker: z.number().int().nonnegative(),
-        })
-    )
-    .max(10000);
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const receipt = z.object({
     segments,
+    grouping: groupingMethod,
+    nativeDigest: digest,
     version: z.string().min(1),
     embeddingDigest: digest,
     segmentationDigest: digest,
@@ -74,6 +68,16 @@ function readOnlyPolicy(segmentation: string, embedding: string) {
 export class SherpaDiarizer implements Diarizer {
     readonly id: string = "sherpa";
     readonly needsProjection = true;
+    protected readonly grouping: z.infer<typeof groupingMethod> = "native";
+
+    protected embeddingFile(models: TurnModels): string | undefined {
+        return models.embedding;
+    }
+
+    protected acceptsEmbedding(_digest: string): boolean {
+        return true;
+    }
+
     async detect({ pcm, models, signal, timeoutMs }: NativeRequest): Promise<Detection> {
         if (signal?.aborted) {
             return { kind: "cancelled", reason: "aborted" };
@@ -94,7 +98,16 @@ export class SherpaDiarizer implements Diarizer {
         let stage = "missing local models";
         try {
             const segmentation = modelPath(models.segmentation);
-            const embedding = modelPath(models.embedding);
+            const requested = this.embeddingFile(models);
+            if (!requested) {
+                return { kind: "unavailable", reason: "missing local embedding model" };
+            }
+            const embedding = modelPath(requested);
+            const expectedEmbedding = sha256File(embedding);
+            if (!this.acceptsEmbedding(expectedEmbedding)) {
+                return { kind: "unavailable", reason: "incompatible embedding model" };
+            }
+            const expectedSegmentation = sha256File(segmentation);
             stage = "native worker unavailable";
             const proc = Bun.spawn(
                 [
@@ -109,6 +122,7 @@ export class SherpaDiarizer implements Diarizer {
                     String(deadline),
                     segmentation,
                     embedding,
+                    this.grouping,
                 ],
                 {
                     cwd: import.meta.dir,
@@ -145,14 +159,20 @@ export class SherpaDiarizer implements Diarizer {
 
                 stage = "invalid worker response";
                 const result = receipt.safeParse(SafeJSON.parse(wire, { strict: true }));
-                if (!result.success || result.data.pcmDigest !== pcm.address.pcmDigest) {
+                if (
+                    !result.success ||
+                    result.data.pcmDigest !== pcm.address.pcmDigest ||
+                    result.data.grouping !== this.grouping ||
+                    result.data.embeddingDigest !== expectedEmbedding ||
+                    result.data.segmentationDigest !== expectedSegmentation
+                ) {
                     return { kind: "unavailable", reason: stage, child };
                 }
 
-                const { segments, version, embeddingDigest, segmentationDigest } = result.data;
+                const { segments, nativeDigest, version, embeddingDigest, segmentationDigest } = result.data;
                 return {
                     ...nativeSegments(pcm, segments),
-                    runtime: { backend: this.id, version, embeddingDigest, segmentationDigest, settings },
+                    runtime: { backend: this.id, nativeDigest, version, embeddingDigest, segmentationDigest, settings },
                     child,
                 };
             } finally {

@@ -1,11 +1,11 @@
 import { createRequire } from "node:module";
 import { parentPort, Worker, workerData } from "node:worker_threads";
+import { createSpeakerEmbedder } from "@genesiscz/utils/ai/local/runtimes/sherpa/speaker-embedding";
 import { sha256File } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { pcmDigest } from "../signal/VerifiedPcm";
-
-export const clustering = Object.freeze({ numClusters: -1, threshold: 0.5 });
-export const settings = Object.freeze({ clustering, minDurationOn: 0.3, minDurationOff: 0.5 });
+import { acousticDigest, pcmDigest } from "../signal/VerifiedPcm";
+import { ConstrainedGrouping } from "./ConstrainedGrouping";
+import { groupingMethod, localTurns, segments as segmentSchema, settings } from "./native-protocol";
 
 interface NativeModule {
     OfflineSpeakerDiarization: new (
@@ -27,7 +27,8 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     setInterval(check, 250);
     parentPort.postMessage("ready");
 } else if (import.meta.main) {
-    const [parent, deadline, segmentation, embedding] = process.argv.slice(2);
+    const [parent, deadline, segmentation, embedding, method] = process.argv.slice(2);
+    const grouping = groupingMethod.parse(method);
     const parentPid = Number(parent);
     if (
         process.ppid !== parentPid ||
@@ -70,13 +71,38 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     }
 
     const digest = pcmDigest(samples);
-    const segments = diarizer.process(samples);
-    if (!Array.isArray(segments) || segments.length > 10000) {
-        throw new Error("Invalid diarizer result");
+    const segments = segmentSchema.parse(diarizer.process(samples));
+    const turns = localTurns(segments);
+    const nativeDigest = acousticDigest(turns);
+    if (grouping === "constrained" && turns.length) {
+        const encoder = createSpeakerEmbedder({ modelFile: embedding, threads: 1 });
+        const grouped = new ConstrainedGrouping().regroup({
+            samples,
+            turns,
+            embed(audio) {
+                const result = encoder.embed(audio);
+                return "embedding" in result ? result.embedding : undefined;
+            },
+        });
+        if (grouped.length !== segments.length || sha256File(embedding) !== embeddingDigest) {
+            throw new Error("Invalid grouping input or output");
+        }
+        // The grouping implementation has no authority over timing or coverage.
+        for (const [i, segment] of segments.entries()) {
+            segment.speaker = Number(grouped[i]!.group);
+        }
     }
 
     // Private parent/worker protocol. Never forward diagnostics, paths or PCM.
-    const wire = SafeJSON.stringify({ segments, version, segmentationDigest, embeddingDigest, pcmDigest: digest });
+    const wire = SafeJSON.stringify({
+        segments,
+        grouping,
+        nativeDigest,
+        version,
+        segmentationDigest,
+        embeddingDigest,
+        pcmDigest: digest,
+    });
     if (wire.length > 1024 * 1024) {
         throw new Error("Oversized diarizer result");
     }

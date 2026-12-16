@@ -4,6 +4,8 @@ import type { AnonymousTurn, TurnResult } from "./turns";
 export interface TurnModels {
     readonly segmentation: string;
     readonly embedding: string;
+    /** Optional local reference, never provisioned or used for identity. */
+    readonly wespeaker?: string;
 }
 
 export interface TurnRequest {
@@ -18,6 +20,7 @@ export type Detection = TurnResult & {
     readonly runtime?: {
         readonly backend: string;
         readonly version: string;
+        readonly nativeDigest: string;
         readonly embeddingDigest: string;
         readonly segmentationDigest: string;
         readonly settings: Readonly<Record<string, unknown>>;

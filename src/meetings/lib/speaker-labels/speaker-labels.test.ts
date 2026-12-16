@@ -2230,12 +2230,16 @@ describe("anonymous turns on one measured route", () => {
         }
         const models = { segmentation: "/missing/segmentation", embedding: "/missing/embedding" };
         const request = { pcm, models, timeoutMs: 1000, lines: [turn("0", 80, 400)] };
-        for (const adapter of ["captured", "sherpa"] as const) {
+        for (const adapter of ["captured", "sherpa", "sherpa-wespeaker", "constrained"] as const) {
             const engine = new MeetingEngine(substitute(modes.automatic, { operation: "diarize", adapter }));
             expect(engine.mode.parts.speech).toBe(adapter);
             expect(engine.diarizer.id).toBe(adapter);
             expect((await engine.diarizer.detect(request)).kind).toBe(adapter === "captured" ? "ok" : "unavailable");
         }
+        expect(await detectTurns("constrained", { ...request, signal: AbortSignal.abort() })).toMatchObject({
+            kind: "cancelled",
+        });
+        expect((await detectTurns("sherpa-wespeaker", request)).kind).toBe("unavailable");
         expect(await detectTurns("captured", request)).toMatchObject({ kind: "ok", pcmDigest: pcm.address.pcmDigest });
         expect((await detectTurns("sherpa", request)).kind).toBe("unavailable");
         expect((await sherpaTurns({ pcm, models, timeoutMs: 1000 })).kind).toBe("unavailable");
