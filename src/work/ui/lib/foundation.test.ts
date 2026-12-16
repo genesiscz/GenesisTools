@@ -7,6 +7,7 @@ import {
     readSettingsFile,
 } from "@app/work/ui/features/settings/settings-file";
 import { createUiDocStore } from "@app/work/ui/features/views/ui-doc";
+import { buildTables, TABLE_FILES, tablePath } from "@app/work/ui/lib/__fixtures__/make";
 import { callWorkLoose } from "@app/work/ui/lib/api";
 import { currentCommands, registerCommands, runCommand } from "@app/work/ui/lib/commands";
 import { onCreateRequest, openCreate } from "@app/work/ui/lib/create";
@@ -1064,6 +1065,17 @@ describe("labels", () => {
         );
         expect(WORK_SETTINGS_DEFAULTS.labels.fill).toBe("soft");
         expect(labelAnchor("project", "Atlas Web")).toBe("label-project-atlas-web");
+    });
+});
+
+describe("the tables the native screen is checked against", () => {
+    test("each table under __fixtures__ is what the web's code answers now (after a change, run make.ts)", async () => {
+        const tables = buildTables();
+
+        for (const name of Object.keys(TABLE_FILES) as (keyof typeof TABLE_FILES)[]) {
+            const saved = SafeJSON.parse(await Bun.file(tablePath(name)).text(), { strict: true });
+            expect({ name, table: saved }).toEqual({ name, table: tables[name] });
+        }
     });
 });
 

@@ -1,0 +1,811 @@
+{
+    "v": 1,
+    "cases": [
+        {
+            "name": "a stamp with a title",
+            "who": {
+                "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                "sessionTitle": "Fix the login form",
+                "model": "opus",
+                "kind": "agent",
+                "harness": "claude-code"
+            },
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "session",
+                "text": "Claude Code a1b2c3d4",
+                "label": "claude-code a1b2c3d4",
+                "harness": "claude-code",
+                "harnessLabel": "Claude Code",
+                "shortId": "a1b2c3d4",
+                "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                "title": "Fix the login form",
+                "model": "opus",
+                "project": "Orchard",
+                "live": true,
+                "lastAt": "2026-12-09T16:48:00.000Z"
+            },
+            "tooltip": "Fix the login form\nSession a1b2c3d4-1111-4111-8111-111111111111\nClaude Code\nProject Orchard\nModel opus\nLive now"
+        },
+        {
+            "name": "a stamp without a title that the sessions read names",
+            "who": {
+                "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                "sessionTitle": null,
+                "model": null,
+                "kind": "agent",
+                "harness": "codex"
+            },
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "session",
+                "text": "Codex b2c3d4e5",
+                "label": "codex b2c3d4e5",
+                "harness": "codex",
+                "harnessLabel": "Codex",
+                "shortId": "b2c3d4e5",
+                "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                "title": null,
+                "model": "gpt-5",
+                "project": "Orchard",
+                "live": false,
+                "lastAt": "2026-12-01T08:05:00.000Z"
+            },
+            "tooltip": "Codex\nSession b2c3d4e5-2222-4222-8222-222222222222\nProject Orchard\nModel gpt-5\nNo live place answers for it"
+        },
+        {
+            "name": "a stamp without a title that no read knows",
+            "who": {
+                "sessionId": "c3d4e5f6-3333-4333-8333-333333333333",
+                "sessionTitle": null,
+                "model": "sonnet",
+                "kind": "agent",
+                "harness": "claude-code"
+            },
+            "sessions": [],
+            "face": {
+                "kind": "session",
+                "text": "claude-code c3d4e5f6",
+                "label": "claude-code c3d4e5f6",
+                "harness": "claude-code",
+                "harnessLabel": null,
+                "shortId": "c3d4e5f6",
+                "sessionId": "c3d4e5f6-3333-4333-8333-333333333333",
+                "title": null,
+                "model": "sonnet",
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "claude-code\nSession c3d4e5f6-3333-4333-8333-333333333333\nModel sonnet"
+        },
+        {
+            "name": "a row's label that a session row names",
+            "who": "claude-code a1b2c3d4",
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "session",
+                "text": "Claude Code a1b2c3d4",
+                "label": "claude-code a1b2c3d4",
+                "harness": "claude-code",
+                "harnessLabel": "Claude Code",
+                "shortId": "a1b2c3d4",
+                "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                "title": "Fix the login form",
+                "model": "opus",
+                "project": "Orchard",
+                "live": true,
+                "lastAt": "2026-12-09T16:48:00.000Z"
+            },
+            "tooltip": "Fix the login form\nSession a1b2c3d4-1111-4111-8111-111111111111\nClaude Code\nProject Orchard\nModel opus\nLive now"
+        },
+        {
+            "name": "a row's label with a middle dot (the older detail)",
+            "who": "codex · b2c3d4e5",
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "session",
+                "text": "Codex b2c3d4e5",
+                "label": "codex b2c3d4e5",
+                "harness": "codex",
+                "harnessLabel": "Codex",
+                "shortId": "b2c3d4e5",
+                "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                "title": null,
+                "model": "gpt-5",
+                "project": "Orchard",
+                "live": false,
+                "lastAt": "2026-12-01T08:05:00.000Z"
+            },
+            "tooltip": "Codex\nSession b2c3d4e5-2222-4222-8222-222222222222\nProject Orchard\nModel gpt-5\nNo live place answers for it"
+        },
+        {
+            "name": "a row's label that no session row names",
+            "who": "grok 0f0e0d0c",
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "session",
+                "text": "grok 0f0e0d0c",
+                "label": "grok 0f0e0d0c",
+                "harness": "grok",
+                "harnessLabel": null,
+                "shortId": "0f0e0d0c",
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "grok\nSession 0f0e0d0c (the whole id is not known here)"
+        },
+        {
+            "name": "a whole session id as an assignee, known to the read",
+            "who": "a1b2c3d4-1111-4111-8111-111111111111",
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "session",
+                "text": "Claude Code a1b2c3d4",
+                "label": "claude-code a1b2c3d4",
+                "harness": "claude-code",
+                "harnessLabel": "Claude Code",
+                "shortId": "a1b2c3d4",
+                "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                "title": "Fix the login form",
+                "model": "opus",
+                "project": "Orchard",
+                "live": true,
+                "lastAt": "2026-12-09T16:48:00.000Z"
+            },
+            "tooltip": "Fix the login form\nSession a1b2c3d4-1111-4111-8111-111111111111\nClaude Code\nProject Orchard\nModel opus\nLive now"
+        },
+        {
+            "name": "a whole session id that no read knows",
+            "who": "c3d4e5f6-3333-4333-8333-333333333333",
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "session",
+                "text": "c3d4e5f6",
+                "label": "c3d4e5f6",
+                "harness": null,
+                "harnessLabel": null,
+                "shortId": "c3d4e5f6",
+                "sessionId": "c3d4e5f6-3333-4333-8333-333333333333",
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "Session c3d4e5f6-3333-4333-8333-333333333333"
+        },
+        {
+            "name": "a person",
+            "who": "dana",
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "name",
+                "text": "dana",
+                "label": "dana",
+                "harness": null,
+                "harnessLabel": null,
+                "shortId": null,
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "dana"
+        },
+        {
+            "name": "a person with a space in the name",
+            "who": "Alice Smith",
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "name",
+                "text": "Alice Smith",
+                "label": "Alice Smith",
+                "harness": null,
+                "harnessLabel": null,
+                "shortId": null,
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "Alice Smith"
+        },
+        {
+            "name": "the owner at a surface",
+            "who": {
+                "sessionId": null,
+                "sessionTitle": null,
+                "model": null,
+                "kind": "owner",
+                "harness": "web"
+            },
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "owner",
+                "text": "Owner · web",
+                "label": "Owner · web",
+                "harness": null,
+                "harnessLabel": null,
+                "shortId": null,
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "Owner · web"
+        },
+        {
+            "name": "the owner with no surface",
+            "who": {
+                "sessionId": null,
+                "sessionTitle": null,
+                "model": null,
+                "kind": "owner",
+                "harness": ""
+            },
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "owner",
+                "text": "Owner",
+                "label": "Owner",
+                "harness": null,
+                "harnessLabel": null,
+                "shortId": null,
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "Owner"
+        },
+        {
+            "name": "the owner's claim from a surface with no session",
+            "who": "web ?",
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "owner",
+                "text": "Owner · web",
+                "label": "web ?",
+                "harness": null,
+                "harnessLabel": null,
+                "shortId": null,
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "Owner · web"
+        },
+        {
+            "name": "the owner by the store's words",
+            "who": "Owner · web",
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "owner",
+                "text": "Owner · web",
+                "label": "Owner · web",
+                "harness": null,
+                "harnessLabel": null,
+                "shortId": null,
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "Owner · web"
+        },
+        {
+            "name": "the owner by a typed word",
+            "who": "me",
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "owner",
+                "text": "Owner",
+                "label": "Owner",
+                "harness": null,
+                "harnessLabel": null,
+                "shortId": null,
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "Owner"
+        },
+        {
+            "name": "a connector stamp",
+            "who": {
+                "sessionId": null,
+                "sessionTitle": null,
+                "model": null,
+                "kind": "connector",
+                "harness": "github"
+            },
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "name",
+                "text": "github",
+                "label": "github",
+                "harness": null,
+                "harnessLabel": null,
+                "shortId": null,
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "github"
+        }
+    ]
+}
