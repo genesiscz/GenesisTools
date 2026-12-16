@@ -717,7 +717,7 @@ export interface MeetingPcmDecoder {
 export function meetingWindowPcmDecoder(originSample?: number): MeetingPcmDecoder {
     const sampleRate = 16_000;
     return {
-        id: "ffmpeg-window/f32le-mono-16k-threads1/1",
+        id: "ffmpeg-window/f32le-mono-16k-threads1-bounded/2",
         sampleRate,
         async decode({ path, channel, span, signal }) {
             const origin = originSample ?? span.fromSample;
@@ -732,7 +732,17 @@ export function meetingWindowPcmDecoder(originSample?: number): MeetingPcmDecode
                 decoderThreads: 1,
                 signal,
             });
-            return { samples: decoded.subarray(span.fromSample - origin), originSample: origin };
+            // Opus decoding and resampling can overshoot unity. Bound only this comparison
+            // copy before hashing so the diarizer and encoder receive identical samples.
+            const samples = decoded.slice(span.fromSample - origin);
+            for (let i = 0; i < samples.length; i++) {
+                const value = samples[i]!;
+                if (!Number.isFinite(value)) {
+                    throw new RangeError("Non-finite audio in decoded comparison window");
+                }
+                samples[i] = Math.max(-1, Math.min(1, value));
+            }
+            return { samples, originSample: origin };
         },
     };
 }

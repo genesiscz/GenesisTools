@@ -1354,6 +1354,25 @@ test("copies of a recording keep physical lineage and retain separate immutable 
     expect(() => one.copySamples({ fromSample: 41, toSample: 44 })).toThrow();
 });
 
+test("decoded overshoot cannot discard the rest of a verified comparison window", async () => {
+    const source = Float32Array.of(0, 1.01778, -1.04578, 0.875, -0.5);
+    const decode = spyOn(converter, "toFloat32AudioWindow").mockResolvedValue(source);
+    try {
+        const decoder = soundModule.meetingWindowPcmDecoder(0);
+        const request = { path: "speaker.wav", channel: 0 as const, span: { fromSample: 1, toSample: 5 } };
+        const result = await decoder.decode(request);
+        expect(result.samples).toEqual(Float32Array.of(1, -1, 0.875, -0.5));
+        expect(result.originSample).toBe(0);
+        expect(source[1]).toBeGreaterThan(1);
+        for (const invalid of [NaN, Infinity, -Infinity]) {
+            decode.mockResolvedValueOnce(Float32Array.of(0, invalid, 0, 0, 0));
+            await expect(decoder.decode(request)).rejects.toThrow("finite");
+        }
+    } finally {
+        decode.mockRestore();
+    }
+});
+
 test("verified channel observations preserve independent activity and refuse missing layout", () => {
     expect(channelForSeat({ seat: "mic", layout: "right-mic" })).toBe(1);
     expect(channelForSeat({ seat: "call", layout: "right-mic" })).toBe(0);
