@@ -17,8 +17,12 @@ import { journalEntrySchema } from "./decision-actions";
 import { DecisionJournal } from "./decision-journal";
 import { identifiedDepartures } from "./departure";
 import { duplicateMeeting } from "./duplicate";
+import { transcriptMarkdown } from "./export";
 import { itemWhat } from "./item-text";
+import { lineSpeakerFacts } from "./look";
 import { OpenedMeeting } from "./opened-meeting";
+import { speakerRows } from "./polish/rows";
+import { reviewRow } from "./review-rows";
 import { voicesPreview } from "./service/api";
 import * as soundModule from "./sound";
 import { meetingSound } from "./sound";
@@ -100,6 +104,7 @@ function name(
         minSeconds?: number;
         minSamples?: number;
         applyAbove?: number;
+        attributionMode?: "legacy" | "guarded";
     } = {}
 ) {
     return nameByVoice({
@@ -1186,6 +1191,34 @@ test("a live speaking indicator enrols its own line only when the existing rule 
     expect(await preview(0.71)).toEqual([]);
 });
 
+test("guarded temporary voice samples require a current reading on the sample line", async () => {
+    const { opened, record } = await sampledMeeting("guarded-indicator-seed-fixture");
+    const presence = [alice, bob].map((stay) => ({ name: stay.person, fromSec: 0, toSec: 30 }));
+    record.seats = { room: [alice.person, bob.person], remote: [] };
+    record.items.push({
+        id: "i1",
+        kind: "speaker-range",
+        status: "suggested",
+        label: "Speaker 1",
+        fromSec: 0,
+        toSec: 0,
+        speaker: alice.person,
+        rules: [MeetingRule.SpeakingIndicator],
+        confidence: 0.95,
+        suggestedAt: record.start!,
+        evidence: { transcriptLine: 0 },
+    });
+    const labelers = meetingsConfigSchema.parse({}).global.speakerLabels;
+    labelers.seat.enabled = false;
+    const legacy = await proposeSpeakerLabels(opened, labelers, presence, { voiceOnly: true });
+    expect(legacy[1]).toMatchObject({ reason: "named", person: alice.person });
+    const guarded = await proposeSpeakerLabels(opened, labelers, presence, {
+        voiceOnly: true,
+        attributionMode: "guarded",
+    });
+    expect(guarded).toEqual([]);
+});
+
 test("a remote person the call's indicator never shows speaking holds no line back once it shows another remote", async () => {
     const carol = "Carol Example";
     const { opened, record } = await sampledMeeting("never-speaking-fixture");
@@ -1236,9 +1269,12 @@ test("a remote person the call's indicator never shows speaking holds no line ba
         );
 
     // The indicator shows Alice and Bob, never Carol: Carol said none of the call's lines.
-    const renderSecond = async () => {
+    const renderSecond = async (attributionMode: "legacy" | "guarded" = "legacy") => {
         const draft = structuredClone(record);
-        const labels = await proposeSpeakerLabels(opened, config.global.speakerLabels, presence, { voiceOnly: true });
+        const labels = await proposeSpeakerLabels(opened, config.global.speakerLabels, presence, {
+            voiceOnly: true,
+            attributionMode,
+        });
         const changes = planSuggestions({
             record: draft,
             meeting,
@@ -1272,6 +1308,7 @@ test("a remote person the call's indicator never shows speaking holds no line ba
     expect(after.reason).toBe("named");
     expect(after.speaker).not.toEqual(before.speaker);
     expect(after.band).not.toBe("confirmed");
+    expect(await renderSecond("guarded")).toEqual(before);
     const named = await second();
     expect(named).toMatchObject({ reason: "named", person: alice.person });
     expect(named?.score).toBeCloseTo(0.5);
@@ -1293,6 +1330,126 @@ test("a remote person the call's indicator never shows speaking holds no line ba
     // A meeting with no speaking reads at all is named as before.
     speaking = [];
     expect(await second()).toMatchObject({ reason: "unsampled-present", next: { person: carol } });
+
+    // A real attendance boundary can remove Carol from the target without relying on an indicator anywhere else.
+    presence[2]!.fromSec = 30;
+    expect(await renderSecond("guarded")).toMatchObject({ reason: "named" });
+});
+
+test("guarded voice naming keeps only a measured lead at zero thresholds", () => {
+    const gate = { score: 0, margin: 0, unsampledScore: 0, loneScore: 0, strangerScore: 0 };
+    const score = (store: VoiceStore, attributionMode: "legacy" | "guarded") =>
+        name({ store, gate, attributionMode, applyAbove: 0 })[0];
+    const absent = storeOf({ [alice.person]: [[1, 0]] });
+    const tied = storeOf({ [alice.person]: [[1, 0]], [bob.person]: [[1, 0]] });
+    const clear = storeOf({ [alice.person]: [[1, 0]], [bob.person]: [[0, 1]] });
+    expect(score(absent, "legacy")).toMatchObject({ person: alice.person, score: 1 });
+    expect(score(tied, "legacy")).toMatchObject({ person: alice.person, score: 1 });
+    expect(score(absent, "guarded")).toMatchObject({ person: alice.person, score: 1, reviewOnly: true });
+    expect(score(tied, "guarded")).toMatchObject({ reason: "below-gate", score: 1 });
+    expect(score(tied, "guarded")?.person).toBeUndefined();
+    expect(score(clear, "guarded")).toEqual(score(clear, "legacy"));
+});
+
+test("the guarded seat pass keeps a weak sole survivor provisional in every reader after reopening", async () => {
+    const config = meetingsConfigSchema.parse({});
+    config.global.speakerLabels.voice.enabled = false;
+    config.global.suggest.applyAbove = 0;
+    const person = alice.person;
+    const one = async ({
+        activity,
+        energy,
+        attributionMode,
+    }: {
+        activity: number;
+        energy?: number;
+        attributionMode: "legacy" | "guarded";
+    }) => {
+        const { store, record, opened } = await sampledMeeting(
+            `guard-fixture-${attributionMode}-${activity}-${energy}`
+        );
+        const meeting = await opened.meeting();
+        const first = { ...meeting.transcript[0]!, endSec: 10 };
+        meeting.transcript = [first];
+        const evidence = {
+            segments: [
+                { startSec: 0, endSec: activity * 10, channel: "mic" as const },
+                { startSec: activity * 10, endSec: 10, channel: "system" as const },
+            ],
+            speaking: [],
+            files: [],
+        };
+        spies.push(spyOn(opened, "evidence").mockResolvedValue(evidence));
+        const energyMicShare = () => energy;
+        const labels = await proposeSpeakerLabels(opened, config.global.speakerLabels, await opened.presence(), {
+            applyAbove: 0,
+            energyMicShare,
+            attributionMode,
+        });
+        const changes = planSuggestions({
+            record,
+            meeting,
+            labels,
+            evidence,
+            energyMicShare,
+            attributionMode,
+            applyAbove: 0,
+            rules: ["speakers"],
+            dictionary: { abbrExpansion: "every", entries: [] },
+            sourceWords: [],
+            now: record.start!,
+        });
+        await store.update(record.id, { command: "suggest", change: "fixture" }, (draft) =>
+            applySuggestionChanges(draft, changes)
+        );
+        const reopened = store.read(record.id)!;
+        const range = reopened.items.find(
+            (row) => row.kind === "speaker-range" && (row.speaker === person || row.candidates?.includes(person))
+        )!;
+        const opts = { record: reopened, transcript: meeting.transcript, config, withSuggested: true };
+        return {
+            label: labels[0],
+            range,
+            corrected: correctTranscript({ ...opts, format: "json" }).entries[0],
+            look: lineSpeakerFacts(reopened, { fromSec: 0, toSec: 10 })({
+                index: 0,
+                label: first.speaker,
+                startSec: 0,
+            }),
+            polish: speakerRows(reopened, meeting.transcript, { confirmed: "heard" })[0],
+            review: reviewRow(reopened, range, undefined, { voices: () => undefined }),
+            exported: transcriptMarkdown({ ...opts, frontmatter: false, timestamps: false, playLinks: false }),
+        };
+    };
+
+    const weak = await one({ activity: 0.51, attributionMode: "legacy" });
+    expect(weak.corrected).toMatchObject({ speaker: person, band: "applied" });
+    for (const [activity, energy] of [
+        [0.51, undefined],
+        [0.51, 0.9],
+        [0.9, undefined],
+    ] as const) {
+        const guarded = await one({ activity, energy, attributionMode: "guarded" });
+        expect(guarded.label).toMatchObject({ person, reason: "seat-of-one", reviewOnly: true });
+        expect(guarded.range).toMatchObject({
+            confidence: 0.95,
+            evidence: { reviewOnly: true, attributionGuard: "insufficient-support" },
+        });
+        expect(guarded.corrected?.band).toMatch(/guess|questioned/);
+        expect(guarded.corrected?.speaker).not.toBe(person);
+        expect(guarded.corrected).toMatchObject({ startSec: weak.corrected?.startSec, text: weak.corrected?.text });
+        expect(guarded.look.suggested).toBeUndefined();
+        expect(guarded.polish).toMatchObject({ name: null, confidence: null });
+        expect(guarded.review.choices).toContainEqual(expect.objectContaining({ label: person, role: "candidate" }));
+        expect(guarded.review.what).toContain(`? (${person})`);
+        expect(guarded.exported.applied.entries[0]?.speaker).not.toBe(person);
+    }
+
+    const strong = await one({ activity: 0.9, energy: 0.9, attributionMode: "guarded" });
+    expect(strong.corrected).toMatchObject({ speaker: person, band: "applied" });
+    expect(strong.look.suggested).toMatchObject({ speaker: person });
+    expect(strong.polish).toMatchObject({ name: person, confidence: 0.95 });
+    expect(strong.exported.applied.entries[0]?.speaker).toBe(person);
 });
 
 test("only human speaker answers wholly containing a line persist prints; Undo reopens the store", async () => {

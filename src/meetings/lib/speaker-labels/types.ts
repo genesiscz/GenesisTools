@@ -1,4 +1,5 @@
 import type { MeetingRule } from "@genesiscz/utils/meetings/rules";
+import type { AttributionMode } from "../modes/attribution";
 import type { MeetingSound, Seat } from "../sound";
 
 export const SPEAKER_LABELER_IDS = ["seat", "voice"] as const;
@@ -46,6 +47,7 @@ export interface LineLabel {
 }
 
 export interface LabelContext {
+    attributionMode?: AttributionMode;
     lines: readonly {
         index: number;
         fromSec: number;

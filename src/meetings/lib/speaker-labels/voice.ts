@@ -406,6 +406,7 @@ export function voiceLabeler(options: {
                 lineKeys,
                 sources,
                 applyAbove: context.applyAbove,
+                attributionMode: context.attributionMode,
                 attended: context.attended.map((stay) => ({ ...stay, person: canonical(stay.person) })),
                 neverShownSpeaking: options.settings.skipUnsampledNeverSpeaking
                     ? context.neverShownSpeaking?.map(canonical)
@@ -444,6 +445,7 @@ export function voiceLabeler(options: {
                         vetoes.set(label.index, label);
                     } else if (
                         label.reason === "named" &&
+                        !label.reviewOnly &&
                         label.person &&
                         label.score !== undefined &&
                         owner &&
