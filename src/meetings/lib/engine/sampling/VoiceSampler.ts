@@ -6,7 +6,8 @@ import {
     validPhysicalSpan,
 } from "../signal/VerifiedPcm";
 
-export type VoiceSampler = "whole-line" | "clean-interior" | "bounded-window";
+import type { SamplerId } from "./registry";
+
 type MaskKind = "speech" | "quiet" | "overlap" | "echo" | "unknown";
 
 export interface VoiceTurn extends PhysicalSpan {
@@ -49,7 +50,7 @@ export interface VoiceWindow extends PhysicalSpan {
 }
 
 export interface VoiceWindowSelection {
-    readonly selector: VoiceSampler;
+    readonly selector: SamplerId;
     readonly version: 1;
     readonly upstreamDigest: string;
     readonly windows: readonly VoiceWindow[];
@@ -58,9 +59,7 @@ export interface VoiceWindowSelection {
     readonly excluded: readonly (PhysicalSpan & { readonly reason: IntervalReason | "trimmed-or-too-short" })[];
 }
 
-const INTERIOR_MARGIN_SEC = 0.08;
 const MATCH_MIN_SEC = 0.4;
-const MAX_WINDOW_SEC = 2.5;
 const TEACH_MIN_SEC = 1.5;
 
 function intervalReason(groups: readonly string[], masks: readonly MaskKind[], target?: string): IntervalReason {
@@ -118,7 +117,7 @@ function partitions(input: VoiceSamplingInput): SamplingInterval[] {
     });
 }
 
-function cleanRuns(intervals: readonly SamplingInterval[]): PhysicalSpan[] {
+export function cleanRuns(intervals: readonly SamplingInterval[]): PhysicalSpan[] {
     const runs: PhysicalSpan[] = [];
     for (const interval of intervals) {
         if (interval.reason !== "clean") {
@@ -136,39 +135,6 @@ function cleanRuns(intervals: readonly SamplingInterval[]): PhysicalSpan[] {
 
     return runs;
 }
-
-const selectWindows = {
-    "whole-line": (input, intervals) =>
-        intervals.every((interval) => interval.reason === "quiet")
-            ? []
-            : [
-                  {
-                      fromSample: input.span.fromSample,
-                      toSample: input.span.toSample,
-                      canTeach: intervals.every((interval) => interval.reason === "clean"),
-                  },
-              ],
-    "clean-interior": (input, intervals) => {
-        const margin = Math.ceil(INTERIOR_MARGIN_SEC * input.pcm.address.sampleRate);
-        return cleanRuns(intervals).map(({ fromSample, toSample }) => ({
-            fromSample: fromSample + margin,
-            toSample: toSample - margin,
-            canTeach: true,
-        }));
-    },
-    "bounded-window": (input, intervals) => {
-        const limit = Math.floor(MAX_WINDOW_SEC * input.pcm.address.sampleRate);
-        return cleanRuns(intervals).flatMap(({ fromSample, toSample }) => {
-            // Equal partitions keep a usable tail when the run is just over the cap.
-            const count = Math.ceil((toSample - fromSample) / limit);
-            return Array.from({ length: count }, (_, i) => ({
-                fromSample: fromSample + Math.floor(((toSample - fromSample) * i) / count),
-                toSample: fromSample + Math.floor(((toSample - fromSample) * (i + 1)) / count),
-                canTeach: true,
-            }));
-        });
-    },
-} satisfies Record<VoiceSampler, (input: VoiceSamplingInput, intervals: readonly SamplingInterval[]) => VoiceWindow[]>;
 
 function excludedIntervals(
     intervals: readonly SamplingInterval[],
@@ -230,39 +196,47 @@ export function voiceSamplingDigest(input: VoiceSamplingInput): string {
     ]);
 }
 
-export function sampleVoiceWindows(selector: VoiceSampler, input: VoiceSamplingInput): VoiceWindowSelection {
-    const { pcm, span, upstream, turns, masks } = input;
-    if (
-        !containsSamples(pcm.address, span) ||
-        !upstream.line ||
-        !upstream.turns ||
-        !upstream.masks ||
-        turns.some((turn) => !validPhysicalSpan(turn) || !turn.group) ||
-        masks.some(
-            (mask) => !validPhysicalSpan(mask) || !["speech", "quiet", "overlap", "echo", "unknown"].includes(mask.kind)
-        )
-    ) {
-        throw new RangeError("Invalid physical bounds or provenance on voice sampling input");
+export abstract class VoiceSampler {
+    abstract readonly id: SamplerId;
+    protected minimumSamples(rate: number) {
+        return Math.ceil(MATCH_MIN_SEC * rate);
     }
+    protected abstract cut(input: VoiceSamplingInput, intervals: readonly SamplingInterval[]): VoiceWindow[];
+    select(input: VoiceSamplingInput): VoiceWindowSelection {
+        const { pcm, span, upstream, turns, masks } = input;
+        if (
+            !containsSamples(pcm.address, span) ||
+            !upstream.line ||
+            !upstream.turns ||
+            !upstream.masks ||
+            turns.some((turn) => !validPhysicalSpan(turn) || !turn.group) ||
+            masks.some(
+                (mask) =>
+                    !validPhysicalSpan(mask) || !["speech", "quiet", "overlap", "echo", "unknown"].includes(mask.kind)
+            )
+        ) {
+            throw new RangeError("Invalid physical bounds or provenance on voice sampling input");
+        }
 
-    const { sampleRate } = pcm.address;
-    const intervals = partitions(input);
-    const minimum = selector === "whole-line" ? 1 : Math.ceil(MATCH_MIN_SEC * sampleRate);
-    const windows = selectWindows[selector](input, intervals)
-        .filter(({ fromSample, toSample }) => toSample - fromSample >= minimum)
-        .map(({ fromSample, toSample, canTeach }) => ({
-            fromSample,
-            toSample,
-            canTeach: canTeach && toSample - fromSample >= Math.ceil(TEACH_MIN_SEC * sampleRate),
-        }))
-        // The current matcher consumes its first ready channel. Use the longest cut first, with a stable tie break.
-        .sort((a, b) => b.toSample - b.fromSample - (a.toSample - a.fromSample) || a.fromSample - b.fromSample);
-    return {
-        version: 1,
-        selector,
-        upstreamDigest: voiceSamplingDigest(input),
-        windows,
-        intervals,
-        excluded: excludedIntervals(intervals, windows),
-    };
+        const { sampleRate } = pcm.address;
+        const intervals = partitions(input);
+        const minimum = this.minimumSamples(sampleRate);
+        const windows = this.cut(input, intervals)
+            .filter(({ fromSample, toSample }) => toSample - fromSample >= minimum)
+            .map(({ fromSample, toSample, canTeach }) => ({
+                fromSample,
+                toSample,
+                canTeach: canTeach && toSample - fromSample >= Math.ceil(TEACH_MIN_SEC * sampleRate),
+            }))
+            // The current matcher consumes its first ready channel. Use the longest cut first, with a stable tie break.
+            .sort((a, b) => b.toSample - b.fromSample - (a.toSample - a.fromSample) || a.fromSample - b.fromSample);
+        return {
+            version: 1,
+            selector: this.id,
+            upstreamDigest: voiceSamplingDigest(input),
+            windows,
+            intervals,
+            excluded: excludedIntervals(intervals, windows),
+        };
+    }
 }

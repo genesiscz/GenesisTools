@@ -40,12 +40,8 @@ import { profiler } from "@genesiscz/utils/profile";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { embedVoiceWindows, type VoiceWindowEncoder, type WindowEmbedding } from "../engine/embedding/encode";
 import type { LearningSupport } from "../engine/learning/profile-view";
-import {
-    sampleVoiceWindows,
-    type VoiceSampler,
-    type VoiceSamplingInput,
-    type VoiceWindowSelection,
-} from "../engine/sampling/windows";
+import { type SamplerId, sampleVoiceWindows } from "../engine/sampling/registry";
+import type { VoiceSamplingInput, VoiceWindowSelection } from "../engine/sampling/VoiceSampler";
 import { type PieceClockMap, transcriptToSamples } from "../engine/signal/clock";
 import type { OpenedMeeting } from "../opened-meeting";
 import {
@@ -139,7 +135,7 @@ type SeatLine = LabelContext["lines"][number];
 type SampledVoiceLine = VoiceLine & { canUseAsSeed?: boolean };
 
 export interface SeatVoiceSampling {
-    readonly selector: VoiceSampler;
+    readonly selector: SamplerId;
     readonly encoder: VoiceWindowEncoder;
     requestFor(
         line: SeatLine,

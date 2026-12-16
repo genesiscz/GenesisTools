@@ -22,7 +22,8 @@ import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { journalEntrySchema } from "./decision-actions";
 import { duplicateMeeting } from "./duplicate";
 import { embedVoiceWindows, type VoiceWindowEncoder } from "./engine/embedding/encode";
-import { sampleVoiceWindows, type VoiceSamplingInput } from "./engine/sampling/windows";
+import { sampleVoiceWindows } from "./engine/sampling/registry";
+import type { VoiceSamplingInput } from "./engine/sampling/VoiceSampler";
 import { fitPieceClock } from "./engine/signal/clock";
 import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import { OpenedMeeting } from "./opened-meeting";
@@ -724,6 +725,27 @@ test("the confirmed echo source stays out of microphone enrollment while the ind
         transcript: observed,
         samples: learning.flatMap((result) => result.changes.map((change) => change.after)),
     });
+});
+
+test("mode inheritance selects the implementation, keeps the control and refuses unknown implementations", async () => {
+    const { defineMeetingsMode, modes } = await import("./engine/modes");
+    const { samplers } = await import("./engine/sampling/registry");
+    const control = modes.automatic;
+    const variant = defineMeetingsMode({ extends: control, parts: { sample: "bounded-window" } });
+    expect(control.parts.sample).toBe("whole-line");
+    expect(Object.isFrozen(variant.parts)).toBe(true);
+    expect(
+        samplers
+            .create(variant.parts.sample)
+            .select(voiceSamplingFixture())
+            .windows.map((w) => w.fromSample)
+    ).toEqual([12000, 0]);
+    expect(() =>
+        defineMeetingsMode({ extends: control, parts: { ...{ sample: "whole-line" as const, extra: true } } })
+    ).toThrow();
+    expect(() =>
+        defineMeetingsMode({ parts: { ...control.parts, ...Object.fromEntries([["sample", "constructor"]]) } })
+    ).toThrow();
 });
 
 function voiceSamplingFixture(): VoiceSamplingInput {

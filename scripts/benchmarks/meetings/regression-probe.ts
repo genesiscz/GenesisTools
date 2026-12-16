@@ -4,7 +4,8 @@ import { ProbeSession } from "../../../src/meetings/lib/engine/comparison/ProbeS
 import { detectTurns, type SherpaRequest } from "../../../src/meetings/lib/engine/diarization/SherpaDiarizer";
 import { modes, substitute } from "../../../src/meetings/lib/engine/modes";
 import { catalog } from "../../../src/meetings/lib/engine/modes/catalog";
-import { sampleVoiceWindows, type VoiceSamplingInput } from "../../../src/meetings/lib/engine/sampling/windows";
+import { sampleVoiceWindows } from "../../../src/meetings/lib/engine/sampling/registry";
+import type { VoiceSamplingInput } from "../../../src/meetings/lib/engine/sampling/VoiceSampler";
 import { VerifiedPcm } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
 
 // Physical selector control. Two generated signals overlap only in the first

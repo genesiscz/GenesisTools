@@ -1,3 +1,4 @@
+import { samplers } from "../sampling/registry";
 // A binding is data. Runtime objects (stores, decoders, workers) never travel
 // with a mode and settings cannot register or supply executable code.
 export const operations = [
@@ -22,7 +23,7 @@ export const catalog = {
     channel: ["recorded", "verified"],
     speech: ["captured", "sherpa"],
     diarize: ["captured", "sherpa"],
-    sample: ["whole-line", "clean-interior", "bounded-window"],
+    sample: samplers.ids,
     embed: ["current"],
     identity: ["legacy", "guarded", "independent", "group-supported"],
     observe: ["metadata-only", "stored-ocr"],
@@ -35,13 +36,20 @@ export const catalog = {
 export type Parts = { readonly [K in Operation]: (typeof catalog)[K][number] };
 export type BindingChange = { [K in Operation]: { operation: K; adapter: Parts[K] } }[Operation];
 
-export function defineMeetingsMode({
-    parts,
-    review = "ordinary",
-}: {
-    parts: Parts;
-    review?: "ordinary" | "blind-expert";
-}) {
+export interface MeetingsMode {
+    readonly parts: Parts;
+    readonly review: "ordinary" | "blind-expert";
+}
+type ModeDefinition = { review?: MeetingsMode["review"] } & (
+    | { extends?: never; parts: Parts }
+    | { extends: MeetingsMode; parts: Partial<Parts> }
+);
+export function defineMeetingsMode(definition: ModeDefinition): MeetingsMode {
+    const parts = definition.extends ? { ...definition.extends.parts, ...definition.parts } : definition.parts;
+    const review = definition.review ?? definition.extends?.review ?? "ordinary";
+    if (review !== "ordinary" && review !== "blind-expert") {
+        throw new Error("Invalid meeting review");
+    }
     if (Object.keys(parts).length !== operations.length) {
         throw new Error("Missing or extra meeting operation");
     }
@@ -55,7 +63,6 @@ export function defineMeetingsMode({
     }
     return Object.freeze({ parts: Object.freeze({ ...parts }), review });
 }
-export type MeetingsMode = ReturnType<typeof defineMeetingsMode>;
 
 export function substitute(base: MeetingsMode, change: BindingChange) {
     const bundle =

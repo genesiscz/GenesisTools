@@ -26,7 +26,8 @@ import { capturedTurns, projectTurnClusters, scoreTurns, type TurnProjection } f
 import { embedVoiceWindows, type WindowEmbedding } from "../engine/embedding/encode";
 import { type IdentityTarget, matchIdentities, scoreIdentities } from "../engine/identity/matching";
 import { provisionalOccupancy } from "../engine/identity/occupancy";
-import { sampleVoiceWindows, type VoiceSamplingInput } from "../engine/sampling/windows";
+import { sampleVoiceWindows } from "../engine/sampling/registry";
+import type { VoiceSamplingInput } from "../engine/sampling/VoiceSampler";
 import { VerifiedPcm } from "../engine/signal/VerifiedPcm";
 import * as speechHistory from "../local-speech";
 import { OpenedMeeting } from "../opened-meeting";

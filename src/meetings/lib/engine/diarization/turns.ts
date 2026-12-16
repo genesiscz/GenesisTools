@@ -4,7 +4,7 @@ import type { LineVoice } from "@genesiscz/utils/meetings/voice-features";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { meetingVoiceAnchors } from "../../voice";
-import type { VoiceTurn } from "../sampling/windows";
+import type { VoiceTurn } from "../sampling/VoiceSampler";
 import { type VerifiedPcm, validPhysicalSpan } from "../signal/VerifiedPcm";
 
 export type AnonymousTurn = VoiceTurn;
