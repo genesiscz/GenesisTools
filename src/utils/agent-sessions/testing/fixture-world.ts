@@ -6,6 +6,7 @@ import { env } from "@genesiscz/utils/env";
 import { copyRepoTree } from "@genesiscz/utils/git/test-repo";
 
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
+import { TEST_RUNTIME_FLAG } from "@genesiscz/utils/test-process";
 export const FIXED_HISTORY_NOW = "2026-08-15T12:00:00.000Z";
 
 export interface HistoryFixtureWorld {
@@ -58,7 +59,10 @@ function assertInside(root: string, path: string): string {
 
 function runtimeEnvironment(): Record<string, string> {
     const result: Record<string, string> = { PATH: env.get("PATH") ?? "/usr/bin:/bin" };
-    for (const key of ["TMPDIR", "TMP", "TEMP", "SystemRoot"] as const) {
+    // The test flag rides along so a child knows it is a test: without it, the first logging child in a fresh fixture
+    // home started the daily pass there, which wrote a 128 MB disk reserve and started a metrics service that outlived
+    // the run and kept the folder from being removed (23 such folders held 2.9 GB in the temp folder on 2026-12-16).
+    for (const key of ["TMPDIR", "TMP", "TEMP", "SystemRoot", TEST_RUNTIME_FLAG] as const) {
         const value = env.get(key);
         if (value !== undefined) {
             result[key] = value;
