@@ -1,3 +1,4 @@
+import { codexActiveSince } from "@genesiscz/utils/agent-sessions/readers/codex-active";
 import { codexCompactedSince } from "@genesiscz/utils/agent-sessions/readers/codex-compaction";
 import { codexCurrentModel } from "@genesiscz/utils/agent-sessions/readers/codex-model";
 import { codexToolCalls } from "@genesiscz/utils/agent-sessions/readers/codex-tool-calls";
@@ -7,6 +8,7 @@ import type { HookFacts } from "@genesiscz/utils/harness/parts";
 export const codexHooks: HookFacts = {
     diffLogFromTranscript: false,
     readToolCalls: codexToolCalls,
+    activeSince: codexActiveSince,
     modsDrawDiffs: false,
     // Codex has no code mode whose calls lack a row.
     scriptCalls: null,

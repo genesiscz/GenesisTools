@@ -1,6 +1,6 @@
 import type { AgentRuntimeContext } from "@genesiscz/utils/agent/context";
 import type { ResumeOptions } from "@genesiscz/utils/agent-sessions/resume-argv";
-import type { ToolCallsRead } from "@genesiscz/utils/agent-sessions/types";
+import type { ActiveSessionsRead, ToolCallsRead } from "@genesiscz/utils/agent-sessions/types";
 import type { ApprovalKeyMap } from "@genesiscz/utils/agents/approvals/keys";
 import type { DialogKeyMap } from "@genesiscz/utils/agents/dialogs/keys";
 import type {
@@ -267,6 +267,12 @@ export interface HookFacts {
      * (`readers/<harness>-tool-calls.ts`), here so a hook reads it without loading a reader.
      */
     readToolCalls(transcriptPath: string, fromOffset: number): ToolCallsRead;
+    /**
+     * Its sessions that worked at or after `since` (epoch ms), each with its working folder: the very function its
+     * reader carries as `NativeSessionReader.activeSince` (`readers/<harness>-active.ts`), here so the diff hook asks
+     * every harness which agent could have written a file while a command ran, without loading a reader.
+     */
+    activeSince(since: number): ActiveSessionsRead;
     /** The GenesisTools mods plugin runs inside it and draws the full diffs itself. */
     readonly modsDrawDiffs: boolean;
     /**

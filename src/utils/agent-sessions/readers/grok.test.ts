@@ -12,6 +12,7 @@ import {
     readGrokRecords,
     scanGrokRecords,
 } from "./grok";
+import { grokActiveSince } from "./grok-active";
 
 const SESSION_ID = "11111111-2222-4333-8444-555555555555";
 const CWD = "/projects/shop";
@@ -839,4 +840,20 @@ test("readSpawnLink answers null: a Grok sub-agent's files name no lead session"
     };
 
     expect(await grokHistoryReader.readSpawnLink(source)).toBeNull();
+});
+
+test("activeSince names a Grok session whose updates grew since the moment, in the folder its name encodes", () => {
+    const root = mkdtempSync(join(tmpdir(), "gt-grok-active-"));
+    const since = Date.parse("2026-12-16T20:00:00Z");
+    const session = (id: string, at: number) => {
+        const dir = join(root, encodeURIComponent(CWD), id);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "updates.jsonl"), "{}\n");
+        utimesSync(join(dir, "updates.jsonl"), at / 1000, at / 1000);
+    };
+    session("new", since + 5_000);
+    session("old", since - 5_000);
+
+    const read = grokActiveSince(since, [root]);
+    expect(read.supported ? read.sessions.map((entry) => [entry.sessionId, entry.cwd]) : read).toEqual([["new", CWD]]);
 });

@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
+import { claudeActiveSince } from "@genesiscz/utils/agent-sessions/readers/claude-active";
 import { claudeCompactedSince } from "@genesiscz/utils/agent-sessions/readers/claude-compaction";
 import { claudeCurrentModel } from "@genesiscz/utils/agent-sessions/readers/claude-model";
 import {
@@ -39,6 +40,7 @@ function claudeSubagentTranscript(sessionTranscript: string, subagentId: string)
 export const claudeHooks: HookFacts = {
     diffLogFromTranscript: true,
     readToolCalls: claudeToolCalls,
+    activeSince: claudeActiveSince,
     modsDrawDiffs: true,
     // A code-mode script's shell call is `repl_<uuid>`; a Bash tool call is `toolu_…`. The prefix is not documented.
     // Claude Code 2.1.328 keeps it as one constant, builds every script call's id from it, and tells a script's call
