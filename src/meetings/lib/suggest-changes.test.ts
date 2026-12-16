@@ -9,6 +9,8 @@ import { addQualityQuestions } from "./listen-quality";
 import { groupSpeakerQuestions, questionFor, refreshSpeakerQuestions } from "./questions";
 import { LineSpeakers } from "./speaker-evidence";
 import { applySuggestionChanges, planSuggestions, type SuggestInputs } from "./suggest";
+import { compareObservations, exercise, expectedChange, legacyDriver } from "./testing/behavior-driver";
+import { ordinary } from "./testing/scenarios";
 
 test("a retired speaker range retires its question when no line choices can be rebuilt", () => {
     const meeting: SourceMeeting = {
@@ -337,5 +339,73 @@ describe("callers read line eligibility when it is given", () => {
         };
         expect(prepare(false)).not.toContain("Bob Example");
         expect(prepare(true)).toContain("Bob Example");
+    });
+});
+
+describe("public behavior before a speaker replacement", () => {
+    test("preview is read-only, save survives reload, confirmation and undo keep their address", async () => {
+        const a = await exercise(legacyDriver, ordinary);
+        const b = await exercise(legacyDriver, ordinary);
+        expect(a).toEqual(b);
+        expect(a.before.lines.map((x) => x.name)).toEqual([null, null]);
+        expect(a.preview.lines.map((x) => x.name)).toEqual(["Alex Elm", "Robin Vale"]);
+        expect(a.saved.lines).toEqual(a.preview.lines);
+        expect(a.reopened).toEqual(a.saved);
+        expect(a.decided.lines.map((x) => x.disposition)).toEqual(["confirmed", "supported"]);
+        expect(a.decided.receipts).toHaveLength(1);
+        expect(a.undone.receipts).toHaveLength(2);
+        expect(a.undone.lines).toEqual(a.saved.lines);
+        expect(a.rebuilt.lines).toEqual(a.saved.lines);
+        expect(a.rebuilt.samples).toEqual(a.before.samples);
+    });
+
+    test("a permitted parameter change is scoped to one target, checkpoint and prior value", async () => {
+        const { reopened: baseline } = await exercise(legacyDriver, ordinary);
+        const after = structuredClone(baseline);
+        after.lines[0]!.score = 0.82;
+        const allowance = expectedChange({
+            phase: "reopened",
+            subject: baseline.lines[0]!.key,
+            field: "score",
+            old: 0.95,
+            desired: 0.82,
+            requirement: "controlled coefficient",
+            reason: "The fixture changes the first seat coefficient only",
+            independentEvidence: ["fixture-spec:seat"],
+        });
+        const check = () => compareObservations({ phase: "reopened", before: baseline, after, allowed: [allowance] });
+        expect(check()).toEqual([]);
+        expect(compareObservations({ phase: "saved", before: baseline, after, allowed: [allowance] })).toContainEqual(
+            expect.stringContaining("unused")
+        );
+        after.lines[1]!.score = 0.82;
+        expect(check()).toEqual([expect.stringContaining("line 1 score")]);
+        after.lines[0]!.score = 0.95;
+        expect(check()).toContainEqual(expect.stringContaining("unused"));
+        expect(() =>
+            compareObservations({ phase: "reopened", before: baseline, after, allowed: [allowance, allowance] })
+        ).toThrow(/duplicate/);
+    });
+
+    test("name, line, option order and receipt corruption each identify the affected field", async () => {
+        const { decided } = await exercise(legacyDriver, ordinary);
+        decided.lines[0]!.choices = ["Alex Elm", "Robin Vale"];
+        for (const [field, corrupt] of [
+            [
+                "line 0 name",
+                (o: typeof decided) => {
+                    o.lines[0]!.name = o.lines[1]!.name;
+                },
+            ],
+            ["line 1 missing", (o: typeof decided) => o.lines.pop()],
+            ["line 0 choices", (o: typeof decided) => o.lines[0]!.choices.reverse()],
+            ["receipts", (o: typeof decided) => o.receipts.push(o.receipts[0]!)],
+        ] as const) {
+            const after = structuredClone(decided);
+            corrupt(after);
+            expect(compareObservations({ phase: "decided", before: decided, after })).toContainEqual(
+                expect.stringContaining(field)
+            );
+        }
     });
 });
