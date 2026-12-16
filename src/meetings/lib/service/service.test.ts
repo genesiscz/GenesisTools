@@ -61,6 +61,7 @@ import { persistClip } from "../saved-clip";
 import { errorText } from "../shared";
 import type { LinkedSource } from "../sources";
 import { assignmentConflicts } from "../speaker-assign";
+import { isolatedRoutes, publicCall } from "../testing/public-drivers";
 import { correctTranscript } from "../transcript-corrections";
 import { wordTimingModelFiles } from "../word-timing-worker";
 import { generateWordTimings, type WordTimingGenerateDeps, type WordTimingInput } from "../word-timings";
@@ -4927,3 +4928,40 @@ test("an assignment conflicts only with the lines whose saved answer is someone 
     // Only the first line holds Bob's words; the later lines already carry Alice.
     expect(conflicts.map((conflict) => conflict.lines)).toEqual([1]);
 });
+
+for (const route of ["socket", "in-process"] as const) {
+    test(`real suggestions, transcript and retry after losing the answer on ${route}`, async () => {
+        const { client, store } = await ADAPTERS[route]();
+        using _guard = isolatedRoutes();
+        const target = await publicCall(store);
+        const meeting = target.id;
+        const heard = eventQueue();
+        const stop = await client.subscribe({ meeting, events: ["meeting.changed", "decision.applied"] }, heard.push);
+        try {
+            const suggest = await client.call("meeting.suggest", { meeting });
+            expect(suggest.added).toBe(2);
+            expect(await heard.next()).toMatchObject({
+                method: "meeting.changed",
+                params: { meeting, parts: ["show", "speakers", "transcript"] },
+            });
+            await target.check();
+            const transcript = await client.call("meeting.transcript", { ref: meeting, previewThresholds: [0.7] });
+            expect(transcript.previews?.[0]?.entries.map((e) => e.speaker)).toEqual(["Alex Elm", "Robin Vale"]);
+            const rows = await client.call("meeting.rows", { meeting });
+            expect(rows.rows.map((row) => row.id)).toEqual(["i1", "i2"]);
+            const answer = { meeting, action: { kind: "confirm" as const, items: ["i1"] } };
+            await client.call("decision.apply", answer);
+            expect(await heard.next()).toMatchObject({ method: "decision.applied", params: { meeting } });
+            expect((await client.call("decision.apply", answer)).entry).toBeUndefined();
+            const { entries } = await client.call("journal.read", { meeting });
+            expect(entries).toHaveLength(1);
+            await target.check(true);
+            const revert = { meeting, token: entries[0]!.token };
+            await client.call("decision.revert", revert);
+            expect((await client.call("decision.revert", revert)).entry).toBeUndefined();
+            await target.check();
+        } finally {
+            await stop();
+        }
+    });
+}
