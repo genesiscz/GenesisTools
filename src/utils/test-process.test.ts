@@ -4,7 +4,13 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { guardReason } from "@genesiscz/utils/storage/real-home-guard";
-import { isTestProcess, TEST_RUNTIME_FLAG, testProcessReason } from "@genesiscz/utils/test-process";
+import {
+    isInTestTempRoot,
+    isTestProcess,
+    TEST_RUNTIME_FLAG,
+    TEST_TMP_PREFIX,
+    testProcessReason,
+} from "@genesiscz/utils/test-process";
 
 const HOME = "GENESIS_TOOLS_HOME";
 
@@ -75,5 +81,15 @@ describe("guardReason", () => {
                 expect(guardReason("/srv/app/worker.ts")).toBe(null);
             }
         );
+    });
+});
+
+describe("isInTestTempRoot", () => {
+    test("names a path inside a test temp root, on either separator, and nothing else", () => {
+        expect(isInTestTempRoot(join(tmpdir(), "x"))).toBe(true);
+        expect(isInTestTempRoot(`/var/folders/ab/T/${TEST_TMP_PREFIX}Rx82vS/fixture/.genesis-tools/logs`)).toBe(true);
+        expect(isInTestTempRoot(`C:\\Temp\\${TEST_TMP_PREFIX}Rx82vS\\home\\logs`)).toBe(true);
+        expect(isInTestTempRoot("/Users/alice/.genesis-tools/logs")).toBe(false);
+        expect(isInTestTempRoot(`/tmp/not-${TEST_TMP_PREFIX}x/logs`)).toBe(false);
     });
 });
