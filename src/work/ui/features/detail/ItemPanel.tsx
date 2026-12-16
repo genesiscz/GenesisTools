@@ -5,6 +5,8 @@
  * and pairings, one feed of activity, and the internals under "Details". The modal is wide, so it puts the
  * properties in a second column beside the text.
  */
+
+import { BackendLinkScope } from "@app/work/ui/components/BackendLink";
 import { InlineError, ReadFailureScope } from "@app/work/ui/components/Failure";
 import { isPlainClick, itemHref } from "@app/work/ui/components/ItemLink";
 import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
@@ -864,33 +866,39 @@ function ItemDetail({
 
     return (
         <RecordFlow className="flex flex-col gap-6 px-4 py-4 pb-16" data-item={item.id}>
-            <EditPlacesProvider>
-                <div className="work-item-detail @container flex min-w-0 flex-col gap-5" data-variant={host}>
-                    {head}
-                    <div
-                        ref={setSplitBox}
-                        className={cn("flex min-w-0 flex-col gap-5", split && SPLIT_GRID, split && "work-item-split")}
-                        style={split ? asideStyle(aside.saved) : undefined}
-                    >
-                        {split && <SplitGrip container={splitBox} width={aside} />}
-                        <div className={cn("contents", split && SPLIT_COLUMN)} data-column="main">
-                            <Slot order="order-3">{text}</Slot>
-                            <Slot order="order-4">{acceptance}</Slot>
-                            <Slot order="order-5">{children}</Slot>
-                            <Slot order="order-10">{activity}</Slot>
-                        </div>
-                        <div className={cn("contents", split && SPLIT_COLUMN)} data-column="aside">
-                            <Slot order="order-1">{propertiesSection}</Slot>
-                            <Slot order="order-2">
-                                <Waits data={data} />
-                            </Slot>
-                            <Slot order="order-6">{references}</Slot>
-                            {outside}
-                            <Slot order="order-11">{details}</Slot>
+            <BackendLinkScope root={data.repository?.root} project={item.project}>
+                <EditPlacesProvider>
+                    <div className="work-item-detail @container flex min-w-0 flex-col gap-5" data-variant={host}>
+                        {head}
+                        <div
+                            ref={setSplitBox}
+                            className={cn(
+                                "flex min-w-0 flex-col gap-5",
+                                split && SPLIT_GRID,
+                                split && "work-item-split"
+                            )}
+                            style={split ? asideStyle(aside.saved) : undefined}
+                        >
+                            {split && <SplitGrip container={splitBox} width={aside} />}
+                            <div className={cn("contents", split && SPLIT_COLUMN)} data-column="main">
+                                <Slot order="order-3">{text}</Slot>
+                                <Slot order="order-4">{acceptance}</Slot>
+                                <Slot order="order-5">{children}</Slot>
+                                <Slot order="order-10">{activity}</Slot>
+                            </div>
+                            <div className={cn("contents", split && SPLIT_COLUMN)} data-column="aside">
+                                <Slot order="order-1">{propertiesSection}</Slot>
+                                <Slot order="order-2">
+                                    <Waits data={data} />
+                                </Slot>
+                                <Slot order="order-6">{references}</Slot>
+                                {outside}
+                                <Slot order="order-11">{details}</Slot>
+                            </div>
                         </div>
                     </div>
-                </div>
-            </EditPlacesProvider>
+                </EditPlacesProvider>
+            </BackendLinkScope>
         </RecordFlow>
     );
 }

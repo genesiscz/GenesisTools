@@ -4,6 +4,7 @@
  * links and paths that the text, acceptance and comments only name are listed below them.
  */
 
+import { BackendLink } from "@app/work/ui/components/BackendLink";
 import { InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { useKeptText } from "@app/work/ui/features/detail/drafts";
 import { useEditPlaces } from "@app/work/ui/features/detail/edit-place";
@@ -87,7 +88,9 @@ function AttachedRow({ item, pointer, onRemove }: { item: string; pointer: Point
                     {name}
                 </RowLink>
             ) : (
-                <MiddleText text={pointer.target} className="font-mono text-xs" />
+                <BackendLink target={pointer.target} className="flex min-w-0">
+                    <MiddleText text={pointer.target} className="font-mono text-xs" />
+                </BackendLink>
             )}
             <CopyButton text={pointer.target} label={link ? "Copy the link" : "Copy the path"} />
             <IconButton
@@ -128,7 +131,9 @@ function NamedRow({
                     {attachment.target.replace(/^https?:\/\//, "")}
                 </RowLink>
             ) : (
-                <MiddleText text={attachment.target} className="font-mono text-xs" />
+                <BackendLink target={attachment.target} relative className="flex min-w-0">
+                    <MiddleText text={attachment.target} className="font-mono text-xs" />
+                </BackendLink>
             )}
             <CopyButton text={attachment.target} label={link ? "Copy the link" : "Copy the path"} />
             <span className="ml-auto flex flex-none items-center gap-0.5">

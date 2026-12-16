@@ -16,6 +16,7 @@ import { BlocksSettings, WorkloadSettings } from "@app/work/ui/features/settings
 import { CalendarSettings } from "@app/work/ui/features/settings/CalendarSettings";
 import { DetailSettings } from "@app/work/ui/features/settings/DetailSettings";
 import { LabelsSettings } from "@app/work/ui/features/settings/LabelsSettings";
+import { LinksSettings } from "@app/work/ui/features/settings/LinksSettings";
 import { NotesSettings } from "@app/work/ui/features/settings/NotesSettings";
 import {
     globalNotices,
@@ -510,6 +511,10 @@ function SettingsGroups() {
                         onCheckedChange={(showClosed) => updateSettings({ showClosed })}
                     />
                 </Setting>
+            </Group>
+
+            <Group title="Links to files">
+                <LinksSettings />
             </Group>
 
             <Group title="Item detail">

@@ -215,7 +215,10 @@ export interface ShowResult {
     watching: boolean;
     /** The git repository its work happened in, with the forge's commit pages; absent when no change names one. */
     repository?: ItemRepository;
-    /** The pages of the bare references its proofs and comments name, by `linkify.ts` key; only the ones that resolve. */
+    /**
+     * The targets of the bare references its proofs and comments name, by `linkify.ts` key; only the ones that resolve.
+     * A merge request and a commit give their page on the forge; a file gives its whole path with "#L<line>".
+     */
     links?: Record<string, string>;
 }
 

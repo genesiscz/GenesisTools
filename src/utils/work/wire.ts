@@ -3,6 +3,7 @@
  * client (work-items P7, P8) carry types and not a bare JSON value. The types in `read.ts` and `handlers.ts` stay the
  * source of the code; `wire.test.ts` parses real results with these schemas, so the two cannot drift apart unseen.
  */
+import { PATH_KINDS, PATH_OPENER_IDS } from "@genesiscz/utils/app-links/path-links";
 import { z } from "zod";
 import { PAIRING_STATES } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS, WAIT_KINDS } from "./model/vocab";
@@ -289,6 +290,27 @@ export const triggersResultSchema = z.object({
 
 /** A value of one machine setting: a switch, a number of minutes, hours or days, or the battery mode. */
 export const machineSettingValueSchema = z.union([z.boolean(), z.number(), z.string()]);
+
+const pathKind = z.enum(PATH_KINDS);
+const pathOpenerId = z.enum(PATH_OPENER_IDS);
+
+/** What `openers` answers: the apps that open a path of this Mac from a link, and the opener of each kind of path. */
+export const openersResultSchema = z.object({
+    home: z.string(),
+    openers: z.array(
+        z.object({
+            id: pathOpenerId,
+            label: z.string(),
+            opens: z.array(pathKind),
+            open: z.string().optional(),
+            openAtLine: z.string().optional(),
+            off: z.string().optional(),
+        })
+    ),
+    defaults: z.object({ note: pathOpenerId, code: pathOpenerId, folder: pathOpenerId, file: pathOpenerId }),
+    /** The first checkout of each project the machine file names: a path with no start ("src/a.ts:3") is in it. */
+    roots: z.record(z.string(), z.string()),
+});
 
 /** `machineSet`: the setting, its value before (null: the default applied) and after, and the file it wrote. */
 export const machineSetResultSchema = z.object({

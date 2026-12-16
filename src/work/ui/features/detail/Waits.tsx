@@ -3,6 +3,8 @@
  * the one-shot triggers that clear the wait, and how to verify the item can be closed. Every write is an edit, a
  * trigger or an untrigger. The close-check command is shown and copied, never run here.
  */
+
+import { BackendMarkdown } from "@app/work/ui/components/BackendLink";
 import { InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { PersonPicker } from "@app/work/ui/components/pickers";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
@@ -13,7 +15,6 @@ import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { TRIGGER_EFFECTS, type TriggerEffect } from "@genesiscz/utils/work/triggers/types";
 import { useQuery } from "@tanstack/react-query";
-import { Markdown } from "@ui/components/markdown";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
 import { Section } from "@ui/vitrinka/layout/section";
@@ -514,7 +515,11 @@ function CloseCheckBlock({ data }: { data: ShowResult }) {
                 placeholder="Add how to verify it can be closed"
                 display={
                     check === undefined ? undefined : (
-                        <Markdown md={check.text} className={MARKDOWN_CLASS} headingOffset={MARKDOWN_HEADING_OFFSET} />
+                        <BackendMarkdown
+                            md={check.text}
+                            className={MARKDOWN_CLASS}
+                            headingOffset={MARKDOWN_HEADING_OFFSET}
+                        />
                     )
                 }
                 onSave={(text) => save({ closeCheck: text.length > 0 ? text : null })}
