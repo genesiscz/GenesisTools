@@ -285,6 +285,40 @@ export function ocrRowFiles(path: string): Set<string> {
     return files;
 }
 
+/** A failed read as `ocr.jsonl` stores it: the error, and how many reads were tried (absent: one). */
+const failedRowSchema = z.looseObject({ failed: z.string(), attempts: z.coerce.number().default(1) });
+
+/**
+ * How many rows of `ocr.jsonl` hold a failed read with fewer than `maxAttempts` tries: the OCR worker reads those
+ * frames again. Only a failed row has a `failed` key (inside a row's text the quotes are escaped), so only such a line
+ * is parsed and a long row's blocks never are.
+ */
+export function failedOcrRowsDue(path: string, maxAttempts: number): number {
+    if (!existsSync(path)) {
+        return 0;
+    }
+
+    let due = 0;
+
+    for (const line of readLinesSync(path)) {
+        if (!line.includes('"failed":')) {
+            continue;
+        }
+
+        try {
+            const parsed = failedRowSchema.safeParse(SafeJSON.parse(line, { strict: true }));
+
+            if (parsed.success && parsed.data.attempts < maxAttempts) {
+                due += 1;
+            }
+        } catch (error) {
+            log.debug({ path, error }, "skipped an unreadable failed row of ocr.jsonl");
+        }
+    }
+
+    return due;
+}
+
 /** The lines of `frames.jsonl` alone, in written order; none for a meeting from before the index. */
 export function readIndexRows(folder: string): FrameIndexRow[] {
     const index = frameIndexPath(folder);

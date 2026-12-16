@@ -426,16 +426,16 @@ lists them with the measured cost; `record blockers [--quit]` (REPL `meetings.ca
 `meetings.quitCaptureBlockers()`) lists them or quits the allow-listed ones. The setting is
 `global.capture.recorders.native.neverCapture`: `action` `fallback` (default), `quit` or `ignore`, `quitApps`, `relaunch`.
 
-The recorded sound (`audio/`, `audio.jsonl` in each meeting folder) is kept for ever by default: the frames and OCR go
-after `global.capture.retentionDays` (30 days), but the sound goes only when `global.capture.audioRetentionDays` is set,
+The recorded sound (`audio/`, `audio.jsonl` in each meeting folder) is kept for ever by default: the frames go
+after `global.capture.retentionDays` (365 days; the screen text in `ocr.jsonl` stays), but the sound goes only when `global.capture.audioRetentionDays` is set,
 that many days after the meeting's newest capture file. While it is unset, the `tools rm` cleanup presets also keep the
 recorded sound. Set it when recordings must not stay on disk.
 
 The kept frames are JPEG until the meeting's OCR is done. Then the watcher encodes them as WebP of at most
-`global.capture.frameCompression.maxKb` (200 KB) at their own size in pixels, and the rows of `frames.jsonl` and
+`global.capture.frameCompression.maxKb` (400 KB) at their own size in pixels, and the rows of `frames.jsonl` and
 `ocr.jsonl` name the `.webp` files. By hand: `tools meetings frames compress <meeting>` (`--dry-run` lists what waits
 and why), REPL `await meetings.frames.compress({ meetings: [meeting], dryRun: true })`. An OCR read of an encoded frame
-finds about 84% of the words the JPEG gave, so trust the stored `ocr.jsonl` text over a new read of such a frame.
+finds about 89% of the words the JPEG gave (a lossless copy: 94%), so trust the stored `ocr.jsonl` text over a new read of such a frame.
 
 ## Measure room and call attribution
 

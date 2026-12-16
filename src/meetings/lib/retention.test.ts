@@ -1,10 +1,12 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import {
     chmodSync,
+    existsSync,
     mkdirSync,
     mkdtempSync,
     readdirSync,
     readFileSync,
+    renameSync,
     statSync,
     utimesSync,
     writeFileSync,
@@ -72,7 +74,7 @@ describe("capture retention", () => {
         expect(readFileSync(kept, "utf8")).toBe("permanent source audio");
     });
 
-    test("only the frames and OCR of meetings past the days go, never the record or a running recording", () => {
+    test("only the pictures of meetings past the days go, never the screen text, the record or a running recording", () => {
         const store = fresh();
         meetingWithCaptures(store, "2026-09-01_10-00-old", 60);
         meetingWithCaptures(store, "2026-09-02_10-00-recording", 60);
@@ -81,10 +83,17 @@ describe("capture retention", () => {
         const plans = capturesToPrune(store, { days: 30, now, skip: "2026-09-02_10-00-recording" });
 
         expect(plans.map((plan) => plan.meetingId)).toEqual(["2026-09-01_10-00-old"]);
-        expect(plans[0]?.paths).toEqual([
-            join(store.folder("2026-09-01_10-00-old"), "frames"),
-            join(store.folder("2026-09-01_10-00-old"), "ocr.jsonl"),
-        ]);
+        expect(plans[0]?.paths).toEqual([join(store.folder("2026-09-01_10-00-old"), "frames")]);
+
+        // Screen text whose pictures are gone (a meeting the pass already took) dates nothing and is planned no more.
+        const textOnly = store.folder("2026-09-03_10-00-text-only");
+        const old = new Date(now - 60 * DAY_MS);
+        mkdirSync(textOnly, { recursive: true });
+        writeFileSync(join(textOnly, "ocr.jsonl"), "{}\n");
+        utimesSync(join(textOnly, "ocr.jsonl"), old, old);
+        expect(capturesToPrune(store, { days: 30, now }).map((plan) => plan.meetingId)).not.toContain(
+            "2026-09-03_10-00-text-only"
+        );
     });
 
     test("recorded sound stays while audioRetentionDays is unset, and goes after its own newest file when set", () => {
@@ -103,15 +112,11 @@ describe("capture retention", () => {
         }
 
         const kept = capturesToPrune(store, { days: 30, now })[0]?.paths ?? [];
-        expect(kept.map((path) => relative(folder, path))).toEqual(["frames", "ocr.jsonl"]);
+        expect(kept.map((path) => relative(folder, path))).toEqual(["frames"]);
         expect(kept.some((path) => path.startsWith(audio))).toBe(false);
-        expect(capturesToPrune(store, { days: 30, audioDays: 90, now })[0]?.paths).toEqual([
-            join(folder, "frames"),
-            join(folder, "ocr.jsonl"),
-        ]);
+        expect(capturesToPrune(store, { days: 30, audioDays: 90, now })[0]?.paths).toEqual([join(folder, "frames")]);
         expect(capturesToPrune(store, { days: 30, audioDays: 30, now })[0]?.paths).toEqual([
             join(folder, "frames"),
-            join(folder, "ocr.jsonl"),
             audio,
             join(folder, "audio.jsonl"),
         ]);
@@ -195,10 +200,27 @@ describe("capture retention", () => {
             return "batch-1";
         };
 
-        expect(pruneCapturesDaily(store, { days: 30, now, trash })?.batch).toBe("batch-1");
+        const first = pruneCapturesDaily(store, { days: 30, now, trash });
+        expect(first?.batch).toBe("batch-1");
+        // This trash moved nothing, so the pass names what it left: a pass that removes nothing never reads as done.
+        expect(first?.left).toEqual([join(store.folder("2026-09-01_10-00-old"), "frames")]);
         expect(pruneCapturesDaily(store, { days: 30, now: now + DAY_MS / 2, trash })).toBeUndefined();
         expect(pruneCapturesDaily(store, { days: 30, now: now + DAY_MS, trash })?.plans).toHaveLength(1);
         expect(trashed).toHaveLength(2);
+
+        const taken = pruneCapturesDaily(store, {
+            days: 30,
+            now: now + 2 * DAY_MS,
+            trash: (paths) => {
+                for (const path of paths) {
+                    renameSync(path, `${path}.taken`);
+                }
+
+                return "batch-2";
+            },
+        });
+        expect(taken?.left).toEqual([]);
+        expect(existsSync(join(store.folder("2026-09-01_10-00-old"), "ocr.jsonl"))).toBe(true);
     });
 });
 
@@ -241,10 +263,7 @@ describe("capture retention of the editor files", () => {
             .sort();
 
         expect(plans).toEqual([
-            [
-                "2026-09-01_10-00-edited",
-                ["frames", "ocr.jsonl", "recording.json", "proxy.mp4", "proxy.transcript.json"],
-            ],
+            ["2026-09-01_10-00-edited", ["frames", "recording.json", "proxy.mp4", "proxy.transcript.json"]],
             ["2026-09-03_10-00-leftover", ["proxy.mp4"]],
         ]);
     });
@@ -348,7 +367,7 @@ describe("frame compression", () => {
         expect(planFrameCompression({ store, meetingId: id }).skip).toBe("no-frames");
     });
 
-    test("a meeting waits while a frame has no OCR row, and while its capture is young", async () => {
+    test("a meeting waits while a frame has no OCR row or a failed read has a try left, and while its capture is young", async () => {
         const store = fresh();
         const id = "2026-11-03_10-00-waiting";
         const folder = meetingWithFrames(store, id, ["a-d1.jpg", "b-d1.jpg"], ["a-d1.jpg"]);
@@ -356,6 +375,16 @@ describe("frame compression", () => {
         expect((await compressMeetingFrames({ store, meetingId: id, settings, run, ignoreAge: true })).skip).toBe(
             "ocr-pending"
         );
+
+        // A failed read that the worker tries again holds the meeting too; one with no try left does not.
+        const ocrFile = join(folder, "ocr.jsonl");
+        const read = readFileSync(ocrFile, "utf8");
+        const failedRow = (attempts: number) =>
+            `${SafeJSON.stringify({ file: "frames/b-d1.jpg", at: "2026-11-03T10:00:00.000Z", text: "", blocks: [], failed: "no answer", attempts })}\n`;
+        writeFileSync(ocrFile, read + failedRow(1));
+        expect(planFrameCompression({ store, meetingId: id }).skip).toBe("ocr-pending");
+        writeFileSync(ocrFile, read + failedRow(3));
+        expect(planFrameCompression({ store, meetingId: id }).skip).toBeUndefined();
 
         meetingWithFrames(store, id, ["a-d1.jpg", "b-d1.jpg"]);
 
