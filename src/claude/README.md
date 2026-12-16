@@ -209,6 +209,7 @@ tools claude codex --resume "the parser bug"  # resume: same session id, same su
 tools claude codex -- -p "one turn"           # args after -- go to claude
 ```
 
+The `astra` alias selects `gpt-6.3-astra` and `sol` selects `gpt-6.2-sol` for both the main loop and subagents.
 The main loop runs on `codex/<model>` through ai-proxy (`-m`: `sol` by default, `sol6`, `astra`, `terra`, `luna`,
 or a catalog id; `-e`: `high` by default). Titles and the Claude-side calls run on the Claude account. The session
 gets one subagent per Codex model (`sol`, `sol-xhigh`, `sol6`, `astra`, `terra`, `luna`), `opus` (and `fable` when

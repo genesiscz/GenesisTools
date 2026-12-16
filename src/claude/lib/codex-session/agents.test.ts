@@ -74,6 +74,7 @@ describe("sessionAgents", () => {
 
         expect(Object.keys(agents)).toEqual(["sol", "sol-xhigh", "sol6", "astra", "terra", "luna", "codex-worker"]);
         expect(agents.sol.model).toBe("codex/gpt-6.2-sol");
+        expect(agents.astra.model).toBe("codex/gpt-6.3-astra");
         expect(agents.sol.effort).toBe("high");
         expect(agents.terra.model).toBe("codex/gpt-6.1-terra");
         expect(agents.terra.effort).toBe("high");

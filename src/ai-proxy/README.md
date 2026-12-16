@@ -188,7 +188,8 @@ Examples:
 - `alice/grok/grok-composer-2.5-fast`
 - `alice/github-copilot/claude-sonnet-4`
 - `alice/claude-sub/sonnet` (aliases `sonnet`, `opus`, `haiku`, `fable` resolve to the current dated Claude ids)
-- `alice/codex/gpt-6.1-sol`
+- `alice/codex/sol` and `alice/openai/sol` resolve to `gpt-6.2-sol`
+- `alice/codex/astra` and `alice/openai/astra` resolve to `gpt-6.3-astra`
 - `work/xai/grok-4.7`
 - `router/openrouter/anthropic/claude-sonnet-5.5` (OpenRouter ids have a slash of their own, so four segments)
 
@@ -211,7 +212,7 @@ Values: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`. Example: `a
 - **Codex models check the effort against the model's own list.** The list comes from the live WHAM `/models` record,
   then the Codex CLI's `~/.codex/models_cache.json`, then the static table (`tools codex models` prints it with the
   source of each field). `max` is sent as `max`. `ultra` is never sent (the backend answers 400): it runs as the
-  model's `multi_agent_reasoning_effort`, else `max` (gpt-6.1-sol and gpt-6-astra run it as `xhigh`, gpt-6-sol as
+  model's `multi_agent_reasoning_effort`, else `max` (gpt-6.2-sol and gpt-6.3-astra run it as `xhigh`, gpt-6-sol as
   `max`). An effort the model does not list is a 400 that names the allowed ones. A Codex model the catalog does not
   know keeps the older fixed list, where `max` runs as `xhigh`. xAI and OpenRouter map `ultra` to `xhigh`, like `max`.
 - **Not on the Claude subscription's `/v1/messages`.** Only `anthropic-subscription` passes the Anthropic body through

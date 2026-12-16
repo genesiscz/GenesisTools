@@ -96,6 +96,29 @@ describe("static catalog", () => {
         expect(byId("not-a-model")).toBeUndefined();
     });
 
+    test("each OpenAI route gives Astra and Sol exactly one current target", () => {
+        for (const provider of ["openai", "openai-sub"]) {
+            for (const [alias, id] of [
+                ["astra", "gpt-6.3-astra"],
+                ["sol", "gpt-6.2-sol"],
+            ] as const) {
+                const owners = byProvider(provider).filter((entry) => entry.aliases?.includes(alias));
+                expect(owners.map((entry) => entry.id)).toEqual([id]);
+                expect(byId(alias, provider)?.id).toBe(id);
+            }
+            expect(byId("gpt-6.2-astra", provider)?.id).toBe("gpt-6.2-astra");
+            expect(byId("gpt-6-astra", provider)?.id).toBe("gpt-6-astra");
+            expect(byId("astra", provider)?.inputModalities).toEqual(["text", "image", "audio"]);
+        }
+        expect(byId("astra", "openai")).toMatchObject({
+            contextWindow: 1_050_000,
+            maxOutput: 128_000,
+            thinking: "reasoning",
+        });
+        expect(byId("astra", "openai-sub")?.contextWindow).toBe(272_000);
+        expect(byId("sol", "openai-sub")?.contextWindow).toBe(500_000);
+    });
+
     test("aliases map per provider and never leak across providers", () => {
         expect(aliasMapFor("anthropic")).toMatchObject({ opus: "claude-opus-5-5", haiku: "claude-haiku-5-5" });
         expect(aliasMapFor("xai")).toEqual({});

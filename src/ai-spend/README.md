@@ -502,38 +502,32 @@ You can override rates in `~/.genesis-tools/ai-spend/config.json` (see [Configur
 
 #### Codex and OpenAI rates
 
-Astra pricing comes from the shared catalog, verified against
-[OpenAI's pricing page](https://developers.openai.com/api/docs/pricing) and
-[Astra's model page](https://developers.openai.com/api/docs/models/gpt-6-astra) on 2026-09-07:
+The `astra` alias selects `gpt-6.3-astra` and `sol` selects `gpt-6.2-sol`. Explicit versioned IDs keep
+their own prices. These are API-equivalent estimates from [OpenAI's pricing page](https://developers.openai.com/api/docs/pricing)
+and the [GPT-6.3 Astra model page](https://developers.openai.com/api/docs/models/gpt-6.3-astra), checked 2026-12-16.
 
-| USD per million tokens | Input | Cache read | Cache write | Output |
+| USD per million tokens, Standard | Input | Cache read | 30m cache write | Output |
 | --- | ---: | ---: | ---: | ---: |
-| Standard, input at most 272,000 | 10 | 1 | 12.50 | 50 |
-| Standard, input above 272,000 | 20 | 2 | 25 | 75 |
-| Fast, input at most 272,000 | 20 | 2 | 25 | 100 |
-| Fast, input above 272,000 | 40 | 4 | 50 | 150 |
+| GPT-6.3 Astra, GPT-6.2 Astra | 8 | 0.40 | 10 | 40 |
+| GPT-6 Astra | 10 | 1 | 12.50 | 50 |
+| GPT-6.2 Sol, GPT-6.1 Sol | 2 | 0.10 | 2.50 | 10 |
+| GPT-6 Sol | 2 | 0.20 | 2.50 | 10 |
+| GPT-6.1 Terra | 1 | 0.05 | 1.25 | 5 |
+| GPT-6 Luna | 0.10 | 0.01 | 0.125 | 0.50 |
+| GPT-5.6 Sol | 5 | 0.50 | 6.25 | 30 |
+| GPT-5.6 Terra | 2 | 0.20 | 2.50 | 12 |
+| GPT-5.6 Luna | 0.20 | 0.02 | 0.25 | 1.20 |
 
-Each request is priced **before** grouping. Input length includes cached input and cache writes; output does not
-determine the band. Above the boundary, the higher rates apply to the entire request, not just the excess tokens.
-Cached tokens are subtracted from ordinary input, and reasoning tokens are already part of output. For example, 2,001
-ordinary input + 270,000 cache-read + 1,000 output costs $0.65502 at standard speed. Exactly 272,000 input stays in
-the short band.
+Each request is priced before grouping. Input length includes ordinary input, cache reads and cache writes.
+At 272,000 input tokens the table applies. Above that, the entire request costs 2× for input and cache and
+1.5× for output. For example, 2,001 ordinary input, 270,000 cached input and 1,000 output cost $0.308016 on
+GPT-6.3 Astra at Standard speed. Codex reports a single cache-write count, so estimates use the default retention.
 
-The other models follow the same two-axis shape: doubled input and cache with 1.5x output above 272K, and Fast doubling
-whichever band applies. Rates are ordinary input / cache read / cache write / output, in USD per million tokens:
-
-- `gpt-5.6-sol`: $4/$0.40/$5/$20. This is the promotion OpenAI says is available at least through 2026-11-21; no
-  unannounced post-promotion price is invented.
-- `gpt-5.6-terra`: $2/$0.20/$2.50/$12, and `gpt-5.6-luna`: $0.20/$0.02/$0.25/$1.20, verified 2026-09-08 against
-  `developers.openai.com`. They are separate catalog entries rather than aliases of `gpt-5.6`, which is why the suffix
-  ladder above does not peel them.
-- `gpt-6-sol`: $2/$0.20/$2.50/$10, and `gpt-6-luna`: $0.10/$0.01/$0.125/$0.50, verified 2026-09-23 against
-  `developers.openai.com`. Sol is exactly
-  half the GPT-5.6 promotional price; Luna is half on input and cache but not on output ($0.50, not $0.60).
-- `gpt-6.1-sol` (released 2026-09-29, verified 2026-09-30) keeps GPT-6 Sol's shape and list price but halves cached
-  input: $2/$0.10/$2.50/$10, and $4/$0.20/$5/$15 above 272K.
-- `gpt-6.1-terra` (released 2026-10-26, verified 2026-10-27) is half of 6.1 Sol on every field: $1/$0.05/$1.25/$5, and
-  $2/$0.10/$2.50/$7.50 above 272K.
+Fast doubles the applicable rates for the models in the table. Batch and Flex halve them.
+Ultrafast is 6× on GPT-6 Astra and GPT-6.1 Sol. GPT-6.2 Astra and Sol use 3× through February 28, 2027
+(Pacific time) and 6× after that. GPT-6.3 Astra supports Fast only among the expedited tiers.
+For GPT-5.6 Sol, requests from August 21 through November 29, 2026 (UTC) keep the promotional rates of
+$4 input, $0.40 cached input, $5 cache write and $20 output per million tokens.
 
 Codex service tiers are read from `thread_settings_applied.thread_settings` and explicit `turn_context` fields, and
 survive incremental parser resumes. A recorded `service_tier: priority` or `fast` selects Fast rates. A missing tier

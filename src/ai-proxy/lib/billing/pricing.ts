@@ -89,7 +89,15 @@ const RATE_GROUPS: Array<{ ids: string[]; rate: ModelRate }> = [
         },
     },
     { ids: ["claude-haiku-4-5"], rate: HAIKU_4_5 },
-    // GPT-6 and GPT-5.6 bill the whole request at 2x input / 1.5x output above 272K input tokens.
+    // https://developers.openai.com/api/docs/pricing, verified 2026-12-16. The whole request changes above 272K.
+    {
+        ids: ["gpt-6.3-astra", "gpt-6.2-astra"],
+        rate: {
+            inputUsdPerMTok: 8,
+            outputUsdPerMTok: 40,
+            rules: [{ contextFrom: OPENAI_LONG_CONTEXT, inputUsdPerMTok: 16, outputUsdPerMTok: 60 }],
+        },
+    },
     {
         ids: ["gpt-6-astra"],
         rate: {
@@ -99,8 +107,8 @@ const RATE_GROUPS: Array<{ ids: string[]; rate: ModelRate }> = [
         },
     },
     {
-        // 6.1 Sol only halves cached input, which this table does not price separately.
-        ids: ["gpt-6.1-sol", "gpt-6-sol"],
+        // These Sol versions differ only in cached input, which the ledger does not separate.
+        ids: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"],
         rate: {
             inputUsdPerMTok: 2,
             outputUsdPerMTok: 10,
@@ -123,15 +131,23 @@ const RATE_GROUPS: Array<{ ids: string[]; rate: ModelRate }> = [
             rules: [{ contextFrom: OPENAI_LONG_CONTEXT, inputUsdPerMTok: 0.2, outputUsdPerMTok: 0.75 }],
         },
     },
-    // Published GPT-5.6 rates, verified 2026-09-08 (Sol is OpenAI's promotional price, available at least
-    // through 2026-11-21). The $5/$30, $2.50/$15 and $1/$6 these rows carried before 2026-09-23 were never
-    // OpenAI's prices, and billed Luna at 5x.
     {
         ids: ["gpt-5.6-sol"],
         rate: {
-            inputUsdPerMTok: 4,
-            outputUsdPerMTok: 20,
-            rules: [{ contextFrom: OPENAI_LONG_CONTEXT, inputUsdPerMTok: 8, outputUsdPerMTok: 30 }],
+            inputUsdPerMTok: 5,
+            outputUsdPerMTok: 30,
+            rules: [
+                // First match wins. The promotion's long band must precede its ordinary rate.
+                {
+                    from: "2026-08-21",
+                    to: "2026-11-30",
+                    contextFrom: OPENAI_LONG_CONTEXT,
+                    inputUsdPerMTok: 8,
+                    outputUsdPerMTok: 30,
+                },
+                { from: "2026-08-21", to: "2026-11-30", inputUsdPerMTok: 4, outputUsdPerMTok: 20 },
+                { contextFrom: OPENAI_LONG_CONTEXT, inputUsdPerMTok: 10, outputUsdPerMTok: 45 },
+            ],
         },
     },
     {
@@ -150,8 +166,34 @@ const RATE_GROUPS: Array<{ ids: string[]; rate: ModelRate }> = [
             rules: [{ contextFrom: OPENAI_LONG_CONTEXT, inputUsdPerMTok: 0.4, outputUsdPerMTok: 1.8 }],
         },
     },
-    { ids: ["gpt-5.5"], rate: { inputUsdPerMTok: 5, outputUsdPerMTok: 30 } },
-    { ids: ["gpt-5-codex"], rate: { inputUsdPerMTok: 1.25, outputUsdPerMTok: 10 } },
+    {
+        ids: ["gpt-5.5"],
+        rate: {
+            inputUsdPerMTok: 5,
+            outputUsdPerMTok: 30,
+            rules: [{ contextFrom: OPENAI_LONG_CONTEXT, inputUsdPerMTok: 10, outputUsdPerMTok: 45 }],
+        },
+    },
+    { ids: ["gpt-5.6"], rate: { inputUsdPerMTok: 5, outputUsdPerMTok: 30 } },
+    {
+        ids: ["gpt-5.4"],
+        rate: {
+            inputUsdPerMTok: 2.5,
+            outputUsdPerMTok: 15,
+            rules: [{ contextFrom: OPENAI_LONG_CONTEXT, inputUsdPerMTok: 5, outputUsdPerMTok: 22.5 }],
+        },
+    },
+    { ids: ["gpt-5.4-mini"], rate: { inputUsdPerMTok: 0.75, outputUsdPerMTok: 4.5 } },
+    { ids: ["gpt-5.4-nano"], rate: { inputUsdPerMTok: 0.2, outputUsdPerMTok: 1.25 } },
+    { ids: ["gpt-5.2"], rate: { inputUsdPerMTok: 1.75, outputUsdPerMTok: 14 } },
+    { ids: ["gpt-5.1", "gpt-5", "gpt-5-codex"], rate: { inputUsdPerMTok: 1.25, outputUsdPerMTok: 10 } },
+    { ids: ["gpt-5-mini"], rate: { inputUsdPerMTok: 0.25, outputUsdPerMTok: 2 } },
+    { ids: ["gpt-5-nano"], rate: { inputUsdPerMTok: 0.05, outputUsdPerMTok: 0.4 } },
+    { ids: ["gpt-4.1", "o3"], rate: { inputUsdPerMTok: 2, outputUsdPerMTok: 8 } },
+    { ids: ["gpt-4.1-mini"], rate: { inputUsdPerMTok: 0.4, outputUsdPerMTok: 1.6 } },
+    { ids: ["gpt-4o"], rate: { inputUsdPerMTok: 2.5, outputUsdPerMTok: 10 } },
+    { ids: ["gpt-4o-mini"], rate: { inputUsdPerMTok: 0.15, outputUsdPerMTok: 0.6 } },
+    { ids: ["o3-mini", "o4-mini"], rate: { inputUsdPerMTok: 1.1, outputUsdPerMTok: 4.4 } },
     {
         ids: ["grok-4.7", "grok-4.6", "grok-4.5"],
         rate: {

@@ -1,6 +1,7 @@
 import { providerManager } from "@ask/providers/ProviderManager";
 import type { DetectedProvider, ModelInfo, ProviderChoice } from "@ask/types";
 import { colorizeByPriceTier } from "@ask/utils/helpers";
+import { byId } from "@genesiscz/utils/ai/catalog/static";
 import { logger } from "@genesiscz/utils/logger";
 import type { SearchItem } from "@genesiscz/utils/prompts/clack";
 import { searchSelect, searchSelectCancelSymbol } from "@genesiscz/utils/prompts/clack";
@@ -142,15 +143,18 @@ export class ModelSelector {
         const exact = false;
 
         for (const provider of candidates) {
+            // A missing family head on this account must not fuzzy-match a previous generation.
+            const target = byId(queryLower, provider.type)?.id;
+
             for (const model of provider.models) {
                 const idLower = model.id.toLowerCase();
                 const nameLower = (model.name || model.id).toLowerCase();
 
-                if (idLower === queryLower || nameLower === queryLower) {
+                if (model.id === target || idLower === queryLower || nameLower === queryLower) {
                     return { matches: [{ provider, model }], exact: true };
                 }
 
-                if (idLower.includes(queryLower) || nameLower.includes(queryLower)) {
+                if (!target && (idLower.includes(queryLower) || nameLower.includes(queryLower))) {
                     matches.push({ provider, model });
                 }
             }
@@ -168,7 +172,8 @@ export class ModelSelector {
 
             if (modelName && !providerName) {
                 for (const provider of providers) {
-                    const model = provider.models.find((m) => m.id === modelName || m.name === modelName);
+                    const target = byId(modelName, provider.type)?.id ?? modelName;
+                    const model = provider.models.find((m) => m.id === target || m.name === modelName);
                     if (model) {
                         targetProvider = provider;
                         targetModel = model;
@@ -208,7 +213,8 @@ export class ModelSelector {
                 }
 
                 if (modelName) {
-                    targetModel = targetProvider.models.find((m) => m.id === modelName || m.name === modelName);
+                    const target = byId(modelName, targetProvider.type)?.id ?? modelName;
+                    targetModel = targetProvider.models.find((m) => m.id === target || m.name === modelName);
                     if (!targetModel) {
                         logger.error(`Model "${modelName}" not found for provider "${providerName}".`);
                         logger.info(`Available models: ${targetProvider.models.map((m) => m.id).join(", ")}`);
