@@ -26,7 +26,6 @@ export class MeetingEngine {
     readonly sampler;
     readonly diarizer;
     readonly assignment;
-    readonly review;
     readonly observation;
     readonly terms;
     readonly publisher;
@@ -44,7 +43,6 @@ export class MeetingEngine {
         this.channel = meetingParts.channel.create(parts.channel);
         this.learning = meetingParts.learn.create(parts.learn);
         this.assignment = meetingParts.assign.create(parts.assign);
-        this.review = meetingParts.review.create(parts.review);
         this.observation = meetingParts.observe.create(parts.observe);
         this.terms = meetingParts.terms.create(parts.terms);
         this.publisher = meetingParts.publish.create(parts.publish);
@@ -77,7 +75,7 @@ export class MeetingEngine {
         return planWithExistingRules({
             ...inputs,
             attributionMode: this.assignment,
-            materialReview: this.review.material,
+            reviewPolicy: this.mode.parts.review,
         });
     }
 

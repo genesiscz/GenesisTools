@@ -7,6 +7,7 @@ import type { AttributionMode } from "../evidence/attribution";
 import type { IdentityMatcher } from "../identity/matching";
 import { matchers } from "../identity/registry";
 import type { LearningSupport } from "../learning/profile-view";
+import { reviewPolicies } from "../review/registry";
 import { samplers } from "../sampling/registry";
 import { clocks } from "../signal/clock";
 import { defineMeetingPart } from "./defineMeetingPart";
@@ -61,10 +62,7 @@ export const meetingParts = defineMeetingParts({
         legacy: () => ({ select: () => [] }),
         contextual: () => ({ select: (context) => context.terms }),
     }),
-    review: defineMeetingPart<{ material: boolean }>()({
-        ordinary: () => ({ material: false }),
-        consequential: () => ({ material: true }),
-    }),
+    review: reviewPolicies,
     learn: defineMeetingPart<LearningSupport["policy"]>()({
         current: () => "current",
         "meeting-only": () => "meeting-only",

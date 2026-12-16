@@ -14,6 +14,7 @@ import { decideItems } from "./decide";
 import { DecisionJournal } from "./decision-journal";
 import { duplicateMeeting } from "./duplicate";
 import { type BlindReviewObservation, prepareMeetingReview, reconcileBlindReview } from "./engine/review/blind";
+import { previouslyAskedReviewTargets, selectReviewQuestions } from "./engine/review/material-questions";
 import { findingItems, findingsFileSchema } from "./findings";
 import { itemLines } from "./listen-answers";
 import { questionClip, SPEAKER_PAD_SEC, writeQuestionClips } from "./listen-clips";
@@ -27,7 +28,6 @@ import {
 } from "./listen-session";
 import { GivenAnswerAdapter } from "./listen-session-answer";
 import { answerVocabulary, siblingChoices } from "./question-answers";
-import { previouslyAskedReviewTargets, selectReviewQuestions } from "./question-select";
 import {
     askedSpotSec,
     heardClip,

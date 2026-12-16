@@ -30,19 +30,19 @@ import { arrivalItems } from "./arrival";
 
 import { identifiedDepartures, matchedCallVoices } from "./departure";
 import { type AttributionMode, guardedSpeakerReview, guardSpeakerAttribution } from "./engine/evidence/attribution";
+import type { ReviewReport } from "./engine/review/ReviewPolicy";
+import { reviewPolicies } from "./engine/review/registry";
 import { indicatorLabels } from "./indicator-facts";
 import { addQualityQuestions, uncertainSharedCallRanges } from "./listen-quality";
 import { type LocalSpeech, localSpeechLines } from "./local-speech";
 import type { NewItem } from "./new-item";
 import { personStays, rosterPresence, speechAfter } from "./person-stays";
-import { previouslyAskedReviewTargets, selectQuestions, selectReviewQuestions } from "./question-select";
 import {
     DEFAULT_LISTEN_BELOW,
     DEFAULT_WORD_MIN_OCCURRENCES,
     groupSpeakerQuestions,
     questionFor,
     questionKey,
-    questionRank,
     refreshSpeakerQuestions,
     wordQuestions,
 } from "./questions";
@@ -958,7 +958,7 @@ function labeledItems(options: {
  * suggested again, so a rejected one stays rejected.
  */
 export interface SuggestInputs {
-    materialReview?: boolean;
+    reviewPolicy?: (typeof reviewPolicies.ids)[number];
     attributionMode?: AttributionMode;
     devices?: readonly RoomDevice[];
     localSpeech?: LocalSpeech[];
@@ -1554,8 +1554,9 @@ function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
     }
 
     // Only the unsure items that matter become questions for `tools meetings listen`, clustered and ranked.
+    const policy = reviewPolicies.create(options.reviewPolicy ?? "ordinary");
     const context = {
-        materialReview: options.materialReview,
+        materialReview: policy.material,
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
         speakers,
         presence: options.presence,
@@ -1575,13 +1576,7 @@ function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
     if (options.rules.some((rule) => rule !== "terms")) {
         refreshSpeakerQuestions(record.items, context);
     }
-    const askedItems = options.materialReview
-        ? previouslyAskedReviewTargets(taken)
-        : new Set(
-              record.items.flatMap((item) =>
-                  item.kind === "question" && item.evidence?.retired !== "speaker-eligibility" ? item.decides : []
-              )
-          );
+    const askedItems = policy.asked(record.items, taken);
     const voiceQuestions = groupSpeakerQuestions(taken, askedItems, context);
     const candidates = taken
         .filter(
@@ -1639,105 +1634,29 @@ function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
         (item) => item.kind === "question" && item.status === "suggested" && (item.group ?? "rules") === "rules"
     ).length;
     const budget = Math.max(0, (options.questionBudget ?? Number.POSITIVE_INFINITY) - open);
-    let review: SuggestChanges["review"];
-    if (options.materialReview) {
-        const words = options.rules.includes("terms")
-            ? wordQuestions(taken, context, options.wordQuestions?.minOccurrences ?? DEFAULT_WORD_MIN_OCCURRENCES)
-            : [];
-        const { questions, ...deferrals } = selectReviewQuestions([...voiceQuestions, ...candidates, ...words], taken, {
-            budget,
-            minPriority: options.minPriority,
-            context,
-        });
-        review = deferrals;
-        for (const question of questions) {
+    const review = policy.schedule({
+        voiceQuestions,
+        candidates,
+        context,
+        taken,
+        budget,
+        minPriority: options.minPriority,
+        words: () =>
+            options.rules.includes("terms")
+                ? wordQuestions(taken, context, options.wordQuestions?.minOccurrences ?? DEFAULT_WORD_MIN_OCCURRENCES)
+                : [],
+        ask(question) {
             const key = questionKey(question);
             if (known.has(key)) {
-                continue;
+                return false;
             }
             known.add(key);
             const asked = meetingItemSchema.parse({ ...question, id: nextId("i", taken), suggestedAt: options.now });
             taken.push(asked);
             fresh.push(asked);
-        }
-    } else {
-        const wordLines = new Set<number>();
-        const worth = [
-            ...selectQuestions(
-                candidates.filter((question) => question.evidence?.labelConflict === true),
-                []
-            ),
-            ...selectQuestions(
-                candidates.filter((question) => question.evidence?.labelConflict !== true),
-                taken
-            ),
-        ]
-            .filter((question) => (question.priority ?? 0) >= (options.minPriority ?? 0))
-            .sort((a, b) => questionRank(b) - questionRank(a))
-            .filter((question) => {
-                // One unknown word asked per line: four words of one line are one listen, not four.
-                if (question.about !== "term" || !question.rules.includes(MeetingRule.UnknownWord)) {
-                    return true;
-                }
-
-                const line = Math.round(question.fromSec);
-
-                if (wordLines.has(line)) {
-                    return false;
-                }
-
-                wordLines.add(line);
-                return true;
-            });
-        // An exclusion (another person's voice on a shared seat) and a review-only range (a roster elimination) are asked
-        // whatever the budget, even a zero one. A stranger stretch's question is a speaker question of the group rules like
-        // any other: it comes first, inside the budget.
-        const isStranger = (question: (typeof voiceQuestions)[number]) =>
-            question.evidence?.reason === "not-the-seat-person";
-        const exclusions = voiceQuestions.filter((question) => !isStranger(question));
-        const strangers = voiceQuestions.filter(isStranger);
-        let left = budget;
-        const ordered = [
-            ...exclusions.map((question) => ({ question, exempt: true })),
-            ...[...strangers, ...worth].map((question) => ({ question, exempt: false })),
-        ];
-
-        for (const { question, exempt } of ordered) {
-            if (known.has(questionKey(question))) {
-                continue;
-            }
-
-            if (!exempt && left <= 0) {
-                break;
-            }
-
-            left -= exempt ? 0 : 1;
-            known.add(questionKey(question));
-            const asked = meetingItemSchema.parse({ ...question, id: nextId("i", taken), suggestedAt: options.now });
-            taken.push(asked);
-            fresh.push(asked);
-        }
-
-        // Every repeated unknown word no question decides yet: after the budgeted ones, most heard first (M3).
-        if (options.rules.includes("terms")) {
-            const minOccurrences = options.wordQuestions?.minOccurrences ?? DEFAULT_WORD_MIN_OCCURRENCES;
-
-            for (const question of wordQuestions(taken, context, minOccurrences)) {
-                if (known.has(questionKey(question))) {
-                    continue;
-                }
-
-                known.add(questionKey(question));
-                const asked = meetingItemSchema.parse({
-                    ...question,
-                    id: nextId("i", taken),
-                    suggestedAt: options.now,
-                });
-                taken.push(asked);
-                fresh.push(asked);
-            }
-        }
-    }
+            return true;
+        },
+    });
     record.items.push(...fresh);
     if (options.quality && options.rules.includes("evidence")) {
         addQualityQuestions({
@@ -1766,7 +1685,7 @@ function suggestionInputKey(record: MeetingRecord): string {
 }
 
 export interface SuggestChanges {
-    review?: Pick<ReturnType<typeof selectReviewQuestions>, "deferred" | "deferredCounts">;
+    review?: ReviewReport;
     meeting: string;
     expected: string;
     fresh: MeetingItem[];

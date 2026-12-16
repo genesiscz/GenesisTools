@@ -3,8 +3,8 @@ import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
-import { REVIEW_DEFERRAL_REASONS } from "../../question-select";
 import { linesOf, type QuestionItem, reviewTargetBounds } from "../../questions";
+import { REVIEW_DEFERRAL_REASONS } from "./material-questions";
 
 const timeRange = z.strictObject({ fromSec: z.number().nonnegative(), toSec: z.number().nonnegative() });
 const blindTarget = timeRange
