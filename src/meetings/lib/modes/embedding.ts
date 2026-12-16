@@ -68,24 +68,13 @@ export async function embedVoiceWindows(options: {
         throw new Error("Embedding selection belongs to different upstream inputs");
     }
 
-    const { windows } = sampleVoiceWindows(selection.selector, input);
-    if (
-        selection.version !== 1 ||
-        selection.windows.length !== windows.length ||
-        windows.some((window, i) => {
-            const supplied = selection.windows[i];
-            return (
-                supplied?.fromSample !== window.fromSample ||
-                supplied.toSample !== window.toSample ||
-                supplied.canTeach !== window.canTeach
-            );
-        })
-    ) {
+    const expected = sampleVoiceWindows(selection.selector, input);
+    if (!Bun.deepEquals(expected, selection)) {
         throw new Error("Embedding selection contains an unverified physical window");
     }
 
     const results: WindowEmbedding[] = [];
-    for (const window of windows) {
+    for (const window of expected.windows) {
         signal?.throwIfAborted();
         const samples = input.pcm.copySamples(window);
         const provenance = {

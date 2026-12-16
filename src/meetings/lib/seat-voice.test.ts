@@ -805,6 +805,13 @@ test("embeddings consume exact per-window PCM and report changed digests without
     expect(changed.map((window) => window.pcmDigest)).toEqual(calls.slice(4, 6));
     expect(changed[0]?.pcmDigest).not.toBe(first[0]?.pcmDigest);
     expect(calls).toHaveLength(6);
+    for (const selection of [
+        { ...clean, intervals: [] },
+        { ...clean, excluded: [] },
+    ]) {
+        await expect(embedVoiceWindows({ input, selection, encoder })).rejects.toThrow("unverified");
+    }
+    expect(calls).toHaveLength(6);
     await expect(embedVoiceWindows({ input: { ...input, turns: [] }, selection: clean, encoder })).rejects.toThrow(
         "upstream"
     );
