@@ -7,7 +7,7 @@ import { modes, substitute } from "../../../src/meetings/lib/engine/modes";
 import { meetingParts } from "../../../src/meetings/lib/engine/modes/parts";
 import type { VoiceSamplingInput } from "../../../src/meetings/lib/engine/sampling/VoiceSampler";
 import { VerifiedPcm } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
-import { probeTurnBackends } from "./turn-reference";
+import { compareDetections, probeTurnBackends } from "./turn-reference";
 
 // Physical selector control. Two generated signals overlap only in the first
 // half second. A speech model is free to call these tones silence.
@@ -84,7 +84,14 @@ export async function compareAcoustics(models?: TurnModels) {
             cacheMs: hit[i]?.activeMs,
         };
     });
-    const detection = await probeTurnBackends({ pcm, models, timeoutMs: 30000 });
+    const request = { pcm, models, timeoutMs: 30000 };
+    const detection = await probeTurnBackends(request);
+    const reverse = await probeTurnBackends(request, true);
+    const detectionChecks = detection.map(({ adapter, result }, i) => ({
+        adapter,
+        status: compareDetections(result, reverse[i]!.result),
+        repeatMs: reverse[i]!.elapsedMs,
+    }));
     const grouping = detection.map(({ result, parts, elapsedMs }, i) => ({
         name: `D${i + 1}+S0`,
         pcmDigest,
@@ -100,11 +107,14 @@ export async function compareAcoustics(models?: TurnModels) {
         scope: "Generated signals only. No human identity reference.",
         caseDigest: sourceRevision,
         arms: [...controls, ...grouping],
-        repeatable: first.every(
-            (row, i) =>
-                row.outputDigest === repeated[i]?.outputDigest &&
-                hit[i]?.hit &&
-                hit[i]?.outputDigest === row.outputDigest
-        ),
+        detectionChecks,
+        repeatable:
+            detectionChecks.every((row) => row.status !== "changed") &&
+            first.every(
+                (row, i) =>
+                    row.outputDigest === repeated[i]?.outputDigest &&
+                    hit[i]?.hit &&
+                    hit[i]?.outputDigest === row.outputDigest
+            ),
     };
 }

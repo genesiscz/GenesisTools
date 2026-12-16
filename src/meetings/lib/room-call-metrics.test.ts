@@ -538,4 +538,24 @@ test("the sealed acoustic comparison varies one implementation at a time", async
     expect(result.arms.slice(0, 4).map((a) => a.contaminatedSamples)).toEqual([8000, 0, 0, 0]);
     expect(result.arms.slice(0, 4).map((a) => a.keptSamples)).toEqual([96000, 85440, 88000, 85440]);
     expect(result.repeatable).toBe(true);
+    expect(result.detectionChecks.map((r) => r.status)).toEqual(["unavailable", "unavailable", "unavailable"]);
+});
+
+test("detection repeats compare the input, result and models without treating a repeated failure as speech", async () => {
+    const { compareDetections } = await import("../../../scripts/benchmarks/meetings/turn-reference");
+    const result = {
+        kind: "ok" as const,
+        overlap: "unknown" as const,
+        pcmDigest: "a".repeat(64),
+        turns: [{ fromSample: 0, toSample: 4, group: "1" }],
+    };
+    expect(compareDetections(result, { ...result, child: { pid: 2, exit: 0 } })).toBe("stable");
+    expect(compareDetections(result, { ...result, pcmDigest: "b".repeat(64) })).toBe("changed");
+    expect(compareDetections(result, { ...result, turns: [{ fromSample: 0, toSample: 3, group: "1" }] })).toBe(
+        "changed"
+    );
+    expect(compareDetections(result, { kind: "unavailable", reason: "missing" })).toBe("changed");
+    expect(
+        compareDetections({ kind: "cancelled", reason: "deadline" }, { kind: "cancelled", reason: "deadline" })
+    ).toBe("unavailable");
 });

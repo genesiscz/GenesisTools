@@ -44,6 +44,19 @@ export async function probeTurnBackends(
     return ordered;
 }
 
+/** Ignore process IDs and timings. Equal failures have no comparable audio. */
+export function compareDetections(first: Detection, second: Detection) {
+    if (first.kind !== second.kind) {
+        return "changed";
+    }
+    if (!("turns" in first) && !("turns" in second)) {
+        return first.reason === second.reason ? "unavailable" : "changed";
+    }
+    const { child: _first, ...a } = first;
+    const { child: _second, ...b } = second;
+    return Bun.deepEquals(a, b) ? "stable" : "changed";
+}
+
 interface Excerpt extends PhysicalSpan {
     /** null is an explicitly judged mixture. Omit unjudged excerpts. */
     speaker: string | null;

@@ -323,7 +323,7 @@ async function main() {
                 wespeaker: join(DIARIZE_MODEL_DIR, "wespeaker_en_voxceleb_resnet34_LM.onnx"),
             });
             writeReceipt(need("out"), report);
-            assert.ok(report.repeatable, "unstable sampler control");
+            assert.ok(report.repeatable, "unstable acoustic control");
             return report.arms.map(({ name, kind, keptSamples, contaminatedSamples }) => ({
                 name,
                 kind,
