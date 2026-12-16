@@ -5,10 +5,11 @@ import { legacyParts, planWithExistingRules } from "./legacy";
 export { defineMeetingsMode, substitute } from "./catalog";
 
 const initial = defineMeetingsMode({ parts: legacyParts });
-const automatic = defineMeetingsMode({ parts: legacyParts });
+const guarded = defineMeetingsMode({ parts: { ...legacyParts, identity: "guarded", assign: "guarded" } });
+const automatic = defineMeetingsMode({ parts: { ...guarded.parts, review: "consequential", publish: "extract" } });
 export const modes = Object.freeze({
     legacy: initial,
-    guarded: defineMeetingsMode({ parts: { ...legacyParts, identity: "guarded", assign: "guarded" } }),
+    guarded,
     automatic,
     "three-pass": defineMeetingsMode({ ...automatic, review: "blind-expert" }),
 });
@@ -17,5 +18,10 @@ export function planMeeting(inputs: SuggestInputs, mode: ModeName = "legacy") {
     if (!Object.hasOwn(modes, mode)) {
         throw new Error("Unknown meeting mode");
     }
-    return planWithExistingRules({ ...inputs, attributionMode: modes[mode].parts.assign });
+    const { parts } = modes[mode];
+    return planWithExistingRules({
+        ...inputs,
+        attributionMode: parts.assign,
+        materialReview: parts.review === "consequential",
+    });
 }

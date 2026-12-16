@@ -411,11 +411,25 @@ describe("public behavior before a speaker replacement", () => {
 });
 
 describe("one planning boundary for all modes", () => {
-    test("legacy and automatic start from the same real control, and three-pass changes only the review", async () => {
+    test("energy is unavailable: the two opt-in modes share the same provisional result and preserve a direct answer", async () => {
         const { driverFor } = await import("./testing/behavior-driver");
         const control = await exercise(legacyDriver, ordinary);
-        expect(await exercise(driverFor("automatic"), ordinary)).toEqual(control);
-        expect(await exercise(driverFor("three-pass"), ordinary)).toEqual(control);
+        const automatic = await exercise(driverFor("automatic"), ordinary);
+        expect(await exercise(driverFor("three-pass"), ordinary)).toEqual(automatic);
+        expect(automatic.before).toEqual(control.before);
+        expect(control.saved.lines.map((l) => l.disposition)).toEqual(["supported", "supported"]);
+        expect(automatic.saved.lines.map((l) => l.disposition)).toEqual(["guess", "guess"]);
+        expect(automatic.reopened.lines).toEqual(automatic.saved.lines);
+        expect(automatic.saved.lines.map((l) => [l.key, l.from, l.to, l.text])).toEqual(
+            control.saved.lines.map((l) => [l.key, l.from, l.to, l.text])
+        );
+        expect(automatic.decided.lines[0]).toMatchObject({
+            name: "Alex Elm",
+            disposition: "confirmed",
+            authority: "direct",
+        });
+        expect(automatic.undone.lines).toEqual(automatic.saved.lines);
+        expect(automatic.rebuilt.library).toBe(control.before.library);
     });
     test("the captured source is detached, a missing prior item or concurrent refusal invalidates a plan", async () => {
         const { captureInputs } = await import("./modes/snapshot");
