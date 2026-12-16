@@ -699,11 +699,16 @@ export async function previewComparison({
     const revision = captureSuggestionRevision(options);
     const result = await previewWithInputs(options, engine, resources);
     revision();
-    return { ...result, parts: engine.mode.parts, revision: revision.digest };
+    // A proposal preview never runs the document steps. Preserve their configuration separately.
+    return { ...result, recipe: engine.mode, revision: revision.digest };
 }
 
 export function previewSuggestions(options: PreviewOptions) {
     return previewWithInputs(options, MeetingEngine.named(options.mode ?? "legacy"), {});
+}
+
+export function previewForFinish(options: Omit<PreviewOptions, "mode"> & { engine: MeetingEngine }) {
+    return previewWithInputs(options, options.engine, {});
 }
 
 async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine, resources: ComparisonInputs) {
@@ -722,7 +727,7 @@ async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine,
         opened,
         options.record,
         config,
-        { ...options, engine, projection: await engine.projection(resources.turns, options.signal) },
+        { ...options, engine, projection: await engine.projection({ input: resources.turns, signal: options.signal }) },
         warnings,
         true
     );

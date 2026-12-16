@@ -82,6 +82,7 @@ function readOnlyPolicy(segmentation: string, embedding: string) {
 
 /** One bounded, independently decoded 16 kHz route per process. Never call the model provisioning helper. */
 export class SherpaDiarizer implements Diarizer {
+    readonly needsProjection = true;
     async detect({ pcm, models, signal, timeoutMs }: SherpaRequest): Promise<SherpaResult> {
         if (signal?.aborted) {
             return { kind: "cancelled", reason: "aborted" };

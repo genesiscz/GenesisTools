@@ -2,6 +2,7 @@ import { type SamplingInterval, VoiceSampler, type VoiceSamplingInput } from "./
 
 export class WholeLineSampler extends VoiceSampler {
     readonly id = "whole-line";
+    readonly acceptsCachedLines = true;
     protected minimumSamples() {
         return 1;
     }

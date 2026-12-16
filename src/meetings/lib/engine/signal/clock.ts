@@ -50,6 +50,7 @@ export interface ClockEndpoints {
     sampleRate: number;
 }
 export interface ClockModel {
+    readonly needsMeasurements: boolean;
     fit(endpoints: ClockEndpoints): { zeroSec: number; secPerSample: number };
 }
 

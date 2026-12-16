@@ -197,6 +197,7 @@ export function voiceSamplingDigest(input: VoiceSamplingInput): string {
 }
 
 export abstract class VoiceSampler {
+    readonly acceptsCachedLines: boolean = false;
     abstract readonly id: SamplerId;
     protected minimumSamples(rate: number) {
         return Math.ceil(MATCH_MIN_SEC * rate);

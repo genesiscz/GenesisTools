@@ -27,7 +27,7 @@ import { errorText } from "./shared";
 import { copyBackedSource } from "./source-copy";
 import { linkedSource } from "./sources";
 import { applySuggestionChanges, StaleSuggestionError, SUGGEST_RULES, type SuggestChanges } from "./suggest";
-import { previewSuggestions } from "./suggest-run";
+import { previewForFinish } from "./suggest-run";
 import { correctedTranscriptRead } from "./window-reads";
 
 type Request = FinishParams & Pick<FinishResult, "mode">;
@@ -242,7 +242,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         const engine = MeetingEngine.named(mode);
         const guard = captureSuggestionRevision({ store, record, screen: engine.observation.screen });
         const source = await sourceSnapshot(store, record);
-        const revision = sha256Json({ record, source: source.revision, inputs: guard.digest });
+        const revision = sha256Json({ record, source: source.revision, inputs: guard.digest, recipe: engine.mode });
         const parentKey = review?.sourceRevision.split(".")[0] ?? key;
         if (!hash.safeParse(parentKey).success) {
             throw new FinishConflict("The review does not match the current meeting inputs.");
@@ -261,12 +261,12 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             if (review) {
                 throw new FinishConflict("The original review packet is unavailable.");
             }
-            const preview = await previewSuggestions({
+            const preview = await previewForFinish({
                 store,
                 record,
                 opened: source.opened,
                 signal,
-                mode,
+                engine,
                 rules: [...SUGGEST_RULES],
                 wordCheck: "off",
             });

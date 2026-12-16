@@ -25,6 +25,7 @@ export class MeetingEngine {
     readonly mode: MeetingsMode;
     readonly sampler;
     readonly diarizer;
+    private readonly clock;
     readonly assignment;
     readonly observation;
     readonly terms;
@@ -39,6 +40,10 @@ export class MeetingEngine {
         const { parts } = this.mode;
         this.sampler = meetingParts.sample.create(parts.sample);
         this.diarizer = meetingParts.diarize.create(parts.diarize);
+        this.clock = meetingParts.clock.create(parts.clock);
+        if (this.sampler.id !== parts.sample) {
+            throw new Error("Sampler factory does not match the selected mode");
+        }
         this.identity = meetingParts.identity.create(parts.identity);
         this.channel = meetingParts.channel.create(parts.channel);
         this.learning = meetingParts.learn.create(parts.learn);
@@ -98,16 +103,14 @@ export class MeetingEngine {
     requireInputs(inputs: ComparisonInputs) {
         if (
             !inputs.sampling &&
-            (this.sampler.id !== "whole-line" ||
-                this.channel.requiresVerifiedInput ||
-                this.mode.parts.clock !== "fixed-offset")
+            (!this.sampler.acceptsCachedLines || this.channel.requiresVerifiedInput || this.clock.needsMeasurements)
         ) {
             throw new Error("Verified sampling inputs unavailable");
         }
         if (!inputs.learning && this.learning.needsArchive) {
             throw new Error("Frozen learning inputs unavailable");
         }
-        if (!inputs.turns && this.mode.parts.diarize !== "captured") {
+        if (!inputs.turns && this.diarizer.needsProjection) {
             throw new Error("Verified turn inputs unavailable");
         }
     }
@@ -120,11 +123,12 @@ export class MeetingEngine {
         return learningSnapshot({ ...input, policy: this.mode.parts.learn });
     }
 
-    async projection(input: ComparisonInputs["turns"], signal?: AbortSignal) {
+    async projection({ input, signal }: { input: ComparisonInputs["turns"]; signal?: AbortSignal }) {
         if (!input) {
             return undefined;
         }
-        const result = await this.diarizer.detect({ ...input.request, signal: signal ?? input.request.signal });
+        const signals = [signal, input.request.signal].filter((s): s is AbortSignal => s !== undefined);
+        const result = await this.diarizer.detect({ ...input.request, signal: AbortSignal.any(signals) });
         if (result.kind !== "ok") {
             throw new Error(`Turn comparison unavailable: ${result.reason}`);
         }
