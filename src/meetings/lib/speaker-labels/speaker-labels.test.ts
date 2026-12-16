@@ -21,6 +21,10 @@ import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check
 import { groupTurns, transcriptMarkdown, transcriptTextLines } from "@genesiscz/utils/transcribe/render";
 import * as terms from "@genesiscz/utils/transcribe/terms";
 import * as speechHistory from "../local-speech";
+import { VerifiedPcm } from "../modes/address";
+import { alignTurns } from "../modes/alignment";
+import { detectTurns, nativeSegments, sherpaTurns } from "../modes/sherpa";
+import { capturedTurns, projectTurnClusters, scoreTurns, type TurnProjection } from "../modes/turns";
 import { OpenedMeeting } from "../opened-meeting";
 import { questionView } from "../questions";
 import { rawMeeting } from "../raw";
@@ -30,6 +34,7 @@ import { previewSuggestionRuns, runSuggest } from "../suggest-run";
 import { observeCall } from "../testing/behavior-driver";
 import { makeCall, ordinary } from "../testing/scenarios";
 import { correctTranscript } from "../transcript-corrections";
+import { meetingVoiceAnchors } from "../voice";
 import * as labelers from "./index";
 import { mergeLineLabels, proposeSpeakerLabels, strangerSettled } from "./index";
 import { seatLabeler } from "./seat";
@@ -2112,4 +2117,195 @@ test("cancel after collection saves no suggestions and a retry writes exactly tw
     }
     await runSuggest({ store, record, rules: ["speakers"] });
     expect(new MeetingStore(store.storage).read(record.id)?.items.map((i) => i.id)).toEqual(["i1", "i2"]);
+});
+
+describe("anonymous turns on one measured route", () => {
+    const turn = (group: string, fromSample: number, toSample: number) => ({ group, fromSample, toSample });
+    const conversation = [turn("a", 0, 10), turn("b", 8, 15), turn("a", 15, 20), turn("c", 20, 30)];
+
+    test("three voices permit permutation, overlap counts once per active voice, splits incur confusion", () => {
+        const renamed = conversation.map((t) => ({ ...t, group: `other-${t.group}` }));
+        expect(scoreTurns(conversation, renamed)).toMatchObject({
+            referenceSamples: 32,
+            overlapSamples: 2,
+            missedSamples: 0,
+            falseSamples: 0,
+            confusionSamples: 0,
+            fragments: 0,
+        });
+        expect(scoreTurns(conversation, [...renamed.slice(0, 2), turn("extra", 15, 20), renamed[3]!])).toMatchObject({
+            confusionSamples: 5,
+            fragments: 1,
+        });
+        expect(
+            scoreTurns(conversation, [turn("a", 0, 10), turn("b", 10, 15), turn("a", 15, 20), turn("c", 20, 31)])
+        ).toMatchObject({
+            missedSamples: 2,
+            missedOverlapSamples: 2,
+            falseSamples: 1,
+        });
+        // A greedy choice of p for a loses b. The optimal choice covers 9 of 14 samples.
+        expect(
+            scoreTurns([turn("a", 0, 9), turn("b", 9, 14)], [turn("p", 0, 5), turn("q", 5, 9), turn("p", 9, 14)])
+                .confusionSamples
+        ).toBe(5);
+    });
+
+    test("words keep occurrence ids and simultaneous voices, even without timings or under echo", () => {
+        const line = {
+            fromSample: 0,
+            toSample: 15,
+            words: [
+                { id: "1", text: "yes", timing: { fromSample: 1, toSample: 5 } },
+                { id: "2", text: "yes", timing: { fromSample: 8, toSample: 10 } },
+                { id: "3", text: "again" },
+            ],
+        };
+        const aligned = alignTurns({
+            line,
+            turns: conversation,
+            masks: [{ fromSample: 0, toSample: 5, kind: "echo" }],
+        });
+        expect(aligned.mixed).toBe(true);
+        expect(aligned.counts).toEqual({ addressed: 3, aligned: 0, mixed: 1, unmeasured: 1, withheld: 1 });
+        expect(aligned.words.map((w) => [w.id, w.text, w.groups, w.status])).toEqual([
+            ["1", "yes", ["a"], "echo"],
+            ["2", "yes", ["a", "b"], "mixed"],
+            ["3", "again", ["a", "b"], "unmeasured"],
+        ]);
+        expect(alignTurns({ line, turns: conversation, masks: [] }).words[0]?.status).toBe("aligned");
+        const repeated = { ...line, words: [line.words[0]!, { ...line.words[0]!, id: "4" }] };
+        expect(alignTurns({ line: repeated, turns: conversation, masks: [] }).counts.unmeasured).toBe(2);
+        expect(
+            alignTurns({ line, turns: conversation, masks: [{ fromSample: 1, toSample: 5, kind: "playback" }] })
+                .words[0]?.status
+        ).toBe("playback");
+    });
+
+    test("captured proxy and native output differ from silence, cancellation and unavailable inputs", async () => {
+        const pcm = VerifiedPcm.create(new Float32Array(32000), {
+            sourceRevision: "a".repeat(64),
+            pieceId: "piece",
+            track: "source-mic",
+            channel: 0,
+            decodeOrigin: "0",
+            sampleRate: 16000,
+            fromSample: 80,
+            clockMapId: "clock",
+        });
+        expect(capturedTurns({ pcm, lines: [turn("0", 80, 400)] })).toMatchObject({
+            kind: "ok",
+            turns: [turn("0", 80, 400)],
+        });
+        expect(capturedTurns({ pcm, lines: [] })).toMatchObject({ kind: "empty", reason: "none-observed" });
+        expect(capturedTurns({ pcm, lines: [turn("0", 79, 400)] })).toMatchObject({ kind: "unavailable" });
+        expect(nativeSegments(pcm, [])).toMatchObject({ kind: "empty", reason: "silence" });
+        expect(
+            nativeSegments(pcm, [
+                { start: 0, end: 1, speaker: 0 },
+                { start: 0.5, end: 1.5, speaker: 2 },
+            ])
+        ).toMatchObject({
+            kind: "ok",
+            turns: [turn("0", 80, 16080), turn("2", 8080, 24080)],
+        });
+        for (const broken of [
+            undefined,
+            {},
+            [{ start: 1, end: 3, speaker: 1 }],
+            [{ start: 1, end: 0, speaker: 1 }],
+            [{ start: 0, end: 1, speaker: NaN }],
+        ]) {
+            expect(nativeSegments(pcm, broken).kind).toBe("unavailable");
+        }
+        const models = { segmentation: "/missing/segmentation", embedding: "/missing/embedding" };
+        const request = { pcm, models, timeoutMs: 1000, lines: [turn("0", 80, 400)] };
+        expect(await detectTurns("captured", request)).toMatchObject({ kind: "ok", pcmDigest: pcm.address.pcmDigest });
+        expect((await detectTurns("sherpa", request)).kind).toBe("unavailable");
+        expect((await sherpaTurns({ pcm, models, timeoutMs: 1000 })).kind).toBe("unavailable");
+        expect((await sherpaTurns({ pcm, models, timeoutMs: 1000, signal: AbortSignal.abort() })).kind).toBe(
+            "cancelled"
+        );
+    });
+
+    test("the actual planner keeps a mapped shared-device candidate for listening only", async () => {
+        const people = ["Alice Example", "Bob Example", "Cara Example"];
+        const { record, meeting } = await runnerFixture({
+            participants: [{ name: people[0]!, self: true, from: ["wisprflow"] }],
+            seats: { room: people, remote: [{ name: "Dana Example" }] },
+        });
+        meeting.transcript = [0, 10, 20].map((startSec) => ({ startSec, speaker: people[0]!, text: "Hello there." }));
+        record.items.push(
+            meetingItemSchema.parse({
+                kind: "speaker-range",
+                id: "i1",
+                suggestedAt: START,
+                label: people[0],
+                fromSec: 0,
+                toSec: 0,
+                status: "confirmed",
+                speaker: people[1],
+                decision: {
+                    previous: { status: "suggested" },
+                    token: "t",
+                    actor: { kind: "agent", harness: "fixture", session: null },
+                },
+            })
+        );
+        const features = meeting.transcript.map((_, index) => ({
+            index,
+            channels: [{ rms: 1, pitchHz: 135, lowBandShare: 0, tilt: 0, voicedShare: 1 }],
+        }));
+        const source = { record, transcript: meeting.transcript, features, channel: 0, micChannel: 0 };
+        const lines = features.map(({ index }) => ({ index, group: "one", candidates: people, separation: 0.8 }));
+        const projection: TurnProjection = { lines, mappingDigest: "a".repeat(64), anchorPolicy: "confirmed" };
+        const run = (variant: TurnProjection) => projectTurnClusters({ ...source, projection: variant });
+        expect(meetingVoiceAnchors(source)[0]?.actors).toEqual(["agent"]);
+        expect(run({ ...projection, anchorPolicy: "human-only" })[1]?.cluster).toBeUndefined();
+        expect(run({ ...projection, mappingDigest: "" })[1]?.cluster).toBeUndefined();
+        const weakAnchor = lines.map((row) => (row.index === 0 ? { ...row, separation: 0.79 } : row));
+        expect(run({ ...projection, lines: weakAnchor })[1]?.cluster).toBeUndefined();
+        expect(
+            run({
+                ...projection,
+                lines: lines.map((row) => (row.index === 1 ? { ...row, candidates: ["Cara Example"] } : row)),
+            })[1]?.cluster
+        ).toBeUndefined();
+        const voice = run(projection);
+        expect(voice[1]?.cluster).toMatchObject({ speaker: people[1], confidence: 0.8 });
+        expect(voice.map(({ cluster: _, ...line }) => line)).toEqual(features);
+        const plan = (input: voiceFeatures.LineVoice[]) =>
+            suggestItems({
+                record,
+                meeting,
+                rules: ["evidence"],
+                dictionary: { abbrExpansion: "every", entries: [] },
+                sourceWords: [],
+                now: START,
+                evidence: {
+                    selfName: people[0],
+                    segments: [{ startSec: 0, endSec: 30, channel: "mic" }],
+                    speaking: [],
+                    files: [],
+                },
+                energyMicShare: () => 0.95,
+                voice: input,
+            }).filter((item) => item.kind === "speaker-range");
+        expect(plan(voice)).toContainEqual(
+            expect.objectContaining({
+                speaker: people[1],
+                confidence: 0.7,
+                evidence: expect.objectContaining({ listen: true }),
+            })
+        );
+        expect(
+            plan(run({ ...projection, lines: lines.map((row) => ({ ...row, separation: 0.79 })) })).some(
+                (item) => item.speaker === people[1]
+            )
+        ).toBe(false);
+        record.items.push(
+            meetingItemSchema.parse({ ...record.items[0], id: "i2", speaker: people[2], fromSec: 10, toSec: 10 })
+        );
+        expect(run(projection)[2]?.cluster).toBeUndefined();
+    });
 });
