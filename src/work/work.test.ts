@@ -39,6 +39,7 @@ import {
 } from "./commands/register";
 import { connectorPort, syncNeededAfter } from "./connectors";
 import {
+    createArgs,
     factsOfPatch,
     hasLink,
     isUntouchedRender,
@@ -1123,6 +1124,22 @@ describe("the tracker connector", () => {
                 settings
             ).parentId
         ).toBeUndefined();
+    });
+
+    test("a create sends no null parent: a root item leaves parentId out, a child keeps its parent", () => {
+        // 2026-12-16: Vitrinka refused 17 root creates at /parentId ("got null, want number or string"), and a retry of
+        // the empty remote key took the same path.
+        const workspaceSettings = trackerSettings.parse({ server: "tracker", project: "demo", workspace: "team" });
+        const root = patchOf({ item, pairing: null, labels: [], parentKey: null }, true, workspaceSettings);
+        const args = createArgs(workspaceSettings, root, ["gt:w_1"]);
+
+        expect("parentId" in args).toBe(false);
+        expect(args).toMatchObject({ kind: "task", project: "demo", workspace: "team", labels: ["gt:w_1"] });
+        expect(factsOfPatch(root).parent).toBe("");
+        const child = patchOf({ item, pairing: null, labels: [], parentKey: "3540" }, true, workspaceSettings);
+        expect(createArgs(workspaceSettings, child, []).parentId).toBe(3540);
+        // NEGATIVE CONTROL: an update still sends null, which clears the parent outside.
+        expect(root.parentId).toBeNull();
     });
 
     test("a parent key that a number cannot hold exactly goes as the string it is", () => {

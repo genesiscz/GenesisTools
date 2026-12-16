@@ -411,6 +411,23 @@ export function patchOf(intent: PushIntent, bornHere: boolean, settings: Tracker
     return patch;
 }
 
+/**
+ * The arguments of the create call for a new task. A null parent means "no parent", and Vitrinka's create_task takes
+ * a number or a string at /parentId, never null: a root item's create was refused (2026-12-16, 17 ReservineBack and
+ * ReservineFront pairings left with an empty remote key). So a create leaves the parent out; an update still sends
+ * null, which clears a parent.
+ */
+export function createArgs(
+    settings: TrackerSettings,
+    patch: Record<string, unknown>,
+    labels: readonly string[]
+): Record<string, unknown> {
+    const { parentId, ...rest } = patch;
+    const fields = parentId === null || parentId === undefined ? rest : { ...rest, parentId };
+
+    return scoped(settings, { kind: "task", project: settings.project, ...fields, labels: [...labels] });
+}
+
 /** The task link relation of each local link kind; the kinds the tracker has no name for go as a custom label. */
 const RELATION_OF: Record<LinkKind, { rel: string; label?: string }> = {
     related: { rel: "relates" },
@@ -760,11 +777,7 @@ export const trackerConnector: Connector<unknown> = {
                         if (key === "") {
                             const patch = patchOf(intent, true, settings);
                             const made = answer(
-                                await call(
-                                    settings.server,
-                                    "create",
-                                    scoped(settings, { kind: "task", project: settings.project, ...patch, labels })
-                                ),
+                                await call(settings.server, "create", createArgs(settings, patch, labels)),
                                 "create"
                             );
                             const id = idOf(made);
