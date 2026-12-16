@@ -14,6 +14,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 
 export interface HistoricalInput {
@@ -184,7 +185,7 @@ export async function inspectInventory(input: string) {
     for (const a of index.artifacts) {
         const archived = a.file.startsWith("~/");
         const file = archived ? resolve(homedir(), a.file.slice(2)) : resolve(dirname(source), a.file);
-        const live = join(homedir(), ".genesis-tools");
+        const live = genesisToolsDirIn(homedir());
         if (
             isAbsolute(a.file) ||
             taken.has(file) ||
@@ -253,7 +254,7 @@ export async function freezeInventory({
         throw new Error("missing, changed or ambiguous family");
     }
     const folder = resolve(destination);
-    if (realpathSync(dirname(folder)) !== dirname(folder) || within(join(homedir(), ".genesis-tools"), folder)) {
+    if (realpathSync(dirname(folder)) !== dirname(folder) || within(genesisToolsDirIn(homedir()), folder)) {
         throw new Error("unsafe destination");
     }
     mkdirSync(folder, { mode: 0o700 });
