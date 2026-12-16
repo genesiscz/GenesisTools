@@ -17,6 +17,8 @@ import * as voice from "../speaker-labels/voice";
 import type { VoicePrintChange } from "../voice-samples";
 import type { VoiceJob } from "./api";
 
+const directActor = { kind: "cli" } as const;
+
 let previousHome: string;
 beforeEach(() => {
     previousHome = env.tools.getHome();
@@ -317,3 +319,135 @@ test.each(["releases", "times out"] as const)(
     },
     15_000
 );
+
+test("T6 restart reconciles two committed prints after only the first receipt was appended", async () => {
+    const { store, record, change: first } = await rehearsalDecision();
+    const meeting = record.id;
+    const receiptPath = join(store.folder(meeting), "voice-backfill.ndjson");
+    const intentPath = join(store.folder(meeting), "voice-learning-pending.json");
+    await store.update(meeting, { command: "fixture", change: "a second clip" }, (next) => {
+        next.items.push(
+            meetingItemSchema.parse({
+                id: "i2",
+                kind: "speaker-range",
+                status: "suggested",
+                suggestedAt: record.start,
+                rules: [MeetingRule.VoiceEmbedding],
+                fromSec: 4,
+                toSec: 9,
+                label: "Speaker",
+                speaker: "Vale Example",
+            })
+        );
+    });
+    const confirm = { kind: "confirm" as const, items: ["i2"] };
+    const disconnected = new DecisionJournal({
+        store,
+        onApplied: () => {
+            throw new Error("response lost after save");
+        },
+    });
+    await expect(disconnected.apply({ meeting, actor: directActor, action: confirm })).rejects.toThrow(
+        "response lost after save"
+    );
+    const journal = new DecisionJournal({ store: new MeetingStore() });
+    const [persisted] = journal.read(meeting);
+    expect(persisted).toMatchObject({ action: confirm, actor: directActor, decided: ["i2"] });
+    expect(store.read(meeting)?.items[1]?.decision?.token).toBe(persisted!.token);
+    expect((await journal.apply({ meeting, actor: directActor, action: confirm })).entry).toBeUndefined();
+    expect(journal.read(meeting).map((entry) => entry.token)).toEqual([persisted!.token, first.token!]);
+
+    const second: VoicePrintChange = {
+        ...first,
+        token: persisted!.token,
+        item: "i2",
+        person: "Vale Example",
+        after: { ...first.after, fromSec: 4, toSec: 9, embedding: [0, 1], confirmedAt: persisted!.at, question: "i2" },
+    };
+    const child = Bun.spawn(
+        [
+            process.execPath,
+            "-e",
+            `
+        import { DecisionJournal } from "./src/meetings/lib/decision-journal";
+        import { MeetingStore } from "./src/utils/meetings/record";
+        const { meeting, changes } = await Bun.stdin.json();
+        class CutJournal extends DecisionJournal {
+            appendVoiceReceipts(meeting, rows) {
+                if (rows.length !== 2) throw new Error("Expected two committed prints at the crash point");
+                super.appendVoiceReceipts(meeting, rows.slice(0, 1));
+                process.kill(process.pid, "SIGKILL");
+            }
+        }
+        const store = new MeetingStore();
+        await store.withRecords({ ids: [meeting], fn: async () => {
+            new CutJournal({ store }).publishBackfilledVoices(meeting, changes, false);
+            throw new Error("The requested crash point was missed");
+        } });
+    `,
+        ],
+        {
+            stdin: new Blob([SafeJSON.stringify({ meeting, changes: [first, second] })]),
+            stdout: "ignore",
+            stderr: "inherit",
+            env: { ...process.env, GENESIS_TOOLS_HOME: env.tools.getHome() },
+        }
+    );
+    const deadline = setTimeout(() => child.kill("SIGKILL"), 4_000);
+    try {
+        await child.exited;
+    } finally {
+        clearTimeout(deadline);
+    }
+    expect(child.signalCode).toBe("SIGKILL");
+    expect(existsSync(intentPath)).toBe(true);
+    const receiptLines = () => readFileSync(receiptPath, "utf8").trim().split("\n");
+    const before = readVoiceLibrary().library;
+    const [iris, vale] = before.samples;
+    expect(before.samples).toMatchObject([
+        { owner: { name: first.person }, question: "i1", fromSec: 0, toSec: 4 },
+        { owner: { name: second.person }, question: "i2", fromSec: 4, toSec: 9 },
+    ]);
+    expect(iris!.id).not.toEqual(vale!.id);
+    expect(before.receipts).toMatchObject([
+        { id: iris!.id, token: first.token!, item: "i1", source: iris!.source },
+        { id: vale!.id, token: second.token!, item: "i2", source: vale!.source },
+    ]);
+    expect(receiptLines()).toHaveLength(1);
+    expect(receiptLines()[0]).toContain(iris!.id);
+    expect(receiptLines()[0]).not.toContain(vale!.id);
+    const { embed, restore } = rehearsalAudio(store, store.read(meeting)!, false);
+    const { MeetingVoiceJobs } = await import("./voice-jobs");
+    const restarted = new MeetingVoiceJobs({ store: new MeetingStore(), notify: () => {} });
+    try {
+        await restarted.discover(store.read(meeting)!);
+        expect(restarted.discover(store.read(meeting)!)).toBeUndefined();
+        expect(embed).not.toHaveBeenCalled();
+        expect(existsSync(intentPath)).toBe(false);
+        expect(readVoiceLibrary().library).toEqual(before);
+        expect(receiptLines()).toHaveLength(2);
+        expect(
+            journal.read(meeting).map(({ token, voices }) => ({ token, ids: voices?.map((row) => row.id) }))
+        ).toEqual([
+            { token: second.token!, ids: [vale!.id] },
+            { token: first.token!, ids: [iris!.id] },
+        ]);
+
+        const undo = { meeting, token: first.token!, items: ["i1"], actor: directActor };
+        const changed = await journal.revert(undo);
+        expect(changed.entry?.changes.map((row) => row.id)).toEqual(["i1"]);
+        const afterUndo = readVoiceLibrary().library;
+        expect(afterUndo.samples).toEqual([vale!]);
+        expect(afterUndo.receipts).toMatchObject([{ id: iris!.id, active: false }, { id: vale!.id }]);
+        expect((await new DecisionJournal({ store: new MeetingStore() }).revert(undo)).entry).toBeUndefined();
+        expect(readVoiceLibrary().library).toEqual(afterUndo);
+        expect(journal.read(meeting).map((entry) => entry.token)).toEqual([
+            changed.entry!.token,
+            second.token!,
+            first.token!,
+        ]);
+    } finally {
+        restarted.stop();
+        restore();
+    }
+});
