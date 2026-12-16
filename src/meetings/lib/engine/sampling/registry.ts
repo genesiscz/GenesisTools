@@ -1,6 +1,7 @@
 import { defineMeetingPart } from "../modes/defineMeetingPart";
 import { BoundedWindowSampler } from "./BoundedWindowSampler";
 import { CleanInteriorSampler } from "./CleanInteriorSampler";
+import { ExclusiveTurnSampler } from "./ExclusiveTurnSampler";
 import type { VoiceSampler, VoiceSamplingInput } from "./VoiceSampler";
 import { WholeLineSampler } from "./WholeLineSampler";
 
@@ -8,6 +9,7 @@ const factories = {
     "whole-line": () => new WholeLineSampler(),
     "clean-interior": () => new CleanInteriorSampler(),
     "bounded-window": () => new BoundedWindowSampler(),
+    "exclusive-turn": () => new ExclusiveTurnSampler(),
 };
 export type SamplerId = keyof typeof factories;
 export const samplers = defineMeetingPart<VoiceSampler>()(factories);

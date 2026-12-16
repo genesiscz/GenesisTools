@@ -804,6 +804,41 @@ test("all sampling selectors share one upstream artifact and withhold echo and o
     expect(sampleVoiceWindows("bounded-window", { ...input, turns: [] }).windows).toHaveLength(0);
 });
 
+test("exclusive turns recover usable interiors without joining adjacent groups or crossing overlap", () => {
+    const source = voiceSamplingFixture();
+    const span = { fromSample: 0, toSample: 10000 };
+    const input: VoiceSamplingInput = {
+        ...source,
+        span,
+        targetGroup: undefined,
+        turns: [
+            { fromSample: 0, toSample: 4000, group: "a" },
+            { fromSample: 4000, toSample: 10000, group: "b" },
+            { fromSample: 6000, toSample: 8000, group: "c" },
+        ],
+        masks: [{ ...span, kind: "speech" }],
+    };
+    expect(sampleVoiceWindows("clean-interior", input).windows).toHaveLength(0);
+    const select = (v: VoiceSamplingInput) => sampleVoiceWindows("exclusive-turn", v);
+    const selection = select(input);
+    expect(selection.windows).toEqual([
+        { fromSample: 160, toSample: 3840, canTeach: false, turnGroup: "a" },
+        { fromSample: 4160, toSample: 5840, canTeach: false, turnGroup: "b" },
+        { fromSample: 8160, toSample: 9840, canTeach: false, turnGroup: "b" },
+    ]);
+    expect(selection.excluded).toContainEqual({ fromSample: 6000, toSample: 8000, reason: "overlap" });
+    expect(select({ ...input, targetGroup: "b" }).windows).toEqual(selection.windows.slice(1));
+    expect(select({ ...input, turns: [] }).windows).toEqual([]);
+    for (const kind of ["echo", "unknown", "quiet", "overlap"] as const) {
+        expect(select({ ...input, masks: [...input.masks, { ...span, kind }] }).windows).toEqual([]);
+    }
+    const clean = { ...input, turns: [{ ...span, group: "a" }] };
+    expect(select(clean).windows).toEqual(sampleVoiceWindows("clean-interior", clean).windows);
+    expect(
+        select({ ...clean, turns: [...clean.turns, { fromSample: 1, toSample: 9999, group: "b" }] }).windows
+    ).toEqual([]);
+});
+
 test("embeddings consume exact per-window PCM and report changed digests without reusing results", async () => {
     const input = voiceSamplingFixture();
     const calls: string[] = [];
@@ -936,6 +971,38 @@ test("the selected window reaches the speaker labeler with its ordinary library 
             [3000, 6000],
         ].map(([fromSample, toSample]) => pcmHash(pcm.copySamples({ fromSample: fromSample!, toSample: toSample! })))
     );
+    const partialEngine = new MeetingEngine(
+        substitute(modes.automatic, { operation: "sample", adapter: "exclusive-turn" })
+    );
+    const heard: string[] = [];
+    const partialReader = partialEngine.voiceReader({
+        sound: meetingSound,
+        evidence: {
+            ...evidence,
+            requestFor: () => ({
+                clock: fitted.value,
+                input: {
+                    ...input,
+                    turns: [
+                        { fromSample: 0, toSample: 3000, group: "a" },
+                        { fromSample: 3000, toSample: 6000, group: "b" },
+                    ],
+                },
+            }),
+            onWindows: (_line, _selection, windows) => {
+                for (const w of windows) {
+                    expect(w.kind).toBe("ok");
+                    expect(w.window.canTeach).toBe(false);
+                    heard.push(w.window.turnGroup!);
+                }
+            },
+        },
+    });
+    const partialLabeler = voiceLabeler({ opened, settings, readLines: partialReader });
+    const partial = await partialLabeler.propose({ lines: [line], project: f.record.project, attended: people });
+    expect(heard).toEqual(["a", "b"]);
+    expect(partial.some((r) => r.person || r.reason === "named")).toBe(false);
+
     const { previewComparison } = await import("./suggest-run");
     for (const [adapter, expected] of [
         ["clean-interior", finch],

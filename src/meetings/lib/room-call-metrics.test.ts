@@ -531,11 +531,11 @@ test("fragmentation and wrongful joins are scored separately within a single phy
 test("the sealed acoustic comparison varies one implementation at a time", async () => {
     const { compareAcoustics } = await import("../../../scripts/benchmarks/meetings/regression-probe");
     const result = await compareAcoustics();
-    expect(result.arms.map((a) => a.name)).toEqual(["D0+S0", "D0+S1", "D0+S2", "D1+S0", "D2+S0", "D3+S0"]);
+    expect(result.arms.map((a) => a.name)).toEqual(["D0+S0", "D0+S1", "D0+S2", "D0+S3", "D1+S0", "D2+S0", "D3+S0"]);
     expect(new Set(result.arms.map((a) => a.pcmDigest)).size).toBe(1);
-    expect(result.arms.slice(3).map((a) => a.kind)).toEqual(["unavailable", "unavailable", "unavailable"]);
-    expect(result.arms.slice(3).map((a) => a.parts.diarize)).toEqual(["sherpa", "sherpa-wespeaker", "constrained"]);
-    expect(result.arms.slice(0, 3).map((a) => a.contaminatedSamples)).toEqual([8000, 0, 0]);
-    expect(result.arms.slice(0, 3).map((a) => a.keptSamples)).toEqual([96000, 85440, 88000]);
+    expect(result.arms.slice(4).map((a) => a.kind)).toEqual(["unavailable", "unavailable", "unavailable"]);
+    expect(result.arms.slice(4).map((a) => a.parts.diarize)).toEqual(["sherpa", "sherpa-wespeaker", "constrained"]);
+    expect(result.arms.slice(0, 4).map((a) => a.contaminatedSamples)).toEqual([8000, 0, 0, 0]);
+    expect(result.arms.slice(0, 4).map((a) => a.keptSamples)).toEqual([96000, 85440, 88000, 85440]);
     expect(result.repeatable).toBe(true);
 });
