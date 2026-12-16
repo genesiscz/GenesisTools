@@ -473,3 +473,22 @@ describe("one planning boundary for all modes", () => {
         expect(store.read(record.id)).toEqual(record);
     });
 });
+
+test("trial selections are ephemeral, sealed to the source and reject missing acoustic prerequisites", async () => {
+    const { previewComparison } = await import("./suggest-run");
+    const { makeCall } = await import("./testing/scenarios");
+    const { modes, substitute } = await import("./modes");
+    const { record, store } = await makeCall({ scenario: ordinary });
+    const before = store.read(record.id);
+    const comparison = substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" });
+    expect(comparison.parts.speech).toBe("sherpa");
+    expect(modes.automatic.parts.speech).toBe("captured");
+    expect(modes.legacy.parts.assign).toBe("legacy");
+    const trial = {
+        operation: "diarize" as const,
+        projection: { lines: [], mappingDigest: "a".repeat(64), anchorPolicy: "confirmed" as const },
+    };
+    const request = { record, store, rules: ["speakers" as const], mode: "automatic" as const, trial };
+    await expect(previewComparison(request)).rejects.toThrow("unavailable");
+    expect(store.read(record.id)).toEqual(before);
+});
