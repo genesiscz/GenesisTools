@@ -125,10 +125,10 @@
             "sessions": [],
             "face": {
                 "kind": "session",
-                "text": "claude-code c3d4e5f6",
+                "text": "Claude Code c3d4e5f6",
                 "label": "claude-code c3d4e5f6",
                 "harness": "claude-code",
-                "harnessLabel": null,
+                "harnessLabel": "Claude Code",
                 "shortId": "c3d4e5f6",
                 "sessionId": "c3d4e5f6-3333-4333-8333-333333333333",
                 "title": null,
@@ -137,7 +137,7 @@
                 "live": null,
                 "lastAt": null
             },
-            "tooltip": "claude-code\nSession c3d4e5f6-3333-4333-8333-333333333333\nModel sonnet"
+            "tooltip": "Claude Code\nSession c3d4e5f6-3333-4333-8333-333333333333\nModel sonnet"
         },
         {
             "name": "a row's label that a session row names",
@@ -275,10 +275,10 @@
             ],
             "face": {
                 "kind": "session",
-                "text": "grok 0f0e0d0c",
+                "text": "Grok 0f0e0d0c",
                 "label": "grok 0f0e0d0c",
                 "harness": "grok",
-                "harnessLabel": null,
+                "harnessLabel": "Grok",
                 "shortId": "0f0e0d0c",
                 "sessionId": null,
                 "title": null,
@@ -287,7 +287,47 @@
                 "live": null,
                 "lastAt": null
             },
-            "tooltip": "grok\nSession 0f0e0d0c (the whole id is not known here)"
+            "tooltip": "Grok\nSession 0f0e0d0c (the whole id is not known here)"
+        },
+        {
+            "name": "a row's label before the sessions read ends",
+            "who": "claude-code a1b2c3d4",
+            "sessions": [],
+            "face": {
+                "kind": "session",
+                "text": "Claude Code a1b2c3d4",
+                "label": "claude-code a1b2c3d4",
+                "harness": "claude-code",
+                "harnessLabel": "Claude Code",
+                "shortId": "a1b2c3d4",
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "Claude Code\nSession a1b2c3d4 (the whole id is not known here)"
+        },
+        {
+            "name": "a row's label of a harness no driver names",
+            "who": "other-agent 0a1b2c3d",
+            "sessions": [],
+            "face": {
+                "kind": "session",
+                "text": "other-agent 0a1b2c3d",
+                "label": "other-agent 0a1b2c3d",
+                "harness": "other-agent",
+                "harnessLabel": null,
+                "shortId": "0a1b2c3d",
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "other-agent\nSession 0a1b2c3d (the whole id is not known here)"
         },
         {
             "name": "a whole session id as an assignee, known to the read",

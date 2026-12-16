@@ -365,7 +365,8 @@ package func runHub(_ args: [String]) -> Never {
         backing: .buffered,
         defer: false
     )
-    window.title = "Agents"
+    // The window is named after the mode it shows (the Window menu, Mission Control); the root view follows a switch.
+    window.title = mode.title
     // Hub UX wave 2 (`--sketch transcript=a`): the window's centred title pushes every title bar row into the right
     // half of the window; the option's subject header needs the row from the sidebar's edge
     // (Sketches/TranscriptSketchHubA.swift), so the title is not drawn. The window keeps its name for the system.
@@ -2615,9 +2616,10 @@ struct HubRootView: View {
         .task(id: perfArea) { PerfContext.area = perfArea }
         .measuredWidth("hub.root", $width)
         .onGeometryChange(for: Int.self, of: { $0.frame(in: .global).minX < -0.5 ? 1 : 0 }) { HubBench.note("hub.root.clipped", $0) }
-        .background(HubWindowReader { window in
+        .background(HubWindowReader { [windowTitle = model.mode.title] window in
             let visibility: NSWindow.TitleVisibility = hidesWindowTitle ? .hidden : .visible
             if window.titleVisibility != visibility { window.titleVisibility = visibility }
+            if window.title != windowTitle { window.title = windowTitle }
             // The root hosting view no longer derives the window's minimum from SwiftUI (that cost a
             // full layout per pass); the minimum is this, stated once per change.
             if window.contentMinSize.width != windowMinWidth {

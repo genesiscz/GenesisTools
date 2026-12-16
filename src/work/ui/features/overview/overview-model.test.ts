@@ -544,7 +544,8 @@ describe("one face for a worker, and the groups of the person picker (UX round 4
         // The store stamps an owner's claim "web ?": the face says the owner's words and keeps the stamp for the link.
         expect(workerFace("web ?", ROWS)).toMatchObject({ kind: "owner", text: "Owner · web", label: "web ?" });
         expect(workerText("web ?")).toBe("Owner · web");
-        expect(workerText("claude-code 7399934a")).toBe("claude-code 7399934a");
+        // The harness reads by its name with no sessions read; the label above keeps the store's word.
+        expect(workerText("claude-code 7399934a")).toBe("Claude Code 7399934a");
         expect(workerFace("alice", ROWS)).toMatchObject({ kind: "name", text: "alice" });
         expect(faceTooltip(workerFace("claude-code a1523c66", ROWS))).toContain(ROWS[0].sessionId);
     });

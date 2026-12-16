@@ -22,7 +22,7 @@ import { Button } from "@ui/vitrinka/atoms/button";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { revealText, useEditAnswer, withEditor } from "./edit-place";
 import { CopyLineLink, lineLink, logAnchor, useLineAnchor } from "./LineLink";
-import { actorLabel, type ChangeLine, changeLine, type TextDiff, valuesBefore } from "./model";
+import { actorLabel, type ChangeLine, changeLine, oneRowPerAction, type TextDiff, valuesBefore } from "./model";
 import { Hint } from "./parts";
 
 const MINUTE_MS = 60_000;
@@ -255,9 +255,11 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
     // titleKey stands for the titles map, which is new on every render.
     // A person or a session in a line reads by its name, never by its whole id (V-05).
     const names = useCallback((who: string) => workerWords(who, sessions.data), [sessions.data]);
+    // One row for one action: the move a claim or a give-back wrote beside it joins its row, as on the native History.
+    const log = useMemo(() => oneRowPerAction(data.log), [data.log]);
     const lines = useMemo(
-        () => data.log.map((change) => changeLine(change, { titles, names, before: before.get(change.seq) })),
-        [data.log, before, titleKey, names]
+        () => log.map((change) => changeLine(change, { titles, names, before: before.get(change.seq) })),
+        [log, before, titleKey, names]
     );
     // The note of a close (a proof, the reason of a drop or a reopen) reads as a comment: under Comments too, by a setting.
     const notes = useMemo(() => closeNotesOf(data.log), [data.log]);

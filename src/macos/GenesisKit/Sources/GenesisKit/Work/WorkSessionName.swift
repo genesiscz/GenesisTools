@@ -20,7 +20,8 @@ public struct WorkSessionFace: Equatable, Sendable {
     public let label: String
     /// The harness word the store writes ("claude-code").
     public let harness: String?
-    /// The harness's own name ("Claude Code"), when the `sessions` read knows the session.
+    /// The harness's own name ("Claude Code"): the `sessions` read's, else the drivers' name of the harness word, which
+    /// needs no read; nil for a word no driver claims.
     public let harnessLabel: String?
     public let shortId: String?
     /// The whole id, when the stamp or the `sessions` read knows it.
@@ -120,7 +121,8 @@ public struct WorkSessionFace: Equatable, Sendable {
     private static func session(harness: String?, id: String, title: String?, model: String?,
                                 row: WorkSessionValue?) -> Self {
         let harness = harness ?? row?.harness
-        let harnessLabel = row?.harnessLabel
+        // The harness has its name before the sessions read ends, and for a session that no read knows.
+        let harnessLabel = row?.harnessLabel ?? harness.flatMap(harnessName)
         let shortId = String(id.prefix(8))
         // A person says the harness by its name ("Claude Code"); the label keeps the store's word.
         let said = harnessLabel ?? harness
@@ -135,6 +137,13 @@ public struct WorkSessionFace: Equatable, Sendable {
     }
 
     private static let iso = ISO8601DateFormatter()
+
+    /// A harness's name by the word the store writes ("claude-code") or its id ("claude"), as the web's `harnessName`
+    /// reads its generated table; nil for a word no driver claims.
+    public static func harnessName(_ word: String) -> String? {
+        let key = word.lowercased()
+        return Harness.allCases.first { $0.runtimeAgent.lowercased() == key || $0.rawValue == key }?.label
+    }
 
     /// The web's patterns, written the same way (worker-face.ts: SESSION_ID, SESSION_LABEL, OWNER, OWNER_CLAIM).
     private enum Pattern {
@@ -170,7 +179,10 @@ private extension NSRegularExpression {
 /// A session, the owner or a person by name, as one value of a row or a property: the harness mark, the name, the short
 /// id in mono and the model. When the room is short the model gives way first, then the short id; the name is cut
 /// last. The tooltip has the whole id, the project and when it was last active. `copy` adds a `CopyChip` that copies
-/// the whole id (the chip shows the short id, so the line does not repeat it); `onOpen` makes the name a button.
+/// the whole id: the chip shows the short id, so the line does not repeat it, and when the room is short the chip's
+/// short id gives way before the name (the glyph, the copy and the tooltip with the whole id stay). A session that
+/// nobody knows by a title or a harness reads "Session" beside the chip, never its id twice. `onOpen` makes the name
+/// a button.
 public struct WorkSessionName: View {
     let face: WorkSessionFace
     let copy: Bool
@@ -185,47 +197,70 @@ public struct WorkSessionName: View {
     }
 
     public var body: some View {
-        HStack(spacing: 6) {
-            if let onOpen {
-                LiveButton(tooltip: face.tooltip + "\n\nShow the items of this worker", action: onOpen) { line }
-                    .accessibilityHint(Text("Shows the items of this worker"))
-            } else {
-                line.instantTooltip(face.tooltip)
+        if let sessionId = chipId {
+            // The first that fits whole: the model gives way first, then the chip's short id; the name is cut only
+            // when it alone is wider than the room.
+            ViewThatFits(in: .horizontal) {
+                chipped(sessionId, id: true, model: showModel)
+                chipped(sessionId, id: true, model: false)
+                chipped(sessionId, id: false, model: false)
             }
-            if copy, let id = face.sessionId {
-                CopyChip(label: face.shortId ?? String(id.prefix(8)), value: id,
-                         tooltip: "Copy the session id \(id)", what: "session id")
-                    .fixedSize()
-            }
+        } else {
+            // The first that fits whole: the model goes first, then the short id; the name is cut only when it alone is
+            // wider than the room.
+            named(ViewThatFits(in: .horizontal) {
+                parts(id: true, model: showModel)
+                parts(id: true, model: false)
+                parts(id: false, model: false)
+            })
         }
     }
 
-    /// The short id stays out of the line while the copy chip shows it.
-    private var lineShowsId: Bool { !(copy && face.sessionId != nil) }
+    /// The whole id the copy chip copies; nil when the chip is off or the id is not known.
+    private var chipId: String? { copy ? face.sessionId : nil }
 
-    private var line: some View {
-        HStack(spacing: 5) {
+    /// The words in the first place. A session nobody knows by a title or a harness reads "Session" while the copy chip
+    /// holds its id, so the line never shows the id twice and no name.
+    static func shownName(_ face: WorkSessionFace, chipHoldsId: Bool) -> String {
+        guard chipHoldsId, face.kind == .session, face.title == nil, face.name == face.shortId else { return face.name }
+        return "Session"
+    }
+
+    /// The name and the copy chip, which shows the short id only while `id`.
+    private func chipped(_ sessionId: String, id: Bool, model: Bool) -> some View {
+        HStack(spacing: 6) {
+            named(parts(id: false, model: model))
+            CopyChip(label: face.shortId ?? String(sessionId.prefix(8)), value: sessionId,
+                     tooltip: "Copy the session id \(sessionId)", what: "session id", showsLabel: id)
+                .fixedSize()
+        }
+    }
+
+    /// The harness mark and the name's parts, with the tooltip, or as the button of `onOpen`.
+    @ViewBuilder private func named(_ content: some View) -> some View {
+        let line = HStack(spacing: 5) {
             if face.kind == .session, let harness = face.harness {
                 ProviderBadge(provider: Self.mark(harness), size: 13, tooltip: face.harnessLabel ?? harness)
             }
-            // The first that fits whole: the model goes first, then the short id; the name is cut only when it alone is
-            // wider than the room.
-            ViewThatFits(in: .horizontal) {
-                parts(id: lineShowsId, model: showModel)
-                parts(id: lineShowsId, model: false)
-                parts(id: false, model: false)
-            }
+            content
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: face.spoken))
+        if let onOpen {
+            LiveButton(tooltip: face.tooltip + "\n\nShow the items of this worker", action: onOpen) { line }
+                .accessibilityHint(Text("Shows the items of this worker"))
+        } else {
+            line.instantTooltip(face.tooltip)
+        }
     }
 
     private func parts(id: Bool, model: Bool) -> some View {
-        HStack(spacing: 5) {
-            Text(verbatim: face.name)
+        let name = Self.shownName(face, chipHoldsId: chipId != nil)
+        return HStack(spacing: 5) {
+            Text(verbatim: name)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            if id, let shortId = face.shortId, shortId != face.name {
+            if id, let shortId = face.shortId, shortId != name {
                 Text(verbatim: shortId)
                     .monospaced()
                     .foregroundStyle(.secondary)

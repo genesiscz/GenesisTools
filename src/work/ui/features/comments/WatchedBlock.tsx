@@ -6,7 +6,7 @@ import { ReadError } from "@app/work/ui/components/Failure";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { type ChangeRow, changeWho, pointedTitles } from "@app/work/ui/features/activity/activity-model";
-import { describeChange } from "@app/work/ui/features/detail/model";
+import { describeChange, feedRowPerAction } from "@app/work/ui/features/detail/model";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -32,7 +32,8 @@ export function WatchedBlock() {
     const byRoot = useMemo(() => {
         const out = new Map<string, NonNullable<typeof changes.data>["changes"]>();
 
-        for (const row of changes.data?.changes ?? []) {
+        // One row for one action: the move a claim or a give-back wrote beside it joins its row.
+        for (const row of feedRowPerAction(changes.data?.changes ?? [])) {
             const root = watch.scope.has(row.item) ? watchedRootOf(row.item, watch.refs, watch.above) : undefined;
 
             if (root !== undefined) {

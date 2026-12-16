@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { faceTooltip, faceWords, personRows, pickerNames, workerFace } from "@app/work/ui/components/worker-face";
+import {
+    faceTooltip,
+    faceWords,
+    harnessName,
+    personRows,
+    pickerNames,
+    workerFace,
+} from "@app/work/ui/components/worker-face";
 import { workerWords } from "@app/work/ui/components/worker-words";
 import { WORKER_FACES_PATH, workerFaceText } from "@app/work/ui/lib/__fixtures__/make-worker-faces";
 import { activityMoment } from "@app/work/ui/lib/dates";
@@ -23,10 +30,11 @@ import {
     dialogReadingMax,
     drawerBounds,
     drawerWidth,
+    feedRowPerAction,
     fieldRows,
     groupRefs,
     middleSplit,
-    newestBlockedBy,
+    oneRowPerAction,
     parseHours,
     pointerView,
     previewSides,
@@ -128,7 +136,8 @@ describe("item detail model", () => {
             model: null,
         };
         expect(workerWords(stamp, [])).toBe("Fix the login (3f4e9da4)");
-        expect(workerWords({ ...stamp, sessionTitle: null }, [])).toBe("claude-code 3f4e9da4");
+        // No title and no read: the harness by the name a person says, never the store's word.
+        expect(workerWords({ ...stamp, sessionTitle: null }, [])).toBe("Claude Code 3f4e9da4");
         expect(workerWords("Owner · web", [])).toBe("Owner · web");
     });
 
@@ -248,6 +257,52 @@ describe("item detail model", () => {
         expect(childTypes("epic")).not.toContain("epic");
         expect(childTypes("task")[0]).toBe("task");
         expect(childTypes("task")).toContain("epic");
+    });
+});
+
+describe("one row for one action (the native History reads the same rule)", () => {
+    const agent: Actor = {
+        ...owner,
+        kind: "agent",
+        harness: "claude-code",
+        sessionId: "5e55a0b1-1111-4111-8111-111111111111",
+    };
+    const by = (entry: Change, actor: Actor = agent): Change => ({ ...entry, actor });
+
+    test("a claim and the move it wrote read as one row; a move at another moment keeps its own", () => {
+        const log = [
+            by(change("created", { type: "bug", state: "open" }, 1)),
+            by(change("claimed", {}, 2)),
+            by(change("moved", { from: "open", to: "active" }, 3)),
+            by({ ...change("moved", { from: "open", to: "active" }, 5), ts: "2026-12-08T09:00:00.000Z" }),
+        ];
+        const rows = oneRowPerAction(log);
+        expect(rows.map((entry) => entry.seq)).toEqual([1, 2, 5]);
+        expect(rows.map((entry) => changeLine(entry).title)).toEqual(["created it as bug", "claimed it", "claimed it"]);
+    });
+
+    test("a give-back joins its move; a claim by one and a move by another stay two rows", () => {
+        const given = [by(change("released", {}, 7)), by(change("moved", { from: "active", to: "open" }, 8))];
+        expect(oneRowPerAction(given).map((entry) => changeLine(entry).title)).toEqual(["released it"]);
+        const two = [by(change("claimed", {}, 9)), by(change("moved", { from: "open", to: "active" }, 10), owner)];
+        expect(oneRowPerAction(two).map((entry) => entry.seq)).toEqual([9, 10]);
+    });
+
+    test("the changes feed of the activity page joins the same pair", () => {
+        const row = (seq: number, kind: string, data: unknown) => ({
+            seq,
+            ts: "2026-12-07T12:00:00.000Z",
+            item: "w_a",
+            project: "Proj",
+            kind,
+            actor: "Fix the export",
+            surface: "claude-code",
+            session: agent.sessionId ?? undefined,
+            summary: "",
+            data,
+        });
+        const feed = [row(12, "moved", { from: "open", to: "active" }), row(11, "claimed", {})];
+        expect(feedRowPerAction(feed).map((entry) => entry.seq)).toEqual([11]);
     });
 });
 
@@ -528,8 +583,13 @@ describe("detail layout helpers", () => {
         expect(faceWords(face)).toBe("Claude Code 3f4e9da4");
         expect(faceTooltip(face).split("\n")[0]).toBe("Claude Code");
         expect(faceTooltip(face).split("\n")[1]).toBe(`Session ${rows[0].sessionId}`);
-        // Nothing is known of it: the store's words, the harness still first.
-        expect(workerFace("claude-code 3f4e9da4", null).text).toBe("claude-code 3f4e9da4");
+        // No read knows it yet: the harness by its name all the same, and the label keeps the store's word (F3).
+        expect(workerFace("claude-code 3f4e9da4", null).text).toBe("Claude Code 3f4e9da4");
+        expect(workerFace("claude-code 3f4e9da4", null).label).toBe("claude-code 3f4e9da4");
+        expect(harnessName("codex")).toBe("Codex");
+        expect(harnessName("claude")).toBe("Claude Code");
+        // A word no driver claims stays the store's word.
+        expect(workerFace("other-agent 3f4e9da4", null).text).toBe("other-agent 3f4e9da4");
         expect(faceTooltip(workerFace({ ...rows[0], kind: "agent", sessionTitle: "Fix the login" }, rows))).toMatch(
             /^Fix the login\nSession 3f4e9da4-.*\nClaude Code/
         );

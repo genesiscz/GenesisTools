@@ -11,7 +11,12 @@ import { directReads } from "@genesiscz/utils/ai/transcripts/resolve";
 import { env } from "@genesiscz/utils/env";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { HARNESS_SWIFT_PATH, renderHarnessSwift } from "../../../scripts/gen-harness-swift";
-import { HARNESS_WEB_PATH, renderHarnessWeb } from "../../../scripts/gen-harness-web";
+import {
+    HARNESS_WEB_PATH,
+    renderHarnessWeb,
+    renderWorkHarnessNames,
+    WORK_HARNESS_NAMES_PATH,
+} from "../../../scripts/gen-harness-web";
 import { toolPartsComplete, toolPartsRegistered } from "./tool-parts";
 import { HARNESS_PART_LOADING, HARNESS_PARTS, type HarnessDriver } from "./types";
 
@@ -191,6 +196,10 @@ describe("the Swift mirror of the drivers", () => {
 
     test("the dashboard's harness-meta.generated.ts is what scripts/gen-harness-web.ts writes from today's drivers", () => {
         expect(readFileSync(HARNESS_WEB_PATH, "utf8")).toBe(renderHarnessWeb());
+    });
+
+    test("the work web's harness-names.generated.ts is what scripts/gen-harness-web.ts writes from today's drivers", () => {
+        expect(readFileSync(WORK_HARNESS_NAMES_PATH, "utf8")).toBe(renderWorkHarnessNames());
     });
 });
 

@@ -243,7 +243,7 @@ public struct WorkItemInspector: View {
             if !detail.log.isEmpty {
                 // No count: how many events an item has is nothing to act on.
                 section("History", identifier: "work.detail.history") {
-                    WorkInspectorHistory(events: detail.log, setting: model.webSettings.historyTime,
+                    WorkInspectorHistory(events: detail.history, setting: model.webSettings.historyTime,
                                          sessions: model.sessions, title: { model.title(for: $0) })
                 }
             }
