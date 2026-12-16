@@ -173,6 +173,8 @@ export interface RevertRequest {
 
 export interface DecisionJournalOptions {
     store: MeetingStore;
+    /** Validate a local proposal against the locked record immediately before applying its action. */
+    beforeDecision?: (record: MeetingRecord) => void;
     /** Internal observer of one committed mutation, with both snapshots taken under the record lock. */
     onApplied?: (snapshot: { before: MeetingRecord; after: MeetingRecord }) => void;
     /** An answer settles look-alikes that reach this confidence (`global.suggest.listenBelow`). */
@@ -2615,6 +2617,7 @@ export class DecisionJournal {
                 history,
                 (record) => {
                     // A worker may have committed while the dictionary and action inputs were loading.
+                    this.options.beforeDecision?.(record);
                     this.repairVoiceReceipts(meeting);
                     known = undefined;
                     return decide(record);

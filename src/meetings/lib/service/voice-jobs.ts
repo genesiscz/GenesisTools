@@ -91,6 +91,39 @@ export class MeetingVoiceJobs {
         if (!project || this.closed) {
             return;
         }
+        const learning = this.discoverLearning(record, project, kind, token);
+        if (
+            !record.items.some(
+                (item) => item.kind === "speaker-range" && item.status === "suggested" && item.evidence?.learning
+            )
+        ) {
+            return learning;
+        }
+
+        return Promise.resolve(learning).then(async (rows) => {
+            if (!this.closed) {
+                try {
+                    const { prepareCorrectionDraft } = await import("../modes/correction-draft");
+                    await prepareCorrectionDraft({
+                        store: this.options.store,
+                        meeting: record.id,
+                        config: this.options.config,
+                    });
+                } catch (error) {
+                    log.warn({ error, meeting: record.id }, "private correction draft unavailable");
+                }
+            }
+
+            return rows ?? [];
+        });
+    }
+
+    private discoverLearning(
+        record: MeetingRecord,
+        project: string,
+        kind: VoiceJob["kind"],
+        token: string | undefined
+    ) {
         const active = new Map(
             record.items
                 .filter(
