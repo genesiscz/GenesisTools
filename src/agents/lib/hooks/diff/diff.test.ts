@@ -29,6 +29,7 @@ import { withSpawnCounter } from "@app/benchmark/lib/spawn-counter";
 import { changeLogPathIn } from "@genesiscz/utils/agents/change-log";
 import { env } from "@genesiscz/utils/env";
 import { underCloudRoot } from "@genesiscz/utils/fs/cloud-placeholder";
+import { mainCheckoutOf } from "@genesiscz/utils/git/repo-root";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { stripAnsi } from "@genesiscz/utils/string";
 import { DEFAULT_HOOKS_CONFIG, type DiffConfig, defaultLogPath } from "../config";
@@ -7029,6 +7030,25 @@ describe("the rule that decides whose a changed file is", () => {
         expect(unseenWriterIn({ roots: [root], session: "mine", active, seen })).toBeNull();
         const codex = { sessionId: "codex", cwd: `${root}/src`, at };
         expect(unseenWriterIn({ roots: [root], session: "mine", active: [...active, codex], seen })).toEqual(codex);
+        // A thread in a linked worktree of the root's repository writes into the main checkout too (its plans):
+        // 2026-12-16, a Codex thread in a T3 worktree of GenesisPlayground wrote the main checkout's plan file.
+        const linked = { sessionId: "linked", cwd: "/t3/worktrees/repo/t3-x/src", at };
+        const mainOf = (cwd: string) => (cwd.startsWith("/t3/worktrees/repo/t3-x") ? root : null);
+        expect(unseenWriterIn({ roots: [root], session: "mine", active: [linked], seen, mainOf })).toEqual(linked);
+        expect(unseenWriterIn({ roots: ["/other"], session: "mine", active: [linked], seen, mainOf })).toBeNull();
+    });
+
+    it("the main checkout of a path, through a linked worktree's .git file", () => {
+        const base = mkdtempSync(join(tmpdir(), "gt-main-checkout-"));
+        const main = join(base, "repo");
+        const linked = join(base, "wt");
+        mkdirSync(join(main, ".git", "worktrees", "wt"), { recursive: true });
+        mkdirSync(join(linked, "src"), { recursive: true });
+        writeFileSync(join(linked, ".git"), `gitdir: ${join(main, ".git", "worktrees", "wt")}\n`);
+
+        expect(mainCheckoutOf(join(linked, "src"))).toBe(main);
+        expect(mainCheckoutOf(main)).toBe(main);
+        expect(mainCheckoutOf(base)).toBeNull();
     });
 
     it("a file another call or a file tool of this session named while this call ran is that call's", () => {

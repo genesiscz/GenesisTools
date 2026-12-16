@@ -13,6 +13,7 @@ import { basename, extname, join, relative, sep } from "node:path";
 import type { ActiveSession } from "@genesiscz/utils/agent-sessions/types";
 import { changeLogPath, changeLogPathIn, readChangeLogFile, walkChangeLogs } from "@genesiscz/utils/agents/change-log";
 import { cloudReadRisk } from "@genesiscz/utils/fs/cloud-placeholder";
+import { mainCheckoutOf } from "@genesiscz/utils/git/repo-root";
 import { SCRIPT_RUNNERS } from "@genesiscz/utils/session-changes/stages";
 import {
     commandTokenIndex,
@@ -547,6 +548,14 @@ export function inFlightRoots({
 /** How long before a call another session's write, or its work in a root, still counts against this call. */
 export const FOREIGN_WINDOW_MS = 60 * 60 * 1000;
 
+/**
+ * How long before a call a session's last transcript write still counts as work during it. A Codex thread records a
+ * tool call in its rollout when the call ends, so a write made just before or during a short Bash call can reach the
+ * rollout only after the hook looked (2026-12-16: a progress write 160 ms before a 350 ms call). On three days of
+ * judged calls, 30 s hid no file judged the call's own.
+ */
+export const ACTIVE_LOOKBACK_MS = 30_000;
+
 /** Proof from the change logs and the file tools: who worked on which file, and when (epoch ms). */
 export interface Writes {
     /** This session's last proof on a file: its last logged write, or its last Read, Edit or Write of it. */
@@ -887,7 +896,8 @@ export function rootHoldsSession(root: string, session: string): boolean {
 /**
  * An agent the hook cannot see that worked in one of this call's roots while it ran: a session that worked since the
  * call began (each harness's `HookFacts.activeSince`), that is not this session, that began no Bash call this hook
- * saw in the hour before (`activeSessions`), and whose folder is a root or inside one. A session whose folder only
+ * saw in the hour before (`activeSessions`), and whose folder is a root or inside one, or is a linked worktree whose
+ * main checkout is (a thread in a T3 worktree writes its plans into the main checkout). A session whose folder only
  * holds a root (a thread in the home folder) does not count, or one such thread would hide every diff. Such a writer leaves no
  * touch and no change-log row: a Codex thread in T3 edits with apply_patch, runs its own formatter and writes through
  * genesis_replace. Measured 2026-12-16 over three days of decisions, with eight read-only auditors judging 178 calls:
@@ -899,10 +909,13 @@ export function unseenWriterIn({
     session,
     active,
     seen,
+    mainOf = mainCheckoutOf,
 }: {
     roots: readonly string[];
     session: string;
     active: readonly ActiveSession[];
+    /** The main checkout of a folder (`mainCheckoutOf`); tests pass their own. */
+    mainOf?: (path: string) => string | null;
     /** Sessions that began a Bash call this hook saw: their writes leave touches and change-log rows. */
     seen: ReadonlySet<string>;
 }): ActiveSession | null {
@@ -916,7 +929,9 @@ export function unseenWriterIn({
 
         const cwd = canonical(other.cwd);
 
-        if (roots.some((root) => inside(cwd, root))) {
+        const main = mainOf(cwd);
+
+        if (roots.some((root) => inside(cwd, root) || (main !== null && inside(canonical(main), root)))) {
             return other;
         }
     }

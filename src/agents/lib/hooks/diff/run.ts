@@ -42,6 +42,7 @@ import { modsPluginDisabled } from "../mods";
 import { callDir, safeSegment } from "../paths";
 import { HARNESS_HOOK_FACTS, type HookPayload, isHarnessName, normalizeEvent } from "../payload";
 import {
+    ACTIVE_LOOKBACK_MS,
     type Attribution,
     type AttributionContext,
     actorOf,
@@ -2307,7 +2308,7 @@ function attributionContext({
         contested: () => {
             if (contested === undefined) {
                 const active = Object.values(HARNESS_HOOK_FACTS).flatMap((facts) => {
-                    const read = facts.activeSince(since);
+                    const read = facts.activeSince(since - ACTIVE_LOOKBACK_MS);
                     return read.supported ? read.sessions : [];
                 });
                 const seen = new Set(
