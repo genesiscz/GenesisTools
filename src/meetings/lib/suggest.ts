@@ -32,6 +32,7 @@ import { identifiedDepartures, matchedCallVoices } from "./departure";
 import { indicatorLabels } from "./indicator-facts";
 import { addQualityQuestions, uncertainSharedCallRanges } from "./listen-quality";
 import { type LocalSpeech, localSpeechLines } from "./local-speech";
+import { type AttributionMode, guardedSpeakerReview, guardSpeakerAttribution } from "./modes/attribution";
 import type { NewItem } from "./new-item";
 import { personStays, rosterPresence, speechAfter } from "./person-stays";
 import { selectQuestions } from "./question-select";
@@ -951,6 +952,7 @@ function labeledItems(options: {
  * suggested again, so a rejected one stays rejected.
  */
 export interface SuggestInputs {
+    attributionMode?: AttributionMode;
     devices?: readonly RoomDevice[];
     localSpeech?: LocalSpeech[];
     record: MeetingRecord;
@@ -1381,6 +1383,9 @@ function buildSuggestions(options: SuggestInputs): void {
     }
 
     // Two rules that reach the same item (same label, range and speaker) agree: one item with both, scored higher.
+    const guarded = options.attributionMode === "guarded";
+    const labelIndex = guarded ? new Map(options.labels?.map((l) => [l.index, l])) : undefined;
+    const restrict = (item: NewItem) => (guarded ? guardSpeakerAttribution(item, speakers, labelIndex) : item);
     if (options.rules.some((rule) => rule !== "terms")) {
         for (const prior of record.items) {
             if (
@@ -1393,7 +1398,7 @@ function buildSuggestions(options: SuggestInputs): void {
             ) {
                 continue;
             }
-            const parts = eligibleRanges(prior, speakers);
+            const parts = eligibleRanges(prior, speakers).map(restrict);
             if (parts.length !== 1 || itemKey(parts[0]!) !== itemKey(prior)) {
                 prior.status = "rejected";
                 prior.evidence = { ...prior.evidence, retired: "speaker-eligibility" };
@@ -1449,9 +1454,10 @@ function buildSuggestions(options: SuggestInputs): void {
     const fresh: MeetingItem[] = [];
     const taken = [...record.items];
 
-    for (const item of merged.values()) {
+    for (const proposal of merged.values()) {
+        const item = restrict(proposal);
         const namedKey = itemKey(item);
-        if (item.kind === "speaker-range" && item.evidence?.reviewOnly === true) {
+        if (item.kind === "speaker-range" && item.evidence?.reviewOnly === true && !guardedSpeakerReview(item)) {
             item.confidence = Math.min(item.confidence ?? 1, Math.max(0, Math.round(applyAbove * 100) - 1) / 100);
             if (item.speaker) {
                 item.candidates ??= [item.speaker];

@@ -30,7 +30,7 @@ import { contextEntryText } from "./context-file";
 import { indicatorGapLine, indicatorGapSummary, indicatorGaps } from "./indicator-facts";
 
 import { localSpeechDuring } from "./local-speech";
-import { type ModeName, planMeeting } from "./modes";
+import { type ModeName, modes, planMeeting } from "./modes";
 import { captureSuggestionRevision } from "./modes/snapshot";
 import { OpenedMeeting } from "./opened-meeting";
 import { type MeetingReviewDoor, requestMeetingQuestionReview } from "./person-door";
@@ -323,7 +323,13 @@ async function readSuggestInputs(
     opened: OpenedMeeting,
     collected: MeetingRecord,
     config: MeetingsConfig,
-    options: { rules: SuggestRule[]; wordCheck?: WordCheckChoice; attendance?: string; attendanceId?: string },
+    options: {
+        rules: SuggestRule[];
+        wordCheck?: WordCheckChoice;
+        attendance?: string;
+        attendanceId?: string;
+        mode?: ModeName;
+    },
     warnings: string[],
     preview: boolean
 ) {
@@ -466,6 +472,7 @@ async function readSuggestInputs(
             needsSpeakerInputs && !preview
                 ? await prof.measureAsync("speakers.labels", () =>
                       proposeSpeakerLabels(opened, config.global.speakerLabels, storedPresence, {
+                          attributionMode: modes[options.mode ?? "legacy"].parts.assign,
                           applyAbove: config.global.suggest.applyAbove,
                           energyMicShare: share,
                           warnings,
@@ -658,6 +665,7 @@ export async function previewSuggestions(options: {
         options.signal?.throwIfAborted();
         if (options.rules.some((rule) => rule !== "terms")) {
             const score = await preparePreviewLabels({
+                attributionMode: modes[options.mode ?? "legacy"].parts.assign,
                 opened,
                 settings: config.global.speakerLabels,
                 presence: inputs.presence,

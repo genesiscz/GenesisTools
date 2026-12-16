@@ -17,5 +17,5 @@ export function planMeeting(inputs: SuggestInputs, mode: ModeName = "legacy") {
     if (!Object.hasOwn(modes, mode)) {
         throw new Error("Unknown meeting mode");
     }
-    return planWithExistingRules(inputs);
+    return planWithExistingRules({ ...inputs, attributionMode: modes[mode].parts.assign });
 }
