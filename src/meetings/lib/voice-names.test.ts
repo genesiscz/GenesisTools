@@ -924,6 +924,219 @@ test("voice preview uses this meeting's independent seats, indicators and human 
     expect(readVoiceStore(record.project!).people).toEqual({});
 });
 
+test("X6 saves only opted-in voice support, compares the frozen library and refuses a mismatched trial", async () => {
+    const { compareCorrections } = await import("./modes/correction-draft");
+    const { readLearningSnapshot } = await import("./modes/learning");
+    const project = "support-fixture";
+    const { store, record, opened } = await sampledMeeting(project);
+    await store.update(record.id, { command: "fixture", change: "two room occupants" }, (current) => {
+        current.seats = { room: [alice.person, bob.person], remote: [{ name: "Other Example" }] };
+    });
+    Object.assign(record, store.read(record.id));
+    const meeting = await opened.meeting();
+    const settings = meetingsConfigSchema.parse({}).global.speakerLabels;
+    settings.voice.sampleScope = "project";
+    settings.seat.enabled = false;
+    const add = (
+        name: string,
+        embedding: number[],
+        sourceSha: string,
+        track: "mic-raw" | "source-mic" = "source-mic"
+    ) => {
+        const print = { ...basePrint, embedding, sourceSha, track, meeting: sourceSha };
+        const result = insertVoiceSample({
+            project,
+            print,
+            owner: { name },
+            source: sourceForVoicePrint(print),
+            model: "fixture-model",
+            origin: "enrol",
+            acquiredBy: "manual",
+        });
+        if (result.status !== "added") {
+            throw new Error("Missing test print");
+        }
+        return result.id;
+    };
+    const first = add(alice.person, [1, 0], "first");
+    const second = add(bob.person, [0, 1], "second");
+    const legacy = await proposeSpeakerLabels(opened, settings);
+    expect(legacy[0]).toMatchObject({ reason: "named", person: alice.person });
+    expect(legacy[0]?.learning).toBeUndefined();
+    const guarded = await proposeSpeakerLabels(opened, settings, undefined, { attributionMode: "guarded" });
+    expect(guarded[0]?.learning?.profiles.flatMap((row) => row.ids)).toEqual([first, second]);
+    spies.push(spyOn(voices, "voiceReadMeeting").mockResolvedValue(opened));
+    settings.voice.prepareCorrectionDrafts = true;
+    const score = await preparePreviewLabels({ opened, settings });
+    add(alice.person, [1, 0], "different-track", "mic-raw");
+    const labels = await score(settings.voice, 0.7);
+    expect(labels[0]?.learning?.profiles.map((row) => row.owner.name)).toEqual([alice.person, bob.person]);
+    expect(labels[0]?.learning?.profiles.flatMap((row) => row.ids)).toEqual([first, second]);
+    const plan = (input: typeof record, proposed: LineLabel[]) =>
+        planSuggestions({
+            record: input,
+            meeting,
+            labels: proposed,
+            rules: ["speakers"],
+            dictionary: { abbrExpansion: "every", entries: [] },
+            sourceWords: [],
+            now: record.start!,
+        });
+    const save = async (proposed: LineLabel[]) => {
+        const changes = plan(store.read(record.id)!, proposed);
+        await store.update(record.id, { command: "suggest", change: "fixture" }, (draft) =>
+            applySuggestionChanges(draft, changes)
+        );
+    };
+    await save(legacy);
+    const previous = store
+        .read(record.id)!
+        .items.find((row) => row.kind === "speaker-range" && row.evidence?.transcriptLine === 0)!;
+    expect(previous.evidence?.learning).toBeUndefined();
+    await save(labels);
+    const saved = store.read(record.id)!.items.find((row) => row.id === previous.id)!;
+    expect(saved.evidence?.learning).toEqual(labels[0]?.learning);
+    expect(compareCorrections({ store, meeting: record.id }).changes).toEqual([]);
+    const snapshot = readLearningSnapshot({
+        store,
+        meeting: record.id,
+        project,
+        scope: "project",
+        model: "fixture-model",
+        policy: "current",
+        owners: [{ name: alice.person }, { name: bob.person }],
+        proofs: [],
+    });
+    const external = snapshot.voiceLibrary();
+    const trial = await preparePreviewLabels({
+        opened,
+        settings,
+        voiceLibrary: () => external,
+        learningSupport: snapshot.support,
+    });
+    external.library.samples.length = 0;
+    expect((await trial(settings.voice, 0.7))[0]?.learning?.asOf).toBe(snapshot.support.asOf);
+    add(alice.person, [1, 0], "new-print");
+    const replay = await score(settings.voice, 0.7);
+    expect(replay[0]?.learning).toEqual(labels[0]?.learning);
+    expect(compareCorrections({ store, meeting: record.id }).changes.map((row) => row.item)).toContain(previous.id);
+    await expect(
+        preparePreviewLabels({ opened, settings, voiceLibrary: readVoiceLibrary, learningSupport: snapshot.support })
+    ).rejects.toThrow("support");
+    const lost = await preparePreviewLabels({ opened, settings, voiceLibrary: snapshot.voiceLibrary });
+    expect((await lost(settings.voice, 0.7))[0]?.learning).toBeUndefined();
+});
+
+test("E10 preview consumes verified journal support, keeps refusals and withholds a missing proof", async () => {
+    const { learningMaterialDigest, readLearningSnapshot } = await import("./modes/learning");
+    const project = "verified-fixture";
+    const { store, opened, record } = await sampledMeeting(project);
+    const training = await store.create(
+        {
+            project,
+            title: "Earlier",
+            start: "2026-10-01T10:00:00Z",
+            createdBy: "new",
+            items: [
+                {
+                    id: "i1",
+                    kind: "speaker-range",
+                    label: "One",
+                    fromSec: 0,
+                    toSec: 5,
+                    status: "suggested",
+                    suggestedAt: basePrint.confirmedAt,
+                    speaker: alice.person,
+                    rules: [MeetingRule.VoiceEmbedding],
+                },
+            ],
+        },
+        { command: "new", change: "fixture" }
+    );
+    const journal = new DecisionJournal({ store });
+    const { entry } = await journal.apply({
+        meeting: training.id,
+        actor: { kind: "window" },
+        action: { kind: "confirm", items: ["i1"] },
+    });
+    const after = { ...basePrint, meeting: training.id, confirmedAt: entry!.at, question: "i1" };
+    await store.withRecords({
+        ids: [training.id],
+        fn: async () => {
+            journal.publishBackfilledVoices(
+                training.id,
+                [
+                    {
+                        project,
+                        person: alice.person,
+                        token: entry!.token,
+                        model: "fixture-model",
+                        item: "i1",
+                        origin: "confirm",
+                        acquiredBy: "live",
+                        after,
+                        source: sourceForVoicePrint(after),
+                    },
+                ],
+                false
+            );
+        },
+    });
+    const sample = readVoiceLibrary().library.samples[0]!;
+    const rejected = { ...after, meeting: "another", sourceSha: "another" };
+    const other = insertVoiceSample({
+        project,
+        print: rejected,
+        source: sourceForVoicePrint(rejected),
+        owner: { name: bob.person },
+        model: "fixture-model",
+        origin: "enrol",
+        acquiredBy: "manual",
+    });
+    if (other.status !== "added") {
+        throw new Error("Missing test refusal");
+    }
+    voiceLibraryModule.correctVoiceSample({ kind: "reject", id: other.id, reason: "bad-audio" });
+    const options = {
+        store,
+        meeting: record.id,
+        project,
+        scope: "project" as const,
+        model: "fixture-model",
+        policy: "verified" as const,
+        owners: [{ name: alice.person }],
+    };
+    const proof = {
+        id: sample.id,
+        digest: learningMaterialDigest(sample, "fixture-model"),
+        checkedAt: entry!.at,
+        route: "verified" as const,
+        speech: "single" as const,
+    };
+    const settings = meetingsConfigSchema.parse({}).global.speakerLabels;
+    settings.voice.sampleScope = "project";
+    settings.seat.enabled = false;
+    const run = async (proofs: (typeof proof)[]) => {
+        const frozen = readLearningSnapshot({ ...options, proofs });
+        expect(frozen.view.library.rejected).toMatchObject([{ reason: "bad-audio" }]);
+        const score = await preparePreviewLabels({
+            opened,
+            settings,
+            voiceLibrary: frozen.voiceLibrary,
+            learningSupport: frozen.support,
+            readVoiceLines: async () => [timedLine(0, 0, [1, 0], "mic")],
+        });
+        return score(settings.voice, 0.7);
+    };
+    expect((await run([proof]))[0]).toMatchObject({
+        person: alice.person,
+        learning: { policy: "verified", profiles: [{ ids: [sample.id] }] },
+    });
+    expect(await run([])).toEqual([]);
+    await journal.revert({ meeting: training.id, token: entry!.token, actor: { kind: "window" } });
+    expect(await run([proof])).toEqual([]);
+});
+
 test("voice preview names a legacy room occupant before joining and after leaving the call", async () => {
     const { record, opened } = await sampledMeeting("legacy-room-call-stay-fixture");
     record.seats = { room: [alice.person, bob.person], remote: [] };

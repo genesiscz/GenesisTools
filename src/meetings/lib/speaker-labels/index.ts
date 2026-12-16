@@ -4,11 +4,12 @@ import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { AcousticShare } from "@genesiscz/utils/meetings/echo";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { seatSpan } from "@genesiscz/utils/meetings/seats";
-import { readVoiceLibrary, type VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
+import { copyVoiceView, readVoiceLibrary, type VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
 import { profiler } from "@genesiscz/utils/profile";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { AttributionMode } from "../modes/attribution";
+import type { LearningSupport } from "../modes/learning";
 import type { OpenedMeeting } from "../opened-meeting";
 import { seatSupportsName } from "../speaker-eligibility";
 import { LineSpeakers } from "../speaker-evidence";
@@ -406,6 +407,7 @@ export async function preparePreviewLabels(options: {
     readVoiceLines?: (context: LabelContext, model: string) => Promise<VoiceLine[]>;
     /** Both sides of one threshold preview score against the same voice library snapshot. */
     voiceLibrary?: () => VoiceLibrarySnapshot;
+    learningSupport?: LearningSupport;
 }) {
     const { opened, settings, presence, signal, measuredEnergy } = options;
     type VoiceSettings = typeof settings.voice;
@@ -425,7 +427,23 @@ export async function preparePreviewLabels(options: {
         return (_voice: VoiceSettings, applyAbove: number) => seatsAt(applyAbove);
     }
     const { voiceLabeler } = await import("./voice");
-    const voiceLibrary = (options.voiceLibrary ?? readVoiceLibrary)();
+    if (options.learningSupport && !options.voiceLibrary) {
+        throw new Error("Trial voice support requires its own frozen library.");
+    }
+    const supplied = options.voiceLibrary?.();
+    const voiceLibrary = supplied ? (options.learningSupport ? copyVoiceView(supplied) : supplied) : readVoiceLibrary();
+    const capturedAt = new Date().toISOString();
+    const learningSupport = options.learningSupport
+        ? (await import("../modes/learning")).checkedTrialSupport({
+              view: voiceLibrary,
+              support: options.learningSupport,
+              meeting: opened.record.id,
+              project: context.project,
+              scope: settings.voice.sampleScope,
+          })
+        : options.voiceLibrary
+          ? null
+          : undefined;
     let embeddings: { model: string; lines: Promise<VoiceLine[]> } | undefined;
     const previewLines = (inputs: LabelContext, model: string) => {
         if (embeddings?.model !== model) {
@@ -434,12 +452,17 @@ export async function preparePreviewLabels(options: {
         return embeddings.lines;
     };
     return async (voice: VoiceSettings, applyAbove: number) => {
+        if (learningSupport && voice.sampleScope !== learningSupport.scope) {
+            throw new Error("Trial voice support is for a different scope.");
+        }
         const seats = await seatsAt(applyAbove);
         const inputs = await forVoice(seats, applyAbove);
         const voices = await voiceLabeler({
             opened,
             settings: voice,
             readLines: options.readVoiceLines ?? previewLines,
+            learningSupport,
+            capturedAt,
             voiceLibrary,
         }).propose(inputs);
         return mergeLineLabels(

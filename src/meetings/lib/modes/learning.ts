@@ -92,6 +92,11 @@ export const learningSupportSchema = z.object({
     scope: z.enum(["project", "all"]),
     policy: z.enum(["current", "meeting-only", "verified"]),
     asOf: z.string().datetime({ offset: true }),
+    /** A trial binds the full view supplied to the scorer. Saved ranges need only the affected profiles. */
+    viewDigest: z.string().length(64).optional(),
+    space: z
+        .object({ seat: z.enum(["mic", "call"]), track: z.string(), dimension: z.number().int().positive() })
+        .optional(),
     profiles: z.array(z.object({ owner: ownerSchema, ids: z.array(idSchema), digest: z.string().length(64) })),
     digest: z.string().length(64),
 });
@@ -137,13 +142,109 @@ function profilesFor(
             view.library.model,
             members.map((sample) => learningMaterialDigest(sample, view.library.model)),
         ]);
-        return { owner: { ...owner }, ids, digest };
+        return { owner: ownerSchema.parse(owner), ids, digest };
     });
+}
+
+function viewDigest(view: VoiceLibrarySnapshot, support: LearningSupport) {
+    return sha256Json([
+        support.meeting,
+        support.project,
+        support.scope,
+        support.policy,
+        support.model,
+        support.asOf,
+        support.digest,
+        view.library.revision,
+        view.library.model,
+        view.merges,
+        view.knownOwners,
+        view.library.rejected,
+        view.library.samples.map((sample) => learningMaterialDigest(sample, view.library.model)),
+    ]);
+}
+
+export function checkedTrialSupport(input: {
+    view: VoiceLibrarySnapshot;
+    support: LearningSupport;
+    meeting: string;
+    project: string;
+    scope: LearningSupport["scope"];
+}) {
+    const support = learningSupportSchema.parse(input.support);
+    if (
+        support.meeting !== input.meeting ||
+        support.project !== input.project ||
+        support.scope !== input.scope ||
+        support.digest !== sha256Json(support.profiles) ||
+        support.viewDigest !== viewDigest(input.view, support)
+    ) {
+        throw new Error("The trial voice support does not match the captured library and scope.");
+    }
+    return support;
+}
+
+type Space = NonNullable<LearningSupport["space"]>;
+
+function compatible(sample: VoiceSample, space: Space) {
+    return sample.seat === space.seat && sample.track === space.track && sample.embedding.length === space.dimension;
+}
+
+/** One pass over each used model space. Hash only the eligible profiles when a line has a narrower roster. */
+export function voicePassSupport(input: {
+    view: VoiceLibrarySnapshot;
+    meeting: string;
+    project: string;
+    scope: LearningSupport["scope"];
+    owners: readonly VoiceOwner[];
+    samples: readonly VoiceSample[];
+    supplied?: LearningSupport;
+    capturedAt?: string;
+}) {
+    const { view, meeting, project, scope, owners, samples, supplied } = input;
+    const model = view.library.model;
+    const asOf = supplied?.asOf ?? input.capturedAt ?? new Date().toISOString();
+    const spaces = new Map<string, LearningSupport["profiles"]>();
+    const receipts = new Map<string, LearningSupport>();
+    return (space: Space, eligible: ReadonlySet<string>) => {
+        const key = sha256Json([space, [...eligible]]);
+        const cached = receipts.get(key);
+        if (cached) {
+            return cached;
+        }
+        const group = sha256Json(space);
+        let all = supplied?.profiles ?? spaces.get(group);
+        if (!all) {
+            const pool = samples.filter((row) => compatible(row, space));
+            all = profilesFor(view, { owners, pool, allowed: new Set(pool.map((row) => row.id)) });
+            spaces.set(group, all);
+        }
+        const profiles = all.filter((row) => eligible.has(ownerKey(row.owner)));
+        if (!model || !profiles.some((row) => row.ids.length)) {
+            return undefined;
+        }
+        const receipt: LearningSupport = {
+            version: 1,
+            project,
+            meeting,
+            model,
+            scope,
+            policy: supplied?.policy ?? "current",
+            asOf,
+            profiles,
+            digest: sha256Json(profiles),
+            ...(!supplied ? { space } : {}),
+        };
+        receipts.set(key, receipt);
+        return receipt;
+    };
 }
 
 export function currentProfileDigest(view: VoiceLibrarySnapshot, support: LearningSupport) {
     const owners = support.profiles.map((row) => row.owner);
-    const pool = selected({ ...support, owners, view });
+    const pool = selected({ ...support, owners, view }).filter(
+        (sample) => !support.space || compatible(sample, support.space)
+    );
     return sha256Json(
         profilesFor(view, { owners, pool, allowed: new Set(support.profiles.flatMap((row) => row.ids)) })
     );
@@ -294,9 +395,11 @@ export function learningSnapshot(input: FrozenLearning) {
             // A prediction has no need for withdrawn vectors or transaction history.
             receipts: [],
             imports: [],
-            rejected: [],
+            // Preserve vetoes on temporary in-meeting seeds as well as saved prints.
+            rejected: view.library.rejected,
         },
     });
+    support.viewDigest = viewDigest(frozen, support);
     const voiceLibrary = () => copyVoiceView(frozen);
     return { view: voiceLibrary(), voiceLibrary, support, excluded };
 }

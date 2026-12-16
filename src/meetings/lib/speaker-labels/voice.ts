@@ -23,6 +23,7 @@ import {
     groupedOwners,
     meetingVoiceOwner,
     oneNamePerVoiceOwner,
+    ownerKey,
     predictionPrints,
     readVoiceLibrary,
     refused,
@@ -39,6 +40,7 @@ import { profiler } from "@genesiscz/utils/profile";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { type PieceClockMap, transcriptToSamples } from "../modes/clock";
 import { embedVoiceWindows, type VoiceWindowEncoder, type WindowEmbedding } from "../modes/embedding";
+import type { LearningSupport } from "../modes/learning";
 import {
     sampleVoiceWindows,
     type VoiceSampler,
@@ -452,7 +454,7 @@ export function meetingPredictionVoices(options: {
             sources.set(sample, sample.source);
         }
     }
-    return { view, directory, store, sources, canonical };
+    return { view, directory, store, sources, canonical, samples: prints.samples, owners };
 }
 
 /** Address an embedded line on the transcript clock. A pass hashes each recording at most once. */
@@ -515,6 +517,9 @@ export function voiceLabeler(options: {
     settings: MeetingsConfig["global"]["speakerLabels"]["voice"];
     /** A threshold preview shares the same enrollment and in-memory embeddings across its scores. */
     voiceLibrary?: VoiceLibrarySnapshot;
+    /** null means an injected library with no proof. Do not silently call that the current library. */
+    learningSupport?: LearningSupport | null;
+    capturedAt?: string;
     readLines?: (context: LabelContext, model: string) => Promise<SampledVoiceLine[]>;
 }): SpeakerLabeler {
     return {
@@ -535,6 +540,24 @@ export function voiceLabeler(options: {
             if (!Object.keys(store.people).length && !context.certain?.size) {
                 return [];
             }
+            const collect =
+                options.learningSupport !== null &&
+                (options.learningSupport ||
+                    options.settings.prepareCorrectionDrafts ||
+                    context.attributionMode === "guarded");
+            const receipt =
+                collect && prediction.samples.length
+                    ? (await import("../modes/learning")).voicePassSupport({
+                          meeting: options.opened.record.id,
+                          project: context.project,
+                          scope: options.settings.sampleScope,
+                          view: prediction.view,
+                          owners: [...new Map(prediction.owners.map((owner) => [ownerKey(owner), owner])).values()],
+                          samples: prediction.samples,
+                          supplied: options.learningSupport ?? undefined,
+                          capturedAt: options.capturedAt,
+                      })
+                    : undefined;
             const root = voiceRootMeeting(options.opened.store, options.opened.record);
             const decisions = localVoiceDecisions({ record: options.opened.record, root, prediction });
             const lineKeys = decisions.any ? voiceLineKeys(await options.opened.meeting()) : undefined;
@@ -616,9 +639,40 @@ export function voiceLabeler(options: {
                     }
                 }
             }
+            const scored = receipt ? new Map(lines.map((line) => [line.index, line])) : undefined;
             return nameByVoice({ ...inputs, certain }).map((label) => {
                 const support = supports.get(label.index);
-                return vetoes.get(label.index) ?? (support ? { ...label, voiceSupport: support } : label);
+                const result = vetoes.get(label.index) ?? (support ? { ...label, voiceSupport: support } : label);
+                const line = scored?.get(result.index);
+                const channel = line?.channels.find((one) => one.quality === "ready");
+                if (
+                    !receipt ||
+                    !line ||
+                    !channel ||
+                    channel.model !== store.model ||
+                    result.reason !== "named" ||
+                    !result.person
+                ) {
+                    return result;
+                }
+                const eligible = new Set(
+                    context.attended.flatMap((stay, i) => {
+                        if (
+                            stay.seat !== line.seat ||
+                            stay.fromSec > (line.fromSec ?? channel.fromSec) ||
+                            stay.toSec < (line.toSec ?? channel.toSec) ||
+                            (line.eligible && !line.eligible.some((name) => sameName(name, canonical(stay.person))))
+                        ) {
+                            return [];
+                        }
+                        return [ownerKey(prediction.owners[i]!)];
+                    })
+                );
+                const learning = receipt(
+                    { seat: line.seat, track: line.track, dimension: channel.embedding.length },
+                    eligible
+                );
+                return learning ? { ...result, learning } : result;
             });
         },
     };

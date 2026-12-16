@@ -730,6 +730,7 @@ function labeledItems(options: {
                 ...(label.score === undefined ? {} : { score: label.score }),
                 ...(label.next ? { next: label.next } : {}),
                 ...(label.voiceSupport ? { voiceSupport: label.voiceSupport } : {}),
+                ...(label.learning && label.labeler === "voice" ? { learning: label.learning } : {}),
                 ...(seatAgreement ? { agreeing: seatAgreement } : {}),
                 ...(label.reviewOnly && !label.voiceSupport ? { reviewOnly: true, listen: true } : {}),
                 ...(label.reason === "exclusion"
@@ -866,6 +867,11 @@ function labeledItems(options: {
             }
         }
 
+        // A seat, a stale prior or a conflicting label must never inherit an older voice receipt through agreement.
+        if (item.evidence?.learning && (!label.learning || rivals.length || !ownVoiceName(item))) {
+            const { learning: _stale, ...evidence } = item.evidence;
+            item = { ...item, evidence };
+        }
         if (rivals.length > 0 && item.kind === "speaker-range") {
             item = {
                 ...item,
@@ -1491,6 +1497,19 @@ function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
             }
         }
 
+        // The same pending voice name can acquire a support receipt without changing its ID or its decision.
+        if (
+            prior?.kind === "speaker-range" &&
+            ownVoiceName(prior) &&
+            item.kind === "speaker-range" &&
+            prior.fromSec === item.fromSec &&
+            prior.evidence?.transcriptLine === item.evidence?.transcriptLine &&
+            prior.speaker === item.speaker &&
+            item.evidence?.learning &&
+            !prior.evidence?.learning
+        ) {
+            prior.evidence = { ...prior.evidence, learning: item.evidence.learning };
+        }
         const retiredByEligibility =
             prior?.status === "rejected" && prior.evidence?.retired === "speaker-eligibility" && !prior.decidedAt;
         if (
