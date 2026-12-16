@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
-import { isTestProcess } from "@genesiscz/utils/test-process";
+import { isInTestTempRoot, isTestProcess } from "@genesiscz/utils/test-process";
 
 const PASS_SCRIPT = path.join(moduleDir(import.meta), "..", "compress", "daily-pass.ts");
 
@@ -30,11 +30,12 @@ export function claimDailyPass(logDir: string, today: string): boolean {
 /**
  * Starts the daily pass (old day logs and ai-proxy transcripts become `.zst`, then the agents object store is packed
  * and trimmed) at most once per day per log folder, in a detached low-priority process, so no command waits on it.
- * Called when the logger opens a day's file. Never in tests, never without Bun, and never with
- * `GENESIS_TOOLS_NO_DAILY_COMPRESS=1`. Returns whether it started the pass.
+ * Called when the logger opens a day's file. Never in tests, never for a log folder inside a test's temp root (a child a
+ * test starts with a bare env), never without Bun, and never with `GENESIS_TOOLS_NO_DAILY_COMPRESS=1`. Returns whether
+ * it started the pass.
  */
 export function startDailyCompressionOnce(logDir: string, today: string): boolean {
-    if (!process.versions.bun || isTestProcess() || env.log.isDailyCompressionDisabled()) {
+    if (!process.versions.bun || isTestProcess() || isInTestTempRoot(logDir) || env.log.isDailyCompressionDisabled()) {
         return false;
     }
 

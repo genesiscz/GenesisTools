@@ -3,7 +3,7 @@ import { lstatSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
-import { TEST_RUNTIME_FLAG } from "@genesiscz/utils/test-process";
+import { TEST_RUNTIME_FLAG, TEST_TMP_PREFIX } from "@genesiscz/utils/test-process";
 import { foreignTmuxSocketReason } from "./private-tmux-socket";
 
 /**
@@ -52,7 +52,7 @@ import { foreignTmuxSocketReason } from "./private-tmux-socket";
  */
 env.testing.set(TEST_RUNTIME_FLAG, "1");
 
-const PREFIX = "gt-test-tmp-";
+const PREFIX = TEST_TMP_PREFIX;
 const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
 const MAX_SWEEP = 200;
 
