@@ -2,7 +2,7 @@ import { realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
-import type { VerifiedPcm } from "./address";
+import type { VerifiedPcm } from "../signal/VerifiedPcm";
 import { settings } from "./sherpa-worker";
 import { type AnonymousTurn, capturedTurns, type TurnResult } from "./turns";
 
@@ -65,7 +65,7 @@ function modelPath(file: string) {
 }
 
 function readOnlyPolicy(segmentation: string, embedding: string) {
-    const root = resolve(import.meta.dir, "../../../..");
+    const root = resolve(import.meta.dir, "../../../../../");
     const quote = (file: string) => SafeJSON.stringify(realpathSync(file));
     return `(version 1)
         (allow default)

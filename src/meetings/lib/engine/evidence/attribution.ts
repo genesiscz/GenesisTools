@@ -3,11 +3,11 @@ import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { LINE_AT_TOLERANCE_SEC } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import type { NewItem } from "../new-item";
-import { seatSupportsName, speakingStateFor } from "../speaker-eligibility";
-import type { LineSpeakers } from "../speaker-evidence";
-import type { LineLabel } from "../speaker-labels/types";
-import { anchorScores, needsSpeakerReview, speakerScoresOf } from "../speaker-scores";
+import type { NewItem } from "../../new-item";
+import { seatSupportsName, speakingStateFor } from "../../speaker-eligibility";
+import type { LineSpeakers } from "../../speaker-evidence";
+import type { LineLabel } from "../../speaker-labels/types";
+import { anchorScores, needsSpeakerReview, speakerScoresOf } from "../../speaker-scores";
 
 export type AttributionMode = "legacy" | "guarded";
 

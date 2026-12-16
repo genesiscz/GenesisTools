@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { SafeJSON } from "@genesiscz/utils/json";
-import type { TrackKind } from "../sound";
+import type { TrackKind } from "../../sound";
 
 /** Half-open bounds in one decoded track's physical sample clock. */
 export interface PhysicalSpan {

@@ -4,12 +4,12 @@ import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import type { SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
-import { frameIndexPath, ocrPath } from "../frame-index";
-import { type ContextProject, contextProject } from "../project-suggestions";
-import { readScreenRecord, type ScreenRecordRead } from "../screen-boxes";
-import { alignScreenContext, type ScreenContextTimeline, type TimedScreenText } from "../screen-timeline";
-import { sourceRefOf } from "../sources";
-import { type ContextTermLead, contextTermLeads } from "../suggest-terms";
+import { frameIndexPath, ocrPath } from "../../frame-index";
+import { type ContextProject, contextProject } from "../../project-suggestions";
+import { readScreenRecord, type ScreenRecordRead } from "../../screen-boxes";
+import { alignScreenContext, type ScreenContextTimeline, type TimedScreenText } from "../../screen-timeline";
+import { sourceRefOf } from "../../sources";
+import { type ContextTermLead, contextTermLeads } from "../../suggest-terms";
 
 export type MeetingContextMode = "metadata-only" | "stored-ocr";
 

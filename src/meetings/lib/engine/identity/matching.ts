@@ -1,7 +1,7 @@
 import { nameKey } from "@genesiscz/utils/meetings/people";
-import { dot, meanVoice, unit } from "../voice-names";
-import { acousticDigest, containsSamples } from "./address";
-import type { WindowEmbedding } from "./embedding";
+import { dot, meanVoice, unit } from "../../voice-names";
+import type { WindowEmbedding } from "../embedding/encode";
+import { acousticDigest, containsSamples } from "../signal/VerifiedPcm";
 import type { provisionalOccupancy } from "./occupancy";
 
 type Feature = Extract<WindowEmbedding, { kind: "ok" }>;

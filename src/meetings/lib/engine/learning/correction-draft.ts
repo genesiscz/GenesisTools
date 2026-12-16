@@ -13,8 +13,8 @@ import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
 import { atomicWriteFileSync, readFileIfExistsSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
-import { DecisionJournal } from "../decision-journal";
-import { currentProfileDigest, learningSupportSchema } from "./learning";
+import { DecisionJournal } from "../../decision-journal";
+import { currentProfileDigest, learningSupportSchema } from "./profile-view";
 
 interface Target {
     store: MeetingStore;

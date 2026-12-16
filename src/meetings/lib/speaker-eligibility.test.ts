@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
-import { guardedSpeakerReview, guardSpeakerAttribution } from "./modes/attribution";
+import { guardedSpeakerReview, guardSpeakerAttribution } from "./engine/evidence/attribution";
 import type { SpeakerFacts } from "./speaker-eligibility";
 import { LineSpeakers } from "./speaker-evidence";
 

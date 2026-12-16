@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { isPersonActor, type MeetingItem } from "@genesiscz/utils/meetings/record";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import type { JournalEntry } from "../decision-actions";
-import { shownValue } from "../decision-journal";
-import { relayedActor } from "../relayed";
+import type { JournalEntry } from "../../decision-actions";
+import { shownValue } from "../../decision-journal";
+import { relayedActor } from "../../relayed";
 
 type Ratification = NonNullable<Parameters<typeof relayedActor>[0]["request"]>;
 

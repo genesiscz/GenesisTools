@@ -1,11 +1,11 @@
 import { sha256Json } from "@genesiscz/utils/hash";
-import { modes, substitute } from "../../../src/meetings/lib/modes";
-import { VerifiedPcm } from "../../../src/meetings/lib/modes/address";
-import { catalog } from "../../../src/meetings/lib/modes/catalog";
-import { probe } from "../../../src/meetings/lib/modes/compare";
-import { sampleVoiceWindows, type VoiceSamplingInput } from "../../../src/meetings/lib/modes/sampling";
-import { ProbeSession } from "../../../src/meetings/lib/modes/session";
-import { detectTurns, type SherpaRequest } from "../../../src/meetings/lib/modes/sherpa";
+import { probe } from "../../../src/meetings/lib/engine/comparison/compare";
+import { ProbeSession } from "../../../src/meetings/lib/engine/comparison/ProbeSession";
+import { detectTurns, type SherpaRequest } from "../../../src/meetings/lib/engine/diarization/SherpaDiarizer";
+import { modes, substitute } from "../../../src/meetings/lib/engine/modes";
+import { catalog } from "../../../src/meetings/lib/engine/modes/catalog";
+import { sampleVoiceWindows, type VoiceSamplingInput } from "../../../src/meetings/lib/engine/sampling/windows";
+import { VerifiedPcm } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
 
 // Physical selector control. Two generated signals overlap only in the first
 // half second. A speech model is free to call these tones silence.

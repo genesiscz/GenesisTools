@@ -1,7 +1,7 @@
 import { rectInside } from "@genesiscz/utils/image/mark-layout";
 import { type PixelBox, pixelBox } from "@genesiscz/utils/macos/ocr-boxes";
-import type { TimedScreenText } from "../screen-timeline";
-import type { MeetingContextResult } from "./context";
+import type { TimedScreenText } from "../../screen-timeline";
+import type { MeetingContextResult } from "./observations";
 
 type FrameSource = Pick<
     TimedScreenText,

@@ -13,6 +13,7 @@ import type { cutClip } from "./audio";
 import { decideItems } from "./decide";
 import { DecisionJournal } from "./decision-journal";
 import { duplicateMeeting } from "./duplicate";
+import { type BlindReviewObservation, prepareMeetingReview, reconcileBlindReview } from "./engine/review/blind";
 import { findingItems, findingsFileSchema } from "./findings";
 import { itemLines } from "./listen-answers";
 import { questionClip, SPEAKER_PAD_SEC, writeQuestionClips } from "./listen-clips";
@@ -25,7 +26,6 @@ import {
     type SessionNote,
 } from "./listen-session";
 import { GivenAnswerAdapter } from "./listen-session-answer";
-import { type BlindReviewObservation, prepareMeetingReview, reconcileBlindReview } from "./modes/review";
 import { answerVocabulary, siblingChoices } from "./question-answers";
 import { previouslyAskedReviewTargets, selectReviewQuestions } from "./question-select";
 import {

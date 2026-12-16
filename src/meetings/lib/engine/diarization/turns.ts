@@ -3,9 +3,9 @@ import { seatIntervalsFor } from "@genesiscz/utils/meetings/seats";
 import type { LineVoice } from "@genesiscz/utils/meetings/voice-features";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import { meetingVoiceAnchors } from "../voice";
-import { type VerifiedPcm, validPhysicalSpan } from "./address";
-import type { VoiceTurn } from "./sampling";
+import { meetingVoiceAnchors } from "../../voice";
+import type { VoiceTurn } from "../sampling/windows";
+import { type VerifiedPcm, validPhysicalSpan } from "../signal/VerifiedPcm";
 
 export type AnonymousTurn = VoiceTurn;
 

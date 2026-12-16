@@ -19,13 +19,13 @@ import {
     voicePrintSchema,
 } from "@genesiscz/utils/meetings/voice-library";
 import { z } from "zod";
-import type { JournalEntry } from "../decision-actions";
-import { DecisionJournal } from "../decision-journal";
-import { journalVoices } from "../voice-samples";
+import type { JournalEntry } from "../../decision-actions";
+import { DecisionJournal } from "../../decision-journal";
+import { journalVoices } from "../../voice-samples";
+import { sampleVoiceWindows, type VoiceSamplingInput } from "../sampling/windows";
+import { channelForSeat } from "../signal/channel";
+import { type PieceClockMap, transcriptToSamples } from "../signal/clock";
 import { type AuthorityInput, authorityAt } from "./authority";
-import { channelForSeat } from "./channel";
-import { type PieceClockMap, transcriptToSamples } from "./clock";
-import { sampleVoiceWindows, type VoiceSamplingInput } from "./sampling";
 
 /** Evidence from an independent check of this physical clip, not an inference from its owner's name. */
 export interface LearningProof {

@@ -1,7 +1,7 @@
 import { nameKey } from "@genesiscz/utils/meetings/people";
-import { type LineSpan, type SpeakerFacts, speakersFor } from "../speaker-eligibility";
-import { type PhysicalSpan, validPhysicalSpan } from "./address";
-import type { VoiceTurn } from "./sampling";
+import { type LineSpan, type SpeakerFacts, speakersFor } from "../../speaker-eligibility";
+import type { VoiceTurn } from "../sampling/windows";
+import { type PhysicalSpan, validPhysicalSpan } from "../signal/VerifiedPcm";
 
 /** One provisional observation of the input, without creating an occupied seat for any named person. */
 export function provisionalOccupancy({

@@ -351,8 +351,8 @@ test("seal a private source once, detect tampering, refuse shared inputs and amb
 
 describe("private same-input operation comparison", () => {
     test("isolates mutable inputs, reports absent capabilities and caches only completed independent work", async () => {
-        const { ProbeSession } = await import("./modes/session");
-        const { probe } = await import("./modes/compare");
+        const { ProbeSession } = await import("./engine/comparison/ProbeSession");
+        const { probe } = await import("./engine/comparison/compare");
         const input = { bytes: new Uint8Array([5, 8]) };
         const session = new ProbeSession();
         let runs = 0;
@@ -396,8 +396,8 @@ describe("private same-input operation comparison", () => {
         await expect(probe({ ...options, expectedDigest: "changed" })).rejects.toThrow("digest");
     });
     test("a deadline, stale generation and a failing profiler leave no usable result behind", async () => {
-        const { ProbeSession } = await import("./modes/session");
-        const { probe } = await import("./modes/compare");
+        const { ProbeSession } = await import("./engine/comparison/ProbeSession");
+        const { probe } = await import("./engine/comparison/compare");
         const session = new ProbeSession();
         const controller = new AbortController();
         let released = 0;
@@ -465,7 +465,7 @@ describe("private same-input operation comparison", () => {
 });
 
 test("comparison queue keeps its deadline when an in-process arm ignores cancellation", async () => {
-    const { probe } = await import("./modes/compare");
+    const { probe } = await import("./engine/comparison/compare");
     let otherStarted = false;
     const rows = await probe({
         operation: "sample",

@@ -12,9 +12,9 @@ import { AUDIO_SOURCES, type AudioSource } from "@genesiscz/utils/screen-recorde
 import { z } from "zod";
 import { probeAudio } from "./audio";
 import { CallTimeline } from "./call-timeline";
-import { type PhysicalSpan, VerifiedPcm } from "./modes/address";
-import { channelForSeat } from "./modes/channel";
-import { type PieceClockMap, type TranscriptSpan, transcriptToSamples } from "./modes/clock";
+import { channelForSeat } from "./engine/signal/channel";
+import { type PieceClockMap, type TranscriptSpan, transcriptToSamples } from "./engine/signal/clock";
+import { type PhysicalSpan, VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import type { OpenedMeeting } from "./opened-meeting";
 import { ALIGN_MATCH_SEC, ALIGN_SEARCH_SEC, alignPiece, alignReferenceFromSec } from "./sound-align";
 import { present, recordSourceAudio } from "./source-audio";

@@ -1,4 +1,4 @@
-import { containsSamples, type PhysicalSpan } from "./address";
+import { containsSamples, type PhysicalSpan } from "../signal/VerifiedPcm";
 import type { AnonymousTurn } from "./turns";
 
 interface TurnWord {

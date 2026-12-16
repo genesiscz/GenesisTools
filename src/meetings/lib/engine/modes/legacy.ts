@@ -1,6 +1,6 @@
-import { planSuggestions, type SuggestInputs } from "../suggest";
+import { planSuggestions, type SuggestInputs } from "../../suggest";
+import { captureInputs } from "../input/snapshot";
 import type { Parts } from "./catalog";
-import { captureInputs } from "./snapshot";
 
 export const legacyParts = Object.freeze({
     clock: "fixed-offset",

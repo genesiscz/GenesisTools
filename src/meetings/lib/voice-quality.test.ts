@@ -211,9 +211,9 @@ test("T6 a human correction retires the dependent rival suggestion and leaves di
 });
 
 test("X6 stale profile flags, private preparation, and an explicit current withdrawal through Undo", async () => {
-    const { readLearningSnapshot } = await import("./modes/learning");
+    const { readLearningSnapshot } = await import("./engine/learning/profile-view");
     const { applyCorrectionDraft, compareCorrections, prepareCorrectionDraft } = await import(
-        "./modes/correction-draft"
+        "./engine/learning/correction-draft"
     );
     const { MeetingsConfigStore } = await import("@genesiscz/utils/meetings/config");
     const { setConfigValue } = await import("./config-edit");

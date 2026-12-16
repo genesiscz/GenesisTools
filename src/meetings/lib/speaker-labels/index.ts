@@ -8,8 +8,8 @@ import { copyVoiceView, readVoiceLibrary, type VoiceLibrarySnapshot } from "@gen
 import { profiler } from "@genesiscz/utils/profile";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
-import type { AttributionMode } from "../modes/attribution";
-import type { LearningSupport } from "../modes/learning";
+import type { AttributionMode } from "../engine/evidence/attribution";
+import type { LearningSupport } from "../engine/learning/profile-view";
 import type { OpenedMeeting } from "../opened-meeting";
 import { seatSupportsName } from "../speaker-eligibility";
 import { LineSpeakers } from "../speaker-evidence";
@@ -434,7 +434,7 @@ export async function preparePreviewLabels(options: {
     const voiceLibrary = supplied ? (options.learningSupport ? copyVoiceView(supplied) : supplied) : readVoiceLibrary();
     const capturedAt = new Date().toISOString();
     const learningSupport = options.learningSupport
-        ? (await import("../modes/learning")).checkedTrialSupport({
+        ? (await import("../engine/learning/profile-view")).checkedTrialSupport({
               view: voiceLibrary,
               support: options.learningSupport,
               meeting: opened.record.id,

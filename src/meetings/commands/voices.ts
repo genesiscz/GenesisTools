@@ -324,7 +324,9 @@ export function registerVoicesCommand(program: Command): void {
         .option("--json", "print the comparison or the decision receipt")
         .action((meeting: string, opts: VoiceOptions & { item?: string; apply?: string }) =>
             guarded(async () => {
-                const { compareCorrections, applyCorrectionDraft } = await import("../lib/modes/correction-draft");
+                const { compareCorrections, applyCorrectionDraft } = await import(
+                    "../lib/engine/learning/correction-draft"
+                );
                 const target = { store: new MeetingStore(), meeting };
                 if (opts.item !== undefined || opts.apply !== undefined) {
                     if (!opts.item || !opts.apply) {

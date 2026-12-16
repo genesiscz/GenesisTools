@@ -4,8 +4,8 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { type MeetingRecord, type MeetingStore, SOURCE_COPY_FOLDER } from "@genesiscz/utils/meetings/record";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
-import { frameIndexPath, ocrPath } from "../frame-index";
-import { StaleSuggestionError, type SuggestInputs } from "../suggest";
+import { frameIndexPath, ocrPath } from "../../frame-index";
+import { StaleSuggestionError, type SuggestInputs } from "../../suggest";
 
 // Clone plain inputs once at the planner boundary. The owner of a capability
 // remains responsible for disposal. A planner never receives a store handle.

@@ -5,7 +5,7 @@ import type { ChannelEmbedding, LineEmbedding } from "@genesiscz/utils/meetings/
 import type { SampleSource } from "@genesiscz/utils/meetings/voice-library";
 import type { VoicePrint, VoiceStore } from "@genesiscz/utils/meetings/voice-store";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import { type AttributionMode, hasMeasuredLead } from "./modes/attribution";
+import { type AttributionMode, hasMeasuredLead } from "./engine/evidence/attribution";
 import type { Seat, TrackKind } from "./sound";
 import type { LabelContext, LineLabel } from "./speaker-labels/types";
 

@@ -12,10 +12,10 @@ import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcr
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { z } from "zod";
 import { CallTimeline } from "./call-timeline";
+import { guardedSpeakerReview, speakerReviewCandidate } from "./engine/evidence/attribution";
 import { itemWhat } from "./item-text";
 import { gapSentence, joinGaps } from "./join-clock";
 import { screenTextChanges } from "./look-screen";
-import { guardedSpeakerReview, speakerReviewCandidate } from "./modes/attribution";
 import { itemMomentSpot } from "./moment";
 import { meetingTimeRangeSchema } from "./moment-schema";
 import { OpenedMeeting } from "./opened-meeting";

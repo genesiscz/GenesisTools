@@ -334,7 +334,7 @@ describe("speaker answers and their project voice prints", () => {
     afterEach(() => env.testing.set("GENESIS_TOOLS_HOME", previousHome));
 
     test("E9 a retry returns only its original effect, and an unlinked conflict never becomes authority", async () => {
-        const { authorityAt } = await import("./modes/authority");
+        const { authorityAt } = await import("./engine/learning/authority");
         const fx = await fixture(
             ["i1", "i2"].map((id) =>
                 speakerRange(id, 4, {
@@ -369,7 +369,7 @@ describe("speaker answers and their project voice prints", () => {
     });
 
     test("E9 aliases, seats, and an explicit rejection never supply a substitute speaker", async () => {
-        const { authorityAt } = await import("./modes/authority");
+        const { authorityAt } = await import("./engine/learning/authority");
         const fx = await fixture([
             speakerRange("i1", 4, { speaker: "Alice Example", rules: [MeetingRule.VoiceEmbedding] }),
             term("i2", 5, { scope: "line", proposed: "ADA" }),
@@ -396,9 +396,9 @@ describe("speaker answers and their project voice prints", () => {
     });
 
     test("E10 a real queued answer supplies only compatible, proven support until withdrawn", async () => {
-        const { readLearningSnapshot, verifyLearningWindow } = await import("./modes/learning");
-        const { VerifiedPcm } = await import("./modes/address");
-        const { fitPieceClock } = await import("./modes/clock");
+        const { readLearningSnapshot, verifyLearningWindow } = await import("./engine/learning/profile-view");
+        const { VerifiedPcm } = await import("./engine/signal/VerifiedPcm");
+        const { fitPieceClock } = await import("./engine/signal/clock");
         const fx = await voiceAnswerFixture();
         try {
             const token = (await fx.answer()).entry!.token;
@@ -458,7 +458,7 @@ describe("speaker answers and their project voice prints", () => {
                 policy: "verified" as const,
                 proofs,
             };
-            const { learningSnapshot } = await import("./modes/learning");
+            const { learningSnapshot } = await import("./engine/learning/profile-view");
             const archived = readVoiceLibrary();
             archived.merges.push({
                 at: "2100-01-01T10:00:00Z",
@@ -590,7 +590,7 @@ describe("speaker answers and their project voice prints", () => {
             const relayedEntry = await fx.learn(adoption.entry!.token);
             expect(relayedEntry).toMatchObject({ actor: { kind: "request", relayedBy: relayer }, decided: ["i4"] });
             expect(relayedEntry.voices).toBeUndefined();
-            const { authorityAt } = await import("./modes/authority");
+            const { authorityAt } = await import("./engine/learning/authority");
             const state = { asOf: now, journal: journal.read(meeting) };
             expect(authorityAt(state)[0]?.origin).toBe("unverified");
             const request = {
@@ -759,7 +759,7 @@ describe("speaker answers and their project voice prints", () => {
             expect(live).toMatchObject({ token: newToken, voices: expected });
             expect(superseded).toMatchObject({ token: oldToken, revertedBy: newToken });
             expect(superseded?.voices).toBeUndefined();
-            const { authorityAt } = await import("./modes/authority");
+            const { authorityAt } = await import("./engine/learning/authority");
             const history = journal.read(meeting);
             expect(authorityAt({ journal: history, asOf: now }).find((row) => row.item === "i2")).toMatchObject({
                 token: oldToken,

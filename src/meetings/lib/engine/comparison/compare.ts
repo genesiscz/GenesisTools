@@ -1,7 +1,7 @@
 import { mapPool } from "@genesiscz/utils/async";
 import { sha256Json } from "@genesiscz/utils/hash";
-import { catalog, type Operation } from "./catalog";
-import { type ProbeResult, type ProbeScope, ProbeSession } from "./session";
+import { catalog, type Operation } from "../modes/catalog";
+import { type ProbeResult, type ProbeScope, ProbeSession } from "./ProbeSession";
 
 export interface ComparisonAdapter<I, O> {
     id: string;

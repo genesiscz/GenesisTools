@@ -29,10 +29,10 @@ import type { SummaryPoint } from "@genesiscz/utils/transcribe/summary";
 import { arrivalItems } from "./arrival";
 
 import { identifiedDepartures, matchedCallVoices } from "./departure";
+import { type AttributionMode, guardedSpeakerReview, guardSpeakerAttribution } from "./engine/evidence/attribution";
 import { indicatorLabels } from "./indicator-facts";
 import { addQualityQuestions, uncertainSharedCallRanges } from "./listen-quality";
 import { type LocalSpeech, localSpeechLines } from "./local-speech";
-import { type AttributionMode, guardedSpeakerReview, guardSpeakerAttribution } from "./modes/attribution";
 import type { NewItem } from "./new-item";
 import { personStays, rosterPresence, speechAfter } from "./person-stays";
 import { previouslyAskedReviewTargets, selectQuestions, selectReviewQuestions } from "./question-select";

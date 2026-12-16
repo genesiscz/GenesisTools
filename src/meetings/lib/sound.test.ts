@@ -24,10 +24,10 @@ import {
     FrameRecorder,
 } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { channelForSeat, observeChannels } from "./engine/signal/channel";
+import { fitPieceClock, transcriptToSamples } from "./engine/signal/clock";
+import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import { MeetingRun } from "./meeting-run";
-import { VerifiedPcm } from "./modes/address";
-import { channelForSeat, observeChannels } from "./modes/channel";
-import { fitPieceClock, transcriptToSamples } from "./modes/clock";
 import { runRecorder } from "./recorder";
 import { meetingLiveId } from "./recorder-shared";
 import * as soundModule from "./sound";

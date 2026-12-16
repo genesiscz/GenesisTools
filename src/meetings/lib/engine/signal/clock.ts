@@ -1,4 +1,4 @@
-import { acousticDigest, type PhysicalSpan, validPhysicalSpan } from "./address";
+import { acousticDigest, type PhysicalSpan, validPhysicalSpan } from "./VerifiedPcm";
 
 export type ClockBinding = "fixed-offset" | "piece-drift";
 

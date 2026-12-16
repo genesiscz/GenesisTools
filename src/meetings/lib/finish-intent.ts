@@ -16,11 +16,11 @@ import {
 } from "@genesiscz/utils/storage/atomic-file";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { z } from "zod";
+import { loadMeetingContext } from "./engine/context/observations";
+import { captureSuggestionRevision } from "./engine/input/snapshot";
+import { modes } from "./engine/modes";
+import { prepareMeetingReview, reconcileBlindReview, reviewDeferralsSchema } from "./engine/review/blind";
 import type { FinishContext, FinishParams, FinishResult } from "./finish";
-import { modes } from "./modes";
-import { loadMeetingContext } from "./modes/context";
-import { prepareMeetingReview, reconcileBlindReview, reviewDeferralsSchema } from "./modes/review";
-import { captureSuggestionRevision } from "./modes/snapshot";
 import { OpenedMeeting } from "./opened-meeting";
 import { automaticCorrectionRecord, buildAutomaticPolished } from "./polish/automatic";
 import { errorText } from "./shared";

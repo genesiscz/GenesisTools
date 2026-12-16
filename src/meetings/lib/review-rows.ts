@@ -11,9 +11,9 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { actorText } from "./decision-journal";
+import { guardedSpeakerReview, speakerReviewCandidate } from "./engine/evidence/attribution";
 import { itemWhat } from "./item-text";
 import { personPresent } from "./listen-answers";
-import { guardedSpeakerReview, speakerReviewCandidate } from "./modes/attribution";
 import { momentsInText } from "./moment-schema";
 import {
     askedRank,

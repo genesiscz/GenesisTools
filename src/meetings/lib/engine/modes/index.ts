@@ -1,4 +1,4 @@
-import type { SuggestInputs } from "../suggest";
+import type { SuggestInputs } from "../../suggest";
 import { defineMeetingsMode } from "./catalog";
 import { legacyParts, planWithExistingRules } from "./legacy";
 

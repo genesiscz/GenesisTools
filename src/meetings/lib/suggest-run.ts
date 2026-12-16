@@ -27,13 +27,12 @@ import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 
 import { contextEntryText } from "./context-file";
+import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
+import { captureSuggestionRevision } from "./engine/input/snapshot";
+import type { learningSnapshot } from "./engine/learning/profile-view";
+import { type ModeName, modes, planMeeting, substitute } from "./engine/modes";
 import { indicatorGapLine, indicatorGapSummary, indicatorGaps } from "./indicator-facts";
-
 import { localSpeechDuring } from "./local-speech";
-import { type ModeName, modes, planMeeting, substitute } from "./modes";
-import type { learningSnapshot } from "./modes/learning";
-import { captureSuggestionRevision } from "./modes/snapshot";
-import { projectTurnClusters, type TurnProjection } from "./modes/turns";
 import { OpenedMeeting } from "./opened-meeting";
 import { type MeetingReviewDoor, requestMeetingQuestionReview } from "./person-door";
 import { roomDeviceOffers } from "./room-devices";

@@ -103,7 +103,7 @@ export class MeetingVoiceJobs {
         return Promise.resolve(learning).then(async (rows) => {
             if (!this.closed) {
                 try {
-                    const { prepareCorrectionDraft } = await import("../modes/correction-draft");
+                    const { prepareCorrectionDraft } = await import("../engine/learning/correction-draft");
                     await prepareCorrectionDraft({
                         store: this.options.store,
                         meeting: record.id,

@@ -21,10 +21,10 @@ import {
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { journalEntrySchema } from "./decision-actions";
 import { duplicateMeeting } from "./duplicate";
-import { VerifiedPcm } from "./modes/address";
-import { fitPieceClock } from "./modes/clock";
-import { embedVoiceWindows, type VoiceWindowEncoder } from "./modes/embedding";
-import { sampleVoiceWindows, type VoiceSamplingInput } from "./modes/sampling";
+import { embedVoiceWindows, type VoiceWindowEncoder } from "./engine/embedding/encode";
+import { sampleVoiceWindows, type VoiceSamplingInput } from "./engine/sampling/windows";
+import { fitPieceClock } from "./engine/signal/clock";
+import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import { OpenedMeeting } from "./opened-meeting";
 import { readSeatVoiceHints } from "./seat-voice";
 import { InProcessMeetingsClient } from "./service/client";

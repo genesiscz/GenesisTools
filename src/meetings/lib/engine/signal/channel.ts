@@ -1,7 +1,7 @@
 import { correlateEcho, type EchoMetric } from "@genesiscz/utils/meetings/echo";
 import type { ChannelLayout } from "@genesiscz/utils/meetings/energy";
-import type { Seat } from "../sound";
-import { type PhysicalAddress, type PhysicalSpan, type VerifiedPcm, validPhysicalSpan } from "./address";
+import type { Seat } from "../../sound";
+import { type PhysicalAddress, type PhysicalSpan, type VerifiedPcm, validPhysicalSpan } from "./VerifiedPcm";
 
 type ChannelRequest =
     | { readonly seat: Seat; readonly layout: ChannelLayout }

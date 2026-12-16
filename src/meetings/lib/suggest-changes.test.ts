@@ -432,7 +432,7 @@ describe("one planning boundary for all modes", () => {
         expect(automatic.rebuilt.library).toBe(control.before.library);
     });
     test("the captured source is detached, a missing prior item or concurrent refusal invalidates a plan", async () => {
-        const { captureInputs } = await import("./modes/snapshot");
+        const { captureInputs } = await import("./engine/input/snapshot");
         const { makeCall } = await import("./testing/scenarios");
         const { store, record, meeting } = await makeCall({ scenario: ordinary });
         const { runSuggest } = await import("./suggest-run");
@@ -459,7 +459,7 @@ describe("one planning boundary for all modes", () => {
         expect(snap.inputs.meeting).not.toBe(meeting);
     });
     test("a changed local clock invalidates a pending publication even when the record is unchanged", async () => {
-        const { captureSuggestionRevision } = await import("./modes/snapshot");
+        const { captureSuggestionRevision } = await import("./engine/input/snapshot");
         const { makeCall } = await import("./testing/scenarios");
         const { store, record } = await makeCall({ scenario: ordinary });
         const { saveSourceCopy } = await import("./source-copy");
@@ -477,7 +477,7 @@ describe("one planning boundary for all modes", () => {
 test("trial selections are ephemeral, sealed to the source and reject missing acoustic prerequisites", async () => {
     const { previewComparison } = await import("./suggest-run");
     const { makeCall } = await import("./testing/scenarios");
-    const { modes, substitute } = await import("./modes");
+    const { modes, substitute } = await import("./engine/modes");
     const { record, store } = await makeCall({ scenario: ordinary });
     const before = store.read(record.id);
     const comparison = substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" });
@@ -495,7 +495,7 @@ test("trial selections are ephemeral, sealed to the source and reject missing ac
 
 test("a new OCR revision invalidates a prepared document without invalidating a speaker-only save", async () => {
     const { ocrPath } = await import("./frame-index");
-    const { captureSuggestionRevision } = await import("./modes/snapshot");
+    const { captureSuggestionRevision } = await import("./engine/input/snapshot");
     const { makeCall } = await import("./testing/scenarios");
     const { record, store } = await makeCall({ scenario: ordinary });
     const speakers = captureSuggestionRevision({ store, record });

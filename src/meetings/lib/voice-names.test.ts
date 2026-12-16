@@ -925,8 +925,8 @@ test("voice preview uses this meeting's independent seats, indicators and human 
 });
 
 test("X6 saves only opted-in voice support, compares the frozen library and refuses a mismatched trial", async () => {
-    const { compareCorrections } = await import("./modes/correction-draft");
-    const { readLearningSnapshot } = await import("./modes/learning");
+    const { compareCorrections } = await import("./engine/learning/correction-draft");
+    const { readLearningSnapshot } = await import("./engine/learning/profile-view");
     const project = "support-fixture";
     const { store, record, opened } = await sampledMeeting(project);
     await store.update(record.id, { command: "fixture", change: "two room occupants" }, (current) => {
@@ -1028,7 +1028,7 @@ test("X6 saves only opted-in voice support, compares the frozen library and refu
 });
 
 test("E10 preview consumes verified journal support, keeps refusals and withholds a missing proof", async () => {
-    const { learningMaterialDigest, readLearningSnapshot } = await import("./modes/learning");
+    const { learningMaterialDigest, readLearningSnapshot } = await import("./engine/learning/profile-view");
     const project = "verified-fixture";
     const { store, opened, record } = await sampledMeeting(project);
     const training = await store.create(

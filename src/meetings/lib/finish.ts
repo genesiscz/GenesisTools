@@ -1,6 +1,6 @@
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { z } from "zod";
-import { blindReviewPacketSchema, blindReviewSubmissionSchema } from "./modes/review";
+import { blindReviewPacketSchema, blindReviewSubmissionSchema } from "./engine/review/blind";
 
 const mode = z.enum(["automatic", "three-pass"]);
 const ref = z.string().trim().min(1);

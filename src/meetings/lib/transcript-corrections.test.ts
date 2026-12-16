@@ -14,9 +14,9 @@ import { groupTurns, transcriptMarkdown, transcriptTextLines } from "@genesiscz/
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { prepareFindings } from "./add-findings";
+import { guardSpeakerAttribution } from "./engine/evidence/attribution";
 import { findingItems, findingSchema } from "./findings";
 import { lineSpeakerFacts } from "./look";
-import { guardSpeakerAttribution } from "./modes/attribution";
 import { speakerRows } from "./polish/rows";
 import { answerQuestion } from "./question-answers";
 import { reviewRows } from "./review-rows";

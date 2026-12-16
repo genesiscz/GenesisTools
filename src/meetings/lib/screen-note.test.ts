@@ -16,8 +16,8 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
-import { extractMeetingContext, loadMeetingContext } from "./modes/context";
-import { compareVisualContext, type TargetedVisualCrop } from "./modes/visual-context";
+import { extractMeetingContext, loadMeetingContext } from "./engine/context/observations";
+import { compareVisualContext, type TargetedVisualCrop } from "./engine/context/visual-context";
 import type { OcrRow } from "./screen-boxes";
 import { noteFramesDir, screenNoteMarkdown, writeScreenNote } from "./screen-note";
 

@@ -1,4 +1,10 @@
-import { acousticDigest, containsSamples, type PhysicalSpan, type VerifiedPcm, validPhysicalSpan } from "./address";
+import {
+    acousticDigest,
+    containsSamples,
+    type PhysicalSpan,
+    type VerifiedPcm,
+    validPhysicalSpan,
+} from "../signal/VerifiedPcm";
 
 export type VoiceSampler = "whole-line" | "clean-interior" | "bounded-window";
 type MaskKind = "speech" | "quiet" | "overlap" | "echo" | "unknown";

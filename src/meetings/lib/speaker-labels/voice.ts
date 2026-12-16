@@ -38,15 +38,15 @@ import {
 import { backgroundPrefix } from "@genesiscz/utils/process/priority";
 import { profiler } from "@genesiscz/utils/profile";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import { type PieceClockMap, transcriptToSamples } from "../modes/clock";
-import { embedVoiceWindows, type VoiceWindowEncoder, type WindowEmbedding } from "../modes/embedding";
-import type { LearningSupport } from "../modes/learning";
+import { embedVoiceWindows, type VoiceWindowEncoder, type WindowEmbedding } from "../engine/embedding/encode";
+import type { LearningSupport } from "../engine/learning/profile-view";
 import {
     sampleVoiceWindows,
     type VoiceSampler,
     type VoiceSamplingInput,
     type VoiceWindowSelection,
-} from "../modes/sampling";
+} from "../engine/sampling/windows";
+import { type PieceClockMap, transcriptToSamples } from "../engine/signal/clock";
 import type { OpenedMeeting } from "../opened-meeting";
 import {
     type MeetingSound,
@@ -547,7 +547,7 @@ export function voiceLabeler(options: {
                     context.attributionMode === "guarded");
             const receipt =
                 collect && prediction.samples.length
-                    ? (await import("../modes/learning")).voicePassSupport({
+                    ? (await import("../engine/learning/profile-view")).voicePassSupport({
                           meeting: options.opened.record.id,
                           project: context.project,
                           scope: options.settings.sampleScope,

@@ -1,7 +1,7 @@
 import { untilAborted } from "@genesiscz/utils/async";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { profiler } from "@genesiscz/utils/profile";
-import type { Operation } from "./catalog";
+import type { Operation } from "../modes/catalog";
 
 export type ProbeResult<T> =
     | { kind: "ok"; value: T }

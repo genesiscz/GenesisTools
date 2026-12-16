@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { parentPort, Worker, workerData } from "node:worker_threads";
 import { sha256File } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { pcmDigest } from "./address";
+import { pcmDigest } from "../signal/VerifiedPcm";
 
 export const clustering = Object.freeze({ numClusters: -1, threshold: 0.5 });
 export const settings = Object.freeze({ clustering, minDurationOn: 0.3, minDurationOff: 0.5 });

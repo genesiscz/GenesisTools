@@ -1,13 +1,13 @@
 import { SPEAKER_EMBEDDING_RATE } from "@genesiscz/utils/ai/local/runtimes/sherpa/speaker-embedding";
 import { localVoiceBackend, VoiceUnavailableError } from "@genesiscz/utils/meetings/voice";
-import { type PhysicalAddress, pcmDigest } from "./address";
 import {
     sampleVoiceWindows,
     type VoiceSamplingInput,
     type VoiceWindow,
     type VoiceWindowSelection,
     voiceSamplingDigest,
-} from "./sampling";
+} from "../sampling/windows";
+import { type PhysicalAddress, pcmDigest } from "../signal/VerifiedPcm";
 
 type EncodedVoice = { kind: "ok"; embedding: readonly number[] } | { kind: "unavailable" | "failed"; reason: string };
 
