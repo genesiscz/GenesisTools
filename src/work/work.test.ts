@@ -301,6 +301,8 @@ describe("doors", () => {
             "work_count",
             "work_facets",
             "work_list",
+            // How a path of this Mac opens from a link (ADR 0061): a read and so its own tool.
+            "work_openers",
             "work_outline",
             "work_projects",
             "work_reopen",

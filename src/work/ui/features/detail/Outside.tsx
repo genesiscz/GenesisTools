@@ -3,6 +3,7 @@
  * with their state. A pairing that differs here and outside offers the store's resolve: keep this side or take theirs.
  */
 
+import { BackendLink } from "@app/work/ui/components/BackendLink";
 import { DraftLine } from "@app/work/ui/components/DraftLine";
 import { InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { usePeople } from "@app/work/ui/components/pickers/data";
@@ -278,9 +279,13 @@ export function Pointers({ data }: { data: ShowResult }) {
                                 {view.label}
                             </a>
                         ) : (
-                            <span className="work-ref work-row-title" title={view.target}>
+                            <BackendLink
+                                target={pointer.target}
+                                title={view.target}
+                                className="work-ref work-row-title"
+                            >
                                 {view.label}
-                            </span>
+                            </BackendLink>
                         )}
                         {view.note !== undefined && (
                             <span className="min-w-0 truncate text-xs text-muted-foreground">{view.note}</span>

@@ -3,7 +3,8 @@
  * area. A handler returns a `Reply`; it never prints.
  */
 
-import { isIsoDay } from "@genesiscz/utils/date";
+import type { PathLinkFacts } from "@genesiscz/utils/app-links/path-links";
+import { pathLinkFacts } from "@genesiscz/utils/browser-router/path-openers";
 import { errorMessage } from "@genesiscz/utils/error-message";
 import { workTemplatesCommand, workTriggersInstallCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import {
@@ -228,6 +229,7 @@ export interface WorkResults {
     list: ListResult;
     count: { count: number };
     projects: string[];
+    openers: PathLinkFacts & { roots: Record<string, string> };
     changes: ChangesResult;
     show: ShowResult;
     tree: TreeResult;
@@ -1166,6 +1168,21 @@ export const workHandlers: WorkHandlers = {
             "projects",
             rows.map((row) => row.project)
         );
+    },
+
+    async openers(_p, session) {
+        const config = readWorkConfig(session.configPath).value;
+        const roots: Record<string, string> = {};
+
+        for (const [project, entry] of Object.entries(config.projects ?? {})) {
+            const root = entry.roots?.[0];
+
+            if (root !== undefined) {
+                roots[project] = root;
+            }
+        }
+
+        return okReply("openers", { ...pathLinkFacts({ chosen: config.machine?.links?.paths ?? {} }), roots });
     },
 
     async show(p, session) {

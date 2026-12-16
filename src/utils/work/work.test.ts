@@ -991,6 +991,43 @@ describe("triggers (P3)", () => {
         ).toEqual([`set machine.reminders.due.hour to 11 (was 8) in ${file}`]);
     });
 
+    test("openers answers this Mac's openers, and the machine file's opener of a kind where it opens that kind", async () => {
+        const s = session(fakePort(new Map()));
+        const read = async () =>
+            ok(await callWork("openers", {}, s), (value) => workMethods.openers.result.parse(value));
+        const first = await read();
+        expect(first.defaults).toEqual({ note: "genesis-md", code: "cursor", folder: "finder", file: "finder" });
+        expect(first.openers.map((opener) => opener.id)).toEqual([
+            "genesis-md",
+            "cursor",
+            "vscode",
+            "zed",
+            "finder",
+            "none",
+        ]);
+        expect(first.openers.find((opener) => opener.id === "cursor")).toMatchObject({
+            open: "cursor://file{path}",
+            openAtLine: "cursor://file{path}:{line}",
+        });
+        expect(await callWork("machineSet", { path: "links.paths.code", value: "emacs" }, s)).toMatchObject({
+            ok: false,
+        });
+        expect(await callWork("machineSet", { path: "links.paths.code", value: "vscode" }, s)).toMatchObject({
+            ok: true,
+            data: { from: null, to: "vscode" },
+        });
+        // Genesis Markdown shows no folder, so the built-in opener of folders stays.
+        expect(await callWork("machineSet", { path: "links.paths.folder", value: "genesis-md" }, s)).toMatchObject({
+            ok: true,
+        });
+        expect((await read()).defaults).toEqual({
+            note: "genesis-md",
+            code: "vscode",
+            folder: "finder",
+            file: "finder",
+        });
+    });
+
     const report = (reply: Reply<unknown>) => ok(reply, (value) => workMethods.triggersRun.result.parse(value));
     const triggered = (ref: string) =>
         selectChangesAfter(db, 0, 10_000).filter((change) => change.item === ref && change.kind === "triggered");
@@ -2265,6 +2302,16 @@ describe("bare references in proofs and comments (linkify, text-links)", () => {
         expect(refs.map((ref) => ref.key)).toEqual(["atlas-web!17", "see#12", "c964dc1", "src/Page.tsx:40"]);
         expect(refs.map((ref) => ref.bareKey)).toEqual([undefined, "#12", undefined, undefined]);
         expect(textRefsOf("1234567 deadbeef 17:48 w_ab12cd34 a/../b.ts:2 &#123;")).toEqual([]);
+    });
+
+    test("a file's target is its whole path with its line, so each reader opens it in the app of its own choice", async () => {
+        const links = await resolveTextLinks({
+            texts: ["see src/Page.tsx:40"],
+            repositories: [gitlab],
+            runner,
+            now: 1,
+        });
+        expect(links).toEqual({ "src/Page.tsx:40": "/repos/atlas-web/src/Page.tsx#L40" });
     });
 
     test("a reference links only when it resolves, and the rest stays as it was written", async () => {

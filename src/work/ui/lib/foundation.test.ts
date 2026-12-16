@@ -9,6 +9,7 @@ import {
 import { createUiDocStore } from "@app/work/ui/features/views/ui-doc";
 import { buildTables, TABLE_FILES, tablePath } from "@app/work/ui/lib/__fixtures__/make";
 import { callWorkLoose } from "@app/work/ui/lib/api";
+import { backendTarget, type PathChoices, pathLinkView } from "@app/work/ui/lib/backend-links";
 import { currentCommands, registerCommands, runCommand } from "@app/work/ui/lib/commands";
 import { onCreateRequest, openCreate } from "@app/work/ui/lib/create";
 import {
@@ -69,6 +70,7 @@ import {
 } from "@app/work/ui/lib/settings";
 import { TIME_DEFAULTS, type TimeKind, timeMark, timeText, timeTip, timeVerdict } from "@app/work/ui/lib/time-tone";
 import { createUndoStack, type UndoEntry, type UndoNotifier } from "@app/work/ui/lib/undo";
+import type { PathLinkFacts } from "@genesiscz/utils/app-links/path-links";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
 import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
@@ -1140,5 +1142,111 @@ describe("drafts", () => {
         keepForm("handoff:w_atlas01", starts, starts, store);
         expect(readKeptForm("handoff:w_atlas01", starts, false, store).kept).toBeUndefined();
         expect(store.data.size).toBe(0);
+    });
+});
+
+describe("links from stored data (BackendLink)", () => {
+    const facts: PathLinkFacts = {
+        home: "/Users/alice",
+        openers: [
+            {
+                id: "genesis-md",
+                label: "Genesis Markdown",
+                opens: ["note", "code"],
+                open: "genesis-md://open?path={path}",
+                openAtLine: "genesis-md://open?path={path}&range={line}",
+            },
+            {
+                id: "cursor",
+                label: "Cursor",
+                opens: ["note", "code", "folder"],
+                open: "cursor://file{path}",
+                openAtLine: "cursor://file{path}:{line}",
+            },
+            {
+                id: "vscode",
+                label: "VS Code",
+                opens: ["note", "code", "folder"],
+                open: "vscode://file{path}",
+                openAtLine: "vscode://file{path}:{line}",
+            },
+            {
+                id: "finder",
+                label: "Finder",
+                opens: ["note", "code", "folder", "file"],
+                open: "https://links.example.test/finder/reveal?target={path}",
+            },
+            { id: "none", label: "No link", opens: ["note", "code", "folder", "file"] },
+        ],
+        defaults: { note: "genesis-md", code: "cursor", folder: "finder", file: "finder" },
+    };
+    const own = parseSettings({}).links.paths;
+
+    test("a stored target is a web address, a route of the dashboard, a path, or nothing to link", () => {
+        expect(backendTarget("https://example.com/a.md#L3")).toEqual({
+            kind: "web",
+            href: "https://example.com/a.md#L3",
+        });
+        expect(backendTarget("/item/w_ab12cd34")).toEqual({ kind: "app", href: "/item/w_ab12cd34" });
+        expect(backendTarget("/all?about=dana").kind).toBe("app");
+        // The link of the owner's report: the dashboard opened it as a page of its own.
+        expect(backendTarget("/Users/alice/Notes/TestFirst.md#L70")).toEqual({
+            kind: "path",
+            path: "/Users/alice/Notes/TestFirst.md",
+            line: 70,
+        });
+        expect(backendTarget("~/Notes/a.md")).toEqual({ kind: "path", path: "~/Notes/a.md" });
+        expect(backendTarget("src/a.ts:3").kind).toBe("none");
+        expect(backendTarget("src/a.ts:3", { relative: true })).toEqual({ kind: "path", path: "src/a.ts", line: 3 });
+        // A bare word (a commit, a name) is no path, wherever it stands.
+        expect(backendTarget("0123abcd", { relative: true }).kind).toBe("none");
+        expect(backendTarget("  ").kind).toBe("none");
+    });
+
+    test("a path opens in the person's own choice, else in the server's; a choice that cannot open the kind gives way", () => {
+        expect(pathLinkView({ path: "/Users/alice/Notes/Plan.md", line: 70 }, { facts, own })).toEqual({
+            path: "/Users/alice/Notes/Plan.md",
+            line: 70,
+            kind: "note",
+            href: "genesis-md://open?path=/Users/alice/Notes/Plan.md&range=70",
+            note: "Opens in Genesis Markdown",
+        });
+        expect(pathLinkView({ path: "src/a.ts", line: 3 }, { facts, own, root: "/repo" }).href).toBe(
+            "cursor://file/repo/src/a.ts:3"
+        );
+        expect(pathLinkView({ path: "~/Notes/a.md" }, { facts, own }).path).toBe("/Users/alice/Notes/a.md");
+        const mine: PathChoices = { ...own, code: "vscode", folder: "genesis-md" };
+        expect(pathLinkView({ path: "/repo/src/a.ts" }, { facts, own: mine }).href).toBe("vscode://file/repo/src/a.ts");
+        // Genesis Markdown shows no folder, so the folder keeps the server's Finder.
+        expect(pathLinkView({ path: "/repo/src" }, { facts, own: mine })).toMatchObject({
+            kind: "folder",
+            href: "https://links.example.test/finder/reveal?target=/repo/src",
+        });
+        expect(parseSettings({ links: { paths: { code: "vscode", note: "emacs" } } }).links.paths).toEqual({
+            note: "default",
+            code: "vscode",
+            folder: "default",
+            file: "default",
+        });
+    });
+
+    test("a path that nothing opens takes no link and says why", () => {
+        const off = pathLinkView({ path: "/repo/a.md" }, { facts, own: { ...own, note: "none" } });
+        expect(off.href).toBeUndefined();
+        expect(off.note).toBe("No link: links to notes are off in the settings.");
+        const noFinder: PathLinkFacts = {
+            ...facts,
+            openers: facts.openers.map((opener) =>
+                opener.id === "finder" ? { ...opener, open: undefined, off: "needs the browser extension" } : opener
+            ),
+        };
+        expect(pathLinkView({ path: "/repo/shots/a.png" }, { facts: noFinder, own })).toMatchObject({
+            kind: "file",
+            note: "No link: Finder opens nothing here: needs the browser extension.",
+        });
+        expect(pathLinkView({ path: "src/a.ts" }, { facts, own }).note).toBe(
+            "No link: the path starts at a checkout that this item does not name."
+        );
+        expect(pathLinkView({ path: "/repo/a.md" }, { own }).href).toBeUndefined();
     });
 });

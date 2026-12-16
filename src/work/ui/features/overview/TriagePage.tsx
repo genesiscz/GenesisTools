@@ -1,3 +1,4 @@
+import { BackendLink } from "@app/work/ui/components/BackendLink";
 import { KeptLine } from "@app/work/ui/components/DraftLine";
 import { EventTime } from "@app/work/ui/components/EventTime";
 import { InlineError, ReadError, refusalWords } from "@app/work/ui/components/Failure";
@@ -852,9 +853,11 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
                         {detail !== undefined && <span title={detail}>{detail}</span>}
                         {detail !== undefined && row.where !== undefined && " · "}
                         {row.where !== undefined && (
-                            <code className="work-ref" title={`Where: ${row.where}`} data-where>
-                                {row.where}
-                            </code>
+                            <BackendLink target={row.where} relative title={`Where: ${row.where}`}>
+                                <code className="work-ref" data-where>
+                                    {row.where}
+                                </code>
+                            </BackendLink>
                         )}
                     </span>
                 )}

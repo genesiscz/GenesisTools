@@ -44,6 +44,7 @@ tools work edit <ref> [--type] [--severity | --no-severity] [--parent | --no-par
 tools work move <ref> [--parent <ref> | --no-parent] [--before <ref>] [--after <ref>] [--project <p>] [--if-rev <n>]
 tools work outline [--project <p>] [--root <ref>] [--depth <n>] [--q "<text>"] [--closed] [--state] [--type] [--tag]
 tools work facets [--project <p> | --projects <p,…>] [--root <ref>]
+tools work openers   (how a path of this Mac opens from a link: the openers, and the opener of each kind of path)
 tools work sessions [--project <p>] [--q "<text>"] [--live] [--hours <n>] [--limit <n>]   (sessions by name, live first;
      a session T3 Code runs goes by the title of its T3 thread)
 tools work changes [--project <p>] [--item <ref>] [--actor <who>] [--kinds <k,…>] [--since <seq|time>] [--before <seq>] [--follow]
@@ -179,7 +180,16 @@ has no store of its own: every read and write goes through the method table abov
   command menu, `?` lists the keys.
 - **Item detail** (a side panel, a dialog or a page of its own, by setting): the path, the state with the verbs it
   allows, every property with an edit in place, the text and the acceptance, the children, the references, the
-  commits, the outside copies and one timeline of comments, work log and changes.
+  commits, the outside copies and one timeline of comments, work log and changes. The children are a tree of every
+  level below the item: Levels (1, 2, 3, All) says how many show open, a chevron opens or folds one row, Open only
+  hides the closed rows, and a find keeps the rows whose title or ref has the words.
+- **Links to files**: a link whose target comes from stored data (a link in a text, an attachment, a pointer, the
+  Where of an item, a `File.ts:12` in a comment) goes through one component, `BackendLink`. A path of this Mac opens
+  in the app its kind takes (a note, a source file, a folder, another file). `tools work openers` answers the
+  openers (Genesis Markdown, Cursor, VS Code, Zed, Finder, no link) with their link templates and the opener of each
+  kind. The choice has three layers: the built-in one, this Mac's machine file
+  (`tools work config set machine.links.paths.code vscode`), and the person's own on the Settings page (kept with
+  the web settings). The store names the file and never the app, so a change of opener changes every link.
 - **Triage** (`/p/<project>/triage`): the groups of `tools work triage`, first what waits for the owner's confirm,
   with a bulk accept, a bulk confirm and a bulk drop.
 - **Settings** (`/settings`): theme, component colours, density, the default view, where the detail opens, how many

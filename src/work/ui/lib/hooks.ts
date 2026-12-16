@@ -374,6 +374,10 @@ const MACHINE_SETTING_WORDS: Record<string, string> = {
     "reminders.due.hour": "the hour of the due-day reminder",
     "reminders.wait.enabled": "the old-wait nudge",
     "reminders.wait.afterDays": "the days before a wait nudge",
+    "links.paths.note": "this Mac's opener of notes",
+    "links.paths.code": "this Mac's opener of source files",
+    "links.paths.folder": "this Mac's opener of folders",
+    "links.paths.file": "this Mac's opener of other files",
 };
 
 /** The id of the trigger a write added: the one on the replied item that was not there before. */

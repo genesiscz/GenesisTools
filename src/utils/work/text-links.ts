@@ -3,11 +3,11 @@
  * the forge of the repository written in front of it, else of the item's own repository, and only by that forge's own
  * mark ("!12" on GitLab, "#12" on GitHub). A commit links when a repository of the item holds it (git answers), or when
  * it is one of the item's commit pointers. A file with a line links when the item's checkout tracks exactly one such
- * file, through the router's Genesis Markdown link. Everything else stays text: a wrong link is an invented fact.
+ * file: its target is the whole path with the line, which the reader opens in the app of its choice. Everything else
+ * stays text: a wrong link is an invented fact.
  */
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { routerLink } from "@genesiscz/utils/browser-router/router-link";
 import { FORGE_FACTS, prWebUrl } from "@genesiscz/utils/git/origins/facts";
 import { spawnRunner } from "@genesiscz/utils/git/origins/runner";
 import type { CommandRunner } from "@genesiscz/utils/git/origins/types";
@@ -36,21 +36,17 @@ export interface TextLinkOptions {
     /** The full SHAs of the item's commit pointers. */
     commits?: readonly string[];
     runner?: CommandRunner;
-    /** The link that opens a file at a line, or undefined when no link would open. Default: the router's Genesis Markdown. */
+    /** The target of a file at a line, or undefined when it has none. Default: the whole path and "#L<line>". */
     fileLink?: (path: string, line: number) => string | undefined;
     now?: number;
 }
 
-function routerFileLink(path: string, line: number): string | undefined {
-    // The web's markdown keeps only https links, so a fallback scheme would draw nothing: no router, no link.
-    const built = routerLink({
-        preset: "genesis-md",
-        action: "open",
-        data: { path, range: String(line) },
-        via: ["router"],
-        fallback: () => "",
-    });
-    return built.link ?? undefined;
+/**
+ * A file at a line as a target of its own: the whole path and "#L<line>". The reader opens it with the opener of its
+ * own choice (`tools work openers`; the dashboard's BackendLink), so the store names the file and no app.
+ */
+function pathFileLink(path: string, line: number): string {
+    return `${path}#L${line}`;
 }
 
 async function cached(key: string, now: number, ask: () => Promise<string | null>): Promise<string | null> {
@@ -118,7 +114,7 @@ export async function resolveTextLinks(options: TextLinkOptions): Promise<Record
     }
 
     const runner = options.runner ?? spawnRunner;
-    const fileLink = options.fileLink ?? routerFileLink;
+    const fileLink = options.fileLink ?? pathFileLink;
     const now = options.now ?? Date.now();
     const own = options.repositories[0];
     const byName = new Map<string, NamedRepository>();
