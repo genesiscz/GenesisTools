@@ -25,6 +25,7 @@ import {
     validateAutomaticClaims,
 } from "./automatic";
 import { buildPolished } from "./build";
+import { compareExcerptSelection } from "./excerpt-selector";
 import { type PartTimes, renderTimes, tokenizeBareTimes } from "./tokens";
 
 const POLISHED_MODULE = resolve(moduleDir(import.meta), "../../../utils/meetings/polished.ts");
@@ -967,5 +968,90 @@ describe("authorless document", () => {
                 consequentialQuestions: [{ id: "i3", text: question }],
             })
         ).toEqual([]);
+    });
+
+    test("uses a bounded closed choice for the comparison and falls back on every invalid reply", async () => {
+        const baseline = buildAutomaticPolished(input);
+        const keep = async ({ passages }: { passages: ReadonlyArray<{ id: string }> }) =>
+            passages.map(({ id }) => ({ id, choice: "keep" }));
+        const compare = (
+            select: Parameters<typeof compareExcerptSelection>[0]["binding"]["select"],
+            signal = new AbortController().signal,
+            language = "en"
+        ) => compareExcerptSelection({ input, language, signal, binding: { languages: ["en"], select } });
+        const good = await compare(keep);
+        expect(good.status).toBe("compared");
+        expect(good.document.markdown).toBe(baseline.markdown);
+        const keptUnknown = await compare(async (options) =>
+            (await keep(options)).map((row, index) => (index === 0 ? { ...row, choice: "unknown" } : row))
+        );
+        expect(keptUnknown.status).toBe("compared");
+        expect(keptUnknown.document.markdown).toBe(baseline.markdown);
+
+        for (const mutate of [
+            { deadline: "2028-04-27" },
+            { owner: "Dana Example" },
+            { text: "We decided to run the full export." },
+            { id: "missing-passage" },
+            { choice: "invent" },
+        ]) {
+            const rejected = await compare(async (options) =>
+                (await keep(options)).map((row, index) => (index === 0 ? { ...row, ...mutate } : row))
+            );
+            expect(rejected.status).toBe("fallback");
+            expect(rejected.document.markdown).toBe(baseline.markdown);
+        }
+        const aborted = new AbortController();
+        const selected = compare(() => new Promise(() => {}), aborted.signal);
+        aborted.abort();
+        expect(await selected).toMatchObject({ status: "fallback", reason: "cancelled", document: baseline });
+        let called = false;
+        const unavailable = await compare(
+            async () => {
+                called = true;
+                return null;
+            },
+            undefined,
+            "sk"
+        );
+        expect(unavailable).toMatchObject({ status: "fallback", reason: "language-unavailable", document: baseline });
+        expect(called).toBe(false);
+    });
+
+    test("caps fixture input by exact passage bytes and count without clipping private excerpts", async () => {
+        const short = "číselný údaj ".repeat(12);
+        const long = "this oversize excerpt must not reach the binding ".repeat(40);
+        const result = await compareExcerptSelection({
+            input: {
+                record,
+                transcript: {
+                    state: "available",
+                    sourceId: "bounded",
+                    entries: [long, ...Array.from({ length: 20 }, (_, line) => `${short} ${line}`)].map(
+                        (text, startSec) => ({ speaker: "Speaker 2", startSec, text: `We decided to test ${text}.` })
+                    ),
+                },
+            },
+            language: "en",
+            signal: new AbortController().signal,
+            binding: {
+                languages: ["en"],
+                select: async ({ passages }) => {
+                    expect(passages.length).toBeGreaterThan(1);
+                    expect(passages.length).toBeLessThanOrEqual(12);
+                    expect(
+                        passages.every(
+                            ({ id, text }) => /^p\d+$/.test(id) && text.startsWith(`We decided to test ${short}`)
+                        )
+                    ).toBe(true);
+                    expect(
+                        passages.reduce((bytes, { text }) => bytes + Buffer.byteLength(text), 0)
+                    ).toBeLessThanOrEqual(2_400);
+                    return passages.map(({ id }) => ({ id, choice: "keep" }));
+                },
+            },
+        });
+        expect(result.status).toBe("compared");
+        expect(result.document.markdown).toContain(long.trim());
     });
 });
