@@ -91,6 +91,9 @@ const WHO: { name: string; who: string | WorkerStampLike; sessions: SessionRow[]
     { name: "a row's label that a session row names", who: "claude-code a1b2c3d4", sessions: SESSIONS },
     { name: "a row's label with a middle dot (the older detail)", who: "codex · b2c3d4e5", sessions: SESSIONS },
     { name: "a row's label that no session row names", who: "grok 0f0e0d0c", sessions: SESSIONS },
+    // Before the sessions read ends the harness reads by its name; a word no driver claims stays the store's word.
+    { name: "a row's label before the sessions read ends", who: "claude-code a1b2c3d4", sessions: [] },
+    { name: "a row's label of a harness no driver names", who: "other-agent 0a1b2c3d", sessions: [] },
     { name: "a whole session id as an assignee, known to the read", who: TITLED, sessions: SESSIONS },
     { name: "a whole session id that no read knows", who: UNKNOWN, sessions: SESSIONS },
     { name: "a person", who: "dana", sessions: SESSIONS },

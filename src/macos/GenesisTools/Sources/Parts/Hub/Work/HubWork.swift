@@ -636,7 +636,7 @@ struct WorkHeader: View {
         let awaiting = snapshot.awaitingConfirm.count
         let confirm: [(text: String, section: String, count: Int, symbol: String)] = awaiting == 0 ? []
             : [("\(Plural.count(awaiting, "item")) to confirm", WorkItemsView.awaitingTitle, awaiting, "checkmark.seal")]
-        return confirm + [(Plural.count(snapshot.containers.count, "container"), WorkItemsView.containersTitle, snapshot.containers.count, "tray.full"),
+        return confirm + [(Plural.count(snapshot.containers.count, "handoff or epic", "handoffs and epics"), WorkItemsView.containersTitle, snapshot.containers.count, "tray.full"),
                 (Plural.count(snapshot.spotted.count, "spotted item"), WorkItemsView.spottedTitle, snapshot.spotted.count, "eye"),
                 (Plural.count(snapshot.reopened.count, "reopened item"), WorkItemsView.reopenedTitle, snapshot.reopened.count, "arrow.uturn.backward")]
     }

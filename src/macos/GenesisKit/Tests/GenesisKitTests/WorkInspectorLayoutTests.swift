@@ -199,6 +199,28 @@ final class WorkInspectorLayoutTests: XCTestCase {
         XCTAssertEqual(decoded[4].action, "added link “Spec”")
     }
 
+    /// F2: one claim is one History row. The claim and the move it wrote share a moment and the next seq, so the move
+    /// joins the claim's row; a give-back does the same, and a move at another moment keeps its own row.
+    func testOneClaimIsOneHistoryRow() throws {
+        let json = #"""
+        {"item":{"id":"w_claim001","type":"bug","state":"active","project":"Ledger","rev":3,
+          "title":"Rates drop the currency","fields":{},"worker":null},
+         "refs":{"out":[],"in":[]},"pointers":[],
+         "log":[{"seq":1,"ts":"2026-12-14T10:05:00.000Z","actor":"dana","kind":"created","payload":{"type":"bug"}},
+                {"seq":2,"ts":"2026-12-16T00:27:00.000Z","kind":"claimed","payload":{},
+                 "actor":{"kind":"agent","harness":"claude-code","sessionId":"5e55a0b1-2222-4333-8444-555566667777"}},
+                {"seq":3,"ts":"2026-12-16T00:27:00.000Z","kind":"moved","payload":{"from":"open","to":"active"},
+                 "actor":{"kind":"agent","harness":"claude-code","sessionId":"5e55a0b1-2222-4333-8444-555566667777"}},
+                {"seq":4,"ts":"2026-12-16T01:00:00.000Z","actor":"dana","kind":"released","payload":{}},
+                {"seq":5,"ts":"2026-12-16T01:00:00.000Z","actor":"dana","kind":"moved","payload":{"from":"active","to":"open"}},
+                {"seq":6,"ts":"2026-12-16T02:00:00.000Z","actor":"dana","kind":"moved","payload":{"from":"open","to":"active"}}]}
+        """#
+        let detail = try JSONDecoder().decode(WorkItemDetail.self, from: Data(json.utf8))
+        XCTAssertEqual(detail.log.count, 6, "the journal keeps every change")
+        XCTAssertEqual(detail.history.map(\.seq), [1, 2, 4, 6])
+        XCTAssertEqual(detail.history.map(\.action), ["created it", "claimed it", "released it", "claimed it"])
+    }
+
     /// An attachment reads by the name somebody gave it, else by its file's name or its link's host and path.
     func testAPointerWithALabelReadsByItsLabel() throws {
         let json = #"""

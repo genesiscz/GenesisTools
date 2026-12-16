@@ -314,6 +314,23 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
     public var pointers: [Pointer]
     public var log: [Event]
 
+    /// The rows of the History: one row for one action (`oneRowPerAction`).
+    public var history: [Event] { Self.oneRowPerAction(log) }
+
+    /// One row for one action. A claim or a give-back writes its own change and the state move it causes, in one moment
+    /// with the next seq; the move says the same words again ("claimed it"), so it joins the row of its claim. A move
+    /// with other words, by someone else or at another moment keeps its own row. The work web reads the same rule
+    /// (`oneRowPerAction` in src/work/ui/features/detail/model.ts), so both screens show one row for one claim.
+    public static func oneRowPerAction(_ events: [Event]) -> [Event] {
+        let bySeq = Dictionary(events.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
+        return events.filter { event in
+            guard event.kind == "moved", let cause = bySeq[event.seq - 1], ["claimed", "released"].contains(cause.kind)
+            else { return true }
+            return !(cause.ts == event.ts && cause.actor == event.actor && cause.byActor == event.byActor
+                     && cause.action == event.action)
+        }
+    }
+
     public init(item: Item, members: [WorkRowValue]? = nil, refs: [Ref] = [], pointers: [Pointer] = [], log: [Event] = [],
                 ancestors: [WorkRowValue] = [], children: [WorkRowValue] = [], rollup: WorkRollupValue? = nil) {
         self.item = item; self.members = members; self.refs = refs; self.pointers = pointers; self.log = log

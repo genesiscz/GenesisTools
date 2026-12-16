@@ -5,6 +5,7 @@
  */
 
 import { formatDate } from "@app/work/ui/lib/dates";
+import { HARNESS_NAMES } from "@app/work/ui/lib/harness-names.generated";
 import { mentionName, OWNER_NAMES } from "@genesiscz/utils/work/mentions";
 import type { ROLES } from "@genesiscz/utils/work/model/vocab";
 import type { SessionRow } from "@genesiscz/utils/work/sessions";
@@ -33,6 +34,7 @@ export interface WorkerFace {
     /** The store's worker label: the key of the worker's card on the Workers page. */
     label: string;
     harness: string | null;
+    /** The harness's name ("Claude Code"): the `sessions` read's, else the drivers' (`harnessName`). */
     harnessLabel: string | null;
     shortId: string | null;
     /** The whole id, when the stamp or the read knows it. */
@@ -61,6 +63,23 @@ function nameFace(text: string, kind: "owner" | "name"): WorkerFace {
     };
 }
 
+/**
+ * A harness's name by the word the store writes ("claude-code") or its id ("claude"), from the drivers' generated table,
+ * so a face names its harness before the `sessions` read ends and for a session no read knows; null for a word no
+ * driver claims. The native mirror is `WorkSessionFace.harnessName`.
+ */
+export function harnessName(word: string | null): string | null {
+    if (word === null) {
+        return null;
+    }
+
+    const key = word.toLowerCase();
+    const named = HARNESS_NAMES.find(
+        (harness) => harness.agent.toLowerCase() === key || harness.id.toLowerCase() === key
+    );
+    return named?.label ?? null;
+}
+
 function sessionFace(input: {
     harness: string | null;
     id: string;
@@ -70,7 +89,7 @@ function sessionFace(input: {
 }): WorkerFace {
     const { row } = input;
     const harness = input.harness ?? row?.harness ?? null;
-    const harnessLabel = row?.harnessLabel ?? null;
+    const harnessLabel = row?.harnessLabel ?? harnessName(harness);
     const shortId = input.id.slice(0, 8);
     const sessionId = row?.sessionId ?? (input.id.length > 8 ? input.id : null);
     // A person says the harness by its name ("Claude Code"); the label keeps the store's word, the key of its card.

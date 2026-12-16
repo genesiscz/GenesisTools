@@ -347,7 +347,7 @@ final class HubWorkTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(60))
         let resting = try header.capture("work-header-after")
         let restingText = try headerText(resting)
-        for word in ["Work", "App", "Items", "Notifications", "1 container"] {
+        for word in ["Work", "App", "Items", "Notifications", "1 handoff or epic"] {
             XCTAssertTrue(restingText.contains(word), restingText)
         }
         XCTAssertFalse(restingText.contains("Not live"), restingText)
@@ -477,7 +477,7 @@ final class HubWorkTests: XCTestCase {
         let rep = try HubInboxUXTests.render(view: AnyView(view), name: "hub-work", folderKey: "HUB_WORK_SHOTS")
         let text = try workFixtureText(try XCTUnwrap(rep.cgImage))
         for expected in ["Work", "App", "Quiet", "Items", "Notifications", "Build the work items", "1 of 2 open",
-                         "Spotted", "The widget counts lag a write", "1 container"] {
+                         "Spotted", "The widget counts lag a write", "1 handoff or epic"] {
             XCTAssertTrue(text.contains(expected), "missing \(expected) in:\n\(text)")
         }
         model.deactivate()

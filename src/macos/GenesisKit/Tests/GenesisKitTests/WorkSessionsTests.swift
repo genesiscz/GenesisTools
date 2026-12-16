@@ -15,6 +15,7 @@ import XCTest
 final class WorkSessionsTests: XCTestCase {
     private static let titled = "a1b2c3d4-1111-4111-8111-111111111111"
     private static let untitled = "b2c3d4e5-2222-4222-8222-222222222222"
+    private static let unknown = "c3d4e5f6-3333-4333-8333-333333333333"
 
     // MARK: - The faces follow worker-faces.json
 
@@ -144,7 +145,8 @@ final class WorkSessionsTests: XCTestCase {
         XCTAssertEqual(worker.sessionId, Self.titled)
         XCTAssertEqual(WorkSessionFace(actor: detail.item.createdByActor, label: nil, sessions: []).name, "Owner · web")
         let unknown = WorkSessionFace(actor: detail.item.workerActor, label: nil, sessions: [])
-        XCTAssertEqual(unknown.name, "claude-code", "a session nobody titled reads by its harness, never by its id")
+        XCTAssertEqual(unknown.name, "Claude Code",
+                       "a session nobody titled reads by its harness's name, before any sessions read and never by its id")
     }
 
     // MARK: - The typed client's sessions, saved documents and list times
@@ -306,6 +308,53 @@ final class WorkSessionsTests: XCTestCase {
         let copy = try drawn(WorkSessionName(face: face, copy: true), width: 420)
         XCTAssertTrue(copy.contains("Fix the login form"), copy)
         XCTAssertEqual(copy.components(separatedBy: "a1b2c3d4").count - 1, 1, "the copy chip shows the short id once: \(copy)")
+    }
+
+    // MARK: - The check of round 4 (F1, F3, F4)
+
+    /// F3: a harness reads by its name before the sessions read ends; the label keeps the store's word for the filter.
+    func testAHarnessReadsByItsNameBeforeTheSessionsReadEnds() {
+        let stamp = WorkDetailActor(kind: "agent", harness: "claude-code", sessionId: Self.unknown, model: nil)
+        let worker = WorkSessionFace(actor: stamp, label: nil, sessions: [])
+        XCTAssertEqual(worker.name, "Claude Code")
+        XCTAssertEqual(worker.text, "Claude Code c3d4e5f6")
+        let row = WorkSessionFace(actor: nil, label: "claude-code c3d4e5f6", sessions: [])
+        XCTAssertEqual(row.name, "Claude Code")
+        XCTAssertEqual(row.label, "claude-code c3d4e5f6", "the label keeps the store's word for the worker filter")
+        XCTAssertEqual(WorkSessionFace(actor: nil, label: "other-agent 0a1b2c3d", sessions: []).name, "other-agent",
+                       "a word no driver claims stays the store's word")
+        XCTAssertEqual(WorkSessionFace.harnessName("codex"), "Codex")
+        XCTAssertEqual(WorkSessionFace.harnessName("claude"), "Claude Code")
+    }
+
+    /// F4: an assignee that is a session id nobody knows reads "Session" beside its copy chip, never the id twice.
+    func testASessionNobodyKnowsReadsSessionBesideItsCopyChip() throws {
+        let face = WorkSessionFace(actor: nil, label: Self.unknown, sessions: [])
+        XCTAssertEqual(face.name, "c3d4e5f6", "the face keeps the name of the web's table; the view picks the word")
+        XCTAssertEqual(WorkSessionName.shownName(face, chipHoldsId: true), "Session")
+        XCTAssertEqual(WorkSessionName.shownName(face, chipHoldsId: false), "c3d4e5f6")
+        let codex = WorkSessionFace(actor: WorkDetailActor(kind: "agent", harness: "codex", sessionId: Self.unknown, model: nil),
+                                    label: nil, sessions: [])
+        XCTAssertEqual(WorkSessionName.shownName(codex, chipHoldsId: true), "Codex", "a known harness is the word")
+        let text = try drawn(WorkSessionName(face: face, copy: true), width: 420)
+        XCTAssertTrue(text.contains("Session"), text)
+        XCTAssertEqual(text.components(separatedBy: "c3d4e5f6").count - 1, 1, "the id shows once, on the chip: \(text)")
+    }
+
+    /// F1: in a narrow Worker row the copy chip's short id gives way before the name; the chip keeps its glyph.
+    func testTheCopyChipsShortIdGivesWayBeforeTheName() throws {
+        let stamp = WorkDetailActor(kind: "agent", harness: "claude-code", sessionId: Self.unknown, model: "opus")
+        let row = WorkSessionValue(sessionId: Self.unknown, harness: "claude-code", harnessLabel: "Claude Code")
+        let face = WorkSessionFace(actor: stamp, label: nil, sessions: [row])
+        var wholeNameAndGlyph = false
+        for width in stride(from: CGFloat(90), through: 260, by: 10) {
+            let text = try drawn(WorkSessionName(face: face, copy: true, showModel: true), width: width)
+            let wholeName = text.contains("Claude Code")
+            let id = text.contains("c3d4e5f6")
+            XCTAssertFalse(!wholeName && id, "at \(width) pt the name is cut while the chip keeps its short id: \(text)")
+            if wholeName && !id { wholeNameAndGlyph = true }
+        }
+        XCTAssertTrue(wholeNameAndGlyph, "some width keeps the whole name beside the chip's glyph alone")
     }
 
     private func drawn(_ view: some View, width: CGFloat) throws -> String {
