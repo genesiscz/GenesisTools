@@ -23,6 +23,7 @@ import { settingsPatchFromFlags } from "@app/meetings/lib/settings-flags";
 import { meetingSound } from "@app/meetings/lib/sound";
 import * as sourcesModule from "@app/meetings/lib/sources";
 import { deliverStartFailures } from "@app/meetings/lib/start-failures";
+import { compareRoute, isolatedRoutes, publicCall } from "@app/meetings/lib/testing/public-drivers";
 import type { recordingAutostart } from "@app/meetings/lib/watcher";
 import { ReplEngine } from "@app/node-repl/lib/engine";
 import { BrowserToolset } from "@app/node-repl/lib/toolsets/browser";
@@ -270,6 +271,8 @@ interface MeetingHandle {
     readonly title: string;
     readonly record: { items: Array<{ id: string; status: string }> };
     items: {
+        suggest(input: unknown): Promise<{ fresh: unknown[] }>;
+        preview(input: unknown): Promise<{ changes: { fresh: unknown[] } }>;
         add(input: unknown): Promise<unknown>;
         fromDecisions(input: unknown): Promise<unknown>;
         confirm(input: unknown): Promise<{ decided: string[]; token?: string }>;
@@ -4192,4 +4195,24 @@ test("waitFor bounds a stalled subscription without closing concurrent waits or 
         client.close();
         server.close();
     }
+});
+
+test("real Meetings toolset preview, save, confirm and reopen affect the same addressed turn", async () => {
+    const meetings = await loadMeetings();
+    using _guard = isolatedRoutes();
+    const target = await publicCall();
+    const call = meetings.open(target.id);
+    const options = { rules: ["speakers"] };
+    compareRoute((await call.items.preview(options)).changes.fresh);
+    expect(new MeetingStore().read(target.id)?.items).toEqual([]);
+    expect((await call.items.suggest(options)).fresh).toMatchObject([
+        { id: "i1", what: "Speaker 1 00:00 → Alex Elm" },
+        { id: "i2", what: "Speaker 2 00:10 → Robin Vale" },
+    ]);
+    await target.check();
+    const confirmation = await call.items.confirm({ ids: ["i1"] });
+    expect(confirmation.decided).toEqual(["i1"]);
+    await target.check(true);
+    expect((await call.items.reopen({ ids: ["i1"], token: confirmation.token })).reopened).toEqual(["i1"]);
+    await target.check();
 });
