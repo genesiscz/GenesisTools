@@ -6,7 +6,8 @@ import SwiftUI
 @MainActor
 public final class WorkItemInspectorDrafts: ObservableObject {
     struct Key: Hashable { var ref: String; var purpose: String }
-    private struct Draft { var text = ""; var revision = UUID() }
+    /// `at` is when the text last changed: a draft that comes back says since when it waits.
+    private struct Draft { var text = ""; var revision = UUID(); var at = Date() }
     @Published private var values: [Key: Draft] = [:]
     @Published fileprivate var sending: Set<Key> = []
 
@@ -17,6 +18,33 @@ public final class WorkItemInspectorDrafts: ObservableObject {
             self.values[key] = Draft(text: $0, revision: UUID())
         })
     }
+
+    // MARK: - Edits in place
+
+    /// The half-typed text of one field of one item (`WorkInlineText`), kept while another item shows, the hub
+    /// switches modes or the inspector closes; nil when nothing waits.
+    public func inline(_ ref: String, _ field: String) -> String? {
+        values[Self.inlineKey(ref, field)]?.text
+    }
+
+    /// When the half-typed text of that field last changed; nil when nothing waits.
+    public func inlineSince(_ ref: String, _ field: String) -> Date? {
+        values[Self.inlineKey(ref, field)]?.at
+    }
+
+    /// Keeps `text` as the field's draft. Nil, or the text the item already holds (`saved`), removes the draft: a
+    /// save, Esc and typing the old value back all end it.
+    public func setInline(_ text: String?, _ ref: String, _ field: String, saved: String? = nil) {
+        let key = Self.inlineKey(ref, field)
+        guard let text, text != saved else {
+            if values[key] != nil { values[key] = nil }
+            return
+        }
+        guard values[key]?.text != text else { return }
+        values[key] = Draft(text: text, revision: UUID(), at: Date())
+    }
+
+    private static func inlineKey(_ ref: String, _ field: String) -> Key { Key(ref: ref, purpose: "inline:" + field) }
 
     /// Capture both text and revision at the press, before the task or a newer edit can run.
     @discardableResult

@@ -104,6 +104,8 @@ public final class WorkScreenModel: ObservableObject {
     @Published public private(set) var projectsLoaded = false
     @Published public var project: String? {
         didSet {
+            // Whatever the branches below decide, a project that opened reads its sessions and the web's looks.
+            defer { if project != oldValue { openedProjectLooks() } }
             openingCandidates = nil // A row click or history navigation takes precedence over the pending opening choice.
             if adoptingItemProject {
                 // A later read can discover a move. Keep the reader in the original list until they follow it.
@@ -257,6 +259,7 @@ public final class WorkScreenModel: ObservableObject {
             opening?.cancel()
             stopListening()
             cancelRead()
+            cancelLooksRead()
         }
     }
 
@@ -268,6 +271,7 @@ public final class WorkScreenModel: ObservableObject {
         if projectsLoaded { projectsLoaded = false }
         if itemRef != nil, stale || companionReadNeeded { reload() }
         openingCandidates = projects
+        looksStale = true
         if visible { listen() }
         wake = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
             object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.reconnect() } }
@@ -277,6 +281,8 @@ public final class WorkScreenModel: ObservableObject {
             projectsStale = false
             await loadProjects()
             if !Task.isCancelled && loadToken == previousLoad && itemRef == nil { read() }
+            // The screen shows after time away; a project that opened meanwhile has started this read already.
+            if !Task.isCancelled { readLooksIfNeeded() }
         }
     }
 
@@ -289,6 +295,7 @@ public final class WorkScreenModel: ObservableObject {
         opening = nil
         stopListening()
         cancelRead()
+        cancelLooksRead()
     }
 
     private func cancelRead() {
@@ -315,6 +322,7 @@ public final class WorkScreenModel: ObservableObject {
         guard active, visible else { return }
         stopListening()
         restart()
+        readLooksSoon()
     }
 
     private func restart() {
@@ -367,7 +375,10 @@ public final class WorkScreenModel: ObservableObject {
             let names = try await source.projects()
             guard !Task.isCancelled else { return }
             if project == nil && itemRef == nil && failure != nil { failure = nil }
-            if projects != names { projects = names }
+            if projects != names {
+                projects = names
+                updateLabelWorld()
+            }
             if itemRef != nil {
                 // The item owns its project, even when the default project's list finishes last.
                 openingCandidates = nil
@@ -386,6 +397,128 @@ public final class WorkScreenModel: ObservableObject {
             if itemRef == nil { failure = error.localizedDescription }
         }
         if !projectsLoaded { projectsLoaded = true }
+    }
+
+    // MARK: - Sessions, label looks and the web's settings
+
+    /// The agent sessions of the open project (the `sessions` read), so a worker, an assignee or a maker reads by its
+    /// session's title. They are read when a project opens, with its first list read, on Retry and when the screen
+    /// shows again; a change of the store does not read them. A failed read keeps what the last read of the same
+    /// project found, and a project whose first read failed has none.
+    @Published public private(set) var sessions: [WorkSessionValue] = []
+    /// The looks of the type, severity and project labels: the web's saved looks ("web.labels"), the label fill of its
+    /// settings and the store's project names. It is built again only when one of the three changed.
+    @Published public private(set) var labelWorld: WorkLabelWorld = .empty
+    /// The web's saved settings ("web.settings") for the open project: the time tones, the label fill and the history
+    /// time. A document nobody saved gives the web's defaults; a failed read keeps the last values.
+    @Published public private(set) var webSettings: WorkWebSettings = .defaults
+    static let webDocumentKeys = ["web.labels", "web.settings"]
+    /// The read of the sessions and the web's documents beside the list read; a test awaits it.
+    private(set) var looksRead: Task<Void, Never>?
+    private var looksStale = true
+    /// A part of the last read failed, so a Retry reads both again.
+    private var looksFailed = false
+    /// The project whose sessions `sessions` holds.
+    private var sessionsProject: String?
+    private var savedLooks = WorkLabelsDoc.empty
+    private var savedSettings: Data?
+    /// What `labelWorld` was built from. The project names are a set: their order does not change a colour.
+    private var worldInputs = WorldInputs(doc: .empty, projects: [], fill: WorkLabelWorld.empty.fill)
+    private struct WorldInputs: Equatable {
+        var doc: WorkLabelsDoc
+        var projects: Set<String>
+        var fill: WorkLabelFill
+    }
+
+    /// Shows only the items of one worker: a whole session id, the store's worker label ("claude-code 3f4e9da4") or a
+    /// name ("Owner · web"). Nil shows every worker's items again. The find bar shows it as a facet with a clear
+    /// control.
+    public func showWorker(_ worker: String?) {
+        let value = worker?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = value?.isEmpty == false ? value : nil
+        if next != nil, pane != .items { pane = .items }
+        if filter.worker != next { filter.worker = next }
+    }
+
+    /// A project opened: its own settings from the saved document at once, then a read of its sessions and the looks.
+    private func openedProjectLooks() {
+        updateWebSettings()
+        readLooksSoon()
+    }
+
+    private func readLooksSoon() {
+        looksStale = true
+        readLooksIfNeeded()
+    }
+
+    /// Reads the sessions and the web's documents when they are due and somebody can see the screen.
+    private func readLooksIfNeeded() {
+        guard looksStale, active, visible, let project else { return }
+        looksStale = false
+        looksRead?.cancel()
+        looksRead = Task { [weak self] in
+            guard let self else { return }
+            async let sessionsRead = self.fetchSessions(project: project)
+            let documents = await self.fetchDocuments()
+            let sessions = await sessionsRead
+            guard !Task.isCancelled, self.project == project else { return }
+            self.adoptLooks(sessions, documents, project: project)
+        }
+    }
+
+    private func cancelLooksRead() {
+        looksRead?.cancel()
+        looksRead = nil
+        looksStale = true
+    }
+
+    private func fetchSessions(project: String) async -> Result<[WorkSessionValue], Error> {
+        do { return .success(try await source.sessions(project: project, query: nil)) } catch { return .failure(error) }
+    }
+
+    private func fetchDocuments() async -> Result<[String: Data], Error> {
+        do { return .success(try await source.uiState(keys: Self.webDocumentKeys)) } catch { return .failure(error) }
+    }
+
+    /// Takes what the read found. A part that failed keeps its values and sets no failure: the list reads without it.
+    private func adoptLooks(_ read: Result<[WorkSessionValue], Error>, _ documents: Result<[String: Data], Error>,
+                            project: String) {
+        var failed = false
+        switch read {
+        case let .success(rows):
+            sessionsProject = project
+            if sessions != rows { sessions = rows }
+        case .failure:
+            failed = true
+            // The sessions of another project name nobody here.
+            if sessionsProject != project {
+                sessionsProject = project
+                if !sessions.isEmpty { sessions = [] }
+            }
+        }
+        if case let .success(values) = documents {
+            savedLooks = WorkLabelsDoc(jsonData: values["web.labels"])
+            savedSettings = values["web.settings"]
+        } else {
+            failed = true
+        }
+        looksFailed = failed
+        updateWebSettings()
+    }
+
+    /// The open project's settings from the saved document, and the label world when its fill changed.
+    private func updateWebSettings() {
+        let next = WorkWebSettings(jsonData: savedSettings, project: project)
+        if webSettings != next { webSettings = next }
+        updateLabelWorld()
+    }
+
+    private func updateLabelWorld() {
+        let inputs = WorldInputs(doc: savedLooks, projects: Set(projects), fill: webSettings.labelFill)
+        guard inputs != worldInputs else { return }
+        worldInputs = inputs
+        let next = WorkLabelWorld(doc: savedLooks, projects: projects, fill: webSettings.labelFill)
+        if labelWorld != next { labelWorld = next }
     }
 
     // MARK: - Find and select
@@ -893,6 +1026,9 @@ public final class WorkScreenModel: ObservableObject {
     // MARK: - Reload
 
     public func reload() {
+        // A Retry (something on screen failed, or the last read of the sessions or the looks did) reads those again.
+        if failure != nil || listFailure != nil || looksFailed { looksStale = true }
+        readLooksIfNeeded()
         read(explicit: true)
     }
 
