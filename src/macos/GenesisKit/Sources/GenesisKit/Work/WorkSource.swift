@@ -50,14 +50,21 @@ public struct WorkRowValue: Identifiable, Equatable, Sendable, Decodable {
     public var assignee: String?
     /// The MRs, PRs and ADO work items recorded as blocking it (`fields.blockers`).
     public var outsideBlockers: Int?
+    /// Its due day (YYYY-MM-DD), when the read asked for it.
+    public var due: String?
+    /// When it last changed and when it was made (ISO moments): the list read gives `updated`, an outline node both.
+    public var updated: String?
+    public var created: String?
     public var id: String { ref }
 
     public init(ref: String, state: String, type: String, severity: String? = nil, worker: String? = nil,
                 title: String, project: String? = nil, slot: String? = nil, pairings: [WorkPairingValue]? = nil,
-                assignee: String? = nil, outsideBlockers: Int? = nil) {
+                assignee: String? = nil, outsideBlockers: Int? = nil, due: String? = nil, updated: String? = nil,
+                created: String? = nil) {
         self.ref = ref; self.state = state; self.type = type; self.severity = severity
         self.worker = worker; self.title = title; self.project = project; self.slot = slot
         self.pairings = pairings; self.assignee = assignee; self.outsideBlockers = outsideBlockers
+        self.due = due; self.updated = updated; self.created = created
     }
 
     /// The states of an open item: the ones "Move to" offers.
@@ -453,6 +460,57 @@ public enum WorkSourceEvent: Sendable {
 }
 
 /// How many items sit below one, on every level, per state (`Rollup` in src/utils/work/tree.ts).
+/// One agent session as `work.sessions` reads it: a session the store names (as a worker, a maker or an assignee) or
+/// one this Mac ran lately, by its title, with its harness, project and model, when it last worked and whether a live
+/// place answers for it. The session picker lists these, and `WorkSessionFace` names a worker by them.
+public struct WorkSessionValue: Identifiable, Equatable, Sendable, Decodable {
+    public let sessionId: String
+    /// The harness word the store writes ("claude-code", "codex").
+    public let harness: String
+    /// The harness's own name ("Claude Code"); nil for a word no driver claims.
+    public let harnessLabel: String?
+    /// The session's title; nil when nobody knows one.
+    public let title: String?
+    /// The project the session ran in.
+    public let project: String?
+    public let model: String?
+    /// When it was last active; nil when the service sent a moment this build cannot read.
+    public let lastAt: Date?
+    /// A live place answers for it; nil when it was not asked (older than the window) or nobody can tell.
+    public let live: Bool?
+    /// How many items name it, as their worker, their maker or their assignee.
+    public let items: Int
+    /// The projects whose items name it.
+    public let projects: [String]
+    public var id: String { sessionId }
+
+    public init(sessionId: String, harness: String, harnessLabel: String? = nil, title: String? = nil,
+                project: String? = nil, model: String? = nil, lastAt: Date? = nil, live: Bool? = nil, items: Int = 0,
+                projects: [String] = []) {
+        self.sessionId = sessionId; self.harness = harness; self.harnessLabel = harnessLabel; self.title = title
+        self.project = project; self.model = model; self.lastAt = lastAt; self.live = live; self.items = items
+        self.projects = projects
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionId, harness, harnessLabel, title, project, model, lastAt, live, items, projects
+    }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try box.decode(String.self, forKey: .sessionId)
+        harness = try box.decode(String.self, forKey: .harness)
+        harnessLabel = try box.decodeIfPresent(String.self, forKey: .harnessLabel)
+        title = try box.decodeIfPresent(String.self, forKey: .title)
+        project = try box.decodeIfPresent(String.self, forKey: .project)
+        model = try box.decodeIfPresent(String.self, forKey: .model)
+        lastAt = try box.decodeIfPresent(String.self, forKey: .lastAt).flatMap(WorkWaitWords.date)
+        live = try box.decodeIfPresent(Bool.self, forKey: .live)
+        items = try box.decodeIfPresent(Int.self, forKey: .items) ?? 0
+        projects = try box.decodeIfPresent([String].self, forKey: .projects) ?? []
+    }
+}
+
 public struct WorkRollupValue: Equatable, Sendable, Decodable {
     public var total: Int
     public var open: Int
@@ -494,6 +552,9 @@ public struct WorkOutlineNodeValue: Identifiable, Equatable, Sendable, Decodable
     public var due: String?
     public var estimate: Double?
     public var updatedTs: String
+    /// When it was made, and since when it is in its state (ISO moments).
+    public var createdTs: String?
+    public var stateSinceTs: String?
     /// Who should do it (`fields.assignee`).
     public var assignee: String?
     /// The open items of the store that block it.
@@ -507,19 +568,22 @@ public struct WorkOutlineNodeValue: Identifiable, Equatable, Sendable, Decodable
                 key: String? = nil, above: String? = nil, via: String = "root", depth: Int = 0, children: Int = 0,
                 rollup: WorkRollupValue = .init(), match: Bool = true, rank: String? = nil, tags: [String] = [],
                 for: String? = nil, start: String? = nil, due: String? = nil, estimate: Double? = nil,
-                updatedTs: String = "", assignee: String? = nil, blockedBy: Int? = nil, outsideBlockers: Int? = nil) {
+                updatedTs: String = "", assignee: String? = nil, blockedBy: Int? = nil, outsideBlockers: Int? = nil,
+                createdTs: String? = nil, stateSinceTs: String? = nil) {
         self.ref = ref; self.state = state; self.type = type; self.severity = severity; self.worker = worker
         self.title = title; self.project = project; self.slot = slot; self.parent = parent; self.key = key ?? ref
         self.above = above; self.via = via; self.depth = depth; self.children = children; self.rollup = rollup
         self.match = match; self.rank = rank; self.tags = tags; self.`for` = `for`; self.start = start
         self.due = due; self.estimate = estimate; self.updatedTs = updatedTs
         self.assignee = assignee; self.blockedBy = blockedBy; self.outsideBlockers = outsideBlockers
+        self.createdTs = createdTs; self.stateSinceTs = stateSinceTs
     }
 
     /// The node as a list row, for the row views and the filter.
     public var row: WorkRowValue {
         WorkRowValue(ref: ref, state: state, type: type, severity: severity, worker: worker, title: title,
-                     project: project, slot: slot, assignee: assignee, outsideBlockers: outsideBlockers)
+                     project: project, slot: slot, assignee: assignee, outsideBlockers: outsideBlockers,
+                     due: due, updated: updatedTs.isEmpty ? nil : updatedTs, created: createdTs)
     }
 
     /// The refs above this node, root first.
@@ -568,6 +632,11 @@ public protocol WorkSource: AnyObject {
     func awaitingConfirm(project: String?) async throws -> [WorkRowValue]
     /// The tag registry with its counts: every tag holding `query`, saved ones first; for an empty query every tag.
     func tags(project: String?, query: String) async throws -> [WorkTagValue]
+    /// The agent sessions by name, live ones first: those of `project` when one is given, narrowed by `query`.
+    func sessions(project: String?, query: String?) async throws -> [WorkSessionValue]
+    /// The web's saved documents (`web.labels`, `web.settings`) by key, each as its raw JSON; a key nobody saved is
+    /// absent. The screen follows the web's looks and settings through it.
+    func uiState(keys: [String]) async throws -> [String: Data]
     /// The triggers of one item with their last check, and the kinds a new trigger may have.
     func triggers(item: String, project: String?) async throws -> WorkTriggers
     /// How often this Mac checks the triggers, and its reminders of a due day and an old wait (the machine file).
@@ -694,6 +763,14 @@ extension WorkSource {
         throw WorkSourceError("This source cannot read the tag registry.")
     }
 
+    public func sessions(project: String?, query: String?) async throws -> [WorkSessionValue] {
+        throw WorkSourceError("This source cannot read the sessions.")
+    }
+
+    public func uiState(keys: [String]) async throws -> [String: Data] {
+        throw WorkSourceError("This source cannot read the web's saved settings.")
+    }
+
     public func triggers(item: String, project: String?) async throws -> WorkTriggers {
         throw WorkSourceError("This source cannot read the triggers.")
     }
@@ -767,7 +844,9 @@ public final class LiveWorkSource: WorkSource {
     public func list(project: String) async throws -> [WorkRowValue] {
         let span = PerfSpans.begin("work.index.load", awaits: true)
         defer { span.end() }
-        let fields = ["ref", "state", "type", "severity", "worker", "title", "project", "slot", "assignee"]
+        // The wire's list row has no `created` (src/utils/work/wire.ts): a row's creation comes from the outline.
+        let fields = ["ref", "state", "type", "severity", "worker", "title", "project", "slot", "assignee", "due",
+                      "updated"]
         let rows: [WorkRowValue] = try await listRows(project: project, fields: fields, ref: { $0.ref })
         // The archive reads from newest to oldest.
         return Array(rows.reversed())
@@ -862,6 +941,48 @@ public final class LiveWorkSource: WorkSource {
             }
             after = last
         } while true
+    }
+
+    // MARK: - Sessions and the web's saved settings
+
+    public func sessions(project: String?, query: String?) async throws -> [WorkSessionValue] {
+        let span = PerfSpans.begin("work.sessions.load", awaits: true)
+        defer { span.end() }
+        struct Sessions: Decodable { var sessions: [WorkSessionValue] }
+        let data: Sessions = try reply(await rpc.work.sessions(Self.sessionsParams(project: project, query: query)))
+        return data.sessions
+    }
+
+    /// The sessions of one project, or of the store and this Mac; a blank query asks for all of them.
+    static func sessionsParams(project: String?, query: String?) -> WorkSessionsParams {
+        let query = query?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return WorkSessionsParams(project: project, q: query?.isEmpty == false ? query : nil,
+                                  call: project.map { WorkSessionsParamsCall(project: $0) })
+    }
+
+    public func uiState(keys: [String]) async throws -> [String: Data] {
+        guard !keys.isEmpty else { return [:] }
+        let span = PerfSpans.begin("work.ui.load", awaits: true)
+        defer { span.end() }
+        let data: UiValues = try reply(await rpc.work.uiGet(WorkUiGetParams(keys: keys)))
+        return try Self.documents(data)
+    }
+
+    /// The saved documents of `ui.get` by key: each value as the JSON it was saved as. A key nobody saved is absent.
+    private struct UiValues: Decodable {
+        struct Entry: Decodable { var value: GenesisToolsJSON }
+        var values: [String: Entry?]
+    }
+
+    private nonisolated static func documents(_ data: UiValues) throws -> [String: Data] {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var documents: [String: Data] = [:]
+        for (key, entry) in data.values {
+            guard let entry else { continue }
+            documents[key] = try encoder.encode(entry.value)
+        }
+        return documents
     }
 
     // MARK: - Plan tree

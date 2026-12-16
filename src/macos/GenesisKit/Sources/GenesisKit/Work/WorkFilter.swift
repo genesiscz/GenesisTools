@@ -19,14 +19,17 @@ public struct WorkFilter: Equatable, Sendable {
     public var assignedToMe: Bool
     /// The snoozed items show too. It is a view choice, not a find: the list keeps its folds and counts.
     public var showsSnoozed: Bool
+    /// Only the items of one worker: a whole session id, the store's worker label ("claude-code 3f4e9da4") or a name
+    /// ("Owner · web"). A row matches when its worker label names the same session, or the same words.
+    public var worker: String?
 
     public init(text: String = "", types: Set<String> = [],
                 states: Set<StateGroup> = [.open, .fixed, .spotted, .reopened],
                 severities: Set<String> = [], mine: Bool = false, assignedToMe: Bool = false,
-                showsSnoozed: Bool = false) {
+                showsSnoozed: Bool = false, worker: String? = nil) {
         self.text = text; self.types = types; self.states = states
         self.severities = severities; self.mine = mine; self.assignedToMe = assignedToMe
-        self.showsSnoozed = showsSnoozed
+        self.showsSnoozed = showsSnoozed; self.worker = worker
     }
 
     public static let `default` = WorkFilter()
@@ -39,7 +42,7 @@ public struct WorkFilter: Equatable, Sendable {
     }
     public var requiresIndex: Bool {
         mine || assignedToMe || !severities.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || states.isEmpty
-            || states.contains(.done) || states.contains(.dropped)
+            || states.contains(.done) || states.contains(.dropped) || worker != nil
     }
 
     /// A whole ref, optionally followed by a task slot, can be opened even before its row is indexed.
@@ -96,7 +99,8 @@ public struct WorkFilter: Equatable, Sendable {
     }
 
     public func matches(_ row: Row) -> Bool {
-        matches(row, words: Self.words(text), exactRef: Self.fold(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        matches(row, words: Self.words(text), exactRef: Self.fold(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                worker: worker.map(Self.workerKey))
     }
 
     /// Stable sorts put a pasted complete ref before word-prefix matches.
@@ -105,7 +109,7 @@ public struct WorkFilter: Equatable, Sendable {
         return !query.isEmpty && Self.fold(row.ref) == query ? 0 : 1
     }
 
-    fileprivate func matches(_ row: Row, words query: [String], exactRef: String) -> Bool {
+    fileprivate func matches(_ row: Row, words query: [String], exactRef: String, worker workerKey: String?) -> Bool {
         // Text search includes the archive with the default state choice. An explicit state choice still wins.
         let searchingArchive = !query.isEmpty && states == Self.default.states
             && ["done", "dropped"].contains(row.state)
@@ -115,6 +119,7 @@ public struct WorkFilter: Equatable, Sendable {
         if mine, let worker = row.worker,
            !["hub ?", "unknown ?", "human ?"].contains(worker) { return false }
         if assignedToMe, row.assignee?.caseInsensitiveCompare(Self.ownerAssignee) != .orderedSame { return false }
+        if let workerKey, row.worker.map(Self.workerKey) != workerKey { return false }
         guard !query.isEmpty else { return true }
         if !exactRef.isEmpty && Self.fold(row.ref) == exactRef { return true }
         let tokens = Self.words(([row.title, row.ref, row.type, row.worker ?? ""] + row.text).joined(separator: " "))
@@ -123,6 +128,15 @@ public struct WorkFilter: Equatable, Sendable {
 
     fileprivate static func fold(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    /// What a worker value names, so two spellings of one worker compare equal: a session by its short id (a whole
+    /// id, or the store's label "claude-code 3f4e9da4"), else the owner or a name by its folded words. It reads the
+    /// value by the rules of `WorkSessionFace`, the native mirror of the web's `workerFace`.
+    static func workerKey(_ value: String) -> String {
+        let face = WorkSessionFace(actor: nil, label: value, sessions: [])
+        if face.kind == .session, let shortId = face.shortId { return "session " + shortId.lowercased() }
+        return fold(face.label.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     fileprivate static func words(_ text: String) -> [String] {
@@ -194,7 +208,8 @@ public struct WorkItemsProjection: Equatable, Sendable {
         let sectionsShown = WorkItemsView.showsOpenSections(filter)
         let words = WorkFilter.words(filter.text)
         let exactRef = WorkFilter.fold(filter.text.trimmingCharacters(in: .whitespacesAndNewlines))
-        let containerFacts = filter.mine || filter.assignedToMe || !filter.severities.isEmpty
+        let workerKey = filter.worker.map(WorkFilter.workerKey)
+        let containerFacts = filter.mine || filter.assignedToMe || !filter.severities.isEmpty || filter.worker != nil
             ? Dictionary(index.map { ($0.ref, $0) }, uniquingKeysWith: { first, _ in first }) : [:]
         // Snoozed items leave the list until their day, unless the reader shows them or asks for one by its full ref.
         let hidden: Set<String> = filter.showsSnoozed || filter.fullRef != nil ? [] : Set(snapshot.snoozed.keys)
@@ -221,7 +236,7 @@ public struct WorkItemsProjection: Equatable, Sendable {
             || planNodes.contains { WorkFilter.fold($0.ref) == exactRef && filter.matches(.init($0)) })
         func matches(_ row: WorkFilter.Row) -> Bool {
             !hidden.contains(row.ref) && (!hasExact || WorkFilter.fold(row.ref) == exactRef)
-                && filter.matches(facts(row), words: words, exactRef: exactRef)
+                && filter.matches(facts(row), words: words, exactRef: exactRef, worker: workerKey)
         }
         var matched = Set<String>()
         var all = Set<String>()

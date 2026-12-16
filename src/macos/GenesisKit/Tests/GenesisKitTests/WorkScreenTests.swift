@@ -91,6 +91,34 @@ private final class FakeWorkSource: WorkSource {
             if serviceDown { $0.finish() }
         }
     }
+    var sessionRows: [WorkSessionValue] = []
+    var sessionsToFail = 0
+    var sessionProjects: [String?] = []
+    func sessions(project: String?, query: String?) async throws -> [WorkSessionValue] {
+        sessionProjects.append(project)
+        if sessionsToFail > 0 {
+            sessionsToFail -= 1
+            throw WorkSourceError("Fixture sessions read failed")
+        }
+        return sessionRows
+    }
+    var documents: [String: Data] = [:]
+    var documentsToFail = 0
+    var documentReads: [[String]] = []
+    func uiState(keys: [String]) async throws -> [String: Data] {
+        documentReads.append(keys)
+        if documentsToFail > 0 {
+            documentsToFail -= 1
+            throw WorkSourceError("Fixture documents read failed")
+        }
+        return documents.filter { keys.contains($0.key) }
+    }
+    /// The project index; nil reads as a source without one.
+    var listRows: [WorkRowValue]?
+    func list(project: String) async throws -> [WorkRowValue] {
+        guard let listRows else { throw WorkSourceError("This source cannot read the project index.") }
+        return listRows
+    }
     func tick() { continuation?.yield(.serviceChange) }
     func end() { continuation?.finish() }
 }
@@ -196,6 +224,161 @@ final class WorkScreenTests: XCTestCase {
         trigger()
         await fulfillment(of: [received], timeout: 3)
         watch.cancel()
+    }
+
+    // MARK: - Sessions, label looks, the web's settings and the worker facet
+
+    private static let titledSession = "a1b2c3d4-1111-4222-8333-444455556666"
+    private static let otherSession = "e5f6a7b8-9999-4aaa-8bbb-ccccdddd0001"
+    private static let savedLooks = Data(#"{"v":1,"kinds":{"severity":{"high":{"color":"chart-3","icon":"zap","fill":"solid"}}}}"#.utf8)
+    private static let savedSettings = Data(#"""
+        {"global":{"labels":{"fill":"outline"},"activityTime":"relative"},"projects":{"Other":{"labels":{"fill":"solid"}}}}
+        """#.utf8)
+
+    private func session(_ id: String, title: String?, project: String = "App") -> WorkSessionValue {
+        WorkSessionValue(sessionId: id, harness: "claude-code", harnessLabel: "Claude Code", title: title, project: project,
+                         items: 1, projects: [project])
+    }
+
+    /// The index rows of the worker facet: one per kind of worker label, and one nobody claimed.
+    private let workerRows = [
+        WorkRowValue(ref: "w_alpha001", state: "open", type: "task", worker: "claude-code a1b2c3d4", title: "Made by the titled session"),
+        WorkRowValue(ref: "w_alpha002", state: "active", type: "bug", worker: "codex e5f6a7b8", title: "Made by another session"),
+        WorkRowValue(ref: "w_alpha003", state: "open", type: "task", worker: "Owner · web", title: "Claimed by the owner"),
+        WorkRowValue(ref: "w_alpha004", state: "open", type: "task", title: "Nobody claimed it"),
+    ]
+
+    func testTheModelPublishesTheSessionsAndAWorldWithTheSavedLooksWhenAProjectOpens() async throws {
+        let source = FakeWorkSource(fixture())
+        source.sessionRows = [session(Self.titledSession, title: "Tidy the parser")]
+        source.documents = ["web.labels": Self.savedLooks, "web.settings": Self.savedSettings]
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        var worlds = 0
+        let watch = model.$labelWorld.dropFirst().sink { _ in worlds += 1 }
+        defer { watch.cancel() }
+        await awaitSnapshot(model) { model.activate() }
+        await model.looksRead?.value
+        XCTAssertEqual(source.sessionProjects, ["App"], "a project that opens reads its own sessions once")
+        XCTAssertEqual(source.documentReads, [["web.labels", "web.settings"]])
+        XCTAssertEqual(model.sessions.map(\.sessionId), [Self.titledSession])
+        XCTAssertEqual(WorkSessionFace(actor: nil, label: "claude-code a1b2c3d4", sessions: model.sessions).name,
+                       "Tidy the parser", "a row's worker label reads by the session's title")
+        XCTAssertEqual(model.webSettings.labelFill, .outline)
+        XCTAssertEqual(model.webSettings.historyTime, .relative)
+        XCTAssertEqual(model.labelWorld.look(.severity, "high"), WorkLabelLook(color: "chart-3", icon: "zap", fill: .solid),
+                       "a saved look wins")
+        XCTAssertEqual(model.labelWorld.look(.type, "bug").fill, .outline, "a value with no saved look takes the web's fill")
+        XCTAssertEqual(model.labelWorld, WorkLabelWorld(doc: WorkLabelsDoc(jsonData: Self.savedLooks),
+                                                        projects: ["App", "Other"], fill: .outline))
+
+        // A change of the store reads the list again, not the sessions or the looks.
+        await awaitSnapshot(model) {
+            source.snapshotValue.triage.removeLast()
+            source.tick()
+        }
+        XCTAssertEqual(source.sessionProjects, ["App"])
+
+        // The screen shows again after time away: one more read, and equal documents build no new world.
+        let built = worlds
+        model.setVisible(false)
+        model.setVisible(true)
+        await model.looksRead?.value
+        XCTAssertEqual(source.sessionProjects, ["App", "App"])
+        XCTAssertEqual(worlds, built, "equal documents and project names keep the world")
+
+        // Another project takes its own settings at once and reads its own sessions.
+        source.sessionRows = []
+        model.project = "Other"
+        XCTAssertEqual(model.webSettings.labelFill, .solid, "a project's own value wins over the global one")
+        XCTAssertEqual(model.labelWorld.look(.type, "bug").fill, .solid)
+        await model.looksRead?.value
+        XCTAssertEqual(source.sessionProjects.last, "Other")
+        XCTAssertEqual(model.sessions, [])
+        model.deactivate()
+    }
+
+    func testAWorkerFilterKeepsThatWorkersRowsByIdLabelOrNameAndClears() async throws {
+        let empty = WorkSnapshotValue(project: "App", containers: [], triage: [
+            WorkTriageValue(ref: "w_spot0101", group: "spotted", type: "bug", state: "spotted", title: "Seen by the session",
+                            worker: "claude-code a1b2c3d4"),
+            WorkTriageValue(ref: "w_spot0102", group: "spotted", type: "bug", state: "spotted", title: "Seen by another",
+                            worker: "codex e5f6a7b8"),
+        ])
+        func shown(_ worker: String?) -> [String] {
+            var filter = WorkFilter.default
+            filter.worker = worker
+            let found = WorkItemsProjection(snapshot: empty, filter: filter, index: workerRows)
+            return found.spotted.map(\.ref) + found.other.map(\.ref)
+        }
+        XCTAssertEqual(shown(Self.titledSession), ["w_spot0101", "w_alpha001"], "a whole id finds the rows of its short id")
+        XCTAssertEqual(shown("claude-code a1b2c3d4"), ["w_spot0101", "w_alpha001"])
+        XCTAssertEqual(shown(Self.otherSession.uppercased()), ["w_spot0102", "w_alpha002"])
+        XCTAssertEqual(shown("owner · WEB"), ["w_alpha003"], "a name matches by its words")
+        XCTAssertEqual(shown("dana"), [])
+
+        let source = FakeWorkSource(fixture())
+        source.listRows = workerRows
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        model.showWorker("  \(Self.titledSession) ")
+        XCTAssertEqual(model.filter.worker, Self.titledSession)
+        XCTAssertTrue(model.filter.isActive)
+        XCTAssertTrue(model.filter.requiresIndex, "a container's own worker is in the index")
+        await settle { model.results?.other.map(\.ref) == ["w_alpha001"] && model.results?.containers.isEmpty == true }
+        model.showWorker("claude ae3ac312")
+        await settle { model.results?.containers.first?.members.map(\.ref) == ["h_build001:t2"] }
+        XCTAssertEqual(model.results?.other, [])
+        model.showWorker(" ")
+        XCTAssertNil(model.filter.worker, "blank words clear the facet")
+        model.showWorker("dana")
+        model.showWorker(nil)
+        XCTAssertEqual(model.filter, .default)
+        model.pane = .notify
+        model.showWorker("dana")
+        XCTAssertEqual(model.pane, .items, "the facet shows in the item list")
+        model.deactivate()
+    }
+
+    func testAFailedSessionsReadKeepsTheListTheLastSessionsAndTheLooks() async throws {
+        let source = FakeWorkSource(fixture())
+        source.sessionRows = [session(Self.titledSession, title: "Tidy the parser")]
+        source.documents = ["web.labels": Self.savedLooks, "web.settings": Self.savedSettings]
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        await model.looksRead?.value
+        let sessions = model.sessions, world = model.labelWorld, settings = model.webSettings
+        XCTAssertFalse(sessions.isEmpty)
+
+        source.sessionsToFail = 1
+        source.documentsToFail = 1
+        model.setVisible(false)
+        model.setVisible(true)
+        await model.looksRead?.value
+        XCTAssertEqual(source.sessionProjects.count, 2)
+        XCTAssertEqual(model.sessions, sessions, "a failed read keeps the last sessions of the project")
+        XCTAssertEqual(model.labelWorld, world)
+        XCTAssertEqual(model.webSettings, settings)
+        XCTAssertNil(model.failure, "the list sets no failure for the names")
+        XCTAssertNil(model.listFailure)
+        await settle { model.snapshot != nil && !model.isLoading }
+        XCTAssertNil(model.failure)
+
+        // Retry reads them again while the last read failed; a reload with nothing failed does not.
+        model.reload()
+        await model.looksRead?.value
+        XCTAssertEqual(source.sessionProjects.count, 3)
+        model.reload()
+        await model.looksRead?.value
+        XCTAssertEqual(source.sessionProjects.count, 3)
+
+        // A project whose first read fails names nobody: the sessions of App are not those of Other.
+        source.sessionsToFail = 1
+        model.project = "Other"
+        await model.looksRead?.value
+        XCTAssertEqual(model.sessions, [])
+        XCTAssertEqual(model.labelWorld.look(.severity, "high").color, "chart-3", "the looks are the store's, not a project's")
+        XCTAssertNil(model.failure)
+        model.deactivate()
     }
 
     func testTheModelLoadsTheFirstProjectReloadsOnAChangeAndRunsAWrite() async throws {

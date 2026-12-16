@@ -33,16 +33,23 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         public var updatedTs: String?
         public var closedTs: String?
         public var createdByLabel: String?
+        /// The whole stamp of who claimed it and of who made it, for the session face; `worker` keeps its short label.
+        public var workerActor: WorkDetailActor?
+        public var createdByActor: WorkDetailActor?
 
         public init(id: String, title: String, type: String, state: String, project: String? = nil,
                     body: String? = nil, acceptance: String? = nil, severity: String? = nil,
                     worker: String? = nil, tags: [String]? = nil, rev: Int? = nil,
                     fields: [String: String]? = nil, wait: WorkWait? = nil, closeCheck: WorkCloseCheck? = nil,
-                    triggers: [WorkTriggerDef] = []) {
+                    triggers: [WorkTriggerDef] = [], workerActor: WorkDetailActor? = nil,
+                    createdByActor: WorkDetailActor? = nil) {
             self.id = id; self.title = title; self.type = type; self.state = state
             self.project = project; self.body = body; self.acceptance = acceptance
-            self.severity = severity; self.worker = worker; self.tags = tags; self.rev = rev; self.fields = fields
+            self.severity = severity; self.worker = worker ?? workerActor?.label; self.tags = tags; self.rev = rev
+            self.fields = fields
             self.wait = wait; self.closeCheck = closeCheck; self.triggers = triggers
+            self.workerActor = workerActor; self.createdByActor = createdByActor
+            self.createdByLabel = createdByActor?.label
         }
 
         /// The fields with a section of their own in the inspector; the others show as text. A value of another shape
@@ -101,14 +108,16 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
                origin.repoRoot?.hasPrefix("/") == true {
                 checkoutPath = origin.repoRoot
             }
-            createdByLabel = (try? box.decodeIfPresent(WorkDetailActor.self, forKey: .createdBy))?.label
+            createdByActor = (try? box.decodeIfPresent(WorkDetailActor.self, forKey: .createdBy)) ?? nil
+            createdByLabel = createdByActor?.label
             createdTs = try? box.decodeIfPresent(String.self, forKey: .createdTs)
             updatedTs = try? box.decodeIfPresent(String.self, forKey: .updatedTs)
             closedTs = try? box.decodeIfPresent(String.self, forKey: .closedTs)
             body = try box.decodeIfPresent(String.self, forKey: .body)
             acceptance = try box.decodeIfPresent(String.self, forKey: .acceptance)
             severity = try box.decodeIfPresent(String.self, forKey: .severity)
-            worker = try box.decodeIfPresent(WorkDetailActor.self, forKey: .worker)?.label
+            workerActor = try box.decodeIfPresent(WorkDetailActor.self, forKey: .worker)
+            worker = workerActor?.label
             tags = try box.decodeIfPresent([String].self, forKey: .tags)
             rev = try box.decodeIfPresent(Int.self, forKey: .rev)
             let typed = try box.decodeIfPresent(TypedFields.self, forKey: .fields)
@@ -130,10 +139,13 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         public var other: String
         public var outgoing: Bool
         public var byTitle: String?
+        /// Who linked it, whole.
+        public var byActor: WorkDetailActor?
         public var id: String { (outgoing ? "out:" : "in:") + kind + ":" + other }
 
-        public init(kind: String, other: String, outgoing: Bool, byTitle: String? = nil) {
-            self.kind = kind; self.other = other; self.outgoing = outgoing; self.byTitle = byTitle
+        public init(kind: String, other: String, outgoing: Bool, byTitle: String? = nil, byActor: WorkDetailActor? = nil) {
+            self.kind = kind; self.other = other; self.outgoing = outgoing
+            self.byTitle = byTitle ?? byActor?.sessionTitle; self.byActor = byActor
         }
 
         private enum CodingKeys: String, CodingKey { case kind, other, outgoing, byTitle, to, from, by }
@@ -143,16 +155,31 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             outgoing = try box.decodeIfPresent(Bool.self, forKey: .outgoing) ?? box.contains(.to)
             if let value = try box.decodeIfPresent(String.self, forKey: .other) { other = value }
             else { other = try box.decode(String.self, forKey: outgoing ? .to : .from) }
-            byTitle = try box.decodeIfPresent(String.self, forKey: .byTitle)
-                ?? box.decodeIfPresent(WorkDetailActor.self, forKey: .by)?.sessionTitle
+            byActor = try box.decodeIfPresent(WorkDetailActor.self, forKey: .by)
+            byTitle = try box.decodeIfPresent(String.self, forKey: .byTitle) ?? byActor?.sessionTitle
         }
     }
 
     public struct Pointer: Decodable, Equatable, Sendable, Identifiable {
         public var kind: String
         public var target: String
+        /// What the pointer is, as `point` saved it beside the target (`meta.label`); nil when nobody named it.
+        public var label: String?
+        /// Everything the store keeps beside the target (`label`, `title`, `filename`, `mime`).
+        public var meta: [String: String]
         public var id: String { kind + ":" + target }
-        public init(kind: String, target: String) { self.kind = kind; self.target = target }
+        public init(kind: String, target: String, label: String? = nil, meta: [String: String] = [:]) {
+            self.kind = kind; self.target = target; self.meta = meta
+            self.label = label ?? meta["label"]
+        }
+
+        private enum CodingKeys: String, CodingKey { case kind, target, meta }
+        public init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            let meta = (try? box.decodeIfPresent([String: GenesisToolsJSON].self, forKey: .meta)) ?? nil
+            self.init(kind: try box.decode(String.self, forKey: .kind), target: try box.decode(String.self, forKey: .target),
+                      meta: (meta ?? [:]).compactMapValues(\.workDetailString))
+        }
     }
 
     public struct Event: Decodable, Equatable, Sendable, Identifiable {
@@ -160,14 +187,17 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         public var ts: Date
         public var kind: String
         public var actor: String
+        /// Who did it, whole: the session face reads it.
+        public var byActor: WorkDetailActor?
         public var summary: String?
         /// The event's verb and subject, derived from its payload before the view reads it.
         public var action: String
         public var id: Int { seq }
 
         public init(seq: Int, ts: Date, kind: String, actor: String, summary: String? = nil,
-                    action: String? = nil) {
+                    action: String? = nil, byActor: WorkDetailActor? = nil) {
             self.seq = seq; self.ts = ts; self.kind = kind; self.actor = actor; self.summary = summary
+            self.byActor = byActor
             self.action = action ?? Self.action(kind, payload: [:])
         }
 
@@ -183,7 +213,9 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             }
             ts = date
             kind = try box.decode(String.self, forKey: .kind)
-            actor = try box.decode(WorkDetailActor.self, forKey: .actor).label
+            let who = try box.decode(WorkDetailActor.self, forKey: .actor)
+            actor = who.label
+            byActor = who
             let payload = try box.decodeIfPresent([String: GenesisToolsJSON].self, forKey: .payload) ?? [:]
             summary = try box.decodeIfPresent(String.self, forKey: .summary)
                 ?? payload["text"]?.workDetailString ?? payload["why"]?.workDetailString
@@ -280,8 +312,8 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         children = try box.decodeIfPresent([WorkRowValue].self, forKey: .children) ?? []
         rollup = try box.decodeIfPresent(WorkRollupValue.self, forKey: .rollup)
         let relationships = try box.decodeIfPresent(References.self, forKey: .refs)
-        refs = (relationships?.out ?? []).map { Ref(kind: $0.kind, other: $0.to, outgoing: true, byTitle: $0.by?.sessionTitle) }
-            + (relationships?.incoming ?? []).map { Ref(kind: $0.kind, other: $0.from, outgoing: false, byTitle: $0.by?.sessionTitle) }
+        refs = (relationships?.out ?? []).map { Ref(kind: $0.kind, other: $0.to, outgoing: true, byActor: $0.by) }
+            + (relationships?.incoming ?? []).map { Ref(kind: $0.kind, other: $0.from, outgoing: false, byActor: $0.by) }
         pointers = try box.decodeIfPresent([Pointer].self, forKey: .pointers) ?? []
         log = try box.decodeIfPresent([Event].self, forKey: .log) ?? []
     }
@@ -295,19 +327,48 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
     }
 }
 
-private struct WorkDetailActor: Decodable {
-    var sessionTitle: String?
-    var label: String
-    private enum CodingKeys: String, CodingKey { case sessionTitle, kind, harness }
-    init(from decoder: Decoder) throws {
+/// Who did something, as the store stamps it: a session (its id, title, harness and model), the owner at a surface
+/// ("web"), a connector, or a person's name kept as plain words. `WorkSessionFace` turns it into the name a person
+/// reads; `label` is the short word the inspector used before that face.
+public struct WorkDetailActor: Decodable, Equatable, Sendable {
+    /// "agent", "owner", "connector" or "legacy"; nil for a name kept as plain words.
+    public var kind: String?
+    /// The harness word of a session ("claude-code"), or the surface the owner acted from ("web").
+    public var harness: String?
+    public var sessionId: String?
+    public var sessionTitle: String?
+    public var model: String?
+    /// A person or an older label, kept as plain words ("dana", "claude-code 3f4e9da4").
+    public var name: String?
+
+    public init(kind: String? = nil, harness: String? = nil, sessionId: String? = nil, sessionTitle: String? = nil,
+                model: String? = nil, name: String? = nil) {
+        self.kind = kind; self.harness = harness; self.sessionId = sessionId; self.sessionTitle = sessionTitle
+        self.model = model; self.name = name
+    }
+
+    /// The surface the owner acted from; nil for anyone else.
+    public var surface: String? { kind == "owner" ? harness : nil }
+
+    /// The session's title, "you" for the owner, else the harness: the inspector's word before the session face.
+    public var label: String {
+        if let name { return name }
+        if let sessionTitle, !sessionTitle.isEmpty { return sessionTitle }
+        return kind == "owner" ? "you" : harness ?? "Unknown"
+    }
+
+    private enum CodingKeys: String, CodingKey { case kind, harness, sessionId, sessionTitle, model }
+    public init(from decoder: Decoder) throws {
         if let string = try? decoder.singleValueContainer().decode(String.self) {
-            sessionTitle = nil; label = string; return
+            self.init(name: string)
+            return
         }
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        sessionTitle = try box.decodeIfPresent(String.self, forKey: .sessionTitle)
-        let kind = try box.decodeIfPresent(String.self, forKey: .kind)
-        let harness = try box.decodeIfPresent(String.self, forKey: .harness)
-        label = sessionTitle.flatMap { $0.isEmpty ? nil : $0 } ?? (kind == "owner" ? "you" : harness ?? "Unknown")
+        self.init(kind: try box.decodeIfPresent(String.self, forKey: .kind),
+                  harness: try box.decodeIfPresent(String.self, forKey: .harness),
+                  sessionId: try box.decodeIfPresent(String.self, forKey: .sessionId),
+                  sessionTitle: try box.decodeIfPresent(String.self, forKey: .sessionTitle),
+                  model: try box.decodeIfPresent(String.self, forKey: .model))
     }
 }
 
