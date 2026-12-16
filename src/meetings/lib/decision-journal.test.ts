@@ -395,6 +395,116 @@ describe("speaker answers and their project voice prints", () => {
         ).toEqual(["unverified", "unverified"]);
     });
 
+    test("E10 a real queued answer supplies only compatible, proven support until withdrawn", async () => {
+        const { readLearningSnapshot, verifyLearningWindow } = await import("./modes/learning");
+        const { VerifiedPcm } = await import("./modes/address");
+        const { fitPieceClock } = await import("./modes/clock");
+        const fx = await voiceAnswerFixture();
+        try {
+            const token = (await fx.answer()).entry!.token;
+            await fx.learn(token);
+            const [clean, mixed] = readVoiceLibrary().library.samples;
+            const origin = {
+                sampleRate: 100,
+                pieceId: "part",
+                presentationId: "part",
+                sourceRevision: clean!.sourceSha,
+            };
+            const fit = fitPieceClock("fixed-offset", {
+                ...origin,
+                source: "source",
+                maxErrorSec: 0,
+                markers: [0, 5, 10].map((transcriptSec) => ({ sample: transcriptSec * 100, transcriptSec })),
+            });
+            if (fit.kind !== "ok") {
+                throw new Error(fit.reason);
+            }
+            const pcm = VerifiedPcm.create(new Float32Array(1000).fill(0.1), {
+                ...origin,
+                fromSample: 0,
+                channel: 0,
+                track: "source-mic",
+                decodeOrigin: "start",
+                clockMapId: fit.value.id,
+            });
+            const route = { seat: "mic", layout: "left-mic" } as const;
+            const proofs = [clean!, mixed!].map((sample, i) => {
+                const span = { fromSample: 500 * i, toSample: 500 * (i + 1) };
+                const input = {
+                    pcm,
+                    span,
+                    turns: [{ ...span, group: "one" }],
+                    masks: [{ ...span, kind: i === 0 ? ("speech" as const) : ("overlap" as const) }],
+                    upstream: {
+                        line: sample.source.lineKey,
+                        masks: "fixture",
+                        turns: "fixture",
+                        model: "fixture-model",
+                    },
+                };
+                const request = { input, route, sample, clock: fit.value, checkedAt: now };
+                expect(verifyLearningWindow({ ...request, route: { ...route, layout: "unknown" } }).route).toBe(
+                    "unknown"
+                );
+                expect(verifyLearningWindow({ ...request, sample: i === 0 ? mixed! : clean! }).route).toBe("unknown");
+                return verifyLearningWindow(request);
+            });
+            const options = {
+                store: fx.store,
+                project: fx.project,
+                meeting: "later",
+                model: "fixture-model",
+                owners: [{ name: "Alice Example" }, { name: "Bob Example" }],
+                policy: "verified" as const,
+                proofs,
+            };
+            const { learningSnapshot } = await import("./modes/learning");
+            const archived = readVoiceLibrary();
+            archived.merges.push({
+                at: "2100-01-01T10:00:00Z",
+                token: "future",
+                name: "Shared Example",
+                people: [{ name: "Alice Example" }, { name: "Bob Example" }],
+            });
+            const historical = learningSnapshot({
+                ...options,
+                view: archived,
+                asOf: now,
+                journals: fx.journal.read(fx.meeting.id),
+            });
+            expect(historical.view.merges).toEqual([]);
+            expect(historical.support.profiles.map((row) => row.ids)).toEqual([[clean!.id], []]);
+            const before = readLearningSnapshot(options);
+            const prediction = voiceLabeler.meetingPredictionVoices({
+                record: fx.meeting,
+                project: fx.project,
+                scope: "project",
+                people: options.owners.map((owner) => owner.name),
+                view: before.voiceLibrary(),
+            });
+            expect(prediction.store.people["Alice Example"]?.samples.map((s) => s.fromSec)).toEqual([0]);
+            before.view.library.samples.length = 0;
+            expect(before.support.profiles.map((row) => row.ids)).toEqual([[clean!.id], []]);
+            expect(before.excluded).toContainEqual({ id: mixed!.id, reason: "mixed" });
+            expect(readLearningSnapshot({ ...options, policy: "meeting-only" }).view.library.samples).toEqual([]);
+            expect(readLearningSnapshot({ ...options, policy: "current" }).view.library.samples).toHaveLength(2);
+            expect(readLearningSnapshot({ ...options, proofs: [] }).view.library.samples).toEqual([]);
+            expect(readLearningSnapshot({ ...options, model: "other" }).view.library.samples).toEqual([]);
+            expect(
+                readLearningSnapshot({
+                    ...options,
+                    proofs: options.proofs.map((row) => ({ ...row, checkedAt: "2100-01-01T10:00:00Z" })),
+                }).view.library.samples
+            ).toEqual([]);
+            await fx.journal.revert({ meeting: fx.meeting.id, token, actor: person });
+            expect(readLearningSnapshot(options).view.library.samples).toEqual([]);
+            expect(before.voiceLibrary().library.samples.map((sample) => sample.id)).toEqual([clean!.id]);
+            expect(readVoiceLibrary().library.receipts).toHaveLength(2);
+        } finally {
+            fx.restore();
+        }
+    });
+
     test("T6 a confirmed relay labels its clip, while only the direct clean window supplies a later match", async () => {
         const fx = await voiceAnswerFixture(undefined, [
             speakerRange("i4", 0, { toSec: 4 }),

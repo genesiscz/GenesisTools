@@ -835,6 +835,12 @@ describe("a line of a recording a join absorbed", () => {
         const { kept, learned } = await repeatedLine();
         const saved = readVoiceLibrary().library.samples.find((s) => s.id === learned.id)!;
         expect(sourceClockMs(saved.source)).toBe(654273);
+        const { copyVoiceView } = await library();
+        const copy = copyVoiceView(readVoiceLibrary());
+        expect(copy.library.samples.map((sample) => sample.id)).toEqual([learned.id, repeatId]);
+        expect(copy.library.receipts.map((row) => row.kind === "learn" && row.id)).toEqual([learned.id, repeatId]);
+        expect(sourceClockMs(copy.library.samples[0]!.source)).toBe(654273);
+        expect(sourceClockMs(copy.library.samples[1]!.source)).toBe(0);
         const otherKey = SafeJSON.stringify(["entry-v1", "source-later-fixture", "line-9"]);
         const joinedLine = (fromSec: number, toSec: number) => ({
             ...sourceForVoicePrint({ ...before, meeting: kept.id, fromSec, toSec }, kept.id, otherKey),
