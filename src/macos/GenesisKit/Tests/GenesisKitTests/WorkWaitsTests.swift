@@ -571,6 +571,17 @@ extension WorkWaitsTests {
         XCTAssertEqual(WorkSessionPicker.people(["dana", "alice", "Dana", "bob", "alice", "dana"]), ["dana", "alice", "bob"])
     }
 
+    /// Two sessions whose ids share their first eight characters are two rows, each picked by its whole id.
+    func testThePickerListsTwoSessionsThatShareTheirShortId() {
+        let first = WorkSessionValue(sessionId: "55555555-aaaa-4bbb-8ccc-000000000005", harness: "codex",
+                                     title: "Plant the beds", project: "App", live: false, projects: ["App"])
+        let second = WorkSessionValue(sessionId: "55555555-aaaa-4bbb-8ccc-000000000006", harness: "codex",
+                                      title: "Water the beds", project: "App", live: false, projects: ["App"])
+        let rows = WorkSessionPicker.choices(sessions: [first, second], people: [], current: nil, project: "App",
+                                             query: "").rows.filter { $0.group == .sessions }
+        XCTAssertEqual(Set(rows.compactMap(\.value)), [first.sessionId, second.sessionId])
+    }
+
     /// Up, Down and Return in a window that never becomes key: Return with nothing typed picks nothing, typing finds a
     /// session, Return picks it, and the assignee edit it makes sends the whole session id to the source.
     func testThePickerPicksWithTheKeysAndAPickedSessionIsSentAsTheAssignee() async throws {

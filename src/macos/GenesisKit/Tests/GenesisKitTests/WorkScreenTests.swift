@@ -1516,6 +1516,8 @@ extension WorkScreenTests {
         XCTAssertEqual(split(508, lead: 450, trail: 120, least: 80), [380, 120],
                        "small facts stay whole and the title takes the rest")
         XCTAssertEqual(split(208, lead: 450, trail: 300, least: 120), [80, 120], "a narrow line keeps the facts' least")
+        XCTAssertEqual(split(100, lead: 450, trail: 300, least: 120), [0, 92],
+                       "a line narrower than the facts' least gives them the room, never more")
         XCTAssertEqual(split(400, lead: 900, trail: 0, least: 0), [400, 0], "a row with no facts gives the title the line")
     }
 

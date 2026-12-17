@@ -89,7 +89,7 @@ public struct WorkSessionFace: Equatable, Sendable {
             return named(actor.sessionTitle ?? harness, kind: .name)
         }
         return session(harness: actor.harness, id: id, title: actor.sessionTitle, model: actor.model,
-                       row: sessions.first { $0.sessionId == id })
+                       row: sessions.first { $0.sessionId == id }, whole: true)
     }
 
     private static func words(_ value: String, _ sessions: [WorkSessionValue]) -> Self {
@@ -104,7 +104,7 @@ public struct WorkSessionFace: Equatable, Sendable {
         // A row of the sessions read by its whole id first: an id that is no UUID ("s-plain") is a session too.
         let exact = sessions.first { $0.sessionId.lowercased() == text.lowercased() }
         if exact != nil || Pattern.sessionId.matches(text) {
-            return session(harness: nil, id: text, title: nil, model: nil, row: exact)
+            return session(harness: nil, id: text, title: nil, model: nil, row: exact, whole: true)
         }
         if let parts = Pattern.sessionLabel.groups(text), parts.count == 2 {
             let harness = parts[0], shortId = parts[1]
@@ -113,7 +113,7 @@ public struct WorkSessionFace: Equatable, Sendable {
             }
             // Two sessions that share the short id: the label names neither for sure, so no row lends its title or id.
             return session(harness: harness, id: shortId, title: nil, model: nil,
-                           row: matches.count == 1 ? matches.first : nil)
+                           row: matches.count == 1 ? matches.first : nil, whole: false)
         }
         return named(text, kind: .name)
     }
@@ -122,8 +122,9 @@ public struct WorkSessionFace: Equatable, Sendable {
         Self(kind: kind, name: text, text: text, label: text)
     }
 
+    /// `whole` says `id` is a whole session id (a stamp's, a UUID or a row's), not the short id of a worker label.
     private static func session(harness: String?, id: String, title: String?, model: String?,
-                                row: WorkSessionValue?) -> Self {
+                                row: WorkSessionValue?, whole: Bool) -> Self {
         let harness = harness ?? row?.harness
         // The harness has its name before the sessions read ends, and for a session that no read knows.
         let harnessLabel = row?.harnessLabel ?? harness.flatMap(harnessName)
@@ -136,7 +137,7 @@ public struct WorkSessionFace: Equatable, Sendable {
                     text: said.map { "\($0) \(shortId)" } ?? shortId,
                     label: harness.map { "\($0) \(shortId)" } ?? shortId,
                     harness: harness, harnessLabel: harnessLabel, shortId: shortId,
-                    sessionId: row?.sessionId ?? (id.count > 8 ? id : nil), title: title,
+                    sessionId: row?.sessionId ?? (whole ? id : nil), title: title,
                     model: model ?? row?.model, project: row?.project, live: row?.live, lastAt: row?.lastAt)
     }
 

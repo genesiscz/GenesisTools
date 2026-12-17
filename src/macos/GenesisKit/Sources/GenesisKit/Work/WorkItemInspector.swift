@@ -996,12 +996,13 @@ struct WorkHistoryDay: Identifiable, Equatable {
 
     /// The exact moment of an event and how long ago it was: "Wednesday 9 December 2026, 17:48 (5 min ago)". Past two
     /// weeks the day says it all.
-    static func exact(_ date: Date, now: Date, calendar: Calendar) -> String {
+    /// `withAge` false leaves the age out: a tooltip that is drawn again only at midnight would keep "5 min ago" all day.
+    static func exact(_ date: Date, now: Date, calendar: Calendar, withAge: Bool = true) -> String {
         let parts = calendar.dateComponents([.weekday, .day, .month, .year], from: date)
         let day = "\(WorkDateWords.weekdays[(parts.weekday ?? 1) - 1]) \(parts.day ?? 0) "
             + "\(WorkDateWords.monthNames[(parts.month ?? 1) - 1]) \(parts.year ?? 0)"
         let moment = "\(day), \(WorkDateWords.clock(date, calendar: calendar))"
-        guard WorkDateWords.distance(date, isDay: false, now: now, calendar: calendar) != nil else { return moment }
+        guard withAge, WorkDateWords.distance(date, isDay: false, now: now, calendar: calendar) != nil else { return moment }
         return "\(moment) (\(WorkDateWords.relative(date, isDay: false, now: now, calendar: calendar)))"
     }
 }
@@ -1125,7 +1126,10 @@ private struct WorkHistoryClock: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .fixedSize()
-                .instantTooltip(WorkHistoryDay.exact(date, now: context.date, calendar: .work))
+                // An age in minutes or hours is right only while the clock counts minutes; an age in days holds until
+                // midnight, when the clock draws again.
+                .instantTooltip(WorkHistoryDay.exact(date, now: context.date, calendar: .work,
+                                                     withAge: minutely || !Calendar.work.isDate(date, inSameDayAs: context.date)))
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)
