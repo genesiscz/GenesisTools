@@ -187,6 +187,35 @@ A sampling preview supplies `resources.turns.request` and `resources.sampling`. 
 can inspect the anonymous evidence. Only a separate, calibrated `resources.turns.project` can offer
 a mapping to the evidence rule. See [the decision](../../docs/adr/0068-meetings-anonymous-turns.md).
 
+### Comparing local and delegated computation
+
+The private `placement` benchmark runs the same invented fixture in the process and across a
+local pipe. It opens no listener. It accepts no meeting ID, recording, account or model URL.
+Use a fresh private home inside a temporary directory. Both the manifest and the receipt are local.
+
+```sh
+run_dir=$(mktemp -d)
+mkdir "$run_dir/fixture"
+for first in local pipe; do
+    printf '{"fixture":"placement-v1","first":"%s"}\n' "$first" > "$run_dir/$first.json"
+    TMPDIR="$run_dir/" HOME="$run_dir/fixture" GENESIS_TOOLS_HOME="$run_dir/fixture" \
+        bun --no-env-file scripts/benchmarks/meetings/regression.ts placement \
+        --manifest "$run_dir/$first.json" --out "$run_dir/$first-result.json"
+done
+```
+
+Compare the semantic hashes and the rollback result before interpreting timings. The byte counts
+cover serialized request and reply payloads. Parent CPU and process peak memory are separate from
+the worker's cumulative CPU and peak memory. A partial document must remain partial. The ranking
+fixture can select supplied excerpts only and cannot invent an action owner or change a citation.
+The normal finish path continues to run locally. See [the decision](../../docs/adr/0069-meetings-inference-recovery.md).
+
+A display change can pass a prior verified analysis and a subrange to the private preview.
+The subrange must match the original samples, recording, piece, track, channel, presentation and clock.
+For an independent comparison across disjoint windows, [RecordingAssignment](lib/engine/diarization/RecordingAssignment.ts)
+keeps competing voices apart and discards temporary vectors on disposal. A refusal to join a
+group is an abstention. Report the refusal reasons alongside any gain in continuity.
+
 ### Changing one engine implementation locally
 
 The [mode recipes](lib/engine/modes/index.ts) are immutable selections. The [parts table](lib/engine/modes/parts.ts)
