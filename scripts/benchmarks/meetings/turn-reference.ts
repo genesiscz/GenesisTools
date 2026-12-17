@@ -37,6 +37,13 @@ export async function probeTurnBackends(
     const control = ordered.find((row) => row.adapter === "sherpa")?.result.runtime;
     for (const { adapter, result } of ordered) {
         const runtime = result.runtime;
+        if (
+            runtime &&
+            ((adapter === "windowed" && runtime.settings.origin !== request.pcm.address.fromSample) ||
+                (adapter === "frame-aware") !== (result.overlapWarnings !== undefined))
+        ) {
+            throw new Error("Unbound acoustic comparison inputs");
+        }
         if (!runtime || !control) {
             continue;
         }
@@ -44,10 +51,7 @@ export async function probeTurnBackends(
         if (
             control.segmentationDigest !== runtime.segmentationDigest ||
             (adapter === "sherpa-wespeaker") === sameEncoder ||
-            (adapter === "windowed" && runtime.settings.origin !== request.pcm.address.fromSample) ||
-            ((adapter === "frame-aware" || adapter === "constrained") &&
-                control.nativeDigest !== runtime.nativeDigest) ||
-            (adapter === "frame-aware") !== (result.overlapWarnings !== undefined)
+            ((adapter === "frame-aware" || adapter === "constrained") && control.nativeDigest !== runtime.nativeDigest)
         ) {
             throw new Error("Unexpected acoustic comparison inputs");
         }
