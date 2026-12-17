@@ -75,7 +75,7 @@ function compare(target: Target, record: MeetingRecord) {
             continue;
         }
         const support = parsed.data;
-        const id = sha256Json([support.scope, support.policy, support.digest]);
+        const id = sha256Json([support.scope, support.policy, support.model, support.space, support.digest]);
         const current = revisions.get(id) ?? currentProfileDigest(view, support);
         revisions.set(id, current);
         if (current !== support.digest) {

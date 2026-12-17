@@ -210,6 +210,54 @@ test("T6 a human correction retires the dependent rival suggestion and leaves di
     ]);
 });
 
+test("X6 never shares a comparison between different model or channel evidence", async () => {
+    const { readLearningSnapshot } = await import("./engine/learning/profile-view");
+    const { compareCorrections } = await import("./engine/learning/correction-draft");
+    const store = new MeetingStore();
+    const project = "orchard";
+    const name = "Orchid Example";
+    const start = "2026-10-02T08:00:00Z";
+    add(name, "early", [1, 0]);
+    const { id: meeting } = await store.create(
+        { title: "One voice", start, createdBy: "new", project },
+        { command: "fixture", change: "meeting" }
+    );
+    const { support } = readLearningSnapshot({
+        store,
+        project,
+        meeting,
+        model: "fixture",
+        policy: "current",
+        owners: [{ name }],
+        proofs: [],
+    });
+    const space = { seat: "mic", track: "source-mic", dimension: 2 };
+    await store.update(meeting, { command: "fixture", change: "same prior digest" }, (record) => {
+        record.items = [
+            { ...support, space },
+            { ...support, space, model: "another-model" },
+            { ...support, space: { ...space, track: "mic-raw" } },
+            { ...support, space, digest: "0".repeat(64) },
+        ].map((learning, index) =>
+            meetingItemSchema.parse({
+                id: `i${index + 1}`,
+                kind: "speaker-range",
+                label: "Voice",
+                fromSec: index * 4,
+                toSec: index * 4 + 3,
+                status: "suggested",
+                speaker: name,
+                suggestedAt: start,
+                rules: [MeetingRule.VoiceEmbedding],
+                evidence: { learning },
+            })
+        );
+    });
+    const preview = compareCorrections({ store, meeting });
+    expect(preview.changes.map((change) => change.item)).toEqual(["i2", "i3"]);
+    expect(preview.unavailable).toEqual(["i4"]);
+});
+
 test("X6 stale profile flags, private preparation, and an explicit current withdrawal through Undo", async () => {
     const { readLearningSnapshot } = await import("./engine/learning/profile-view");
     const { applyCorrectionDraft, compareCorrections, prepareCorrectionDraft } = await import(
