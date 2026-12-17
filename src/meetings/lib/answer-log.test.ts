@@ -9,6 +9,7 @@ import {
     ANSWER_LOG_FILE,
     type AnswerEvent,
     appendAnswerEvent,
+    appendAnswerEvents,
     readAnswerEvents,
     runningRound,
     subscribeAnswers,
@@ -88,10 +89,18 @@ describe("answer log", () => {
         );
         const path = join(store.folder(record.id), ANSWER_LOG_FILE);
         appendAnswerEvent(path, { event: "round-start", at, pid: process.pid, open: 1 });
+        // The journal writes its rejection before the subscription starts, so no write races the subscription's
+        // deadline (a journal slower than the deadline on a loaded Mac failed this test). The subscriber reads the
+        // rejection from the file (fromStart), and the next round, which it appends, before the deadline.
+        await new DecisionJournal({ store, ledger: () => undefined }).apply({
+            meeting: record.id,
+            action: { kind: "reject", items: ["i1"] },
+            actor: { kind: "agent", harness: "fixture", session: null },
+        });
         const events: string[] = [];
         const done = subscribeAnswers({
             path,
-            fromStart: false,
+            fromStart: true,
             timeoutMs: 500,
             follow: true,
             diagnostic: () => undefined,
@@ -104,11 +113,6 @@ describe("answer log", () => {
                     appendAnswerEvent(path, { event: "round-end", at, reason: "done", asked: 1, open: 0 });
                 }
             },
-        });
-        await new DecisionJournal({ store, ledger: () => undefined }).apply({
-            meeting: record.id,
-            action: { kind: "reject", items: ["i1"] },
-            actor: { kind: "agent", harness: "fixture", session: null },
         });
         expect(await done).toBe(2);
         expect(events).toContain("questions-rejected");
@@ -196,6 +200,24 @@ describe("answer log", () => {
         expect(events).toEqual(["round-start", "answered", "round-end"]);
     });
 
+    test("without follow, a line after the round's end in the same read is not printed", async () => {
+        const path = logFile([{ event: "round-start", at, pid: process.pid, open: 1 }]);
+        const events: string[] = [];
+        const done = subscribeAnswers({
+            path,
+            fromStart: false,
+            timeoutMs: 5000,
+            write: (line) => events.push(SafeJSON.parse(line, { jsonl: true }).event),
+        });
+        appendAnswerEvents(path, [
+            { event: "round-end", at, reason: "done", asked: 0, open: 1 },
+            { event: "round-start", at, pid: process.pid, open: 1 },
+        ]);
+
+        expect(await done).toBe(0);
+        expect(events).toEqual(["round-start", "round-end"]);
+    });
+
     test("a listener that is gone without a round-end is reported as an aborted round", async () => {
         const path = logFile([{ event: "round-start", at, pid: 424242, open: 1 }]);
         const lines: string[] = [];
@@ -215,15 +237,20 @@ describe("answer log", () => {
     test("--follow stays up across empty rounds until the timeout", async () => {
         const path = logFile([{ event: "round-start", at, pid: process.pid, open: 1 }]);
         const events: string[] = [];
+        // The last batch holds the whole next round, appended when the first round ends: every line is on disk before
+        // the deadline, which reads it, so a late file watch or poll on a loaded Mac cannot leave a round unread.
         const next: AnswerEvent[][] = [
             [answered("i1", "alpha"), { event: "round-end", at, reason: "done", asked: 1, open: 1 }],
-            [{ event: "round-start", at, pid: process.pid, open: 1 }],
-            [answered("i2", "beta"), { event: "round-end", at, reason: "done", asked: 1, open: 0 }],
+            [
+                { event: "round-start", at, pid: process.pid, open: 1 },
+                answered("i2", "beta"),
+                { event: "round-end", at, reason: "done", asked: 1, open: 0 },
+            ],
         ];
         const code = await subscribeAnswers({
             path,
             fromStart: false,
-            timeoutMs: 1500,
+            timeoutMs: 500,
             follow: true,
             write: (line) => {
                 const event = SafeJSON.parse(line, { jsonl: true }).event;

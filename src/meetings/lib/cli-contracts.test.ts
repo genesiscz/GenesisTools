@@ -113,6 +113,21 @@ test("missing meeting names only the searched store; locate is the explicit sear
         store: scratch,
         setting: `GENESIS_TOOLS_HOME=${scratchHome}`,
     });
+    // A busy Mac stalls the walk between folders: the answer never depends on how long the walk took (a clock bound
+    // once read a loaded Mac's stall as "no store holds it").
+    let clock = 0;
+    const stalled = spyOn(performance, "now").mockImplementation(() => {
+        clock += 1000;
+        return clock;
+    });
+    try {
+        expect(locateMeeting({ ref: scratchOnly, root: ordinary, ...locations })).toEqual({
+            store: scratch,
+            setting: `GENESIS_TOOLS_HOME=${scratchHome}`,
+        });
+    } finally {
+        stalled.mockRestore();
+    }
     expect(locateMeeting({ ref: "absent", root: ordinary, ...locations })).toBeUndefined();
     expect(locateMeeting({ ref: "2026-11", root: scratch, ...locations })).toBeUndefined();
     // The scan is bounded: a store nested deeper than a session home is never walked to.

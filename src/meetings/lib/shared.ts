@@ -44,15 +44,15 @@ const skipScratchChildren = new Set([
 ]);
 
 /**
- * The scratch scan runs on a miss, also inside the service's request, so it is bounded: a session home sits a few
- * folders deep, and the walk stops after this many folders or milliseconds and reports no store.
+ * The scratch scan behind `meetings locate` is bounded: a session home sits a few folders deep, and the walk stops
+ * after this many folders and reports no store. The bound counts folders, never time: a clock bound read a busy Mac's
+ * stall as "no store holds it" for a store that was there.
  */
-const SCRATCH_SCAN = { maxDepth: 8, maxFolders: 5000, maxMs: 100 } as const;
+const SCRATCH_SCAN = { maxDepth: 8, maxFolders: 5000 } as const;
 
 function scratchStoreWith(ref: string, roots: string[]): string | undefined {
-    const deadline = performance.now() + SCRATCH_SCAN.maxMs;
     let folders = 0;
-    const spent = () => ++folders > SCRATCH_SCAN.maxFolders || performance.now() > deadline;
+    const spent = () => ++folders > SCRATCH_SCAN.maxFolders;
 
     for (const cwd of roots) {
         if (!existsSync(cwd)) {
@@ -74,7 +74,7 @@ function scratchStoreWith(ref: string, roots: string[]): string | undefined {
         }
     }
 
-    if (folders > SCRATCH_SCAN.maxFolders || performance.now() > deadline) {
+    if (folders > SCRATCH_SCAN.maxFolders) {
         log.debug({ ref, folders }, "the scratch store scan stopped at its bound");
     }
 }
