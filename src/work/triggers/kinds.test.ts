@@ -5,6 +5,7 @@ import { dateKind } from "./date";
 import { type GitHubPrView, githubPrKind } from "./github-pr";
 import { gitlabMrKind } from "./gitlab-mr";
 import { TRIGGER_KINDS } from "./index";
+import { readOnce } from "./read";
 
 const NOW = new Date(2026, 11, 9, 12, 0);
 const ctx = () => ({ now: NOW, signal: new AbortController().signal });
@@ -118,6 +119,25 @@ describe("the trigger kinds", () => {
             fired: { text: "owner/repo#42 was approved by Alice" },
         });
 
+        // Without a user the review as a whole decides; one approval counts only where the repository requires none.
+        const approvedOn = (reviewDecision: string, latestReviews: GitHubPrView["latestReviews"]) => {
+            const kind = githubPrKind({
+                pr: async () => ({ state: "OPEN", headRefOid: sha, reviewDecision, latestReviews, ci: null }),
+            });
+            return kind.observe(def(kind, url, "approved"), null, ctx());
+        };
+        const bob = { login: "bob", state: "APPROVED" };
+        expect(await approvedOn("REVIEW_REQUIRED", [bob])).toMatchObject({ fired: null });
+        expect(await approvedOn("", [bob, { login: "carol", state: "CHANGES_REQUESTED" }])).toMatchObject({
+            fired: null,
+        });
+        expect(await approvedOn("APPROVED", [bob])).toMatchObject({
+            fired: { text: "owner/repo#42 was approved by bob" },
+        });
+        expect(await approvedOn("APPROVED", [])).toMatchObject({
+            fired: { text: "owner/repo#42 was approved by its reviewers" },
+        });
+
         state = "MERGED";
         expect(await github().observe(def(github(), url, "merged"), null, ctx())).toMatchObject({
             fired: { event: "merged", text: "owner/repo#42 was merged" },
@@ -140,6 +160,19 @@ describe("the trigger kinds", () => {
         });
         const mr = "https://gitlab.example.com/group/proj/-/merge_requests/17";
         expect(await gitlab.observe(def(gitlab, mr, "approved"), null, ctx())).toMatchObject({ fired: null });
+        // Without a user the MR's own rules must be met: one approval of two required waits.
+        const approvedBy = (approved: boolean, approvedBy: string[]) => {
+            const kind = gitlabMrKind({
+                host: () => "https://gitlab.example.com",
+                mr: async () => ({ state: "opened", sha: "c", pipeline: null }),
+                approvals: async () => ({ approved, approvedBy }),
+            });
+            return kind.observe(def(kind, mr, "approved"), null, ctx());
+        };
+        expect(await approvedBy(false, ["bob"])).toMatchObject({ fired: null });
+        expect(await approvedBy(true, ["bob", "carol"])).toMatchObject({
+            fired: { text: "group/proj!17 was approved by bob, carol" },
+        });
         expect(await gitlab.observe(def(gitlab, mr, "merged"), null, ctx())).toMatchObject({
             fired: { text: "group/proj!17 was merged" },
         });
@@ -238,5 +271,41 @@ describe("the trigger kinds", () => {
         });
         controller.abort();
         await expect(pending).rejects.toThrow("too long");
+    });
+
+    test("a day whose midnight a clock change skips starts at its first moment; a skipped time stays refused", async () => {
+        const zone = process.env.TZ;
+        // Chile moved its clocks from 00:00 to 01:00 on 2022-09-11.
+        process.env.TZ = "America/Santiago";
+
+        try {
+            expect(await dateKind.normalize("2022-09-11")).toMatchObject({ ok: true, target: "2022-09-11" });
+            const at = (now: Date) => dateKind.observe(def(dateKind, "2022-09-11", "reached"), null, { ...ctx(), now });
+            expect(await at(new Date(2022, 8, 10, 23, 30))).toMatchObject({ ok: true, fired: null });
+            expect(await at(new Date(2022, 8, 11, 1, 0))).toMatchObject({ fired: { event: "reached" } });
+            expect(await dateKind.normalize("2022-09-11T00:30")).toMatchObject({ ok: false });
+        } finally {
+            if (zone === undefined) {
+                delete process.env.TZ;
+            } else {
+                process.env.TZ = zone;
+            }
+        }
+    });
+
+    test("readOnce drops a read whose signal aborted first, and keeps a settled one", async () => {
+        let reads = 0;
+        const once = readOnce<number>(1_000);
+        const stalled = new AbortController();
+        void once("a", () => new Promise<number>(() => reads++), stalled.signal);
+        stalled.abort();
+        await once("a", async () => ++reads);
+        expect(reads).toBe(2);
+
+        const done = new AbortController();
+        await once("b", async () => ++reads, done.signal);
+        done.abort();
+        await once("b", async () => ++reads);
+        expect(reads).toBe(3);
     });
 });
