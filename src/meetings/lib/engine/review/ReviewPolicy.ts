@@ -18,6 +18,6 @@ export interface ReviewRequest {
 
 export interface ReviewPolicy {
     readonly material: boolean;
-    asked(previous: MeetingItem[], taken: MeetingItem[]): Set<string>;
+    asked(previous: MeetingItem[], taken: MeetingItem[], context: QuestionContext): Set<string>;
     schedule(request: ReviewRequest): ReviewReport | undefined;
 }

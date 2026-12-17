@@ -1,5 +1,5 @@
 import { sha256Json } from "@genesiscz/utils/hash";
-import type { MeetingItem } from "@genesiscz/utils/meetings/record";
+import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { importanceOf } from "@genesiscz/utils/transcribe/importance";
 import { labelsOf, numberOf } from "../../question-select";
 import {
@@ -11,7 +11,7 @@ import {
     reviewEvidenceOf,
     reviewTargetBounds,
 } from "../../questions";
-import { speakerScoresOf } from "../../speaker-scores";
+import { RecurringReview, reviewTargetVersion, voiceReviewScope } from "./RecurringReview";
 
 export const REVIEW_DEFERRAL_REASONS = ["budget", "priority", "low-consequence", "already-resolved"] as const;
 export type ReviewDeferralReason = (typeof REVIEW_DEFERRAL_REASONS)[number];
@@ -21,7 +21,7 @@ export interface ReviewDeferral {
     targetIds: string[];
 }
 
-interface ReviewQueueEntry {
+export interface ReviewQueueEntry {
     targets: Set<string>;
     question: NewQuestion;
     evidence: ReviewQuestionEvidence;
@@ -29,36 +29,9 @@ interface ReviewQueueEntry {
     hypothesis?: string;
 }
 
-/** A confidence-only refresh does not create independent evidence or justify another interruption. */
-function reviewTargetVersion(item: MeetingItem): string {
-    const address = [
-        "fromSec" in item ? [item.fromSec, item.toSec] : "atSec" in item ? item.atSec : null,
-        item.evidence?.endSec,
-        item.evidence?.transcriptLine,
-        item.evidence?.sourceRevision,
-        item.evidence?.trackId,
-    ];
-    const support = [item.evidence?.reason, item.evidence?.reviewOnly, [...item.rules].sort()];
-    const claim =
-        item.kind === "speaker-range"
-            ? [
-                  item.label,
-                  item.speaker,
-                  item.voices,
-                  item.segments,
-                  [...(item.candidates ?? [])].sort(),
-                  speakerScoresOf(item)
-                      .map(({ speaker, evidence }) => sha256Json([speaker, evidence.map(sha256Json).sort()]))
-                      .sort(),
-              ]
-            : item.kind === "term"
-              ? [item.heard, item.proposed, item.meaning, item.quote, item.scope, item.reach, item.evidence?.context]
-              : [];
-    return sha256Json([item.kind, address, support, claim]);
-}
-
 /** Keep live and unchanged questions covered. A retired or skipped opt-in question can ask on new evidence. */
-export function previouslyAskedReviewTargets(items: readonly MeetingItem[]): Set<string> {
+export function previouslyAskedReviewTargets(items: readonly MeetingItem[], record?: MeetingRecord): Set<string> {
+    let scope: string | undefined;
     const targets = new Map(items.map((item) => [item.id, item]));
     const versions = new Map<string, string>();
     const covered = new Set<string>();
@@ -67,7 +40,23 @@ export function previouslyAskedReviewTargets(items: readonly MeetingItem[]): Set
             continue;
         }
 
-        const prior = reviewEvidenceOf(question)?.versions;
+        const review = reviewEvidenceOf(question);
+        const prior = review?.versions;
+        if (record && review?.voice) {
+            scope ??= voiceReviewScope(record);
+        }
+        if (review?.voice && review.voice.scope === scope) {
+            for (const peer of review.voice.related) {
+                const target = targets.get(peer.targetId);
+                if (
+                    target?.status === "suggested" &&
+                    !target.decision &&
+                    reviewTargetVersion(target) === peer.version
+                ) {
+                    covered.add(peer.targetId);
+                }
+            }
+        }
         for (const id of question.decides) {
             const target = targets.get(id);
             if (question.status !== "rejected" || !prior?.[id] || target?.status !== "suggested" || target.decision) {
@@ -116,11 +105,12 @@ function reviewHypothesis(question: NewQuestion, targets: readonly MeetingItem[]
     return sha256Json([[...new Set(hypotheses)].sort(), [...question.choices].sort()]);
 }
 
-function rankReview(question: NewQuestion, consequential: boolean, representative?: NewQuestion["clip"]): number {
+function rankReview(question: NewQuestion, evidence: ReviewQuestionEvidence): number {
+    const { consequential, representative } = evidence;
     const seconds = representative ? representative.toSec - representative.fromSec : question.toSec - question.fromSec;
     const impact = Math.max(1, numberOf(question, "impact"));
     const uncertainty = 1 - (question.confidence ?? 0.5);
-    const reach = 1 + Math.log2(Math.max(1, question.decides.length));
+    const reach = 1 + Math.log2(Math.max(1, question.decides.length + (evidence.voice?.related.length ?? 0)));
     const benefit = (uncertainty * impact * reach) / Math.max(1, seconds);
     return Number(consequential) + benefit / (1 + benefit);
 }
@@ -207,9 +197,10 @@ export function selectReviewQuestions(
     }
 
     // Finalize once per group. Rebuilding the whole list for each duplicate is quadratic.
+    const represented = options.context && new RecurringReview(options.context, byId).arrange(queue);
     for (const { question, evidence, targets } of queue) {
         question.decides = [...targets];
-        evidence.rank = rankReview(question, evidence.consequential, evidence.representative);
+        evidence.rank = rankReview(question, evidence);
     }
     queue.sort((a, b) => b.evidence.rank - a.evidence.rank || a.question.fromSec - b.question.fromSec);
     const questions: NewQuestion[] = [];
@@ -218,6 +209,10 @@ export function selectReviewQuestions(
     const selected = new Map<ReviewQueueEntry, number>();
     for (const row of queue) {
         const { question, evidence } = row;
+        if (represented?.has(row)) {
+            deferred.push({ reason: "priority", targetIds: question.decides });
+            continue;
+        }
         const targetIds = question.decides.filter((id) => !covered.has(id));
         if (targetIds.length === 0) {
             question.decides = [];
@@ -254,7 +249,7 @@ export function selectReviewQuestions(
             }
         }
         question.decides = targetIds;
-        evidence.rank = rankReview(question, evidence.consequential, evidence.representative);
+        evidence.rank = rankReview(question, evidence);
         const priority = Math.min(3, Math.max(1, Math.ceil(evidence.rank * 3)));
         const outsideBudget = question.group === "words";
         if (!outsideBudget && !evidence.consequential && (priority < (options.minPriority ?? 0) || remaining <= 0)) {

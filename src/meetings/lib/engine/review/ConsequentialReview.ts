@@ -4,8 +4,8 @@ import type { ReviewPolicy, ReviewRequest } from "./ReviewPolicy";
 
 export class ConsequentialReview implements ReviewPolicy {
     readonly material = true;
-    asked(_previous: MeetingItem[], taken: MeetingItem[]) {
-        return previouslyAskedReviewTargets(taken);
+    asked(_previous: MeetingItem[], taken: MeetingItem[], context: ReviewRequest["context"]) {
+        return previouslyAskedReviewTargets(taken, context.recording?.record);
     }
     schedule({ voiceQuestions, candidates, taken, words, context, budget, minPriority, ask }: ReviewRequest) {
         const { questions, ...deferrals } = selectReviewQuestions(
