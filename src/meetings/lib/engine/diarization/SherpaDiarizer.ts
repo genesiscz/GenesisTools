@@ -15,6 +15,7 @@ const receipt = z.object({
     segments,
     grouping: groupingMethod,
     nativeDigest: digest,
+    clipped: z.number().int().nonnegative().max(10000),
     frames: z
         .object({
             runtime: z.string().min(1),
@@ -213,6 +214,7 @@ export class SherpaDiarizer implements Diarizer {
                 });
                 return {
                     ...nativeSegments(pcm, segments),
+                    ...(result.data.clipped ? { clippedEnds: result.data.clipped } : {}),
                     ...(overlapWarnings ? { overlapWarnings: Object.freeze(overlapWarnings) } : {}),
                     runtime: {
                         backend: this.id,

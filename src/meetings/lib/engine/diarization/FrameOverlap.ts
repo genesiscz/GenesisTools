@@ -1,11 +1,11 @@
 import type { PhysicalSpan } from "../signal/VerifiedPcm";
+import { frameGeometry } from "./native-protocol";
 
 // Contract of the pinned pyannote 3.0 graph at 16 kHz. Frame indices are local to the network window.
 const size = 160_000;
 const advance = size / 2;
 const frames = 589;
-const stride = 270;
-const receptiveField = 991;
+const { stride, receptiveField } = frameGeometry;
 const classes = 7;
 
 interface FrameScores {

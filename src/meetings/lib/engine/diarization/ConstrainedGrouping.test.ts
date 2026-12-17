@@ -12,6 +12,28 @@ function turn(group: string, [from, to]: [number, number]): AnonymousTurn {
 const pair = [turn("9", [0, 2]), turn("2", [2, 4])];
 const same = () => [1, 0];
 
+test("only the pinned segmentation frame grid may end past the physical audio", async () => {
+    const { frameModelDigest, boundNativeTail } = await import("./native-protocol");
+    const length = 808000;
+    const raw = (end: number) => [{ start: 46.1, end, speaker: 3 }];
+    // Both observed final-frame centres on the 50.5 s probe. One was followed by another group's segment.
+    for (const last of [50.50409698486328, 50.52096939086914]) {
+        const original = [...raw(last), { start: 45, end: 49, speaker: 4 }];
+        const converted = boundNativeTail(original, length, frameModelDigest);
+        expect(converted.clipped).toBe(1);
+        expect(converted.bounded).toEqual([...raw(50.5), original[1]!]);
+        expect(original[0]!.end).toBe(last);
+        expect(() => boundNativeTail(raw(last), length, "different")).toThrow();
+    }
+    expect(boundNativeTail(raw(49), length, "different").clipped).toBe(0);
+    for (const end of [50.501, 50.53784375, 51]) {
+        expect(() => boundNativeTail(raw(end), length, frameModelDigest)).toThrow();
+    }
+    expect(() =>
+        boundNativeTail([{ start: 50.5, end: 50.52096939086914, speaker: 2 }], length, frameModelDigest)
+    ).toThrow();
+});
+
 describe("time-addressed overlap warnings before speaker grouping", () => {
     const mask = (hits: [number, number][]) => {
         const data = new Float32Array(589 * 7).fill(-20);

@@ -5,6 +5,7 @@ export const settings = Object.freeze({ clustering, minDurationOn: 0.3, minDurat
 
 // The interpretation of the seven scores, frame stride and receptive field are model-specific.
 export const frameModelDigest = "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079";
+export const frameGeometry = Object.freeze({ stride: 270, receptiveField: 991 });
 export const groupingMethod = z.enum(["native", "constrained", "frame-aware"]);
 export const segments = z
     .array(
@@ -15,6 +16,33 @@ export const segments = z
         })
     )
     .max(10000);
+
+/** A final analysis frame can begin inside the PCM but have its centre beyond the last sample.
+ * Only accept a known model's grid, within one sample of float32 timestamp error. */
+export function boundNativeTail(raw: z.infer<typeof segments>, length: number, model: string) {
+    const rate = 16000;
+    const { stride, receptiveField } = frameGeometry;
+    let clipped = 0;
+    const bounded = raw.map((segment) => {
+        const end = segment.end * rate;
+        if (Math.round(end) <= length) {
+            return segment;
+        }
+        const start = Math.round((end - receptiveField / 2) / stride) * stride;
+        if (
+            model !== frameModelDigest ||
+            start < 0 ||
+            start >= length ||
+            Math.abs(start + receptiveField / 2 - end) > 1 ||
+            Math.round(segment.start * rate) >= length
+        ) {
+            throw new RangeError("Native turn exceeds the verified route");
+        }
+        clipped++;
+        return { ...segment, end: length / rate };
+    });
+    return { bounded, clipped };
+}
 
 export function localTurns(raw: z.infer<typeof segments>) {
     return raw.map(({ start, end, speaker }) => ({

@@ -5,7 +5,14 @@ import { sha256File } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { acousticDigest, pcmDigest } from "../signal/VerifiedPcm";
 import { ConstrainedGrouping } from "./ConstrainedGrouping";
-import { frameModelDigest, groupingMethod, localTurns, segments as segmentSchema, settings } from "./native-protocol";
+import {
+    boundNativeTail,
+    frameModelDigest,
+    groupingMethod,
+    localTurns,
+    segments as segmentSchema,
+    settings,
+} from "./native-protocol";
 
 interface NativeModule {
     OfflineSpeakerDiarization: new (
@@ -71,7 +78,11 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     }
 
     const digest = pcmDigest(samples);
-    const segments = segmentSchema.parse(diarizer.process(samples));
+    const { bounded: segments, clipped } = boundNativeTail(
+        segmentSchema.parse(diarizer.process(samples)),
+        samples.length,
+        segmentationDigest
+    );
     const turns = localTurns(segments);
     const nativeDigest = acousticDigest(turns);
     if (grouping === "constrained" && turns.length) {
@@ -112,6 +123,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
         grouping,
         nativeDigest,
         frames,
+        clipped,
         version,
         segmentationDigest,
         embeddingDigest,
