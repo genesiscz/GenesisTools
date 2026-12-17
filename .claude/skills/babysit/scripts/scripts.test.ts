@@ -7160,8 +7160,16 @@ describe("brief stack", () => {
 });
 
 describe("merge-train gate and order", () => {
-    const reviewers = new Set(["eve-bot-lovinka", "coderabbitai[bot]"]);
-    const pr = (over: Partial<Pr> & { threads?: string[]; reviewer?: string; morePages?: boolean } = {}): Pr => ({
+    const reviewers = new Set(["fixture-reviewer", "fixture-rabbit[bot]"]);
+    const pr = (
+        over: Partial<Pr> & {
+            threads?: string[];
+            threadAuthor?: string;
+            reviewer?: string;
+            reviewBody?: string;
+            morePages?: boolean;
+        } = {}
+    ): Pr => ({
         number: 1,
         title: "fixture",
         isDraft: false,
@@ -7174,7 +7182,13 @@ describe("merge-train gate and order", () => {
         deletions: 1,
         reviews: {
             nodes: [
-                { author: { login: over.reviewer ?? "eve-bot-lovinka" }, state: "APPROVED", commit: { oid: "h1" } },
+                {
+                    id: "review-1",
+                    author: { login: over.reviewer ?? "fixture-reviewer" },
+                    state: "APPROVED",
+                    commit: { oid: "h1" },
+                    body: over.reviewBody,
+                },
             ],
             pageInfo: { hasPreviousPage: false },
         },
@@ -7182,13 +7196,14 @@ describe("merge-train gate and order", () => {
         reviewThreads: {
             nodes: (over.threads ?? []).map((body) => ({
                 isResolved: false,
-                comments: { nodes: [{ author: { login: "eve-bot-lovinka" }, body }] },
+                comments: { nodes: [{ author: { login: over.threadAuthor ?? "fixture-reviewer" }, body }] },
             })),
             pageInfo: { hasNextPage: over.morePages ?? false },
         },
         ...over,
     });
-    const rows = (prs: Pr[]) => trainRows(prs, { trunk: "master", reviewers });
+    const rows = (prs: Pr[], acknowledgedBodies?: Set<string>) =>
+        trainRows(prs, { trunk: "master", reviewers, acknowledgedBodies });
 
     test("a PR whose threads continue on a page the query did not read is incomplete, never ready", () => {
         expect(rows([pr()])[0]?.ready).toBe(true);
@@ -7204,6 +7219,45 @@ describe("merge-train gate and order", () => {
         expect(rows([pr({ threads: [major] })])[0]?.blocking).toBe(1);
     });
 
+    test("an undeclared comment never blocks, even when its words name a bug", () => {
+        const [row] = rows([pr({ threads: ["This bug is already fixed."] })]);
+        expect(row?.blocking).toBe(0);
+        expect(row?.ready).toBe(true);
+    });
+
+    test("a declared Major from an account outside the reviewer set is shown but does not block", () => {
+        const major = "_⚠️ Potential issue_ | _🟠 Major_\n\n**The lock is never released.**";
+        const [row] = rows([pr({ threads: [major], threadAuthor: "passer-by" })]);
+        expect(row?.severities).toEqual({ high: 1 });
+        expect(row?.blocking).toBe(0);
+        expect(row?.ready).toBe(true);
+    });
+
+    test("a Major finding a review keeps outside the diff blocks until that review is acknowledged", () => {
+        const newer = [
+            "## Review comments",
+            '<summary><img alt="Outside diff" src="x"> · 1</summary>',
+            "<ol>",
+            "<li><div><strong>The case is created in the wrong project.</strong></div>",
+            "<div><code>src/a.ts</code>, lines <code>661</code> · <strong>Data Integrity</strong> · <strong>Major</strong> · <strong>Quick win</strong></div>",
+            "</li>",
+            "</ol>",
+            "---",
+            "Prompt to fix all issues",
+        ].join("\n");
+        const [row] = rows([pr({ reviewBody: newer })]);
+        expect(row?.bodyFindings).toEqual(["review-1"]);
+        expect(row?.ready).toBe(false);
+        expect(rows([pr({ reviewBody: newer })], new Set(["review-1"]))[0]?.ready).toBe(true);
+
+        const older =
+            "<summary>⚠️ Outside diff range comments (1)</summary>\n\n`12-20`: _⚠️ Potential issue_ | _🟡 Minor_\n\n**A small thing.**";
+        expect(rows([pr({ reviewBody: older })])[0]?.ready).toBe(true);
+        expect(rows([pr({ reviewBody: older.replace("🟡 Minor", "🟠 Major") })])[0]?.bodyFindings).toEqual([
+            "review-1",
+        ]);
+    });
+
     test("an approval by an ordinary account whose name contains bot does not open the gate", () => {
         expect(rows([pr({ reviewer: "robotfan" })])[0]?.ready).toBe(false);
     });
@@ -7216,5 +7270,25 @@ describe("merge-train gate and order", () => {
         const { order, cyclic } = trainOrder(all, "master");
         expect(order.map((row) => row.number)).toEqual([2]);
         expect([...cyclic].sort()).toEqual([3, 4]);
+    });
+
+    test("a PR stacked on a base loop is left out and named with it", () => {
+        const a = pr({ number: 3, headRefName: "x", baseRefName: "y" });
+        const b = pr({ number: 4, headRefName: "y", baseRefName: "x" });
+        const child = pr({ number: 5, headRefName: "z", baseRefName: "x" });
+        const { order, cyclic } = trainOrder(rows([a, b, child]), "master");
+        expect(order).toEqual([]);
+        expect([...cyclic].sort()).toEqual([3, 4, 5]);
+    });
+
+    test("a stacked PR joins the order only when its own gate and its parent's pass", () => {
+        const parent = pr({ number: 6, headRefName: "feat/p" });
+        const child = pr({ number: 7, headRefName: "feat/c", baseRefName: "feat/p" });
+        const red = { ...child, commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE" } } }] } };
+        const unapproved = { ...parent, reviews: { nodes: [], pageInfo: { hasPreviousPage: false } } };
+        const numbers = (prs: Pr[]) => trainOrder(rows(prs), "master").order.map((row) => row.number);
+        expect(numbers([parent, child])).toEqual([6, 7]);
+        expect(numbers([parent, red])).toEqual([6]);
+        expect(numbers([unapproved, child])).toEqual([]);
     });
 });
