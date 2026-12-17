@@ -49,7 +49,7 @@ import { Storage } from "@genesiscz/utils/storage/storage";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { SpeakerHint } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
-import { ANSWER_LOG_FILE, readAnswerEvents } from "./answer-log";
+import { ANSWER_LOG_FILE, appendAnswerEvent, readAnswerEvents, subscribeAnswers } from "./answer-log";
 import { MutedCallLines } from "./call-mutes";
 import type { DecisionAction } from "./decision-actions";
 import {
@@ -191,6 +191,24 @@ async function fixture(
     const events = () => readAnswerEvents(join(store.folder(meeting.id), ANSWER_LOG_FILE));
     return { store, meeting, journal, ledger, item, events };
 }
+
+test("a live subscriber receives one journal rejection after subscribing and stops at the round end", async () => {
+    const { store, meeting, journal } = await fixture([question("i1")]);
+    const path = join(store.folder(meeting.id), ANSWER_LOG_FILE);
+    appendAnswerEvent(path, { event: "round-start", at: now, pid: process.pid, open: 1 });
+    const seen: string[] = [];
+    const subscribed = subscribeAnswers({
+        path,
+        fromStart: false,
+        timeoutMs: 4000,
+        write: (line) => seen.push(SafeJSON.parse(line).event),
+    });
+    expect(seen).toEqual(["round-start"]);
+    await journal.apply({ meeting: meeting.id, actor: { kind: "cli" }, action: { kind: "reject", items: ["i1"] } });
+    expect(await subscribed).toBe(0);
+    expect(seen).toEqual(["round-start", "questions-rejected", "round-ended"]);
+    expect(new MeetingStore(store.storage).read(meeting.id)?.items[0]?.status).toBe("rejected");
+});
 
 const person = { kind: "listen" } as const;
 
