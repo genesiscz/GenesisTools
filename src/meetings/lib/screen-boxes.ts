@@ -380,8 +380,11 @@ export function readScreenRecord(options: {
         lines: rows.map((row) => ocrLineSchema.parse(row)),
         pending,
         spans: saved ? (saved.recordingSpans ?? []).map(wall) : recordedSpans(record),
+        // Full timeline coverage is required to prove a missing display. A positive
+        // frame only needs both closed spans at its own instant. The timeline
+        // intersects these with recording spans and never carries text across a gap.
         displaySpans: saved
-            ? saved.displaySpans?.map((span) => ({ displayId: span.displayId, ...wall(span) }))
+            ? recordedDisplaySpans(record, { live: record.recording?.displaySpans?.filter((span) => !!span.to) ?? [] })
             : recordedDisplaySpans(record, { live: liveDisplaySpans(store, record.id) }),
     };
 }

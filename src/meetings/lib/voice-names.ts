@@ -5,6 +5,10 @@ import type { ChannelEmbedding, LineEmbedding } from "@genesiscz/utils/meetings/
 import type { SampleSource } from "@genesiscz/utils/meetings/voice-library";
 import type { VoicePrint, VoiceStore } from "@genesiscz/utils/meetings/voice-store";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { addVector, dot, unit } from "./engine/embedding/vectors";
+
+export { addVector, dot, meanVoice, unit } from "./engine/embedding/vectors";
+
 import { type AttributionMode, hasMeasuredLead } from "./engine/evidence/attribution";
 import type { Seat, TrackKind } from "./sound";
 import type { LabelContext, LineLabel } from "./speaker-labels/types";
@@ -43,29 +47,6 @@ interface NamingInputs {
      * person speaking (`speakerLabels.voice.skipUnsampledNeverSpeaking`). They are no possible speaker of a line.
      */
     neverShownSpeaking?: readonly string[];
-}
-
-export function unit(vector: number[]): number[] | undefined {
-    const length = Math.hypot(...vector);
-    return length > 0 && Number.isFinite(length) ? vector.map((v) => v / length) : undefined;
-}
-
-export function addVector(sum: number[], vector: number[], sign: 1 | -1): void {
-    for (let i = 0; i < sum.length; i++) {
-        sum[i]! += sign * vector[i]!;
-    }
-}
-
-/** Normalise each print before averaging, so a louder vector cannot dominate a person's prototype. */
-export function meanVoice(embeddings: readonly number[][]): number[] | undefined {
-    const sum = Array<number>(embeddings[0]?.length ?? 0).fill(0);
-    for (const embedding of embeddings) {
-        const vector = embedding.length === sum.length && unit(embedding);
-        if (vector) {
-            addVector(sum, vector, 1);
-        }
-    }
-    return unit(sum);
 }
 
 interface WindowPrint {
@@ -242,14 +223,6 @@ function overlappingWindows(profile: Profile, { fromSec, toSec, voice, lineKey }
         found.add(window);
     }
     return found;
-}
-
-export function dot(a: number[], b: number[]): number {
-    let score = 0;
-    for (let i = 0; i < a.length; i++) {
-        score += a[i]! * b[i]!;
-    }
-    return score;
 }
 
 function profileScore(profile: Profile, target: Target) {

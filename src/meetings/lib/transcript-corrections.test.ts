@@ -810,6 +810,8 @@ test("a guess under the threshold for the person a line's label names keeps the 
         });
     }
 
+    expect(shown([range("Carol Example")])[2]?.band).toBeUndefined();
+
     // A rename names the label's lines as the label does.
     const renamed = shown([range("Alice Example", { label: "Speaker 2", atSec: 30 })], {
         "Speaker 2": "Alice Example",
@@ -963,6 +965,7 @@ describe("question-owned transcript uncertainty", () => {
                 dictionary: false,
             }).entries[0];
         expect(render("suggested", applyAbove, false)?.speaker).toBe("Voice");
+        expect(render("suggested", applyAbove, false)?.band).toBeUndefined();
         expect(render("suggested", applyAbove, true)).toMatchObject({ speaker: "B Example", band: "applied" });
         expect(render("suggested", 0.65, true)).toMatchObject({ speaker: "B Example", band: "applied" });
         const belowPercent = applyAbove * 100 - 1;
@@ -1228,6 +1231,44 @@ test("a marked term anchors on its literal heard word, as its mark applies", () 
     expect(
         correctTranscript({ record, transcript: literal, config, format: "txt", dictionary: false }).outcomes
     ).toMatchObject([{ status: "applied" }]);
+});
+
+test("an addressed speaker question never marks another voice at the same time", () => {
+    const correct = (decides: string[]) =>
+        correctTranscript({
+            record: meetingRecordSchema.parse({
+                ...base,
+                items: [
+                    item({
+                        id: "i1",
+                        kind: "speaker-range",
+                        label: "Voice A",
+                        status: "suggested",
+                        fromSec: 10,
+                        toSec: 10,
+                        speaker: "Alice Example",
+                        evidence: { transcriptLine: 1 },
+                    }),
+                    item({
+                        id: "i2",
+                        kind: "question",
+                        status: "suggested",
+                        about: "speaker",
+                        fromSec: 9,
+                        toSec: 11,
+                        question: "Who spoke?",
+                        decides,
+                    }),
+                ],
+            }),
+            transcript: [line("Voice B", 10, "One"), line("Voice A", 10, "Two"), line("Voice A", 10, "Three")],
+            config,
+            format: "json",
+            dictionary: false,
+            withSuggested: true,
+        }).entries.map((entry) => Boolean(entry.questioned));
+    expect(correct(["i1"])).toEqual([false, true, false]);
+    expect(correct([])).toEqual([true, true, true]);
 });
 
 test("only an open speaker question marks its lines questioned", () => {
@@ -1871,4 +1912,42 @@ test("guarded review keeps a 0.95 measurement and preserves direct confirmation 
     const confirmed = reopen({ ...protectedRange, status: "confirmed" });
     expect(render(confirmed)).toMatchObject({ speaker: name, band: "confirmed" });
     expect(speakerRows(confirmed, transcript, { confirmed: "heard" })[0]).toMatchObject({ name, confidence: 1 });
+});
+
+test("a deferred guarded guess cannot borrow certainty from the same provider name", () => {
+    const name = "Carol Example";
+    const held = item({
+        id: "i1",
+        status: "suggested",
+        kind: "speaker-range",
+        label: name,
+        speaker: name,
+        fromSec: 20,
+        toSec: 20,
+        confidence: 0.95,
+        rules: [MeetingRule.Attendance, MeetingRule.Muted],
+        evidence: { reviewOnly: true, attributionGuard: "review-only", transcriptLine: 2 },
+    });
+    const read = (range: MeetingItem, withSuggested: boolean) =>
+        correctTranscript({
+            record: { ...base, items: [range] },
+            transcript,
+            config,
+            format: "json",
+            withSuggested,
+            applyAbove: 0,
+        });
+    const preview = read(held, true);
+    expect(preview.entries[2]).toMatchObject({
+        band: "guess",
+        guess: true,
+        speaker: "[Carol Example]",
+        confidence: 0.95,
+    });
+    expect(preview.entries[2]?.questioned).toBeUndefined();
+    expect(preview.guesses).toEqual([{ name, lines: 1 }]);
+    expect(preview.entries[1]?.speaker).toBe(name);
+    expect(read(held, false).entries[2]?.band).toBe("open");
+    expect(read({ ...held, status: "confirmed" }, true).entries[2]).toMatchObject({ speaker: name, band: "confirmed" });
+    expect(read({ ...held, status: "rejected" }, true).entries[2]?.band).toBeUndefined();
 });

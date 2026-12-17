@@ -90,6 +90,7 @@ import {
     type QuestionItem,
     questionIdOf,
     questionLabel,
+    reviewEvidenceOf,
 } from "./questions";
 import { type RejectFilter, rejectFilterIds } from "./reject-filter";
 import type { ReviewRow } from "./review-row-schema";
@@ -984,6 +985,19 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 now,
                 except,
             });
+            if (
+                question.about === "speaker" &&
+                question.status === "confirmed" &&
+                question.evidence &&
+                reviewEvidenceOf(question)?.voice
+            ) {
+                // A related guess is calculated by the reader. It never writes to the other ranges.
+                if (action.lookAlikes !== "leave" && !action.knownAnswer && !action.segments && !except.length) {
+                    question.evidence.offerRelated = true;
+                } else {
+                    delete question.evidence.offerRelated;
+                }
+            }
             if (question.group === "words" && question.about === "term" && question.status === "confirmed") {
                 siblingChoices(record, question, question.answer ?? action.answer);
             }

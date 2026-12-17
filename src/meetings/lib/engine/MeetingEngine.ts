@@ -17,6 +17,8 @@ import type { VerifiedPcm } from "./signal/VerifiedPcm";
 /** Local evidence capabilities. There is deliberately no implementation selector here. */
 export interface ComparisonInputs {
     sampling?: SamplingEvidence;
+    /** Independent timing marks for a particular physical piece in a private comparison. */
+    measurements?: readonly PieceClockInput[];
     learning?: Omit<Parameters<typeof learningSnapshot>[0], "policy">;
     turns?: ({ request: TurnRequest } | { analysis: DetectedRoute; view: VerifiedPcm }) & {
         /** Omit for anonymous sampling only. A mapping must be calibrated independently. */
@@ -34,9 +36,9 @@ export class MeetingEngine {
     readonly terms;
     readonly publisher;
     private readonly identity;
-    private readonly channel;
+    readonly channel;
     private readonly learning;
-    private readonly embed;
+    readonly embedding;
 
     constructor(mode: MeetingsMode) {
         this.mode = defineMeetingsMode(mode);
@@ -57,7 +59,7 @@ export class MeetingEngine {
         this.observation = meetingParts.observe.create(parts.observe);
         this.terms = meetingParts.terms.create(parts.terms);
         this.publisher = meetingParts.publish.create(parts.publish);
-        this.embed = meetingParts.embed.create(parts.embed);
+        this.embedding = meetingParts.embed.create(parts.embed);
     }
 
     static named(name: ModeName) {
@@ -80,7 +82,7 @@ export class MeetingEngine {
         }
         const matcher = new RecordingMatcher({
             sampler: this.sampler,
-            embed: this.embed,
+            embed: this.embedding.encode,
             matcher: this.identity.matcher,
         });
         const frozen = {
@@ -112,11 +114,14 @@ export class MeetingEngine {
     }
 
     plan(inputs: SuggestInputs) {
-        return planWithExistingRules({
-            ...inputs,
-            attributionMode: this.assignment,
-            reviewPolicy: this.mode.parts.review,
-        });
+        return planWithExistingRules(
+            {
+                ...inputs,
+                attributionMode: this.assignment.labelMode,
+                reviewPolicy: this.mode.parts.review,
+            },
+            this.assignment
+        );
     }
 
     voiceReader({
@@ -138,7 +143,7 @@ export class MeetingEngine {
             signal,
             sampling: {
                 sampler: this.sampler,
-                embed: this.embed,
+                embed: this.embedding.encode,
                 clock: this.mode.parts.clock,
                 encoder: evidence.encoder,
                 onWindows: evidence.onWindows?.bind(evidence),
@@ -146,6 +151,46 @@ export class MeetingEngine {
                     const row = await evidence.requestFor(line, slice);
                     return route && row ? { ...row, input: route.bind(row.input) } : row;
                 },
+            },
+        });
+    }
+
+    get requiresProfileHistory() {
+        return this.learning.needsJournal;
+    }
+
+    get requiresClockMeasurements() {
+        return this.clock.needsMeasurements;
+    }
+
+    get needsRecording() {
+        return (
+            this.diarizer.needsProjection ||
+            !this.sampler.acceptsCachedLines ||
+            this.channel.requiresVerifiedInput ||
+            this.clock.needsMeasurements
+        );
+    }
+
+    /** The service has bound each line to a different measured route. These cuts can compare, never teach. */
+    recordingReader({
+        sound,
+        evidence,
+        signal,
+    }: {
+        sound: MeetingSound;
+        evidence: SamplingEvidence;
+        signal?: AbortSignal;
+    }) {
+        return readSampledSeatLines({
+            sound,
+            signal,
+            sampling: {
+                ...evidence,
+                sampler: this.sampler,
+                embed: this.embedding.encode,
+                clock: this.mode.parts.clock,
+                matchOnly: true,
             },
         });
     }

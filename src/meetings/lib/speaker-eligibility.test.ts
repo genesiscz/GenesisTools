@@ -316,3 +316,88 @@ test("a quiet roster guest returns after unmute, positive speaking, expiry or a 
     ]);
     expect(offer.every((result) => result.reviewOnly)).toBe(true);
 });
+
+test("a recurring personal input needs corroboration and loses it on a shared microphone or conflicting playback", async () => {
+    const { supportForRecord } = await import("./engine/evidence/RecordingSupport");
+    const now = "2026-03-01T10:00:00Z";
+    const record = meetingRecordSchema.parse({
+        id: "case",
+        title: "Example",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [
+            { name: room, self: true, from: ["platform-roster"] },
+            { name: remote, from: ["platform-roster"] },
+        ],
+    });
+    const rows = Array.from({ length: 16 }, (_, index) => ({
+        index,
+        startSec: index * 8,
+        endSec: index * 8 + 5,
+        label: "Voice",
+        text: "A full sentence.",
+        speaking: {},
+        micShare: index < 12 ? 1 : 0,
+        energyMic: index < 12 ? 0.98 : 0.01,
+        energyMicRaw: index < 12 ? 0.99 : 0.01,
+        echoOfCall: 0,
+    }));
+    const heard = rows.slice(0, 12).map((row) => ({
+        index: row.index,
+        fromSec: row.startSec,
+        toSec: row.endSec,
+        kind: "single" as const,
+        side: "mic" as const,
+        group: "g",
+        verified: true,
+        samples: 48000,
+        seconds: 60,
+        share: 0.92,
+        digest: "e".repeat(64),
+    }));
+    const input = { record, lines: rows, heard };
+    const { microphoneQuestion } = await import("./voice-readiness");
+    expect(microphoneQuestion(record, heard)).toContain("--room-only");
+    expect(microphoneQuestion(record, heard.slice(0, 3))).toBeUndefined();
+    expect(microphoneQuestion({ ...record, seats: { room: [room, guest], remote: [] } }, heard)).toBeUndefined();
+    expect(
+        microphoneQuestion(
+            record,
+            heard.map((h) => ({ ...h, verified: false }))
+        )
+    ).toBeUndefined();
+    expect(
+        microphoneQuestion(
+            record,
+            heard.map((h) => ({ ...h, kind: "echo" as const }))
+        )
+    ).toBeUndefined();
+    expect(supportForRecord(input).get(0)?.person).toBe(room);
+    expect(supportForRecord({ ...input, heard: heard.map((row) => ({ ...row, verified: false })) }).size).toBe(0);
+    expect(supportForRecord({ ...input, heard: heard.map((row) => ({ ...row, share: 0.6 })) }).size).toBe(0);
+    expect(supportForRecord({ ...input, lines: rows.map((row) => ({ ...row, echoOfCall: 0.8 })) }).size).toBe(0);
+    expect(supportForRecord({ ...input, lines: rows.slice(0, 12) }).size).toBe(0);
+    expect(
+        supportForRecord({ ...input, record: { ...record, recordedBy: { owner: false, from: "other-device" } } }).size
+    ).toBe(0);
+    expect(supportForRecord({ ...input, record: { ...record, seats: { room: [room, guest], remote: [] } } }).size).toBe(
+        0
+    );
+    expect(supportForRecord({ ...input, heard: heard.map((row) => ({ ...row, kind: "overlap" })) }).size).toBe(0);
+});
+
+test("a control captured as the recorder is never offered as a person on an old meeting", async () => {
+    const { speakersFor } = await eligibility();
+    const status = "Has control of production tools";
+    const result = speakersFor(line, {
+        people: [room, status],
+        selfName: status,
+        speaking: {},
+        seats: { room: [room, status], remote: [] },
+        micShare: 1,
+        energyMic: 1,
+    });
+    expect(result.choices).toEqual([room]);
+    expect(result.excluded).toContainEqual({ person: status, reason: "The platform reported a call control." });
+});

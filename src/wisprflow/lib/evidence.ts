@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { isRosterControl } from "@genesiscz/utils/meetings/people";
 import type { MeetingEvidence } from "@genesiscz/utils/meetings/sources";
 import type { EvidenceSegment, SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
 import { z } from "zod";
@@ -84,10 +85,12 @@ export function parseObservations(raw: string, selfName?: string): SpeakingObser
         const line = parsed.data;
 
         if ("participant" in line) {
-            const name = line.participant.self && selfName ? selfName : participantName(line.participant.name);
-            names.set(line.participant.pid, name);
+            const rawName = participantName(line.participant.name);
+            const name = line.participant.self && selfName ? selfName : rawName;
+            names.set(line.participant.pid, isRosterControl(rawName) || isRosterControl(name) ? "" : name);
         } else if ("obs" in line) {
-            const named = (pids: string[]) => pids.map((pid) => names.get(pid) ?? pid);
+            const named = (pids: string[]) =>
+                pids.map((pid) => names.get(pid) ?? pid).filter((name) => name && !isRosterControl(name));
             observations.push({
                 tSec: line.obs.tMs / 1000,
                 speaking: line.obs.reason ? [] : named(line.obs.speaking ?? []),
@@ -125,6 +128,11 @@ export function parseRoster(raw: string, selfName?: string): NonNullable<Meeting
             continue;
         }
         const person = parsed.data.participant;
+        const rawName = participantName(person.name);
+        const display = person.self && selfName ? selfName : rawName;
+        if (isRosterControl(rawName) || isRosterControl(display)) {
+            continue;
+        }
         const notice = person.self ? undefined : rosterNotice(person.name);
 
         if (notice) {
@@ -137,7 +145,7 @@ export function parseRoster(raw: string, selfName?: string): NonNullable<Meeting
         }
 
         people.push({
-            name: person.self && selfName ? selfName : participantName(person.name),
+            name: display,
             // A roster row without the field says nothing about self: no key, so a merge keeps a known marker.
             ...(person.self !== undefined ? { self: person.self } : {}),
             firstSeenSec: (person.firstSeenMs ?? 0) / 1000,

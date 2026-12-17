@@ -740,7 +740,8 @@ test("mode inheritance selects the implementation, keeps the control and refuses
     const { samplers } = await import("./engine/sampling/registry");
     const control = modes.automatic;
     const variant = defineMeetingsMode({ extends: control, parts: { sample: "bounded-window" } });
-    expect(control.parts.sample).toBe("whole-line");
+    expect(modes.guarded.parts.sample).toBe("whole-line");
+    expect(control.parts.sample).toBe("exclusive-turn");
     expect(Object.isFrozen(variant.parts)).toBe(true);
     expect(
         samplers
@@ -1028,7 +1029,7 @@ test("the selected window reaches the speaker labeler with its ordinary library 
         ["whole-line", lark],
         ["bounded-window", lark],
     ] as const) {
-        const engine = new MeetingEngine(substitute(modes.automatic, { operation: "sample", adapter }));
+        const engine = new MeetingEngine(substitute(modes.guarded, { operation: "sample", adapter }));
         const readLines = engine.voiceReader({ sound: meetingSound, evidence });
         const labeler = voiceLabeler({ opened, settings, readLines });
         const result = await labeler.propose({ lines: [line], project: f.record.project, attended: people });
@@ -1045,7 +1046,7 @@ test("the selected window reaches the speaker labeler with its ordinary library 
         ].map(([fromSample, toSample]) => pcmHash(pcm.copySamples({ fromSample: fromSample!, toSample: toSample! })))
     );
     const partialEngine = new MeetingEngine(
-        substitute(modes.automatic, { operation: "sample", adapter: "exclusive-turn" })
+        substitute(modes.guarded, { operation: "sample", adapter: "exclusive-turn" })
     );
     // The supplied line still carries the old single group. Only the selected detector sees the split.
     const request = {
@@ -1150,4 +1151,120 @@ test("bounded cuts cap one long clean run and preserve useful speech on both sid
     const selection = sampleVoiceWindows("whole-line", { ...longClean, pcm: otherOrigin });
     expect(otherOrigin.address.pcmDigest).toBe(input.pcm.address.pcmDigest);
     expect(selection.upstreamDigest).not.toBe(bounded.upstreamDigest);
+});
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+    "only measured previews recover missing echo on a copy and leave the meeting cache untouched",
+    async () => {
+        const { MeetingEngine } = await import("./engine/MeetingEngine");
+        const { echoForRange } = await import("@genesiscz/utils/meetings/echo");
+        const folder = mkdtempSync(join(tmpdir(), "preview-playback-"));
+        const audioPath = join(folder, "recording.wav");
+        const cachePath = join(folder, "echo.json");
+        const call = noise(2 * DECODE_RATE, 11);
+        await writePcm16(audioPath, [Float32Array.from(call, (_, i) => (call[i - 672] ?? 0) * 0.7), call]);
+        const source = await sha256FileAsync(audioPath);
+        const input = { audioPath, cachePath, layout: "left-mic" as const };
+        expect(await MeetingEngine.named("legacy").channel.preview(input)).toBeUndefined();
+        expect(await MeetingEngine.named("guarded").channel.preview(input)).toBeUndefined();
+        for (const mode of ["automatic", "three-pass"] as const) {
+            const measured = await MeetingEngine.named(mode).channel.preview(input);
+            expect(echoForRange(measured!, 0, 2)?.echoOfCall).toBeGreaterThan(0.9);
+            expect(await MeetingEngine.named(mode).channel.preview({ ...input, layout: "unknown" })).toBeUndefined();
+            expect(readdirSync(folder)).toEqual(["recording.wav"]);
+        }
+        const stop = new AbortController();
+        stop.abort();
+        await expect(MeetingEngine.named("automatic").channel.preview(input, stop.signal)).rejects.toThrow();
+        expect(await sha256FileAsync(audioPath)).toBe(source);
+    }
+);
+
+test("a real recording recipe drives the detector and sampled excerpts from the same clock, including tied starts", async () => {
+    const { RecordingObservations } = await import("./engine/input/RecordingObservations");
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const { sourceClock } = await import("./engine/signal/clock");
+    const signal = noise(12 * DECODE_RATE, 312);
+    const clock = sourceClock({
+        sourceRevision: "a".repeat(64),
+        pieceId: "physical",
+        presentationId: "piece",
+        zeroSec: 3,
+        sampleRate: DECODE_RATE,
+        samples: signal.length,
+    });
+    const pcm = VerifiedPcm.create(signal, {
+        sourceRevision: clock.sourceRevision,
+        pieceId: clock.pieceId,
+        presentationId: clock.presentationId,
+        channel: 0,
+        track: "source-mic",
+        decodeOrigin: "whole:0",
+        fromSample: 0,
+        sampleRate: DECODE_RATE,
+        clockMapId: clock.id,
+    });
+    const base = substitute(modes.guarded, { operation: "sample", adapter: "exclusive-turn" });
+    const engine = new MeetingEngine(base);
+    const route = await engine.detectRoute({
+        request: {
+            pcm,
+            models: { segmentation: "missing", embedding: "missing" },
+            timeoutMs: 1000,
+            lines: [
+                { fromSample: 0, toSample: 4 * DECODE_RATE, group: "1" },
+                { fromSample: 4 * DECODE_RATE, toSample: 8 * DECODE_RATE, group: "2" },
+                { fromSample: 7 * DECODE_RATE, toSample: 11 * DECODE_RATE, group: "3" },
+            ],
+        },
+    });
+    const measured = new RecordingObservations({ pcm, clock, route, seat: "mic", verified: true });
+    const read = (index: number, fromSec: number, toSec: number, echo = false) =>
+        measured.observe({ index, fromSec, toSec }, engine.sampler, echo);
+    const clean = read(0, 3, 7);
+    expect(measured.activityAt({ fromSec: 3, toSec: 4 })).toBe("speech");
+    expect(measured.activityAt({ fromSec: 14, toSec: 15 })).toBe("clear");
+    expect(measured.activityAt({ fromSec: 14, toSec: 16 })).toBeUndefined();
+    const provisional = new RecordingObservations({ pcm, clock, route, seat: "mic", verified: false });
+    expect(provisional.activityAt({ fromSec: 14, toSec: 15 })).toBeUndefined();
+    expect(clean).toMatchObject({ index: 0, side: "mic", kind: "single", verified: true });
+    expect(clean?.samples).toBeGreaterThan(0);
+    expect(clean?.wholeVoice).toBe(true);
+    expect(read(1, 3, 9)?.wholeVoice).not.toBe(true);
+    expect(read(2, 3, 3.8)?.wholeVoice).not.toBe(true);
+    expect(read(3, 3, 7, true)?.wholeVoice).not.toBe(true);
+    expect(read(4, 13, 15)?.wholeVoice).not.toBe(true);
+    expect(read(1, 3, 9)?.kind).toBe("multiple");
+    expect(read(2, 9, 13)?.kind).toBe("overlap");
+    expect(read(3, 3, 7, true)).toMatchObject({ kind: "echo", samples: 0 });
+    expect(read(4, 2, 4)).toBeUndefined();
+    const whole = measured.observe({ index: 0, fromSec: 3, toSec: 7 }, MeetingEngine.named("legacy").sampler, false);
+    expect(whole?.digest).not.toEqual(clean?.digest);
+    expect(whole!.samples).toBeGreaterThan(clean!.samples);
+    expect(
+        () => new RecordingObservations({ pcm, clock: { ...clock, id: "other" }, route, seat: "mic", verified: true })
+    ).toThrow("clock");
+});
+
+test("every registered part resolves to an instance and a selected encoder owns the model space", async () => {
+    const { meetingParts } = await import("./engine/modes/parts");
+    const { modes, substitute } = await import("./engine/modes");
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const entries: { ids: readonly string[]; create(id: string): object }[] = Object.values(meetingParts);
+    for (const entry of entries) {
+        for (const id of entry.ids) {
+            const part = entry.create(id);
+            expect(typeof part).toBe("object");
+            expect(Object.getPrototypeOf(part)).not.toBe(Object.prototype);
+        }
+    }
+    const base = MeetingEngine.named("automatic");
+    const other = new MeetingEngine(substitute(modes.automatic, { operation: "embed", adapter: "wespeaker" }));
+    expect(other.embedding.id).toBe("wespeaker");
+    expect(base.embedding.id).toBe("current");
+    expect(other.embedding.open("absent-test-model.onnx")).toMatchObject({ kind: "unavailable" });
+    expect(other.embedding.accepts({ model: "campplus:" + "0".repeat(64), id: "other" })).toBeFalse();
+    expect(base.embedding.accepts({ model: "wespeaker:" + "0".repeat(64), id: "other" })).toBeFalse();
+    expect(base.diarizer.id).toBe(other.diarizer.id);
 });

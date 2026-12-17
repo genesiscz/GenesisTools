@@ -12,6 +12,8 @@ export interface TurnRequest {
     readonly pcm: VerifiedPcm;
     readonly lines: readonly AnonymousTurn[];
     readonly models: TurnModels;
+    /** Local replay only. A capture carries measured, anonymous turns, never an identity. */
+    readonly capture?: import("./RecordingCapture").RecordingCapture;
     readonly timeoutMs: number;
     readonly signal?: AbortSignal;
 }

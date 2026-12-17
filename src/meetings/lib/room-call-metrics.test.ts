@@ -877,3 +877,249 @@ test("a blind recording audit compares the same intervals and separates mixed, m
     expect(() => scoreAudit(audit, { input, answers: [{ ...answers[0], to: 0.9 }] })).toThrow("interval");
     expect(() => scoreAudit(audit, { input, answers: [{ ...answers[0], answer: 2 }] })).toThrow("interval");
 });
+
+test("historical replay admits source roster and declared seats only, never post-call answers or corrections", async () => {
+    const { meetingRecordSchema } = await import("@genesiscz/utils/meetings/record");
+    const { blindSourceRecord } = await import("../../../scripts/benchmarks/meetings/replay-source");
+    const at = "2026-02-02T10:00:00Z";
+    const source = {
+        sourceMeetingId: "public",
+        title: "Planning",
+        start: at,
+        participants: [
+            { name: owner, self: true, from: ["platform-roster"] },
+            { name: "Visitor Example", self: false, from: ["platform-roster"] },
+        ],
+        folders: [],
+        speakers: [],
+        transcript: [],
+    };
+    const original = meetingRecordSchema.parse({
+        id: "historical",
+        title: "Changed title",
+        start: at,
+        createdAt: at,
+        createdBy: "new",
+        project: "test",
+        sources: { wisprflow: { meetingId: "public", privateNote: "answer" } },
+        audio: {
+            sources: {
+                wisprflow: { sourceMeetingId: "public", path: "ignore", sha256: "a".repeat(64), bytes: 3, savedAt: at },
+            },
+        },
+        speakers: { labels: { "Speaker 1": "Hidden answer" } },
+        participants: [{ name: "Hidden answer", from: ["user"], self: true, stays: [{ fromSec: 55, source: "hand" }] }],
+        seats: { room: [owner], remote: [{ name: "Visitor Example", label: "Hidden answer" }] },
+        items: [
+            {
+                id: "i1",
+                kind: "speaker-range",
+                label: "Speaker 1",
+                speaker: "Hidden answer",
+                status: "confirmed",
+                fromSec: 1,
+                toSec: 3,
+                suggestedAt: at,
+                rules: [],
+            },
+        ],
+        history: [{ command: "assign", change: "Hidden answer", at }],
+    });
+    const isolated = blindSourceRecord({ original, source, withSeats: false });
+    expect(isolated.participants.map((p) => p.name)).toEqual([owner, "Visitor Example"]);
+    expect(isolated.seats).toBeUndefined();
+    expect(isolated.project).toBeUndefined();
+    expect(isolated.title).toBe(source.title);
+    expect(isolated.items).toEqual([]);
+    expect(isolated.history).toEqual([]);
+    expect(isolated.speakers.labels).toEqual({});
+    const declared = blindSourceRecord({ original, source, withSeats: true });
+    expect(declared.seats?.room).toEqual([owner]);
+    expect(SafeJSON.stringify(declared)).not.toContain("Hidden answer");
+    expect(SafeJSON.stringify(declared)).not.toContain("privateNote");
+    expect(original.items[0]?.status).toBe("confirmed");
+    expect(() =>
+        blindSourceRecord({ original, source: { ...source, sourceMeetingId: "foreign" }, withSeats: true })
+    ).toThrow("same source");
+});
+
+test("historical replay can resolve an unknown layout but cannot replace a known side or use another echo cache", async () => {
+    const { replayLayout } = await import("../../../scripts/benchmarks/meetings/replay-source");
+    expect(replayLayout(2, "unknown", "left-mic", false)).toBe("left-mic");
+    expect(replayLayout(2, "unknown", "unknown", false)).toBe("unknown");
+    expect(replayLayout(2, "right-mic", "right-mic", true)).toBe("right-mic");
+    expect(() => replayLayout(2, "left-mic", "right-mic", false)).toThrow();
+    expect(() => replayLayout(1, "unknown", "left-mic", false)).toThrow();
+    expect(() => replayLayout(2, "unknown", "left-mic", true)).toThrow();
+    expect(() => replayLayout(2, "unknown", undefined, false)).toThrow();
+});
+test("a listening question only covers the same label and source index at a time tie", async () => {
+    const { rangeCovers } = await import("../../../scripts/benchmarks/meetings/whole-observations");
+    const range = { label: "speaker", fromSec: 2, toSec: 2, evidence: { transcriptLine: 2 } };
+    expect(rangeCovers(range, 2, "speaker", 2)).toBe(true);
+    expect(rangeCovers(range, 1, "speaker", 2)).toBe(false);
+    expect(rangeCovers(range, 2, "other", 2)).toBe(false);
+    expect(rangeCovers({ ...range, toSec: 4 }, 3, "speaker", 4)).toBe(true);
+    expect(rangeCovers({ ...range, toSec: 4 }, 3, "speaker", 5)).toBe(false);
+});
+
+test("a listening reference is local to one addressed line and a grouped answer has a different grade", async () => {
+    const { referenceRows } = await import("../../../scripts/benchmarks/meetings/whole-references");
+    const { meetingItemSchema } = await import("@genesiscz/utils/meetings/record");
+    const at = "2026-02-02T10:00:00Z";
+    const transcript = [0, 1, 2].map((startSec) => ({
+        startSec,
+        endSec: startSec + 1,
+        speaker: "Speaker",
+        text: "OK",
+    }));
+    const base = { label: "Speaker", status: "confirmed", suggestedAt: at, fromSec: 0, toSec: 0 };
+    const range = meetingItemSchema.parse({ ...base, id: "i1", kind: "speaker-range", speaker: owner });
+    const question = meetingItemSchema.parse({
+        ...base,
+        id: "i3",
+        kind: "question",
+        question: "Who?",
+        about: "speaker",
+        answer: owner,
+        choices: [owner, guest],
+        decides: ["i1"],
+    });
+    const claim = {
+        at,
+        meeting: "garden",
+        token: "x",
+        actor: { kind: "listen" as const },
+        origin: "direct" as const,
+        disposition: "confirmed" as const,
+    };
+    const answered = { ...claim, item: question.id, target: question };
+    const target = { ...claim, item: range.id, target: range, origin: "derived" as const };
+    const read = (claims: Parameters<typeof referenceRows>[0]["claims"], roster = [owner, guest]) =>
+        referenceRows({ claims, roster, transcript });
+    expect(read([answered, target]).listen).toEqual([{ index: 0, from: 0, to: 1, answer: 0 }]);
+    expect(read([answered, target], [guest, owner]).listen[0]?.answer).toBe(1);
+    expect(read([answered, target], [guest]).listen).toEqual([]);
+    expect(read([answered, target], [owner, owner]).listen).toEqual([]);
+    expect(read([answered, { ...target, token: "older" }]).listen).toEqual([]);
+    expect(read([{ ...answered, origin: "unverified" }, target]).listen).toEqual([]);
+    expect(read([{ ...answered, actor: { kind: "window" } }, target]).listen).toEqual([]);
+    const several = meetingItemSchema.parse({ ...range, toSec: 2 });
+    const grouped = read([answered, { ...target, target: several }]);
+    expect(grouped.listen).toEqual([]);
+    expect(grouped.grouped).toHaveLength(3);
+    const contrary = {
+        ...claim,
+        item: "i2",
+        target: meetingItemSchema.parse({ ...range, id: "i2", speaker: guest }),
+        actor: { kind: "window" as const },
+    };
+    expect(read([answered, target, contrary]).listen).toEqual([]);
+    expect(read([contrary]).window).toHaveLength(1);
+    expect(read([{ ...contrary, origin: "agent" }]).window).toEqual([]);
+});
+
+test("the historical comparison can explain a unique account alias without merging two distinct roster positions", async () => {
+    const { rosterLinks } = await import("../../../scripts/benchmarks/meetings/whole-references");
+    const account = "iris.pike@example.com";
+    expect(rosterLinks([owner, guest, account])).toEqual([{ account: 2, display: 1 }]);
+    expect(rosterLinks([account, remote, guest])).toEqual([{ account: 0, display: 2 }]);
+    expect(rosterLinks([guest, "Pike Iris"])).toEqual([]);
+    expect(rosterLinks([guest, "Pike Iris", account])).toEqual([]);
+    expect(rosterLinks([guest, account, "iris.pike@example.org"])).toEqual([]);
+    expect(rosterLinks([guest, guest, account])).toEqual([]);
+    expect(rosterLinks([owner, account])).toEqual([]);
+});
+
+test("a private history arm cannot borrow a later sample, target family or scorer payload", async () => {
+    const { priorHistory } = await import("../../../scripts/benchmarks/meetings/replay-source");
+    const { sourceForVoicePrint } = await import("@genesiscz/utils/meetings/voice-library");
+    const target = { id: "target", start: "2026-03-05T00:00:00Z", project: "alpha" };
+    const sample = {
+        meeting: "earlier",
+        sourceSha: "2".repeat(64),
+        seat: "call" as const,
+        track: "source-call" as const,
+        fromSec: 3,
+        toSec: 5,
+        embedding: [1, 0],
+        confirmedAt: "2026-03-04T00:00:00Z",
+        question: "i2",
+        project: "alpha",
+        id: "vs_a",
+        origin: "answer",
+        acquiredBy: "live",
+        owner: { name: "Willow Example" },
+    };
+    const source = sourceForVoicePrint(sample);
+    const receipt = {
+        kind: "learn",
+        token: "t1",
+        item: "i2",
+        project: "alpha",
+        owner: sample.owner,
+        source,
+        id: sample.id,
+        revision: 1,
+        requestDigest: "signed",
+    };
+    const bank = {
+        version: 2,
+        model: "fixture",
+        revision: 1,
+        receipts: [receipt],
+        samples: [{ ...sample, source }],
+        imports: [],
+        rejected: [],
+    };
+    const stage = (raw: unknown) => priorHistory(raw, target, "3".repeat(64));
+    expect(stage(bank).samples).toHaveLength(1);
+    expect(stage(bank).receipts).toHaveLength(0);
+    expect(() => stage({ ...bank, answers: ["do not copy"] })).toThrow();
+    expect(() => stage({ ...bank, receipts: [] })).toThrow();
+    for (const patch of [
+        { confirmedAt: target.start },
+        { sourceSha: "3".repeat(64) },
+        { meeting: "target" },
+        { source: { ...source, rootMeeting: "target" } },
+        { project: "other" },
+        { transferred: true },
+        { acquiredBy: "migration" },
+    ]) {
+        expect(() => stage({ ...bank, samples: [{ ...sample, source, ...patch }] })).toThrow();
+    }
+    expect(() =>
+        stage({ ...bank, rejected: [{ at: target.start, source, token: "t2", reason: "bad-audio" }] })
+    ).toThrow();
+});
+
+test("whole-recording comparisons change one binding only and refuse ordinary homes and non-automatic calls", async () => {
+    const { trialMode } = await import("../../../scripts/benchmarks/meetings/whole-variants");
+    const { modes } = await import("./engine/modes");
+    const { finishParamsSchema } = await import("./finish");
+    const choose = (variant: string, root = "/private/tmp/meeting-replay-abcde") =>
+        trialMode({ variant, scratch: root, mode: "automatic", captured: true });
+    const trial = choose("clean-interior");
+    expect(trial?.parts).toEqual({ ...modes.automatic.parts, sample: "clean-interior" });
+    expect(Object.isFrozen(trial?.parts)).toBe(true);
+    expect(modes.automatic.parts.sample).toBe("exclusive-turn");
+    expect(choose("no-screen")?.parts).toEqual({ ...modes.automatic.parts, observe: "metadata-only" });
+    expect(() => choose("toString")).toThrow();
+    expect(() => choose("clean-interior", "/ordinary-home")).toThrow();
+    for (const mode of ["three-pass", "legacy", "guarded"] as const) {
+        expect(() =>
+            trialMode({ variant: "clean-interior", scratch: "/private/tmp/meeting-replay-abcde", mode, captured: true })
+        ).toThrow();
+    }
+    expect(() =>
+        trialMode({
+            variant: "bounded-window",
+            scratch: "/private/tmp/meeting-replay-abcde",
+            mode: "automatic",
+            captured: false,
+        })
+    ).toThrow();
+    expect(finishParamsSchema.safeParse({ ref: "fixture", intent: "repeat", variant: "clean-interior" }).success).toBe(
+        false
+    );
+});

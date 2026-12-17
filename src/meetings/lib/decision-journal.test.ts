@@ -49,7 +49,7 @@ import { Storage } from "@genesiscz/utils/storage/storage";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { SpeakerHint } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
-import { ANSWER_LOG_FILE, readAnswerEvents } from "./answer-log";
+import { ANSWER_LOG_FILE, appendAnswerEvent, readAnswerEvents, subscribeAnswers } from "./answer-log";
 import { MutedCallLines } from "./call-mutes";
 import type { DecisionAction } from "./decision-actions";
 import {
@@ -191,6 +191,24 @@ async function fixture(
     const events = () => readAnswerEvents(join(store.folder(meeting.id), ANSWER_LOG_FILE));
     return { store, meeting, journal, ledger, item, events };
 }
+
+test("a live subscriber receives one journal rejection after subscribing and stops at the round end", async () => {
+    const { store, meeting, journal } = await fixture([question("i1")]);
+    const path = join(store.folder(meeting.id), ANSWER_LOG_FILE);
+    appendAnswerEvent(path, { event: "round-start", at: now, pid: process.pid, open: 1 });
+    const seen: string[] = [];
+    const subscribed = subscribeAnswers({
+        path,
+        fromStart: false,
+        timeoutMs: 4000,
+        write: (line) => seen.push(SafeJSON.parse(line).event),
+    });
+    expect(seen).toEqual(["round-start"]);
+    await journal.apply({ meeting: meeting.id, actor: { kind: "cli" }, action: { kind: "reject", items: ["i1"] } });
+    expect(await subscribed).toBe(0);
+    expect(seen).toEqual(["round-start", "questions-rejected", "round-ended"]);
+    expect(new MeetingStore(store.storage).read(meeting.id)?.items[0]?.status).toBe("rejected");
+});
 
 const person = { kind: "listen" } as const;
 
@@ -407,6 +425,69 @@ describe("speaker answers and their project voice prints", () => {
                 asOf: now,
             }).map((c) => c.origin)
         ).toEqual(["unverified", "unverified"]);
+    });
+
+    test("automatic learning needs the exact clean window and never uses an answer from the target family", async () => {
+        const { windowKey } = await import("./engine/learning/material");
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const fx = await voiceAnswerFixture();
+        try {
+            const line = voiceLineKeys(await fx.opened.meeting())[0]!;
+            const hash = await sha256FileAsync(join(fx.store.folder(fx.meeting.id), "voice-fixture.wav"));
+            const cut = { sourceSha: hash, track: "source-mic" as const, seat: "mic" as const, fromSec: 0, toSec: 5 };
+            const key = windowKey(cut, line, 0);
+            expect(windowKey(cut, line, 1)).not.toBe(key);
+            expect(windowKey({ ...cut, toSec: 4 }, line, 0)).not.toBe(key);
+            expect(windowKey(cut, line + "new", 0)).not.toBe(key);
+            expect(windowKey({ ...cut, sourceSha: "a".repeat(64) }, line, 0)).not.toBe(key);
+            await fx.store.update(fx.meeting.id, { command: "test", change: "verified audio" }, (draft) => {
+                const item = draft.items.find((row) => row.id === "i2")!;
+                item.evidence = { ...item.evidence, cleanWindow: key };
+            });
+            const token = (await fx.answer()).entry!.token;
+            await fx.learn(token);
+            // The question addressed two original lines. Only the first has a physical proof.
+            expect(readVoiceLibrary().library.samples.map((s) => s.fromSec)).toEqual([0]);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const view = (record: MeetingRecord) => RecordingProfiles.read(fx.store, record, "verified");
+            expect(view(next)?.view.library.samples).toHaveLength(1);
+            expect(view({ ...next, project: "different" })?.view.library.samples).toHaveLength(0);
+            expect(view({ ...next, start: "2026-11-08T17:00:00Z" })?.view.library.samples).toHaveLength(0);
+            expect(view({ ...next, id: fx.meeting.id })?.view.library.samples).toHaveLength(0);
+            expect(view({ ...next, voiceRootMeeting: fx.meeting.id })?.view.library.samples).toHaveLength(0);
+            expect(view({ ...next, project: undefined })).toBeUndefined();
+            const { captureSuggestionRevision } = await import("./engine/input/snapshot");
+            const guard = captureSuggestionRevision({ store: fx.store, record: next, profileHistory: true });
+            const other = captureSuggestionRevision({
+                store: fx.store,
+                record: { ...next, project: "different" },
+                profileHistory: true,
+            });
+            expect(guard).not.toThrow();
+            appendFileSync(join(fx.store.folder(fx.meeting.id), "voice-backfill.ndjson"), "\n");
+            expect(guard).toThrow(StaleSuggestionError);
+            expect(other).not.toThrow();
+            await fx.journal.revert({ meeting: fx.meeting.id, token, actor: person });
+            expect(view(next)?.view.library.samples ?? []).toHaveLength(0);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a mixed automatic answer can edit the transcript without creating a reusable voice", async () => {
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.store.update(fx.meeting.id, { command: "test", change: "incomplete verification" }, (draft) => {
+                draft.items.find((row) => row.id === "i2")!.evidence = { cleanWindow: false };
+            });
+            const token = (await fx.answer()).entry!.token;
+            await fx.learn(token);
+            expect(fx.item("i2")?.status).toBe("confirmed");
+            expect(readVoiceLibrary().library.samples).toHaveLength(0);
+            expect(fx.embed).not.toHaveBeenCalled();
+        } finally {
+            fx.restore();
+        }
     });
 
     test("E10 a real queued answer supplies only compatible, proven support until withdrawn", async () => {

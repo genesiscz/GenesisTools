@@ -1715,6 +1715,7 @@ export const voicesPreview = defineMethod({
     result: z.object({
         meeting: z.string(),
         project: z.string().optional(),
+        refused: z.object({ reason: z.string(), hints: z.array(z.string()) }).optional(),
         lines: z.array(
             z.object({
                 labeler: z.literal("voice"),

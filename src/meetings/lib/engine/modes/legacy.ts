@@ -1,4 +1,5 @@
 import { planSuggestions, type SuggestInputs } from "../../suggest";
+import type { AttributionPolicy } from "../evidence/AttributionPolicy";
 import { captureInputs } from "../input/snapshot";
 import { defineMeetingsMode, type Parts } from "./catalog";
 
@@ -20,7 +21,7 @@ const legacyParts = Object.freeze({
 
 export const legacy = defineMeetingsMode({ parts: legacyParts });
 
-export function planWithExistingRules(inputs: SuggestInputs) {
+export function planWithExistingRules(inputs: SuggestInputs, policy?: AttributionPolicy) {
     const snapshot = captureInputs(inputs);
-    return planSuggestions(snapshot.inputs);
+    return planSuggestions(snapshot.inputs, policy);
 }

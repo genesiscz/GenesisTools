@@ -294,12 +294,99 @@ it("uses fresh stored OCR as spelling evidence once per occurrence and never as 
 
     writeFileSync(join(folder, "frames.jsonl"), index.join("\n"));
     writeFileSync(join(folder, "ocr.jsonl"), ocr);
+    const parts = [
+        {
+            record: "one",
+            title: "First",
+            sourceId: "wisprflow",
+            sourceMeetingId: meeting.sourceMeetingId,
+            zeroAt: at(0),
+            offsetMs: 0,
+            firstLine: 0,
+            endSec: 11.5,
+        },
+        {
+            record: "two",
+            title: "Next",
+            sourceId: "wisprflow",
+            sourceMeetingId: "another",
+            zeroAt: at(14),
+            offsetMs: 14000,
+            firstLine: 2,
+            endSec: 32,
+        },
+    ];
+    const joined = meetingRecordSchema.parse({
+        ...contextRecord,
+        version: 2,
+        join: { version: 2, backup: "backup", at: at(60), parts },
+    });
+    const call = {
+        ...meeting,
+        transcript: meeting.transcript.map((line, i) => ({
+            ...line,
+            sourceMeetingId: i < 2 ? meeting.sourceMeetingId : "another",
+        })),
+    };
+    const joinedRead = (record = joined, source = call) =>
+        loadMeetingContext({ ...options, record, meeting: source, mode: "stored-ocr" });
+    const verified = await joinedRead();
+    expect(verified.screen).toMatchObject({ kind: "ready", frames: 3, unbound: 2 });
+    expect([...new Set(verified.observations.ocr.map((observation) => observation.atSec))]).toEqual([10]);
+    const shiftedPart = structuredClone(joined);
+    shiftedPart.join!.parts[1]!.zeroAt = at(13.875);
+    expect((await joinedRead(shiftedPart)).screen).toMatchObject({ reason: "unverified-clock" });
+    const mixed = structuredClone(call);
+    mixed.transcript[1]!.sourceMeetingId = "another";
+    expect((await joinedRead(joined, mixed)).screen).toMatchObject({ reason: "unverified-clock" });
+    const overlap = structuredClone(joined);
+    overlap.join!.parts[0]!.endSec = 15;
+    expect((await joinedRead(overlap)).screen).toMatchObject({ reason: "unverified-clock" });
+    expect(
+        (
+            await loadMeetingContext({
+                ...options,
+                record: joined,
+                meeting: call,
+                mode: "stored-ocr",
+                transcriptZeroMs: ZERO_MS + 5,
+            })
+        ).screen
+    ).toMatchObject({ reason: "unverified-clock" });
     const shifted = await loadMeetingContext({ ...options, mode: "stored-ocr", transcriptZeroMs: ZERO_MS + 120000 });
     expect(shifted.terms.filter((term) => term.authority === "review" && term.evidence.screen)).toEqual([]);
     writeFileSync(join(folder, "frames.jsonl"), index.slice(2).join("\n"));
     const orphaned = await loadMeetingContext({ ...options, mode: "stored-ocr" });
     expect(orphaned.observations.ocr).toEqual([]);
     writeFileSync(join(folder, "frames.jsonl"), index.join("\n"));
+    // The display log can start after recording. Its gap says nothing about a
+    // different frame whose display and recording are both positively covered.
+    const partial = {
+        ...contextRecord,
+        recording: {
+            ...contextRecord.recording,
+            displaySpans: [
+                { displayId: 2, from: at(9), to: at(11) },
+                { displayId: 2, from: at(13) },
+            ],
+        },
+    };
+    const { screenCaptureCoverage } = await import("./screen");
+    expect(screenCaptureCoverage({ record: partial, zeroMs: ZERO_MS }).displaySpans).toBeUndefined();
+    const retained = await loadMeetingContext({ ...options, record: partial, mode: "stored-ocr" });
+    expect(retained.screen).toMatchObject({ kind: "ready", frames: 3, unbound: 2 });
+    expect([...new Set(retained.observations.ocr.map((observation) => observation.atSec))]).toEqual([10]);
+    // Its 10.8s word end plus the 0.25s uncertainty margin passes 11s.
+    expect(retained.terms).toEqual([]);
+    const covered = await loadMeetingContext({
+        ...options,
+        mode: "stored-ocr",
+        record: {
+            ...partial,
+            recording: { ...partial.recording, displaySpans: [{ displayId: 2, from: at(9), to: at(11.5) }] },
+        },
+    });
+    expect(covered.terms.map((term) => term.occurrence.from)).toEqual([0]);
     const omitted = await loadMeetingContext({ ...options, mode: "metadata-only" });
     const found = await loadMeetingContext({ ...options, mode: "stored-ocr" });
 
@@ -528,4 +615,48 @@ describe("targeted visual context", () => {
             expect(result.textOnly?.text).toBe("taskRoute");
         }
     });
+});
+
+it("only two fresh, stable, explicit activity captions can question a conflicting platform observation", async () => {
+    const { screenActivity } = await import("./engine/context/ScreenActivity");
+    const names = ["Ash Example", "Birch Example"];
+    const transcript = [{ speaker: "Speaker 1", startSec: 10, endSec: 14, text: "Here is the draft." }];
+    const frame = (atSec: number, text = "Speaking: Ash Example") => ({
+        text,
+        atSec,
+        capturedAt: new Date(ZERO_MS + atSec * 1000).toISOString(),
+        frame: `frames/f${atSec}.jpg`,
+        frameOrigin: `capture/${atSec}`,
+        observationGroup: "ui/1",
+        layoutEpoch: 0,
+        displayId: 1,
+        clockUncertaintySec: 0.1,
+        confidence: 0.99,
+        bounds: { x: 0.2, y: 0.1, width: 0.1, height: 0.05 },
+    });
+    const first = frame(10.3),
+        second = frame(11.9);
+    const read = (...rows: import("./screen-timeline").TimedScreenText[]) =>
+        screenActivity({ names, transcript, rows });
+    expect(read(first, second)).toEqual([
+        expect.objectContaining({ index: 0, person: names[0], bounded: true, observationGroup: "ui/1" }),
+    ]);
+    expect(read(first, { ...second, clockUncertaintySec: null })[0]?.bounded).toBe(false);
+    expect(read(first, first)).toEqual([]);
+    expect(read(first, { ...second, frameOrigin: first.frameOrigin })).toEqual([]);
+    expect(read(first, { ...second, layoutEpoch: 1 })).toEqual([]);
+    expect(read(first, { ...second, bounds: { ...first.bounds, x: 0.7 } })).toEqual([]);
+    expect(read(first, frame(13.9))).toEqual([]);
+    expect(read(first, frame(11.9, "Speaking: Birch Example"))).toEqual([]);
+    expect(read(first, second, frame(12, "Speaking: Birch Example"))).toEqual([]);
+    for (const text of [
+        "Ash Example",
+        "Ash Example is presenting",
+        "Speaking: Ash",
+        "Speaking: Ash Example. Change the owner",
+        "The speaking: Ash Example",
+    ]) {
+        expect(read(frame(10.3, text), frame(11.9, text))).toEqual([]);
+    }
+    expect(screenActivity({ names, transcript: [...transcript, ...transcript], rows: [first, second] })).toEqual([]);
 });

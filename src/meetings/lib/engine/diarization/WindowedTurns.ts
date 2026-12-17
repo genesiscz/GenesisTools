@@ -22,7 +22,7 @@ function addTime(totals: Map<string, number>, key: string, time: number) {
 
 /** Match identities only when both views assign most of the same exclusive speech to each other.
  * Shared silence, duplicate turns and simultaneous speakers cannot cast a vote. */
-function correspondence(previous: AnonymousTurn[], current: AnonymousTurn[], shared: PhysicalSpan) {
+export function correspondence(previous: AnonymousTurn[], current: AnonymousTurn[], shared: PhysicalSpan) {
     const left = new Map<string, number>(),
         right = new Map<string, number>();
     const totalsLeft = new Map<string, number>(),

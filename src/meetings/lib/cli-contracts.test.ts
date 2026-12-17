@@ -683,6 +683,8 @@ test("voice readiness hints from set and raw evidence leave stdout as a single J
             }
         );
     const writes = [capture("stdout"), capture("stderr")];
+    let refused: unknown;
+    let code: number | string | undefined;
     const hints = [`tools meetings seats ${record.id} --apply`, `tools meetings voices backfill --project ${project}`];
     const runs: Array<typeof streams> = [];
     try {
@@ -697,11 +699,23 @@ test("voice readiness hints from set and raw evidence leave stdout as a single J
             await program.parseAsync([command, ...args], { from: "user" });
             runs.push({ ...streams });
         }
+        streams.stdout = "";
+        streams.stderr = "";
+        process.exitCode = 0;
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "voices" });
+        await program.parseAsync(["voices", "preview", record.id, "--json"], { from: "user" });
+        code = process.exitCode;
+        refused = SafeJSON.parse(streams.stdout, { strict: true });
     } finally {
+        process.exitCode = 0;
         for (const mock of [...mocks, ...writes]) {
             mock.mockRestore();
         }
     }
+    expect(refused).toMatchObject({ lines: [], refused: { reason: expect.stringContaining("seats"), hints } });
+    expect(undeclaredOutputKeys("voices-preview", refused)).toEqual([]);
+    expect(code).toBe(1);
     const [set, evidence] = runs;
     for (const run of runs) {
         for (const hint of hints) {
@@ -1001,14 +1015,15 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
         );
         const plan = z
             .object({
-                audioPath: z.string(),
+                plannedCut: z.object({ audioPath: z.string(), cutParts: z.literal(2) }),
                 parts: z.array(z.object({ path: z.string(), fileFromSec: z.number(), fileToSec: z.number() })),
             })
             .passthrough()
             .parse(SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]), { strict: true }));
+        expect(plan).not.toHaveProperty("audioPath");
+        expect(plan).not.toHaveProperty("cutParts");
         expect(plan).toMatchObject({
-            cut: true,
-            cutParts: 2,
+            cut: false,
             startSec: 0,
             parts: [
                 { path: first, fileFromSec: 1.5, fileToSec: 2 },
@@ -1016,7 +1031,7 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
             ],
         });
         // --no-start cuts nothing and starts nothing.
-        expect(existsSync(plan.audioPath)).toBe(false);
+        expect(existsSync(plan.plannedCut.audioPath)).toBe(false);
         expect(spawn).not.toHaveBeenCalled();
         spawn.mockRestore();
 
@@ -1025,8 +1040,8 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
         if (!head) {
             throw new Error("the plan has no part");
         }
-        await cutSlice({ slice: head, next: rest, path: plan.audioPath });
-        const received = readFileSync(plan.audioPath);
+        await cutSlice({ slice: head, next: rest, path: plan.plannedCut.audioPath });
+        const received = readFileSync(plan.plannedCut.audioPath);
         const data = received.indexOf(Buffer.from("data")) + 8;
         expect(received.length - data).toBe(48000 * 2);
         expect(received.readInt16LE(data)).toBe(Math.floor(72_000 / 8));
@@ -1221,6 +1236,130 @@ test("suggest updates one terminal spinner and keeps piped and JSON results quie
         warning.mockRestore();
         spinner.mockRestore();
         run.mockRestore();
+    }
+});
+
+test("room-only records only the stated microphone users, refuses to replace other seats and can be undone", async () => {
+    const store = new MeetingStore();
+    const record = await store.create(
+        {
+            title: "Occupancy",
+            start: "2026-01-01T12:00:00Z",
+            createdBy: "new",
+            participants: [
+                { name: "Reed", self: true, from: ["platform-roster"] },
+                { name: "Lake Finch", from: ["platform-roster"] },
+            ],
+        },
+        { command: "test", change: "seats fixture" }
+    );
+    const output = spyOn(out, "result").mockImplementation(() => {});
+    const run = async (...names: string[]) => {
+        output.mockClear();
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "seats" });
+        await program.parseAsync(["seats", record.id, "--json", "--room-only", ...names], { from: "user" });
+        return SafeJSON.parse(String(output.mock.calls[0]?.[0]), { strict: true });
+    };
+    try {
+        expect(await run("Lake Finch")).toMatchObject({
+            saved: true,
+            suggestion: { seats: { room: ["Lake Finch"], remote: [] } },
+        });
+        const saved = new MeetingStore().read(record.id)!;
+        expect(saved.seats).toEqual({ room: ["Lake Finch"], remote: [] });
+        expect(await run("Reed")).toMatchObject({ saved: false });
+        expect(store.read(record.id)).toEqual(saved);
+        const journal = new DecisionJournal({ store });
+        const entry = journal.read(record.id)[0]!;
+        await journal.revert({ meeting: record.id, actor: { kind: "cli" }, token: entry.token });
+        expect(store.read(record.id)?.seats).toBeUndefined();
+        expect(await run("Reed", "Lake Finch")).toMatchObject({ saved: true });
+        expect(store.read(record.id)?.seats).toEqual({ room: ["Reed", "Lake Finch"], remote: [] });
+        expect(store.read(record.id)?.items).toHaveLength(0);
+    } finally {
+        output.mockRestore();
+    }
+});
+
+test("a seat preview can recover one recorder from two matching local fields without assuming the rest of the room", async () => {
+    const store = new MeetingStore();
+    const ref = { sourceId: "wisprflow", sourceMeetingId: "missing-roster" };
+    const owner = "Rae Finch";
+    const record = await store.create(
+        {
+            title: "Missing participants",
+            start: "2026-01-01T12:00:00Z",
+            createdBy: "new",
+            sources: { wisprflow: { meetingId: ref.sourceMeetingId } },
+        },
+        { command: "test", change: "seat preview" }
+    );
+    const folder = store.folder(record.id);
+    const copy = {
+        sourceMeetingId: ref.sourceMeetingId,
+        title: record.title,
+        start: record.start,
+        participants: [
+            { name: owner, self: true, from: ["wisprflow"] },
+            { name: "Elm Example", from: ["wisprflow"] },
+        ],
+        speakers: [],
+        folders: [],
+        transcript: [],
+    };
+    const save = (selfName: string) =>
+        saveSourceCopy(folder, "evidence", ref, { selfName, segments: [], speaking: [], files: [] });
+    saveSourceCopy(folder, "meeting", ref, copy);
+    save("Another Example");
+    const client = new InProcessMeetingsClient({ deps: { store: () => store } });
+    const preview = async () => (await client.call("meeting.seats.suggest", { meeting: record.id })).suggestion.seats;
+    try {
+        expect((await preview()).room).toEqual([]);
+        save(owner);
+        expect(await preview()).toEqual({ room: [owner], remote: [] });
+        expect(store.read(record.id)?.seats).toBeUndefined();
+        saveSourceCopy(folder, "meeting", ref, { ...copy, recordedBy: { owner: false } });
+        expect((await preview()).room).toEqual([]);
+        saveSourceCopy(folder, "meeting", ref, {
+            ...copy,
+            participants: copy.participants.map((p) => ({ ...p, self: true })),
+        });
+        expect((await preview()).room).toEqual([]);
+    } finally {
+        client.close();
+    }
+});
+
+test("a platform control is never seated and an empty seat write reports why nothing was saved", async () => {
+    const store = new MeetingStore();
+    const record = await store.create(
+        {
+            title: "Empty seats",
+            start: "2026-01-01T12:00:00Z",
+            createdBy: "new",
+            participants: [{ name: "Has control of production tools", self: true, from: ["platform-roster"] }],
+        },
+        { command: "test", change: "room fixture" }
+    );
+    const before = readFileSync(store.path(record.id));
+    const output = spyOn(out, "result").mockImplementation(() => {});
+    try {
+        process.exitCode = 0;
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "seats" });
+        await program.parseAsync(["seats", record.id, "--apply", "--json"], { from: "user" });
+        const result = SafeJSON.parse(String(output.mock.calls.at(-1)?.[0]), { strict: true });
+        expect(result).toMatchObject({
+            saved: false,
+            suggestion: { people: [] },
+            refused: expect.stringContaining("--room"),
+        });
+        expect(process.exitCode).toBe(1);
+        expect(readFileSync(store.path(record.id))).toEqual(before);
+    } finally {
+        output.mockRestore();
+        process.exitCode = 0;
     }
 });
 

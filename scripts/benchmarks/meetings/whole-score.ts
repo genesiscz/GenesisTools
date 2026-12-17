@@ -2,6 +2,51 @@ import { z } from "zod";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const ordinal = z.number().int().nonnegative();
+const share = z.number().min(0).max(1).nullable();
+const trace = z.strictObject({
+    candidate: ordinal.nullable(),
+    provider: ordinal.nullable(),
+    label: ordinal,
+    rules: z.array(z.string().regex(/^[A-Za-z0-9-]+$/)),
+    guard: z.enum(["insufficient-support", "review-only", "none"]),
+    reviewOnly: z.boolean(),
+    score: z.number().nullable(),
+    side: z.enum(["mic", "call", "mixed", "unknown"]),
+    strong: z.boolean(),
+    choices: z.array(ordinal.nullable()),
+    seat: z.boolean(),
+    segmentMic: share,
+    energyMic: share,
+    rawMic: share,
+    echo: share,
+    acoustic: share,
+    live: ordinal.nullable(),
+    shown: z.array(ordinal.nullable()),
+    ignored: z.boolean(),
+    indicatorUnknown: z.boolean(),
+    playedByRequest: z.boolean().optional(),
+    represented: z.boolean().optional(),
+    hearing: z
+        .strictObject({
+            side: z.enum(["mic", "call"]),
+            verified: z.boolean(),
+            kind: z.enum(["single", "multiple", "overlap", "echo", "uncertain"]),
+            group: digest.optional(),
+            seconds: z.number().nonnegative(),
+            samples: ordinal,
+            share: z.number().min(0).max(1),
+        })
+        .optional(),
+    review: z
+        .strictObject({
+            asks: z.array(ordinal),
+            material: z.boolean(),
+            conflicting: z.boolean(),
+            proposals: ordinal,
+            address: digest.optional(),
+        })
+        .optional(),
+});
 const address = z.object({
     index: ordinal,
     from: z.number().nonnegative().nullable(),
@@ -15,6 +60,7 @@ export const auditArm = z.strictObject({
         address
             .extend({
                 assigned: ordinal.nullable(),
+                trace: trace.optional(),
                 requested: z.boolean(),
                 band: z.enum(["supported", "confirmed", "guess", "mixed", "source", "unknown"]),
             })

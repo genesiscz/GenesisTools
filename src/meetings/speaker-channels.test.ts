@@ -1159,6 +1159,106 @@ describe("shared indicator and departure APIs", () => {
         ).toEqual([]);
     });
 
+    test("two weak call fragments need a witnessed, recurring voice that actually leaves", () => {
+        const name = "Reed Example";
+        const other = "Elm Example";
+        const presence = [name, other].map((name) => ({ name, fromSec: 0, toSec: 300, leftAtExact: false }));
+        const lines = Array.from(
+            { length: 10 },
+            (_, i): LineEvidence => ({
+                label: name,
+                text: i === 9 ? "Mějte se, čau." : "The timetable changed.",
+                index: i,
+                startSec: i === 9 ? 83 : i * 10,
+                endSec: i === 9 ? 84 : i * 10 + 3,
+                micShare: i < 8 ? 0.02 : 0.46,
+                energyMicRaw: i < 8 ? 0.02 : 0.27,
+                speaking: i < 8 ? { [name]: 1 } : {},
+                speakingUnknown: i >= 8,
+            })
+        );
+        const hearings = lines.map((l) => ({
+            index: l.index,
+            fromSec: l.startSec,
+            toSec: l.endSec,
+            kind: "single" as const,
+            side: "call" as const,
+            verified: true,
+            group: "g",
+            samples: 20000,
+            digest: "d",
+            seconds: 100,
+            share: 0.5,
+        }));
+        const speaking = [
+            { tSec: 81, speaking: [name] },
+            { tSec: 82, speaking: [], speakingUnknown: true },
+            { tSec: 111, speaking: [other] },
+        ];
+        const seed = meetingRecordSchema.parse({
+            ...record,
+            participants: [{ name, firstSeenSec: 0, from: ["platform-roster"] }],
+        });
+        const facts = { record: seed, lines, hearings, presence, speaking, selfName: USER, hints: [] };
+        const stays = personStays({
+            record: seed,
+            durationSec: 300,
+            lines,
+            speaking,
+            departures: identifiedDepartures(facts),
+        });
+        const saved = meetingRecordSchema.parse({
+            ...seed,
+            participants: [{ ...seed.participants[0], stays: stays[0]?.stays }],
+        });
+        const reading = { ...facts, record: saved, hearings: undefined };
+        expect(identifiedDepartures(reading)).toEqual(identifiedDepartures(facts));
+        expect(
+            identifiedDepartures({
+                ...reading,
+                lines: lines.map((row) => ({ ...row, text: row.index === 1 ? "Changed transcript" : row.text })),
+            })
+        ).toEqual([]);
+        expect(identifiedDepartures({ ...reading, speaking: [...speaking, { tSec: 149, speaking: [name] }] })).toEqual(
+            []
+        );
+        expect(identifiedDepartures({ ...reading, record: { ...saved, seats: { room: [name], remote: [] } } })).toEqual(
+            []
+        );
+        expect(identifiedDepartures({ ...reading, hearings: [] })).toEqual([]);
+        expect(identifiedDepartures(facts)).toMatchObject([
+            { name, atSec: 84, lineIndex: 9, reason: "recorded-farewell" },
+        ]);
+        expect(identifiedDepartures({ ...facts, hearings: [] })).toEqual([]);
+        expect(identifiedDepartures({ ...facts, speaking: [...speaking, { tSec: 180, speaking: [name] }] })).toEqual(
+            []
+        );
+        expect(
+            identifiedDepartures({
+                ...facts,
+                hearings: [...hearings, { ...hearings[0]!, index: 99, fromSec: 120, toSec: 122 }],
+            })
+        ).toEqual([]);
+        expect(
+            identifiedDepartures({
+                ...facts,
+                hearings: hearings.map((h) => (h.index === 9 ? { ...h, kind: "overlap" } : h)),
+            })
+        ).toEqual([]);
+        expect(
+            identifiedDepartures({
+                ...facts,
+                lines: lines.map((l) => (l.index === 3 ? { ...l, speaking: { [other]: 1 } } : l)),
+            })
+        ).toEqual([]);
+        expect(
+            identifiedDepartures({ ...facts, presence: presence.map((r) => ({ ...r, leftAtExact: true })) })
+        ).toEqual([]);
+        expect(identifiedDepartures({ ...facts, lines: lines.map((l) => ({ ...l, label: other })) })).toEqual([]);
+        expect(identifiedDepartures({ ...facts, roomPeople: [name] })).toEqual([]);
+        expect(identifiedDepartures({ ...facts, ignoredIndicator: new Set([8]) })).toEqual([]);
+    });
+
     test("a remote goodbye under the user label identifies only independently known identity", () => {
         const sample = scene([{ label: USER, mic: 0.15 }]);
         const lines = lineEvidence(sample.meeting.transcript, sample.evidence, undefined, sample.share);

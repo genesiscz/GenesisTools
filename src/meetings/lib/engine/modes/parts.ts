@@ -1,21 +1,16 @@
-import type { AutomaticPolishInput } from "../../polish/automatic";
-import { buildAutomaticPolished } from "../../polish/automatic";
-import type { MeetingContextResult } from "../context/observations";
+import { publications } from "../authoring/Publication";
 import { readers } from "../context/registry";
+import { termSelectors } from "../context/TermSelection";
 import { diarizers } from "../diarization/registry";
-import { embedVoiceWindows } from "../embedding/encode";
-import type { AttributionMode } from "../evidence/attribution";
-import type { IdentityMatcher } from "../identity/matching";
-import { matchers } from "../identity/registry";
+import { encodings } from "../embedding/WindowEncoding";
+import { assignments } from "../evidence/registry";
+import { identities } from "../identity/registry";
 import { libraries } from "../learning/registry";
 import { reviewPolicies } from "../review/registry";
 import { samplers } from "../sampling/registry";
+import { channels } from "../signal/ChannelEvidence";
 import { clocks } from "../signal/clock";
-import { defineMeetingPart } from "./defineMeetingPart";
 
-type Identity = { kind: "label"; policy: AttributionMode } | { kind: "comparison"; matcher: IdentityMatcher };
-type Publication = { build(input: AutomaticPolishInput): ReturnType<typeof buildAutomaticPolished> };
-type Terms = { select(context: MeetingContextResult): MeetingContextResult["terms"] };
 type OperationName =
     | "clock"
     | "channel"
@@ -40,34 +35,16 @@ function defineMeetingParts<
 // The two acoustic operations own one backend. Never instantiate it twice or count it as two votes.
 export const meetingParts = defineMeetingParts({
     clock: clocks,
-    channel: defineMeetingPart<{ requiresVerifiedInput: boolean }>()({
-        recorded: () => ({ requiresVerifiedInput: false }),
-        verified: () => ({ requiresVerifiedInput: true }),
-    }),
+    channel: channels,
     speech: diarizers,
     diarize: diarizers,
     sample: samplers,
-    embed: defineMeetingPart<typeof embedVoiceWindows>()({ current: () => embedVoiceWindows }),
-    identity: defineMeetingPart<Identity>()({
-        legacy: () => ({ kind: "label", policy: "legacy" }),
-        guarded: () => ({ kind: "label", policy: "guarded" }),
-        independent: () => ({ kind: "comparison", matcher: matchers.create("independent") }),
-        "group-supported": () => ({ kind: "comparison", matcher: matchers.create("group-supported") }),
-    }),
+    embed: encodings,
+    identity: identities,
     observe: readers,
-    assign: defineMeetingPart<AttributionMode>()({ legacy: () => "legacy", guarded: () => "guarded" }),
-    terms: defineMeetingPart<Terms>()({
-        legacy: () => ({ select: () => [] }),
-        contextual: () => ({ select: (context) => context.terms }),
-    }),
+    assign: assignments,
+    terms: termSelectors,
     review: reviewPolicies,
     learn: libraries,
-    publish: defineMeetingPart<Publication>()({
-        authored: () => ({
-            build() {
-                throw new Error("An authored document requires the manual polish command");
-            },
-        }),
-        extract: () => ({ build: buildAutomaticPolished }),
-    }),
+    publish: publications,
 });

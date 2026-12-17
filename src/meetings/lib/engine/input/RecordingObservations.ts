@@ -1,0 +1,143 @@
+import type { Seat } from "../../sound";
+import type { LineSpan } from "../../speaker-eligibility";
+import type { DetectedRoute } from "../diarization/DetectedRoute";
+import { checkRouteClock } from "../diarization/RecordingEvidence";
+import type { VoiceMask, VoiceSampler, VoiceSamplingInput } from "../sampling/VoiceSampler";
+import { type PieceClockMap, transcriptToSamples } from "../signal/clock";
+import { acousticDigest, containsSamples, type PhysicalSpan, type VerifiedPcm } from "../signal/VerifiedPcm";
+
+export interface Hearing extends LineSpan {
+    side: Seat;
+    verified: boolean;
+    /** Absent when the other channel has no independently verified observation. */
+    opposite?: "speech" | "clear";
+    /** A usable interior alone never certifies the entire input for reuse. */
+    wholeVoice?: boolean;
+    cleanWindow?: string;
+    kind: "single" | "multiple" | "overlap" | "echo" | "uncertain";
+    digest: string;
+    samples: number;
+    group?: string;
+    /** Total observed speech on this channel assigned to this anonymous group. */
+    share: number;
+    seconds: number;
+}
+
+interface MeasuredTrack {
+    pcm: VerifiedPcm;
+    clock: PieceClockMap;
+    route: DetectedRoute;
+    seat: Seat;
+    verified: boolean;
+}
+
+/** One detector result per physical piece. Looking up another line only slices that result. */
+export class RecordingObservations {
+    readonly clock: PieceClockMap;
+    readonly side: Seat;
+    readonly revision: string;
+    private readonly duration = new Map<string, number>();
+    private total = 0;
+    constructor(private readonly track: MeasuredTrack) {
+        const { pcm, clock, route, seat } = track;
+        checkRouteClock(pcm, clock);
+        if ((pcm.address.track === "source-mic" || pcm.address.track === "mic-raw") !== (seat === "mic")) {
+            throw new Error("Physical track differs from the requested seat");
+        }
+        const view = route.view(pcm);
+        this.clock = clock;
+        this.side = seat;
+        this.revision = acousticDigest([
+            pcm.address,
+            view.backend,
+            view.embeddingDigest,
+            view.result.turns,
+            view.overlapWarnings,
+        ]);
+        for (const row of view.result.turns) {
+            const samples = row.toSample - row.fromSample;
+            this.duration.set(row.group, (this.duration.get(row.group) ?? 0) + samples);
+            this.total += samples;
+        }
+    }
+
+    activityAt(line: Pick<LineSpan, "fromSec" | "toSec">): Hearing["opposite"] {
+        const { pcm, clock, route, verified } = this.track;
+        const span = transcriptToSamples(clock, line);
+        if (!verified || !span || !containsSamples(pcm.address, span)) {
+            return undefined;
+        }
+        const overlaps = (turn: PhysicalSpan) => turn.fromSample < span.toSample && turn.toSample > span.fromSample;
+        return route.result.turns.some(overlaps) || route.overlapWarnings.some(overlaps) ? "speech" : "clear";
+    }
+
+    input(line: LineSpan, echo: boolean): VoiceSamplingInput | undefined {
+        const { pcm, route, clock } = this.track;
+        const span = transcriptToSamples(clock, line);
+        if (!span || !containsSamples(pcm.address, span)) {
+            return undefined;
+        }
+        const overlaps = (t: PhysicalSpan) => t.fromSample < span.toSample && t.toSample > span.fromSample;
+        const turns = route.result.turns.filter(overlaps);
+        const masks: VoiceMask[] = turns.map(({ fromSample, toSample }) => ({ fromSample, toSample, kind: "speech" }));
+        for (const warning of route.overlapWarnings.filter(overlaps)) {
+            masks.push({ ...warning, kind: "overlap" });
+        }
+        if (echo) {
+            masks.push({ ...span, kind: "echo" });
+        }
+        return {
+            pcm,
+            span,
+            turns,
+            masks,
+            anonymousOnly: true,
+            upstream: {
+                line: acousticDigest([line.index, line.fromSec, line.toSec]),
+                turns: this.revision,
+                masks: acousticDigest(masks),
+            },
+        };
+    }
+
+    observe(line: LineSpan, sampler: VoiceSampler, echo: boolean): Hearing | undefined {
+        const input = this.input(line, echo);
+        if (!input) {
+            return undefined;
+        }
+        const result = sampler.select(input);
+        const groups = new Set(input.turns.map((t) => t.group));
+        const overlap = result.intervals.some((i) => i.reason === "overlap");
+        const selected = echo ? [] : result.windows;
+        const samples = selected.reduce((sum, w) => sum + w.toSample - w.fromSample, 0);
+        const digest = acousticDigest([result.upstreamDigest, result.selector, result.version, selected]);
+        const kind = echo
+            ? "echo"
+            : overlap
+              ? "overlap"
+              : groups.size > 1
+                ? "multiple"
+                : groups.size === 1 && samples > 0
+                  ? "single"
+                  : "uncertain";
+        const group = kind === "single" ? groups.values().next().value : undefined;
+        const duration = group ? (this.duration.get(group) ?? 0) : 0;
+        return {
+            ...line,
+            side: this.side,
+            verified: this.track.verified,
+            wholeVoice:
+                this.track.verified &&
+                kind === "single" &&
+                input.span.toSample - input.span.fromSample >= 1.5 * input.pcm.address.sampleRate &&
+                result.intervals.length > 0 &&
+                result.intervals.every((interval) => interval.reason === "clean"),
+            kind,
+            digest,
+            samples,
+            ...(group ? { group: acousticDigest([this.revision, group]) } : {}),
+            share: this.total ? duration / this.total : 0,
+            seconds: duration / input.pcm.address.sampleRate,
+        };
+    }
+}

@@ -123,6 +123,44 @@ export function fitPieceClock(binding: ClockBinding, input: PieceClockInput): Cl
     };
 }
 
+/** A preserved source is already on its presentation clock. Do not invent independent drift measurements. */
+export function sourceClock(
+    input: Pick<PieceClockMap, "sourceRevision" | "pieceId" | "presentationId" | "zeroSec" | "sampleRate"> & {
+        samples: number;
+    }
+): PieceClockMap {
+    const { samples, ...origin } = input;
+    if (
+        !Number.isSafeInteger(samples) ||
+        samples <= 0 ||
+        !Number.isSafeInteger(origin.sampleRate) ||
+        origin.sampleRate <= 0 ||
+        !Number.isFinite(origin.zeroSec) ||
+        !origin.pieceId ||
+        !origin.presentationId ||
+        !/^[a-f0-9]{64}$/.test(origin.sourceRevision)
+    ) {
+        throw new Error("Invalid recording clock");
+    }
+    return Object.freeze({
+        ...origin,
+        id: acousticDigest([
+            "source-clock/1",
+            origin.sourceRevision,
+            origin.pieceId,
+            origin.presentationId,
+            origin.zeroSec,
+            origin.sampleRate,
+            samples,
+        ]),
+        binding: "fixed-offset",
+        source: "source",
+        secPerSample: 1 / origin.sampleRate,
+        maxResidualSec: 0,
+        covered: Object.freeze({ fromSample: 0, toSample: samples }),
+    });
+}
+
 export function transcriptToSamples(map: PieceClockMap, span: TranscriptSpan): PhysicalSpan | undefined {
     const { zeroSec, secPerSample, covered } = map;
     const from = (span.fromSec - zeroSec) / secPerSample;

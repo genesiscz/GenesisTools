@@ -15,6 +15,38 @@ final class MeetingsVoiceSettingsTests: XCTestCase {
         try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
     }
 
+    func testCorrectionDraftsStayOffUntilRequestedAndWriteOnlyTheEngineKey() throws {
+        let custom = try raw(#"{"global":{"speakerLabels":{"voice":{"prepareCorrectionDrafts":true}}}}"#)
+        let malformed = try raw(#"{"global":{"speakerLabels":{"voice":{"prepareCorrectionDrafts":"true"}}}}"#)
+        XCTAssertFalse(MeetingsVoiceCompute(raw: nil).prepareCorrectionDrafts)
+        XCTAssertFalse(MeetingsVoiceCompute(raw: malformed).prepareCorrectionDrafts)
+        let loaded = MeetingsVoiceCompute(raw: custom)
+        XCTAssertTrue(loaded.prepareCorrectionDrafts)
+        var keys: [String] = []
+        var values: [Bool] = []
+        let card = MeetingsVoiceLibraryCard(config: loaded) { path, value in
+            keys.append(path.joined(separator: "."))
+            if let on = value as? Bool { values.append(on) }
+        }
+        card.chooseCorrectionDrafts(false)
+        card.chooseCorrectionDrafts(true)
+        XCTAssertEqual(keys, Array(repeating: "global.speakerLabels.voice.prepareCorrectionDrafts", count: 2))
+        XCTAssertEqual(values, [false, true])
+
+        let view = card.frame(width: 680).padding(12).background(Color(white: 0.12))
+            .environment(\.colorScheme, .dark).environment(\.nativeSettingsTheme, .graphite)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let image = try XCTUnwrap(renderer.cgImage)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try recognizeText(in: image, with: request)
+        let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        XCTAssertTrue(text.contains("Prepare correction drafts"), text)
+        XCTAssertTrue(text.contains("earlier meetings"), text)
+    }
+
     func testSampleScopeAndOutlierThresholdComeFromTheSameSpeakerConfig() throws {
         let custom = try raw(#"{"global":{"speakerLabels":{"voice":{"sampleScope":"project","outlierBelow":0.63}}}}"#)
         let loaded = MeetingsVoiceCompute(raw: custom)

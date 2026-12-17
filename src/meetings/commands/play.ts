@@ -517,7 +517,10 @@ export function registerPlayCommand(program: Command): void {
             "--json",
             "print the track, path, channel and file seconds, plus the opened audioPath/startSec, cut, player, argv and pid when started; for a Moment the Moment with path, player and pid when made"
         )
-        .option("--no-start", "resolve and start nothing (no sound); plan without cutting, including with --clip")
+        .option(
+            "--no-start",
+            "plan without playback or cutting, including with --clip. JSON puts a future WAV under plannedCut"
+        )
         .action((meeting: string, time: string | undefined, opts: PlayOptions) => {
             if (time !== undefined && opts.at !== undefined) {
                 fail("Give the positional time or --at, not both.");

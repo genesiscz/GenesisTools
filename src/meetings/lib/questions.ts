@@ -16,6 +16,7 @@ import { citesPoint, keyWords, type SummaryPoint } from "@genesiscz/utils/transc
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import type { MutedCallLines } from "./call-mutes";
+import { needsCommitmentReview } from "./polish/commitments";
 import type { LineSpeakers } from "./speaker-evidence";
 import { needsSpeakerReview, speakerScoresOf } from "./speaker-scores";
 
@@ -55,6 +56,13 @@ export interface QuestionContext {
     listenBelow: number;
     /** The opt-in policy preserves short uncertainty that can change a decision or its owner. */
     materialReview?: boolean;
+    /** A long uncertain stretch is eligible for the same queue, even if its individual lines are short. */
+    stretchTargets?: ReadonlySet<string>;
+    /** Internal, opt-in observation index. No voice vector or identity travels with a group. */
+    recording?: {
+        record: MeetingRecord;
+        heard: ReadonlyMap<number, import("./engine/input/RecordingObservations").Hearing>;
+    };
     callMutes?: MutedCallLines;
     speakers?: LineSpeakers;
     /** Canonical candidate names from the meeting roster and people added to this meeting. */
@@ -128,12 +136,15 @@ export function itemsNamed(record: MeetingRecord, ids: readonly string[]): Meeti
 }
 
 /** The lines of a label from `fromSec` to `toSec`, each with its end (`TranscriptLines.end`). */
-function rangeLines(context: QuestionContext, label: string, fromSec: number, toSec: number) {
+/** For an exact point range the ordinal distinguishes simultaneous lines with the same label. */
+export function rangeLines(context: QuestionContext, item: RangeItem) {
     const lines = linesOf(context.transcript);
-    return context.transcript.flatMap((entry, index) =>
-        entry.startSec !== undefined && entry.speaker === label && entry.startSec >= fromSec && entry.startSec <= toSec
+    const target = context.materialReview && item.fromSec === item.toSec ? item.evidence?.transcriptLine : undefined;
+    return lines.startingBetween(item.fromSec, item.toSec).flatMap(({ entry, index }) =>
+        entry.startSec !== undefined && entry.speaker === item.label && (typeof target !== "number" || target === index)
             ? [
                   {
+                      index,
                       startSec: entry.startSec,
                       endSec: lines.end(index) ?? entry.startSec + LAST_LINE_SEC,
                       text: entry.text,
@@ -141,6 +152,14 @@ function rangeLines(context: QuestionContext, label: string, fromSec: number, to
               ]
             : []
     );
+}
+
+export function commitmentAt(text: string, context: QuestionContext) {
+    if (needsCommitmentReview(text)) {
+        return true;
+    }
+    const words = new Set(keyWords(text));
+    return context.points.some((point) => point.kind === "action" && point.person && citesPoint(words, point));
 }
 
 /** How much the answer changes: the words at stake, decisions, cited summary points, and an action's owner. */
@@ -162,6 +181,21 @@ const reviewEvidence = z.object({
     rank: z.number(),
     consequential: z.boolean(),
     versions: z.record(z.string(), z.string()).optional(),
+    parents: z.record(z.string(), z.string()).optional(),
+    voice: z
+        .object({
+            scope: z.string().length(64),
+            group: z.string().length(64),
+            side: z.enum(["mic", "call"]),
+            related: z.array(
+                reviewSpan.extend({
+                    targetId: z.string(),
+                    index: z.number().int().nonnegative(),
+                    version: z.string().length(64),
+                })
+            ),
+        })
+        .optional(),
     representative: reviewSpan.optional(),
     context: reviewSpan.optional(),
     counterexample: reviewSpan.extend({ targetIds: z.array(z.string()) }).optional(),
@@ -208,13 +242,29 @@ export function reviewTargetBounds(item: MeetingItem, question: Pick<NewQuestion
     return Number.isFinite(toSec) ? { fromSec, toSec } : undefined;
 }
 
-export function consequentialQuestion(question: NewQuestion, context?: QuestionContext): boolean {
-    if (question.evidence?.consequential === true || question.evidence?.labelConflict === true) {
+export function consequentialQuestion(
+    question: NewQuestion,
+    context?: QuestionContext,
+    targets: readonly MeetingItem[] = []
+): boolean {
+    if (
+        question.evidence?.consequential === true ||
+        question.evidence?.labelConflict === true ||
+        targets.some((item) => item.evidence?.labelConflict === true)
+    ) {
         return true;
     }
 
     if (!context) {
         return false;
+    }
+
+    if (context.materialReview && question.about === "speaker" && targets.length) {
+        return targets.some(
+            (item) =>
+                item.kind === "speaker-range" &&
+                rangeLines(context, item).some((line) => commitmentAt(line.text, context))
+        );
     }
 
     const labels = question.evidence?.labels;
@@ -384,10 +434,23 @@ export function groupSpeakerQuestions(
             rules: first.rules,
             evidence: {
                 reason: first.evidence?.reason,
+                ...(context.materialReview ? { labels: [...new Set(ranges.map((item) => item.label))] } : {}),
                 ...(stranger ? { seatPerson: owner } : { reviewOnly: true, margin: first.evidence?.margin }),
             },
         };
     });
+}
+
+/** A range's shared roster may exclude someone who could speak in the one clip being played. */
+export function passageChoices(question: NewQuestion, indices: number[], speakers: LineSpeakers) {
+    const allowed = speakers.choices(indices);
+    if (!allowed) {
+        return question.choices;
+    }
+    const choices = speakerChoices(question.choices, allowed, [], speakers);
+    const owner = question.evidence?.reason === "not-the-seat-person" ? question.evidence.seatPerson : undefined;
+    // Preserve the alternative people in a stranger question, even if the seat itself lists only its owner.
+    return typeof owner === "string" && choices.every((name) => sameName(name, owner)) ? question.choices : choices;
 }
 
 /** Re-evaluate still-open generated questions when old targets split or acquire a different set of speakers. */
@@ -414,6 +477,10 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
         });
         const indices = ranges.flatMap((r) => speakers.linesFor(r).map((row) => row.index));
         if (
+            (context.materialReview &&
+                reviewEvidenceOf(question) &&
+                ranges.length > 0 &&
+                ranges.every((r) => r.evidence?.callActivity === "current" && !needsSpeakerReview(r))) ||
             ranges.some((r) => r.status === "rejected" && r.evidence?.retired) ||
             (new Set(indices.map((i) => speakers.key(i))).size > 1 && ranges.length > 1)
         ) {
@@ -421,21 +488,10 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             question.evidence = { ...question.evidence, retired: "speaker-eligibility" };
             continue;
         }
-        // A stranger question keeps the people of the other seat when the line's own eligibility would leave only
-        // the seat person it says the line is not.
-        const seatPerson =
-            question.evidence?.reason === "not-the-seat-person" ? question.evidence.seatPerson : undefined;
-        const allowed = speakers.choices(indices);
-        if (allowed) {
-            const narrowed = speakerChoices(question.choices, allowed, [], speakers);
-            const choices =
-                typeof seatPerson === "string" && narrowed.every((name) => sameName(name, seatPerson))
-                    ? question.choices
-                    : narrowed;
-            if (!Bun.deepEquals(choices, question.choices)) {
-                question.choices = choices;
-                delete question.signature;
-            }
+        const choices = passageChoices(question, indices, speakers);
+        if (!Bun.deepEquals(choices, question.choices)) {
+            question.choices = choices;
+            delete question.signature;
         }
         if (indices.some((i) => speakers.unknownCall(i))) {
             delete question.signature;
@@ -459,7 +515,9 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
 export function questionFor(item: MeetingItem, context: QuestionContext): NewQuestion | undefined {
     // A range that findings from other evidence agree with (`evidence.agreeing`) is asked by their joint confidence.
     const confidence = item.kind === "speaker-range" ? fusedConfidence(item) : item.confidence;
-    const low = item.evidence?.listen === true || (confidence !== undefined && confidence < context.listenBelow);
+    const stretch = context.stretchTargets?.has(item.id);
+    const low =
+        stretch || item.evidence?.listen === true || (confidence !== undefined && confidence < context.listenBelow);
 
     // A goodbye nobody answered (R1/R5 without R13 or R14) may be only an intention: kept, never asked by ear.
     if (item.status !== "suggested" || !low || item.evidence?.intention === true) {
@@ -470,14 +528,17 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
         // A range ends where its last line starts; the clip must hear that line to its end.
         const lineEnd = item.evidence?.endSec;
         const toSec = typeof lineEnd === "number" ? Math.max(item.toSec, lineEnd) : item.toSec;
-        const lines = rangeLines(context, item.label, item.fromSec, item.toSec);
+        const lines = rangeLines(context, item);
         const text = lines.map((line) => line.text).join(" ");
         const importance = importanceOf(text);
         const material = impactOf(text, item.label, context);
-        const consequential = context.materialReview && (material.decision || item.evidence?.labelConflict === true);
+        const commitment = context.materialReview ? lines.find((line) => commitmentAt(line.text, context)) : undefined;
+        const consequential =
+            commitment !== undefined || (context.materialReview && item.evidence?.labelConflict === true);
 
         if (
             !consequential &&
+            !stretch &&
             lines.length > 0 &&
             (importance.words <= TOO_SHORT_WORDS ||
                 importance.fillersOnly ||
@@ -506,11 +567,11 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
             context.speakers
         );
 
-        if (choices.length < 2 && !consequential) {
+        if (choices.length < 2 && !consequential && !stretch) {
             return undefined;
         }
         const { impact } = material;
-        const longest = [...lines].sort((a, b) => b.endSec - b.startSec - (a.endSec - a.startSec))[0];
+        const longest = commitment ?? [...lines].sort((a, b) => b.endSec - b.startSec - (a.endSec - a.startSec))[0];
         return {
             kind: "question",
             status: "suggested",

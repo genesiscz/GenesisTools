@@ -6,20 +6,23 @@ import { env } from "@genesiscz/utils/env";
 import { removeRecursive } from "@genesiscz/utils/fs/remove";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
-import { profiler } from "@genesiscz/utils/profile";
 import { z } from "zod";
-import { BoundDiarizer } from "../../../src/meetings/lib/compute/BoundDiarizer";
 import { delegatedCompute } from "../../../src/meetings/lib/compute/client";
 import { audioJob, digest, encode } from "../../../src/meetings/lib/compute/contract";
 import { localCompute } from "../../../src/meetings/lib/compute/local";
 import { PendingStore } from "../../../src/meetings/lib/compute/pending";
+import { TurnCheck } from "../../../src/meetings/lib/compute/TurnCheck";
 import { DetectedRoute } from "../../../src/meetings/lib/engine/diarization/DetectedRoute";
 import { RecordingEvidence } from "../../../src/meetings/lib/engine/diarization/RecordingEvidence";
-import { fitPieceClock } from "../../../src/meetings/lib/engine/signal/clock";
-import { pcmDigest, VerifiedPcm } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
 import { finishMeeting } from "../../../src/meetings/lib/finish";
 import { observeCall } from "../../../src/meetings/lib/testing/behavior-driver";
-import { fixturePcm, fixtureProfile, fixtureScope, fixtureWorker } from "../../../src/meetings/lib/testing/compute";
+import {
+    fixturePcm,
+    fixtureProfile,
+    fixtureScope,
+    fixtureWindow,
+    fixtureWorker,
+} from "../../../src/meetings/lib/testing/compute";
 import { openPipe } from "../../../src/meetings/lib/testing/compute-pipe";
 import { makeCall, ordinary } from "../../../src/meetings/lib/testing/scenarios";
 
@@ -55,39 +58,14 @@ export async function comparePlacement(raw: unknown) {
         peakRssKiB: number;
     }[] = [];
     const folder = mkdtempSync(join(root, "pending-"));
-    const scope = profiler.scope("meetings-suggest");
     const local = localCompute(fixtureWorker);
-    // The fixture owns the whole first ten-second line. The four-frame transport
-    // tests alone cannot establish that an inference changes the published notes.
-    const samples = new Float32Array(160000);
-    samples.set(fixturePcm().copySamples());
-    const origin = {
-        sourceRevision: pcmDigest(samples),
-        pieceId: "part-0",
-        presentationId: "part-0",
-        sampleRate: 16000,
-    };
-    const fit = fitPieceClock("fixed-offset", {
-        ...origin,
-        source: "source",
-        maxErrorSec: 0,
-        markers: [0, 5, 10].map((transcriptSec) => ({ transcriptSec, sample: transcriptSec * origin.sampleRate })),
-    });
-    assert.ok(fit.kind === "ok");
-    const clock = fit.value;
-    const pcm = VerifiedPcm.create(samples, {
-        ...origin,
-        fromSample: 0,
-        clockMapId: clock.id,
-        track: "source-mic",
-        channel: 0,
-        decodeOrigin: "fixture",
-    });
+    const { pcm, clock } = fixtureWindow();
     const principalKey = sha256Json("fixture-owner");
     using _folder = { [Symbol.dispose]: () => removeRecursive(folder) };
     const pending = new PendingStore(folder);
     let control: Observed | undefined;
-    let lastSaved: (() => Promise<void>) | undefined;
+    let lastSaved: (() => Promise<boolean>) | undefined;
+    const warnings: boolean[] = [];
     const execute = async (pipe?: ReturnType<typeof openPipe>) => {
         const startedAt = performance.now();
         const cpu = process.cpuUsage();
@@ -107,28 +85,15 @@ export async function comparePlacement(raw: unknown) {
                   isCurrent: () => revisionHash === sha256Json(store.read(record.id)),
               })
             : local;
-        const detector = new BoundDiarizer({ pcm, compute, profile: fixtureProfile });
-        const start = performance.now();
-        const route = await scope.measureAsync("harness", () =>
-            DetectedRoute.detect(detector, {
-                pcm,
-                lines: [],
-                models: { embedding: "absent", segmentation: "absent" },
-                timeoutMs: 10000,
-            })
-        );
-        const inferenceMs = performance.now() - start;
-        if (pipe) {
-            assert.deepEqual(cleanup, ["confirmed"]);
-        }
-        const found = route.result;
-        const speakerEvidence = RecordingEvidence.bind({
+        const measurements: { outcome: string; elapsedMs: number }[] = [];
+        const speakerEvidence = new TurnCheck({
             record,
             meeting,
             pcm,
             clock,
-            route,
-            model: sha256Json(fixtureProfile),
+            profile: fixtureProfile,
+            compute,
+            onMeasured: (result) => measurements.push(result),
         });
         const silence = await compute.run(audioJob(fixturePcm(true), fixtureProfile.id), fixtureScope());
         assert.ok("output" in silence && silence.output.kind === "silence");
@@ -157,25 +122,35 @@ export async function comparePlacement(raw: unknown) {
         const onCommit = () => {
             writes++;
         };
+        const beforeFinish = cleanup.length;
         const documentStart = performance.now();
         const done = await finishMeeting(params, { store, onCommit, speakerEvidence });
         assert.ok(done.committed && done.document);
-        const documentMs = performance.now() - documentStart;
-        assert.match(readFileSync(done.document.path, "utf8"), /Multiple speaker groups/);
+        assert.equal(measurements.length, 1);
+        const { outcome, elapsedMs: inferenceMs } = measurements[0]!;
+        const documentMs = performance.now() - documentStart - inferenceMs;
+        assert.deepEqual(cleanup.slice(beforeFinish), pipe ? ["confirmed"] : []);
+        warnings.push(/Multiple speaker groups/.test(readFileSync(done.document.path, "utf8")));
         const changedInput = await finishMeeting(params, { store });
         assert.equal(changedInput.status, "conflict");
         const reopened = new MeetingStore(store.storage);
         const readback = await observeCall({ store: reopened, record: reopened.read(record.id)! });
         const recheck = async () => {
-            assert.deepEqual(await finishMeeting(params, { store: reopened, onCommit, speakerEvidence }), done);
-            assert.equal(writes, 1);
+            const retry = await finishMeeting(params, { store: reopened, onCommit, speakerEvidence });
+            return (
+                Bun.deepEquals(retry, done) &&
+                writes === 1 &&
+                measurements.length === 1 &&
+                !!retry.document &&
+                digest(readFileSync(retry.document.path)) === done.document?.digest
+            );
         };
-        await recheck();
+        assert.ok(await recheck());
         if (pipe) {
             lastSaved = recheck;
         }
         const observed: Observed = {
-            outcome: sha256Json(found),
+            outcome,
             owners: readback.lines.map((l) => l.name),
             rows: readback.lines.map((l) => l.text),
             writes,
@@ -238,7 +213,7 @@ export async function comparePlacement(raw: unknown) {
         { store: original.store, speakerEvidence: singleEvidence }
     );
     assert.ok(baseline.document);
-    assert.doesNotMatch(readFileSync(baseline.document.path, "utf8"), /Multiple speaker groups/);
+    const baselineWarning = /Multiple speaker groups/.test(readFileSync(baseline.document.path, "utf8"));
     const pipe = openPipe();
     try {
         if (first === "local") {
@@ -254,15 +229,17 @@ export async function comparePlacement(raw: unknown) {
     }
     const child = pipe.usage();
     assert.ok(lastSaved);
-    await lastSaved();
+    const rollback = await lastSaved();
     await execute();
+    const publicationControl = !baselineWarning && warnings.length === runs.length && warnings.every(Boolean);
+    assert.ok(rollback && publicationControl);
     return {
         fixture: "placement-v1",
         first,
         runs,
         childCpuMicros: child ? Number(child.cpuTime.total) : null,
         childPeakRssBytes: child?.maxRSS ?? null,
-        publicationControl: true,
-        rollback: true,
+        publicationControl,
+        rollback,
     };
 }

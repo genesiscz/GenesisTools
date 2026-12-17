@@ -574,6 +574,7 @@ export function renderAutomaticPolished(options: {
     passages: readonly AutomaticPassage[];
     claims: readonly AutomaticClaim[];
     reasons: readonly string[];
+    coverage?: string;
 }): string {
     const { input, passages, claims, reasons } = options;
     const { record, transcript, playLink } = input;
@@ -590,6 +591,10 @@ export function renderAutomaticPolished(options: {
     }
     if (reasons.length > 0) {
         lines.push("**Partial document**", "", ...reasons.map((reason) => `- ${automaticText(reason)}`), "");
+    }
+
+    if (options.coverage) {
+        lines.push(options.coverage, "");
     }
 
     const section = (title: string, kinds: readonly AutomaticClaim["kind"][], empty: string) => {
@@ -617,7 +622,7 @@ export function renderAutomaticPolished(options: {
     if (passages.length === 0) {
         lines.push(unavailable ? "Transcript evidence is unavailable." : "The source contains no transcript lines.");
     }
-    for (const { citation, speaker, text } of passages) {
+    for (const { citation, speaker, text, supported } of passages) {
         const url = citation.startSec === null ? null : playLink?.(citation.startSec);
         const playback =
             url && /^(?:https?|genesis-tools):\/\//i.test(url)
@@ -625,7 +630,7 @@ export function renderAutomaticPolished(options: {
                 : "";
         lines.push(
             `<a id="transcript-line-${citation.line}"></a>`,
-            `**${automaticText(speaker)}** · ${automaticReference(citation, false)}${playback}`,
+            `**${automaticText(speaker)}**${supported ? " · automatic" : ""} · ${automaticReference(citation, false)}${playback}`,
             "",
             escapeInline(text),
             ""

@@ -4,6 +4,7 @@ import { isPersonActor, type MeetingItem, type MeetingRecord } from "@genesiscz/
 import { importanceOf } from "@genesiscz/utils/transcribe/importance";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { openQuestions, type QuestionItem } from "../questions";
+import { speechClaims, UNCLEAR_TEXT } from "./commitments";
 import { renderAutomaticPolished } from "./render";
 
 export interface AutomaticGlossaryTerm {
@@ -45,6 +46,7 @@ export interface AutomaticPassage {
     citation: AutomaticCitation;
     text: string;
     speaker: string;
+    supported?: boolean;
     owner: string | null;
 }
 
@@ -69,6 +71,7 @@ export type AutomaticClaim =
 export interface AutomaticPolishResult {
     status: "complete" | "partial";
     markdown: string;
+    speakerCoverage?: string;
     reasons: readonly string[];
     claims: readonly AutomaticClaim[];
 }
@@ -97,39 +100,9 @@ export function automaticCorrectionRecord(record: MeetingRecord): { record: Meet
 
 const SUMMARY_EXCERPTS = 6;
 const ANONYMOUS = /^(?:speaker|unknown|mluvčí|rečník|hovoriaci|neznámý|neznámy)(?:[\s_:-]*\d+)?$/iu;
-const UNCLEAR_TEXT = /\[(?:unclear|inaudible|nesrozumiteln[éý]|nejasn[éý]|nezrozumiteľn[éý])(?!\p{L})[^\]]*\]/iu;
-const NO_DECISION =
-    /^(?:we (?:have )?(?:not|haven['’]t) (?:agreed|decided)|we (?:did not|didn['’]t) (?:agree|decide)|(?:ještě jsme se|ešte sme sa) nedohodli|nedohodli (?:jsme se|sme sa))(?!\p{L})/iu;
-const DECISION =
-    /^(?:we (?:have )?(?:agreed|decided|approved|declined|ruled out)|the decision is|(?:dohodli|domluvili|rozhodli) jsme se|(?:dohodli|rozhodli) sme sa|schválili jsme|schválili sme)(?!\p{L})/iu;
-const I_WILL =
-    /^(?:I (?:will|am going to)|I['’]ll|udělám|pošlu|napíšu|zavolám|připravím|spravím|pošlem|napíšem|zavolám|pripravím)(?!\p{L})/iu;
-const WE_WILL = /^(?:we will|we['’]ll|uděláme|pošleme|napíšeme|zavoláme|připravíme|spravíme|pripravíme)(?!\p{L})/iu;
-const ACTION_AGREEMENT =
-    /^(?:(?:we (?:have )?agreed to|we (?:have )?decided to) (?:check|review|verify|test|send|prepare|update|investigate|follow up))(?!\p{L})/iu;
-const SUGGESTION =
-    /^(?:(?:I|we) (?:suggest|propose|should|could|might)|(?:maybe|perhaps) we|(?:navrhuji|navrhujem|měli bychom|mohli bychom|mali by sme|mohli by sme))(?!\p{L})/iu;
-const HEDGED =
-    /(?<!\p{L})(?:if|unless|maybe|perhaps|probably|possibly|whether|provided that|subject to|pokud|jestli|možná|asi|ak|pokiaľ|možno|pravdepodobne)(?!\p{L})/iu;
-const RETRACTED = /[.!?]\s+(?:no[, .!]|actually[, ]|wait[, ]|ne[, .!]|vlastně[, ]|vlastne[, ])/iu;
-const NEGATIVE_ACTION = /^(?:I (?:will|am going to)|I['’]ll|we will|we['’]ll)\s+(?:not|never)\b/iu;
-const FUTURE_STATE =
-    /^(?:I (?:will|am going to)|I['’]ll|we will|we['’]ll)\s+(?:(?:not|never) )?(?:be|have|need|know)\b/iu;
-const ALTERNATIVE_DATE = /(?<!\p{L})(?:or|nebo|alebo)(?!\p{L})/iu;
-const ISO_DEADLINE = /(?<!\p{L})(?:by|do) (\d{4}-\d{2}-\d{2})(?![\p{L}\p{N}-])/giu;
 
 function nonnegative(value: number | undefined): number | null {
     return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-}
-
-function civilDate(value: string): boolean {
-    const time = Date.parse(value);
-    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
-}
-
-function explicitDeadline(quote: string): string | null {
-    const dates = [...new Set([...quote.matchAll(ISO_DEADLINE)].map((match) => match[1]!))];
-    return dates.length === 1 && !ALTERNATIVE_DATE.test(quote) && civilDate(dates[0]!) ? dates[0]! : null;
 }
 
 function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
@@ -137,10 +110,6 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
         return [];
     }
 
-    const participants = new Set(input.record.participants.map((person) => person.name.normalize("NFC")));
-    const confirmedNames = new Set(
-        Object.values(input.record.speakers.labels).map((person) => person.normalize("NFC"))
-    );
     const decisions = input.record.items.filter(
         (item) =>
             item.kind === "speaker-range" && item.status === "confirmed" && isPersonActor(item.decision?.actor?.kind)
@@ -149,15 +118,6 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
     return entries.map((entry, index) => {
         const startSec = nonnegative(entry.startSec);
         const endSec = nonnegative(entry.endSec);
-        const provisional =
-            entry.questioned ||
-            entry.guess ||
-            entry.unclear ||
-            entry.voices?.length ||
-            entry.nameSource === "voice" ||
-            entry.band === "guess" ||
-            entry.band === "open" ||
-            entry.band === "applied";
         const label = entry.speaker.trim().normalize("NFC");
         const human =
             startSec !== null &&
@@ -180,13 +140,19 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
                     (startSec >= fromSec && startSec < toSec) ||
                     (endSec !== null && startSec <= fromSec && fromSec < endSec)
             );
-        const known =
+        const readable =
             !disputed &&
-            !provisional &&
-            label &&
+            !entry.questioned &&
+            !entry.guess &&
+            !entry.unclear &&
+            !entry.voices?.length &&
+            label.length > 0 &&
             !label.startsWith("[") &&
-            !ANONYMOUS.test(label) &&
-            (confirmedNames.has(label) || human || (entry.band === undefined && participants.has(label)));
+            !ANONYMOUS.test(label);
+        // A provider can give a roster name to a different participant. An applied
+        // proposal can label the transcript but cannot assign the person's work.
+        const known = readable && human && entry.nameSource !== "voice";
+        const supported = readable && entry.band === "applied" && entry.suggestedSpeaker?.normalize("NFC") === label;
 
         return {
             citation: {
@@ -198,7 +164,8 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
                 endSec: startSec !== null && endSec !== null && endSec >= startSec ? endSec : null,
             },
             text: entry.text,
-            speaker: known ? label : ANONYMOUS.test(label) ? label : "Unknown speaker",
+            speaker: known || supported ? label : ANONYMOUS.test(label) ? label : "Unknown speaker",
+            ...(supported ? { supported: true } : {}),
             owner: known ? label : null,
         };
     });
@@ -206,70 +173,6 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
 
 function within(time: number | null, from: number, to: number): boolean {
     return time !== null && time >= from && time <= to;
-}
-
-// A provider turn can contain a question, a reply and a sign-off. Extract
-// only one complete first-person promise. Keep the original line citation.
-function statements(text: string) {
-    // A title or an initial inside a commitment is not a sentence boundary.
-    return text.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|Prof|Ing|Mgr|PhDr|MUDr|Bc|Jr|Sr)\.)(?<!\s\p{Lu}\.)\s+/u);
-}
-
-function firstPersonPromise(text: string): string | undefined {
-    if (
-        /[„“”"«»…]|\.{2}|[—–]|(?<!\p{L})(?:ne|nie|raději ne|ale|jenže|ledaže|pokiaľ)(?!\p{L})/iu.test(text) ||
-        HEDGED.test(text) ||
-        RETRACTED.test(text) ||
-        UNCLEAR_TEXT.test(text)
-    ) {
-        return;
-    }
-    const matches = statements(text).filter((sentence) => {
-        const subject = /^j[áa]\s+(?:(?:ti|vám|mu|jí|jej|to|ho|ji|ju)\s+){0,3}/iu.exec(sentence);
-        return subject && /[.!]$/u.test(sentence) && I_WILL.test(sentence.slice(subject[0].length));
-    });
-    return matches.length === 1 ? matches[0] : undefined;
-}
-
-function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
-    const { text: quote, citation } = passage;
-    const text = quote.trim();
-    const decision = DECISION.test(text);
-    const individual = I_WILL.test(text);
-    const action = ((individual || WE_WILL.test(text)) && !FUTURE_STATE.test(text)) || ACTION_AGREEMENT.test(text);
-    const suggestion = SUGGESTION.test(text);
-    const nearCommitment = decision || action || importanceOf(text).decision;
-    const statement = statements(text)[0]!;
-    const evidence = { quote, citation };
-    if (
-        NO_DECISION.test(text) ||
-        (nearCommitment && (UNCLEAR_TEXT.test(text) || HEDGED.test(text) || RETRACTED.test(text)))
-    ) {
-        return [{ kind: "uncertainty", ...evidence }];
-    }
-    if (suggestion || ((decision || action) && /\?$/.test(statement))) {
-        return [{ kind: "suggestion", ...evidence }];
-    }
-    if (!action && !decision) {
-        const promise = firstPersonPromise(text);
-        if (promise) {
-            return [{ kind: "action", quote: promise, citation, owner: passage.owner, due: explicitDeadline(promise) }];
-        }
-    }
-    const claims: AutomaticClaim[] = [];
-    if (decision || (action && NEGATIVE_ACTION.test(text))) {
-        claims.push({ kind: "decision", ...evidence });
-    }
-    if (action && !NEGATIVE_ACTION.test(text)) {
-        claims.push({
-            kind: "action",
-            ...evidence,
-            ...(individual ? { quote: statement } : {}),
-            owner: individual ? passage.owner : null,
-            due: explicitDeadline(statement),
-        });
-    }
-    return claims;
 }
 
 function containsTerm(text: string, term: string): boolean {
@@ -334,11 +237,16 @@ function glossaryClaims(input: AutomaticPolishInput, passages: readonly Automati
 }
 
 function questionCitation(question: QuestionItem, passages: readonly AutomaticPassage[]): AutomaticCitation | null {
-    const matches = passages.filter(
-        ({ citation, text }) =>
+    const focus = question.about === "speaker" ? question.evidence?.transcriptLine : undefined;
+    const matches = passages.filter(({ citation, text }) => {
+        if (typeof focus === "number") {
+            return citation.startSec === question.fromSec && citation.sourceIndex === focus;
+        }
+        return (
             within(citation.startSec, question.fromSec, question.toSec) &&
             (!question.heard || containsTerm(text, question.heard))
-    );
+        );
+    });
     return matches.length === 1 ? matches[0]!.citation : null;
 }
 
@@ -440,13 +348,40 @@ export function validateAutomaticClaims(input: AutomaticPolishInput, claims: rea
     return [...failures, ...[...remaining.keys()].map((key) => `Missing ${key}.`)];
 }
 
+/** Count exactly what reached the document. Source labels and guesses are still unnamed here. */
+function speakerCoverage(input: AutomaticPolishInput, passages: readonly AutomaticPassage[]) {
+    const { transcript } = input;
+    if (transcript.state !== "available" || !passages.length) {
+        return;
+    }
+    let confirmed = 0,
+        automatic = 0,
+        unnamed = 0,
+        unasked = 0;
+    for (const [index, passage] of passages.entries()) {
+        if (passage.owner) {
+            confirmed++;
+        } else if (passage.supported) {
+            automatic++;
+        } else {
+            unnamed++;
+            if (!transcript.entries[index]?.questioned) {
+                unasked++;
+            }
+        }
+    }
+    return `The transcript has ${confirmed} confirmed, ${automatic} automatic and ${unnamed} unnamed ${unnamed === 1 ? "line" : "lines"}, including ${unasked} without a speaker question.`;
+}
+
 /** Authorless local build. Files, provider credentials and executable authored content are outside this operation. */
 export function buildAutomaticPolished(input: AutomaticPolishInput): AutomaticPolishResult {
     const { passages, claims, reasons } = deriveDocument(input);
+    const coverage = speakerCoverage(input, passages);
     return {
+        speakerCoverage: coverage,
         status: reasons.length ? "partial" : "complete",
         reasons,
         claims,
-        markdown: renderAutomaticPolished({ input, passages, claims, reasons }),
+        markdown: renderAutomaticPolished({ input, passages, claims, reasons, coverage }),
     };
 }

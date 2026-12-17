@@ -1,5 +1,6 @@
 import { lstatSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
 import { fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -15,10 +16,12 @@ import {
     atomicWriteFileSync,
 } from "@genesiscz/utils/storage/atomic-file";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
+import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 import { loadMeetingContext } from "./engine/context/observations";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
 import { MeetingEngine } from "./engine/MeetingEngine";
+import type { MeetingsMode } from "./engine/modes/catalog";
 import { prepareMeetingReview, reconcileBlindReview, reviewDeferralsSchema } from "./engine/review/blind";
 import type { FinishContext, FinishParams, FinishResult } from "./finish";
 import { OpenedMeeting } from "./opened-meeting";
@@ -27,7 +30,7 @@ import { errorText } from "./shared";
 import { localCompletionSource } from "./sources";
 import { applySuggestionChanges, StaleSuggestionError, SUGGEST_RULES, type SuggestChanges } from "./suggest";
 import { previewForFinish } from "./suggest-run";
-import { correctedTranscriptRead } from "./window-reads";
+import { correctTranscript } from "./transcript-corrections";
 
 type Request = FinishParams & Pick<FinishResult, "mode">;
 
@@ -51,12 +54,14 @@ const receiptSchema = z.strictObject({
     version: z.literal(1),
     request: hash,
     meeting: z.string(),
+    child: z.strictObject({ intent: z.uuid(), createdMs: z.number().int().nonnegative() }).optional(),
     state: z.discriminatedUnion("kind", [
         z.strictObject({ kind: z.literal("claimed") }),
         z.strictObject({
             kind: z.literal("review"),
             revision: hash,
             salt: z.uuid(),
+            mixed: z.array(z.strictObject({ fromSec: z.number(), toSec: z.number() })).optional(),
             changes: planSchema,
             warnings: z.array(z.string()),
         }),
@@ -129,16 +134,39 @@ function restoredPlan(state: Extract<Receipt["state"], { kind: "review" }>): Sug
  * lock. An ordinary history event ties the commit to its prepared bytes, even if the process dies before it
  * can mark publication. No record migration and no assumption that two renames are a transaction.
  */
-export async function runFinishIntent(input: Request, context: FinishContext): Promise<FinishResult> {
+export async function runFinishIntent(
+    input: Request,
+    context: FinishContext,
+    trial?: MeetingsMode
+): Promise<FinishResult> {
     const { store, signal } = context;
     const { intent, mode, review } = input;
+    if (
+        trial &&
+        (mode !== "automatic" ||
+            review ||
+            !homedir().startsWith("/private/") ||
+            !basename(homedir()).startsWith("meeting-replay-") ||
+            store.root !== genesisToolsDirIn(join(homedir(), "store"), "meetings"))
+    ) {
+        throw new Error("A trial can only run inside an isolated automatic comparison");
+    }
     const key = sha256Json(intent);
     const acoustic = context.speakerEvidence ? { acousticRevision: context.speakerEvidence.revision } : {};
-    const request = sha256Json({ version: 1, ref: input.ref, intent, mode, review: review ?? null, ...acoustic });
+    const request = sha256Json({
+        version: 1,
+        ref: input.ref,
+        intent,
+        mode,
+        review: review ?? null,
+        ...acoustic,
+        ...(trial ? { trial } : {}),
+    });
     const directory = join(store.root, ".finish");
     const file = join(directory, `${key}.json`);
     let ref = input.ref;
     let committed = false;
+    let child: Receipt["child"];
     const result = (status: FinishResult["status"], reasons: string[]): FinishResult => ({
         ref,
         intent,
@@ -148,7 +176,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         committed,
     });
     function save(state: Receipt["state"]) {
-        const receipt: Receipt = { version: 1, request, meeting: ref, state };
+        const receipt: Receipt = { version: 1, request, meeting: ref, state, child };
         atomicWriteFileSync(file, SafeJSON.stringify(receipt, { strict: true }), {
             mode: 0o600,
             followSymlinks: false,
@@ -222,15 +250,38 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             throw new FinishConflict("The meeting no longer contains this finish.");
         }
 
+        child = receipt?.child;
         if (!receipt) {
+            if (context.speakerEvidence && !review) {
+                child = { intent: crypto.randomUUID(), createdMs: Date.now() };
+            }
             save({ kind: "claimed" });
         }
 
         signal?.throwIfAborted();
-        const engine = MeetingEngine.named(mode);
-        const guard = captureSuggestionRevision({ store, record, screen: engine.observation.screen });
+        const engine = trial ? new MeetingEngine(trial) : MeetingEngine.named(mode);
+        const guard = captureSuggestionRevision({
+            store,
+            record,
+            screen: engine.observation.screen,
+            profileHistory: engine.requiresProfileHistory,
+        });
         const source = await sourceSnapshot(store, record);
-        const mixed = context.speakerEvidence?.forMeeting(record, source.meeting) ?? [];
+        const parentKey = review?.sourceRevision.split(".")[0] ?? key;
+        if (!hash.safeParse(parentKey).success) {
+            throw new FinishConflict("The review does not match the current meeting inputs.");
+        }
+        const previous = review ? readReceipt(join(directory, `${parentKey}.json`)) : receipt;
+        const pending = previous?.state;
+        if (review && pending?.kind !== "review") {
+            throw new FinishConflict("The original review packet is unavailable.");
+        }
+        // A continuation reuses the sealed exclusions. A restarted transfer must first
+        // reconcile its original child intent, even if the device built a new adapter.
+        const mixed =
+            pending?.kind === "review"
+                ? (pending.mixed ?? [])
+                : ((await context.speakerEvidence?.forMeeting(record, source.meeting, signal, child)) ?? []);
         const disputed = [...mixed];
         const revision = sha256Json({
             record,
@@ -238,13 +289,16 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             inputs: guard.digest,
             recipe: engine.mode,
             ...acoustic,
+            ...(context.speakerEvidence ? { mixed } : {}),
         });
-        const parentKey = review?.sourceRevision.split(".")[0] ?? key;
-        if (!hash.safeParse(parentKey).success) {
-            throw new FinishConflict("The review does not match the current meeting inputs.");
-        }
-        const previous = review ? readReceipt(join(directory, `${parentKey}.json`)) : receipt;
-        const pending = previous?.state;
+        const contextResult = await loadMeetingContext({
+            mode: engine.mode.parts.observe,
+            store,
+            record: automaticCorrectionRecord(record).record,
+            meeting: source.meeting,
+            config: source.config,
+            transcriptZeroMs: (await source.opened.timeline()).zeroMs,
+        });
         let changes: SuggestChanges;
         let warnings: string[];
         if (pending?.kind === "review") {
@@ -254,13 +308,12 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             changes = restoredPlan(pending);
             warnings = pending.warnings;
         } else {
-            if (review) {
-                throw new FinishConflict("The original review packet is unavailable.");
-            }
             const preview = await previewForFinish({
                 store,
                 record,
                 opened: source.opened,
+                capture: context.capture,
+                meetingContext: contextResult,
                 signal,
                 engine,
                 rules: [...SUGGEST_RULES],
@@ -268,6 +321,9 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             });
             changes = preview.changes;
             warnings = preview.warnings;
+            if (preview.recording) {
+                context.onRecording?.(structuredClone(preview.recording));
+            }
         }
 
         const proposed = structuredClone(record);
@@ -293,7 +349,14 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
                     throw new StaleSuggestionError(ref);
                 }
                 if (pending?.kind !== "review") {
-                    save({ kind: "review", revision, salt, changes: sealedChanges, warnings });
+                    save({
+                        kind: "review",
+                        revision,
+                        salt,
+                        changes: sealedChanges,
+                        warnings,
+                        mixed: context.speakerEvidence ? [...mixed] : undefined,
+                    });
                 }
                 return { ...result("review", []), packet };
             }
@@ -324,21 +387,26 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             count ? [`Review deferred ${count} ${count === 1 ? "target" : "targets"} (${reason}).`] : []
         );
         const corrections = automaticCorrectionRecord(proposed);
-        const { applied } = await correctedTranscriptRead({
-            store,
-            record: corrections.record,
-            opened: source.opened,
-            format: "json",
-            flags: { withSuggested: false },
-        });
-        const contextResult = await loadMeetingContext({
-            mode: engine.mode.parts.observe,
-            store,
-            record: corrections.record,
-            meeting: source.meeting,
+        // Use the reader's real speaker thresholds, but never let a proposed
+        // replacement, removal or join change the words of a cited passage.
+        const applied = correctTranscript({
+            sourceAddresses: true,
+            record: {
+                ...corrections.record,
+                items: corrections.record.items.filter(
+                    (item) =>
+                        item.status === "confirmed" ||
+                        item.kind === "speaker-range" ||
+                        (item.kind === "question" && item.about === "speaker")
+                ),
+            },
+            transcript: source.meeting.transcript,
             config: source.config,
-            transcriptZeroMs: (await source.opened.timeline()).zeroMs,
+            merges: source.opened.peopleMerges,
+            format: "json",
+            withSuggested: true,
         });
+
         // Screen text is a lead only. Do not copy it into a claim, user
         // instruction or the glossary without an addressed human decision.
         const terms = engine.terms.select(contextResult);
@@ -358,13 +426,17 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
                 entry: lead.occurrence.entry,
                 atSec: lead.occurrence.atSec,
             }));
-        const document = engine.publisher.build({
+        const documentInput: import("./polish/automatic").AutomaticPolishInput = {
             record: corrections.record,
             disputed,
             glossary,
             issues: [...corrections.issues, ...issues],
             transcript: { state: "available", sourceId: source.meeting.sourceMeetingId, entries: applied.entries },
-        });
+        };
+        const document = engine.publisher.build(documentInput);
+        if (document.speakerCoverage) {
+            warnings.push(document.speakerCoverage);
+        }
 
         const documentDigest = digest(document.markdown);
         const change = { command: "finish", change: `${label} ${sha256Json([request, documentDigest])}` };
@@ -409,7 +481,22 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         if (staged?.kind !== "prepared") {
             throw new FinishConflict("Publication could not verify the staged notes.");
         }
-        return publish(staged, saved);
+        const published = await publish(staged, saved);
+        if (context.excerptTrial && context.onSelection) {
+            // A crash here loses a comparison. It must never repeat an external call
+            // or turn a verified publication into a reported failure.
+            try {
+                const report = await context.excerptTrial.compare(
+                    documentInput,
+                    signal ?? new AbortController().signal
+                );
+                context.onSelection(report);
+            } catch {
+                // An observer is outside the publication transaction and its error can include private text.
+                return published;
+            }
+        }
+        return published;
     }
 
     try {

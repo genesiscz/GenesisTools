@@ -29,6 +29,8 @@ import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcr
 import { formatClock, type TranscriptFormat } from "@genesiscz/utils/transcribe/render";
 import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
+import { guardedSpeakerReview } from "./engine/evidence/attribution";
+import { relatedReadings } from "./engine/review/RecurringReview";
 import { openQuestions } from "./questions";
 import { needsSpeakerReview } from "./speaker-scores";
 import { diagnoseTermAddress } from "./term-address";
@@ -89,32 +91,51 @@ function unclearPassages(
     const ranges = record.items.filter(
         (item): item is Extract<MeetingItem, { kind: "speaker-range" }> => item.kind === "speaker-range"
     );
-    const unaskedRanges = opts.applied
-        ? [...strongestFirst(ranges.filter((item) => item.speaker)), ...ranges.filter((item) => !item.speaker)].flatMap(
-              (item): UnclearPassage[] => {
-                  const nobody = !item.speaker && item.status === "suggested" && !asked.has(item.id);
-
-                  if (!nobody && !unaskedLow(item)) {
-                      return [];
+    // A held name still doubts the source when review deliberately chose a different question.
+    // Leave independent provider names alone for ordinary low scores.
+    const related = opts.guesses && opts.applied ? relatedReadings(record) : undefined;
+    const readings = new Map<string, UnclearPassage[]>();
+    for (const [line, { name, target, fromSec }] of related ?? []) {
+        const label = opts.name(name);
+        const entries = readings.get(target) ?? [];
+        entries.push({ line, fromSec, toSec: fromSec, guess: { name: label }, readings: [label], doubtsLabel: true });
+        readings.set(target, entries);
+    }
+    const unaskedRanges = [
+        ...strongestFirst(ranges.filter((item) => item.speaker)),
+        ...ranges.filter((item) => !item.speaker),
+    ].flatMap((item): UnclearPassage[] => {
+        if (item.status !== "suggested" || asked.has(item.id)) {
+            return [];
+        }
+        const held = guardedSpeakerReview(item);
+        if (!held && (!opts.applied || (item.speaker && !unaskedLow(item)))) {
+            return [];
+        }
+        const guess =
+            opts.guesses && item.speaker
+                ? {
+                      name: opts.name(item.speaker),
+                      confidence: held && (item.confidence ?? 1) >= opts.below ? undefined : item.confidence,
                   }
-
-                  return [
-                      {
-                          fromSec: item.fromSec,
-                          toSec: item.toSec,
-                          speaker: item.label,
-                          ...rangeAddress(item),
-                          ...(opts.guesses && item.speaker
-                              ? { guess: { name: opts.name(item.speaker), confidence: item.confidence } }
-                              : {}),
-                          readings: item.speaker
-                              ? withConfidence([opts.name(item.speaker)], item.confidence)
-                              : people(item.candidates ?? []),
-                      },
-                  ];
-              }
-          )
-        : [];
+                : undefined;
+        return [
+            ...(readings.get(item.id) ?? []).map((passage) => ({ ...passage, speaker: item.label })),
+            {
+                fromSec: item.fromSec,
+                toSec: item.toSec,
+                speaker: item.label,
+                ...rangeAddress(item),
+                ...(held ? { doubtsLabel: true } : {}),
+                ...(guess ? { guess } : {}),
+                readings: !opts.guesses
+                    ? []
+                    : item.speaker
+                      ? withConfidence([opts.name(item.speaker)], guess?.confidence)
+                      : people(item.candidates ?? []),
+            },
+        ];
+    });
 
     // Questions first: a word is marked once, and a question's choices say more than a low term's own guess.
     return [
@@ -452,6 +473,8 @@ export interface CorrectedTranscript extends Omit<CorrectionsApplied, "named" | 
  * item: applied to its lines, not found, ambiguous (two lines in one second), or shadowed by another item.
  */
 export function correctTranscript(options: {
+    /** Preserve source addresses for citations even if a recording has no voice library. */
+    sourceAddresses?: boolean;
     record: MeetingRecord;
     transcript: TranscriptEntry[];
     config: MeetingsConfig;
@@ -488,7 +511,13 @@ export function correctTranscript(options: {
         (item.line === undefined || item.line === sourceIndex);
     // Only a question still open about a voice leaves a line's speaker uncertain; an answered one or a term question
     // does not.
-    const speakerQuestions = openQuestions(record).filter((question) => question.about === "speaker");
+    const rangesById = new Map(speakerRanges.map((range) => [range.id, range]));
+    const speakerQuestions = openQuestions(record)
+        .filter((question) => question.about === "speaker")
+        .map((question) => ({
+            question,
+            targets: question.decides.flatMap((id) => rangesById.get(id) ?? []),
+        }));
     const unclearLabel = languageSettings(config).render.unclearLabel;
     // The corrected lines whose speaker a correction or an answer gave, whatever the name.
     const attributed = new Set<TranscriptEntry>();
@@ -499,7 +528,8 @@ export function correctTranscript(options: {
         entries: corrected.entries.flatMap((rawEntry): TranscriptEntry[] => {
             const sourceIndex = sources.get(rawEntry);
             const entry =
-                sourceIndex !== undefined && record.evidence?.voice?.lines[String(sourceIndex)]
+                sourceIndex !== undefined &&
+                (options.sourceAddresses || record.evidence?.voice?.lines[String(sourceIndex)])
                     ? { ...rawEntry, sourceIndex }
                     : rawEntry;
             const atSec = entry.startSec;
@@ -560,7 +590,13 @@ export function correctTranscript(options: {
             } else if (proposal?.status === "confirmed") {
                 band = "confirmed";
             } else if (proposal) {
-                band = entry.guess ? "guess" : "applied";
+                // A coincident provider name can stay visible below threshold. Only a
+                // range that actually supplied the name counts as automatic support.
+                if (entry.guess) {
+                    band = "guess";
+                } else if (named.has(rawEntry)) {
+                    band = "applied";
+                }
             }
 
             const line: TranscriptEntry = {
@@ -571,7 +607,13 @@ export function correctTranscript(options: {
                     ? entry.speaker.normalize("NFC")
                     : nameOf(entry.speaker.normalize("NFC")),
                 ...(atSec !== undefined &&
-                speakerQuestions.some((question) => atSec >= question.fromSec && atSec <= question.toSec)
+                speakerQuestions.some(({ question, targets }) =>
+                    targets.length
+                        ? targets.some((target) => covers(target, { atSec, sourceIndex }))
+                        : atSec >= question.fromSec &&
+                          atSec <= question.toSec &&
+                          (lineOf(question) === undefined || lineOf(question) === sourceIndex)
+                )
                     ? { questioned: true }
                     : {}),
                 ...(proposal && !assigned
@@ -586,7 +628,7 @@ export function correctTranscript(options: {
                               : {}),
                       }
                     : {}),
-                ...(band ? { band, guess: band === "guess" } : {}),
+                ...(band ? { band, guess: band === "guess" } : proposal ? { guess: false } : {}),
             };
             if (named.has(rawEntry)) {
                 attributed.add(line);

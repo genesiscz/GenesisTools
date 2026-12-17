@@ -62,6 +62,46 @@ export async function toFloat32AudioWindow(
     if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
         throw new RangeError("Decoder timeout must be positive and finite");
     }
+    return decodeFloat32(inputPath, options, duration, tracks);
+}
+
+/** One physical channel at the container origin. Refuse an over-budget file instead of truncating it. */
+export async function toFloat32AudioTrack(
+    inputPath: string,
+    options: {
+        channel: 0 | 1;
+        maxSec: number;
+        signal?: AbortSignal;
+    }
+): Promise<Float32Array> {
+    if (
+        !Number.isSafeInteger(options.maxSec) ||
+        options.maxSec < 1 ||
+        options.maxSec > 10800 ||
+        ![0, 1].includes(options.channel)
+    ) {
+        throw new RangeError("Invalid channel or duration budget");
+    }
+    return decodeFloat32(
+        inputPath,
+        { channel: options.channel, signal: options.signal, decoderThreads: 1, timeoutMs: 180000 },
+        options.maxSec,
+        1
+    );
+}
+
+async function decodeFloat32(
+    inputPath: string,
+    options: {
+        fromSec?: number;
+        channel?: 0 | 1;
+        signal?: AbortSignal;
+        decoderThreads?: number;
+        timeoutMs?: number;
+    },
+    duration: number,
+    tracks: number
+) {
     options.signal?.throwIfAborted();
     const filters = Array.from({ length: tracks }, (_, index) => `[0:a:${index}]${CONTAINER_CLOCK_FILTER}[a${index}]`);
     filters.push(
@@ -75,8 +115,7 @@ export async function toFloat32AudioWindow(
             "-v",
             "error",
             "-nostdin",
-            "-ss",
-            String(options.fromSec),
+            ...(options.fromSec === undefined ? [] : ["-ss", String(options.fromSec)]),
             ...(options.decoderThreads === undefined ? [] : ["-threads", String(options.decoderThreads)]),
             "-i",
             inputPath,
@@ -88,7 +127,7 @@ export async function toFloat32AudioWindow(
             "-map",
             "[out]",
             "-t",
-            String(duration),
+            String(duration + (options.fromSec === undefined ? 1 : 0)),
             "-ar",
             "16000",
             "-ac",
@@ -111,7 +150,10 @@ export async function toFloat32AudioWindow(
     // ffmpeg has an output duration cap; also cap retained output independently.
     const maxBytes = Math.ceil(duration * 16_000) * 4;
     const read = async () => {
+        // A long track can be hundreds of megabytes. Release each pipe chunk as it
+        // arrives instead of keeping a second recording until Buffer.concat finishes.
         const chunks: Uint8Array[] = [];
+        const track = duration > 60 ? new ArrayBuffer(0, { maxByteLength: maxBytes }) : undefined;
         let total = 0;
         for await (const chunk of proc.stdout) {
             total += chunk.byteLength;
@@ -119,9 +161,20 @@ export async function toFloat32AudioWindow(
                 proc.kill("SIGKILL");
                 throw new Error("Audio window exceeded its PCM byte budget");
             }
-            chunks.push(chunk);
+            if (track) {
+                if (total > track.byteLength) {
+                    track.resize(Math.min(maxBytes, Math.ceil(total / 1048576) * 1048576));
+                }
+                new Uint8Array(track, total - chunk.byteLength, chunk.byteLength).set(chunk);
+            } else {
+                chunks.push(chunk);
+            }
         }
-        return Buffer.concat(chunks);
+        if (!track) {
+            return Buffer.concat(chunks);
+        }
+        track.resize(total);
+        return Buffer.from(track);
     };
     const [bytes, stderr, code] = await Promise.all([read(), new Response(proc.stderr).text(), proc.exited]);
     options.signal?.throwIfAborted();
@@ -129,7 +182,12 @@ export async function toFloat32AudioWindow(
         throw new Error(`Audio window decode failed (exit ${code}): ${stderr.slice(-1500)}`);
     }
     if (endianness() === "LE") {
-        return new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        const { buffer, byteOffset, byteLength } = bytes;
+        return new Float32Array(
+            byteOffset === 0 && buffer.byteLength === byteLength
+                ? buffer
+                : buffer.slice(byteOffset, byteOffset + byteLength)
+        );
     }
     const samples = new Float32Array(bytes.byteLength / 4);
     for (let index = 0; index < samples.length; index++) {

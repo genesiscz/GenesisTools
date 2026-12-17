@@ -1340,6 +1340,15 @@ test("copies of a recording keep physical lineage and retain separate immutable 
         clockMapId: "map-one",
         presentationId: "one",
     } as const;
+    const privateCopy = samples.slice();
+    const alias = privateCopy.subarray(1);
+    const owned = VerifiedPcm.take(privateCopy, origin);
+    expect(privateCopy.byteLength).toBe(0);
+    expect(alias.byteLength).toBe(0);
+    expect(owned.copySamples()).toEqual(samples);
+    expect(() => VerifiedPcm.take(samples.subarray(1), origin)).toThrow("whole buffer");
+    expect(() => VerifiedPcm.take(new Float32Array([0, Number.NaN]), origin)).toThrow("non-finite");
+    expect(samples).toHaveLength(3);
     const one = VerifiedPcm.create(samples, origin);
     const two = VerifiedPcm.create(samples, {
         ...origin,
@@ -1595,6 +1604,130 @@ test("a worker cannot publish after its deadline even if processing delayed the 
     expect(await worker.run(job, scope)).toMatchObject({ fault: "timeout" });
 });
 
+test("overlap in the verified portion of a clipped line withholds attribution without claiming full coverage", async () => {
+    const { fixtureWindow } = await import("./testing/compute");
+    const { makeCall, ordinary } = await import("./testing/scenarios");
+    const { DetectedRoute } = await import("./engine/diarization/DetectedRoute");
+    const { RecordingEvidence } = await import("./engine/diarization/RecordingEvidence");
+    const { VerifiedPcm } = await import("./engine/signal/VerifiedPcm");
+    const { pcm: full, clock } = fixtureWindow();
+    const pcm = VerifiedPcm.create(full.copySamples({ fromSample: 80000, toSample: 160000 }), {
+        ...full.address,
+        fromSample: 80000,
+    });
+    const request = { pcm, lines: [], models: { embedding: "", segmentation: "" }, timeoutMs: 2000 };
+    const stop = new AbortController();
+    const detector = {
+        id: "portable" as const,
+        needsProjection: true,
+        async detect() {
+            stop.abort();
+            return {
+                kind: "ok" as const,
+                pcmDigest: pcm.address.pcmDigest,
+                overlap: "unknown" as const,
+                turns: [{ fromSample: 80000, toSample: 160000, group: "0" }],
+                overlapWarnings: [
+                    { fromSample: 80000, toSample: 88000 },
+                    { fromSample: 152000, toSample: 160000 },
+                ],
+            };
+        },
+    };
+    const route = await DetectedRoute.detect(detector, request);
+    const during = new AbortController();
+    await expect(
+        DetectedRoute.detect(
+            {
+                ...detector,
+                async detect() {
+                    during.abort();
+                    return detector.detect();
+                },
+            },
+            request,
+            during.signal
+        )
+    ).rejects.toThrow();
+    const { record, meeting: source } = await makeCall({ scenario: ordinary });
+    const check = (windows: number[][]) => {
+        const transcript = windows.map(([startSec, endSec]) => ({
+            startSec,
+            endSec,
+            speaker: "Voice",
+            text: "I will call.",
+        }));
+        const meeting = { ...source, transcript };
+        return RecordingEvidence.bind({ record, meeting, pcm, clock, route, model: "fixture" }).forMeeting(
+            record,
+            meeting
+        );
+    };
+    expect(
+        check([
+            [2, 5],
+            [4, 6],
+            [6, 8],
+            [9, 11],
+            [10, 12],
+        ])
+    ).toEqual([
+        { fromSec: 4, toSec: 6 },
+        { fromSec: 9, toSec: 11 },
+    ]);
+    expect(() => check([[4, 6]])).toThrow("No complete transcript line");
+    await expect(DetectedRoute.detect(detector, request, stop.signal)).rejects.toThrow();
+});
+
+test("a stuck selection release cannot hold the compute slot and revocation during release discards the reply", async () => {
+    const { selectionWorker } = await import("./compute/selection");
+    const { digest, encode, submissionSchema } = await import("./compute/contract");
+    const { fixtureSelectionProfile: profile, fixtureScope } = await import("./testing/compute");
+    const { withTimeout } = await import("@genesiscz/utils/async");
+    const body = encode({ candidates: [{ key: 0, excerpt: "Example" }] });
+    const submission = submissionSchema.parse({
+        v: 1,
+        profile: profile.id,
+        intent: crypto.randomUUID(),
+        createdMs: Date.now(),
+        bytes: body.length,
+        sha256: digest(body),
+        spec: { kind: "select", format: "json", choices: 1 },
+    });
+    let approved = true;
+    let releasing = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const worker = selectionWorker({
+        profile,
+        approved: () => approved,
+        async open() {
+            return {
+                id: profile.id,
+                async choose() {
+                    return [0];
+                },
+                dispose() {
+                    releasing.resolve();
+                    return gate.promise;
+                },
+            };
+        },
+    });
+    try {
+        const first = worker.execute({ submission, body }, { ...fixtureScope(), deadlineMs: Date.now() + 120 });
+        await withTimeout(releasing.promise, 500);
+        expect(await withTimeout(first, 900)).toMatchObject({ fault: "timeout" });
+        releasing = Promise.withResolvers<void>();
+        const second = worker.execute({ submission, body }, fixtureScope());
+        await withTimeout(releasing.promise, 500);
+        approved = false;
+        gate.resolve();
+        expect(await second).toMatchObject({ fault: "unavailable" });
+    } finally {
+        gate.resolve();
+    }
+});
+
 test("synthetic excerpt selection releases its binding on error, cancellation and revocation", async () => {
     const { digest, encode, submissionSchema } = await import("./compute/contract");
     const { localCompute } = await import("./compute/local");
@@ -1662,3 +1795,72 @@ test("synthetic excerpt selection releases its binding on error, cancellation an
         expect("fault" in result).toBe(stage !== "ok");
     }
 });
+
+test.skipIf(!Bun.which("ffmpeg"))(
+    "whole-channel decoding keeps the physical side, refuses excess duration and preserves the short-window cap",
+    async () => {
+        const { writePcm16, noise, DECODE_RATE } = await import("./testing/signals");
+        const files = new TemporaryArtifacts({ prefix: "recording-channel", maxFiles: 1 });
+        try {
+            const path = files.allocate("wav");
+            const frames = DECODE_RATE * 2;
+            await writePcm16(path, [noise(frames, 23), new Float32Array(frames)]);
+            const left = await converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 2 });
+            const right = await converter.toFloat32AudioTrack(path, { channel: 1, maxSec: 2 });
+            const streamed = await converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 61 });
+            expect(streamed).toEqual(left);
+            expect(streamed.buffer.byteLength).toBe(left.byteLength);
+            const abort = new AbortController();
+            abort.abort();
+            await expect(
+                converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 61, signal: abort.signal })
+            ).rejects.toThrow();
+            expect(left.length).toBe(frames);
+            expect(right.length).toBe(frames);
+            expect(left.some((value) => value !== 0)).toBe(true);
+            expect(right.every((value) => value === 0)).toBe(true);
+            const { decodeTrack } = await import("./engine/input/RecordingInputs");
+            const { modes, substitute } = await import("./engine/modes");
+            const { MeetingEngine } = await import("./engine/MeetingEngine");
+            const { sha256File } = await import("@genesiscz/utils/fs/hash");
+            const piece = { path, sha256: sha256File(path), sourceMeetingId: "fixture", offsetMs: 3000 };
+            const own = await decodeTrack(piece, "mic", 0);
+            const engine = new MeetingEngine(
+                substitute(modes.automatic, { operation: "clock", adapter: "piece-drift" })
+            );
+            const input = {
+                sourceRevision: piece.sha256,
+                pieceId: piece.sourceMeetingId,
+                presentationId: own.clock.presentationId,
+                sampleRate: DECODE_RATE,
+                source: "source" as const,
+                maxErrorSec: 0.0001,
+                markers: [0, 1, 2].map((sec) => ({ sample: sec * DECODE_RATE, transcriptSec: 3 + sec * 1.001 })),
+            };
+            const drift = await decodeTrack(piece, "mic", 0, undefined, { engine, measurements: [input] });
+            expect(drift.clock.binding).toBe("piece-drift");
+            expect(drift.pcm.address.pcmDigest).toBe(own.pcm.address.pcmDigest);
+            expect(drift.pcm.address.clockMapId).not.toBe(own.pcm.address.clockMapId);
+            expect(drift.clock.secPerSample * DECODE_RATE).toBeCloseTo(1.001, 6);
+            const fit = (measurements: (typeof input)[]) =>
+                decodeTrack(piece, "mic", 0, undefined, { engine, measurements });
+            await expect(fit([])).rejects.toThrow("clock");
+            await expect(fit([input, input])).rejects.toThrow("clock");
+            await expect(fit([{ ...input, sourceRevision: "f".repeat(64) }])).rejects.toThrow("clock");
+            await expect(
+                fit([
+                    {
+                        ...input,
+                        markers: input.markers.map((row, i) => (i === 1 ? { ...row, transcriptSec: 4.2 } : row)),
+                    },
+                ])
+            ).rejects.toThrow("clock");
+            await expect(converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 1 })).rejects.toThrow("budget");
+            await expect(converter.toFloat32AudioWindow(path, { channel: 0, fromSec: 0, toSec: 61 })).rejects.toThrow(
+                "60 seconds"
+            );
+        } finally {
+            files.dispose();
+        }
+    }
+);

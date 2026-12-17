@@ -3100,6 +3100,52 @@ test("an unreadable config omits the row patch without blocking a decision", asy
     }
 });
 
+test("parallel confirms and their Undo wait through progress and keep separate decision tokens", async () => {
+    const { service, store } = await startService();
+    const sent = spyOn(RpcSocketClient.prototype, "call");
+    try {
+        const receipts = await Promise.all(
+            Array.from({ length: 15 }, async (_, index) => {
+                const id = `parallel-check-${index}`;
+                mkdirSync(store.folder(id), { recursive: true });
+                writeFileSync(store.path(id), SafeJSON.stringify({ ...REVIEW, id, sources: {}, project: undefined }));
+                const client = await SocketMeetingsClient.connect(service.entry, hello);
+                closing.push(() => client.close());
+                const { entry } = await client.call("decision.apply", {
+                    meeting: id,
+                    action: { kind: "confirm", items: ["i1"] },
+                });
+                if (!entry || store.read(id)?.items[0]?.decision?.token !== entry.token) {
+                    throw new Error("Missing or inconsistent receipt");
+                }
+                return { client, id, token: entry.token };
+            })
+        );
+        expect(new Set(receipts.map((row) => row.token)).size).toBe(15);
+        await Promise.all(
+            receipts.map(async ({ client, id, token }) => {
+                const { entry } = await client.call("decision.revert", { meeting: id, token });
+                expect(entry?.action).toEqual({ kind: "revert", token });
+                expect(store.read(id)?.items[0]?.status).toBe("suggested");
+            })
+        );
+        const writes = sent.mock.calls.filter(
+            ([method]) => method === "decision.apply" || method === "decision.revert"
+        );
+        expect(writes).toHaveLength(30);
+        expect(writes.every(([, , opts]) => (opts?.timeoutMs ?? 0) > MEETINGS_CALL_BEAT_MS)).toBe(true);
+        const first = receipts[0]!;
+        await first.client.call(
+            "decision.apply",
+            { meeting: first.id, action: { kind: "confirm", items: ["i1"] } },
+            { timeoutMs: 8000 }
+        );
+        expect(sent.mock.calls.at(-1)?.[2]?.timeoutMs).toBe(8000);
+    } finally {
+        sent.mockRestore();
+    }
+});
+
 test("the last listener's stop leaves the connection subscribed to nothing, not to every event", async () => {
     const { service } = await startService();
     const sent = spyOn(RpcSocketClient.prototype, "call");
@@ -4979,12 +5025,86 @@ for (const route of ["socket", "in-process"] as const) {
 }
 
 describe("recoverable meeting finish", () => {
+    test("only the first successful publication enters an optional private ranking trial", async () => {
+        using _guard = isolatedRoutes();
+        const { ExcerptTrial } = await import("../engine/authoring/ExcerptRanker");
+        const { fixtureSelectionProfile } = await import("../testing/compute");
+        const { store, params, reopen } = await fixture();
+        let calls = 0;
+        const excerptTrial = new ExcerptTrial({
+            profile: fixtureSelectionProfile,
+            language: "en",
+            approved: () => true,
+            async open() {
+                return {
+                    id: fixtureSelectionProfile.id,
+                    async choose() {
+                        calls++;
+                        return [];
+                    },
+                    dispose() {},
+                };
+            },
+        });
+        expect(finishParamsSchema.safeParse({ ...params, excerptTrial }).success).toBeFalse();
+        const reports: unknown[] = [];
+        const onSelection = (report: unknown) => {
+            reports.push(report);
+            throw new Error("comparison sink closed");
+        };
+        const first = await finishMeeting(params, { store, excerptTrial, onSelection });
+        expect(first.committed).toBeTrue();
+        expect(calls).toBe(1);
+        expect(reports[0]).toMatchObject({ status: "compared", selected: [] });
+        expect(readFileSync(first.document!.path, "utf8")).toContain("send the updated notes");
+        expect(await finishMeeting(params, { store: reopen(), excerptTrial, onSelection })).toEqual(first);
+        expect(calls).toBe(1);
+        expect(reports).toHaveLength(1);
+    });
+    test("finish checks the device window before processing and never resends it after a committed reply", async () => {
+        using _guard = isolatedRoutes();
+        const { TurnCheck } = await import("../compute/TurnCheck");
+        const { fixtureWindow, fixtureProfile, fixtureWorker } = await import("../testing/compute");
+        const { localCompute } = await import("../compute/local");
+        const { record, meeting, store } = await makeCall({ scenario: ordinary });
+        const params = { ref: record.id, intent: crypto.randomUUID() };
+        const local = localCompute(fixtureWorker);
+        const run = spyOn(local, "run");
+        const options = {
+            ...fixtureWindow(),
+            record,
+            meeting,
+            compute: local,
+            profile: structuredClone(fixtureProfile),
+        };
+        const check = new TurnCheck(options);
+        expect(finishParamsSchema.safeParse({ ...params, speakerEvidence: check }).success).toBeFalse();
+        await expect(check.forMeeting(record, { ...meeting, transcript: [] })).rejects.toThrow("revision");
+        await expect(check.forMeeting(record, meeting, AbortSignal.abort())).rejects.toThrow();
+        expect(run).not.toHaveBeenCalled();
+        options.profile.id = "different";
+        const done = await finishMeeting(params, { store, speakerEvidence: check });
+        expect(done.committed).toBeTrue();
+        expect(readFileSync(done.document!.path, "utf8")).toContain("Multiple speaker groups");
+        const reopened = new MeetingStore(store.storage);
+        expect(
+            await finishMeeting(params, {
+                store: reopened,
+                speakerEvidence: new TurnCheck({ ...options, profile: fixtureProfile }),
+            })
+        ).toEqual(done);
+        expect((await finishMeeting(params, { store: reopened, speakerEvidence: new TurnCheck(options) })).status).toBe(
+            "conflict"
+        );
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(run.mock.calls[0]![0].body.every((byte) => byte === 0)).toBeTrue();
+    });
     async function fixture() {
-        const { store, record } = await makeCall({ scenario: ordinary });
+        const { store, record, meeting } = await makeCall({ scenario: ordinary });
         const params = { ref: record.id, intent: crypto.randomUUID() };
         const reopen = () => new MeetingStore(store.storage);
         const saved = () => readFileSync(store.path(record.id));
-        return { store, params, reopen, saved };
+        return { store, params, reopen, saved, record, meeting };
     }
 
     test.skipIf(process.platform !== "darwin")(
@@ -4998,7 +5118,7 @@ describe("recoverable meeting finish", () => {
             const { localCompute } = await import("../compute/local");
             const { delegatedCompute } = await import("../compute/client");
             const { PendingStore } = await import("../compute/pending");
-            const { store, params, reopen, saved } = await fixture();
+            const { record, meeting, params, reopen, saved } = await fixture();
             const initial = saved();
             const folder = mkdtempSync(join(tmpdir(), "computeresume-"));
             const job = audioJob(fixturePcm(), fixtureProfile.id);
@@ -5053,10 +5173,32 @@ describe("recoverable meeting finish", () => {
             expect(await stale.run(edited, fixtureScope())).toMatchObject({ fault: "cancelled" });
             expect(saved()).toEqual(initial);
             allowed = true;
+            const { TurnCheck } = await import("../compute/TurnCheck");
+            const { fixtureWindow } = await import("../testing/compute");
             const commits: string[] = [];
-            const first = await finishMeeting(params, { store, onCommit: (id) => commits.push(id) });
+            const finish = () =>
+                finishMeeting(params, {
+                    store: reopen(),
+                    onCommit: (id) => commits.push(id),
+                    speakerEvidence: new TurnCheck({
+                        ...fixtureWindow(),
+                        record,
+                        meeting,
+                        profile: fixtureProfile,
+                        compute: delegatedCompute({ ...options, pending: new PendingStore(folder) }),
+                    }),
+                });
+            dropped = false;
+            uploads = 0;
+            const interrupted = await finish();
+            expect(interrupted).toMatchObject({ status: "partial", committed: false });
+            expect(uploads).toBe(1);
+            expect(saved()).toEqual(initial);
+            connected = true;
+            const first = await finish();
             expect(first.committed).toBeTrue();
-            expect(await finishMeeting(params, { store: reopen(), onCommit: (id) => commits.push(id) })).toEqual(first);
+            expect(readFileSync(first.document!.path, "utf8")).toContain("Multiple speaker groups");
+            expect(await finish()).toEqual(first);
             expect(commits).toEqual([params.ref]);
             expect(await resume()).toMatchObject({ fault: "conflict" });
             expect(uploads).toBe(1);

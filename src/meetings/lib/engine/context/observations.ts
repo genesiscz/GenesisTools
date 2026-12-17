@@ -10,6 +10,7 @@ import { readScreenRecord, type ScreenRecordRead } from "../../screen-boxes";
 import type { TimedScreenText } from "../../screen-timeline";
 import { sourceRefOf } from "../../sources";
 import { readers } from "./registry";
+import { type ScreenSpeakerCue, screenActivity } from "./ScreenActivity";
 import { type ContextTermLead, contextTermLeads } from "./term-leads";
 
 export type MeetingContextMode = (typeof readers.ids)[number];
@@ -51,6 +52,7 @@ export interface MeetingContextResult {
         platform: ContextPlatformReading[];
         ocr: TimedScreenText[];
     };
+    speakerCues: ScreenSpeakerCue[];
     terms: ContextTermLead[];
 }
 
@@ -143,8 +145,67 @@ export function extractMeetingContext(input: MeetingContextInput): MeetingContex
             }),
             ocr: timeline?.observations ?? [],
         },
+        speakerCues:
+            bound && timeline
+                ? screenActivity({
+                      names: record.participants.map((p) => p.name),
+                      transcript: meeting.transcript,
+                      rows: timeline.observations,
+                  })
+                : [],
         terms: bound ? contextTermLeads({ record, entries: meeting.transcript, config, project, timeline }) : [],
     };
+}
+
+/** A saved frame may not bridge the silent gap or the source change in a joined recording. */
+function restrictToParts(read: ScreenRecordRead, record: MeetingRecord, meeting: SourceMeeting) {
+    const parts = record.join?.parts;
+    if (!parts) {
+        return true;
+    }
+    const zero = read.zeroMs;
+    const clock = record.recording?.clock;
+    if (!clock || Date.parse(clock.startedAt) !== zero || parts[0]?.firstLine !== 0 || parts[0].offsetMs !== 0) {
+        return false;
+    }
+    const bounded: ScreenRecordRead["spans"] = [];
+    for (const [index, part] of parts.entries()) {
+        const next = parts[index + 1],
+            first = part.firstLine,
+            limit = next?.firstLine ?? meeting.transcript.length;
+        const start = part.offsetMs / 1000;
+        if (
+            first === undefined ||
+            first >= limit ||
+            limit > meeting.transcript.length ||
+            part.sourceId !== clock.source ||
+            Date.parse(part.zeroAt) !== zero + part.offsetMs ||
+            part.endSec <= start ||
+            (next && (next.firstLine === undefined || part.endSec > next.offsetMs / 1000))
+        ) {
+            return false;
+        }
+        for (const row of meeting.transcript.slice(first, limit)) {
+            if (
+                row.sourceMeetingId !== part.sourceMeetingId ||
+                row.startSec === undefined ||
+                row.startSec < start ||
+                row.startSec >= part.endSec ||
+                (row.endSec !== undefined && row.endSec > part.endSec)
+            ) {
+                return false;
+            }
+        }
+        for (const span of read.spans) {
+            const fromMs = Math.max(span.fromMs, zero + part.offsetMs);
+            const toMs = Math.min(span.toMs, zero + part.endSec * 1000);
+            if (toMs > fromMs) {
+                bounded.push({ fromMs, toMs });
+            }
+        }
+    }
+    read.spans = bounded;
+    return true;
 }
 
 /** Read the two local capture indexes. Non-regular inputs, unverified clocks and missing files have explicit states. */
@@ -185,25 +246,20 @@ export async function loadMeetingContext(
 
         const ref = sourceRefOf(record);
         const clock = record.recording?.clock;
-        if (
-            !clock ||
-            !ref ||
-            ref.sourceId !== clock.source ||
-            ref.sourceMeetingId !== meeting.sourceMeetingId ||
-            record.join
-        ) {
+        if (!clock || !ref || ref.sourceId !== clock.source || ref.sourceMeetingId !== meeting.sourceMeetingId) {
             return without("unverified-clock");
         }
 
-        return extractMeetingContext({
-            ...input,
-            screen: readScreenRecord({
-                store,
-                record,
-                zeroMs: input.transcriptZeroMs ?? Date.parse(clock.startedAt),
-                savedOnly: true,
-            }),
+        const screen = readScreenRecord({
+            store,
+            record,
+            zeroMs: input.transcriptZeroMs ?? Date.parse(clock.startedAt),
+            savedOnly: true,
         });
+        if (!restrictToParts(screen, record, meeting)) {
+            return without("unverified-clock");
+        }
+        return extractMeetingContext({ ...input, screen });
     } catch (_error) {
         return without("unreadable");
     }
