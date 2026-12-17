@@ -1,3 +1,4 @@
+import { weSpeakerHash } from "../embedding/WindowEncoding";
 import type { TurnModels } from "./Diarizer";
 import { SherpaDiarizer } from "./SherpaDiarizer";
 
@@ -9,6 +10,6 @@ export class WeSpeakerDiarizer extends SherpaDiarizer {
     }
 
     protected override acceptsEmbedding(digest: string) {
-        return digest === "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012";
+        return digest === weSpeakerHash;
     }
 }
