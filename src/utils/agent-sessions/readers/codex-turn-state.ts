@@ -84,6 +84,19 @@ function codexAdvancesTurn(record: JsonRecord, payloadType: string): boolean {
     return record.type === "response_item" || (record.type === "event_msg" && CODEX_TURN_EVENTS.has(payloadType));
 }
 
+/**
+ * Whether a tail holds a record this reader counts as turn evidence: a model item, a turn event, or a turn's end. The
+ * token counts and thread settings Codex writes after `task_complete` do not count, so `readTurnState` reads further.
+ */
+export function codexHoldsTurn(records: ReadonlyArray<JsonRecord>): boolean {
+    return records.some((record) => {
+        const type = codexPayloadOf(record)?.type ?? "";
+        const ends = record.type === "event_msg" && (type === "task_complete" || type === "turn_aborted");
+
+        return ends || codexAdvancesTurn(record, type);
+    });
+}
+
 export function codexTurnState(input: TurnStateInput): TurnSnapshot {
     const events: ActivityEvent[] = [];
     let message = "";

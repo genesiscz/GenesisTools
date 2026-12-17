@@ -11,7 +11,10 @@ export interface ScreenDialog {
     options: string[];
     /** The 0-based option the cursor is on, when the screen marks one. */
     selected: number | null;
-    /** A short hash of the question and the options: an answer names it, so a press never lands in another dialog. */
+    /**
+     * A short hash of the title, the body, the question and the options (not the cursor): an answer names it, so a
+     * press never lands in another dialog, nor in the same question about another call.
+     */
     fingerprint: string;
 }
 
@@ -21,6 +24,8 @@ const CURSOR = /^\s*[❯›>▶]/;
 const TOP_RULE = /^\s*[─━═]{12,}\s*$/;
 const RULE = /^\s*[─━═╌┄-]{12,}\s*$/;
 const FOOTER = /^\s*(Esc to|Enter to|Tab to|ctrl\+|↑|↓|Press )/i;
+/** A line that comes after a dialog is gone: a prompt, a reply bullet, or a newer numbered list. */
+const LATER_CONTENT = /^\s*(?:[>❯›●⏺]|\d\.\s)/;
 
 /**
  * The select dialog at the bottom of a terminal screen, or null when the screen ends on none. Claude Code draws every
@@ -70,9 +75,16 @@ export function parseScreenDialog(screen: string): ScreenDialog | null {
         options[last] = `${options[last]} ${line.trim()}`;
     }
 
-    // A dialog ends on its key hints; a numbered list in a reply is followed by more text or the prompt.
-    const after = lines.slice(end).find((line) => line.trim());
-    if (options.length < 2 || !after || !FOOTER.test(after)) {
+    // A dialog ends on its key hints; a numbered list in a reply is followed by more text or the prompt. A line under
+    // the hints (a wrapped hint, a status line) is allowed, but a prompt, a reply or a rule means the dialog is gone.
+    const below = lines.slice(end).filter((line) => line.trim());
+    const [after] = below;
+    if (
+        options.length < 2 ||
+        !after ||
+        !FOOTER.test(after) ||
+        below.some((line) => RULE.test(line) || LATER_CONTENT.test(line))
+    ) {
         return null;
     }
 
@@ -96,7 +108,7 @@ export function parseScreenDialog(screen: string): ScreenDialog | null {
         .join("\n")
         .trim();
     const fingerprint = createHash("sha1")
-        .update([question, ...options].join("\n"))
+        .update([title ?? "", body, question, ...options].join("\n"))
         .digest("hex")
         .slice(0, 12);
 

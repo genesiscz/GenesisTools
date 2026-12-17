@@ -39,12 +39,15 @@ export function isInteractiveShellCommand(command: string): boolean {
         return false;
     }
 
+    // `-s` reads the commands from stdin: a word after the options is a positional parameter then, not a script.
+    let readsStdin = false;
+
     for (let index = 1; index < words.length; index++) {
         const word = words[index];
 
-        // `--` or `-` ends the options: a word after it is a script.
+        // `--` or `-` ends the options: a word after it is a script, or a parameter under `-s`.
         if (word === "--" || word === "-") {
-            return index === words.length - 1;
+            return readsStdin || index === words.length - 1;
         }
 
         if (word.startsWith("--")) {
@@ -67,6 +70,10 @@ export function isInteractiveShellCommand(command: string): boolean {
                 return false;
             }
 
+            if (word.startsWith("-") && word.includes("s")) {
+                readsStdin = true;
+            }
+
             // `-o <option>`, `+o <option>` and bash's `-O <option>` take the next word.
             if (/[oO]$/.test(word)) {
                 index++;
@@ -75,8 +82,8 @@ export function isInteractiveShellCommand(command: string): boolean {
             continue;
         }
 
-        // The first word that is no option is a script the shell runs, then it ends.
-        return false;
+        // The first word that is no option is a script the shell runs, then it ends; under `-s` it is a parameter.
+        return readsStdin;
     }
 
     return true;
