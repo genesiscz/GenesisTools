@@ -244,15 +244,15 @@ export function absolutePath(path: string, from: { home?: string; root?: string 
         return path;
     }
 
-    if (path === "~" || path.startsWith("~/")) {
-        return from.home === undefined ? null : `${from.home.replace(/\/$/, "")}${path.slice(1)}`;
+    if (path === "~" || /^~[/\\]/.test(path)) {
+        return from.home === undefined ? null : `${from.home.replace(/[/\\]$/, "")}${path.slice(1)}`;
     }
 
     if (path.startsWith("~") || from.root === undefined) {
         return null;
     }
 
-    return `${from.root.replace(/\/$/, "")}/${path.replace(/^\.\//, "")}`;
+    return `${from.root.replace(/[/\\]$/, "")}/${path.replace(/^\.[/\\]/, "")}`;
 }
 
 function encodedPath(path: string): string {
