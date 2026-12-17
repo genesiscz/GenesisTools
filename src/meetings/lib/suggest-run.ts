@@ -51,7 +51,7 @@ import {
     suggestionChangesEmpty,
 } from "./suggest";
 import { anchoredMeetingVoices } from "./voice";
-import { VOICE_PASS_HISTORY } from "./voice-readiness";
+import { microphoneQuestion, VOICE_PASS_HISTORY } from "./voice-readiness";
 import type { WordCheckChoice } from "./word-check";
 
 const { log } = logger.scoped("meetings-suggest");
@@ -933,6 +933,10 @@ async function previewWithInputs(
             if ((readLines && !readVoice && !observedExcerpts) || (learning && !readLibrary)) {
                 throw new Error("Voice comparison unavailable for the selected inputs");
             }
+        }
+        const occupancy = recording && microphoneQuestion(options.record, recording.hearings);
+        if (occupancy) {
+            warnings.push(occupancy);
         }
         return {
             changes: configuredPlan(inputs, config, features, engine),

@@ -1224,6 +1224,49 @@ test("suggest updates one terminal spinner and keeps piped and JSON results quie
     }
 });
 
+test("room-only records only the stated microphone users, refuses to replace other seats and can be undone", async () => {
+    const store = new MeetingStore();
+    const record = await store.create(
+        {
+            title: "Occupancy",
+            start: "2026-01-01T12:00:00Z",
+            createdBy: "new",
+            participants: [
+                { name: "Reed", self: true, from: ["platform-roster"] },
+                { name: "Lake Finch", from: ["platform-roster"] },
+            ],
+        },
+        { command: "test", change: "seats fixture" }
+    );
+    const output = spyOn(out, "result").mockImplementation(() => {});
+    const run = async (...names: string[]) => {
+        output.mockClear();
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "seats" });
+        await program.parseAsync(["seats", record.id, "--json", "--room-only", ...names], { from: "user" });
+        return SafeJSON.parse(String(output.mock.calls[0]?.[0]), { strict: true });
+    };
+    try {
+        expect(await run("Lake Finch")).toMatchObject({
+            saved: true,
+            suggestion: { seats: { room: ["Lake Finch"], remote: [] } },
+        });
+        const saved = new MeetingStore().read(record.id)!;
+        expect(saved.seats).toEqual({ room: ["Lake Finch"], remote: [] });
+        expect(await run("Reed")).toMatchObject({ saved: false });
+        expect(store.read(record.id)).toEqual(saved);
+        const journal = new DecisionJournal({ store });
+        const entry = journal.read(record.id)[0]!;
+        await journal.revert({ meeting: record.id, actor: { kind: "cli" }, token: entry.token });
+        expect(store.read(record.id)?.seats).toBeUndefined();
+        expect(await run("Reed", "Lake Finch")).toMatchObject({ saved: true });
+        expect(store.read(record.id)?.seats).toEqual({ room: ["Reed", "Lake Finch"], remote: [] });
+        expect(store.read(record.id)?.items).toHaveLength(0);
+    } finally {
+        output.mockRestore();
+    }
+});
+
 test("seats JSON previews, applies once, omits unsure people and replaces only by request", async () => {
     const store = new MeetingStore();
     const record = await store.create(
