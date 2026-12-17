@@ -1,4 +1,5 @@
-import type { AgentSessionAdapter } from "@genesiscz/utils/agent-sessions/types";
+import { resolveHistoryProvider } from "@genesiscz/utils/agent-sessions/provider";
+import type { AgentSessionAdapter, LastPromptRead } from "@genesiscz/utils/agent-sessions/types";
 import { type ActiveAgentProcess, listActiveAgentProcesses } from "@genesiscz/utils/ai/active-processes";
 import type { AccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-list";
 import { readSessionCmuxRecords, type SessionCmuxRefs } from "@genesiscz/utils/cmux/session-refs";
@@ -8,12 +9,13 @@ import { logger } from "@genesiscz/utils/logger";
 
 /**
  * `tools <agent> who` for every coding agent: live processes, the account each bills, the session each runs, the
- * cmux tab it shows in, and (where the agent's plugin can read it) the session's name and last message.
+ * cmux tab it shows in, the session's name, and its model, last typed prompt and turn clock, which its provider's
+ * transcript reader answers (`NativeSessionReader.currentModel` and `lastPrompt`) for every agent alike.
  *
  * What differs per agent is an {@link AgentWhoSource}, declared beside the agent's own code (its process
- * classifier, how its argv names a resumed session, its transcript reader). Everything else here is shared: the
- * process scan, the cmux join by surface UUID, and the session assignment. A DIAGNOSTIC: it reads the process
- * table, cmux and the transcripts, and writes nothing.
+ * classifier, how its argv names a resumed session, where its session names come from). Everything else here is
+ * shared: the process scan, the cmux join by surface UUID, the session assignment and the transcript reads. A
+ * DIAGNOSTIC: it reads the process table, cmux and the transcripts, and writes nothing.
  */
 
 /** A live session's name and transcript clock, as the agent's plugin reads them. */
@@ -21,17 +23,12 @@ export interface AgentSessionFacts {
     sessionId: string;
     cwd: string | null;
     title?: string | null;
-    /** The transcript, for `tail`. */
+    /** The transcript, which the provider's reader reads for the model, the last prompt and the turn clock. */
     filePath?: string;
     /** Eligible for cwd inference: recent and from a catalog known not to be truncated. Default true. */
     active?: boolean;
-    /** When the transcript was last written (epoch ms): the last-turn clock where no `tail` reads one. */
+    /** When the transcript was last written (epoch ms): the last-turn clock where its rows carry no time (Grok). */
     mtimeMs?: number;
-}
-
-export interface AgentSessionTail {
-    lastUserMessage: string | null;
-    lastActivityAt: number | null;
 }
 
 /** What one coding agent contributes to `who`. */
@@ -51,8 +48,6 @@ export interface AgentWhoSource {
     modelFromArgs?(args: string): string | null;
     /** Known sessions with their folder and name; those marked `active` take part in the cwd rung. */
     activeSessions?(): Promise<AgentSessionFacts[]>;
-    /** The last user message and the last activity of one session. */
-    tail?(session: AgentSessionFacts): Promise<AgentSessionTail>;
 }
 
 /** How long after its last write a session still counts as live for the cwd rung. */
@@ -83,7 +78,16 @@ export async function sessionsFromAdapter(
 
 export interface ActiveAgentSession extends Omit<ActiveAgentProcess, "args"> {
     resumeId: string | null;
+    /**
+     * The model the session's newest turn ran, from its transcript (`NativeSessionReader.currentModel`, a bounded
+     * tail read), so a `/model` switch shows; the launch model when the transcript names none or is not read.
+     */
     model: string | null;
+    /**
+     * The model the process was launched with (`--model`). A `/model` switch inside the session does not change it,
+     * and it keeps a suffix the transcript drops (`[1m]`).
+     */
+    launchModel: string | null;
     /** Resolved session id, or null when it cannot be told without guessing. */
     sessionId: string | null;
     /** How many active sessions were candidates (for the "? (n)" cell). */
@@ -95,6 +99,10 @@ export interface ActiveAgentSession extends Omit<ActiveAgentProcess, "args"> {
     /** How many live processes resolved to the same session (two panes on one session). */
     sessionInstances: number;
     sessionTitle: string | null;
+    /**
+     * What the user last typed (`NativeSessionReader.lastPrompt`): one line, at most `LAST_PROMPT_MAX_CHARS` (1,000)
+     * characters, so `who --json` stays about 1 KB per session. The table shows the first 38 characters.
+     */
     lastUserMessage: string | null;
     lastActivityAt: number | null;
 }
@@ -396,7 +404,8 @@ async function readCmuxContext(
 export async function listActiveAgentSessions(
     source: AgentWhoSource,
     /**
-     * `tails: false` skips reading each session's last message and turn clock, for a caller that shows neither.
+     * `tails: false` skips the transcript reads (each session's last message, turn clock and current model), for a
+     * caller that shows none of them.
      * `onCmuxUnanswered` hears why cmux did not answer the tree read: every surface is then unknown, not absent.
      */
     deps: {
@@ -414,7 +423,7 @@ export async function listActiveAgentSessions(
     const procs = scanned.map((row) => ({
         ...row,
         resumeId: source.resumeIdFromArgs?.(row.args) ?? null,
-        model: source.modelFromArgs?.(row.args) ?? null,
+        launchModel: source.modelFromArgs?.(row.args) ?? null,
     }));
     let active: AgentSessionFacts[] = [];
 
@@ -444,21 +453,33 @@ export async function listActiveAgentSessions(
 
     // Only resolved sessions get a tail read: an unresolved pid has no single transcript to quote,
     // and guessing one would attribute another session's prompt to this process.
-    const tails = new Map<string, AgentSessionTail>();
+    const tails = new Map<string, LastPromptRead>();
+    const models = new Map<string, string>();
     const resolved = [...new Set([...assignments.values()].map((a) => a.sessionId))].filter(
         (id): id is string => id !== null
     );
-    await Promise.all(
-        (deps.tails === false ? [] : resolved).map(async (sessionId) => {
-            const facts = factsById.get(sessionId);
 
-            if (facts && source.tail) {
-                tails.set(sessionId, await source.tail(facts));
-            } else if (facts?.mtimeMs !== undefined) {
-                tails.set(sessionId, { lastUserMessage: null, lastActivityAt: facts.mtimeMs });
+    for (const sessionId of deps.tails === false ? [] : resolved) {
+        const facts = factsById.get(sessionId);
+
+        if (!facts?.filePath) {
+            if (facts?.mtimeMs !== undefined) {
+                tails.set(sessionId, { prompt: null, lastActivityAt: facts.mtimeMs });
             }
-        })
-    );
+
+            continue;
+        }
+
+        const model = currentModelOf(source.alias, facts.filePath);
+
+        if (model) {
+            models.set(sessionId, model);
+        }
+
+        const read = lastPromptOf(source.alias, facts.filePath);
+        // Grok's rows carry no time: its clock is when the transcript was last written.
+        tails.set(sessionId, { prompt: read.prompt, lastActivityAt: read.lastActivityAt ?? facts.mtimeMs ?? null });
+    }
     const surfaceIdByTty = new Map(
         [...cmux.surfaces.ttyBySurfaceId].map(([surfaceId, tty]) => [tty, surfaceId] as const)
     );
@@ -484,7 +505,8 @@ export async function listActiveAgentSessions(
             cwd: proc.cwd,
             host: proc.host,
             resumeId: proc.resumeId,
-            model: proc.model,
+            model: (assignment.sessionId ? models.get(assignment.sessionId) : undefined) ?? proc.launchModel,
+            launchModel: proc.launchModel,
             sessionId: assignment.sessionId,
             sessionCandidates: assignment.candidates,
             sessionSource: assignment.source,
@@ -492,10 +514,33 @@ export async function listActiveAgentSessions(
             surfaceRef,
             sessionInstances: assignment.sessionId ? (instances.get(assignment.sessionId) ?? 1) : 0,
             sessionTitle: assignment.sessionId ? (factsById.get(assignment.sessionId)?.title ?? null) : null,
-            lastUserMessage: tail?.lastUserMessage ?? null,
+            lastUserMessage: tail?.prompt ?? null,
             lastActivityAt: tail?.lastActivityAt ?? null,
         };
     });
+}
+
+/** The model a session's newest turn ran, through its provider's transcript reader, or null when it names none. */
+function currentModelOf(alias: AccountProviderAlias, transcriptPath: string): string | null {
+    try {
+        return resolveHistoryProvider(alias).reader.currentModel(transcriptPath);
+    } catch (error) {
+        logger.debug({ error, alias, transcriptPath }, "[who] current model read failed; the launch model stands");
+        return null;
+    }
+}
+
+/**
+ * The last typed prompt (cut to the reader's cap) and the turn clock of a session, through its provider's transcript
+ * reader; nulls when the provider has no reader or the read fails.
+ */
+function lastPromptOf(alias: AccountProviderAlias, transcriptPath: string): LastPromptRead {
+    try {
+        return resolveHistoryProvider(alias).reader.lastPrompt(transcriptPath);
+    } catch (error) {
+        logger.debug({ error, alias, transcriptPath }, "[who] last prompt read failed; the row shows none");
+        return { prompt: null, lastActivityAt: null };
+    }
 }
 
 /** A session of this agent that runs right now in a cmux tab: what the resume picker offers to focus. */
