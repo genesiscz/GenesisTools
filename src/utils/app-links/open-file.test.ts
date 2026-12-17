@@ -91,6 +91,12 @@ describe("path links", () => {
         expect(pathTarget("/repo/Weekly%20plan.md")).toEqual({ path: "/repo/Weekly%20plan.md" });
         // A drive path as the path of a file URL, and as the stored form of a file link ("/C:/a#L40").
         expect(pathTarget("file:///C:/repo/a.ts#L40")).toEqual({ path: "C:/repo/a.ts", line: 40 });
+        // The authority names the machine: localhost is this one, another is a share.
+        expect(pathTarget("file://localhost/repo/a.md")).toEqual({ path: "/repo/a.md" });
+        expect(pathTarget("file://server/share/a.md:7")).toEqual({ path: "\\\\server\\share\\a.md", line: 7 });
+        // An encoded colon is part of the name; a written one is a line.
+        expect(pathTarget("file:///repo/report.md%3A12")).toEqual({ path: "/repo/report.md:12" });
+        expect(pathTarget("file:///repo/report.md:12")).toEqual({ path: "/repo/report.md", line: 12 });
         expect(pathTarget("/C:/repo/a.ts#L40")).toEqual({ path: "C:/repo/a.ts", line: 40 });
         expect(isAbsolutePath("\\\\server\\share\\a.md")).toBe(true);
         expect(isAbsolutePath("C:/repo/a.ts")).toBe(true);
