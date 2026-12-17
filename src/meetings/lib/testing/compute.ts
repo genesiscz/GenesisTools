@@ -1,7 +1,8 @@
 import { sha256Json } from "@genesiscz/utils/hash";
 import type { Profile, Scope } from "../compute/contract";
 import type { WorkerBinding } from "../compute/local";
-import { VerifiedPcm } from "../engine/signal/VerifiedPcm";
+import { fitPieceClock } from "../engine/signal/clock";
+import { pcmDigest, VerifiedPcm } from "../engine/signal/VerifiedPcm";
 
 export const fixtureProfile: Profile = {
     id: "synthetic-v1",
@@ -30,6 +31,38 @@ export function fixturePcm(silent = false) {
         clockMapId: "fixture-clock",
     });
 }
+export function fixtureWindow() {
+    // The fixture owns the whole first ten-second line. The four-frame transport
+    // tests alone cannot establish that an inference changes the published notes.
+    const samples = new Float32Array(160000);
+    samples.set(fixturePcm().copySamples());
+    const origin = {
+        sourceRevision: pcmDigest(samples),
+        pieceId: "part-0",
+        presentationId: "part-0",
+        sampleRate: 16000,
+    };
+    const fit = fitPieceClock("fixed-offset", {
+        ...origin,
+        source: "source",
+        maxErrorSec: 0,
+        markers: [0, 5, 10].map((transcriptSec) => ({ transcriptSec, sample: transcriptSec * origin.sampleRate })),
+    });
+    if (fit.kind !== "ok") {
+        throw new Error(fit.reason);
+    }
+    const clock = fit.value;
+    const pcm = VerifiedPcm.create(samples, {
+        ...origin,
+        fromSample: 0,
+        clockMapId: clock.id,
+        track: "source-mic",
+        channel: 0,
+        decodeOrigin: "fixture",
+    });
+    return { pcm, clock };
+}
+
 export const fixtureWorker: WorkerBinding = {
     profile: fixtureProfile,
     async execute({ body }) {
