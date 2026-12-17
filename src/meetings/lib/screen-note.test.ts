@@ -340,6 +340,10 @@ it("uses fresh stored OCR as spelling evidence once per occurrence and never as 
     ).toBe(true);
     expect(readFileSync(join(folder, "ocr.jsonl"), "utf8")).toBe(ocr);
 
+    const { contextSpellingEvidence } = await import("./screen-leads");
+    const dotted = [{ ...found.observations.ocr[0]!, text: "QueueRetry.v2." }];
+    expect(contextSpellingEvidence(dotted, "QueueRetry")).toBeUndefined();
+    expect(contextSpellingEvidence(dotted, "QueueRetry.v2")).toEqual(dotted[0]);
     const unknownCoverage = await loadMeetingContext({
         ...options,
         mode: "stored-ocr",

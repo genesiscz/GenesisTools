@@ -191,6 +191,15 @@ describe("optional review policy", () => {
         expect(selected.questions[1]?.evidence?.review).toMatchObject({ representative: { fromSec: 30, toSec: 34 } });
     });
 
+    test("a timed word keeps its own occurrence when the rules budget is already full", async () => {
+        const { meeting } = await fixture([term("i1", 10, { heard: "termo" })]);
+        const clip = { fromSec: 13, toSec: 14 };
+        const word = candidate("i1", 10, { group: "words", about: "term", heard: "termo", clip });
+        const result = selectReviewQuestions([word], meeting.items, { budget: 0 });
+        expect(result.questions[0]?.clip).toEqual(clip);
+        expect(result.deferredCounts.budget).toBe(0);
+    });
+
     test("one shared budget keeps a disputed owner, deduplicates a passage, and retains contradictory work", async () => {
         const easy = Array.from({ length: 298 }, (_, index) => speaker(`i${index + 1}`, 10, "Alice Example"));
         const { meeting } = await fixture([
