@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import * as routerStatusModule from "@genesiscz/utils/browser-router/status";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { splitFrontmatter } from "@genesiscz/utils/json2md/frontmatter";
@@ -29,6 +30,23 @@ import { compareExcerptSelection } from "./excerpt-selector";
 import { type PartTimes, renderTimes, tokenizeBareTimes } from "./tokens";
 
 const POLISHED_MODULE = resolve(moduleDir(import.meta), "../../../utils/meetings/polished.ts");
+
+function withoutPlaybackRouter() {
+    const status = spyOn(routerStatusModule, "routerStatus").mockReturnValue({
+        installed: false,
+        defaultHandler: false,
+        httpsHandler: null,
+        appPath: "",
+        configPath: "",
+        configured: false,
+        linkHost: null,
+        extension: false,
+        presets: [],
+        enabledPresets: [],
+    });
+
+    return { [Symbol.dispose]: () => status.mockRestore() };
+}
 
 describe("time tokens", () => {
     const parts = new Map<string, PartTimes>([
@@ -318,6 +336,7 @@ function fakeSource(meeting: SourceMeeting): TranscriptSource {
 
 describe("buildPolished", () => {
     test("writes the stamped file, keeps it unchanged, refuses a hand edit, and writes neither the module nor the record", async () => {
+        using _router = withoutPlaybackRouter();
         const store = new MeetingStore(new Storage(`meetings-polish-${process.pid}`));
         const meeting: SourceMeeting = {
             sourceMeetingId: "abc",
@@ -501,6 +520,7 @@ describe("buildPolished", () => {
 
 describe("polish final document evidence", () => {
     test("renders the authored facts and consequential question, and catches corrupt final bytes", async () => {
+        using _router = withoutPlaybackRouter();
         const store = new MeetingStore(new Storage("meetings-polish-facts"));
         const start = "2028-04-12T12:00:00.000Z";
         const question = "Was the instruction to retry, or not to retry?";
