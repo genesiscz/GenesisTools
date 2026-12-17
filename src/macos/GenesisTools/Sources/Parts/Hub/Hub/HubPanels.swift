@@ -436,15 +436,21 @@ struct ResizableSidePanel<Content: View>: View {
     /// A double click on the edge: the panel goes back to its default width in one animated reflow, saved like a drag.
     private func reset(to width: CGFloat) {
         guard !drag.active else { return }
-        let start = drag.rest
         let target = min(max(minWidth, width), room)
-        guard abs(target - start) >= 1 else { return }
+        // The saved width can be wider than the room it shows in: the move on screen starts at the shown width.
+        let shown = min(drag.rest, room)
+        guard abs(target - drag.rest) >= 1 else { return }
         HubPerf.log("panel.\(key) reset to \(Int(target))")
         let reduceMotion = GenMotion.systemReduceMotion
-        let duration = reduceMotion ? 0 : GenMotion.duration(expanding: target >= start)
-        HubLiveResize.shared.release(of: key, shift: target - start, edge: edge == .leading ? .leading : .trailing,
+        guard abs(target - shown) >= 1 else {
+            // Nothing moves on screen; the default width is still saved.
+            settle(target)
+            return
+        }
+        let duration = reduceMotion ? 0 : GenMotion.duration(expanding: target >= shown)
+        HubLiveResize.shared.release(of: key, shift: target - shown, edge: edge == .leading ? .leading : .trailing,
                                      duration: duration)
-        withAnimation(GenMotion.animation(expanding: target >= start, reduceMotion: reduceMotion)) {
+        withAnimation(GenMotion.animation(expanding: target >= shown, reduceMotion: reduceMotion)) {
             settle(target)
         }
     }
