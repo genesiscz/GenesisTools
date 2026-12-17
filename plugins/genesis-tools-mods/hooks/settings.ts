@@ -295,8 +295,8 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             spinner: bool(code.spinner, d.codemode.spinner),
             hint: pick(code.hint, ["once", "off"], d.codemode.hint),
             errors: pick(code.errors, ["line", "full"], d.codemode.errors),
-            // `mods.diff.scriptWrites` until 2026-12-07, as the CLI reads it (`mergeMods`).
-            writes: pick(code.writes ?? diff.scriptWrites, ["full", "line"], d.codemode.writes),
+            // `mods.diff.scriptWrites` until 2026-12-07, as the CLI reads it (`mergeMods`): the first valid one wins.
+            writes: pick(code.writes, ["full", "line"], pick(diff.scriptWrites, ["full", "line"], d.codemode.writes)),
             breaks: pick(code.breaks, ["shown", "writes", "none"], d.codemode.breaks),
             results: pick(code.results, ["line", "full"], d.codemode.results),
             openResult: pick(code.openResult, ["click", "off"], d.codemode.openResult),
