@@ -9,11 +9,11 @@ import {
     renameSync,
     statSync,
 } from "node:fs";
-import { basename, extname, join, relative, sep } from "node:path";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
 import type { ActiveSession } from "@genesiscz/utils/agent-sessions/types";
 import { changeLogPath, changeLogPathIn, readChangeLogFile, walkChangeLogs } from "@genesiscz/utils/agents/change-log";
 import { cloudReadRisk } from "@genesiscz/utils/fs/cloud-placeholder";
-import { mainCheckoutOf } from "@genesiscz/utils/git/repo-root";
+import { type GitDirs, gitDirsOf } from "@genesiscz/utils/git/repo-root";
 import { SCRIPT_RUNNERS } from "@genesiscz/utils/session-changes/stages";
 import {
     commandTokenIndex,
@@ -47,8 +47,8 @@ import { assertPrivateFile } from "./private-dir";
  *      `other-call`    another call or a file tool of this same session named the file while this
  *                      call ran (a code-mode script's edit() during a background run). That call's.
  *      `contested`     nothing above, the root does not hold this session's id, and an agent this hook
- *                      cannot see (a Codex thread in T3, a session without these hooks) worked in one of
- *                      this call's roots while it ran (`unseenWriterIn`). Every rule below only infers
+ *                      cannot see (a Codex thread in T3, a session without these hooks) worked in the
+ *                      file's root while the call ran (`unseenWriterIn`). Every rule below only infers
  *                      ownership, and such a writer leaves nothing to infer against. Not shown.
  *   4. `named-folder`  the command names a folder strictly inside the root that holds the file. Ours.
  *   5. `scripted`      a script the command names holds the file's path. Ours.
@@ -901,8 +901,8 @@ export interface AttributionContext {
      * inside one of them or inside a path the command names.
      */
     workFolders: () => string[] | null;
-    /** An agent the hook cannot see worked in one of this call's roots while it ran (`unseenWriterIn`). */
-    contested: () => boolean;
+    /** An agent the hook cannot see worked in this root while the call ran (`unseenWriterIn`); asked per root. */
+    contested: (root: string) => boolean;
 }
 
 /** Whether the root is a folder of this session's own (a worktree under its scratch folder): its path holds the id. */
@@ -914,7 +914,8 @@ export function rootHoldsSession(root: string, session: string): boolean {
  * An agent the hook cannot see that worked in one of this call's roots while it ran: a session that worked since the
  * call began (each harness's `HookFacts.activeSince`), that is not this session, that began no Bash call this hook
  * saw in the hour before (`activeSessions`), and whose folder is a root or inside one, or is a linked worktree whose
- * main checkout is (a thread in a T3 worktree writes its plans into the main checkout). A session whose folder only
+ * main checkout is (a thread in a T3 worktree writes its plans into the main checkout). The main checkout is the root
+ * that shares the worktree's git folder, so a repository whose git folder is kept apart (`--separate-git-dir`) counts. A session whose folder only
  * holds a root (a thread in the home folder) does not count, or one such thread would hide every diff. Such a writer leaves no
  * touch and no change-log row: a Codex thread in T3 edits with apply_patch, runs its own formatter and writes through
  * genesis_replace. Measured 2026-12-16 over three days of decisions, with eight read-only auditors judging 178 calls:
@@ -926,18 +927,29 @@ export function unseenWriterIn({
     session,
     active,
     seen,
-    mainOf = mainCheckoutOf,
+    dirsOf = gitDirsOf,
 }: {
     roots: readonly string[];
     session: string;
     active: readonly ActiveSession[];
-    /** The main checkout of a folder (`mainCheckoutOf`); tests pass their own. */
-    mainOf?: (path: string) => string | null;
+    /** The git folders of a folder (`gitDirsOf`); tests pass their own. */
+    dirsOf?: (path: string) => GitDirs | null;
     /** Sessions that began a Bash call this hook saw: their writes leave touches and change-log rows. */
     seen: ReadonlySet<string>;
 }): ActiveSession | null {
     const inside = (path: string, folder: string) =>
         path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
+    const rootDirs = new Map<string, GitDirs | null>();
+    // A root that is a main checkout whose git folder is `common`.
+    const sharesGitDir = (root: string, common: string): boolean => {
+        if (!rootDirs.has(root)) {
+            rootDirs.set(root, dirsOf(root));
+        }
+
+        const held = rootDirs.get(root);
+
+        return held !== null && held !== undefined && !held.linked && canonical(held.commonDir) === common;
+    };
 
     for (const other of active) {
         if (other.sessionId === session || other.sessionId.startsWith(`${session}:`) || seen.has(other.sessionId)) {
@@ -946,9 +958,20 @@ export function unseenWriterIn({
 
         const cwd = canonical(other.cwd);
 
-        const main = mainOf(cwd);
+        if (roots.some((root) => inside(cwd, root))) {
+            return other;
+        }
 
-        if (roots.some((root) => inside(cwd, root) || (main !== null && inside(canonical(main), root)))) {
+        const dirs = dirsOf(cwd);
+
+        if (!dirs?.linked) {
+            continue;
+        }
+
+        const common = canonical(dirs.commonDir);
+        const main = basename(common) === ".git" ? dirname(common) : null;
+
+        if (roots.some((root) => (main !== null && inside(main, root)) || sharesGitDir(root, common))) {
             return other;
         }
     }
@@ -1023,9 +1046,9 @@ export function attribute({
     }
 
     // From here on every rule infers ownership, and a writer this hook cannot see leaves nothing to infer against:
-    // the whole call is contested while one worked in its roots (`unseenWriterIn`). A root under this session's own
-    // folder is not: no other agent works in a worktree of this session.
-    if (!rootHoldsSession(root, context.session) && context.contested()) {
+    // the file's root is contested while one worked in it (`unseenWriterIn`), and a root no such writer worked in
+    // keeps its rules. A root under this session's own folder is not: no other agent works in a worktree of this session.
+    if (!rootHoldsSession(root, context.session) && context.contested(root)) {
         return { kind: "ambiguous", rule: "contested" };
     }
 

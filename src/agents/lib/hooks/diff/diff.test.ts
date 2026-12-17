@@ -29,7 +29,7 @@ import { withSpawnCounter } from "@app/benchmark/lib/spawn-counter";
 import { changeLogPathIn } from "@genesiscz/utils/agents/change-log";
 import { env } from "@genesiscz/utils/env";
 import { underCloudRoot } from "@genesiscz/utils/fs/cloud-placeholder";
-import { mainCheckoutOf } from "@genesiscz/utils/git/repo-root";
+import { gitDirsOf, mainCheckoutOf } from "@genesiscz/utils/git/repo-root";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { stripAnsi } from "@genesiscz/utils/string";
 import { DEFAULT_HOOKS_CONFIG, type DiffConfig, defaultLogPath } from "../config";
@@ -101,6 +101,7 @@ import {
     renamesIn,
     runDiffPost,
     silentReason,
+    splitOthers,
     turnOf,
 } from "./run";
 import { createSyntaxEngineLoader, languageOf, syntaxRows } from "./syntax";
@@ -7022,6 +7023,22 @@ describe("the rule that decides whose a changed file is", () => {
         });
         expect(own).toEqual({ kind: "runner", rule: "own-root" });
         expect(rule({ named: folder })).toEqual({ kind: "named", rule: "named-folder" });
+        // A contested file is no other writer's: the summary lists it with the files nobody can prove.
+        const items = [
+            { path: "a", rule: "foreign-owned" },
+            { path: "b", rule: "contested" },
+            { path: "c", rule: "unproven" },
+        ];
+        expect(splitOthers(items)).toEqual({ byOthers: [items[0]], unproven: [items[1], items[2]] });
+        // Per root: the file's root is the one asked about, and a writer only in another root of the call contests
+        // nothing here.
+        const asked: string[] = [];
+        const elsewhere = (at: string) => {
+            asked.push(at);
+            return at !== root;
+        };
+        expect(rule({ contested: elsewhere, ownRoot: () => true })).toEqual({ kind: "runner", rule: "own-root" });
+        expect(asked).toEqual([root]);
     });
 
     it("an unseen writer works in a root, is not this session, and ran no call this hook saw", () => {
@@ -7042,9 +7059,17 @@ describe("the rule that decides whose a changed file is", () => {
         // A thread in a linked worktree of the root's repository writes into the main checkout too (its plans):
         // 2026-12-16, a Codex thread in a T3 worktree of GenesisPlayground wrote the main checkout's plan file.
         const linked = { sessionId: "linked", cwd: "/t3/worktrees/repo/t3-x/src", at };
-        const mainOf = (cwd: string) => (cwd.startsWith("/t3/worktrees/repo/t3-x") ? root : null);
-        expect(unseenWriterIn({ roots: [root], session: "mine", active: [linked], seen, mainOf })).toEqual(linked);
-        expect(unseenWriterIn({ roots: ["/other"], session: "mine", active: [linked], seen, mainOf })).toBeNull();
+        const dirsOf = (path: string) =>
+            path.startsWith("/t3/worktrees/repo/t3-x")
+                ? {
+                      root: "/t3/worktrees/repo/t3-x",
+                      gitDir: `${root}/.git/worktrees/t3-x`,
+                      commonDir: `${root}/.git`,
+                      linked: true,
+                  }
+                : { root: path, gitDir: `${path}/.git`, commonDir: `${path}/.git`, linked: false };
+        expect(unseenWriterIn({ roots: [root], session: "mine", active: [linked], seen, dirsOf })).toEqual(linked);
+        expect(unseenWriterIn({ roots: ["/other"], session: "mine", active: [linked], seen, dirsOf })).toBeNull();
     });
 
     it("one snapshot of the sessions at work serves the calls of the next two seconds", () => {
@@ -7077,6 +7102,35 @@ describe("the rule that decides whose a changed file is", () => {
         expect(mainCheckoutOf(join(linked, "src"))).toBe(main);
         expect(mainCheckoutOf(main)).toBe(main);
         expect(mainCheckoutOf(base)).toBeNull();
+    });
+
+    it("a linked worktree of a repository whose git folder is kept apart counts as a writer in its main checkout", () => {
+        // `git init --separate-git-dir /meta/project`: the worktree's metadata sits under /meta/project/worktrees, not
+        // under a `.git` folder, so only the shared git folder ties the two checkouts together.
+        const base = mkdtempSync(join(tmpdir(), "gt-separate-git-"));
+        const meta = join(base, "meta", "project");
+        const main = join(base, "main");
+        const linked = join(base, "topic");
+        mkdirSync(join(meta, "worktrees", "topic"), { recursive: true });
+        writeFileSync(join(meta, "worktrees", "topic", "commondir"), "../..\n");
+        mkdirSync(main, { recursive: true });
+        mkdirSync(join(linked, "src"), { recursive: true });
+        writeFileSync(join(main, ".git"), `gitdir: ${meta}\n`);
+        writeFileSync(join(linked, ".git"), `gitdir: ${join(meta, "worktrees", "topic")}\n`);
+
+        expect(gitDirsOf(join(linked, "src"))).toEqual({
+            root: linked,
+            gitDir: join(meta, "worktrees", "topic"),
+            commonDir: meta,
+            linked: true,
+        });
+        expect(gitDirsOf(main)).toEqual({ root: main, gitDir: meta, commonDir: meta, linked: false });
+        const writer = { sessionId: "codex", cwd: join(linked, "src"), at: since };
+        expect(unseenWriterIn({ roots: [main], session: "mine", active: [writer], seen: new Set() })).toEqual(writer);
+        // NEGATIVE CONTROL: another main checkout does not share the folder.
+        const other = join(base, "other");
+        mkdirSync(join(other, ".git"), { recursive: true });
+        expect(unseenWriterIn({ roots: [other], session: "mine", active: [writer], seen: new Set() })).toBeNull();
     });
 
     it("a file another call or a file tool of this session named while this call ran is that call's", () => {
