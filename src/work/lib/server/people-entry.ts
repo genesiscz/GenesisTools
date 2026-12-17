@@ -32,7 +32,20 @@ const log = logger.child({ component: "work:entry" });
 export const DEVICE_COOKIE = "work_device";
 /** About 400 days, the longest a browser keeps a cookie; the device itself lives until it is revoked. */
 const COOKIE_MAX_AGE_S = 400 * 24 * 60 * 60;
-const COOKIE_ATTRIBUTES = "Path=/api/work; HttpOnly; Secure; SameSite=Lax";
+const LOOPBACK_HOST = /^(?:localhost|\[::1\]|127\.\d{1,3}\.\d{1,3}\.\d{1,3})$/;
+
+/**
+ * The attributes of the device cookie. It is Secure, except for a server whose public address is plain http on a
+ * loopback host: Chrome (89+) and Firefox (75+) keep a Secure cookie from http://localhost, but Safari drops it, so
+ * the cookie would never come back. Plain http to any other host keeps Secure, which no browser stores: such a
+ * server signs browsers in only behind https.
+ */
+export function deviceCookieAttributes(publicUrl: string): string {
+    const url = new URL(publicUrl);
+    const secure = url.protocol !== "http:" || !LOOPBACK_HOST.test(url.hostname);
+    return `Path=/api/work; HttpOnly; ${secure ? "Secure; " : ""}SameSite=Lax`;
+}
+
 const MAX_BODY_CHARS = 16_384;
 
 /** A browser is always its person at the surface "web", whatever its body says. */
@@ -97,21 +110,6 @@ function cookieOf(request: Request): string | null {
     return null;
 }
 
-function withCookie(response: Response, value: string | null): Response {
-    response.headers.append(
-        "Set-Cookie",
-        value === null
-            ? `${DEVICE_COOKIE}=; ${COOKIE_ATTRIBUTES}; Max-Age=0`
-            : `${DEVICE_COOKIE}=${value}; ${COOKIE_ATTRIBUTES}; Max-Age=${COOKIE_MAX_AGE_S}`
-    );
-    return response;
-}
-
-function notSignedIn(clearCookie: boolean): Response {
-    const response = authRefuse(401, "NOT_SIGNED_IN", "Not signed in to this work server.");
-    return clearCookie ? withCookie(response, null) : response;
-}
-
 /** The entry's fields of a proof's body; a body that is not JSON keeps a cookie and names no device. */
 async function keepOf(request: Request): Promise<z.infer<typeof keepSchema>> {
     let raw: unknown = {};
@@ -133,6 +131,22 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
     const clients = new Set(options.clientOrigins);
     const codeTries = new PairRateLimit();
     const invite = providers.find(isInvite) ?? null;
+    const cookieAttributes = deviceCookieAttributes(options.publicUrl);
+
+    function withCookie(response: Response, value: string | null): Response {
+        response.headers.append(
+            "Set-Cookie",
+            value === null
+                ? `${DEVICE_COOKIE}=; ${cookieAttributes}; Max-Age=0`
+                : `${DEVICE_COOKIE}=${value}; ${cookieAttributes}; Max-Age=${COOKIE_MAX_AGE_S}`
+        );
+        return response;
+    }
+
+    function notSignedIn(clearCookie: boolean): Response {
+        const response = authRefuse(401, "NOT_SIGNED_IN", "Not signed in to this work server.");
+        return clearCookie ? withCookie(response, null) : response;
+    }
 
     function addressOf(request: Request): string | undefined {
         if (!options.trustProxy) {

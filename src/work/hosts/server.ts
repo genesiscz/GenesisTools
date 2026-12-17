@@ -28,6 +28,9 @@ export function workServerDevicesPath(): string {
     return genesisToolsDir("work", "server", "devices.json");
 }
 
+/** The prefix of a device token of a work server, so a leaked token names what it opens. */
+export const WORK_DEVICE_TOKEN_PREFIX = "gtwork_";
+
 const SERVER_HAS: readonly Capability[] = ["people", "vault"];
 
 /**
@@ -67,7 +70,8 @@ function publicUrlOf(path: string): string | undefined {
 
 export function serverHost(deps: { devices?: Pick<DeviceStore, "revokeSubject">; url?: string } = {}): StoreHost {
     const url = deps.url ?? publicUrlOf(workServerConfigPath());
-    const devices = deps.devices ?? new DeviceStore({ file: workServerDevicesPath(), tokenPrefix: "gtwork_" });
+    const devices =
+        deps.devices ?? new DeviceStore({ file: workServerDevicesPath(), tokenPrefix: WORK_DEVICE_TOKEN_PREFIX });
     const facts: HostFacts = { kind: "server", has: new Set(SERVER_HAS), ...(url !== undefined ? { url } : {}) };
 
     return {
