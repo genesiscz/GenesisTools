@@ -328,6 +328,7 @@ async function main() {
         allowPositionals: true,
         options: {
             inventory: { type: "string" },
+            journal: { type: "string" },
             answers: { type: "string" },
             audit: { type: "string" },
             arm: { type: "string", multiple: true },
@@ -390,6 +391,19 @@ async function main() {
             }
             writeReceipt(output, summary);
             return summary;
+        }
+        case "references": {
+            const { historicalReferences } = await import("./whole-references");
+            const grades = historicalReferences(realpathSync(need("case")), resolve(need("journal")));
+            writeReceipt(need("out"), grades);
+            return {
+                input: grades.input,
+                listen: grades.listen.length,
+                window: grades.window.length,
+                grouped: grades.grouped.length,
+                excluded: grades.excluded,
+                unmapped: grades.unmapped,
+            };
         }
         case "adjudicate": {
             const { scoreAudit } = await import("./whole-score");
