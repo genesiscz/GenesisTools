@@ -109,7 +109,26 @@ export class CorroboratedAttribution extends GuardedAttribution {
         const { indicatorSupport, recordingSupport: priorGroup, ...evidence } = item.evidence ?? {};
         // A previous positive is neither independent nor current. Rebuild it on every plan.
         if (
-            evidence.callActivity === "current" &&
+            evidence.callActivity === "paired" &&
+            !evidence.channelConflict &&
+            !evidence.labelConflict &&
+            lines.length &&
+            lines.every((line) => {
+                const current = context.activity?.evaluate(line);
+                const label = labels?.get(line.index);
+                return (
+                    current?.activity === "paired" &&
+                    current.speaker === item.speaker &&
+                    label?.reason !== "not-the-seat-person" &&
+                    (!label?.person || sameName(label.person, item.speaker!))
+                );
+            })
+        ) {
+            const { attributionGuard: _guard, ...fresh } = evidence;
+            return { ...item, evidence: { ...fresh, reviewOnly: false, listen: false } };
+        }
+        if (
+            (evidence.callActivity === "current" || evidence.callActivity === "paired") &&
             (!lines.length || !lines.every((line) => context.activity?.evaluate(line)?.speaker === item.speaker))
         ) {
             return guardSpeakerAttribution(

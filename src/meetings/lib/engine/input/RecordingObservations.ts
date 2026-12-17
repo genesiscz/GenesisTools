@@ -9,6 +9,8 @@ import { acousticDigest, containsSamples, type PhysicalSpan, type VerifiedPcm } 
 export interface Hearing extends LineSpan {
     side: Seat;
     verified: boolean;
+    /** Absent when the other channel has no independently verified observation. */
+    opposite?: "speech" | "clear";
     kind: "single" | "multiple" | "overlap" | "echo" | "uncertain";
     digest: string;
     samples: number;
@@ -54,6 +56,16 @@ export class RecordingObservations {
             this.duration.set(row.group, (this.duration.get(row.group) ?? 0) + samples);
             this.total += samples;
         }
+    }
+
+    activityAt(line: Pick<LineSpan, "fromSec" | "toSec">): Hearing["opposite"] {
+        const { pcm, clock, route, verified } = this.track;
+        const span = transcriptToSamples(clock, line);
+        if (!verified || !span || !containsSamples(pcm.address, span)) {
+            return undefined;
+        }
+        const overlaps = (turn: PhysicalSpan) => turn.fromSample < span.toSample && turn.toSample > span.fromSample;
+        return route.result.turns.some(overlaps) || route.overlapWarnings.some(overlaps) ? "speech" : "clear";
     }
 
     input(line: LineSpan, echo: boolean): VoiceSamplingInput | undefined {

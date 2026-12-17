@@ -741,3 +741,109 @@ test("automatic recognizes current call activity without a recorder account and 
     const restored = plan("automatic", { ...inputs, record: withdrawn });
     expect(read(restored)[0]).toMatchObject({ speaker: person, band: "applied" });
 });
+
+test("a missing recorder account requires opposing observed voices and current activity on each mic line", async () => {
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { correctTranscript } = await import("./transcript-corrections");
+    const { meetingsConfigSchema } = await import("@genesiscz/utils/meetings/config");
+    const now = "2026-03-01T10:00:00Z";
+    const local = "Larch Example",
+        other = "Pine Example";
+    const record = meetingRecordSchema.parse({
+        id: "pair",
+        title: "Conversation",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [local, other].map((name) => ({ name, from: ["platform-roster"] })),
+    });
+    const measuredLines: LineEvidence[] = Array.from({ length: 24 }, (_, index) => {
+        const mic = index % 2 === 0;
+        const level = mic ? 0.99 : 0.01;
+        return {
+            index,
+            startSec: index * 5,
+            endSec: index * 5 + 4,
+            text: "Here is the packet.",
+            label: "Voice",
+            micShare: level,
+            energyMic: level,
+            energyMicRaw: level,
+            echoOfCall: 0,
+            speaking: { [mic ? local : other]: 3 },
+            speakingUnknown: index === 22,
+        };
+    });
+    const transcript = measuredLines.map(({ label, startSec, endSec, text }) => ({
+        speaker: label,
+        startSec,
+        endSec,
+        text,
+    }));
+    const data: SuggestInputs = {
+        record,
+        now,
+        measuredLines,
+        sourceWords: [],
+        dictionary: { abbrExpansion: "every", entries: [] },
+        meeting: {
+            sourceMeetingId: "pair",
+            title: "Pair",
+            start: now,
+            participants: record.participants,
+            transcript,
+            speakers: [],
+            folders: [],
+        },
+        evidence: { segments: [], speaking: [], files: [] },
+        rules: ["evidence"],
+        hearings: measuredLines.map(({ index, startSec, endSec }) => ({
+            index,
+            fromSec: startSec,
+            toSec: endSec,
+            group: index % 2 ? "remote" : "local",
+            side: index % 2 ? "call" : "mic",
+            verified: true,
+            samples: 48000,
+            seconds: 60,
+            share: 0.91,
+            digest: "a".repeat(64),
+            kind: "single",
+            opposite: "clear",
+        })),
+    };
+    const plan = (patch: Partial<SuggestInputs> = {}, mode: "automatic" | "legacy" = "automatic") => {
+        const request = { ...data, ...patch };
+        const after = structuredClone(request.record);
+        applySuggestionChanges(after, MeetingEngine.named(mode).plan(request));
+        const rows = correctTranscript({
+            record: after,
+            transcript,
+            config: meetingsConfigSchema.parse({}),
+            format: "json",
+            withSuggested: true,
+        }).entries;
+        return { after, rows, local: rows.filter((r) => r.speaker === local && r.band === "applied").length };
+    };
+    const first = plan();
+    expect(first.local).toBe(11);
+    expect(first.rows[22]?.band).not.toBe("applied");
+    expect(first.after.seats).toBeUndefined();
+    expect(first.after.participants.some((person) => person.self)).toBeFalse();
+    expect(plan({}, "legacy").local).toBe(0);
+    expect(plan({ hearings: data.hearings!.map((h) => ({ ...h, opposite: undefined })) }).local).toBe(0);
+    expect(
+        plan({ hearings: data.hearings!.map((h) => (h.index === 0 ? { ...h, opposite: "speech" } : h)) }).local
+    ).toBe(10);
+    expect(plan({ hearings: data.hearings!.filter((h) => h.side === "mic") }).local).toBe(0);
+    expect(
+        plan({
+            record: { ...record, participants: [...record.participants, { name: "Guest Example", from: ["user"] }] },
+        }).local
+    ).toBe(0);
+    expect(plan({ measuredLines: measuredLines.map((line) => ({ ...line, speaking: { [local]: 1 } })) }).local).toBe(0);
+    expect(
+        plan({ record: first.after, measuredLines: measuredLines.map((line) => ({ ...line, speakingUnknown: true })) })
+            .local
+    ).toBe(0);
+});

@@ -172,11 +172,19 @@ export class RecordingInputs {
                 if ((await sha256FileAsync(piece.path, { signal })) !== piece.sha256) {
                     throw new Error("Unverified recording");
                 }
+                const opposite = new Map<number, NonNullable<Hearing["opposite"]>>();
+                const start = this.report.hearings.length;
                 for (const seat of ["mic", "call"] as const) {
                     const channel = channelForSeat({ seat, layout: piece.layout });
                     if (channel !== undefined) {
                         stage = seat;
-                        await this.measureChannel(bound, seat, channel);
+                        await this.measureChannel(bound, seat, channel, opposite);
+                    }
+                }
+                for (const row of this.report.hearings.slice(start)) {
+                    const status = opposite.get(row.index);
+                    if (status) {
+                        row.opposite = status;
                     }
                 }
                 if ((await sha256FileAsync(piece.path, { signal })) !== piece.sha256) {
@@ -196,7 +204,12 @@ export class RecordingInputs {
         this.report.hearings.sort((a, b) => a.index - b.index);
     }
 
-    private async measureChannel(piece: LocalSource, seat: Seat, channel: 0 | 1) {
+    private async measureChannel(
+        piece: LocalSource,
+        seat: Seat,
+        channel: 0 | 1,
+        opposite: Map<number, NonNullable<Hearing["opposite"]>>
+    ) {
         const { engine, inputs, signal } = this.request;
         const zeroSec = piece.offsetMs / 1000;
         const lines = inputs.measuredLines!.filter(
@@ -244,6 +257,15 @@ export class RecordingInputs {
             seat,
             verified: piece.verified && engine.diarizer.needsProjection,
         });
+        for (const line of inputs.measuredLines!) {
+            if (channelFor(line).side === seat || line.startSec < zeroSec || line.endSec > piece.until) {
+                continue;
+            }
+            const activity = observation.activityAt({ fromSec: line.startSec, toSec: line.endSec });
+            if (activity) {
+                opposite.set(line.index, activity);
+            }
+        }
         this.report.tracks.push({
             side: seat,
             revision: observation.revision,
