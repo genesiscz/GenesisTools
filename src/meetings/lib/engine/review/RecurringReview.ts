@@ -200,7 +200,7 @@ export function refreshVoiceOffers(items: MeetingItem[], record?: MeetingRecord)
     const versions = new Map<string, string>();
     const current = (id: string, version: string) => {
         const item = byId.get(id);
-        if (!item || item.status !== "suggested" || item.decision) {
+        if (item?.status !== "suggested" || item.decision) {
             return false;
         }
         if (!versions.has(id)) {
