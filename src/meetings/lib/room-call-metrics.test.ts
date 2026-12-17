@@ -477,6 +477,26 @@ describe("private same-input operation comparison", () => {
         expect(runs).toBe(2);
         expect((await probe({ ...options, upstream: ["source-b"] })).some((r) => r.hit)).toBe(false);
         expect(runs).toBe(4);
+        const plain = await probe({
+            ...options,
+            input: { bytes: { 0: 5, 1: 8 } },
+            adapters: [
+                {
+                    id: "whole-line",
+                    version: 1,
+                    run: async () => ({ kind: "ok" as const, value: 91 }),
+                },
+            ],
+        });
+        expect(plain[0]?.inputDigest).not.toBe(first[0]?.inputDigest);
+        expect(plain[0]?.hit).toBe(false);
+        const interrupted = await probe({
+            ...options,
+            adapters: options.adapters.slice(0, 1),
+            observe: () => session.invalidate(),
+        });
+        expect(interrupted[0]?.kind).toBe("stale");
+        expect((await probe(options)).some((row) => row.hit)).toBe(false);
         await expect(probe({ ...options, adapters: [options.adapters[0]!, options.adapters[0]!] })).rejects.toThrow(
             "duplicate"
         );
@@ -722,7 +742,8 @@ test("the sealed acoustic comparison varies one implementation at a time", async
     ]);
     expect(result.arms.slice(0, 4).map((a) => a.contaminatedSamples)).toEqual([8000, 0, 0, 0]);
     expect(result.arms.slice(0, 4).map((a) => a.keptSamples)).toEqual([96000, 85440, 88000, 85440]);
-    expect(result.repeatable).toBe(true);
+    expect(result.repeatable).toBe(false);
+    expect(result.samplingRepeatable).toBe(true);
     expect(result.detectionChecks.map((r) => r.status)).toEqual([
         "unavailable",
         "unavailable",

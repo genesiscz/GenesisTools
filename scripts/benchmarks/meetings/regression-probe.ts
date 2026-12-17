@@ -137,6 +137,10 @@ export async function compareAcoustics(models?: TurnModels) {
         }
         portable = outcomes.every(Boolean) ? "matched" : "changed";
     }
+    const samplingRepeatable = first.every(
+        (row, i) =>
+            row.outputDigest === repeated[i]?.outputDigest && hit[i]?.hit && hit[i]?.outputDigest === row.outputDigest
+    );
     return {
         version: 1,
         portable,
@@ -144,14 +148,8 @@ export async function compareAcoustics(models?: TurnModels) {
         caseDigest: sourceRevision,
         arms: [...controls, ...grouping],
         detectionChecks,
+        samplingRepeatable,
         repeatable:
-            portable !== "changed" &&
-            detectionChecks.every((row) => row.status !== "changed") &&
-            first.every(
-                (row, i) =>
-                    row.outputDigest === repeated[i]?.outputDigest &&
-                    hit[i]?.hit &&
-                    hit[i]?.outputDigest === row.outputDigest
-            ),
+            samplingRepeatable && portable === "matched" && detectionChecks.every((row) => row.status === "stable"),
     };
 }

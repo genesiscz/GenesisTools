@@ -134,9 +134,27 @@ tools meetings voices corrections "$meeting" --item "$item" --apply "$key" --jso
 
 By default comparisons run on request. The optional
 `global.speakerLabels.voice.prepareCorrectionDrafts` setting prepares private local proposals during
-job discovery. It does not change a published document or confirm a different person.
+job discovery and when learning, withdrawal or a voice edit affects an earlier suggestion.
+The running service refreshes drafts without changing a published document. Without the service,
+an explicit comparison still works locally. Reading ignores an outdated draft.
+
+In the REPL, compare with `await meetings.voices.corrections({ meeting })`. A person can choose a
+specific stale suggestion with `const { entry } = await meetings.voices.withdraw({ meeting, item, key })`.
+Keep the returned token to undo that withdrawal with
+`await (await meetings.open(meeting)).items.reopen({ token: entry.token })` or
+`tools meetings reopen "$meeting" --token "$token" --json`.
 
 ### Comparing local implementations
+
+On macOS, `bun scripts/benchmarks/meetings/regression.ts whole --case "$copy" --out "$receipt"`
+runs four separate local processes with networking disabled. Use a private, unreviewed copy.
+The [input schema](../../scripts/benchmarks/meetings/whole-meeting.ts) fixes the file list and SHA-256
+of every file. The directory needs a version 1 manifest with role `unreviewed-copy`, a `files` map,
+the unedited record and three source copies, the original recording copied as `recording.ogg`,
+the frame and OCR indexes, and the original energy and echo caches. Each worker writes to its own
+temporary store. No name, transcript, file path or enrollment leaves the worker in the report.
+A three-pass review packet is pending work. An unchanged provider label is not a verified name.
+The comparison measures queue size and coverage. Verifying accuracy requires separate listening.
 
 From the repository root, run `bun scripts/benchmarks/meetings/regression.ts self-test` on macOS.
 The harness runs independent private processes, checks known corruptions and never selects a default.

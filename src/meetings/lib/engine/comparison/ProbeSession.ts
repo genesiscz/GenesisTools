@@ -125,6 +125,8 @@ export class ProbeSession {
         } catch {
             /* Profiling must not change behavior. */
         }
+        // An observer can invalidate the session while recording the cost.
+        result = interrupted() ?? result;
         if (!hit && (result.kind === "ok" || result.kind === "empty")) {
             if (this.cache.size >= 32) {
                 this.cache.clear();
