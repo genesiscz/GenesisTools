@@ -23,6 +23,12 @@ export interface TimelineEvent {
   actorView?: ReactNode;
   /** What happened, completing the actor: "merged Checkout redesign into main". */
   title: string;
+  /**
+   * The title drawn as a node (words with a link of their own) where `title` would show as text. `title` stays its
+   * words: the row's name for a screen reader and the live announcement. A row with detail is a button, which cannot
+   * hold a link, so that row shows `title`.
+   */
+  titleView?: ReactNode;
   /** Short context under the title, such as a pull request or a build. */
   meta?: string;
   /** Revealed in place when the row is expanded. Rows without detail are not interactive. */
@@ -158,7 +164,7 @@ function TimelineRow({ row, last, expanded, onToggle, timeLabel, timeFull }: { r
     ? <span className={`${styles.actor} ${styles.actorView}`}>{row.actorView}</span>
     : row.actor ? <span className={styles.actor}>{row.actor}</span> : null;
   const words = <span className={styles.text}>
-    <span className={styles.title}>{actor}{actor ? " " : ""}{row.title}</span>
+    <span className={styles.title}>{actor}{actor ? " " : ""}{row.detail ? row.title : row.titleView ?? row.title}</span>
     {row.meta && <span className={styles.meta}>{row.meta}</span>}
   </span>;
   const time = <time className={styles.time} dateTime={new Date(row.time).toISOString()} title={timeFull}><RiseText text={timeLabel} reduced={reduced} /><span className={styles.srOnly}>{timeFull}</span></time>;

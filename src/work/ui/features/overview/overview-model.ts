@@ -2,6 +2,7 @@
  * The pure part of the overview and the triage page: the triage counts, the lines a project shows, and the rows of
  * the list of every item, narrowed to the fields the overview asks for.
  */
+import type { PairingFace } from "@app/work/ui/lib/pairing";
 import type { Tone } from "@app/work/ui/lib/vocab";
 import type { ListResult, WorkResults } from "@genesiscz/utils/work/handlers";
 import type { TriageGroup } from "@genesiscz/utils/work/read";
@@ -133,9 +134,8 @@ export interface PairingIssue {
     ref: string;
     title: string;
     project: string;
-    /** The tracker's name for itself when the config gives one, else the connector id. */
-    connector: string;
-    remoteKey: string;
+    /** The outside item as the row gives it: the connector, the tracker's name, the key and the address. */
+    pairing: PairingFace;
     state: "failed" | "drift";
     note?: string;
 }
@@ -179,12 +179,18 @@ export function pairingIssues(rows: ListResult | undefined): PairingIssue[] {
 
             seen.add(key);
             const note = text(pairing, "note");
+            const displayName = text(pairing, "displayName");
+            const url = text(pairing, "url");
             issues.push({
                 ref,
                 title,
                 project,
-                connector: text(pairing, "displayName") ?? connector,
-                remoteKey,
+                pairing: {
+                    connector,
+                    ...(displayName !== undefined ? { displayName } : {}),
+                    remoteKey,
+                    ...(url !== undefined ? { url } : {}),
+                },
                 state,
                 ...(note !== undefined ? { note } : {}),
             });

@@ -3,6 +3,7 @@
  * events that clear it, and a form that records one more. The store arms a note trigger per event, so a merge or a
  * close clears the blocker by itself; Remove clears it now, with its triggers. Every write is a block or an unblock.
  */
+import { BackendLink } from "@app/work/ui/components/BackendLink";
 import { InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import type { ShowResult } from "@genesiscz/utils/work/read";
@@ -16,7 +17,6 @@ import { type TriggerKindView, triggerEventWords } from "./waits-model";
 
 const FIELD_CLASS =
     "h-8 min-w-0 rounded-md border border-input bg-background px-2 text-sm outline-none focus:ring-1 focus:ring-ring";
-const WEB_ADDRESS = /^https?:\/\//;
 
 export function OutsideBlockers({ data }: { data: ShowResult }) {
     const item = data.item;
@@ -45,21 +45,13 @@ export function OutsideBlockers({ data }: { data: ShowResult }) {
                             <li key={blocker.id} className={DETAIL_ROW} data-blocker={blocker.id}>
                                 <Ban className="work-tone-danger mt-[3px] size-3.5 shrink-0" aria-hidden="true" />
                                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                    {WEB_ADDRESS.test(blocker.target) ? (
-                                        <a
-                                            className="min-w-0 font-medium underline-offset-2 hover:underline [overflow-wrap:anywhere]"
-                                            href={blocker.target}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            title={`${blocker.target} (opens in a new tab)`}
-                                        >
-                                            {blocker.label}
-                                        </a>
-                                    ) : (
-                                        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
-                                            {blocker.label}
-                                        </span>
-                                    )}
+                                    <BackendLink
+                                        target={blocker.target}
+                                        title={blocker.target}
+                                        className="min-w-0 font-medium underline-offset-2 [overflow-wrap:anywhere] data-[backend-link=web]:hover:underline"
+                                    >
+                                        {blocker.label}
+                                    </BackendLink>
                                     {blocker.note !== undefined && blocker.note.length > 0 && (
                                         <span>{blocker.note}</span>
                                     )}

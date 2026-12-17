@@ -60,7 +60,7 @@ export interface BackendLinkProps {
     /** True where the text names a file for sure, so a path with no start ("src/a.ts:3") is one. */
     relative?: boolean;
     className?: string;
-    /** The tooltip of a target that is no link (a bare word, a commit). A path says its opener instead. */
+    /** The tooltip of a web address, or of a target that is no link (a bare word, a commit). A path says its opener. */
     title?: string;
     /** The name of a link that shows a mark and no words. */
     label?: string;
@@ -80,6 +80,7 @@ export function BackendLink({ target, relative = false, className, title, label,
                 target="_blank"
                 rel="noreferrer noopener"
                 className={className}
+                title={title}
                 data-backend-link="web"
             >
                 {shown}

@@ -2,6 +2,7 @@ import { EventTime } from "@app/work/ui/components/EventTime";
 import { failedReads, ReadError } from "@app/work/ui/components/Failure";
 import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
 import { LoadingRows } from "@app/work/ui/components/notes";
+import { PairingLink } from "@app/work/ui/components/PairingLink";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { TimeCell } from "@app/work/ui/components/TimeCell";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
@@ -535,7 +536,7 @@ function ProjectBlock({ project, active = NO_LINES, issues, pending: sharedPendi
                 <Column label="Pairings that need a look" more={null}>
                     {(allIssues ? issues : issues.slice(0, ISSUES_SHOWN)).map((issue) => (
                         <IssueRow
-                            key={`${issue.ref}${issue.connector}${issue.remoteKey}`}
+                            key={`${issue.ref}${issue.pairing.connector}${issue.pairing.remoteKey}`}
                             project={project}
                             issue={issue}
                         />
@@ -680,31 +681,29 @@ function ItemRowLink({ project, line }: { project: string; line: ItemLine }) {
     );
 }
 
+/**
+ * A pairing that needs a look. The title opens the item here and the pairing opens the item outside, so the row is
+ * two links side by side and not one link that holds the other.
+ */
 function IssueRow({ project, issue }: { project: string; issue: PairingIssue }) {
+    const tone = issue.state === "failed" ? "work-tone-danger" : "work-tone-warn";
+
     return (
-        <Link
-            to="/p/$project"
-            params={{ project }}
-            search={{ item: issue.ref }}
-            className="work-row"
-            title={issue.note}
-        >
-            <Link2Off
-                className={cn("size-3.5 flex-none", issue.state === "failed" ? "work-tone-danger" : "work-tone-warn")}
-            />
-            <span className="work-row-title">{issue.title}</span>
-            <span className="work-count max-w-40 truncate">
-                {issue.connector} {issue.remoteKey}
-            </span>
-            <span
-                className={cn(
-                    "w-14 text-end text-[0.75rem]",
-                    issue.state === "failed" ? "work-tone-danger" : "work-tone-warn"
-                )}
+        <div className="work-row" title={issue.note} data-pairing-issue={issue.state}>
+            <Link
+                to="/p/$project"
+                params={{ project }}
+                search={{ item: issue.ref }}
+                className="flex min-w-0 flex-1 items-center gap-2 self-stretch hover:underline"
             >
+                <Link2Off className={cn("size-3.5 flex-none", tone)} />
+                <span className="work-row-title">{issue.title}</span>
+            </Link>
+            <PairingLink pairing={issue.pairing} className="max-w-48 flex-none truncate text-[0.75rem]" />
+            <span className={cn("w-14 flex-none text-end text-[0.75rem]", tone)}>
                 {issue.state === "failed" ? "Failed" : "Drift"}
             </span>
-        </Link>
+        </div>
     );
 }
 
