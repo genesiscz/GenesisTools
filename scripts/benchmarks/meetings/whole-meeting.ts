@@ -31,7 +31,7 @@ import { applySuggestionChanges, SUGGEST_RULES } from "../../../src/meetings/lib
 import { previewSuggestions } from "../../../src/meetings/lib/suggest-run";
 import { observeCall } from "../../../src/meetings/lib/testing/behavior-driver";
 import { readJson, writeReceipt } from "./regression-inputs";
-import { blindSourceRecord, replayLayout } from "./replay-source";
+import { blindSourceRecord, priorHistory, replayLayout } from "./replay-source";
 import { observeSpeakers, publishedActions } from "./whole-observations";
 
 const requiredFiles = [
@@ -61,6 +61,7 @@ const manifest = z.discriminatedUnion("version", [
         version: z.literal(2),
         role: z.enum(["source-only", "declared-seats"]),
         files: z.partialRecord(z.enum(allFiles), sha),
+        history: sha.optional(),
     }),
 ]);
 
@@ -83,8 +84,11 @@ function verify({ folder, file, digest }: { folder: string; file: string; digest
 }
 
 /** Copy a closed allowlist into a new private home. No files discovered by a source record path are opened. */
-export function stageCase(folder: string, scratch: string) {
+export function stageCase(folder: string, scratch: string, history?: string) {
     const pin = manifest.parse(readJson(join(folder, "manifest.json")));
+    if ((history && pin.version !== 2) || (pin.version === 2 && pin.history)) {
+        throw new Error("The history comparison requires a blank historical case");
+    }
     const data = join(scratch, "case");
     mkdirSync(join(data, "source-copy"), { recursive: true, mode: 0o700 });
     for (const file of included(pin)) {
@@ -101,6 +105,24 @@ export function stageCase(folder: string, scratch: string) {
         const copy = ref && readSourceCopy(data, "meeting", ref);
         assert.ok(copy && copy.sha256 === sha256Json(copy.value), "Invalid historical transcript");
         const blank = blindSourceRecord({ original, source: copy.value, withSeats: pin.role === "declared-seats" });
+        if (history) {
+            const file = realpathSync(history);
+            const stat = lstatSync(history);
+            assert.ok(
+                file === history && stat.isFile() && stat.nlink === 1,
+                "Historical library needs an isolated copy"
+            );
+            const digest = sha256File(file);
+            const subset = priorHistory(
+                readJson(file),
+                { ...original, start: copy.value.start },
+                pin.files["recording.ogg"]!
+            );
+            assert.equal(sha256File(file), digest, "Voice archive changed during capture");
+            writeReceipt(join(data, "prior.json"), subset);
+            pin.history = sha256File(join(data, "prior.json"));
+            blank.project = original.project;
+        }
         writeReceipt(join(data, "meeting.json"), blank);
         verify({ folder, file: "meeting.json", digest: pin.files["meeting.json"]! });
         pin.files["meeting.json"] = sha256File(join(data, "meeting.json"));
@@ -160,6 +182,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     for (const file of included(pin)) {
         verify({ folder: data, file, digest: pin.files[file]! });
     }
+    const history = pin.version === 2 ? pin.history : undefined;
     const original = meetingRecordSchema.parse(readJson(join(data, "meeting.json")));
     const ref = sourceRefOf(original);
     const audio = ref && original.audio?.sources[ref.sourceId];
@@ -174,7 +197,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
         original.evidence?.voice ||
         original.voiceRootMeeting ||
         (pin.role === "source-only" && original.seats) ||
-        original.project ||
+        Boolean(original.project) !== Boolean(history) ||
         Object.keys(original.speakers.labels).length ||
         original.speakers.assignments?.length ||
         audio.sourceMeetingId !== ref.sourceMeetingId ||
@@ -189,6 +212,13 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     const store = new MeetingStore();
     assert.equal(realpathSync(env.tools.getHome()), join(scratch, "store"));
     assert.equal(store.root, genesisToolsDirIn(join(scratch, "store"), "meetings"));
+    if (history) {
+        verify({ folder: data, file: "prior.json", digest: history });
+        const bank = join(store.root, "voice-library");
+        mkdirSync(bank, { mode: 0o700, recursive: true });
+        copyFileSync(join(data, "prior.json"), join(bank, "library.json"));
+        verify({ folder: bank, file: "library.json", digest: history });
+    }
     const id = "unreviewed";
     const dir = store.folder(id);
     mkdirSync(join(dir, "source-copy"), { recursive: true, mode: 0o700 });
@@ -250,7 +280,9 @@ export async function replayWhole(scratch: string, mode: ModeName) {
         Boolean(pin.files["echo.json"])
     );
     const initial = await observeCall({ store, record: before, linked });
-    assert.ok(!initial.receipts.length && !initial.samples.length && !initial.questions.length);
+    assert.ok(
+        !initial.receipts.length && Boolean(initial.samples.length) === Boolean(history) && !initial.questions.length
+    );
     let status: string = "planned";
     let packet: number | undefined;
     let pending: FinishResult["packet"];
@@ -325,6 +357,9 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     const saved = reopened.read(id)!;
     const observed = await observeCall({ store: reopened, record: saved, linked });
     assert.equal(initial.library, observed.library);
+    if (history) {
+        verify({ folder: join(store.root, "voice-library"), file: "library.json", digest: history });
+    }
     assert.deepEqual(observed.receipts, []);
     // Suggested spellings can legitimately change the preview. Neither these suggestions nor
     // blocked speaker decisions can rewrite a source word in the confirmed-only document reader.
@@ -360,6 +395,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
         observations,
         rosterSize: record.participants.length,
         scope: pin.role,
+        ...(history ? { history: { digest: history, samples: initial.samples.length } } : {}),
         channels: measured,
         storedChannels: layout,
         actions,
