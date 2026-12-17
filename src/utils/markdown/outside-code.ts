@@ -4,12 +4,16 @@ const FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
 /**
  * Applies `transform` to the prose of a markdown text and leaves code as written: fenced blocks (backtick or tilde,
  * any length, closed by a fence at least as long or by the end of the text) and inline code spans of any backtick
- * count. Prose reaches `transform` one line at a time, minus its inline code, and never empty.
+ * count. Prose reaches `transform` one line at a time, minus its inline code, and never empty; `endsLine` says whether
+ * the piece runs to the end of its line or stops before more of the line (an inline code span, a lone backtick).
  *
  * Code is found by an explicit scan rather than one regex, because a pattern that splits on ``` or a single
  * backtick misses tilde fences, longer fences, unclosed fences and multi-backtick spans.
  */
-export function mapOutsideCode(markdown: string, transform: (prose: string) => string): string {
+export function mapOutsideCode(
+    markdown: string,
+    transform: (prose: string, place: { endsLine: boolean }) => string
+): string {
     let fence: string | null = null;
 
     return markdown
@@ -46,8 +50,11 @@ function closesFence(line: string, fence: string): boolean {
     return line.trimStart().slice(run.length).trim() === "";
 }
 
-function mapOutsideInlineCode(line: string, transform: (prose: string) => string): string {
-    const prose = (text: string): string => (text ? transform(text) : text);
+function mapOutsideInlineCode(
+    line: string,
+    transform: (prose: string, place: { endsLine: boolean }) => string
+): string {
+    const prose = (text: string, endsLine: boolean): string => (text ? transform(text, { endsLine }) : text);
     let out = "";
     let i = 0;
 
@@ -55,10 +62,10 @@ function mapOutsideInlineCode(line: string, transform: (prose: string) => string
         const tick = line.indexOf("`", i);
 
         if (tick === -1) {
-            return out + prose(line.slice(i));
+            return out + prose(line.slice(i), true);
         }
 
-        out += prose(line.slice(i, tick));
+        out += prose(line.slice(i, tick), false);
 
         let runEnd = tick;
 

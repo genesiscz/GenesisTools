@@ -114,6 +114,50 @@ describe("buildRichCopy for teams", () => {
     });
 });
 
+describe("rich copy edge cases", () => {
+    const teams = (markdown: string) => buildRichCopy({ markdown, profile: richProfile("teams") }).html;
+
+    it("a callout title with a trailing space still gets its body on a line of its own", () => {
+        expect(teams("> [!note] Title \n> Body\n")).toContain("<p><strong>Title</strong></p>\n<p>Body");
+        expect(teams("> [!tip] Run `x` now\n> Body\n")).toContain("<strong>Run</strong> <code>x</code> now");
+    });
+
+    it("takes a code block out of every list around it, also from a nested item", () => {
+        const html = teams("- Parent\n  - Child\n\n    ```text\n    payload\n    ```\n");
+        const pre = html.indexOf("<pre");
+        const opened = html.slice(0, pre).split("<li>").length - 1;
+        const closed = html.slice(0, pre).split("</li>").length - 1;
+
+        expect(pre).toBeGreaterThan(-1);
+        expect(opened).toBe(closed);
+        expect(html.indexOf("Child")).toBeGreaterThan(html.indexOf("Parent"));
+        expect(html.indexOf("Child")).toBeLessThan(pre);
+    });
+
+    it("a loose numbered task list shows one box per item", () => {
+        const html = teams("1. [ ] one\n\n2. [x] two\n");
+
+        expect(html).not.toContain("<input");
+        expect(html).toContain("1. ☐");
+        expect(html).toContain("2. ☑");
+    });
+
+    it("a cut section keeps the reference definitions it uses and the indent of its first line", () => {
+        const text = cutSections(
+            "[docs]: https://example.com\n[other]: https://other.example\n\n## Summary\n\n[Read][docs]\n",
+            {
+                section: "Summary",
+            }
+        );
+
+        expect(text).toBe("[Read][docs]\n\n[docs]: https://example.com\n");
+        expect(cutSections("## Code\n\n    run();\n", { section: "Code" })).toBe("    run();\n");
+        expect(teams("[docs]: https://example.com\n\n## Summary\n\n[Read][docs]\n")).toContain(
+            'href="https://example.com"'
+        );
+    });
+});
+
 describe("buildRichCopy for html and email", () => {
     it("html keeps standard lists, headings and language classes", () => {
         const html = buildRichCopy({ markdown: NOTE, profile: richProfile("html") }).html;
