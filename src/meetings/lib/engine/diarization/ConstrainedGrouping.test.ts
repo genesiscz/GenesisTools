@@ -34,6 +34,91 @@ test("only the pinned segmentation frame grid may end past the physical audio", 
     ).toThrow();
 });
 
+describe("speaker continuity across recording-clock windows", () => {
+    const audio = new Float32Array(60 * rate);
+    const run = async (left: AnonymousTurn[], right: AnonymousTurn[]) => {
+        const { WindowedTurns } = await import("./WindowedTurns");
+        let i = 0;
+        const output = new WindowedTurns().detect(audio, 0, () => {
+            i++;
+            return i === 1 ? left : right;
+        });
+        expect(i).toBe(2);
+        return output;
+    };
+    test("renumbered voices stay continuous and the overlap remains two voices", async () => {
+        // View offsets are -10 s and +20 s. The two speakers overlap for four seconds at the cut.
+        const result = await run([turn("7", [25, 45]), turn("5", [38, 50])], [turn("5", [0, 15]), turn("7", [8, 28])]);
+        expect(result).toHaveLength(2);
+        expect(result.map((t) => [t.fromSample / rate, t.toSample / rate])).toEqual([
+            [15, 35],
+            [28, 48],
+        ]);
+        expect(result[0]!.group).not.toBe(result[1]!.group);
+    });
+
+    test("a reused id, weak support, a tie and simultaneous-only support cannot join voices", async () => {
+        const reused = await run([turn("1", [11, 23])], [turn("1", [22, 24])]);
+        const weak = await run([turn("1", [29, 30.25])], [turn("1", [0, 14])]);
+        const tie = await run([turn("1", [30, 40]), turn("2", [40, 50])], [turn("1", [0, 20])]);
+        const concurrent = await run([turn("3", [30, 50]), turn("4", [30, 50])], [turn("3", [0, 20])]);
+        for (const result of [reused, weak, tie, concurrent]) {
+            expect(new Set(result.map((t) => t.group)).size).toBe(result.length);
+            expect(result.length).toBeGreaterThan(1);
+        }
+    });
+    test("a split in the second view cannot become a many-to-one merge and duplicates count once", async () => {
+        const result = await run([turn("4", [30, 50])], [turn("2", [0, 12]), turn("3", [12, 20]), turn("3", [12, 20])]);
+        expect(result.map((t) => [t.fromSample / rate, t.toSample / rate])).toEqual([
+            [20, 32],
+            [32, 40],
+        ]);
+        expect(result[0]!.group).not.toBe(result[1]!.group);
+    });
+
+    test("physical phase survives padding, never emits synthetic margins and never mutates the source", async () => {
+        const { WindowedTurns } = await import("./WindowedTurns");
+        const detector = new WindowedTurns();
+        const signal = new Float32Array(2 * rate);
+        signal[0] = 0.5;
+        signal[signal.length - 1] = 1;
+        const offsets: number[] = [];
+        const result = detector.detect(signal, 29 * rate, (part) => {
+            expect(part.length).toBe(50 * rate);
+            offsets.push(part.indexOf(0.5));
+            part.fill(0);
+            return [turn("1", [0, 50])];
+        });
+        expect(offsets).toEqual([39 * rate, 9 * rate]);
+        expect(signal[0]).toBe(0.5);
+        expect(result).toEqual([turn("0", [0, 2])]);
+        const shifted = new Float32Array(3 * rate);
+        shifted.set(signal, rate / 2);
+        const again: number[] = [];
+        detector.detect(shifted, 28.5 * rate, (part) => {
+            again.push(part.indexOf(0.5));
+            return [];
+        });
+        expect(again).toEqual(offsets);
+    });
+
+    test("bad clocks, out-of-bounds intervals and a broken second window fail the entire route", async () => {
+        const { WindowedTurns } = await import("./WindowedTurns");
+        const detector = new WindowedTurns();
+        expect(() => detector.detect(audio, -1, () => [])).toThrow();
+        expect(() => detector.detect(audio, 0, () => [turn("0", [0, 51])])).toThrow();
+        let calls = 0;
+        expect(() =>
+            detector.detect(audio, 0, () => {
+                if (calls++ === 1) {
+                    throw new Error("model failed");
+                }
+                return [turn("0", [1, 40])];
+            })
+        ).toThrow("model failed");
+    });
+});
+
 describe("time-addressed overlap warnings before speaker grouping", () => {
     const mask = (hits: [number, number][]) => {
         const data = new Float32Array(589 * 7).fill(-20);
