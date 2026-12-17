@@ -21,6 +21,7 @@ enum PRActivitySettingsPages {
                 ) {
                     PRActivitySettingsView(store: store)
                 },
+                RequestNoticeSettingsPage.page(),
             ], order: 36)
     }
 }

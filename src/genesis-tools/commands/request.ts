@@ -5,6 +5,7 @@ import { createRequestJournal, requestViewSchema } from "@genesiscz/utils/genesi
 import {
     type PersonRequest,
     presentPostedRequest,
+    presentWaitingRequests,
     type RequestOutcome,
     requestOutcomeSchema,
 } from "@genesiscz/utils/genesis-tools/areas/person/request";
@@ -70,6 +71,45 @@ export function registerRequestCommand(program: Command): void {
             // The worker opens the window by itself; this command only knows that it started one.
             out.result({ id, workerStarted: true });
         });
+    request
+        .command("waiting")
+        .description("Open one window that lists every waiting request; Done answers the ticked ones")
+        .action(() => {
+            refuseHostEffectInTest("request worker", "Inject a worker launcher in tests.");
+            // A click is killed after 30 s, so a detached worker shows the list and records the answers.
+            spawnToolDetached(["genesis-tools", "request", "run-waiting"], { reparent: true });
+            out.result({ workerStarted: true });
+        });
+    request.command("run-waiting", { hidden: true }).action(async () => {
+        const client = await ensureGenesisToolsService();
+        try {
+            const views = requestViewSchema.array().parse(await client.call("requests.list", { limit: 100 }));
+            out.result(
+                await presentWaitingRequests({
+                    views,
+                    journal: createRequestJournal(),
+                    show: async (request) => {
+                        const shown = await client.call<ActionOutcome<unknown>>(
+                            "actions.run",
+                            { id: "person.showWindow", args: { ...request, takesFocus: true } },
+                            { timeoutMs: serviceActionClientTimeoutMs(person.actions.showWindow.timeoutMs) }
+                        );
+                        return shown.status === "ran"
+                            ? requestOutcomeSchema.parse(shown.value)
+                            : {
+                                  id: request.id,
+                                  status: "unreachable",
+                                  reason:
+                                      shown.skipped.map((skip) => skip.reason).join("; ") ||
+                                      "No request surface could run.",
+                              };
+                    },
+                })
+            );
+        } finally {
+            client.close();
+        }
+    });
     request
         .command("run")
         .argument("<id>")
