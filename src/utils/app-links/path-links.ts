@@ -146,7 +146,7 @@ export interface PathTarget {
 }
 
 const OTHER_SCHEME = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data|javascript|vbscript|blob|about):)/i;
-const FILE_SCHEME = /^file:\/\/(?:localhost)?/i;
+const FILE_SCHEME = /^file:\/\//i;
 const DRIVE_IN_URL_PATH = /^\/[a-z]:[/\\]/i;
 
 /** The decoded path of a file URL, or null when its percent-encoding is broken (no path a file URL can name). */
@@ -199,26 +199,35 @@ export function pathTarget(raw: string): PathTarget | null {
 }
 
 /**
- * The target of a file URL without its scheme. Its path is percent-encoded ("Weekly%20plan.md") and is read here once,
- * while a plain path keeps a "%" as written; the line comes from the fragment, so a "%23" in a name is never a line.
+ * The target of a file URL without its scheme. Its authority names the machine: none or "localhost" is this one, and
+ * another is a share, read as a Windows share path ("file://server/share/a.md" is "\\\\server\\share\\a.md"). Its
+ * path is percent-encoded ("Weekly%20plan.md") and is read here once, while a plain path keeps a "%" as written. A
+ * line comes from the fragment, or from a ":12" written as it is before the decode, so neither a "%23" nor a "%3A12"
+ * in a name is ever a line.
  */
-function fileUrlTarget(rest: string): PathTarget | null {
+function fileUrlTarget(afterScheme: string): PathTarget | null {
+    const slash = afterScheme.indexOf("/");
+    const authority = decodedPath(slash === -1 ? afterScheme : afterScheme.slice(0, slash));
+    const rest = slash === -1 ? "" : afterScheme.slice(slash);
     const hash = rest.indexOf("#");
-    const decoded = decodedPath(hash === -1 ? rest : rest.slice(0, hash));
+    const encoded = hash === -1 ? rest : rest.slice(0, hash);
+    const suffixed = hash === -1 ? LINE_SUFFIX.exec(encoded) : null;
+    const decoded = decodedPath(suffixed === null ? encoded : suffixed[1]);
 
-    if (decoded === null || decoded === "") {
+    if (authority === null || decoded === null || decoded === "") {
         return null;
     }
 
-    const path = DRIVE_IN_URL_PATH.test(decoded) ? decoded.slice(1) : decoded;
+    const local = DRIVE_IN_URL_PATH.test(decoded) ? decoded.slice(1) : decoded;
+    const share = authority !== "" && authority.toLowerCase() !== "localhost";
+    const path = share ? `\\\\${authority}${local.replaceAll("/", "\\")}` : local;
     const fragment = hash === -1 ? null : FRAGMENT_LINE.exec(rest.slice(hash));
 
     if (fragment !== null) {
         return { path, line: Number(fragment[1]) };
     }
 
-    const suffixed = hash === -1 ? LINE_SUFFIX.exec(path) : null;
-    return suffixed === null ? { path } : { path: suffixed[1], line: Number(suffixed[2]) };
+    return suffixed === null ? { path } : { path, line: Number(suffixed[2]) };
 }
 
 /** True for a path that names its whole place: "/a/b", "C:\\a" or a Windows share ("\\\\server\\share\\a"). */
