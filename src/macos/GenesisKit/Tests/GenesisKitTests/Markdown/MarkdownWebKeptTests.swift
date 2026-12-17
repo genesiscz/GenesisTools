@@ -21,9 +21,10 @@ final class MarkdownWebKeptTests: XCTestCase {
         MarkdownDropWebView(frame: .zero, configuration: WKWebViewConfiguration())
     }
 
-    private func store(limit: Int, spare: MarkdownWebSpare? = nil) -> MarkdownWebKept {
+    private func store(limit: Int, spare: MarkdownWebSpare? = nil,
+                       resetPage: MarkdownWebSpare.ResetPage? = { _, completion in completion(nil) }) -> MarkdownWebKept {
         let spare = spare ?? MarkdownWebSpare(resetPage: { _, completion in completion(nil) })
-        return MarkdownWebKept(limit: { limit }, spare: { spare })
+        return MarkdownWebKept(limit: { limit }, spare: { spare }, resetPage: resetPage)
     }
 
     func testAKeptPageComesBackWithTheCoordinatorThatKnowsIt() {
@@ -77,23 +78,65 @@ final class MarkdownWebKeptTests: XCTestCase {
     }
 
     /// No spare waits: the page nobody came back to longest is handed to the pane instead of a web view built on
-    /// the click.
-    func testTheOldestKeptPageIsReusedWhenAPaneNeedsOne() {
-        let kept = store(limit: 4)
+    /// the click. It answers to the pane once its old state is cleared, as a recycled spare does.
+    func testTheOldestKeptPageIsReusedWhenAPaneNeedsOne() throws {
+        var finish: ((Error?) -> Void)?
+        let kept = store(limit: 4, resetPage: { _, completion in finish = completion })
         let first = page()
         let second = page()
         let firstOwner = coordinator(for: first)
         XCTAssertTrue(kept.keep("a", coordinator: firstOwner, web: first))
         XCTAssertTrue(kept.keep("b", coordinator: coordinator(for: second), web: second))
-        let pane = coordinator(for: page())
+        let pane = coordinator(for: page(), ready: false)
         let taken = kept.reuseOldest(for: pane)
         XCTAssertTrue(taken?.web === first)
-        XCTAssertEqual(taken?.ready, true, "its scripts are loaded")
-        XCTAssertTrue(first.navigationDelegate === pane, "the page answers to its new pane")
+        XCTAssertEqual(taken?.ready, false, "the pane waits for the reset")
+        XCTAssertNil(first.navigationDelegate, "the old page reaches nobody while its state is cleared")
         XCTAssertTrue(pane.media === firstOwner.media, "with the media registry its scheme handler is bound to")
         XCTAssertFalse(firstOwner.parked)
         XCTAssertFalse(kept.has("a"))
         XCTAssertTrue(kept.has("b"))
+        try XCTUnwrap(finish)(nil)
+        XCTAssertTrue(first.navigationDelegate === pane, "the page answers to its new pane")
+        XCTAssertTrue(pane.ready, "and the pane renders into it")
         XCTAssertNil(store(limit: 4).reuseOldest(for: pane), "nothing kept, nothing to reuse")
+    }
+
+    /// A reused page whose reset failed still holds the old note's state: it loads the template again, and the pane
+    /// renders once the fresh page is ready.
+    func testAReusedPageWhoseResetFailsLoadsAgain() throws {
+        RenderProbe.enabled = true
+        defer { RenderProbe.enabled = false }
+        var finish: ((Error?) -> Void)?
+        let kept = store(limit: 4, resetPage: { _, completion in finish = completion })
+        let old = page()
+        XCTAssertTrue(kept.keep("a", coordinator: coordinator(for: old), web: old))
+        let pane = coordinator(for: page(), ready: false)
+        XCTAssertTrue(kept.reuseOldest(for: pane)?.web === old)
+        let reloads = RenderProbe.snapshot()["md.webView.reusedKeptReload"] ?? 0
+        try XCTUnwrap(finish)(NSError(domain: "reset-fixture", code: 1))
+        XCTAssertEqual(RenderProbe.snapshot()["md.webView.reusedKeptReload"] ?? 0, reloads + 1)
+        XCTAssertFalse(pane.ready, "nothing renders into the old state")
+        XCTAssertTrue(old.navigationDelegate === pane, "the reload reports to the pane")
+    }
+
+    /// The setting lowered lets the oldest pages past it go at once, and 0 lets every one go.
+    func testLoweringTheSettingLetsKeptPagesGoAtOnce() {
+        let configuration = GenesisKitMarkdownConfiguration(defaults: UserDefaults(suiteName: "md-kept-limit-\(UUID().uuidString)")!)
+        configuration.keptPages = 4
+        let spare = MarkdownWebSpare(resetPage: { _, completion in completion(nil) })
+        let kept = MarkdownWebKept(limit: { configuration.keptPages }, spare: { spare })
+        kept.follow(configuration.$keptPages)
+        let pages = [page(), page(), page()]
+        for (index, key) in ["a", "b", "c"].enumerated() {
+            XCTAssertTrue(kept.keep(key, coordinator: coordinator(for: pages[index]), web: pages[index]))
+        }
+        configuration.keptPages = 2
+        XCTAssertEqual(kept.count, 2)
+        XCTAssertFalse(kept.has("a"), "the oldest goes first")
+        configuration.keptPages = 0
+        XCTAssertEqual(kept.count, 0)
+        XCTAssertNil(kept.take("c"), "0 keeps none, also of the pages kept before")
+        XCTAssertNil(kept.reuseOldest(for: coordinator(for: page())))
     }
 }

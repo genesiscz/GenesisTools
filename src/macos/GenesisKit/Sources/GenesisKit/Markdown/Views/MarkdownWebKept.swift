@@ -13,15 +13,21 @@
 //  disk meanwhile renders again, as any page does.
 //
 //  Memory is the price: each kept page is a web process. `GenesisKitMarkdownConfiguration.keptPages` sets how many
-//  stay (0 turns this off), the oldest goes first, and a page nobody came back to in ten minutes is let go.
+//  stay (0 turns this off), the oldest goes first, and a page nobody came back to in ten minutes is let go. A lower
+//  setting lets the pages past it go at once (`follow`).
 //
 
 import AppKit
+import Combine
 import WebKit
 
 @MainActor
 final class MarkdownWebKept {
-    static let shared = MarkdownWebKept()
+    static let shared: MarkdownWebKept = {
+        let kept = MarkdownWebKept()
+        kept.follow(GenesisKitMarkdownConfiguration.shared.$keptPages)
+        return kept
+    }()
 
     /// Off in tests that count web views or renders.
     nonisolated(unsafe) static var enabled = true
@@ -47,11 +53,33 @@ final class MarkdownWebKept {
     private var sweepScheduled = false
     private let limit: @MainActor () -> Int
     private let spare: @MainActor () -> MarkdownWebSpare
+    /// Clears a reused page's old marks, width and theme (`reuseOldest`); injectable so tests can hold or fail it.
+    private let resetPage: MarkdownWebSpare.ResetPage
+    private var limitChanges: AnyCancellable?
 
     init(limit: @escaping @MainActor () -> Int = { GenesisKitMarkdownConfiguration.shared.keptPages },
-         spare: @escaping @MainActor () -> MarkdownWebSpare = { .shared }) {
+         spare: @escaping @MainActor () -> MarkdownWebSpare = { .shared },
+         resetPage: MarkdownWebSpare.ResetPage? = nil) {
         self.limit = limit
         self.spare = spare
+        self.resetPage = resetPage ?? { page, completion in
+            page.evaluateJavaScript(MarkdownWebSpare.resetScript) { _, error in completion(error) }
+        }
+    }
+
+    /// The setting's changes: a lower number lets the oldest pages past it go now, and 0 lets every one go. Without
+    /// this a page kept before the change could still be taken until it aged out.
+    func follow(_ limits: Published<Int>.Publisher) {
+        limitChanges = limits.dropFirst().sink { [weak self] limit in
+            MainActor.assumeIsolated { self?.apply(limit: limit) }
+        }
+    }
+
+    func apply(limit: Int) {
+        let limit = Self.enabled ? max(0, limit) : 0
+        while entries.count > limit {
+            release(entries.removeFirst())
+        }
     }
 
     var count: Int { entries.count }
@@ -86,7 +114,9 @@ final class MarkdownWebKept {
 
     /// No spare page waits and a pane needs one now: the oldest kept page is given up for it. Building a web view on
     /// the click costs more (35 to 180 ms of the main thread, 2026-12-07) than the page nobody came back to longest.
-    /// The page's old marks, width and theme are cleared by a script that runs before anything the new pane sends.
+    /// The page answers to the pane only once a script has cleared its old marks, width and theme, as a recycled spare
+    /// does (`MarkdownWebSpare.recycle`): until then its messages reach nobody and the pane's render waits. A page
+    /// whose reset fails loads the template again, and the pane renders into it once it is ready.
     func reuseOldest(for coordinator: MarkdownWebView.Coordinator) -> MarkdownWebSpare.Taken? {
         guard Self.enabled, !entries.isEmpty else { return nil }
         let entry = entries.removeFirst()
@@ -95,14 +125,26 @@ final class MarkdownWebKept {
         let web = entry.web
         let controller = web.configuration.userContentController
         controller.removeScriptMessageHandler(forName: "bridge")
-        controller.add(coordinator, name: "bridge")
-        web.navigationDelegate = coordinator
+        web.navigationDelegate = nil
         web.magnification = 1
         coordinator.media = entry.coordinator.media
-        web.evaluateJavaScript(MarkdownWebSpare.resetScript) { _, _ in }
+        coordinator.web = web
         spare().touched()
         RenderProbe.hit("md.webView.reusedKept")
-        return MarkdownWebSpare.Taken(web: web, ready: true)
+        resetPage(web) { [weak coordinator, weak web] error in
+            // The pane let go of the page meanwhile: the spare or this store took it and wires it itself.
+            guard let coordinator, let web, coordinator.web === web else { return }
+            controller.add(coordinator, name: "bridge")
+            web.navigationDelegate = coordinator
+            if let error {
+                MarkdownWebView.report("a reused kept page did not reset (\(error.localizedDescription)), loading it again")
+                RenderProbe.hit("md.webView.reusedKeptReload")
+                web.loadHTMLString(MarkdownWebView.template, baseURL: URL(string: "\(MarkdownWebView.assetScheme)://asset/"))
+                return
+            }
+            coordinator.becameReady("reused kept page")
+        }
+        return MarkdownWebSpare.Taken(web: web, ready: false)
     }
 
     /// The note closed, or its tab did: its page is of no use any more.

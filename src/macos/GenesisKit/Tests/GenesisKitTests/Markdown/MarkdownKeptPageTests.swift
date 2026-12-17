@@ -88,6 +88,16 @@ final class MarkdownKeptPageTests: XCTestCase {
         return text ?? ""
     }
 
+    /// The "+ Add property" button: the page draws it only when its pane can edit the note's properties.
+    private func addsProperties(_ model: MarkdownDocumentsModel) -> Bool {
+        var shown: Bool?
+        model.webProxy.web?.evaluateJavaScript("document.querySelector('.gn-props-add') !== null") { value, _ in
+            shown = value as? Bool ?? false
+        }
+        wait("the page answers") { shown != nil }
+        return shown ?? false
+    }
+
     private func doc(_ name: String, in model: MarkdownDocumentsModel) throws -> MarkdownDocument {
         try XCTUnwrap(model.docs.first { $0.title == name })
     }
@@ -119,6 +129,7 @@ final class MarkdownKeptPageTests: XCTestCase {
         XCTAssertEqual(model.selectedId, beta.id)
         XCTAssertEqual(count("md.webView.kept"), kept + 1, "the close showed the page drawn ahead")
         XCTAssertTrue(pageText(model).contains("the text of Beta"))
+        XCTAssertTrue(addsProperties(model), "the page drawn ahead edits properties as the pane's own page does")
     }
 
     func testATabThePointerRestsOnIsDrawnAhead() throws {
