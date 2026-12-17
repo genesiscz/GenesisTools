@@ -144,7 +144,9 @@ enum MarkdownMedia {
     /// five reference patterns took 30 ms on a 1.1 MB note.
     static func scan(_ markdown: String) -> (references: [Reference], fileNames: [String]) {
         scanLock.lock()
-        let hit = scanMemory.first { $0.text == markdown }
+        // Byte for byte: `==` calls two spellings of one letter (`é`, `e` and a combining accent) equal, and the
+        // page looks a file name up by the spelling its own note uses.
+        let hit = scanMemory.first { sameBytes($0.text, markdown) }
         scanLock.unlock()
         if let hit { return (hit.references, hit.fileNames) }
         let found = (references(in: markdown, includingUnsupported: true), bareFileNames(in: markdown))
@@ -153,6 +155,16 @@ enum MarkdownMedia {
         if scanMemory.count > 4 { scanMemory.removeFirst() }
         scanLock.unlock()
         return found
+    }
+
+    private static func sameBytes(_ a: String, _ b: String) -> Bool {
+        let count = a.utf8.count
+        guard count == b.utf8.count else { return false }
+        guard count > 0 else { return true }
+        let compared = a.utf8.withContiguousStorageIfAvailable { left in
+            b.utf8.withContiguousStorageIfAvailable { right in memcmp(left.baseAddress!, right.baseAddress!, count) == 0 }
+        }
+        return (compared ?? nil) ?? a.utf8.elementsEqual(b.utf8)
     }
 
     private static let scanLock = NSLock()

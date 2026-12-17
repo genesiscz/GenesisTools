@@ -2693,9 +2693,11 @@
     // replaced) and Swift puts "This page could not be drawn." with Retry over the page; the raw error sits behind
     // its Details. The return value tells Swift the render drew ("ok"), which takes such a notice away.
     // A kept page is back in the window (`MarkdownWebKept`): the outline and the scroll memory followed another
-    // tab meanwhile, so the page says again where it is.
+    // tab meanwhile, so the page says again where it is. Its last scroll message may have been dropped while it was
+    // parked, so the position is posted even when it equals the one the page sent last.
     window.gnWake = () => {
         gnLastSlug = "";
+        gnLastPosted = -Infinity;
         gnPostScroll();
         gnOnScroll();
     };
