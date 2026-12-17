@@ -683,6 +683,8 @@ test("voice readiness hints from set and raw evidence leave stdout as a single J
             }
         );
     const writes = [capture("stdout"), capture("stderr")];
+    let refused: unknown;
+    let code: number | string | undefined;
     const hints = [`tools meetings seats ${record.id} --apply`, `tools meetings voices backfill --project ${project}`];
     const runs: Array<typeof streams> = [];
     try {
@@ -697,11 +699,23 @@ test("voice readiness hints from set and raw evidence leave stdout as a single J
             await program.parseAsync([command, ...args], { from: "user" });
             runs.push({ ...streams });
         }
+        streams.stdout = "";
+        streams.stderr = "";
+        process.exitCode = 0;
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "voices" });
+        await program.parseAsync(["voices", "preview", record.id, "--json"], { from: "user" });
+        code = process.exitCode;
+        refused = SafeJSON.parse(streams.stdout, { strict: true });
     } finally {
+        process.exitCode = 0;
         for (const mock of [...mocks, ...writes]) {
             mock.mockRestore();
         }
     }
+    expect(refused).toMatchObject({ lines: [], refused: { reason: expect.stringContaining("seats"), hints } });
+    expect(undeclaredOutputKeys("voices-preview", refused)).toEqual([]);
+    expect(code).toBe(1);
     const [set, evidence] = runs;
     for (const run of runs) {
         for (const hint of hints) {

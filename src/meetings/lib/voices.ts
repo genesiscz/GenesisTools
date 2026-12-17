@@ -64,6 +64,7 @@ import { embedSeatLines, voiceProgressForMeeting, voiceSignalForMeeting } from "
 import { runSuggest } from "./suggest-run";
 import { correctTranscript } from "./transcript-corrections";
 import { learntVoices } from "./voice-quality";
+import { voiceReadiness } from "./voice-readiness";
 
 const { log } = logger.scoped("meetings-voices");
 
@@ -385,13 +386,32 @@ export async function previewVoices(
     meeting: string;
     project?: string;
     lines: Array<LineLabel & { fromSec: number; toSec: number; text: string; current: string }>;
+    refused?: { reason: string; hints: string[] };
 }> {
     const record = recordOf(options, options.meeting);
-    return {
-        meeting: record.id,
-        ...(record.project ? { project: record.project } : {}),
-        lines: await previewRecording(options, record, openedOf(options, record)),
-    };
+    const { lines, enabled } = await previewRecording(options, record, openedOf(options, record));
+    const result = { meeting: record.id, ...(record.project ? { project: record.project } : {}), lines };
+    if (lines.length) {
+        return result;
+    }
+    const { ready, seats, samples, hints } = voiceReadiness(record);
+    const missing = [
+        ...(!seats ? ["microphone seats"] : []),
+        ...(!record.project
+            ? ["a project"]
+            : !ready && seats
+              ? ["usable samples for each occupied input"]
+              : !samples
+                ? ["voice samples"]
+                : []),
+    ];
+    if (missing.length) {
+        return { ...result, refused: { reason: `Voice preview needs ${missing.join(" and ")}.`, hints } };
+    }
+    if (!enabled) {
+        return { ...result, refused: { reason: "Voice labeling is disabled in the meeting settings.", hints: [] } };
+    }
+    return result;
 }
 
 /** `previewVoices` of one recording: its lines with the voice label the pass proposes and the speaker shown now. */
@@ -424,7 +444,7 @@ async function previewRecording(
         applyAbove: config.global.suggest.applyAbove,
     });
     const currentSpeaker = correctedLineOf(corrected.entries);
-    return labels
+    const proposals = labels
         .filter((label) => label.labeler === "voice")
         .flatMap((label) => {
             const span = lines.span(label.index);
@@ -440,6 +460,7 @@ async function previewRecording(
                   ]
                 : [];
         });
+    return { lines: proposals, enabled: config.global.speakerLabels.voice.enabled };
 }
 
 /** The naming pass's lock in the meeting's folder: one pass per meeting at a time, in every process. */
