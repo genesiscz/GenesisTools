@@ -1,6 +1,7 @@
 import type { MeetingSound } from "../sound";
 import { readSampledSeatLines, type SamplingEvidence } from "../speaker-labels/voice";
 import type { SuggestInputs } from "../suggest";
+import { DetectedRoute } from "./diarization/DetectedRoute";
 import type { TurnRequest } from "./diarization/Diarizer";
 import type { TurnProjection, TurnResult } from "./diarization/turns";
 import type { IdentityRequest } from "./identity/matching";
@@ -17,7 +18,8 @@ export interface ComparisonInputs {
     learning?: Omit<Parameters<typeof learningSnapshot>[0], "policy">;
     turns?: {
         request: TurnRequest;
-        project(result: Extract<TurnResult, { kind: "ok" }>): TurnProjection;
+        /** Omit for anonymous sampling only. A mapping must be calibrated independently. */
+        project?(result: Extract<TurnResult, { kind: "ok" }>): TurnProjection;
     };
 }
 
@@ -40,6 +42,9 @@ export class MeetingEngine {
         const { parts } = this.mode;
         this.sampler = meetingParts.sample.create(parts.sample);
         this.diarizer = meetingParts.diarize.create(parts.diarize);
+        if (this.diarizer.id !== parts.diarize) {
+            throw new Error("Diarizer factory does not match the selected mode");
+        }
         this.clock = meetingParts.clock.create(parts.clock);
         if (this.sampler.id !== parts.sample) {
             throw new Error("Sampler factory does not match the selected mode");
@@ -87,16 +92,31 @@ export class MeetingEngine {
     voiceReader({
         sound,
         evidence,
+        route,
         signal,
     }: {
         sound: MeetingSound;
         evidence: SamplingEvidence;
+        route?: DetectedRoute;
         signal?: AbortSignal;
     }) {
+        if (route ? route.backend !== this.diarizer.id : this.diarizer.needsProjection) {
+            throw new Error("Missing detection for the selected backend");
+        }
         return readSampledSeatLines({
             sound,
             signal,
-            sampling: { ...evidence, sampler: this.sampler, embed: this.embed, clock: this.mode.parts.clock },
+            sampling: {
+                sampler: this.sampler,
+                embed: this.embed,
+                clock: this.mode.parts.clock,
+                encoder: evidence.encoder,
+                onWindows: evidence.onWindows?.bind(evidence),
+                async requestFor(line, slice) {
+                    const row = await evidence.requestFor(line, slice);
+                    return route && row ? { ...row, input: route.bind(row.input) } : row;
+                },
+            },
         });
     }
 
@@ -123,15 +143,7 @@ export class MeetingEngine {
         return learningSnapshot({ ...input, policy: this.mode.parts.learn });
     }
 
-    async projection({ input, signal }: { input: ComparisonInputs["turns"]; signal?: AbortSignal }) {
-        if (!input) {
-            return undefined;
-        }
-        const signals = [signal, input.request.signal].filter((s): s is AbortSignal => s !== undefined);
-        const result = await this.diarizer.detect({ ...input.request, signal: AbortSignal.any(signals) });
-        if (result.kind !== "ok") {
-            throw new Error(`Turn comparison unavailable: ${result.reason}`);
-        }
-        return input.project(result);
+    detectRoute({ request, signal }: { request: TurnRequest; signal?: AbortSignal }) {
+        return DetectedRoute.detect(this.diarizer, request, signal);
     }
 }

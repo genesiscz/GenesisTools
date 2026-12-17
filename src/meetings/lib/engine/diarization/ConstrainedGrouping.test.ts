@@ -1,0 +1,338 @@
+import { describe, expect, test } from "bun:test";
+import { ConstrainedGrouping } from "./ConstrainedGrouping";
+import type { AnonymousTurn } from "./turns";
+
+const rate = 16000;
+const grouping = new ConstrainedGrouping();
+
+function turn(group: string, [from, to]: [number, number]): AnonymousTurn {
+    return { group, fromSample: from * rate, toSample: to * rate };
+}
+
+const pair = [turn("9", [0, 2]), turn("2", [2, 4])];
+const same = () => [1, 0];
+
+test("only the pinned segmentation frame grid may end past the physical audio", async () => {
+    const { frameModelDigest, boundNativeTail } = await import("./native-protocol");
+    const length = 808000;
+    const raw = (end: number) => [{ start: 46.1, end, speaker: 3 }];
+    // Both observed final-frame centres on the 50.5 s probe. One was followed by another group's segment.
+    for (const last of [50.50409698486328, 50.52096939086914]) {
+        const original = [...raw(last), { start: 45, end: 49, speaker: 4 }];
+        const converted = boundNativeTail(original, length, frameModelDigest);
+        expect(converted.clipped).toBe(1);
+        expect(converted.bounded).toEqual([...raw(50.5), original[1]!]);
+        expect(original[0]!.end).toBe(last);
+        expect(() => boundNativeTail(raw(last), length, "different")).toThrow();
+    }
+    expect(boundNativeTail(raw(49), length, "different").clipped).toBe(0);
+    for (const end of [50.501, 50.53784375, 51]) {
+        expect(() => boundNativeTail(raw(end), length, frameModelDigest)).toThrow();
+    }
+    expect(() =>
+        boundNativeTail([{ start: 50.5, end: 50.52096939086914, speaker: 2 }], length, frameModelDigest)
+    ).toThrow();
+});
+
+describe("speaker continuity across recording-clock windows", () => {
+    const audio = new Float32Array(60 * rate);
+    const run = async (left: AnonymousTurn[], right: AnonymousTurn[]) => {
+        const { WindowedTurns } = await import("./WindowedTurns");
+        let i = 0;
+        const output = new WindowedTurns().detect(audio, 0, () => {
+            i++;
+            return i === 1 ? left : right;
+        });
+        expect(i).toBe(2);
+        return output;
+    };
+    test("renumbered voices stay continuous and the overlap remains two voices", async () => {
+        // View offsets are -10 s and +20 s. The two speakers overlap for four seconds at the cut.
+        const result = await run([turn("7", [25, 45]), turn("5", [38, 50])], [turn("5", [0, 15]), turn("7", [8, 28])]);
+        expect(result).toHaveLength(2);
+        expect(result.map((t) => [t.fromSample / rate, t.toSample / rate])).toEqual([
+            [15, 35],
+            [28, 48],
+        ]);
+        expect(result[0]!.group).not.toBe(result[1]!.group);
+    });
+
+    test("a reused id, weak support, a tie and simultaneous-only support cannot join voices", async () => {
+        const reused = await run([turn("1", [11, 23])], [turn("1", [22, 24])]);
+        const weak = await run([turn("1", [29, 30.25])], [turn("1", [0, 14])]);
+        const tie = await run([turn("1", [30, 40]), turn("2", [40, 50])], [turn("1", [0, 20])]);
+        const concurrent = await run([turn("3", [30, 50]), turn("4", [30, 50])], [turn("3", [0, 20])]);
+        for (const result of [reused, weak, tie, concurrent]) {
+            expect(new Set(result.map((t) => t.group)).size).toBe(result.length);
+            expect(result.length).toBeGreaterThan(1);
+        }
+    });
+    test("a split in the second view cannot become a many-to-one merge and duplicates count once", async () => {
+        const result = await run([turn("4", [30, 50])], [turn("2", [0, 12]), turn("3", [12, 20]), turn("3", [12, 20])]);
+        expect(result.map((t) => [t.fromSample / rate, t.toSample / rate])).toEqual([
+            [20, 32],
+            [32, 40],
+        ]);
+        expect(result[0]!.group).not.toBe(result[1]!.group);
+    });
+
+    test("physical phase survives padding, never emits synthetic margins and never mutates the source", async () => {
+        const { WindowedTurns } = await import("./WindowedTurns");
+        const detector = new WindowedTurns();
+        const signal = new Float32Array(2 * rate);
+        signal[0] = 0.5;
+        signal[signal.length - 1] = 1;
+        const offsets: number[] = [];
+        const result = detector.detect(signal, 29 * rate, (part) => {
+            expect(part.length).toBe(50 * rate);
+            offsets.push(part.indexOf(0.5));
+            part.fill(0);
+            return [turn("1", [0, 50])];
+        });
+        expect(offsets).toEqual([39 * rate, 9 * rate]);
+        expect(signal[0]).toBe(0.5);
+        expect(result).toEqual([turn("0", [0, 2])]);
+        const shifted = new Float32Array(3 * rate);
+        shifted.set(signal, rate / 2);
+        const again: number[] = [];
+        detector.detect(shifted, 28.5 * rate, (part) => {
+            again.push(part.indexOf(0.5));
+            return [];
+        });
+        expect(again).toEqual(offsets);
+    });
+
+    test("bad clocks, out-of-bounds intervals and a broken second window fail the entire route", async () => {
+        const { WindowedTurns } = await import("./WindowedTurns");
+        const detector = new WindowedTurns();
+        expect(() => detector.detect(audio, -1, () => [])).toThrow();
+        expect(() => detector.detect(audio, 0, () => [turn("0", [0, 51])])).toThrow();
+        let calls = 0;
+        expect(() =>
+            detector.detect(audio, 0, () => {
+                if (calls++ === 1) {
+                    throw new Error("model failed");
+                }
+                return [turn("0", [1, 40])];
+            })
+        ).toThrow("model failed");
+    });
+});
+
+describe("time-addressed overlap warnings before speaker grouping", () => {
+    const mask = (hits: [number, number][]) => {
+        const data = new Float32Array(589 * 7).fill(-20);
+        for (let i = 0; i < 589; i++) {
+            data[i * 7] = 0;
+        }
+        for (const [frame, label] of hits) {
+            data[frame * 7] = -20;
+            data[frame * 7 + label] = 0;
+        }
+        return { dims: [1, 589, 7], data };
+    };
+
+    test("keeps all three pair classes and clips a padded final frame to the recording", async () => {
+        const { FrameOverlap } = await import("./FrameOverlap");
+        const detector = new FrameOverlap(async (chunk) => {
+            expect(chunk).toHaveLength(160000);
+            return mask([
+                [0, 1],
+                [4, 2],
+                [8, 3],
+                [20, 4],
+                [22, 5],
+                [40, 6],
+                [80, 4],
+            ]);
+        });
+        expect(await detector.detect(new Float32Array(11200))).toEqual([
+            { fromSample: 5400, toSample: 6931 },
+            { fromSample: 10800, toSample: 11200 },
+        ]);
+    });
+
+    test("unions staggered observations and keeps a last window on the exact sample clock", async () => {
+        const { FrameOverlap } = await import("./FrameOverlap");
+        const starts: number[] = [];
+        const detector = new FrameOverlap(async (chunk) => {
+            starts.push(chunk[0]!);
+            return mask(starts.length === 1 ? [[297, 4]] : [[0, 6]]);
+        });
+        const samples = new Float32Array(240005);
+        samples[80000] = 0.5;
+        samples[80005] = 1;
+        expect(await detector.detect(samples)).toEqual([{ fromSample: 80000, toSample: 81181 }]);
+        expect(starts).toEqual([0, 0.5, 1]);
+    });
+
+    test("rejects a damaged graph response and distinguishes it from silence", async () => {
+        const { FrameOverlap } = await import("./FrameOverlap");
+        const audio = new Float32Array(160000);
+        expect(await new FrameOverlap(async () => mask([])).detect(audio)).toEqual([]);
+        const nan = mask([]);
+        nan.data[8] = Number.NaN;
+        for (const result of [
+            nan,
+            { ...mask([]), dims: [589, 7] },
+            { ...mask([]), data: new Float32Array(10) },
+            { ...mask([]), data: new Float32Array(589 * 7) },
+        ]) {
+            await expect(new FrameOverlap(async () => result).detect(audio)).rejects.toThrow();
+        }
+    });
+});
+
+describe("grouping anonymous voices on fixed native boundaries", () => {
+    test("joins a repeated voice, keeps a different one and preserves unordered turns and PCM", () => {
+        const samples = new Float32Array(6 * rate).fill(0.1);
+        samples.fill(0.5, 4 * rate);
+        const original = samples.slice();
+        const turns = Object.freeze([Object.freeze(pair[1]), turn("7", [4, 6]), Object.freeze(pair[0])]);
+        const vector = [0, 0];
+        const embed = (audio: Float32Array) => {
+            const other = audio[0] > 0.3;
+            audio.fill(0);
+            vector[0] = other ? 0 : 1;
+            vector[1] = other ? 3 : 0;
+            return vector;
+        };
+        const expected = [turn("2", [2, 4]), turns[1], turn("2", [0, 2])];
+        expect(grouping.regroup({ samples, turns, embed })).toEqual(expected);
+        expect(grouping.regroup({ samples, turns: turns.toReversed(), embed })).toEqual(expected.toReversed());
+        expect(samples).toEqual(original);
+    });
+
+    test("a single overlapping sample forbids a join even with identical clean evidence", () => {
+        const samples = new Float32Array(5 * rate).fill(0.1);
+        samples[2 * rate] = 1;
+        const turns = [
+            { ...pair[1], toSample: 5 * rate },
+            { ...pair[0], toSample: 2 * rate + 1 },
+        ];
+        let calls = 0;
+        const embed = (audio: Float32Array) => {
+            calls++;
+            expect(audio.includes(1)).toBe(false);
+            return same();
+        };
+        expect(grouping.regroup({ samples, turns, embed })).toEqual(turns);
+        expect(calls).toBe(4);
+    });
+
+    test("uses exclusively voiced islands around an interruption and never counts a duplicate twice", () => {
+        const samples = new Float32Array(5 * rate).fill(0.1);
+        samples.fill(1, rate, 2 * rate);
+        const turns = [turn("4", [1, 2]), turn("5", [0, 3]), turn("1", [3, 5])];
+        const embed = (audio: Float32Array) => {
+            expect(audio.includes(1)).toBe(false);
+            return same();
+        };
+        expect(grouping.regroup({ samples, turns, embed })).toEqual([turns[0], turn("1", [0, 3]), turns[2]]);
+        const short = turn("1", [3, 4]);
+        const duplicate = [turns[0], turns[1], short, short];
+        expect(grouping.regroup({ samples, turns: duplicate, embed })).toEqual(duplicate);
+    });
+
+    test("rejects a chain with incompatible endpoints and a three-way tie", () => {
+        const samples = new Float32Array(6 * rate).fill(0.1);
+        samples.fill(0.5, 2 * rate, 4 * rate);
+        samples.fill(0.9, 4 * rate);
+        const turns = [...pair, turn("3", [4, 6])];
+        // Adjacent cosines are 0.8. The endpoints score only 0.28.
+        const embed = (audio: Float32Array) => [4, audio[0] < 0.3 ? -3 : audio[0] > 0.7 ? 3 : 0];
+        expect(grouping.regroup({ samples, turns, embed })).toEqual(turns);
+        expect(grouping.regroup({ samples, turns, embed: same })).toEqual(turns);
+        const overlap = [turn("9", [0, 5]), turn("2", [7, 9]), turn("3", [4, 7])];
+        const longer = new Float32Array(9 * rate).fill(0.1);
+        expect(grouping.regroup({ samples: longer, turns: overlap, embed: same })).toEqual(overlap);
+    });
+
+    test("a plausible runner-up vetoes a match even below the join threshold", () => {
+        const samples = new Float32Array(6 * rate).fill(0.1);
+        samples.fill(0.8, 4 * rate);
+        const turns = [...pair, turn("3", [4, 6])];
+        // The third speaker has cosine 0.625 with both halves of a perfect pair.
+        const embed = (audio: Float32Array) => (audio[0] > 0.3 ? [5, Math.sqrt(39)] : same());
+        expect(grouping.regroup({ samples, turns, embed })).toEqual(turns);
+    });
+
+    test("an isolated impulse cannot turn quiet audio into a second observation", () => {
+        const samples = new Float32Array(4 * rate).fill(0.1);
+        samples.fill(0.0001, rate, 2 * rate);
+        samples[rate] = 1;
+        expect(grouping.regroup({ samples, turns: pair, embed: same })).toEqual(pair);
+        expect(grouping.regroup({ samples: samples.fill(0), turns: pair, embed: same })).toEqual(pair);
+    });
+
+    test("missing, invalid, inconsistent or contradictory observations veto a join", () => {
+        const samples = new Float32Array(4 * rate).fill(0.1);
+        samples.fill(0.5, 3 * rate);
+        for (const bad of [
+            undefined,
+            [],
+            [1],
+            [1, 0, 0],
+            [0, 0],
+            [NaN, 1],
+            [Infinity, 0],
+            [0, 1],
+            Array(1025).fill(1),
+        ]) {
+            const embed = (audio: Float32Array) => (audio[0] > 0.3 ? bad : same());
+            expect(grouping.regroup({ samples, turns: pair, embed })).toEqual(pair);
+        }
+
+        const mismatch = (audio: Float32Array) => (audio[0] > 0.3 ? [1, 0, 0] : same());
+        samples.fill(0.5, 2 * rate);
+        expect(grouping.regroup({ samples, turns: pair, embed: mismatch })).toEqual(pair);
+    });
+
+    test("refuses bad clocks, PCM, group identifiers and excessive inputs before inference", () => {
+        const samples = new Float32Array(4 * rate).fill(0.1);
+        let calls = 0;
+        const embed = () => {
+            calls++;
+            return same();
+        };
+        for (const bad of [
+            turn("0", [-1, 1]),
+            turn("0", [1, 1]),
+            turn("0", [1, 5]),
+            { ...pair[0], fromSample: 0.5 },
+            { ...pair[0], toSample: NaN },
+            turn("10001", [0, 2]),
+            turn("personal", [0, 2]),
+        ]) {
+            expect(() => grouping.regroup({ samples, turns: [...pair, bad], embed })).toThrow();
+        }
+
+        for (const turns of [
+            Array(10001).fill(pair[0]),
+            Array.from({ length: 33 }, (_, i) => turn(String(i), [0, 2])),
+        ]) {
+            expect(() => grouping.regroup({ samples, turns, embed })).toThrow();
+        }
+
+        for (const bad of [NaN, Infinity, -1.1]) {
+            samples[0] = bad;
+            expect(() => grouping.regroup({ samples, turns: pair, embed })).toThrow();
+        }
+
+        expect(calls).toBe(0);
+    });
+
+    test("caps inference per group and spreads observations across long speech", () => {
+        const samples = new Float32Array(40 * rate).fill(0.1);
+        samples.fill(0.8, 38 * rate);
+        const turns = [turn("1", [0, 20]), turn("2", [20, 40])];
+        let calls = 0;
+        const embed = (audio: Float32Array) => {
+            calls++;
+            expect(audio.length).toBeLessThanOrEqual(2 * rate);
+            return audio[0] > 0.3 ? [0, 1] : same();
+        };
+        expect(grouping.regroup({ samples, turns, embed })).toEqual(turns);
+        expect(calls).toBe(8);
+    });
+});

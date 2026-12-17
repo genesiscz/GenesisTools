@@ -22,6 +22,8 @@ export interface VoiceSamplingInput {
     readonly pcm: VerifiedPcm;
     readonly span: PhysicalSpan;
     readonly targetGroup?: string;
+    /** A detector cannot certify that an apparent single voice is safe to attribute or reuse. */
+    readonly anonymousOnly?: true;
     readonly upstream: {
         readonly line: string;
         /** Identity of the independently declared turn artifact, or a label for its absence. */
@@ -44,10 +46,12 @@ export interface SamplingInterval extends PhysicalSpan {
     readonly groups: readonly string[];
 }
 
-export interface VoiceWindow extends PhysicalSpan {
-    /** Acoustic eligibility only. The decision journal owns permission to teach. */
-    readonly canTeach: boolean;
-}
+/** An anonymous excerpt alone can neither name a line nor teach a profile. */
+export type VoiceWindow = PhysicalSpan &
+    (
+        | { readonly turnGroup: string; readonly canTeach: false }
+        | { readonly turnGroup?: never; readonly canTeach: boolean }
+    );
 
 export interface VoiceWindowSelection {
     readonly selector: SamplerId;
@@ -88,7 +92,7 @@ function intervalReason(groups: readonly string[], masks: readonly MaskKind[], t
     return groups[0] === target ? "clean" : "other-voice";
 }
 
-function partitions(input: VoiceSamplingInput): SamplingInterval[] {
+function partitions(input: VoiceSamplingInput, unit: "line" | "turn"): SamplingInterval[] {
     const { span, turns, masks, targetGroup } = input;
     const boundaries = new Set([span.fromSample, span.toSample]);
     const intersects = (other: PhysicalSpan) => other.fromSample < span.toSample && other.toSample > span.fromSample;
@@ -110,15 +114,15 @@ function partitions(input: VoiceSamplingInput): SamplingInterval[] {
         return {
             fromSample,
             toSample,
-            reason: intervalReason(groups, contributing, target),
+            reason: intervalReason(groups, contributing, target ?? (unit === "turn" ? groups[0] : undefined)),
             masks: contributing,
             groups,
         };
     });
 }
 
-export function cleanRuns(intervals: readonly SamplingInterval[]): PhysicalSpan[] {
-    const runs: PhysicalSpan[] = [];
+export function cleanRuns(intervals: readonly SamplingInterval[]): VoiceTurn[] {
+    const runs: VoiceTurn[] = [];
     for (const interval of intervals) {
         if (interval.reason !== "clean") {
             continue;
@@ -126,10 +130,11 @@ export function cleanRuns(intervals: readonly SamplingInterval[]): PhysicalSpan[
 
         const last = runs[runs.length - 1];
         const { fromSample, toSample } = interval;
-        if (last?.toSample === fromSample) {
-            runs[runs.length - 1] = { fromSample: last.fromSample, toSample };
+        const group = interval.groups[0]!;
+        if (last?.toSample === fromSample && last.group === group) {
+            runs[runs.length - 1] = { fromSample: last.fromSample, toSample, group };
         } else {
-            runs.push({ fromSample, toSample });
+            runs.push({ fromSample, toSample, group });
         }
     }
 
@@ -169,7 +174,7 @@ export function voiceSamplingDigest(input: VoiceSamplingInput): string {
     const { address } = input.pcm;
     const u = input.upstream;
     return acousticDigest([
-        "voice-sampling-input/1",
+        input.anonymousOnly ? "anonymous-sampling-input/1" : "voice-sampling-input/1",
         address.sourceRevision,
         address.pieceId,
         address.presentationId,
@@ -199,6 +204,7 @@ export function voiceSamplingDigest(input: VoiceSamplingInput): string {
 export abstract class VoiceSampler {
     readonly acceptsCachedLines: boolean = false;
     abstract readonly id: SamplerId;
+    protected readonly unit: "line" | "turn" = "line";
     protected minimumSamples(rate: number) {
         return Math.ceil(MATCH_MIN_SEC * rate);
     }
@@ -220,15 +226,24 @@ export abstract class VoiceSampler {
         }
 
         const { sampleRate } = pcm.address;
-        const intervals = partitions(input);
+        const intervals = partitions(input, this.unit);
         const minimum = this.minimumSamples(sampleRate);
         const windows = this.cut(input, intervals)
             .filter(({ fromSample, toSample }) => toSample - fromSample >= minimum)
-            .map(({ fromSample, toSample, canTeach }) => ({
-                fromSample,
-                toSample,
-                canTeach: canTeach && toSample - fromSample >= Math.ceil(TEACH_MIN_SEC * sampleRate),
-            }))
+            .map((window): VoiceWindow => {
+                if (window.turnGroup !== undefined) {
+                    return { ...window, canTeach: false };
+                }
+                const { fromSample, toSample, canTeach } = window;
+                return {
+                    fromSample,
+                    toSample,
+                    canTeach:
+                        !input.anonymousOnly &&
+                        canTeach &&
+                        toSample - fromSample >= Math.ceil(TEACH_MIN_SEC * sampleRate),
+                };
+            })
             // The current matcher consumes its first ready channel. Use the longest cut first, with a stable tie break.
             .sort((a, b) => b.toSample - b.fromSample - (a.toSample - a.fromSample) || a.fromSample - b.fromSample);
         return {
