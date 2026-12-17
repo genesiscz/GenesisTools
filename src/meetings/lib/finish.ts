@@ -34,6 +34,9 @@ export type FinishResult = z.infer<typeof finishResultSchema>;
 export interface FinishContext {
     /** Local comparison capability. Never accepted in the RPC payload. */
     speakerEvidence?: RecordingEvidence;
+    capture?: import("./engine/diarization/RecordingCapture").RecordingCapture;
+    /** Local observation hook. The blind packet never carries a model observation. */
+    onRecording?: (report: import("./engine/input/RecordingInputs").RecordingReport) => void;
     store: MeetingStore;
     signal?: AbortSignal;
     /** Notify the local service once on a real record write, including a write followed by interrupted publication. */

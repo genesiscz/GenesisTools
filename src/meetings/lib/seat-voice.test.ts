@@ -740,7 +740,8 @@ test("mode inheritance selects the implementation, keeps the control and refuses
     const { samplers } = await import("./engine/sampling/registry");
     const control = modes.automatic;
     const variant = defineMeetingsMode({ extends: control, parts: { sample: "bounded-window" } });
-    expect(control.parts.sample).toBe("whole-line");
+    expect(modes.guarded.parts.sample).toBe("whole-line");
+    expect(control.parts.sample).toBe("exclusive-turn");
     expect(Object.isFrozen(variant.parts)).toBe(true);
     expect(
         samplers
@@ -1028,7 +1029,7 @@ test("the selected window reaches the speaker labeler with its ordinary library 
         ["whole-line", lark],
         ["bounded-window", lark],
     ] as const) {
-        const engine = new MeetingEngine(substitute(modes.automatic, { operation: "sample", adapter }));
+        const engine = new MeetingEngine(substitute(modes.guarded, { operation: "sample", adapter }));
         const readLines = engine.voiceReader({ sound: meetingSound, evidence });
         const labeler = voiceLabeler({ opened, settings, readLines });
         const result = await labeler.propose({ lines: [line], project: f.record.project, attended: people });
@@ -1045,7 +1046,7 @@ test("the selected window reaches the speaker labeler with its ordinary library 
         ].map(([fromSample, toSample]) => pcmHash(pcm.copySamples({ fromSample: fromSample!, toSample: toSample! })))
     );
     const partialEngine = new MeetingEngine(
-        substitute(modes.automatic, { operation: "sample", adapter: "exclusive-turn" })
+        substitute(modes.guarded, { operation: "sample", adapter: "exclusive-turn" })
     );
     // The supplied line still carries the old single group. Only the selected detector sees the split.
     const request = {

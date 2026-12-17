@@ -5,6 +5,9 @@ export const automatic = defineMeetingsMode({
     extends: guarded,
     parts: {
         channel: "measured",
+        speech: "recording",
+        diarize: "recording",
+        sample: "exclusive-turn",
         assign: "corroborated",
         observe: "stored-ocr",
         terms: "contextual",

@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { copyFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+    copyFileSync,
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    readFileSync,
+    realpathSync,
+    statSync,
+    writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { sha256File } from "@genesiscz/utils/fs/hash";
@@ -11,6 +20,8 @@ import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/rec
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 
 import { z } from "zod";
+import { RecordingCapture } from "../../../src/meetings/lib/engine/diarization/RecordingCapture";
+import type { RecordingReport } from "../../../src/meetings/lib/engine/input/RecordingInputs";
 import type { ModeName } from "../../../src/meetings/lib/engine/modes";
 import { finishMeeting } from "../../../src/meetings/lib/finish";
 import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
@@ -201,9 +212,35 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     let documentBytes: number | undefined;
     let actions: ReturnType<typeof publishedActions> | undefined;
     let warnings: readonly string[];
+    let acoustic:
+        | (Omit<RecordingReport, "hearings"> & {
+              counts: Record<string, number>;
+              selections: string;
+              sourceRows: number;
+              selectedSamples: number;
+          })
+        | undefined;
     if (mode === "automatic" || mode === "three-pass") {
         const params = { ref: id, mode, intent: crypto.randomUUID() };
-        const result = await finishMeeting(params, { store });
+        const result = await finishMeeting(params, {
+            store,
+            capture: existsSync(join(scratch, "turns.json"))
+                ? RecordingCapture.read(readJson(join(scratch, "turns.json")))
+                : undefined,
+            onRecording: ({ hearings, ...report }) => {
+                const counts: Record<string, number> = {};
+                for (const row of hearings) {
+                    counts[row.kind] = (counts[row.kind] ?? 0) + 1;
+                }
+                acoustic = {
+                    ...report,
+                    counts,
+                    sourceRows: hearings.length,
+                    selections: sha256Json(hearings.map((row) => [row.index, row.digest])),
+                    selectedSamples: hearings.reduce((n, row) => n + row.samples, 0),
+                };
+            },
+        });
         status = result.status;
         warnings = result.reasons;
         if (result.status === "review") {
@@ -264,6 +301,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
         channels: measured,
         storedChannels: layout,
         actions,
+        acoustic,
         ...audit?.summary,
         echoAvailable: Boolean(pin.files["echo.json"]),
         screenAvailable: Boolean(pin.files["frames.jsonl"]),

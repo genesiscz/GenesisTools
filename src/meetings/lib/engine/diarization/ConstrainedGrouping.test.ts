@@ -517,3 +517,39 @@ test("the recording binding needs the pinned model and never reports a missing i
         })
     ).toMatchObject({ kind: "unavailable" });
 });
+
+test("a recording capture cannot follow a changed model, clock, signal or channel", async () => {
+    const { RecordingCapture } = await import("./RecordingCapture");
+    const { VerifiedPcm } = await import("../signal/VerifiedPcm");
+    const input = {
+        sourceRevision: "f".repeat(64),
+        pieceId: "row",
+        track: "source-mic" as const,
+        channel: 0 as const,
+        decodeOrigin: "decode-0",
+        sampleRate: rate,
+        fromSample: 0,
+        clockMapId: "base",
+    };
+    const pcm = VerifiedPcm.create(new Float32Array(rate), input);
+    const assets = { embeddingDigest: "c".repeat(64), segmentationDigest: "d".repeat(64) };
+    const found = {
+        kind: "ok" as const,
+        turns: [turn("0", [0, 1])],
+        overlap: "unknown" as const,
+        pcmDigest: pcm.address.pcmDigest,
+    };
+    const cache = new RecordingCapture();
+    const key = { address: pcm.address, backend: "recording", ...assets };
+    cache.keep(key, found);
+    const again = RecordingCapture.read(cache.export());
+    expect(again.lookup(key)).toEqual(found);
+    for (const changed of [{ clockMapId: "other" }, { channel: 1 as const }, { pcmDigest: "4".repeat(64) }]) {
+        expect(() => again.lookup({ ...key, address: { ...key.address, ...changed } })).toThrow("capture");
+    }
+    expect(() => again.lookup({ ...key, backend: "other" })).toThrow("capture");
+    expect(() => again.lookup({ ...key, embeddingDigest: "a".repeat(64) })).toThrow("capture");
+    const changed = cache.export();
+    changed[0]!.digest = "a".repeat(64);
+    expect(() => RecordingCapture.read(changed)).toThrow("capture");
+});

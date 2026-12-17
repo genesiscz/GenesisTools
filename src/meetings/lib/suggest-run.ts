@@ -28,6 +28,7 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 
 import { contextEntryText } from "./context-file";
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
+import { RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
 import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
 import type { ModeName } from "./engine/modes";
@@ -257,12 +258,14 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
     }
 
     const engine = MeetingEngine.named(options.mode ?? "legacy");
-    engine.requireInputs({});
+    if (!engine.needsRecording) {
+        engine.requireInputs({});
+    }
     const { inputs, features } = await readSuggestInputs(
         opened,
         snapshot,
         config,
-        { ...options, engine },
+        { ...options, engine, localRecording: engine.needsRecording },
         warnings,
         false
     );
@@ -348,6 +351,8 @@ async function readSuggestInputs(
         engine?: MeetingEngine;
         signal?: AbortSignal;
         projection?: TurnProjection;
+        localRecording?: boolean;
+        capture?: import("./engine/diarization/RecordingCapture").RecordingCapture;
     },
     warnings: string[],
     preview: boolean
@@ -470,7 +475,7 @@ async function readSuggestInputs(
             micChannel,
             projection: options.projection,
         });
-    } else if (roomFeatures && roomSize > 1) {
+    } else if (!options.localRecording && roomFeatures && roomSize > 1) {
         // Clustering is optional evidence: without it the shared-device lines keep their candidates.
         try {
             const micChannel = energy?.calibration?.layout === "right-mic" ? 1 : 0;
@@ -521,7 +526,7 @@ async function readSuggestInputs(
             : {}),
         voice,
         labels:
-            needsSpeakerInputs && !preview
+            needsSpeakerInputs && !preview && !options.localRecording
                 ? await prof.measureAsync("speakers.labels", () =>
                       proposeSpeakerLabels(opened, config.global.speakerLabels, storedPresence, {
                           attributionMode: options.engine?.labelPolicy,
@@ -544,6 +549,36 @@ async function readSuggestInputs(
             : {}),
         now: new Date().toISOString(),
     };
+    const recording =
+        options.localRecording && needsSpeakerInputs && options.engine
+            ? await prof.measureAsync("recording.inputs", () =>
+                  RecordingInputs.prepare({
+                      engine: options.engine!,
+                      opened,
+                      inputs,
+                      signal: options.signal,
+                      capture: options.capture,
+                  })
+              )
+            : undefined;
+    if (recording && options.engine) {
+        const settings = config.global.speakerLabels;
+        const score = await preparePreviewLabels({
+            opened,
+            settings,
+            presence,
+            signal: options.signal,
+            measuredEnergy: share,
+            attributionMode: options.engine.labelPolicy,
+            assignmentMode: options.engine.assignment.labelMode,
+            readVoiceLines: await recording.labelReader(),
+        });
+        inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
+        inputs.hearings = recording.report.hearings;
+        for (const reason of new Set(recording.report.unavailable)) {
+            warnings.push(`Recording analysis unavailable (${reason}). No acoustic group was inferred for that input.`);
+        }
+    }
     if (terms) {
         warnings.push(...prof.measure("terms.context-warnings", () => contextWarnings(collected)));
         const check = await prof.measureAsync("terms.word-check", () => opened.wordCheck(options.wordCheck));
@@ -556,7 +591,7 @@ async function readSuggestInputs(
 
         inputs.wordCheck = check.check;
     }
-    return { inputs, features };
+    return { inputs, features, recording: recording?.report };
 }
 
 /** Recompute pending automatic findings. Keep every decision, manual item and target of a retained question. */
@@ -699,6 +734,7 @@ function configuredPlan(
 }
 
 interface PreviewOptions {
+    capture?: import("./engine/diarization/RecordingCapture").RecordingCapture;
     mode?: ModeName;
     opened?: OpenedMeeting;
     wordCheck?: WordCheckChoice;
@@ -719,7 +755,7 @@ export async function previewComparison({
     }
     const engine = new MeetingEngine(recipe);
     const revision = captureSuggestionRevision(options);
-    const result = await previewWithInputs(options, engine, resources);
+    const result = await previewWithInputs(options, engine, resources, true);
     revision();
     // A proposal preview never runs the document steps. Preserve their configuration separately.
     return { ...result, recipe: engine.mode, revision: revision.digest };
@@ -733,8 +769,16 @@ export function previewForFinish(options: Omit<PreviewOptions, "mode"> & { engin
     return previewWithInputs(options, options.engine, {});
 }
 
-async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine, resources: ComparisonInputs) {
-    engine.requireInputs(resources);
+async function previewWithInputs(
+    options: PreviewOptions,
+    engine: MeetingEngine,
+    resources: ComparisonInputs,
+    trial = false
+) {
+    const localRecording = engine.needsRecording && !resources.sampling && !resources.turns && !resources.learning;
+    if (!localRecording) {
+        engine.requireInputs(resources);
+    }
     if (resources.turns && !resources.turns.project && (!resources.sampling || !options.rules.includes("speakers"))) {
         throw new Error("Anonymous turn comparison requires a sampling consumer");
     }
@@ -749,17 +793,20 @@ async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine,
     const config = await opened.config();
     const warnings: string[] = [];
     const route = resources.turns ? await engine.resolveRoute(resources.turns, options.signal) : undefined;
-    const { inputs, features } = await readSuggestInputs(
+    const { inputs, features, recording } = await readSuggestInputs(
         opened,
         options.record,
         config,
-        { ...options, engine, projection: route && resources.turns?.project?.(route.result) },
+        { ...options, engine, localRecording, projection: route && resources.turns?.project?.(route.result) },
         warnings,
         true
     );
     try {
         options.signal?.throwIfAborted();
-        if (options.rules.some((rule) => rule !== "terms")) {
+        if (trial && localRecording && (!recording?.tracks.length || recording.unavailable.length)) {
+            throw new Error("Recording comparison unavailable for the selected inputs");
+        }
+        if (!localRecording && options.rules.some((rule) => rule !== "terms")) {
             const learning = await engine.knowledge(resources.learning);
             let observedExcerpts = false;
             const readLines = resources.sampling
@@ -820,6 +867,7 @@ async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine,
         }
         return {
             changes: configuredPlan(inputs, config, features, engine),
+            ...(recording ? { recording } : {}),
             warnings,
             ...suggestDeviceOffers(opened, options.rules, config),
         };

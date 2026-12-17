@@ -1,0 +1,290 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import {
+    DIARIZE_MODEL_DIR,
+    EMBEDDING_MODEL,
+    SEGMENTATION_MODEL,
+} from "@genesiscz/utils/ai/local/runtimes/sherpa/models";
+import { toFloat32AudioTrack } from "@genesiscz/utils/audio/converter";
+import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
+import type { SourceAudioPiece } from "@genesiscz/utils/meetings/record";
+import { profiler } from "@genesiscz/utils/profile";
+import { probeAudio } from "../../audio";
+import type { OpenedMeeting } from "../../opened-meeting";
+import type { Seat } from "../../sound";
+import { recordSourceAudio } from "../../source-audio";
+import { channelFor } from "../../speaker-eligibility";
+import type { SamplingEvidence } from "../../speaker-labels/voice";
+import type { SuggestInputs } from "../../suggest";
+import { installedVoiceWindowEncoder } from "../embedding/encode";
+import type { MeetingEngine } from "../MeetingEngine";
+import { channelForSeat } from "../signal/channel";
+import { sourceClock, transcriptToSamples } from "../signal/clock";
+import { acousticDigest, VerifiedPcm } from "../signal/VerifiedPcm";
+import { type Hearing, RecordingObservations } from "./RecordingObservations";
+
+const scope = profiler.scope("meetings-parts");
+const rate = 16000;
+const maxSec = 10800;
+
+/** Machine-only measurements. No paths, transcript text, voices or sample vectors in the report. */
+export interface RecordingReport {
+    detector: string;
+    sampler: string;
+    tracks: Array<{ side: Seat; revision: string; seconds: number; clamped: number; verified: boolean }>;
+    unavailable: string[];
+    hearings: Hearing[];
+}
+
+type Request = {
+    capture?: import("../diarization/RecordingCapture").RecordingCapture;
+    opened: OpenedMeeting;
+    inputs: SuggestInputs;
+    engine: MeetingEngine;
+    signal?: AbortSignal;
+};
+type LocalSource = SourceAudioPiece & { verified: boolean; until: number };
+
+export async function decodeTrack(
+    piece: Pick<SourceAudioPiece, "sha256" | "sourceMeetingId" | "path" | "offsetMs">,
+    seat: Seat,
+    channel: 0 | 1,
+    signal?: AbortSignal
+) {
+    const zeroSec = piece.offsetMs / 1000;
+    const track = seat === "mic" ? "source-mic" : "source-call";
+    const samples = await scope.measureAsync("decode.recording", () =>
+        toFloat32AudioTrack(piece.path, { channel, maxSec, signal })
+    );
+    let clamped = 0;
+    for (const [i, value] of samples.entries()) {
+        if (Math.abs(value) > 1) {
+            samples[i] = Math.sign(value);
+            clamped++;
+        }
+    }
+    const clock = sourceClock({
+        sourceRevision: piece.sha256,
+        pieceId: piece.sourceMeetingId,
+        presentationId: acousticDigest([piece.sha256, zeroSec]),
+        sampleRate: rate,
+        zeroSec,
+        samples: samples.length,
+    });
+    const pcm = VerifiedPcm.create(samples, {
+        sourceRevision: piece.sha256,
+        pieceId: clock.pieceId,
+        presentationId: clock.presentationId,
+        track,
+        channel,
+        decodeOrigin: "container-origin-f32-16k/1",
+        sampleRate: rate,
+        fromSample: 0,
+        clockMapId: clock.id,
+    });
+
+    return { pcm, clock, clamped, sampleCount: samples.length };
+}
+
+/** The service derives the inputs from the approved local copy. No request can inject a
+ * filesystem path or a proposed identity into this boundary.
+ */
+export class RecordingInputs {
+    private readonly observations = new Map<number, { track: RecordingObservations; hearing: Hearing; file: string }>();
+    readonly report: RecordingReport;
+
+    private constructor(private readonly request: Request) {
+        this.report = {
+            detector: request.engine.diarizer.id,
+            sampler: request.engine.sampler.id,
+            tracks: [],
+            unavailable: [],
+            hearings: [],
+        };
+    }
+    static async prepare(request: Request) {
+        const session = new RecordingInputs(request);
+        await session.measure();
+        return session;
+    }
+
+    private async measure() {
+        const { opened, inputs, engine, signal } = this.request;
+        signal?.throwIfAborted();
+        const audio = recordSourceAudio(inputs.record);
+        const { unavailable } = this.report;
+        if (!audio || !inputs.measuredLines?.length) {
+            unavailable.push("no preserved source or timed speech");
+            return;
+        }
+        if (engine.requiresClockMeasurements) {
+            unavailable.push("independent clock measurements required");
+            return;
+        }
+        if (
+            engine.diarizer.needsProjection &&
+            (!existsSync(EMBEDDING_MODEL.file) || !existsSync(SEGMENTATION_MODEL.file))
+        ) {
+            unavailable.push("missing local speech models");
+            return;
+        }
+        const calibration = (await opened.energy()).calibration;
+        let layout = calibration?.layout ?? inputs.record.evidence?.channels?.layout;
+        const verified = layout !== undefined && layout !== "unknown";
+        if (!verified && calibration && calibration.segments.mic >= 20 && !calibration.segments.system) {
+            // The source order can support an anonymous listening lead only.
+            const declared = (await opened.linked()).source.sourceLayout;
+            const left = calibration.micMedian;
+            if (declared && left !== undefined && (declared === "left-mic" ? left >= 0.9 : left <= 0.1)) {
+                layout = declared;
+            }
+        }
+        const pieces = audio.pieces ?? [{ ...audio, offsetMs: 0, layout }];
+        let seconds = 0;
+        for (const [index, piece] of pieces.entries()) {
+            signal?.throwIfAborted();
+            if (!piece.layout || piece.layout === "unknown") {
+                unavailable.push("unknown physical channel layout");
+                continue;
+            }
+            const until = (pieces[index + 1]?.offsetMs ?? Infinity) / 1000;
+            const bound = { ...piece, until, verified: audio.pieces ? true : verified };
+            let stage = "probe";
+            try {
+                const probe = await probeAudio(piece.path, { signal });
+                seconds += probe.durationSec;
+                if (probe.channels !== 2 || probe.tracks !== 1 || !probe.durationSec || seconds > maxSec) {
+                    unavailable.push("unsupported recording format or duration");
+                    continue;
+                }
+                stage = "hash";
+                if ((await sha256FileAsync(piece.path, { signal })) !== piece.sha256) {
+                    throw new Error("Unverified recording");
+                }
+                for (const seat of ["mic", "call"] as const) {
+                    const channel = channelForSeat({ seat, layout: piece.layout });
+                    if (channel !== undefined) {
+                        stage = seat;
+                        await this.measureChannel(bound, seat, channel);
+                    }
+                }
+                if ((await sha256FileAsync(piece.path, { signal })) !== piece.sha256) {
+                    throw new Error("Recording changed");
+                }
+            } catch (error) {
+                signal?.throwIfAborted();
+                this.observations.clear();
+                this.report.hearings = [];
+                this.report.tracks = [];
+                unavailable.push(
+                    `source unreadable or changed during ${stage} (${error instanceof Error ? error.name : "unknown"})`
+                );
+                return;
+            }
+        }
+        this.report.hearings.sort((a, b) => a.index - b.index);
+    }
+
+    private async measureChannel(piece: LocalSource, seat: Seat, channel: 0 | 1) {
+        const { engine, inputs, signal } = this.request;
+        const zeroSec = piece.offsetMs / 1000;
+        const lines = inputs.measuredLines!.filter(
+            (line) => line.startSec >= zeroSec && line.endSec <= piece.until && channelFor(line).side === seat
+        );
+        if (!lines.length) {
+            return;
+        }
+        const { clock, pcm, clamped, sampleCount } = await decodeTrack(piece, seat, channel, signal);
+        const capture = engine.diarizer.needsProjection
+            ? []
+            : lines.flatMap((line) => {
+                  const span = transcriptToSamples(clock, { fromSec: line.startSec, toSec: line.endSec });
+                  return span && line.liveVoiceId !== undefined ? [{ ...span, group: String(line.liveVoiceId) }] : [];
+              });
+        const models = {
+            embedding: EMBEDDING_MODEL.file,
+            segmentation: SEGMENTATION_MODEL.file,
+            wespeaker: join(DIARIZE_MODEL_DIR, "wespeaker_en_voxceleb_resnet34_LM.onnx"),
+        };
+        const route = await scope
+            .measureAsync("detect.recording", () =>
+                engine.detectRoute({
+                    request: { pcm, models, lines: capture, timeoutMs: 240000, capture: this.request.capture },
+                    signal,
+                })
+            )
+            .catch((error) => {
+                signal?.throwIfAborted();
+                if (error instanceof Error && error.message.startsWith("Turn comparison unavailable:")) {
+                    this.report.unavailable.push(
+                        `${seat} detector returned ${error.message.slice("Turn comparison unavailable: ".length)}`
+                    );
+                    return undefined;
+                }
+                throw error;
+            });
+        if (!route) {
+            return;
+        }
+        const observation = new RecordingObservations({
+            pcm,
+            clock,
+            route,
+            seat,
+            verified: piece.verified && engine.diarizer.needsProjection,
+        });
+        this.report.tracks.push({
+            side: seat,
+            revision: observation.revision,
+            seconds: sampleCount / rate,
+            clamped,
+            verified: piece.verified,
+        });
+        using _selection = scope.section("select.recording");
+        for (const line of lines) {
+            const echo = seat === "mic" && ((line.echoOfCall ?? 0) >= 0.5 || (line.echo ?? 0) >= 0.5);
+            const hearing = observation.observe(
+                { index: line.index, fromSec: line.startSec, toSec: line.endSec },
+                engine.sampler,
+                echo
+            );
+            if (!hearing) {
+                continue;
+            }
+            this.report.hearings.push(hearing);
+            if (inputs.record.project && hearing.verified && hearing.kind === "single") {
+                this.observations.set(line.index, { track: observation, hearing, file: piece.path });
+            }
+        }
+    }
+
+    async labelReader() {
+        const { opened, engine, signal } = this.request;
+        if (!this.observations.size) {
+            return async () => [];
+        }
+        const encoder = installedVoiceWindowEncoder();
+        if (encoder.kind !== "ok") {
+            this.report.unavailable.push("no installed identity encoder");
+            return async () => [];
+        }
+        const evidence: SamplingEvidence = {
+            encoder: encoder.value,
+            requestFor: (line, slice) => {
+                const row = this.observations.get(line.index);
+                if (
+                    !row ||
+                    row.file !== slice.path ||
+                    row.hearing.side !== line.seat ||
+                    row.hearing.fromSec !== line.fromSec ||
+                    row.hearing.toSec !== line.toSec
+                ) {
+                    return undefined;
+                }
+                const input = row.track.input(line, false);
+                return input ? { input, clock: row.track.clock } : undefined;
+            },
+        };
+        return engine.recordingReader({ sound: await opened.sound(), evidence, signal });
+    }
+}
