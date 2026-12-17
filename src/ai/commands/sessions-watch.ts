@@ -1,17 +1,23 @@
 import type { SessionsFilterFlags, WatchRunFlags } from "@app/ai/lib/sessions/watch/args";
-import { WATCH_REPLY_MODES, type WatchReplyMode } from "@app/ai/lib/sessions/watch/format";
 import {
     DEFAULT_WATCH_WINDOW,
+    RUN_STATE_PREFIX,
+    WATCH_REPLY_MODES,
     WATCH_SOURCES,
     type WatchEvent,
     type WatchOrigin,
+    type WatchReplyMode,
 } from "@app/ai/lib/sessions/watch/types";
-import { RUN_STATE_PREFIX, type WatchStreamLine } from "@app/ai/lib/sessions/watch/watch";
+import type { WatchStreamLine } from "@app/ai/lib/sessions/watch/watch";
+import { ACCOUNT_PROVIDER_ALIASES } from "@genesiscz/utils/ai/providers/alias-list";
+import { isInteractive, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { asResult } from "@genesiscz/utils/cli/result";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { parseDuration } from "@genesiscz/utils/format";
 import { logger, out } from "@genesiscz/utils/logger";
+import * as p from "@genesiscz/utils/prompts/p";
 import { clipOneLine } from "@genesiscz/utils/string";
 import type { Command } from "commander";
 import pc from "picocolors";
@@ -26,11 +32,70 @@ function withFilterFlags(command: Command): Command {
             "Sessions whose newest record of any kind is this recent, or whose process runs",
             DEFAULT_WATCH_WINDOW
         )
-        .option("--provider <list>", "Only these providers, comma-separated: claude, codex, grok")
+        .option("--provider [list]", "Only these providers, comma-separated: claude, codex, grok")
         .option("--exclude-host <list>", "Leave out sessions hosted by these apps, comma-separated (t3)")
         .option("--include-host <list>", "Only these hosts, comma-separated; none = a terminal, cmux or an IDE")
         .option("--exclude-session <list>", "Leave out these session ids or prefixes (6+ characters), comma-separated")
-        .option("--source <kind>", `Where the session list comes from: ${WATCH_SOURCES.join(", ")}`, "auto");
+        .option("--source [kind]", `Where the session list comes from: ${WATCH_SOURCES.join(", ")}`, "auto");
+}
+
+/** The commander values of the closed-set flags: a string, or true for a flag given with no value. */
+interface ClosedFlags {
+    provider?: string | boolean;
+    source?: string | boolean;
+    reply?: string | boolean;
+    format?: string | boolean;
+}
+
+/**
+ * `--provider`, `--source`, `--reply` and `--format` as values. A flag with no value lets a terminal pick (several
+ * providers at once); without a terminal, or with an unknown value, the values print with a filled command, exit
+ * code 1 and null (stop). An unknown provider in a comma list is left to `sessionsFilter`, which names it.
+ */
+async function closedFlagValues(
+    flags: ClosedFlags,
+    verb: string[]
+): Promise<{
+    provider: string | undefined;
+    source: string | undefined;
+    reply: string | undefined;
+    format: string | undefined;
+} | null> {
+    const tool = `tools ai ${verb.join(" ")}`;
+    let provider = typeof flags.provider === "string" ? flags.provider : undefined;
+
+    if (flags.provider === true) {
+        if (!isInteractive()) {
+            out.printlnErr(suggestEnumFlag(tool, "--provider", ACCOUNT_PROVIDER_ALIASES, { subcommand: verb }));
+            process.exitCode = 1;
+            return null;
+        }
+
+        const picked = await p.multiselect({
+            message: "--provider values",
+            options: ACCOUNT_PROVIDER_ALIASES.map((value) => ({ value, label: value })),
+            required: true,
+        });
+
+        if (p.isCancel(picked)) {
+            process.exitCode = 1;
+            return null;
+        }
+
+        provider = picked.join(",");
+    }
+
+    const pick = (flag: string, given: unknown, values: readonly string[]) =>
+        pickEnumFlag({ tool, subcommand: verb, flag, given, values });
+    const source = await pick("--source", flags.source, WATCH_SOURCES);
+    const reply = flags.reply === undefined ? undefined : await pick("--reply", flags.reply, WATCH_REPLY_MODES);
+    const format = flags.format === undefined ? undefined : await pick("--format", flags.format, ["line", "jsonl"]);
+
+    if (source === null || reply === null || format === null) {
+        return null;
+    }
+
+    return { provider, source, reply, format };
 }
 
 function failWith(error: unknown): void {
@@ -72,14 +137,20 @@ function registerActive(sessions: Command): void {
             )
     )
         .option("--json", "Print { generatedAt, origin, sinceMs, sessions }")
-        .option("--reply <mode>", `How much of each last reply to show: ${WATCH_REPLY_MODES.join(", ")}`, "full")
-        .action(async (flags: SessionsFilterFlags & { json?: boolean; reply: string }) => {
+        .option("--reply [mode]", `How much of each last reply to show: ${WATCH_REPLY_MODES.join(", ")}`, "full")
+        .action(async (given: Omit<SessionsFilterFlags, keyof ClosedFlags> & ClosedFlags & { json?: boolean }) => {
             try {
+                const closed = await closedFlagValues(given, ["sessions", "active"]);
+                if (!closed) {
+                    return;
+                }
+
+                const flags: SessionsFilterFlags & { json?: boolean } = { ...given, ...closed };
                 const { activeSessionsResult, filterArgv, sessionsFilter } = await import(
                     "@app/ai/lib/sessions/watch/args"
                 );
                 const filter = sessionsFilter(flags);
-                const reply = replyMode(flags.reply);
+                const reply = replyMode(closed.reply ?? "full");
 
                 if (flags.json) {
                     const { hubServerFirst } = await import("@app/hub/server/first");
@@ -116,10 +187,7 @@ function registerActive(sessions: Command): void {
         });
 }
 
-interface WatchFlags extends WatchRunFlags {
-    format: string;
-    reply: string;
-}
+type WatchFlags = Omit<WatchRunFlags, keyof ClosedFlags> & ClosedFlags;
 
 function registerWatch(sessions: Command): void {
     withFilterFlags(
@@ -133,13 +201,19 @@ function registerWatch(sessions: Command): void {
             "--state-id <id>",
             "Remember what this watch already printed, so a re-armed watch prints no snapshot again, only new sessions"
         )
-        .option("--batch <n>", "Event lines per flush after the snapshot; the rest follow on the next tick", "10")
+        .option("--batch <n>", "Event lines per flush after the snapshot; the rest follow one flush a second", "10")
         .option("--tick <dur>", "How often the sessions are read", "2s")
         .option("--until <dur>", "Stop after this long (default: until killed)")
-        .option("--format <kind>", "line (for people and agents) or jsonl (one event object per line)", "line")
-        .option("--reply <mode>", `How much of each reply to show: ${WATCH_REPLY_MODES.join(", ")}`, "full")
-        .action(async (flags: WatchFlags) => {
+        .option("--format [kind]", "line (for people and agents) or jsonl (one event object per line)", "line")
+        .option("--reply [mode]", `How much of each reply to show: ${WATCH_REPLY_MODES.join(", ")}`, "full")
+        .action(async (given: WatchFlags) => {
             try {
+                const closed = await closedFlagValues(given, ["sessions", "watch"]);
+                if (!closed) {
+                    return;
+                }
+
+                const flags = { ...given, ...closed, format: closed.format ?? "line" };
                 const [
                     { watchRunSettings, watchStreamArgv },
                     { renderEvent },
@@ -153,13 +227,12 @@ function registerWatch(sessions: Command): void {
                 ]);
                 // Without --state-id the run still gets one for its own life, so the server's loop and this process's
                 // fallback share one memory and a server restart prints no second snapshot.
-                const watchFlags = { ...flags, stateId: flags.stateId ?? runStateId() };
+                const watchFlags: WatchRunFlags = { ...flags, stateId: flags.stateId ?? runStateId() };
                 const settings = watchRunSettings(watchFlags);
-                const reply = replyMode(flags.reply);
-
-                if (flags.format !== "line" && flags.format !== "jsonl") {
-                    throw new Error(`--format takes line or jsonl, not "${flags.format}"`);
-                }
+                const reply = replyMode(flags.reply ?? "full");
+                // One --until for the whole run: a reconnect or the local fallback gets only the time that is left.
+                const deadline = settings.untilMs > 0 ? Date.now() + settings.untilMs : undefined;
+                const timeLeft = (): number | undefined => (deadline === undefined ? undefined : deadline - Date.now());
 
                 const color = flags.format === "line" && colorOn();
                 const show = (item: WatchStreamLine, viaServer: boolean): string => {
@@ -169,11 +242,12 @@ function registerWatch(sessions: Command): void {
 
                     return renderEvent(item, { reply, color });
                 };
-                // A reconnect to a restarted server repeats the source line; print it only when it changes.
+                // A reconnect to a restarted server repeats the source line (or its jsonl record); print it only when it
+                // changes.
                 let lastSource: string | undefined;
                 const print = (all: string[]) => {
                     const lines = all.filter((line) => {
-                        if (!line.startsWith("[watch] source:")) {
+                        if (!line.startsWith("[watch] source:") && !line.startsWith('{"origin":')) {
                             return true;
                         }
 
@@ -194,12 +268,22 @@ function registerWatch(sessions: Command): void {
                         // A server that drains for new code is answered by its successor within seconds: after a
                         // restart the watch waits for it (5 tries, 2 s apart) before it runs the loop here.
                         let afterRestart = 0;
+                        // Only a stream that ended with its server may start the successor early; a missing server
+                        // keeps the five-minute limit on starts.
+                        let drained = false;
                         while (!signal.aborted) {
+                            const left = timeLeft();
+                            if (left !== undefined && left <= 0) {
+                                return;
+                            }
+
                             const end = await hubServerStreamFirst({
-                                argv: watchStreamArgv(watchFlags),
+                                argv: watchStreamArgv({
+                                    ...watchFlags,
+                                    ...(left !== undefined ? { until: `${Math.ceil(left / 1_000)}s` } : {}),
+                                }),
                                 signal,
-                                // Every retry may start the successor: the five-minute limit holds back crashes only.
-                                afterDrain: afterRestart > 0,
+                                afterDrain: drained,
                                 onLine: (line) => {
                                     if (flags.format === "jsonl") {
                                         print([line]);
@@ -252,14 +336,17 @@ function registerWatch(sessions: Command): void {
                                 "watch stream ended with the server; following its successor"
                             );
                             afterRestart = 1;
+                            drained = true;
                         }
 
-                        if (signal.aborted) {
+                        const left = timeLeft();
+                        if (signal.aborted || (left !== undefined && left <= 0)) {
                             return;
                         }
 
                         await watchLib.runWatch({
                             ...settings,
+                            untilMs: left ?? 0,
                             signal,
                             write: (events, meta) => {
                                 if (flags.format === "jsonl") {
@@ -308,38 +395,41 @@ function registerCatchUp(sessions: Command): void {
                         throw new Error(`--max-chars takes a whole number of 50 or more, not "${flags.maxChars}"`);
                     }
 
-                    const picked = await pickSessionProvider(flags.provider, ["ai", "sessions", "catch-up", query]);
+                    const picked = await pickSessionProvider(flags.provider, ["sessions", "catch-up", query]);
                     if (!picked) {
                         return;
                     }
 
-                    const [{ resolveTranscript }, { transcriptEnvelope, transcriptTailEnvelope }] = await Promise.all([
+                    const [{ resolveTranscript }, { allTranscriptTurns, transcriptTailEnvelope }] = await Promise.all([
                         import("@genesiscz/utils/ai/transcripts/resolve"),
                         import("@genesiscz/utils/ai/transcripts/load"),
                     ]);
                     const resolved = await resolveTranscript(query, {}, picked.provider);
-                    const envelope =
-                        (await transcriptTailEnvelope(resolved, 400)) ??
-                        (await transcriptEnvelope(resolved, { offset: 0, limit: 100_000 }));
                     const cutoff = Date.now() - sinceMs;
-                    const messages = envelope.turns
+                    // Every turn since the cutoff: the end of the file as far back as it reaches, else the whole file.
+                    const turns =
+                        (await transcriptTailEnvelope(resolved, 0, { since: cutoff }))?.turns ??
+                        (await allTranscriptTurns(resolved));
+                    const clip = (text: string) => (text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text);
+                    const messages = turns
                         .filter((turn) => turn.role === "user" || turn.role === "assistant")
                         .filter((turn) => turn.text.trim() && !turn.parts?.some((part) => part.kind !== "user"))
-                        .filter((turn) => turn.at !== null && Date.parse(turn.at) >= cutoff)
-                        .map((turn) => ({ at: turn.at as string, role: turn.role, text: turn.text.trim() }));
+                        .flatMap((turn) =>
+                            turn.at !== null && Date.parse(turn.at) >= cutoff
+                                ? [{ at: turn.at, role: turn.role, text: clip(turn.text.trim()) }]
+                                : []
+                        );
 
                     if (flags.json) {
                         out.print(
-                            asResult({ sessionId: envelope.sessionId, since: new Date(cutoff).toISOString(), messages })
+                            asResult({ sessionId: resolved.sessionId, since: new Date(cutoff).toISOString(), messages })
                         );
                         return;
                     }
 
                     for (const message of messages) {
                         const who = message.role === "user" ? "you" : "agent";
-                        const text =
-                            message.text.length > maxChars ? `${message.text.slice(0, maxChars - 1)}…` : message.text;
-                        out.println(`── ${formatLocalDateTimeStamp(new Date(message.at))} ${who}\n${text}\n`);
+                        out.println(`── ${formatLocalDateTimeStamp(new Date(message.at))} ${who}\n${message.text}\n`);
                     }
 
                     if (messages.length === 0) {

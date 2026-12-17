@@ -1,16 +1,12 @@
 import { renderMarkdown } from "@genesiscz/utils/claude/terminal-markdown";
 import { clipOneLine } from "@genesiscz/utils/string";
 import pc from "picocolors";
-import type { WatchDecisionView, WatchEvent, WatchEventKind, WatchSessionView } from "./types";
+import type { WatchDecisionView, WatchEvent, WatchEventKind, WatchReplyMode, WatchSessionView } from "./types";
 
 /** A decision as the watch shows it: the session tag first, so DECISION 1 of two sessions never reads the same. */
 export function decisionRef(tag: string, decision: Pick<WatchDecisionView, "number">): string {
     return `${tag}-D${decision.number}`;
 }
-
-/** How much of a reply an event shows: all of it under the head, or one clipped line. */
-export type WatchReplyMode = "full" | "line";
-export const WATCH_REPLY_MODES: readonly WatchReplyMode[] = ["full", "line"];
 
 export interface RenderOptions {
     now?: number;

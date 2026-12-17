@@ -7,11 +7,13 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
-import { activeSessions, agentLastText, decisionOutcome, type SelectOptions } from "./active";
+import { activeSessions, agentLastText, closedSessions, decisionOutcome, type SelectOptions } from "./active";
 import { screenDialog } from "./dialog";
 import { readWatchSource, type WatchSource } from "./source";
 import {
     emptyWatchState,
+    isWatchStateId,
+    RUN_STATE_PREFIX,
     type WatchAgentView,
     type WatchDecisionOutcome,
     type WatchDecisionView,
@@ -82,11 +84,18 @@ export function diffTick({
         const event = (partial: Omit<WatchEvent, "at" | "tag" | "session">) =>
             events.push({ ...partial, at: now, tag: known.tag, session: view });
         const hash = textHash(view.lastText);
+        // A new turn opened: the prompt that opened it is read after the diff (`withPrompts`). Without one (a state file
+        // from before, or a turn the transcript does not date) the session only says it works again.
+        const prompted =
+            known.turnStartedAt !== undefined &&
+            view.turnStartedAt !== null &&
+            view.turnStartedAt !== known.turnStartedAt;
 
+        // Two turns in a row can end with the same reply ("Done."): the new turn start tells the second one apart.
         if (
             view.state === "waiting-for-you" &&
             view.lastText &&
-            (known.state !== view.state || hash !== known.textHash)
+            (known.state !== view.state || hash !== known.textHash || prompted)
         ) {
             event({ kind: "turn-end", text: view.lastText });
         }
@@ -137,13 +146,6 @@ export function diffTick({
             }
         }
 
-        // A new turn opened: the prompt that opened it is read after the diff (`withPrompts`). Without one (a state file
-        // from before, or a turn the transcript does not date) the session only says it works again.
-        const prompted =
-            known.turnStartedAt !== undefined &&
-            view.turnStartedAt !== null &&
-            view.turnStartedAt !== known.turnStartedAt;
-
         if (prompted) {
             event({ kind: "prompt" });
         } else if (view.state === "working" && known.state !== "working" && known.state !== "stalled") {
@@ -156,16 +158,52 @@ export function diffTick({
     return { events, state: next };
 }
 
-/** The state id a watch without `--state-id` gets for its own life; its file lives in the system temp folder. */
-export const RUN_STATE_PREFIX = "run-";
-
+/** The checkpoint file of a state id; an id with another character is refused, never folded into another id's file. */
 export function watchStatePath(stateId: string): string {
-    const safe = stateId.replace(/[^\w.-]/g, "_");
-    if (safe.startsWith(RUN_STATE_PREFIX)) {
-        return join(tmpdir(), "genesis-tools-sessions-watch", `${safe}.json`);
+    if (!isWatchStateId(stateId)) {
+        throw new Error(`--state-id takes letters, digits, "_", "." and "-" only, not "${stateId}"`);
     }
 
-    return join(toolDataDir("ai", "sessions-watch"), `${safe}.json`);
+    if (stateId.startsWith(RUN_STATE_PREFIX)) {
+        return join(tmpdir(), "genesis-tools-sessions-watch", `${stateId}.json`);
+    }
+
+    return join(toolDataDir("ai", "sessions-watch"), `${stateId}.json`);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** One session's memory as the diff reads it; `turnStartedAt` may be absent (a file from before prompts). */
+function isSessionMemory(value: unknown): value is WatchSessionMemory {
+    return (
+        isRecord(value) &&
+        typeof value.tag === "string" &&
+        typeof value.state === "string" &&
+        typeof value.textHash === "string" &&
+        (value.questionKey === null || typeof value.questionKey === "string") &&
+        typeof value.live === "boolean" &&
+        isRecord(value.agents) &&
+        Array.isArray(value.decisions) &&
+        value.decisions.every((id) => typeof id === "string") &&
+        (value.turnStartedAt === undefined || value.turnStartedAt === null || typeof value.turnStartedAt === "number")
+    );
+}
+
+/** A checkpoint whose counter is a positive whole number and whose entries the diff can read. */
+function isWatchState(value: unknown): value is WatchState {
+    return (
+        isRecord(value) &&
+        value.version === 1 &&
+        typeof value.nextTag === "number" &&
+        Number.isSafeInteger(value.nextTag) &&
+        value.nextTag > 0 &&
+        isRecord(value.sessions) &&
+        Object.values(value.sessions).every(isSessionMemory) &&
+        (value.pending === undefined ||
+            (Array.isArray(value.pending) && value.pending.every((event) => isRecord(event) && isWatchEvent(event))))
+    );
 }
 
 export function loadWatchState(path: string | undefined): { state: WatchState; fresh: boolean } {
@@ -174,10 +212,12 @@ export function loadWatchState(path: string | undefined): { state: WatchState; f
     }
 
     try {
-        const parsed = SafeJSON.parse(readFileSync(path, "utf8"), { strict: true }) as WatchState;
-        if (parsed?.version === 1 && parsed.sessions) {
+        const parsed: unknown = SafeJSON.parse(readFileSync(path, "utf8"), { strict: true });
+        if (isWatchState(parsed)) {
             return { state: parsed, fresh: false };
         }
+
+        log.warn({ path }, "watch state has another shape; starting a new one");
     } catch (err) {
         log.warn({ err, path }, "watch state unreadable; starting a new one");
     }
@@ -200,17 +240,26 @@ export interface RunWatchOptions extends Omit<SelectOptions, "now"> {
 /**
  * The watch loop. Each tick reads the shared session roster (the widget's live roster when it runs, else a cold read
  * reused for 15 s), builds the views of the selected sessions and turns the change into events. The snapshot of a
- * new watch prints whole at once; later events print at most `batch` per flush, the rest on the next tick. With a
- * state id the memory is saved after each tick, so a re-armed watch prints no snapshot again, only the sessions it
- * has not seen.
+ * new watch prints whole at once; later events print at most `batch` per flush, one flush a second, and the roster
+ * is read again only once they are all out. With a state id the memory and the events not yet written are saved after
+ * each flush, so a re-armed watch prints no snapshot again, only the sessions it has not seen and the events the last
+ * one did not write.
  */
 export async function runWatch(options: RunWatchOptions): Promise<void> {
     const path = options.stateId ? watchStatePath(options.stateId) : undefined;
     const loaded = loadWatchState(path);
-    let state = loaded.state;
+    const { pending = [], ...remembered } = loaded.state;
+    let state: WatchState = remembered;
     let fresh = loaded.fresh;
-    const queue: WatchEvent[] = [];
+    // The checkpoint counted these as told when the last watch stopped before it wrote them: they go first.
+    const queue: WatchEvent[] = [...pending];
     const startedAt = Date.now();
+    const save = (): void => {
+        if (path) {
+            atomicWriteFileSync(path, SafeJSON.stringify({ ...state, pending: queue }, { strict: true }));
+        }
+    };
+    const expired = (): boolean => options.untilMs > 0 && Date.now() - startedAt >= options.untilMs;
     let scanned: { at: number; source: WatchSource } | undefined;
     let lastOrigin: WatchOrigin | undefined;
     const dialogs = new Map<string, ScreenDialog | null>();
@@ -231,9 +280,13 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
         }
 
         const views = activeSessions({ ...options, source, now });
+        const shown = new Set(views.map((view) => view.sessionId));
+        const gone = Object.entries(state.sessions)
+            .filter(([sessionId, memory]) => memory.live && !shown.has(sessionId))
+            .map(([sessionId]) => sessionId);
         const diff = diffTick({
             state,
-            views,
+            views: [...views, ...closedSessions({ ...options, source, now, sessionIds: gone })],
             now,
             fresh,
             agentText: (agent) => agentLastText(agent, now),
@@ -253,20 +306,27 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
             options.write(flushed, { origin: source.origin, originChanged });
         }
 
-        if (path) {
-            atomicWriteFileSync(path, SafeJSON.stringify(state, { strict: true }));
+        save();
+
+        // The backlog drains before the roster is read again, so a busy tick never grows it.
+        while (queue.length > 0 && !options.signal.aborted && !expired()) {
+            await Bun.sleep(Math.min(1_000, options.tickMs));
+            options.write(queue.splice(0, options.batch), { origin: source.origin, originChanged: false });
+            save();
         }
 
-        if (options.untilMs > 0 && now - startedAt >= options.untilMs) {
+        if (expired()) {
             break;
         }
 
-        await Bun.sleep(queue.length > 0 ? Math.min(1_000, options.tickMs) : options.tickMs);
+        await Bun.sleep(Math.max(0, now + options.tickMs - Date.now()));
     }
 
-    // The state file already counts these events as told: a watch that stops (a server drain, --until) prints them now.
-    if (queue.length > 0 && lastOrigin) {
+    // --until ended the watch: the rest prints now. A watch that was stopped (a server drain, Ctrl+C) leaves them in
+    // its checkpoint, so the watch that follows it writes them.
+    if (!options.signal.aborted && queue.length > 0 && lastOrigin) {
         options.write(queue.splice(0), { origin: lastOrigin, originChanged: false });
+        save();
     }
 }
 
@@ -287,19 +347,35 @@ async function withScreenDialogs(events: WatchEvent[], cache: Map<string, Screen
             continue;
         }
 
-        if (!cache.has(key)) {
-            cache.set(key, await screenDialog(event.session.sessionId));
+        // Two sessions can wait on a dialog with the same key (the same newest record time): each reads its own screen.
+        const cacheKey = `${event.session.sessionId} ${key}`;
+        if (!cache.has(cacheKey)) {
+            cache.set(cacheKey, await screenDialog(event.session.sessionId));
         }
 
-        const dialog = cache.get(key);
+        const dialog = cache.get(cacheKey);
         if (dialog) {
             event.dialog = dialog;
         }
     }
 }
 
-/** How much earlier than the turn's first record its prompt may be stamped (clocks of two writers). */
+/** How far from the turn's first record its prompt may be stamped (clocks of two writers). */
 const PROMPT_SLACK_MS = 5_000;
+
+/**
+ * Whether the prompt stamped `promptAt` opened the turn that started at `openedAt`. An older prompt (a task result or
+ * an agent's message opened the turn) and a newer one (the next turn already started) are not this turn's; neither is
+ * a prompt without a time.
+ */
+export function promptOpensTurn(promptAt: number, openedAt: number | null): boolean {
+    return (
+        openedAt !== null &&
+        Number.isFinite(promptAt) &&
+        promptAt >= openedAt - PROMPT_SLACK_MS &&
+        promptAt <= openedAt + PROMPT_SLACK_MS
+    );
+}
 
 /** A `prompt` event gets the prompt in the user's own words (a harness delivery or a summary is skipped). */
 async function withPrompts(events: WatchEvent[]): Promise<void> {
@@ -312,11 +388,11 @@ async function withPrompts(events: WatchEvent[]): Promise<void> {
                         kind: event.session.provider,
                         transcriptPath: event.session.filePath,
                     });
-                    // The newest own prompt may be older than this turn: a task result or an agent's message opened
-                    // it. Then it is no prompt, and an older prompt must not read as a new one.
-                    const opened = event.session.turnStartedAt;
+                    // The newest own prompt may belong to another turn: an older one (a task result or an agent's
+                    // message opened this turn) or a newer one (the next turn started before this read). Only a prompt
+                    // stamped at this turn's start is told; otherwise the session only says it works again.
                     const at = prompt?.at ? Date.parse(prompt.at) : Number.NaN;
-                    if (prompt && (opened === null || !Number.isFinite(at) || at >= opened - PROMPT_SLACK_MS)) {
+                    if (prompt && promptOpensTurn(at, event.session.turnStartedAt)) {
                         event.text = prompt.text;
                         return;
                     }

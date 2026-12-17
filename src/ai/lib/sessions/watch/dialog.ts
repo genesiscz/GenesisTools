@@ -81,7 +81,9 @@ export type ScreenAnswerOutcome =
  * Press one option of the dialog on a Claude session's screen, the way `tools claude cmux send --option` presses a
  * recorded question (the option's digit). It presses only while Claude Code's registry says a dialog is open, the
  * screen shows one, and its fingerprint is `expected`: a dialog that changed since it was shown gets no key. The
- * screen is read again afterwards, so the caller sees whether the dialog went away.
+ * input transport reads the screen once more right before the key goes out (`expect`), after its own guards, so a
+ * dialog answered or replaced at the terminal in the meantime is refused there. The screen is read again afterwards,
+ * so the caller sees whether the dialog went away.
  */
 export async function answerScreenDialog({
     sessionId,
@@ -130,7 +132,18 @@ export async function answerScreenDialog({
     }
 
     const presses = keys.select(index).map((press) => ("key" in press ? press.key : { text: press.text }));
-    const pressed = await sendToSession({ sessionId, keys: presses, force: true, provider: "claude" });
+    const pressed = await sendToSession({
+        sessionId,
+        keys: presses,
+        force: true,
+        provider: "claude",
+        expect: async () => {
+            const now = await screenDialog(sessionId);
+            return now?.fingerprint === expected
+                ? { ok: true }
+                : { ok: false, reason: `the dialog changed (now ${now?.fingerprint ?? "none"}); nothing was pressed` };
+        },
+    });
     if (!pressed.delivered) {
         return { kind: "refused", reason: `the key did not reach the session: ${pressed.reason}`, dialog };
     }
