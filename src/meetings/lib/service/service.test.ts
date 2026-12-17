@@ -3563,6 +3563,10 @@ describe("the Meetings service's connections", () => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), "mtg-code-")));
         const loaded = join(root, "loaded.ts");
         writeFileSync(loaded, "export const loaded = 1;\n");
+        // File timestamps retain fractions of a millisecond. A just-written file can
+        // otherwise look newer than the integer startup time before we simulate the edit.
+        const earlier = new Date(Date.now() - 60_000);
+        utimesSync(loaded, earlier, earlier);
         await import(loaded);
         const { store, linkedSource } = scratchStore();
         const dir = serviceDir();
