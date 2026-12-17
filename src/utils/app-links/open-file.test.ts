@@ -3,6 +3,7 @@ import { genesisMdHandlerPath, genesisMdLink, hasGenesisMdHandler, openFileTarge
 import {
     absolutePath,
     fillPathLink,
+    isAbsolutePath,
     openerLink,
     type PathOpenerFact,
     pathKind,
@@ -83,6 +84,17 @@ describe("path links", () => {
         expect(pathTarget("C:\\repo\\a.ts")).toEqual({ path: "C:\\repo\\a.ts" });
         expect(pathTarget("https://example.com/a.md#L3")).toBeNull();
         expect(pathTarget("mailto:alice@example.com")).toBeNull();
+        // A file URL's path is decoded once; a plain path keeps its "%" as written.
+        expect(pathTarget("file:///repo/Weekly%20plan.md#L4")).toEqual({ path: "/repo/Weekly plan.md", line: 4 });
+        expect(pathTarget("file:///repo/a%2312.md")).toEqual({ path: "/repo/a#12.md" });
+        expect(pathTarget("file:///repo/%E0%A4%A.md")).toBeNull();
+        expect(pathTarget("/repo/Weekly%20plan.md")).toEqual({ path: "/repo/Weekly%20plan.md" });
+        // A drive path as the path of a file URL, and as the stored form of a file link ("/C:/a#L40").
+        expect(pathTarget("file:///C:/repo/a.ts#L40")).toEqual({ path: "C:/repo/a.ts", line: 40 });
+        expect(pathTarget("/C:/repo/a.ts#L40")).toEqual({ path: "C:/repo/a.ts", line: 40 });
+        expect(isAbsolutePath("\\\\server\\share\\a.md")).toBe(true);
+        expect(isAbsolutePath("C:/repo/a.ts")).toBe(true);
+        expect(isAbsolutePath("src\\a.ts")).toBe(false);
         expect(pathTarget("  ")).toBeNull();
     });
 

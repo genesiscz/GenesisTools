@@ -45,8 +45,11 @@ export interface TextLinkOptions {
  * A file at a line as a target of its own: the whole path and "#L<line>". The reader opens it with the opener of its
  * own choice (`tools work openers`; the dashboard's BackendLink), so the store names the file and no app.
  */
-function pathFileLink(path: string, line: number): string {
-    return `${path}#L${line}`;
+export function pathFileLink(path: string, line: number): string {
+    // A drive path ("C:\\a") would read as a link of the scheme "c:", which markdown drops: it goes as the path part of
+    // a file URL ("/C:/a"), which `pathTarget` reads back to the drive path.
+    const written = /^[a-z]:[/\\]/i.test(path) ? `/${path.replaceAll("\\", "/")}` : path;
+    return `${written}#L${line}`;
 }
 
 async function cached(key: string, now: number, ask: () => Promise<string | null>): Promise<string | null> {

@@ -15,6 +15,7 @@ import { gripReach } from "@genesiscz/utils/ui/components/reading-column";
 import { dropWords } from "@genesiscz/utils/ui/vitrinka/core/drag";
 import type { Change } from "@genesiscz/utils/work/model/change";
 import type { Actor, ItemId, Reference } from "@genesiscz/utils/work/model/item";
+import { OPEN_STATES } from "@genesiscz/utils/work/model/vocab";
 import { Timeline } from "@ui/arc/timeline/timeline";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -649,15 +650,26 @@ describe("detail layout helpers", () => {
 });
 
 describe("the tree under an item's Children heading", () => {
-    /** A node by its path from the item ("epic>a>a1"), with its state and what hangs below it (all, open). */
+    /**
+     * A node by its path from the item ("epic>a>a1"), with its state and the states of what hangs below it, counted
+     * as the store's rollup counts them (`total`, `open` and one count per state).
+     */
     const at = (
         path: string,
         title: string,
-        state: TreeNode["state"] = "open",
-        below: [number, number] = [0, 0],
-        via: TreeNode["via"] = "parent"
+        {
+            state = "open",
+            below = {},
+            via = "parent",
+        }: {
+            state?: TreeNode["state"];
+            below?: Partial<Record<TreeNode["state"], number>>;
+            via?: TreeNode["via"];
+        } = {}
     ): TreeNode => {
         const refs = path.split(">");
+        const open = OPEN_STATES.reduce((sum, name) => sum + (below[name] ?? 0), 0);
+        const total = Object.values(below).reduce((sum, n) => sum + (n ?? 0), 0);
 
         return {
             key: path,
@@ -667,19 +679,19 @@ describe("the tree under an item's Children heading", () => {
             depth: refs.length - 1,
             above: refs.at(-2) ?? null,
             via: refs.length === 1 ? "root" : via,
-            rollup: { total: below[0], open: below[1], states: {} },
+            rollup: { total, open, states: below },
         };
     };
     const nodes: TreeNode[] = [
-        at("epic", "Probe epic", "open", [7, 4]),
-        at("epic>a", "Alpha", "open", [3, 2]),
+        at("epic", "Probe epic", { below: { open: 4, done: 2, dropped: 1 } }),
+        at("epic>a", "Alpha", { below: { open: 2, done: 1 } }),
         // A closed row with an open item below it.
-        at("epic>a>a1", "Alpha one", "done", [1, 1]),
+        at("epic>a>a1", "Alpha one", { state: "done", below: { open: 1 } }),
         at("epic>a>a1>x", "Deep leaf"),
         at("epic>a>a2", "Alpha two"),
-        at("epic>b", "Beta", "done"),
-        at("epic>c", "Gamma", "open", [1, 0]),
-        at("epic>c>c1", "Gamma one", "dropped"),
+        at("epic>b", "Beta", { state: "done" }),
+        at("epic>c", "Gamma", { below: { dropped: 1 } }),
+        at("epic>c>c1", "Gamma one", { state: "dropped" }),
     ];
     const ask = { levels: 2, closed: true, find: "", opened: {} } as const;
     /** The shown rows as lines: two spaces per level, then the ref. */
@@ -721,7 +733,7 @@ describe("the tree under an item's Children heading", () => {
             open: false,
             rows: 0,
         });
-        expect(alpha.progress).toEqual({ closed: 1, done: 0, total: 3, share: 1 / 3 });
+        expect(alpha.progress).toEqual({ closed: 1, done: 1, total: 3, share: 1 / 3 });
         expect({ below: beta.below, progress: beta.progress }).toEqual({ below: 0, progress: null });
     });
 
@@ -776,7 +788,7 @@ describe("the tree under an item's Children heading", () => {
         // The store lists the slots of a row before its children.
         const withSlot = [
             ...nodes.slice(0, 2),
-            at("epic>a>t1", "A task in a slot", "open", [0, 0], "member"),
+            at("epic>a>t1", "A task in a slot", { via: "member" }),
             ...nodes.slice(2),
         ];
         expect(siblingRefs(withSlot, "a")).toEqual(["a1", "a2"]);

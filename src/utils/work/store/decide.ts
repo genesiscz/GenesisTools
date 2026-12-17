@@ -121,6 +121,12 @@ export type WorkCommand =
           parent?: string | null;
           before?: string;
           after?: string;
+          /**
+           * The parent the caller saw the item (and, without `parent`, its `before`/`after` neighbours) under; null
+           * for the top level. A tree read before another client moved one of them is refused (MOVE_STALE), so a
+           * reorder never lands under a parent the caller did not see.
+           */
+          ifParent?: string | null;
           /** Moves the item and its whole subtree to this project. */
           project?: string;
           ifRev?: number;
@@ -1170,6 +1176,11 @@ function decideMove(cmd: Extract<WorkCommand, { verb: "move" }>, view: StoreView
 
     const item = resolved.item;
     const changes: NewChange[] = [];
+    const stale = staleMove(cmd, view, item.id);
+
+    if (stale !== null) {
+        return stale;
+    }
 
     if (cmd.project !== undefined && cmd.project.trim() !== item.project) {
         if (item.type === "handoff" || slotsOf(view, resolved).length > 0) {
@@ -1271,6 +1282,39 @@ function decideMove(cmd: Extract<WorkCommand, { verb: "move" }>, view: StoreView
 
     const noop = changes.length === 0;
     return { ok: true, changes, legacy: [], items: [item.id], diagnostics: [], next: [], ...(noop ? { noop } : {}) };
+}
+
+/** The refusal of a move whose rows no longer sit under the parent the caller saw (`ifParent`), else null. */
+function staleMove(cmd: Extract<WorkCommand, { verb: "move" }>, view: StoreView, id: ItemId): Decision | null {
+    if (cmd.ifParent === undefined) {
+        return null;
+    }
+
+    let expected: ItemId | null = null;
+
+    if (cmd.ifParent !== null) {
+        const parent = view.resolve(cmd.ifParent);
+
+        if (parent === null) {
+            return notFound(cmd.ifParent);
+        }
+
+        expected = parent.item.id;
+    }
+
+    const neighbours = cmd.parent === undefined ? [cmd.after, cmd.before] : [];
+    const rows = [id, ...neighbours.flatMap((ref) => (ref === undefined ? [] : [view.resolve(ref)?.item.id ?? ref]))];
+    const moved = rows.find((row) => view.parentOf(row) !== expected);
+
+    if (moved === undefined) {
+        return null;
+    }
+
+    return fail(
+        "MOVE_STALE",
+        `${moved} no longer sits under ${cmd.ifParent ?? "the top level"}; read the tree again before you move it.`,
+        "ifParent"
+    );
 }
 
 function decideLink(cmd: Extract<WorkCommand, { verb: "link" | "unlink" }>, view: StoreView, env: WriteEnv): Decision {

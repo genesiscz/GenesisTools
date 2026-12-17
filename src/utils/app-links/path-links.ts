@@ -147,8 +147,21 @@ export interface PathTarget {
 
 const OTHER_SCHEME = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data|javascript|vbscript|blob|about):)/i;
 const FILE_SCHEME = /^file:\/\/(?:localhost)?/i;
+const DRIVE_IN_URL_PATH = /^\/[a-z]:[/\\]/i;
+
+/** The decoded path of a file URL, or null when its percent-encoding is broken (no path a file URL can name). */
+function decodedPath(encoded: string): string | null {
+    try {
+        return decodeURIComponent(encoded);
+    } catch {
+        return null;
+    }
+}
+
 /** "#L70", "#L70-L80" or "#70" after a path. */
 const LINE_FRAGMENT = /^(.+?)#L?(\d+)(?:-L?\d+)?$/;
+/** The fragment of a file URL that names a line: "#L70", "#L70-L80" or "#70". */
+const FRAGMENT_LINE = /^#L?(\d+)(?:-L?\d+)?$/;
 /** ":70", ":70:5" or ":70-80" after a path. */
 const LINE_SUFFIX = /^(.+?):(\d+)(?::\d+|-\d+)?$/;
 
@@ -160,9 +173,16 @@ export function pathTarget(raw: string): PathTarget | null {
     let text = raw.trim();
 
     if (FILE_SCHEME.test(text)) {
-        text = text.replace(FILE_SCHEME, "");
-    } else if (OTHER_SCHEME.test(text)) {
+        return fileUrlTarget(text.replace(FILE_SCHEME, ""));
+    }
+
+    if (OTHER_SCHEME.test(text)) {
         return null;
+    }
+
+    // A drive path written as the path of a file URL ("/C:/a"): the drive starts it.
+    if (DRIVE_IN_URL_PATH.test(text)) {
+        text = text.slice(1);
     }
 
     if (text === "" || text.startsWith("#")) {
@@ -178,9 +198,32 @@ export function pathTarget(raw: string): PathTarget | null {
     return { path: lined[1], line: Number(lined[2]) };
 }
 
-/** True for a path that names its whole place: "/a/b" or "C:\\a". */
+/**
+ * The target of a file URL without its scheme. Its path is percent-encoded ("Weekly%20plan.md") and is read here once,
+ * while a plain path keeps a "%" as written; the line comes from the fragment, so a "%23" in a name is never a line.
+ */
+function fileUrlTarget(rest: string): PathTarget | null {
+    const hash = rest.indexOf("#");
+    const decoded = decodedPath(hash === -1 ? rest : rest.slice(0, hash));
+
+    if (decoded === null || decoded === "") {
+        return null;
+    }
+
+    const path = DRIVE_IN_URL_PATH.test(decoded) ? decoded.slice(1) : decoded;
+    const fragment = hash === -1 ? null : FRAGMENT_LINE.exec(rest.slice(hash));
+
+    if (fragment !== null) {
+        return { path, line: Number(fragment[1]) };
+    }
+
+    const suffixed = hash === -1 ? LINE_SUFFIX.exec(path) : null;
+    return suffixed === null ? { path } : { path: suffixed[1], line: Number(suffixed[2]) };
+}
+
+/** True for a path that names its whole place: "/a/b", "C:\\a" or a Windows share ("\\\\server\\share\\a"). */
 export function isAbsolutePath(path: string): boolean {
-    return path.startsWith("/") || /^[a-z]:[/\\]/i.test(path);
+    return path.startsWith("/") || path.startsWith("\\\\") || /^[a-z]:[/\\]/i.test(path);
 }
 
 /**

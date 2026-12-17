@@ -554,6 +554,11 @@ export const workMethods = {
             before: z.string().optional().describe("place it before this item in the manual order"),
             after: z.string().optional().describe("place it after this item in the manual order"),
             project: z.string().min(1).optional().describe("move it and everything below it to this project"),
+            ifParent: z
+                .string()
+                .nullable()
+                .optional()
+                .describe("the parent the caller saw it and its neighbours under; a stale move is refused"),
             ifRev,
         }),
         result: z.unknown(),

@@ -224,6 +224,8 @@ export function pairingLabelFor(template: string, values: { machine: string; pro
 export const DEFAULT_LABEL_TEMPLATE = "gt/pm/{machine}{project}/{id}";
 
 const LINK_TOKEN = /\{([A-Za-z][A-Za-z0-9_]*)\}/g;
+/** A half of a surrogate pair standing alone: `encodeURIComponent` throws on it, so such a value fills no link. */
+const LONE_SURROGATE = /\p{Cs}/u;
 
 /**
  * The web address of one outside item, from the `linkTemplate` of its connector's config: `{key}` is the pairing's
@@ -243,7 +245,11 @@ export function pairingLinkFor(template: string, { key, settings }: { key: strin
     const filled = template.replaceAll(LINK_TOKEN, (_token, name: string) => {
         const value = name === "key" ? key : own.get(name);
 
-        if ((typeof value !== "string" && typeof value !== "number") || String(value) === "") {
+        if (
+            (typeof value !== "string" && typeof value !== "number") ||
+            String(value) === "" ||
+            LONE_SURROGATE.test(String(value))
+        ) {
             missing = true;
             return "";
         }

@@ -507,30 +507,49 @@ export type SettingsScope = "global" | "project";
 export type SettingsLayer = "mine" | "store";
 
 /** The person's document with one change: only the keys the person set, so the store's values still show through. */
+/**
+ * The person's document with a change. A function patch runs on the settings the person sees (the store's document
+ * under their own), so a nested field keeps the siblings they see.
+ */
 export function patchMine(
     mine: MineSettingsDoc,
-    patch: Partial<WebSettings>,
+    patch: SettingsPatch,
     scope: SettingsScope,
-    project?: string
+    project?: string,
+    store: WebSettingsDoc = parseSettingsDoc(undefined)
 ): MineSettingsDoc {
-    if (scope === "project" && project !== undefined) {
-        return { ...mine, projects: { ...mine.projects, [project]: { ...mine.projects[project], ...patch } } };
+    const projectScope = scope === "project" && project !== undefined;
+    const fields =
+        typeof patch === "function" ? patch(settingsFor({ store, mine }, projectScope ? project : undefined)) : patch;
+
+    if (projectScope) {
+        return { ...mine, projects: { ...mine.projects, [project]: { ...mine.projects[project], ...fields } } };
     }
 
-    return { ...mine, global: { ...mine.global, ...patch } };
+    return { ...mine, global: { ...mine.global, ...fields } };
 }
+
+/**
+ * A change of the settings: the fields to set, or a function of the settings it lands on. The function form is for a
+ * field inside a nested setting (`detailChildren.levels`): a write that meets a newer document (another tab wrote
+ * first) runs it again on that document, so the other tab's change of a sibling field stays.
+ */
+export type SettingsPatch = Partial<WebSettings> | ((current: WebSettings) => Partial<WebSettings>);
 
 export function patchDoc(
     doc: WebSettingsDoc,
-    patch: Partial<WebSettings>,
+    patch: SettingsPatch,
     scope: SettingsScope,
     project?: string
 ): WebSettingsDoc {
-    if (scope === "project" && project !== undefined) {
-        return { ...doc, projects: { ...doc.projects, [project]: { ...doc.projects[project], ...patch } } };
+    const projectScope = scope === "project" && project !== undefined;
+    const fields = typeof patch === "function" ? patch(projectScope ? settingsFor(doc, project) : doc.global) : patch;
+
+    if (projectScope) {
+        return { ...doc, projects: { ...doc.projects, [project]: { ...doc.projects[project], ...fields } } };
     }
 
-    return { ...doc, global: parseSettings({ ...doc.global, ...patch }) };
+    return { ...doc, global: parseSettings({ ...doc.global, ...fields }) };
 }
 
 export interface SettingsStorage {
@@ -558,7 +577,7 @@ export interface WorkSettingsStore {
      * (`uiSet`). Default: "mine" in a store with people (a member never changes the others' settings by accident),
      * else "store".
      */
-    update(patch: Partial<WebSettings>, scope: SettingsScope, project?: string, layer?: SettingsLayer): Promise<void>;
+    update(patch: SettingsPatch, scope: SettingsScope, project?: string, layer?: SettingsLayer): Promise<void>;
     /** Takes a document another tab of this browser wrote (W3-8). Nothing is written back. */
     adopt(doc: WebSettingsDoc): void;
 }
@@ -657,12 +676,7 @@ export function createWorkSettingsStore(options: {
         return parseMineDoc(found?.value);
     };
 
-    const writeMine = async (
-        mine: MineSettingsDoc,
-        patch: Partial<WebSettings>,
-        scope: SettingsScope,
-        project?: string
-    ) => {
+    const writeMine = async (mine: MineSettingsDoc, patch: SettingsPatch, scope: SettingsScope, project?: string) => {
         const send = (value: MineSettingsDoc) =>
             options.call("mySet", {
                 key: WEB_SETTINGS_KEY,
@@ -674,7 +688,7 @@ export function createWorkSettingsStore(options: {
         if (isRevConflict(reply)) {
             // Another tab of this person wrote first: put this change on top of what the server holds now, once.
             const fresh = (await readMine()) ?? mine;
-            const merged = patchMine(fresh, patch, scope, project);
+            const merged = patchMine(fresh, patch, scope, project, state.doc);
             set({ ...state, mine: merged });
             reply = await send(merged);
         }
@@ -682,12 +696,7 @@ export function createWorkSettingsStore(options: {
         mineRev = uiSetReply.parse(unwrapWork("mySet", reply)).rev;
     };
 
-    const writeServer = async (
-        doc: WebSettingsDoc,
-        patch: Partial<WebSettings>,
-        scope: SettingsScope,
-        project?: string
-    ) => {
+    const writeServer = async (doc: WebSettingsDoc, patch: SettingsPatch, scope: SettingsScope, project?: string) => {
         const send = (value: WebSettingsDoc) =>
             options.call("uiSet", { key: WEB_SETTINGS_KEY, value, ...(rev === undefined ? {} : { ifRev: rev }) });
         let reply = await send(doc);
@@ -751,7 +760,7 @@ export function createWorkSettingsStore(options: {
         },
         update(patch, scope, project, layer) {
             if ((layer ?? (state.mine !== null ? "mine" : "store")) === "mine" && state.mine !== null) {
-                const mine = patchMine(state.mine, patch, scope, project);
+                const mine = patchMine(state.mine, patch, scope, project, state.doc);
                 set({ ...state, mine });
                 writes = writes
                     .then(() => writeMine(mine, patch, scope, project))
@@ -847,7 +856,7 @@ export function workSettingsStore(): WorkSettingsStore {
     return store;
 }
 
-export type SettingsWriter = (patch: Partial<WebSettings>, scope?: SettingsScope) => void;
+export type SettingsWriter = (patch: SettingsPatch, scope?: SettingsScope) => void;
 
 /**
  * The settings of a project (or the global ones), and the writer. It reads as a pair, `[settings, set]`, and as an
@@ -856,7 +865,7 @@ export type SettingsWriter = (patch: Partial<WebSettings>, scope?: SettingsScope
  */
 export type WorkSettingsHandle = [WebSettings, SettingsWriter] & {
     settings: WebSettings;
-    updateSettings: (patch: Partial<WebSettings>) => void;
+    updateSettings: (patch: SettingsPatch) => void;
     /** "server" once the server answered with its uiGet. */
     source: WorkSettingsState["source"];
 };
@@ -874,7 +883,7 @@ export function useWorkSettings(project?: string): WorkSettingsHandle {
         const write: SettingsWriter = (patch, scope = "global") => void store.update(patch, scope, project);
         return Object.assign([settings, write] as [WebSettings, SettingsWriter], {
             settings,
-            updateSettings: (patch: Partial<WebSettings>) => write(patch, "global"),
+            updateSettings: (patch: SettingsPatch) => write(patch, "global"),
             source: state.source,
         });
     }, [state, project, store]);
