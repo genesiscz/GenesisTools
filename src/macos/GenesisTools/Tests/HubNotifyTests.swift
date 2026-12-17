@@ -129,4 +129,48 @@ final class HubNotifyTests: XCTestCase {
         XCTAssertEqual(noPR.mode, .prs)
         XCTAssertNil(noPR.pr)
     }
+
+    /// Counts the reads of the fake `tools` below; the reads run off the main thread.
+    private final class CallCount: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+
+        func next() -> Int { lock.withLock { count += 1; return count } }
+        var value: Int { lock.withLock { count } }
+    }
+
+    @MainActor
+    func testARequestSettingsReadThatALaterReadReplacedChangesNothingWhenItAnswersLast() async throws {
+        let calls = CallCount()
+        let store = RequestNoticeSettingsStore(output: { _ in
+            if calls.next() == 1 {
+                Thread.sleep(forTimeInterval: 0.4)
+                return Data(#"{"notification":{"grouping":"separate"}}"#.utf8)
+            }
+            return Data(#"{"notification":{"grouping":"grouped","repeatTimes":0,"repeatAfterMinutes":15}}"#.utf8)
+        })
+        store.load()
+        var deadline = ContinuousClock.now + .seconds(5)
+        while calls.value < 1 && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        store.load()
+        deadline = ContinuousClock.now + .seconds(5)
+        while (calls.value < 2 || store.busy) && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let newest = RequestNoticeValues(grouping: .grouped, repeatTimes: 0, repeatAfterMinutes: 15)
+        XCTAssertEqual(store.values, newest)
+
+        // The first read answers 0.4 s after it started, after the second one.
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(store.values, newest, "the older read put its grouping back into the picker")
+        XCTAssertFalse(store.busy)
+    }
+
+    func testTheRequestSettingsReadTheDefaultsOfAKeyTheStoredObjectLacks() {
+        XCTAssertEqual(RequestNoticeValues(notification: [:]),
+                       RequestNoticeValues(grouping: .grouped, repeatTimes: 2, repeatAfterMinutes: 30))
+        XCTAssertEqual(RequestNoticeValues(notification: ["grouping": "separate", "repeatTimes": 0, "repeatAfterMinutes": 0.5]),
+                       RequestNoticeValues(grouping: .separate, repeatTimes: 0, repeatAfterMinutes: 0.5))
+        XCTAssertTrue(RequestNoticeSettingsView.repeatDetail(RequestNoticeValues(notification: [:])).contains("30 minutes"))
+        XCTAssertTrue(RequestNoticeSettingsView.repeatDetail(RequestNoticeValues(notification: ["repeatAfterMinutes": 0]))
+            .hasPrefix("Repeats are off"))
+    }
 }
