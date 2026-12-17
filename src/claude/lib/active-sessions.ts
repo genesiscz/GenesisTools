@@ -139,7 +139,20 @@ async function readSessionTail(filePath: string): Promise<SessionTail> {
 
             const complete = tail.lastActivityAt !== null && tail.lastUserMessage !== null;
 
-            if (complete || size <= 0 || bytes >= size || bytes >= TAIL_MAX_BYTES) {
+            if (complete || size <= 0 || bytes >= size) {
+                return tail;
+            }
+
+            if (bytes >= TAIL_MAX_BYTES) {
+                logger.debug(
+                    {
+                        filePath,
+                        size,
+                        cap: TAIL_MAX_BYTES,
+                        missing: tail.lastUserMessage === null ? "lastUserMessage" : "lastActivityAt",
+                    },
+                    "[who] session tail cap reached; the older rows were not read"
+                );
                 return tail;
             }
 
