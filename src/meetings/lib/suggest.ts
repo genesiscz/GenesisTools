@@ -29,19 +29,20 @@ import type { SummaryPoint } from "@genesiscz/utils/transcribe/summary";
 import { arrivalItems } from "./arrival";
 
 import { identifiedDepartures, matchedCallVoices } from "./departure";
+import { type AttributionMode, guardedSpeakerReview, guardSpeakerAttribution } from "./engine/evidence/attribution";
+import type { ReviewReport } from "./engine/review/ReviewPolicy";
+import { reviewPolicies } from "./engine/review/registry";
 import { indicatorLabels } from "./indicator-facts";
 import { addQualityQuestions, uncertainSharedCallRanges } from "./listen-quality";
 import { type LocalSpeech, localSpeechLines } from "./local-speech";
 import type { NewItem } from "./new-item";
 import { personStays, rosterPresence, speechAfter } from "./person-stays";
-import { selectQuestions } from "./question-select";
 import {
     DEFAULT_LISTEN_BELOW,
     DEFAULT_WORD_MIN_OCCURRENCES,
     groupSpeakerQuestions,
     questionFor,
     questionKey,
-    questionRank,
     refreshSpeakerQuestions,
     wordQuestions,
 } from "./questions";
@@ -729,6 +730,7 @@ function labeledItems(options: {
                 ...(label.score === undefined ? {} : { score: label.score }),
                 ...(label.next ? { next: label.next } : {}),
                 ...(label.voiceSupport ? { voiceSupport: label.voiceSupport } : {}),
+                ...(label.learning && label.labeler === "voice" ? { learning: label.learning } : {}),
                 ...(seatAgreement ? { agreeing: seatAgreement } : {}),
                 ...(label.reviewOnly && !label.voiceSupport ? { reviewOnly: true, listen: true } : {}),
                 ...(label.reason === "exclusion"
@@ -865,6 +867,11 @@ function labeledItems(options: {
             }
         }
 
+        // A seat, a stale prior or a conflicting label must never inherit an older voice receipt through agreement.
+        if (item.evidence?.learning && (!label.learning || rivals.length || !ownVoiceName(item))) {
+            const { learning: _stale, ...evidence } = item.evidence;
+            item = { ...item, evidence };
+        }
         if (rivals.length > 0 && item.kind === "speaker-range") {
             item = {
                 ...item,
@@ -951,6 +958,8 @@ function labeledItems(options: {
  * suggested again, so a rejected one stays rejected.
  */
 export interface SuggestInputs {
+    reviewPolicy?: (typeof reviewPolicies.ids)[number];
+    attributionMode?: AttributionMode;
     devices?: readonly RoomDevice[];
     localSpeech?: LocalSpeech[];
     record: MeetingRecord;
@@ -997,7 +1006,7 @@ export interface SuggestInputs {
     retireTerms?: boolean;
 }
 
-function buildSuggestions(options: SuggestInputs): void {
+function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
     const { record } = options;
     // A label item says the label tracks no one person in its stretch: the speaker rules see those lines unlabeled.
     const indicated: NewItem[] = options.rules.some((rule) => rule === "speakers" || rule === "evidence")
@@ -1381,6 +1390,9 @@ function buildSuggestions(options: SuggestInputs): void {
     }
 
     // Two rules that reach the same item (same label, range and speaker) agree: one item with both, scored higher.
+    const guarded = options.attributionMode === "guarded";
+    const labelIndex = guarded ? new Map(options.labels?.map((l) => [l.index, l])) : undefined;
+    const restrict = (item: NewItem) => (guarded ? guardSpeakerAttribution(item, speakers, labelIndex) : item);
     if (options.rules.some((rule) => rule !== "terms")) {
         for (const prior of record.items) {
             if (
@@ -1393,7 +1405,7 @@ function buildSuggestions(options: SuggestInputs): void {
             ) {
                 continue;
             }
-            const parts = eligibleRanges(prior, speakers);
+            const parts = eligibleRanges(prior, speakers).map(restrict);
             if (parts.length !== 1 || itemKey(parts[0]!) !== itemKey(prior)) {
                 prior.status = "rejected";
                 prior.evidence = { ...prior.evidence, retired: "speaker-eligibility" };
@@ -1449,9 +1461,10 @@ function buildSuggestions(options: SuggestInputs): void {
     const fresh: MeetingItem[] = [];
     const taken = [...record.items];
 
-    for (const item of merged.values()) {
+    for (const proposal of merged.values()) {
+        const item = restrict(proposal);
         const namedKey = itemKey(item);
-        if (item.kind === "speaker-range" && item.evidence?.reviewOnly === true) {
+        if (item.kind === "speaker-range" && item.evidence?.reviewOnly === true && !guardedSpeakerReview(item)) {
             item.confidence = Math.min(item.confidence ?? 1, Math.max(0, Math.round(applyAbove * 100) - 1) / 100);
             if (item.speaker) {
                 item.candidates ??= [item.speaker];
@@ -1484,6 +1497,19 @@ function buildSuggestions(options: SuggestInputs): void {
             }
         }
 
+        // The same pending voice name can acquire a support receipt without changing its ID or its decision.
+        if (
+            prior?.kind === "speaker-range" &&
+            ownVoiceName(prior) &&
+            item.kind === "speaker-range" &&
+            prior.fromSec === item.fromSec &&
+            prior.evidence?.transcriptLine === item.evidence?.transcriptLine &&
+            prior.speaker === item.speaker &&
+            item.evidence?.learning &&
+            !prior.evidence?.learning
+        ) {
+            prior.evidence = { ...prior.evidence, learning: item.evidence.learning };
+        }
         const retiredByEligibility =
             prior?.status === "rejected" && prior.evidence?.retired === "speaker-eligibility" && !prior.decidedAt;
         if (
@@ -1528,7 +1554,9 @@ function buildSuggestions(options: SuggestInputs): void {
     }
 
     // Only the unsure items that matter become questions for `tools meetings listen`, clustered and ranked.
+    const policy = reviewPolicies.create(options.reviewPolicy ?? "ordinary");
     const context = {
+        materialReview: policy.material,
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
         speakers,
         presence: options.presence,
@@ -1548,11 +1576,7 @@ function buildSuggestions(options: SuggestInputs): void {
     if (options.rules.some((rule) => rule !== "terms")) {
         refreshSpeakerQuestions(record.items, context);
     }
-    const askedItems = new Set(
-        record.items.flatMap((item) =>
-            item.kind === "question" && item.evidence?.retired !== "speaker-eligibility" ? item.decides : []
-        )
-    );
+    const askedItems = policy.asked(record.items, taken);
     const voiceQuestions = groupSpeakerQuestions(taken, askedItems, context);
     const candidates = taken
         .filter(
@@ -1610,79 +1634,29 @@ function buildSuggestions(options: SuggestInputs): void {
         (item) => item.kind === "question" && item.status === "suggested" && (item.group ?? "rules") === "rules"
     ).length;
     const budget = Math.max(0, (options.questionBudget ?? Number.POSITIVE_INFINITY) - open);
-    const wordLines = new Set<number>();
-    const worth = [
-        ...selectQuestions(
-            candidates.filter((question) => question.evidence?.labelConflict === true),
-            []
-        ),
-        ...selectQuestions(
-            candidates.filter((question) => question.evidence?.labelConflict !== true),
-            taken
-        ),
-    ]
-        .filter((question) => (question.priority ?? 0) >= (options.minPriority ?? 0))
-        .sort((a, b) => questionRank(b) - questionRank(a))
-        .filter((question) => {
-            // One unknown word asked per line: four words of one line are one listen, not four.
-            if (question.about !== "term" || !question.rules.includes(MeetingRule.UnknownWord)) {
-                return true;
-            }
-
-            const line = Math.round(question.fromSec);
-
-            if (wordLines.has(line)) {
+    const review = policy.schedule({
+        voiceQuestions,
+        candidates,
+        context,
+        taken,
+        budget,
+        minPriority: options.minPriority,
+        words: () =>
+            options.rules.includes("terms")
+                ? wordQuestions(taken, context, options.wordQuestions?.minOccurrences ?? DEFAULT_WORD_MIN_OCCURRENCES)
+                : [],
+        ask(question) {
+            const key = questionKey(question);
+            if (known.has(key)) {
                 return false;
             }
-
-            wordLines.add(line);
-            return true;
-        });
-    // An exclusion (another person's voice on a shared seat) and a review-only range (a roster elimination) are asked
-    // whatever the budget, even a zero one. A stranger stretch's question is a speaker question of the group rules like
-    // any other: it comes first, inside the budget.
-    const isStranger = (question: (typeof voiceQuestions)[number]) =>
-        question.evidence?.reason === "not-the-seat-person";
-    const exclusions = voiceQuestions.filter((question) => !isStranger(question));
-    const strangers = voiceQuestions.filter(isStranger);
-    let left = budget;
-    const ordered = [
-        ...exclusions.map((question) => ({ question, exempt: true })),
-        ...[...strangers, ...worth].map((question) => ({ question, exempt: false })),
-    ];
-
-    for (const { question, exempt } of ordered) {
-        if (known.has(questionKey(question))) {
-            continue;
-        }
-
-        if (!exempt && left <= 0) {
-            break;
-        }
-
-        left -= exempt ? 0 : 1;
-        known.add(questionKey(question));
-        const asked = meetingItemSchema.parse({ ...question, id: nextId("i", taken), suggestedAt: options.now });
-        taken.push(asked);
-        fresh.push(asked);
-    }
-
-    // Every repeated unknown word no question decides yet: after the budgeted ones, most heard first (M3).
-    if (options.rules.includes("terms")) {
-        const minOccurrences = options.wordQuestions?.minOccurrences ?? DEFAULT_WORD_MIN_OCCURRENCES;
-
-        for (const question of wordQuestions(taken, context, minOccurrences)) {
-            if (known.has(questionKey(question))) {
-                continue;
-            }
-
-            known.add(questionKey(question));
+            known.add(key);
             const asked = meetingItemSchema.parse({ ...question, id: nextId("i", taken), suggestedAt: options.now });
             taken.push(asked);
             fresh.push(asked);
-        }
-    }
-
+            return true;
+        },
+    });
     record.items.push(...fresh);
     if (options.quality && options.rules.includes("evidence")) {
         addQualityQuestions({
@@ -1695,6 +1669,7 @@ function buildSuggestions(options: SuggestInputs): void {
             ...options.quality,
         });
     }
+    return review;
 }
 
 type StayEdit = {
@@ -1710,6 +1685,7 @@ function suggestionInputKey(record: MeetingRecord): string {
 }
 
 export interface SuggestChanges {
+    review?: ReviewReport;
     meeting: string;
     expected: string;
     fresh: MeetingItem[];
@@ -1748,8 +1724,9 @@ export function planSuggestions(inputs: SuggestInputs): SuggestChanges {
             unknownCandidate: inputs.termThresholds.unknownCandidate,
         });
     }
-    buildSuggestions({ ...inputs, record: draft });
+    const review = buildSuggestions({ ...inputs, record: draft });
     return {
+        ...(review ? { review } : {}),
         meeting: source.id,
         expected: suggestionInputKey(source),
         fresh: draft.items.slice(source.items.length),

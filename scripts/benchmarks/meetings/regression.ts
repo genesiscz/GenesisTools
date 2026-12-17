@@ -1,0 +1,313 @@
+// Private harness. Only the scorer opens archives. No manifest-supplied code,
+// source path, names, credentials or user settings enter an inference child.
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
+import { removeRecursive } from "@genesiscz/utils/fs/remove";
+import { createGit } from "@genesiscz/utils/git";
+import { sha256Json } from "@genesiscz/utils/hash";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { out } from "@genesiscz/utils/logger";
+import { flushProfilerFile, profiler } from "@genesiscz/utils/profile";
+import { z } from "zod";
+import {
+    compareObservations,
+    exercise,
+    legacyDriver,
+    phases,
+    type Trace,
+} from "../../../src/meetings/lib/testing/behavior-driver";
+import { ordinary } from "../../../src/meetings/lib/testing/scenarios";
+import { freezeInventory, guardInputs, inspectInventory, readJson, writeReceipt } from "./regression-inputs";
+import { archiveComparison, mutationChecks, scoreSynthetic } from "./regression-score";
+
+const root = resolve(import.meta.dir, "../../..");
+const arm = z.object({ name: z.string().min(1), binding: z.literal("legacy") }).strict();
+const manifest = z
+    .object({ version: z.literal(1), fixture: z.literal("ordinary-v1"), arms: z.tuple([arm, arm]) })
+    .strict();
+const base = {
+    version: 1,
+    fixture: "ordinary-v1",
+    arms: [
+        { name: "A", binding: "legacy" },
+        { name: "B", binding: "legacy" },
+    ],
+};
+
+async function executeFixture() {
+    const start = performance.now();
+    const stages: number[] = [];
+    let last = start;
+    const scope = profiler.scope("meetings-suggest");
+    const trace = await exercise(
+        {
+            run: (scenario, sink) =>
+                scope.measureAsync("harness", () =>
+                    legacyDriver.run(scenario, (phase, row) => {
+                        const now = performance.now();
+                        stages.push(now - last);
+                        last = now;
+                        sink(phase, row);
+                    })
+                ),
+        },
+        ordinary
+    );
+    flushProfilerFile();
+    const usage = process.resourceUsage();
+    const stageMs = Object.fromEntries(phases.map((key, i) => [key, stages[i]]));
+    return {
+        trace,
+        elapsedMs: performance.now() - start,
+        stageMs,
+        cpuMicros: usage.userCPUTime + usage.systemCPUTime,
+        maxRSS: usage.maxRSS,
+    };
+}
+
+function policy(scratch: string) {
+    // macOS paths are canonicalized before they are handed to sandbox-exec.
+    const quote = (s: string) => SafeJSON.stringify(realpathSync(s));
+    const reads = ["src", "scripts", "node_modules"].map((d) => `(subpath ${quote(join(root, d))})`).join(" ");
+    return `(version 1)
+ (allow default)
+ (deny network*)
+ (deny file-write*)
+ (allow file-write* (subpath ${quote(scratch)}) (literal "/dev/null"))
+ (deny process-fork)
+ (deny file-write* (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/metrics"))})
+                   (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/bin"))}))
+ (deny file-read-data (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))
+ (allow file-read-data (vnode-type DIRECTORY) (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/dev") (subpath "/private/etc"))
+ (allow file-read-data (subpath ${quote(scratch)}) (literal ${quote(process.execPath)}) ${reads}
+   (literal ${quote(join(root, "package.json"))}) (literal ${quote(join(root, "tsconfig.json"))}))`;
+}
+
+async function child(timeout = 30000, checkMutations = false) {
+    if (process.platform !== "darwin") {
+        throw new Error("unavailable: macOS isolation required");
+    }
+    const scratch = realpathSync(mkdtempSync(join(tmpdir(), "meeting-replay-")));
+    try {
+        const proc = Bun.spawn(
+            [
+                "/usr/bin/sandbox-exec",
+                "-p",
+                policy(scratch),
+                process.execPath,
+                "--no-env-file",
+                import.meta.path,
+                checkMutations ? "mutants" : "worker",
+            ],
+            {
+                cwd: root,
+                env: {
+                    HOME: scratch,
+                    TMPDIR: scratch,
+                    GENESIS_TOOLS_HOME: join(scratch, "store"),
+                    TZ: "UTC",
+                    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+                    PROFILE: "meetings-suggest",
+                },
+                stdin: "ignore",
+                stdout: "ignore",
+                stderr: "pipe",
+            }
+        );
+        let expired = false;
+        const timer = setTimeout(() => {
+            expired = true;
+            proc.kill("SIGKILL");
+        }, timeout);
+        const err = new Response(proc.stderr).text();
+        const exit = await proc.exited.finally(() => clearTimeout(timer));
+        if (expired) {
+            throw new Error("worker timed out");
+        }
+        if (exit !== 0) {
+            throw new Error(`isolated worker failed (${exit}): ${(await err).slice(-1200)}`);
+        }
+        const files = readdirSync(scratch, { recursive: true, encoding: "utf8" }).sort();
+        const allowed =
+            /^store\/\.genesis-tools\/(?:behavior-[a-f0-9-]+(?:\/[\w-]+(?:\/(?:decisions\.ndjson|meeting\.json|source-copy(?:\/(?:clock|meeting|evidence)\.json)?))?)?|logs(?:\/[.\w-]+)?|rm(?:\/disk-reserve\.bin(?:\.\d+\.tmp)?)?)$/;
+        const unexpected = files.filter(
+            (f) => !allowed.test(f) && !["store", "store/.genesis-tools", "result.json"].includes(f)
+        );
+        if (unexpected.length) {
+            throw new Error(`unexpected worker write: ${unexpected.slice(0, 8).join(",")}`);
+        }
+        const result = readJson(join(scratch, "result.json"));
+        const metrics = z
+            .object({
+                trace: z.record(z.string(), z.unknown()),
+                elapsedMs: z.number(),
+                stageMs: z.record(z.string(), z.number()),
+                cpuMicros: z.number(),
+                maxRSS: z.number(),
+                mutations: z.string().array().optional(),
+            })
+            .parse(result);
+        for (const phase of phases) {
+            const row = z
+                .object({
+                    lines: z.array(z.object({ key: z.object({ line: z.number() }) })),
+                    samples: z.array(z.unknown()),
+                    receipts: z.array(z.unknown()),
+                })
+                .parse(metrics.trace[phase]);
+            assert.equal(row.lines.length, 2);
+        }
+        return { ...metrics, trace: metrics.trace as Trace, files };
+    } finally {
+        removeRecursive(scratch);
+    }
+}
+
+async function compare(input: unknown, prior?: string) {
+    const { fixture, arms } = manifest.parse(input);
+    if (arms[0].name === arms[1].name) {
+        throw new Error("duplicate arm");
+    }
+    const revision = await createGit({ cwd: root }).getSha("HEAD");
+    const hash = async (p: string) => sha256FileAsync(join(root, p));
+    const pin = {
+        revision,
+        bun: Bun.version,
+        executable: await sha256FileAsync(process.execPath),
+        dependencies: await hash("bun.lock"),
+        sources: await Promise.all(
+            ["suggest-run", "suggest", "testing/behavior-driver", "testing/scenarios"].map((name) =>
+                hash(`src/meetings/lib/${name}.ts`)
+            )
+        ),
+        models: "none",
+        fixture,
+        input: sha256Json(ordinary),
+        library: "empty",
+        history: guardInputs({ target: { family: fixture, sha256: sha256Json(ordinary), cutoff: 0 }, history: [] }),
+    };
+    let control: Trace | undefined;
+    if (prior) {
+        const frozen = z
+            .object({
+                pin: z.object({
+                    input: z.string(),
+                    history: z.string(),
+                    dependencies: z.string(),
+                    executable: z.string(),
+                }),
+                control: z.record(z.string(), z.unknown()),
+                runs: z.array(z.object({ semanticHash: z.string(), differences: z.array(z.string()) })).length(4),
+            })
+            .parse(readJson(prior));
+        for (const [field, value] of Object.entries(frozen.pin)) {
+            assert.equal(Reflect.get(pin, field), value, `incompatible ${field}`);
+        }
+        assert.ok(
+            frozen.runs.every((r) => !r.differences.length && r.semanticHash === sha256Json(frozen.control)),
+            "invalid control"
+        );
+        control = frozen.control as Trace;
+    }
+    const runs = [];
+    for (const a of [...arms, ...arms.toReversed()]) {
+        const { trace, ...measurements } = await child();
+        control ??= trace;
+        const baseline = control;
+        const differences = phases.flatMap((phase) =>
+            compareObservations({ before: baseline[phase], after: trace[phase], phase })
+        );
+        const pre = scoreSynthetic(trace.reopened);
+        const post = scoreSynthetic(trace.decided);
+        assert.equal(pre.denominator, scoreSynthetic(control.reopened).denominator);
+        assert.equal(post.denominator, pre.denominator);
+        assert.deepEqual(
+            trace.reopened.lines.map((l) => l.name),
+            ["Alex Elm", "Robin Vale"]
+        );
+        assert.deepEqual(
+            trace.decided.lines.map((l) => l.disposition),
+            ["confirmed", "supported"]
+        );
+        assert.deepEqual(trace.preview.samples, trace.before.samples);
+        assert.deepEqual(trace.undone.lines, trace.saved.lines);
+        runs.push({ arm: a, ...measurements, pre, post, differences, semanticHash: sha256Json(trace) });
+    }
+    return { pin, control, changedBinding: null, runs };
+}
+async function main() {
+    const { positionals, values } = parseArgs({
+        allowPositionals: true,
+        options: {
+            inventory: { type: "string" },
+            answers: { type: "string" },
+            baseline: { type: "string" },
+            out: { type: "string" },
+            case: { type: "string" },
+            manifest: { type: "string" },
+        },
+    });
+    const need = (name: keyof typeof values) => {
+        const arg = values[name];
+        if (!arg) {
+            throw new Error(`missing --${name}`);
+        }
+        return arg;
+    };
+    switch (positionals[0]) {
+        case "inspect": {
+            const { files, ...summary } = await inspectInventory(need("inventory"));
+            return { ...summary, total: files.length, unique: new Set(files.map((x) => x.sha256)).size };
+        }
+        case "freeze":
+            return freezeInventory({ input: need("inventory"), family: need("case"), destination: need("out") });
+        case "archive": {
+            const result = await archiveComparison(need("manifest"), values.answers);
+            if (values.out) {
+                writeReceipt(values.out, result);
+            }
+            return result;
+        }
+        case "mutants":
+        case "worker": {
+            if (!homedir().startsWith("/private/") || !homedir().split("/").at(-1)?.startsWith("meeting-replay-")) {
+                throw new Error("worker needs a private home");
+            }
+            const mutations = positionals[0] === "mutants" ? await mutationChecks() : undefined;
+            writeReceipt(join(homedir(), "result.json"), { ...(await executeFixture()), mutations });
+            return;
+        }
+        case "self-test": {
+            assert.throws(() => manifest.parse({ ...base, arms: [base.arms[0], { name: "B", binding: "missing" }] }));
+            await assert.rejects(child(1), /timed out/);
+            const { mutations } = await child(30000, true);
+            assert.equal(mutations?.length, 7);
+            const report = await compare(base);
+            assert.ok(report.runs.every((r) => !r.differences.length));
+            return {
+                mutations,
+                order: report.runs.map((r) => r.arm.name),
+                missingBackend: "refused",
+                timeout: "refused",
+            };
+        }
+        case "compare": {
+            const report = await compare(readJson(need("manifest")), values.baseline);
+            writeReceipt(need("out"), report);
+            if (report.runs.some((run) => run.differences.length)) {
+                throw new Error("unexpected differences");
+            }
+            return { repeats: report.runs.length, hash: report.runs[0]?.semanticHash };
+        }
+        default:
+            throw new Error("use inspect, freeze, archive, compare or self-test");
+    }
+}
+const result = await main();
+if (result) {
+    out.print(`${SafeJSON.stringify(result, null, 2)}\n`);
+}

@@ -20,14 +20,29 @@ import * as evidenceModule from "@genesiscz/utils/transcribe/evidence";
 import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check";
 import { groupTurns, transcriptMarkdown, transcriptTextLines } from "@genesiscz/utils/transcribe/render";
 import * as terms from "@genesiscz/utils/transcribe/terms";
+import { alignTurns } from "../engine/diarization/alignment";
+import { detectTurns } from "../engine/diarization/registry";
+import { nativeSegments, sherpaTurns } from "../engine/diarization/SherpaDiarizer";
+import { capturedTurns, projectTurnClusters, scoreTurns, type TurnProjection } from "../engine/diarization/turns";
+import { embedVoiceWindows, type WindowEmbedding } from "../engine/embedding/encode";
+import { type IdentityTarget, scoreIdentities } from "../engine/identity/matching";
+import { provisionalOccupancy } from "../engine/identity/occupancy";
+import { matchIdentities } from "../engine/identity/registry";
+import { sampleVoiceWindows } from "../engine/sampling/registry";
+import type { VoiceSamplingInput } from "../engine/sampling/VoiceSampler";
+import { VerifiedPcm } from "../engine/signal/VerifiedPcm";
 import * as speechHistory from "../local-speech";
 import { OpenedMeeting } from "../opened-meeting";
 import { questionView } from "../questions";
 import { rawMeeting } from "../raw";
 import { reviewRow } from "../review-rows";
+import type { SpeakerFacts } from "../speaker-eligibility";
 import { suggestItems } from "../suggest";
 import { previewSuggestionRuns, runSuggest } from "../suggest-run";
+import { observeCall } from "../testing/behavior-driver";
+import { makeCall, ordinary } from "../testing/scenarios";
 import { correctTranscript } from "../transcript-corrections";
+import { meetingVoiceAnchors } from "../voice";
 import * as labelers from "./index";
 import { mergeLineLabels, proposeSpeakerLabels, strangerSettled } from "./index";
 import { seatLabeler } from "./seat";
@@ -2046,5 +2061,505 @@ describe("voice worker start", () => {
         expect(settings.workers).toBe(3);
         expect(settings.clearBackground).toBe(false);
         expect(reads).toBe(2);
+    });
+});
+
+test("legacy visibility with and without a supporting energy observation on one 51 percent turn", async () => {
+    const render = async (level?: number) => {
+        const { store, record } = await makeCall({ scenario: { ...ordinary, firstMicFraction: 0.51 } });
+        const meter = spyOn(OpenedMeeting.prototype, "energy").mockResolvedValue(
+            level === undefined ? {} : { share: (from) => (from === 0 ? level : 0) }
+        );
+        try {
+            await runSuggest({ store, record, rules: ["speakers"] });
+            return await observeCall({ store, record: store.read(record.id)! });
+        } finally {
+            meter.mockRestore();
+        }
+    };
+    const missing = await render();
+    const weak = await render(0.51);
+    const positive = await render(0.9);
+    const contrary = await render(0.2);
+    const first = missing.lines[0]!;
+    expect(first).toMatchObject({ name: "Alex Elm", disposition: "supported", score: 0.95 });
+    expect(weak.lines[0]).toMatchObject({ key: first.key, disposition: "guess" });
+    expect(positive.lines[0]).toMatchObject({ key: first.key, name: "Alex Elm", disposition: "supported" });
+    expect(contrary.lines[0]?.name).not.toBe("Alex Elm");
+    const promotion = (before: typeof weak, after: typeof weak) =>
+        after.lines
+            .filter((l, i) => l.disposition === "supported" && before.lines[i]?.disposition === "guess")
+            .map((l) => l.key.line);
+    // Characterize the bug without making the future policy true inside the adapter.
+    expect(promotion(weak, missing)).toEqual([0]);
+    expect(promotion(weak, weak)).toEqual([]);
+    expect(missing.samples).toEqual(weak.samples);
+    expect(missing.receipts).toEqual([]);
+});
+
+test("cancel after collection saves no suggestions and a retry writes exactly two", async () => {
+    const { store, record } = await makeCall({ scenario: ordinary });
+    const { participants: priorPeople, history: priorHistory, ...before } = store.read(record.id)!;
+    let atCancellation = "";
+    const controller = new AbortController();
+    const update = store.update.bind(store);
+    const saves = spyOn(store, "update").mockImplementation(async (id, history, mutate, beside) => {
+        if (history.command === "suggest") {
+            atCancellation = readFileSync(store.path(record.id), "utf8");
+            controller.abort(new Error("cancel before save"));
+        }
+        return update(id, history, mutate, beside);
+    });
+    try {
+        await expect(runSuggest({ store, record, rules: ["speakers"], signal: controller.signal })).rejects.toThrow(
+            "cancel before save"
+        );
+        expect(atCancellation).not.toBe("");
+        expect(readFileSync(store.path(record.id), "utf8")).toEqual(atCancellation);
+        const { participants, history, ...after } = store.read(record.id)!;
+        expect(history.slice(priorHistory.length).map((h) => h.command)).toEqual(["collect"]);
+        expect(participants.map((p) => p.name)).toEqual(priorPeople.map((p) => p.name));
+        expect(after).toEqual(before);
+    } finally {
+        saves.mockRestore();
+    }
+    await runSuggest({ store, record, rules: ["speakers"] });
+    expect(new MeetingStore(store.storage).read(record.id)?.items.map((i) => i.id)).toEqual(["i1", "i2"]);
+});
+
+describe("anonymous turns on one measured route", () => {
+    const turn = (group: string, fromSample: number, toSample: number) => ({ group, fromSample, toSample });
+    const conversation = [turn("a", 0, 10), turn("b", 8, 15), turn("a", 15, 20), turn("c", 20, 30)];
+
+    test("three voices permit permutation, overlap counts once per active voice, splits incur confusion", () => {
+        const renamed = conversation.map((t) => ({ ...t, group: `other-${t.group}` }));
+        expect(scoreTurns(conversation, renamed)).toMatchObject({
+            referenceSamples: 32,
+            overlapSamples: 2,
+            missedSamples: 0,
+            falseSamples: 0,
+            confusionSamples: 0,
+            fragments: 0,
+        });
+        expect(scoreTurns(conversation, [...renamed.slice(0, 2), turn("extra", 15, 20), renamed[3]!])).toMatchObject({
+            confusionSamples: 5,
+            fragments: 1,
+        });
+        expect(
+            scoreTurns(conversation, [turn("a", 0, 10), turn("b", 10, 15), turn("a", 15, 20), turn("c", 20, 31)])
+        ).toMatchObject({
+            missedSamples: 2,
+            missedOverlapSamples: 2,
+            falseSamples: 1,
+        });
+        // A greedy choice of p for a loses b. The optimal choice covers 9 of 14 samples.
+        expect(
+            scoreTurns([turn("a", 0, 9), turn("b", 9, 14)], [turn("p", 0, 5), turn("q", 5, 9), turn("p", 9, 14)])
+                .confusionSamples
+        ).toBe(5);
+    });
+
+    test("words keep occurrence ids and simultaneous voices, even without timings or under echo", () => {
+        const line = {
+            fromSample: 0,
+            toSample: 15,
+            words: [
+                { id: "1", text: "yes", timing: { fromSample: 1, toSample: 5 } },
+                { id: "2", text: "yes", timing: { fromSample: 8, toSample: 10 } },
+                { id: "3", text: "again" },
+            ],
+        };
+        const aligned = alignTurns({
+            line,
+            turns: conversation,
+            masks: [{ fromSample: 0, toSample: 5, kind: "echo" }],
+        });
+        expect(aligned.mixed).toBe(true);
+        expect(aligned.counts).toEqual({ addressed: 3, aligned: 0, mixed: 1, unmeasured: 1, withheld: 1 });
+        expect(aligned.words.map((w) => [w.id, w.text, w.groups, w.status])).toEqual([
+            ["1", "yes", ["a"], "echo"],
+            ["2", "yes", ["a", "b"], "mixed"],
+            ["3", "again", ["a", "b"], "unmeasured"],
+        ]);
+        expect(alignTurns({ line, turns: conversation, masks: [] }).words[0]?.status).toBe("aligned");
+        const repeated = { ...line, words: [line.words[0]!, { ...line.words[0]!, id: "4" }] };
+        expect(alignTurns({ line: repeated, turns: conversation, masks: [] }).counts.unmeasured).toBe(2);
+        expect(
+            alignTurns({ line, turns: conversation, masks: [{ fromSample: 1, toSample: 5, kind: "playback" }] })
+                .words[0]?.status
+        ).toBe("playback");
+    });
+
+    test("captured proxy and native output differ from silence, cancellation and unavailable inputs", async () => {
+        const pcm = VerifiedPcm.create(new Float32Array(32000), {
+            sourceRevision: "a".repeat(64),
+            pieceId: "piece",
+            track: "source-mic",
+            channel: 0,
+            decodeOrigin: "0",
+            sampleRate: 16000,
+            fromSample: 80,
+            clockMapId: "clock",
+        });
+        expect(capturedTurns({ pcm, lines: [turn("0", 80, 400)] })).toMatchObject({
+            kind: "ok",
+            turns: [turn("0", 80, 400)],
+        });
+        expect(capturedTurns({ pcm, lines: [] })).toMatchObject({ kind: "empty", reason: "none-observed" });
+        expect(capturedTurns({ pcm, lines: [turn("0", 79, 400)] })).toMatchObject({ kind: "unavailable" });
+        expect(nativeSegments(pcm, [])).toMatchObject({ kind: "empty", reason: "silence" });
+        expect(
+            nativeSegments(pcm, [
+                { start: 0, end: 1, speaker: 0 },
+                { start: 0.5, end: 1.5, speaker: 2 },
+            ])
+        ).toMatchObject({
+            kind: "ok",
+            turns: [turn("0", 80, 16080), turn("2", 8080, 24080)],
+        });
+        for (const broken of [
+            undefined,
+            {},
+            [{ start: 1, end: 3, speaker: 1 }],
+            [{ start: 1, end: 0, speaker: 1 }],
+            [{ start: 0, end: 1, speaker: NaN }],
+        ]) {
+            expect(nativeSegments(pcm, broken).kind).toBe("unavailable");
+        }
+        const models = { segmentation: "/missing/segmentation", embedding: "/missing/embedding" };
+        const request = { pcm, models, timeoutMs: 1000, lines: [turn("0", 80, 400)] };
+        expect(await detectTurns("captured", request)).toMatchObject({ kind: "ok", pcmDigest: pcm.address.pcmDigest });
+        expect((await detectTurns("sherpa", request)).kind).toBe("unavailable");
+        expect((await sherpaTurns({ pcm, models, timeoutMs: 1000 })).kind).toBe("unavailable");
+        expect((await sherpaTurns({ pcm, models, timeoutMs: 1000, signal: AbortSignal.abort() })).kind).toBe(
+            "cancelled"
+        );
+    });
+
+    test("the actual planner keeps a mapped shared-device candidate for listening only", async () => {
+        const people = ["Alice Example", "Bob Example", "Cara Example"];
+        const { record, meeting } = await runnerFixture({
+            participants: [{ name: people[0]!, self: true, from: ["wisprflow"] }],
+            seats: { room: people, remote: [{ name: "Dana Example" }] },
+        });
+        meeting.transcript = [0, 10, 20].map((startSec) => ({ startSec, speaker: people[0]!, text: "Hello there." }));
+        record.items.push(
+            meetingItemSchema.parse({
+                kind: "speaker-range",
+                id: "i1",
+                suggestedAt: START,
+                label: people[0],
+                fromSec: 0,
+                toSec: 0,
+                status: "confirmed",
+                speaker: people[1],
+                decision: {
+                    previous: { status: "suggested" },
+                    token: "t",
+                    actor: { kind: "agent", harness: "fixture", session: null },
+                },
+            })
+        );
+        const features = meeting.transcript.map((_, index) => ({
+            index,
+            channels: [{ rms: 1, pitchHz: 135, lowBandShare: 0, tilt: 0, voicedShare: 1 }],
+        }));
+        const source = { record, transcript: meeting.transcript, features, channel: 0, micChannel: 0 };
+        const lines = features.map(({ index }) => ({ index, group: "one", candidates: people, separation: 0.8 }));
+        const projection: TurnProjection = { lines, mappingDigest: "a".repeat(64), anchorPolicy: "confirmed" };
+        const run = (variant: TurnProjection) => projectTurnClusters({ ...source, projection: variant });
+        expect(meetingVoiceAnchors(source)[0]?.actors).toEqual(["agent"]);
+        expect(run({ ...projection, anchorPolicy: "human-only" })[1]?.cluster).toBeUndefined();
+        expect(run({ ...projection, mappingDigest: "" })[1]?.cluster).toBeUndefined();
+        const weakAnchor = lines.map((row) => (row.index === 0 ? { ...row, separation: 0.79 } : row));
+        expect(run({ ...projection, lines: weakAnchor })[1]?.cluster).toBeUndefined();
+        expect(
+            run({
+                ...projection,
+                lines: lines.map((row) => (row.index === 1 ? { ...row, candidates: ["Cara Example"] } : row)),
+            })[1]?.cluster
+        ).toBeUndefined();
+        const voice = run(projection);
+        expect(voice[1]?.cluster).toMatchObject({ speaker: people[1], confidence: 0.8 });
+        expect(voice.map(({ cluster: _, ...line }) => line)).toEqual(features);
+        const plan = (input: voiceFeatures.LineVoice[]) =>
+            suggestItems({
+                record,
+                meeting,
+                rules: ["evidence"],
+                dictionary: { abbrExpansion: "every", entries: [] },
+                sourceWords: [],
+                now: START,
+                evidence: {
+                    selfName: people[0],
+                    segments: [{ startSec: 0, endSec: 30, channel: "mic" }],
+                    speaking: [],
+                    files: [],
+                },
+                energyMicShare: () => 0.95,
+                voice: input,
+            }).filter((item) => item.kind === "speaker-range");
+        expect(plan(voice)).toContainEqual(
+            expect.objectContaining({
+                speaker: people[1],
+                confidence: 0.7,
+                evidence: expect.objectContaining({ listen: true }),
+            })
+        );
+        expect(
+            plan(run({ ...projection, lines: lines.map((row) => ({ ...row, separation: 0.79 })) })).some(
+                (item) => item.speaker === people[1]
+            )
+        ).toBe(false);
+        record.items.push(
+            meetingItemSchema.parse({ ...record.items[0], id: "i2", speaker: people[2], fromSec: 10, toSec: 10 })
+        );
+        expect(run(projection)[2]?.cluster).toBeUndefined();
+    });
+});
+
+describe("provisional occupancy and independent voice evidence", () => {
+    const a = "Alice Example";
+    const b = "Bob Example";
+    const guest = "Cara Example";
+    const model = `campplus:${"b".repeat(64)}`;
+    const gate = { score: 0.9, margin: 0.15 };
+    const facts: SpeakerFacts = {
+        speaking: {},
+        micShare: 1,
+        energyMic: 1,
+        muted: [a],
+        seats: { room: [a, b], remote: [] },
+    };
+    const line = { index: 1, fromSec: 10, toSec: 12 };
+    const occupancy = provisionalOccupancy({ line, before: facts, after: facts });
+    const feature = (index: number, embedding: number[]): Extract<WindowEmbedding, { kind: "ok" }> => {
+        const fromSample = index * 100;
+        const toSample = fromSample + 100;
+        return {
+            kind: "ok",
+            window: { fromSample, toSample, canTeach: false },
+            embedding,
+            model,
+            encoder: "synthetic",
+            pcmDigest: `sample-${index}`,
+            address: {
+                fromSample: 0,
+                toSample: 10000,
+                sourceRevision: "f".repeat(64),
+                track: "source-mic",
+                channel: 0,
+                pieceId: "part",
+                presentationId: "p1",
+                lineageId: "source",
+                sampleRate: 10,
+                clockMapId: "clock",
+                decodeOrigin: "0",
+                pcmDigest: "route",
+            },
+        };
+    };
+    const references = [
+        { person: a, id: "a", feature: feature(0, [1, 0]) },
+        { person: b, id: "b", feature: feature(1, [0, 1]) },
+    ];
+    const target = (index: number, embedding: number[]): IdentityTarget => ({
+        id: String(index),
+        feature: feature(index, embedding),
+        occupancy,
+        group: "g",
+        speech: "single",
+        groupModelDigest: "b".repeat(64),
+    });
+    const weak = target(2, [0.85, 0.5]);
+    const good = target(3, [1, 0]);
+    const other = target(4, [1, 0]);
+    const request = { model, references, gate, targets: [weak, good, other] };
+
+    test("a personal mute does not mute the shared room, and a stay must still cover the line after refinement", () => {
+        expect(occupancy.eligible).toEqual([a, b]);
+        const refined = provisionalOccupancy({
+            line,
+            before: facts,
+            after: {
+                ...facts,
+                seats: {
+                    room: [
+                        { name: a, fromSec: 11 },
+                        { name: b, toSec: 11 },
+                    ],
+                    remote: [],
+                },
+            },
+        });
+        expect(refined.before.choices).toEqual([a, b]);
+        expect(refined.eligible).toEqual([]);
+        expect(
+            matchIdentities("group-supported", {
+                ...request,
+                targets: [{ ...weak, occupancy: refined }, good, other],
+            })[0]?.person
+        ).toBeUndefined();
+        const anonymous = provisionalOccupancy({
+            line,
+            before: { ...facts, seats: undefined },
+            after: { ...facts, seats: undefined },
+            observation: {
+                span: { fromSample: 100, toSample: 120 },
+                turns: [
+                    { fromSample: 99, toSample: 120, group: "first" },
+                    { fromSample: 112, toSample: 130, group: "second" },
+                    { fromSample: 120, toSample: 140, group: "outside" },
+                ],
+            },
+        });
+        expect(anonymous.side).toBe("mic");
+        expect(anonymous.groups).toEqual(["first", "second"]);
+        expect(anonymous.eligible).toEqual([]);
+        expect(
+            matchIdentities("independent", { ...request, targets: [{ ...good, occupancy: anonymous }] })[0]?.kind
+        ).toBe("mixed");
+        expect(
+            matchIdentities("independent", {
+                ...request,
+                targets: [{ ...good, occupancy: { ...anonymous, groups: ["g"] } }],
+            })[0]?.kind
+        ).toBe("observed");
+    });
+
+    test("a group helps only a compatible, clean target with distinct support and one identity vote", () => {
+        const independent = matchIdentities("independent", request);
+        expect(independent[0]?.kind).toBe("unresolved");
+        expect(independent[1]).toMatchObject({ kind: "supported", person: a });
+        const grouped = matchIdentities("group-supported", request);
+        expect(grouped[0]).toMatchObject({ kind: "proposed", person: a, sharedModel: true, support: ["3", "4"] });
+        const distant = target(8, [0.1, -1]);
+        expect(
+            matchIdentities("group-supported", { ...request, targets: [distant, good, other] })[0]?.person
+        ).toBeUndefined();
+        const duplicate = {
+            ...good,
+            id: "5",
+            feature: { ...good.feature, address: { ...good.feature.address, presentationId: "p2" } },
+        };
+        expect(matchIdentities("group-supported", { ...request, targets: [weak, good, duplicate] })[0]?.kind).toBe(
+            "unresolved"
+        );
+        const switched = matchIdentities("group-supported", {
+            ...request,
+            targets: [...request.targets, target(6, [0, 1])],
+        });
+        expect(switched.every((row) => !row.person)).toBe(true);
+        expect(
+            matchIdentities("group-supported", { ...request, targets: [{ ...weak, negative: [a] }, good, other] })[0]
+                ?.person
+        ).toBeUndefined();
+        expect(
+            matchIdentities("group-supported", {
+                ...request,
+                targets: [{ ...weak, speech: "overlap" }, good, other],
+            })[0]?.kind
+        ).toBe("mixed");
+        expect(
+            matchIdentities("group-supported", {
+                ...request,
+                targets: [{ ...weak, speech: "unknown" }, good, other],
+            })[0]?.person
+        ).toBeUndefined();
+        expect(
+            matchIdentities("group-supported", { ...request, targets: [{ ...weak, direct: b }, good, other] })[0]
+        ).toMatchObject({ kind: "answered", person: b });
+    });
+
+    test("unsampled rivals, lookalikes and changed model spaces remain explicit and block propagation", () => {
+        const shared = { ...facts, seats: { room: [a, b, guest], remote: [] } };
+        const expanded = provisionalOccupancy({ line, before: shared, after: shared });
+        const arrivals = { ...request, targets: [{ ...good, occupancy: expanded }] };
+        expect(matchIdentities("independent", arrivals)[0]).toMatchObject({ kind: "unresolved", missing: [guest] });
+        expect(matchIdentities("independent", request)[1]?.person).toBe(a);
+        expect(
+            matchIdentities("independent", {
+                ...arrivals,
+                references: [...references, { person: guest, id: "c", feature: feature(7, [1, 0.05]) }],
+            })[0]?.person
+        ).toBeUndefined();
+        const changed = { ...request, model: "new-model" };
+        expect(matchIdentities("independent", changed)[1]?.person).toBeUndefined();
+        const targets = changed.targets.map((t) => ({ ...t, feature: { ...t.feature, model: changed.model } }));
+        expect(matchIdentities("independent", { ...changed, targets })[1]?.person).toBeUndefined();
+        const wrongChannel = references.map((r) => ({
+            ...r,
+            feature: { ...r.feature, address: { ...r.feature.address, channel: 1 as const } },
+        }));
+        expect(matchIdentities("independent", { ...request, references: wrongChannel })[1]?.person).toBeUndefined();
+        expect(matchIdentities("independent", { ...request, targets: [target(0, [1, 0])] })[0]?.person).toBeUndefined();
+        expect(
+            scoreIdentities(
+                [
+                    { id: "3", person: b },
+                    { id: "4", person: a },
+                ],
+                matchIdentities("independent", request)
+            )
+        ).toEqual({ correct: 1, wrong: 1, missing: 0 });
+    });
+
+    test("changing encoder rebuilds enrollment and test cuts, preserving each cut's physical bytes", async () => {
+        const samples = new Float32Array(60);
+        samples.fill(0.5, 0, 20).fill(-0.5, 20, 40).fill(0.8, 40);
+        const pcm = VerifiedPcm.create(samples, {
+            sourceRevision: "f".repeat(64),
+            pieceId: "part",
+            track: "source-mic",
+            channel: 0,
+            decodeOrigin: "0",
+            sampleRate: 10,
+            fromSample: 0,
+            clockMapId: "clock",
+        });
+        const calls: string[] = [];
+        const encode = async (model: string, index: number) => {
+            const span = { fromSample: index * 20, toSample: (index + 1) * 20 };
+            const input: VoiceSamplingInput = {
+                pcm,
+                span,
+                turns: [{ ...span, group: "v" }],
+                masks: [{ ...span, kind: "speech" }],
+                upstream: { line: String(index), model, turns: "fixed", masks: "fixed" },
+            };
+            const [cut] = await embedVoiceWindows({
+                input,
+                selection: sampleVoiceWindows("whole-line", input),
+                encoder: {
+                    id: "fixture",
+                    model,
+                    sampleRate: 10,
+                    embed: (values) => {
+                        calls.push(model);
+                        const vector = values[0]! > 0 ? [1, 0] : [0, 1];
+                        return { kind: "ok", embedding: model === "one" ? vector : vector.reverse() };
+                    },
+                },
+            });
+            if (cut?.kind !== "ok") {
+                throw new Error("Fixture embedding missing");
+            }
+            return cut;
+        };
+        for (const model of ["one", "two"]) {
+            const enrolled = await Promise.all(
+                references.map(async (row, index) => ({ ...row, feature: await encode(model, index) }))
+            );
+            const feature = await encode(model, 2);
+            expect(
+                matchIdentities("independent", {
+                    model,
+                    gate,
+                    references: enrolled,
+                    targets: [{ ...good, feature }],
+                })[0]?.person
+            ).toBe(a);
+        }
+        expect(calls).toEqual(["one", "one", "one", "two", "two", "two"]);
     });
 });

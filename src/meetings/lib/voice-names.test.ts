@@ -31,8 +31,8 @@ import {
 } from "./speaker-labels";
 import type { LabelContext, LineLabel } from "./speaker-labels/types";
 import { embedSeatLines, voiceLabeler } from "./speaker-labels/voice";
-import { suggestItems } from "./suggest";
-import { correctionsOf } from "./transcript-corrections";
+import { applySuggestionChanges, planSuggestions, suggestItems } from "./suggest";
+import { correctionsOf, correctTranscript } from "./transcript-corrections";
 import { nameByVoice, type VoiceLine } from "./voice-names";
 import { voiceReadiness } from "./voice-readiness";
 import { saveAnsweredVoiceSamples, undoAnsweredVoiceSamples } from "./voice-samples";
@@ -1236,7 +1236,42 @@ test("a remote person the call's indicator never shows speaking holds no line ba
         );
 
     // The indicator shows Alice and Bob, never Carol: Carol said none of the call's lines.
+    const renderSecond = async () => {
+        const draft = structuredClone(record);
+        const labels = await proposeSpeakerLabels(opened, config.global.speakerLabels, presence, { voiceOnly: true });
+        const changes = planSuggestions({
+            record: draft,
+            meeting,
+            labels,
+            rules: ["speakers"],
+            dictionary: { abbrExpansion: "every", entries: [] },
+            sourceWords: [],
+            now: record.start!,
+        });
+        applySuggestionChanges(draft, changes);
+        const line = correctTranscript({
+            record: draft,
+            transcript: meeting.transcript,
+            config,
+            format: "json",
+            withSuggested: true,
+        }).entries[1]!;
+        return {
+            reason: labels.find((l) => l.index === 1)?.reason,
+            band: line.band,
+            speaker: line.speaker,
+            at: line.startSec,
+            text: line.text,
+        };
+    };
+    const before = await renderSecond();
     speaking = [{ tSec: 0, speaking: [alice.person, bob.person] }];
+    const after = await renderSecond();
+    expect([after.at, after.text]).toEqual([before.at, before.text]);
+    expect(before.reason).toBe("unsampled-present");
+    expect(after.reason).toBe("named");
+    expect(after.speaker).not.toEqual(before.speaker);
+    expect(after.band).not.toBe("confirmed");
     const named = await second();
     expect(named).toMatchObject({ reason: "named", person: alice.person });
     expect(named?.score).toBeCloseTo(0.5);

@@ -14,11 +14,14 @@ import { groupTurns, transcriptMarkdown, transcriptTextLines } from "@genesiscz/
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { prepareFindings } from "./add-findings";
+import { guardSpeakerAttribution } from "./engine/evidence/attribution";
 import { findingItems, findingSchema } from "./findings";
 import { lineSpeakerFacts } from "./look";
+import { speakerRows } from "./polish/rows";
 import { answerQuestion } from "./question-answers";
 import { reviewRows } from "./review-rows";
 import { composedMeeting } from "./sources";
+import { LineSpeakers } from "./speaker-evidence";
 import { checkAnchors, correctionsOf, correctTranscript, ledgerEntryFor, outcomeText } from "./transcript-corrections";
 
 function line(speaker: string, startSec: number, text: string): TranscriptEntry {
@@ -1787,4 +1790,85 @@ describe("one speaker per line in every view", () => {
             "Bob Roe",
         ]);
     });
+});
+
+test("the legacy polish comparison omits a review-only restriction visible in the transcript", () => {
+    const transcript = [{ ...line("Speaker 1", 0, "A long enough sentence."), endSec: 10 }];
+    const render = (reviewOnly: boolean) => {
+        const range = item({
+            id: "i1",
+            status: "suggested",
+            kind: "speaker-range",
+            label: "Speaker 1",
+            speaker: "Alex Elm",
+            fromSec: 0,
+            toSec: 0,
+            confidence: 0.95,
+            rules: [MeetingRule.Attendance],
+            evidence: { reviewOnly, labeler: "seat", transcriptLine: 0 },
+        });
+        const record = { ...base, items: [range] };
+        const entry = correctTranscript({ record, transcript, config, format: "json", withSuggested: true })
+            .entries[0]!;
+        const row = speakerRows(record, transcript, { confirmed: "heard" })[0]!;
+        return { entry, diff: { name: row.name, score: row.confidence } };
+    };
+    const plain = render(false),
+        review = render(true);
+    expect(plain.entry).toMatchObject({ speaker: "Alex Elm", band: "applied" });
+    expect(review.entry.band).toBe("guess");
+    expect(review.diff).toEqual(plain.diff);
+    const conflict = (result: typeof review) => result.entry.band === "guess" && result.diff.name === "Alex Elm";
+    expect(conflict(review)).toBe(true);
+    expect(conflict(plain)).toBe(false);
+});
+
+test("guarded review keeps a 0.95 measurement and preserves direct confirmation at zero apply threshold", () => {
+    const transcript = [{ ...line("Speaker 1", 0, "A long enough sentence."), endSec: 10 }];
+    const name = "Alex Elm";
+    const range = item({
+        id: "i1",
+        status: "suggested",
+        kind: "speaker-range",
+        label: "Speaker 1",
+        speaker: name,
+        fromSec: 0,
+        toSec: 0,
+        confidence: 0.95,
+        rules: [MeetingRule.Attendance],
+        evidence: { reviewOnly: true, labeler: "seat", transcriptLine: 0 },
+    });
+    const record = { ...base, items: [range] };
+    const speakers = new LineSpeakers({
+        lines: [],
+        meeting: {
+            transcript,
+            participants: [],
+            speakers: [],
+            folders: [],
+            sourceMeetingId: "fixture",
+            title: "Planning",
+            start: base.start!,
+        },
+        record,
+    });
+    const protectedRange = guardSpeakerAttribution(range, speakers);
+    const reopen = (item: MeetingItem) =>
+        meetingRecordSchema.parse(SafeJSON.parse(SafeJSON.stringify({ ...record, items: [item] })));
+    const render = (record: ReturnType<typeof reopen>) =>
+        correctTranscript({ record, transcript, config, format: "json", withSuggested: true, applyAbove: 0 })
+            .entries[0];
+    const pending = reopen(protectedRange);
+    expect(protectedRange).toMatchObject({ confidence: 0.95, evidence: { reviewOnly: true } });
+    expect(render(pending)?.band).toBe("guess");
+    expect(speakerRows(pending, transcript, { confirmed: "heard" })[0]).toMatchObject({
+        name: null,
+        confidence: null,
+    });
+    expect(
+        lineSpeakerFacts(pending, { fromSec: 0, toSec: 10 })({ index: 0, label: "Speaker 1", startSec: 0 }).suggested
+    ).toBeUndefined();
+    const confirmed = reopen({ ...protectedRange, status: "confirmed" });
+    expect(render(confirmed)).toMatchObject({ speaker: name, band: "confirmed" });
+    expect(speakerRows(confirmed, transcript, { confirmed: "heard" })[0]).toMatchObject({ name, confidence: 1 });
 });

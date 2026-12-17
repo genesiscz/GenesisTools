@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import * as routerStatusModule from "@genesiscz/utils/browser-router/status";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { splitFrontmatter } from "@genesiscz/utils/json2md/frontmatter";
@@ -14,12 +15,30 @@ import {
 import { type MeetingItem, MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { checkDocumentFacts, checkDocumentOutput } from "../testing/document-checks";
 import { adoptPolishedDraft, initPolished, polishedModuleSource } from "./adopt";
 import { adoptPolishedMarkdown } from "./adopt-md";
 import { buildPolished } from "./build";
 import { type PartTimes, renderTimes, tokenizeBareTimes } from "./tokens";
 
 const POLISHED_MODULE = resolve(moduleDir(import.meta), "../../../utils/meetings/polished.ts");
+
+function withoutPlaybackRouter() {
+    const status = spyOn(routerStatusModule, "routerStatus").mockReturnValue({
+        installed: false,
+        defaultHandler: false,
+        httpsHandler: null,
+        appPath: "",
+        configPath: "",
+        configured: false,
+        linkHost: null,
+        extension: false,
+        presets: [],
+        enabledPresets: [],
+    });
+
+    return { [Symbol.dispose]: () => status.mockRestore() };
+}
 
 describe("time tokens", () => {
     const parts = new Map<string, PartTimes>([
@@ -309,6 +328,7 @@ function fakeSource(meeting: SourceMeeting): TranscriptSource {
 
 describe("buildPolished", () => {
     test("writes the stamped file, keeps it unchanged, refuses a hand edit, and writes neither the module nor the record", async () => {
+        using _router = withoutPlaybackRouter();
         const store = new MeetingStore(new Storage(`meetings-polish-${process.pid}`));
         const meeting: SourceMeeting = {
             sourceMeetingId: "abc",
@@ -487,5 +507,236 @@ describe("buildPolished", () => {
             expect(readFileSync(built.outPath, "utf8")).toContain(expected);
             expect(built.warnings.some((warning) => warning.includes(`languages.${language}`))).toBe(warns);
         }
+    });
+});
+
+describe("polish final document evidence", () => {
+    test("renders the authored facts and consequential question, and catches corrupt final bytes", async () => {
+        using _router = withoutPlaybackRouter();
+        const store = new MeetingStore(new Storage("meetings-polish-facts"));
+        const start = "2028-04-12T12:00:00.000Z";
+        const question = "Was the instruction to retry, or not to retry?";
+        const source: SourceMeeting = {
+            sourceMeetingId: "release-v1",
+            title: "Warehouse exercise",
+            start,
+            participants: [{ name: "Alice Example", from: ["fixture"] }],
+            speakers: [],
+            transcript: [
+                { speaker: "Alice Example", startSec: 1, text: "We declined the full export." },
+                { speaker: "Speaker 2", startSec: 4, text: "We agreed to check the metrics. Who can do it?" },
+                { speaker: "Alice Example", startSec: 9, text: "I will test 24 retries by 2028-04-20 in the sandbox." },
+                { speaker: "Alice Example", startSec: 13, text: "Česky ve skladech, slovensky v skladoch." },
+                { speaker: "Alice Example", startSec: 16, text: "QueueRetry.v2 uses SUM, not the English word sum." },
+                { speaker: "Speaker 2", startSec: 20, text: "Do [unclear] retry the production queue." },
+            ],
+            folders: [],
+        };
+        const record = await store.create(
+            {
+                title: source.title,
+                start,
+                createdBy: "new",
+                participants: source.participants,
+                sources: { wisprflow: { meetingId: source.sourceMeetingId } },
+                items: [
+                    {
+                        id: "i1",
+                        kind: "question",
+                        about: "text",
+                        status: "suggested",
+                        fromSec: 20,
+                        toSec: 22,
+                        question,
+                        choices: ["retry", "do not retry"],
+                        decides: [],
+                        rules: [],
+                        suggestedAt: start,
+                    },
+                ],
+            },
+            { command: "new", change: "test" }
+        );
+        const expected = {
+            "full export": ["declined", "full export", "Alice Example (source)", "—", "sandbox", "release-v1#L1@00:01"],
+            "metrics review": [
+                "accepted",
+                "check metrics",
+                "Speaker 2 (unknown)",
+                "unknown",
+                "sandbox",
+                "release-v1#L2@00:04",
+            ],
+            "retry trial": [
+                "accepted",
+                "24 retries by 2028-04-20",
+                "Alice Example (source)",
+                "Alice Example",
+                "sandbox",
+                "release-v1#L3@00:09",
+            ],
+            "tile name": ["screen only", "Dana Example", "unspoken", "—", "observation", "frame-7@00:11"],
+            "Czech wording": [
+                "verbatim",
+                "ve skladech",
+                "Alice Example (source)",
+                "—",
+                "wording",
+                "release-v1#L4@00:13",
+            ],
+            "Slovak wording": [
+                "verbatim",
+                "v skladoch",
+                "Alice Example (source)",
+                "—",
+                "wording",
+                "release-v1#L4@00:13",
+            ],
+            identifier: ["verbatim", "QueueRetry.v2", "Alice Example (source)", "—", "sandbox", "release-v1#L5@00:16"],
+            acronym: [
+                "verbatim",
+                "SUM (acronym); sum (word)",
+                "Alice Example (source)",
+                "—",
+                "wording",
+                "release-v1#L5@00:16",
+            ],
+            "retry negation": [
+                "unresolved",
+                "retry / do not retry",
+                "Speaker 2 (unknown)",
+                "unknown",
+                "production",
+                "release-v1#L6@00:20",
+            ],
+        } as const;
+        const summary = [
+            "The review at [[t:00:09]] covered the sandbox.",
+            "",
+            "| Fact | Status | Value | Speaker | Owner | Scope | Source |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+            "| full export | declined | full export | Alice Example (source) | — | sandbox | release-v1#L1@00:01 |",
+            "| metrics review | accepted | check metrics | Speaker 2 (unknown) | unknown | sandbox | release-v1#L2@00:04 |",
+            "| retry trial | accepted | 24 retries by 2028-04-20 | Alice Example (source) | Alice Example | sandbox | release-v1#L3@00:09 |",
+            "| tile name | screen only | Dana Example | unspoken | — | observation | frame-7@00:11 |",
+            "| Czech wording | verbatim | ve skladech | Alice Example (source) | — | wording | release-v1#L4@00:13 |",
+            "| Slovak wording | verbatim | v skladoch | Alice Example (source) | — | wording | release-v1#L4@00:13 |",
+            "| identifier | verbatim | QueueRetry.v2 | Alice Example (source) | — | sandbox | release-v1#L5@00:16 |",
+            "| acronym | verbatim | SUM (acronym); sum (word) | Alice Example (source) | — | wording | release-v1#L5@00:16 |",
+            "| retry negation | unresolved | retry / do not retry | Speaker 2 (unknown) | unknown | production | release-v1#L6@00:20 |",
+        ].join("\n");
+        const config = { title: source.title, parts: [{ record: record.id, token: "t" }], summary: { md: summary } };
+        const folder = mkdtempSync(join(tmpdir(), "meetings-polish-facts-"));
+        const file = join(folder, "Warehouse.polished.ts");
+        const authorModule = (path: string, authored: typeof config | Omit<typeof config, "summary">) =>
+            writeFileSync(
+                path,
+                `import { defineMeetingsPolished } from ${SafeJSON.stringify(POLISHED_MODULE)};\nexport default defineMeetingsPolished(${SafeJSON.stringify(authored)});\n`
+            );
+        authorModule(file, config);
+        const linked = () => ({ source: fakeSource(source), sourceMeetingId: source.sourceMeetingId });
+        const built = await buildPolished({ file, store, linked });
+        expect(built.outcome).toBe("written");
+        const markdown = readFileSync(built.outPath, "utf8");
+        const checkOutput = (output: string) =>
+            checkDocumentOutput({
+                markdown: output,
+                allowedDates: ["2028-04-12", "2028-04-20"],
+                consequentialQuestions: [{ id: "i1", text: question }],
+            });
+
+        expect(checkDocumentFacts(markdown, expected)).toEqual([]);
+        expect(checkOutput(markdown)).toEqual([]);
+        expect(checkDocumentFacts(markdown.replace("The review at", "The discussion at"), expected)).toEqual([]);
+        expect(markdown).toContain("`00:09`");
+        expect(markdown).toContain("Do [unclear] retry the production queue.");
+
+        const mutations = [
+            ["declined | full export", "accepted | full export", "full export", "status", "declined", "accepted"],
+            ["source) | Alice Example | sandbox", "source) |  | sandbox", "retry trial", "owner", "Alice Example", ""],
+            [
+                "unknown) | unknown | sandbox",
+                "unknown) | Dana Example | sandbox",
+                "metrics review",
+                "owner",
+                "unknown",
+                "Dana Example",
+            ],
+            [
+                "24 retries",
+                "42 retries",
+                "retry trial",
+                "value",
+                "24 retries by 2028-04-20",
+                "42 retries by 2028-04-20",
+            ],
+            ["sandbox | release-v1#L3", "production | release-v1#L3", "retry trial", "scope", "sandbox", "production"],
+            [
+                "release-v1#L3@00:09",
+                "release-v1#L4@00:13",
+                "retry trial",
+                "source",
+                "release-v1#L3@00:09",
+                "release-v1#L4@00:13",
+            ],
+            [
+                "unknown) | unknown | production",
+                "confirmed) | unknown | production",
+                "retry negation",
+                "speaker",
+                "Speaker 2 (unknown)",
+                "Speaker 2 (confirmed)",
+            ],
+            ["retry / do not retry", "retry", "retry negation", "value", "retry / do not retry", "retry"],
+            ["Dana Example | unspoken", "Dana Example | confirmed", "tile name", "speaker", "unspoken", "confirmed"],
+            ["QueueRetry.v2 | Alice", "QueueRetry.v3 | Alice", "identifier", "value", "QueueRetry.v2", "QueueRetry.v3"],
+            ["verbatim | ve skladech", "verbatim | v skladoch", "Czech wording", "value", "ve skladech", "v skladoch"],
+            ["verbatim | v skladoch", "verbatim | ve skladech", "Slovak wording", "value", "v skladoch", "ve skladech"],
+            [
+                "SUM (acronym); sum",
+                "sum (acronym); sum",
+                "acronym",
+                "value",
+                "SUM (acronym); sum (word)",
+                "sum (acronym); sum (word)",
+            ],
+        ] as const;
+        for (const [before, after, fact, field, original, changed] of mutations) {
+            const corrupt = markdown.replace(before, after);
+            expect(corrupt).not.toBe(markdown);
+            expect(checkDocumentFacts(corrupt, expected)).toEqual([
+                { kind: "changed-fact", fact, field, expected: original, observed: changed },
+            ]);
+        }
+        expect(checkDocumentFacts(markdown.replace(/^\| metrics review .*\n/m, ""), expected)).toEqual([
+            { kind: "missing-fact", fact: "metrics review" },
+        ]);
+        const insertedDate = "2028-04-27";
+        expect(SafeJSON.stringify({ source, config })).not.toContain(insertedDate);
+        const fabricated = markdown.replace("covered the sandbox.", `covered the sandbox on ${insertedDate}.`);
+        expect(checkOutput(fabricated)).toEqual([{ kind: "unexpected-date", value: insertedDate }]);
+
+        for (const hidden of ["", `<!-- ${question} -->`, `<details>\n${question}\n</details>`]) {
+            expect(checkOutput(markdown.replace(question, hidden))).toEqual([
+                { kind: "hidden-consequential-question", value: "i1" },
+            ]);
+        }
+
+        const edited = markdown.replace("covered the sandbox.", "covered the sandbox. Clarified by a person.");
+        expect(edited).not.toBe(markdown);
+        writeFileSync(built.outPath, edited);
+        expect((await buildPolished({ file, store, linked })).outcome).toBe("refused");
+        expect(readFileSync(built.outPath, "utf8")).toBe(edited);
+
+        const emptyFile = join(folder, "WithoutAuthor.polished.ts");
+        await expect(buildPolished({ file: emptyFile, store, linked })).rejects.toThrow();
+        expect(existsSync(join(folder, "WithoutAuthor.polished.md"))).toBe(false);
+        authorModule(emptyFile, { title: source.title, parts: config.parts });
+        const noSummary = await buildPolished({ file: emptyFile, store, linked });
+        const noSummaryMarkdown = readFileSync(noSummary.outPath, "utf8");
+        expect(noSummary.outcome).toBe("written");
+        expect(noSummaryMarkdown).toContain("## Transcript");
+        expect(noSummaryMarkdown).not.toMatch(/^## Summary$/m);
+        expect(checkDocumentFacts(noSummaryMarkdown, expected)).toHaveLength(Object.keys(expected).length);
     });
 });

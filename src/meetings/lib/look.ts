@@ -9,8 +9,10 @@ import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { VoiceMatch } from "@genesiscz/utils/meetings/voice";
 import { type LineEvidence, lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { z } from "zod";
 import { CallTimeline } from "./call-timeline";
+import { guardedSpeakerReview, speakerReviewCandidate } from "./engine/evidence/attribution";
 import { itemWhat } from "./item-text";
 import { gapSentence, joinGaps } from "./join-clock";
 import { screenTextChanges } from "./look-screen";
@@ -25,10 +27,14 @@ const echoPair = z.looseObject({ micLineIndex: z.number().int().nonnegative(), l
 export type SpeakerRange = Extract<MeetingItem, { kind: "speaker-range" }>;
 
 function voicePrediction(match: VoiceMatch | undefined, covering: SpeakerRange[]) {
+    const withheld = (person: string | undefined) =>
+        person !== undefined &&
+        covering.some((item) => item.speaker && sameName(item.speaker, person) && guardedSpeakerReview(item)) &&
+        !covering.some((item) => item.speaker && sameName(item.speaker, person) && !guardedSpeakerReview(item));
     if (match) {
         const best = match.person ? match.candidates.find((one) => one.person === match.person) : match.candidates[0];
         return {
-            person: match.person ?? null,
+            person: withheld(match.person) ? null : (match.person ?? null),
             candidate: best?.person ?? null,
             score: best?.score ?? null,
             quality: match.quality,
@@ -50,7 +56,12 @@ function voicePrediction(match: VoiceMatch | undefined, covering: SpeakerRange[]
         proposal.status === "confirmed"
             ? proposal.decision?.previous.speaker
             : (proposal.speaker ?? (proposal.evidence.labelConflict ? proposal.candidates?.[0] : undefined));
-    return { person: person ?? null, candidate: person ?? null, score: proposal.evidence.score, quality: "suggested" };
+    return {
+        person: withheld(person) ? null : (person ?? null),
+        candidate: person ?? null,
+        score: proposal.evidence.score,
+        quality: "suggested",
+    };
 }
 
 /**
@@ -82,7 +93,9 @@ export function lineSpeakerFacts(record: MeetingRecord, window: { fromSec: numbe
         const confirmed = covering.findLast((item) => item.status === "confirmed");
         return {
             covering,
-            suggested: strongestRange(covering.filter((item) => item.status === "suggested" && item.speaker)),
+            suggested: strongestRange(
+                covering.filter((item) => item.status === "suggested" && item.speaker && !guardedSpeakerReview(item))
+            ),
             confirmed,
             assigned: assignments.findLast(
                 (assignment) =>
@@ -185,7 +198,15 @@ export async function lookMeeting(store: MeetingStore, input: z.input<typeof mee
 
         const spot = itemMomentSpot({ record, item, lines: transcript });
         return spot !== undefined && spot >= fromSec && spot <= toSec
-            ? [{ id: item.id, kind: item.kind, status: item.status, atSec: spot, what: itemWhat(item) }]
+            ? [
+                  {
+                      id: item.id,
+                      kind: item.kind,
+                      status: item.status,
+                      atSec: spot,
+                      what: itemWhat(speakerReviewCandidate(item)),
+                  },
+              ]
             : [];
     });
     const attendance =

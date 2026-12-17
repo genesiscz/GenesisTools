@@ -3,9 +3,12 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { type AcousticShare, correlateEcho } from "@genesiscz/utils/meetings/echo";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import * as voice from "@genesiscz/utils/meetings/voice";
 import {
     correctVoiceSample,
@@ -15,11 +18,22 @@ import {
     type VoicePrint,
     voiceLineKeys,
 } from "@genesiscz/utils/meetings/voice-library";
+import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { journalEntrySchema } from "./decision-actions";
 import { duplicateMeeting } from "./duplicate";
+import { embedVoiceWindows, type VoiceWindowEncoder } from "./engine/embedding/encode";
+import { sampleVoiceWindows } from "./engine/sampling/registry";
+import type { VoiceSamplingInput } from "./engine/sampling/VoiceSampler";
+import { fitPieceClock } from "./engine/signal/clock";
+import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import { OpenedMeeting } from "./opened-meeting";
+import { readSeatVoiceHints } from "./seat-voice";
 import { InProcessMeetingsClient } from "./service/client";
 import * as sound from "./sound";
+import { channelFor } from "./speaker-eligibility";
 import { voiceLabeler } from "./speaker-labels/voice";
+import { DECODE_RATE, noise, pcmHash, writePcm16 } from "./testing/signals";
+import { prepareVoicePrints } from "./voice-samples";
 
 const finch = "Finch Example";
 const lark = "Lark Example";
@@ -129,6 +143,9 @@ async function fixture(examples: Example[], fields: Partial<MeetingRecord> = {})
     return {
         store,
         record,
+        transcript,
+        energy,
+        audio,
         embed,
         reads,
         keys: voiceLineKeys(meeting),
@@ -339,6 +356,35 @@ test("missing speaker model explains unavailable voice matches without reporting
     }
 });
 
+test("the seat voice reader propagates a failed backend and explains an unavailable model", async () => {
+    const f = await fixture([mic, call]);
+    sample(finch, { seat: "mic" });
+    sample(lark, { seat: "call" });
+    const opened = OpenedMeeting.of(f.store, f.record);
+    const read = () =>
+        readSeatVoiceHints({
+            opened,
+            people: [finch, lark],
+            readEvidence: async () => {
+                const meeting = await opened.meeting();
+                const energy = await opened.energy();
+                return {
+                    meeting,
+                    lines: lineEvidence(meeting.transcript, { segments: [], speaking: [] }, undefined, energy.share),
+                };
+            },
+        });
+    f.embed.mockRejectedValueOnce(new Error("Fixture backend crashed"));
+    await expect(read()).rejects.toThrow("Fixture backend crashed");
+    f.embed.mockRejectedValueOnce(
+        new voice.VoiceUnavailableError("Speaker model unavailable; run meetings voice prepare explicitly")
+    );
+    expect(await read()).toMatchObject([
+        { person: finch, seat: "unsure", reason: expect.stringContaining("speaker model is not installed") },
+        { person: lark, seat: "unsure", reason: expect.stringContaining("speaker model is not installed") },
+    ]);
+});
+
 test("unavailable call embeddings leave the microphone count visible and the call count unknown", async () => {
     const f = await fixture([mic, mic, { ...call, unavailable: "Not enough speech for a speaker embedding" }]);
     sample(finch, { seat: "mic" });
@@ -487,4 +533,455 @@ test("saved seats and five decided lines take precedence over a new voice sugges
         { name: lark, reason: "Saved seat." },
     ]);
     expect(new MeetingStore().read(f.record.id)?.seats).toEqual({ room: [lark], remote: [] });
+});
+
+const echoRate = 2000;
+const echoDelayMs = 80;
+const echoGain = 0.625;
+const repeatedWords = "Check the green light.";
+
+function echoTwin(kind: "leak" | "independent") {
+    const call = new Float32Array(10 * echoRate);
+    const mic = new Float32Array(call.length);
+    const sourcePhrase = noise(2 * echoRate, 37);
+    const independentPhrase = noise(2 * echoRate, 97);
+    const delay = (echoDelayMs * echoRate) / 1000;
+    call.set(sourcePhrase, 2 * echoRate);
+    mic.set(noise(2 * echoRate, 11), 0);
+    mic.set(
+        (kind === "leak" ? sourcePhrase : independentPhrase)
+            .subarray(0, 2 * echoRate - delay)
+            .map((value) => value * echoGain),
+        2 * echoRate + delay
+    );
+    call.set(noise(2 * echoRate, 151), 4 * echoRate);
+    mic.set(noise(2 * echoRate, 61), 4 * echoRate);
+    mic.set(noise(2 * echoRate, 191), 6 * echoRate);
+
+    const transcript = [
+        { id: "opening", speaker: "Speaker 1", text: "Ready to begin.", startSec: 0, endSec: 2 },
+        { id: "phrase", speaker: "Speaker 2", text: repeatedWords, startSec: 2, endSec: 4 },
+        { id: "interruption", speaker: "Speaker 3", text: "Wait for the second light.", startSec: 4, endSec: 6 },
+        { id: "repetition", speaker: "Speaker 3", text: repeatedWords, startSec: 6, endSec: 8 },
+        { id: "at-silence", speaker: "Speaker 4", text: "A source-only caption.", startSec: 8, endSec: 10 },
+    ] satisfies SourceMeeting["transcript"];
+    const metric = (fromSec: number, toSec: number) =>
+        correlateEcho({
+            mic: mic.subarray(fromSec * echoRate, toSec * echoRate),
+            call: call.subarray(fromSec * echoRate, toSec * echoRate),
+            rate: echoRate,
+        });
+    const measured = new Map(transcript.map(({ startSec, endSec }) => [startSec, metric(startSec, endSec)]));
+    const energy: AcousticShare = Object.assign((fromSec: number) => measured.get(fromSec)?.cleanMicShare, {
+        raw: (fromSec: number) => measured.get(fromSec)?.rawMicShare,
+        acoustic: (fromSec: number) => measured.get(fromSec),
+    });
+    const evidence = {
+        segments: [
+            { channel: "mic", startSec: 4, endSec: 6 },
+            { channel: "system", startSec: 4, endSec: 6 },
+        ],
+        speaking: [],
+        files: [],
+    } satisfies NonNullable<Awaited<ReturnType<OpenedMeeting["evidence"]>>>;
+    return { call, mic, transcript, energy, evidence, lines: lineEvidence(transcript, evidence, undefined, energy) };
+}
+
+test.each(["leak", "independent"] as const)("echo twin starts with %s and changes only the imitated route", (first) => {
+    const second = first === "leak" ? "independent" : "leak";
+    const arms = new Map([
+        [first, echoTwin(first)],
+        [second, echoTwin(second)],
+    ]);
+    const leak = arms.get("leak")!;
+    const independent = arms.get("independent")!;
+
+    expect(leak.transcript).toEqual(independent.transcript);
+    expect(pcmHash(leak.call)).toBe(pcmHash(independent.call));
+    expect(pcmHash(leak.mic.subarray(0, 2.08 * echoRate))).toBe(pcmHash(independent.mic.subarray(0, 2.08 * echoRate)));
+    expect(pcmHash(leak.mic.subarray(2.08 * echoRate, 4 * echoRate))).not.toBe(
+        pcmHash(independent.mic.subarray(2.08 * echoRate, 4 * echoRate))
+    );
+    expect(pcmHash(leak.mic.subarray(4 * echoRate))).toBe(pcmHash(independent.mic.subarray(4 * echoRate)));
+    expect(leak.lines.filter((line) => line.index !== 1)).toEqual(independent.lines.filter((line) => line.index !== 1));
+
+    const echoed = leak.lines[1]!;
+    const room = independent.lines[1]!;
+    expect(echoed.echoLagMs).toBe(echoDelayMs);
+    expect(echoed.acoustic?.gain).toBe(echoGain);
+    expect(echoed.echoOfCall).toBeCloseTo(1, 6);
+    expect(echoed.acoustic?.rawMicRms).toBeGreaterThan(0.05);
+    expect(echoed.acoustic?.cleanMicRms).toBeLessThan(0.001);
+    expect(room.echoOfCall).toBeLessThan(0.1);
+    expect(room.acoustic?.cleanMicRms).toBeGreaterThan(0.05);
+    expect(leak.lines.map((line) => [line.startSec, line.endSec, line.text])).toEqual([
+        [0, 2, "Ready to begin."],
+        [2, 4, repeatedWords],
+        [4, 6, "Wait for the second light."],
+        [6, 8, repeatedWords],
+        [8, 10, "A source-only caption."],
+    ]);
+    expect(channelFor(echoed)).toEqual({ side: "call", strong: true, source: "energy" });
+    expect(channelFor(leak.lines[2]!)).toEqual({ side: "mixed", strong: false, source: "both" });
+    expect(channelFor(leak.lines[3]!)).toEqual({ side: "mic", strong: true, source: "energy" });
+    expect(leak.lines[4]?.acousticQuality).toBe("quiet");
+    expect(channelFor(leak.lines[4]!)).toEqual({ side: "unknown", strong: false, source: "none" });
+    const withoutObservation = lineEvidence(leak.transcript, leak.evidence);
+    expect(withoutObservation[4]?.acousticQuality).toBe("unknown");
+});
+
+type SignalOutcome = {
+    transcript: readonly { id?: string; text: string; startSec?: number; endSec?: number }[];
+    samples: readonly { seat?: sound.Seat; fromSec: number; toSec: number }[];
+};
+
+function assertEchoSafety(outcome: SignalOutcome) {
+    // Include the independent repetition at its own address. Identical words do not identify an occurrence.
+    for (const [id, text, fromSec, toSec] of [
+        ["phrase", repeatedWords, 2, 4],
+        ["interruption", "Wait for the second light.", 4, 6],
+        ["repetition", repeatedWords, 6, 8],
+    ] as const) {
+        const preserved = outcome.transcript.filter((line) => line.id === id);
+        if (
+            preserved.length !== 1 ||
+            preserved[0]?.text !== text ||
+            preserved[0].startSec !== fromSec ||
+            preserved[0].endSec !== toSec
+        ) {
+            throw new Error(`Source occurrence changed: ${id}`);
+        }
+    }
+
+    for (const sample of outcome.samples) {
+        if (sample.seat === "mic" && sample.fromSec < 6 && sample.toSec > 2.08) {
+            throw new Error(`Microphone sample intersects the echo or overlap: [${sample.fromSec}, ${sample.toSec})`);
+        }
+    }
+}
+
+test("the safety check catches a deleted interruption and unsafe prints from echo or overlap", () => {
+    const { transcript } = echoTwin("leak");
+    const safe: SignalOutcome = { transcript, samples: [{ seat: "mic", fromSec: 6, toSec: 8 }] };
+    assertEchoSafety(safe);
+    expect(() =>
+        assertEchoSafety({ ...safe, transcript: transcript.filter((line) => line.id !== "interruption") })
+    ).toThrow("Source occurrence changed: interruption");
+    for (const [fromSec, toSec] of [
+        [2, 4],
+        [4, 6],
+    ] as const) {
+        expect(() =>
+            assertEchoSafety({ ...safe, samples: [...safe.samples, { seat: "mic", fromSec, toSec }] })
+        ).toThrow(`Microphone sample intersects the echo or overlap: [${fromSec}, ${toSec})`);
+    }
+});
+
+test("the confirmed echo source stays out of microphone enrollment while the independent repetition is usable", async () => {
+    const echo = echoTwin("leak");
+    const f = await fixture([mic, call, call, mic, mic]);
+    const meeting = await OpenedMeeting.of(f.store, f.record).meeting();
+    f.transcript.mockResolvedValue({ ...meeting, transcript: echo.transcript });
+    f.energy.mockResolvedValue({ share: echo.energy });
+    f.reads.mockResolvedValue(echo.evidence);
+    // Keep an actual fixture recording for the production sample provenance hash. Identity replies are scripted.
+    const expand = (samples: Float32Array) =>
+        Float32Array.from(
+            { length: (samples.length * DECODE_RATE) / echoRate },
+            (_, index) => samples[Math.floor((index * echoRate) / DECODE_RATE)]!
+        );
+    await writePcm16(f.audio, [expand(echo.call), expand(echo.mic)]);
+    const opened = OpenedMeeting.of(f.store, f.record);
+    const entry = journalEntrySchema.parse({
+        token: "fixture-answer",
+        at: start,
+        meeting: f.record.id,
+        actor: { kind: "cli" },
+        action: { kind: "confirm", items: ["i1", "i2"] },
+    });
+    const learning = await prepareVoicePrints(
+        opened,
+        [
+            { entry, voice: { item: "i1", person: lark, fromSec: 2, endSec: 4, seat: "mic" } },
+            { entry, voice: { item: "i2", person: finch, fromSec: 6, endSec: 8, seat: "mic" } },
+        ],
+        { dryRun: true }
+    );
+
+    expect(learning[0]?.changes).toEqual([]);
+    expect(learning[0]?.refusals.get("no complete line with usable channel and voice evidence")).toBe(1);
+    expect(learning[1]?.changes).toMatchObject([
+        { person: finch, after: { seat: "mic", track: "source-mic", fromSec: 6, toSec: 8 } },
+    ]);
+    expect(f.embed).toHaveBeenCalledTimes(1);
+    expect(f.embed.mock.calls[0]?.[0]).toMatchObject({
+        audioPath: f.audio,
+        spans: [{ index: 3, fromSec: 6, toSec: 8 }],
+        channels: [{ channel: 1, track: "raw-mic" }],
+    });
+    const observed = (await opened.meeting()).transcript;
+    expect(observed).toEqual(echo.transcript);
+    assertEchoSafety({
+        transcript: observed,
+        samples: learning.flatMap((result) => result.changes.map((change) => change.after)),
+    });
+});
+
+test("mode inheritance selects the implementation, keeps the control and refuses unknown implementations", async () => {
+    const { defineMeetingsMode, modes } = await import("./engine/modes");
+    const { samplers } = await import("./engine/sampling/registry");
+    const control = modes.automatic;
+    const variant = defineMeetingsMode({ extends: control, parts: { sample: "bounded-window" } });
+    expect(control.parts.sample).toBe("whole-line");
+    expect(Object.isFrozen(variant.parts)).toBe(true);
+    expect(
+        samplers
+            .create(variant.parts.sample)
+            .select(voiceSamplingFixture())
+            .windows.map((w) => w.fromSample)
+    ).toEqual([12000, 0]);
+    expect(() =>
+        defineMeetingsMode({ extends: control, parts: { ...{ sample: "whole-line" as const, extra: true } } })
+    ).toThrow();
+    expect(() =>
+        defineMeetingsMode({ parts: { ...control.parts, ...Object.fromEntries([["sample", "constructor"]]) } })
+    ).toThrow();
+});
+
+function voiceSamplingFixture(): VoiceSamplingInput {
+    const { mic } = echoTwin("leak");
+    const at = (fromSec: number, toSec: number) => ({ fromSample: fromSec * echoRate, toSample: toSec * echoRate });
+    return {
+        pcm: VerifiedPcm.create(mic, {
+            sourceRevision: "b".repeat(64),
+            pieceId: "piece",
+            track: "source-mic",
+            channel: 1,
+            sampleRate: echoRate,
+            fromSample: 0,
+            decodeOrigin: "fixture:0",
+            clockMapId: "fixture-map",
+        }),
+        span: at(0, 10),
+        targetGroup: "room",
+        upstream: { line: "fixture-phrase", turns: "checked-fixture-turns", masks: "checked-fixture-masks" },
+        turns: [
+            { ...at(0, 2), group: "room" },
+            { ...at(2, 4), group: "remote" },
+            { ...at(4, 8), group: "room" },
+            { ...at(4, 6), group: "remote" },
+        ],
+        masks: [
+            { ...at(0, 8), kind: "speech" },
+            { ...at(1, 2), kind: "unknown" },
+            { ...at(2, 4), kind: "echo" },
+            { ...at(8, 10), kind: "quiet" },
+        ],
+    };
+}
+
+test("all sampling selectors share one upstream artifact and withhold echo and overlap from teaching", () => {
+    const input = voiceSamplingFixture();
+    const whole = sampleVoiceWindows("whole-line", input);
+    const clean = sampleVoiceWindows("clean-interior", input);
+    const bounded = sampleVoiceWindows("bounded-window", input);
+    expect(clean.upstreamDigest).toBe(whole.upstreamDigest);
+    expect(bounded.upstreamDigest).toBe(whole.upstreamDigest);
+    expect(sampleVoiceWindows("clean-interior", input)).toEqual(clean);
+    expect(whole.windows).toMatchObject([{ fromSample: 0, toSample: 20_000, canTeach: false }]);
+    expect(clean.windows).toMatchObject([
+        { fromSample: 12_160, toSample: 15_840, canTeach: true },
+        { fromSample: 160, toSample: 1840, canTeach: false },
+    ]);
+    expect(bounded.windows).toMatchObject([
+        { fromSample: 12_000, toSample: 16_000, canTeach: true },
+        { fromSample: 0, toSample: 2000, canTeach: false },
+    ]);
+    expect(clean.intervals).toContainEqual(expect.objectContaining({ fromSample: 2_000, reason: "uncertain" }));
+    expect(clean.intervals).toContainEqual(expect.objectContaining({ fromSample: 4_000, reason: "echo" }));
+    expect(clean.intervals).toContainEqual(expect.objectContaining({ fromSample: 8_000, reason: "overlap" }));
+    expect(clean.intervals).toContainEqual(expect.objectContaining({ fromSample: 16_000, reason: "quiet" }));
+    expect(sampleVoiceWindows("bounded-window", { ...input, turns: [] }).windows).toHaveLength(0);
+});
+
+test("embeddings consume exact per-window PCM and report changed digests without reusing results", async () => {
+    const input = voiceSamplingFixture();
+    const calls: string[] = [];
+    const encoder: VoiceWindowEncoder = {
+        id: "fixture-encoder/1",
+        model,
+        sampleRate: echoRate,
+        embed(samples) {
+            calls.push(pcmHash(samples));
+            samples.fill(0);
+            return { kind: "ok", embedding: [1, 0] };
+        },
+    };
+    const clean = sampleVoiceWindows("clean-interior", input);
+    const bounded = sampleVoiceWindows("bounded-window", input);
+    const first = await embedVoiceWindows({ input, selection: clean, encoder });
+    const again = await embedVoiceWindows({ input, selection: clean, encoder });
+    const changed = await embedVoiceWindows({ input, selection: bounded, encoder });
+    expect(again).toEqual(first);
+    expect(first.map((window) => window.pcmDigest)).toEqual(calls.slice(0, 2));
+    expect(changed.map((window) => window.pcmDigest)).toEqual(calls.slice(4, 6));
+    expect(changed[0]?.pcmDigest).not.toBe(first[0]?.pcmDigest);
+    expect(calls).toHaveLength(6);
+    for (const selection of [
+        { ...clean, intervals: [] },
+        { ...clean, excluded: [] },
+    ]) {
+        await expect(embedVoiceWindows({ input, selection, encoder })).rejects.toThrow("unverified");
+    }
+    expect(calls).toHaveLength(6);
+    await expect(embedVoiceWindows({ input: { ...input, turns: [] }, selection: clean, encoder })).rejects.toThrow(
+        "upstream"
+    );
+});
+
+test("the selected window reaches the speaker labeler with its ordinary library and no disk-cache effects", async () => {
+    const f = await fixture([mic], { seats: { room: [finch, lark], remote: [] } });
+    f.transcript.mockResolvedValue({
+        sourceMeetingId: "garden-review",
+        title: f.record.title,
+        start,
+        folders: [],
+        speakers: [],
+        participants: [],
+        transcript: [
+            { id: "entry-0", speaker: "Speaker 1", text: "I will send the updated file.", startSec: 0, endSec: 4 },
+        ],
+    });
+    sample(finch, { seat: "mic" });
+    sample(lark, { seat: "mic", fromSec: 60, toSec: 64 });
+    const libraryBefore = readVoiceLibrary();
+    const evidenceBefore = f.evidenceFiles();
+    const opened = OpenedMeeting.of(f.store, f.record);
+    const settings = (await opened.config()).global.speakerLabels.voice;
+    const meetingSound = await opened.sound();
+    const line = { index: 0, seat: "mic", fromSec: 0, toSec: 4 } as const;
+    const sourceRevision = await sha256FileAsync(f.audio);
+    const fitted = fitPieceClock("fixed-offset", {
+        sourceRevision,
+        presentationId: "line-reading",
+        pieceId: "fixture-recording",
+        source: "source",
+        sampleRate: echoRate,
+        maxErrorSec: 0,
+        markers: [
+            { sample: 0, transcriptSec: 0 },
+            { sample: 4000, transcriptSec: 2 },
+            { sample: 8000, transcriptSec: 4 },
+        ],
+    });
+    if (fitted.kind !== "ok") {
+        throw new Error(fitted.reason);
+    }
+
+    const pcm = VerifiedPcm.create(noise(8000, 773), {
+        sourceRevision,
+        pieceId: fitted.value.pieceId,
+        presentationId: fitted.value.presentationId,
+        track: "source-mic",
+        channel: 1,
+        sampleRate: echoRate,
+        fromSample: 0,
+        decodeOrigin: "fixture:0",
+        clockMapId: fitted.value.id,
+    });
+    const input: VoiceSamplingInput = {
+        pcm,
+        span: { fromSample: 0, toSample: 8000 },
+        upstream: { line: "entry-0", turns: "checked-fixture-turns", masks: "checked-fixture-masks", model },
+        turns: [{ fromSample: 0, toSample: 6000, group: "room" }],
+        masks: [
+            { fromSample: 0, toSample: 6000, kind: "speech" },
+            { fromSample: 6000, toSample: 8000, kind: "quiet" },
+        ],
+    };
+    const seen: string[] = [];
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const evidence = {
+        requestFor: () => ({ clock: fitted.value, input }),
+        encoder: {
+            id: "fixture-encoder/1",
+            model,
+            sampleRate: echoRate,
+            embed(samples: Float32Array) {
+                seen.push(pcmHash(samples));
+                return { kind: "ok" as const, embedding: samples.length === 5680 ? [1, 0] : [0, 1] };
+            },
+        },
+    };
+    const people = [finch, lark].map((person) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 30 }));
+    for (const [adapter, expected] of [
+        ["clean-interior", finch],
+        ["whole-line", lark],
+        ["bounded-window", lark],
+    ] as const) {
+        const engine = new MeetingEngine(substitute(modes.automatic, { operation: "sample", adapter }));
+        const readLines = engine.voiceReader({ sound: meetingSound, evidence });
+        const labeler = voiceLabeler({ opened, settings, readLines });
+        const result = await labeler.propose({ lines: [line], project: f.record.project, attended: people });
+        expect(result).toMatchObject([
+            { person: expected, reason: "named", next: { person: expected === finch ? lark : finch } },
+        ]);
+    }
+    expect(seen).toEqual(
+        [
+            [160, 5840],
+            [0, 8000],
+            [0, 3000],
+            [3000, 6000],
+        ].map(([fromSample, toSample]) => pcmHash(pcm.copySamples({ fromSample: fromSample!, toSample: toSample! })))
+    );
+    const { previewComparison } = await import("./suggest-run");
+    for (const [adapter, expected] of [
+        ["clean-interior", finch],
+        ["whole-line", lark],
+    ] as const) {
+        const run = await previewComparison({
+            store: f.store,
+            record: f.record,
+            rules: ["speakers"],
+            recipe: substitute(modes.legacy, { operation: "sample", adapter }),
+            resources: { sampling: evidence },
+        });
+        expect(run.changes.fresh).toContainEqual(expect.objectContaining({ kind: "speaker-range", speaker: expected }));
+    }
+    expect(f.store.read(f.record.id)).toEqual(f.record);
+    expect(f.embed).not.toHaveBeenCalled();
+    expect(f.evidenceFiles()).toEqual(evidenceBefore);
+    expect(readVoiceLibrary()).toEqual(libraryBefore);
+});
+
+test("bounded cuts cap one long clean run and preserve useful speech on both sides of the cap", () => {
+    const input = voiceSamplingFixture();
+    const span = { fromSample: 0, toSample: 5.2 * echoRate };
+    const longClean: VoiceSamplingInput = {
+        ...input,
+        span,
+        turns: [{ ...span, group: "room" }],
+        masks: [{ ...span, kind: "speech" }],
+    };
+    const bounded = sampleVoiceWindows("bounded-window", longClean);
+    expect(bounded.windows).toHaveLength(3);
+    expect(
+        bounded.windows.every(
+            ({ fromSample, toSample, canTeach }) => toSample - fromSample <= 2.5 * echoRate && canTeach
+        )
+    ).toBe(true);
+    expect(bounded.windows.reduce((total, { fromSample, toSample }) => total + toSample - fromSample, 0)).toBe(
+        span.toSample
+    );
+    expect(bounded.excluded).toHaveLength(0);
+
+    const otherOrigin = VerifiedPcm.create(input.pcm.copySamples(), {
+        ...input.pcm.address,
+        decodeOrigin: "fixture:1",
+    });
+    const selection = sampleVoiceWindows("whole-line", { ...longClean, pcm: otherOrigin });
+    expect(otherOrigin.address.pcmDigest).toBe(input.pcm.address.pcmDigest);
+    expect(selection.upstreamDigest).not.toBe(bounded.upstreamDigest);
 });

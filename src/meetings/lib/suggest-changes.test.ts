@@ -9,6 +9,8 @@ import { addQualityQuestions } from "./listen-quality";
 import { groupSpeakerQuestions, questionFor, refreshSpeakerQuestions } from "./questions";
 import { LineSpeakers } from "./speaker-evidence";
 import { applySuggestionChanges, planSuggestions, type SuggestInputs } from "./suggest";
+import { compareObservations, exercise, expectedChange, legacyDriver } from "./testing/behavior-driver";
+import { ordinary } from "./testing/scenarios";
 
 test("a retired speaker range retires its question when no line choices can be rebuilt", () => {
     const meeting: SourceMeeting = {
@@ -338,4 +340,172 @@ describe("callers read line eligibility when it is given", () => {
         expect(prepare(false)).not.toContain("Bob Example");
         expect(prepare(true)).toContain("Bob Example");
     });
+});
+
+describe("public behavior before a speaker replacement", () => {
+    test("preview is read-only, save survives reload, confirmation and undo keep their address", async () => {
+        const a = await exercise(legacyDriver, ordinary);
+        const b = await exercise(legacyDriver, ordinary);
+        expect(a).toEqual(b);
+        expect(a.before.lines.map((x) => x.name)).toEqual([null, null]);
+        expect(a.preview.lines.map((x) => x.name)).toEqual(["Alex Elm", "Robin Vale"]);
+        expect(a.saved.lines).toEqual(a.preview.lines);
+        expect(a.reopened).toEqual(a.saved);
+        expect(a.decided.lines.map((x) => x.disposition)).toEqual(["confirmed", "supported"]);
+        expect(a.decided.receipts).toHaveLength(1);
+        expect(a.undone.receipts).toHaveLength(2);
+        expect(a.undone.lines).toEqual(a.saved.lines);
+        expect(a.rebuilt.lines).toEqual(a.saved.lines);
+        expect(a.rebuilt.samples).toEqual(a.before.samples);
+    });
+
+    test("a permitted parameter change is scoped to one target, checkpoint and prior value", async () => {
+        const { reopened: baseline } = await exercise(legacyDriver, ordinary);
+        const after = structuredClone(baseline);
+        after.lines[0]!.score = 0.82;
+        const allowance = expectedChange({
+            phase: "reopened",
+            subject: baseline.lines[0]!.key,
+            field: "score",
+            old: 0.95,
+            desired: 0.82,
+            requirement: "controlled coefficient",
+            reason: "The fixture changes the first seat coefficient only",
+            independentEvidence: ["fixture-spec:seat"],
+        });
+        const check = () => compareObservations({ phase: "reopened", before: baseline, after, allowed: [allowance] });
+        expect(check()).toEqual([]);
+        expect(compareObservations({ phase: "saved", before: baseline, after, allowed: [allowance] })).toContainEqual(
+            expect.stringContaining("unused")
+        );
+        after.lines[1]!.score = 0.82;
+        expect(check()).toEqual([expect.stringContaining("line 1 score")]);
+        after.lines[0]!.score = 0.95;
+        expect(check()).toContainEqual(expect.stringContaining("unused"));
+        expect(() =>
+            compareObservations({ phase: "reopened", before: baseline, after, allowed: [allowance, allowance] })
+        ).toThrow(/duplicate/);
+    });
+
+    test("name, line, option order and receipt corruption each identify the affected field", async () => {
+        const { decided } = await exercise(legacyDriver, ordinary);
+        decided.lines[0]!.choices = ["Alex Elm", "Robin Vale"];
+        for (const [field, corrupt] of [
+            [
+                "line 0 name",
+                (o: typeof decided) => {
+                    o.lines[0]!.name = o.lines[1]!.name;
+                },
+            ],
+            ["line 1 missing", (o: typeof decided) => o.lines.pop()],
+            ["line 0 choices", (o: typeof decided) => o.lines[0]!.choices.reverse()],
+            ["receipts", (o: typeof decided) => o.receipts.push(o.receipts[0]!)],
+        ] as const) {
+            const after = structuredClone(decided);
+            corrupt(after);
+            expect(compareObservations({ phase: "decided", before: decided, after })).toContainEqual(
+                expect.stringContaining(field)
+            );
+        }
+    });
+});
+
+describe("one planning boundary for all modes", () => {
+    test("energy is unavailable: the two opt-in modes share the same provisional result and preserve a direct answer", async () => {
+        const { driverFor } = await import("./testing/behavior-driver");
+        const control = await exercise(legacyDriver, ordinary);
+        const automatic = await exercise(driverFor("automatic"), ordinary);
+        expect(await exercise(driverFor("three-pass"), ordinary)).toEqual(automatic);
+        expect(automatic.before).toEqual(control.before);
+        expect(control.saved.lines.map((l) => l.disposition)).toEqual(["supported", "supported"]);
+        expect(automatic.saved.lines.map((l) => l.disposition)).toEqual(["guess", "guess"]);
+        expect(automatic.reopened.lines).toEqual(automatic.saved.lines);
+        expect(automatic.saved.lines.map((l) => [l.key, l.from, l.to, l.text])).toEqual(
+            control.saved.lines.map((l) => [l.key, l.from, l.to, l.text])
+        );
+        expect(automatic.decided.lines[0]).toMatchObject({
+            name: "Alex Elm",
+            disposition: "confirmed",
+            authority: "direct",
+        });
+        expect(automatic.undone.lines).toEqual(automatic.saved.lines);
+        expect(automatic.rebuilt.library).toBe(control.before.library);
+    });
+    test("the captured source is detached, a missing prior item or concurrent refusal invalidates a plan", async () => {
+        const { captureInputs } = await import("./engine/input/snapshot");
+        const { makeCall } = await import("./testing/scenarios");
+        const { store, record, meeting } = await makeCall({ scenario: ordinary });
+        const { runSuggest } = await import("./suggest-run");
+        await runSuggest({ store, record, rules: ["speakers"] });
+        const prior = store.read(record.id)!;
+        prior.items[1]!.status = "rejected";
+        const snap = captureInputs({
+            record: prior,
+            meeting,
+            dictionary: { abbrExpansion: "every", entries: [] },
+            sourceWords: [],
+            rules: ["speakers"],
+            now: record.start!,
+        });
+        const changes = planSuggestions(snap.inputs);
+        expect(changes.fresh.some((item) => item.id === "i2")).toBe(false);
+        const missing = structuredClone(prior);
+        missing.items.pop();
+        expect(() => applySuggestionChanges(missing, changes)).toThrow();
+        prior.items[0]!.status = "confirmed";
+        expect(() => applySuggestionChanges(prior, changes)).toThrow();
+        expect(snap.inputs.record.items.map((i) => i.status)).toEqual(["suggested", "rejected"]);
+        expect(Object.isFrozen(snap.inputs.record.items)).toBe(true);
+        expect(snap.inputs.meeting).not.toBe(meeting);
+    });
+    test("a changed local clock invalidates a pending publication even when the record is unchanged", async () => {
+        const { captureSuggestionRevision } = await import("./engine/input/snapshot");
+        const { makeCall } = await import("./testing/scenarios");
+        const { store, record } = await makeCall({ scenario: ordinary });
+        const { saveSourceCopy } = await import("./source-copy");
+        const { joinedCopyRef } = await import("./joined-source");
+        const verify = captureSuggestionRevision({ store, record });
+        verify();
+        saveSourceCopy(store.folder(record.id), "clock", joinedCopyRef(record.join!.parts), {
+            startedAt: "2026-02-02T10:00:02.000Z",
+        });
+        expect(verify).toThrow(/changed/);
+        expect(store.read(record.id)).toEqual(record);
+    });
+});
+
+test("trial selections are ephemeral, sealed to the source and reject missing acoustic prerequisites", async () => {
+    const { previewComparison } = await import("./suggest-run");
+    const { makeCall } = await import("./testing/scenarios");
+    const { modes, substitute } = await import("./engine/modes");
+    const { record, store } = await makeCall({ scenario: ordinary });
+    const before = store.read(record.id);
+    const comparison = substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" });
+    expect(comparison.parts.speech).toBe("sherpa");
+    expect(modes.automatic.parts.speech).toBe("captured");
+    expect(modes.legacy.parts.assign).toBe("legacy");
+    const request = { record, store, rules: ["speakers" as const], recipe: comparison };
+    await expect(previewComparison(request)).rejects.toThrow("unavailable");
+    for (const recipe of [
+        substitute(modes.automatic, { operation: "sample", adapter: "bounded-window" }),
+        substitute(modes.automatic, { operation: "clock", adapter: "piece-drift" }),
+        substitute(modes.automatic, { operation: "channel", adapter: "verified" }),
+        substitute(modes.automatic, { operation: "learn", adapter: "verified" }),
+        substitute(modes.automatic, { operation: "identity", adapter: "group-supported" }),
+    ]) {
+        await expect(previewComparison({ ...request, recipe })).rejects.toThrow("unavailable");
+    }
+    expect(store.read(record.id)).toEqual(before);
+});
+
+test("a new OCR revision invalidates a prepared document without invalidating a speaker-only save", async () => {
+    const { ocrPath } = await import("./frame-index");
+    const { captureSuggestionRevision } = await import("./engine/input/snapshot");
+    const { makeCall } = await import("./testing/scenarios");
+    const { record, store } = await makeCall({ scenario: ordinary });
+    const speakers = captureSuggestionRevision({ store, record });
+    const document = captureSuggestionRevision({ store, record, screen: true });
+    await Bun.write(ocrPath(store.folder(record.id)), "{}\n");
+    expect(speakers).not.toThrow();
+    expect(document).toThrow(/changed/);
 });

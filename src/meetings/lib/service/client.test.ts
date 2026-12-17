@@ -92,6 +92,24 @@ async function startService(dir: string, subscribe?: NonNullable<WatcherOptions[
     return { service: start.service, store };
 }
 
+// Stopping the server does not order the client's socket event. These tests invoke
+// calls after disconnection, never in the middle of delivering an earlier request.
+async function disconnect(service: Awaited<ReturnType<typeof startService>>["service"], client: SocketMeetingsClient) {
+    const closed = new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(
+            () => reject(new Error("Client did not observe the closed socket within 2 s")),
+            2000
+        );
+        // biome-ignore lint/complexity/useLiteralKeys: the transport is private and only this fixture needs its close event.
+        client["client"].onClose(() => {
+            clearTimeout(timeout);
+            resolve();
+        });
+    });
+    service.stop("test: restarted");
+    await Promise.all([service.stopped, closed]);
+}
+
 /** The events a listener hears: `next` waits for the next one (2 s at most). */
 function eventQueue() {
     const unread: MeetingsEventMessage[] = [];
@@ -161,8 +179,7 @@ describe("meetings clients", () => {
         await client.subscribe({ events: ["voices.job"], project: "Harbor" }, project.push);
         await client.subscribe({ events: ["voices.job"], meeting: RETRO.id }, meeting.push);
         await client.subscribe({ events: ["voices.job"] }, global.push);
-        first.service.stop("restart for subscription");
-        await first.service.stopped;
+        await disconnect(first.service, client);
         const second = await startService(dir);
         expect(await client.call("voices.jobs", { project: "Harbor" })).toEqual([]);
         const job = {
@@ -225,8 +242,7 @@ describe("meetings clients", () => {
         closing.push(() => client.close());
         const heard = eventQueue();
         await client.subscribe({ events: ["comment.changed"] }, heard.push);
-        first.service.stop("test: restarted");
-        await first.service.stopped;
+        await disconnect(first.service, client);
 
         const folder = fakeFolderEvents();
         const second = await startService(dir, folder.subscribe);
@@ -243,8 +259,7 @@ describe("meetings clients", () => {
         const first = await startService(dir);
         const client = await SocketMeetingsClient.connect(first.service.entry, hello);
         closing.push(() => client.close());
-        first.service.stop("test: restarted");
-        await first.service.stopped;
+        await disconnect(first.service, client);
 
         const second = await startService(dir);
         const answers = await Promise.all([
@@ -261,8 +276,7 @@ describe("meetings clients", () => {
         const dir = scratchDir();
         const first = await startService(dir);
         const client = await SocketMeetingsClient.connect(first.service.entry, hello);
-        first.service.stop("test: restarted");
-        await first.service.stopped;
+        await disconnect(first.service, client);
 
         const second = await startService(dir);
         // The call finds the connection closed and waits for the new hello; close() runs in that wait.
@@ -284,8 +298,7 @@ describe("meetings clients", () => {
         closing.push(() => client.close());
         const heard = eventQueue();
         await client.subscribe({ events: ["people.changed"] }, heard.push);
-        service.stop("test: gone");
-        await service.stopped;
+        await disconnect(service, client);
 
         expect(await client.call("meetings.list", { project: "Atlas" })).toEqual([]);
         const refused = await failure(

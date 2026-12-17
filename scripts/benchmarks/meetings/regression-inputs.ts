@@ -1,0 +1,334 @@
+import {
+    chmodSync,
+    constants,
+    copyFileSync,
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    readFileSync,
+    realpathSync,
+    writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
+import { sha256Json } from "@genesiscz/utils/hash";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
+import { z } from "zod";
+
+export interface HistoricalInput {
+    id: string;
+    kind: "voice" | "dictionary" | "answer" | "prediction";
+    at: number;
+    roots: string[];
+    hashes: string[];
+    parents?: string[];
+    digest: string;
+}
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+export function guardInputs({
+    target,
+    history,
+}: {
+    target: { family: string; sha256: string; cutoff: number };
+    history: HistoricalInput[];
+}) {
+    const rows = new Map(history.map((row) => [row.id, row]));
+    if (rows.size !== history.length || !target.family || !Number.isFinite(target.cutoff)) {
+        throw new Error("ambiguous lineage");
+    }
+    digest.parse(target.sha256);
+    const seen = new Set<string>();
+    const active = new Set<string>();
+    function visit(id: string) {
+        if (seen.has(id)) {
+            return;
+        }
+        const row = rows.get(id);
+        if (!row || !id || active.has(id) || !row.roots.length || !row.hashes.length || row.roots.some((x) => !x)) {
+            throw new Error("incomplete lineage");
+        }
+        digest.parse(row.digest);
+        digest.array().parse(row.hashes);
+        if (
+            row.kind === "prediction" ||
+            !Number.isFinite(row.at) ||
+            row.at >= target.cutoff ||
+            row.roots.includes(target.family) ||
+            row.hashes.includes(target.sha256)
+        ) {
+            throw new Error(`contaminated history: ${id}`);
+        }
+        active.add(id);
+        for (const parent of row.parents ?? []) {
+            visit(parent);
+        }
+        active.delete(id);
+        seen.add(id);
+    }
+    for (const id of rows.keys()) {
+        visit(id);
+    }
+    return sha256Json({ target, history });
+}
+
+interface Extent {
+    source: string;
+    revision: string;
+    start: number;
+    end: number;
+}
+// Positions are immutable source word boundaries. Never interpolate a time-only match.
+export function alignTargets(reference: Extent[], observed: Extent[]) {
+    for (const side of [reference, observed]) {
+        if (new Set(side.map((r) => sha256Json([r.source, r.revision, r.start, r.end]))).size !== side.length) {
+            throw new Error("duplicate target");
+        }
+        if (
+            side.some(
+                (r) =>
+                    !r.source ||
+                    !r.revision ||
+                    !Number.isSafeInteger(r.start) ||
+                    !Number.isSafeInteger(r.end) ||
+                    r.start < 0 ||
+                    r.end <= r.start
+            )
+        ) {
+            throw new Error("invalid extent");
+        }
+    }
+    return reference.map((row) => {
+        let cursor = row.start;
+        const result: number[] = [];
+        for (const [i, piece] of observed.entries()) {
+            if (
+                piece.source !== row.source ||
+                piece.revision !== row.revision ||
+                piece.end <= row.start ||
+                piece.start >= row.end
+            ) {
+                continue;
+            }
+            if (Math.max(piece.start, row.start) !== cursor) {
+                return null;
+            }
+            result.push(i);
+            cursor = Math.min(piece.end, row.end);
+        }
+        return cursor === row.end ? result : null;
+    });
+}
+const candidate = z.enum(["source-audio", "stored-ocr", "archived-source-observations"]);
+const evidence = z.enum([
+    "answer-scope",
+    "archived-auto-items",
+    "archived-auto-transcript-suggested",
+    "archived-baseline",
+    "archived-orig-items",
+    "archived-output",
+    "archived-reference-transcript",
+    "audit",
+    "audited-clip",
+    "decision-trace",
+    "historical-record",
+    "listening-key",
+    "listening-strip",
+    "polished",
+    "report",
+]);
+const artifact = z.object({
+    family: z.string().regex(/^[\w-]+$/),
+    file: z.string().min(1),
+    bytes: z.number().int().positive(),
+    sha256: digest,
+});
+const inventory = z.object({
+    checkout: z.string().regex(/^[0-9a-f]{40}$/),
+    artifacts: z
+        .discriminatedUnion("role", [
+            artifact.extend({ role: z.literal("source-candidate"), type: candidate }),
+            artifact.extend({ role: z.literal("reference-only"), type: evidence }),
+        ])
+        .array()
+        .min(1),
+});
+export function readJson(file: string): unknown {
+    return SafeJSON.parse(readFileSync(file, "utf8"), { strict: true });
+}
+function plainFile(file: string) {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.nlink !== 1 || realpathSync(file) !== file) {
+        throw new Error("linked or shared input");
+    }
+    return st;
+}
+function within(root: string, file: string) {
+    const rel = relative(root, file);
+    return !isAbsolute(rel) && !rel.startsWith("..");
+}
+export async function inspectInventory(input: string) {
+    const source = resolve(input);
+    plainFile(source);
+    const index = inventory.parse(readJson(source));
+    let vault = dirname(source);
+    while (!existsSync(join(vault, ".obsidian")) && dirname(vault) !== vault) {
+        vault = dirname(vault);
+    }
+    if (dirname(vault) === vault) {
+        vault = dirname(source);
+    }
+    const taken = new Set<string>();
+    const groups = new Map<string, Set<string>>();
+    const files: Array<(typeof index.artifacts)[number] & { status: "ok" | "missing" | "drift" }> = [];
+    for (const a of index.artifacts) {
+        const archived = a.file.startsWith("~/");
+        const file = archived ? resolve(homedir(), a.file.slice(2)) : resolve(dirname(source), a.file);
+        const live = genesisToolsDirIn(homedir());
+        if (
+            isAbsolute(a.file) ||
+            taken.has(file) ||
+            (archived
+                ? !within(join(live, "improve"), file) || a.role !== "reference-only"
+                : within(live, file) || !within(vault, file))
+        ) {
+            throw new Error("unsafe or shared input path");
+        }
+        taken.add(file);
+        let status: "ok" | "missing" | "drift" = "missing";
+        try {
+            status = plainFile(file).size === a.bytes && (await sha256FileAsync(file)) === a.sha256 ? "ok" : "drift";
+        } catch (error) {
+            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+                throw error;
+            }
+        }
+        files.push({ ...a, file, status });
+        if (a.type === "source-audio" && status === "ok") {
+            const group = groups.get(a.sha256) ?? new Set<string>();
+            group.add(a.family);
+            groups.set(a.sha256, group);
+        }
+    }
+    const families = Array.from(new Set(files.map((x) => x.family)), (family) => {
+        const connected = new Set([family]);
+        for (const name of connected) {
+            for (const group of groups.values()) {
+                if (group.has(name)) {
+                    for (const other of group) {
+                        connected.add(other);
+                    }
+                }
+            }
+        }
+        const rows = files.filter((f) => connected.has(f.family));
+        const audio = rows.filter((f) => f.type === "source-audio" && f.status === "ok");
+        return {
+            family,
+            connected: [...connected].sort(),
+            files: rows.length,
+            copies: audio.length,
+            recordings: new Set(audio.map((f) => f.sha256)).size,
+            unavailable: rows.filter((f) => f.status !== "ok").map((f) => [f.type, f.status]),
+        };
+    });
+    return { checkout: index.checkout, inventoryHash: await sha256FileAsync(source), families, files };
+}
+export function writeReceipt(file: string, report: unknown) {
+    writeFileSync(file, `${SafeJSON.stringify(report, null, 2)}\n`, { flag: "wx", mode: 0o400 });
+}
+
+export async function freezeInventory({
+    input,
+    family,
+    destination,
+}: {
+    input: string;
+    family: string;
+    destination: string;
+}) {
+    const inspected = await inspectInventory(input);
+    const group = inspected.families.find((entry) => entry.family === family);
+    if (!group || group.unavailable.length || group.recordings > 1 || group.connected.length !== 1) {
+        throw new Error("missing, changed or ambiguous family");
+    }
+    const folder = resolve(destination);
+    if (realpathSync(dirname(folder)) !== dirname(folder) || within(genesisToolsDirIn(homedir()), folder)) {
+        throw new Error("unsafe destination");
+    }
+    mkdirSync(folder, { mode: 0o700 });
+    const sealed = [];
+    const copied = new Set<string>();
+    for (const row of inspected.files.filter((x) => x.family === family)) {
+        // No adjacent files or embedded meeting paths are ever resolved. All inputs
+        // including media remain private to the scorer until a replay is authorized.
+        const dest = join(folder, row.sha256);
+        if (!copied.has(row.sha256)) {
+            plainFile(row.file);
+            copyFileSync(row.file, dest, constants.COPYFILE_EXCL);
+            chmodSync(dest, 0o400);
+            if ((await sha256FileAsync(dest)) !== row.sha256) {
+                throw new Error("changed during freeze");
+            }
+            copied.add(row.sha256);
+        }
+        const type = row.type === "archived-output" ? row.file.split("/").at(-1) : row.type;
+        sealed.push({ type, role: row.role, sha256: row.sha256, bytes: row.bytes });
+    }
+    const receipt = {
+        version: 1,
+        checkout: inspected.checkout,
+        inventoryHash: inspected.inventoryHash,
+        group,
+        sealed,
+        scope: "archive-only",
+    };
+    writeReceipt(join(folder, "manifest.json"), receipt);
+    return { files: sealed.length, unique: copied.size, hash: sha256Json(receipt) };
+}
+
+export async function readArchive(file: string) {
+    const manifest = resolve(file);
+    plainFile(manifest);
+    const { sealed, group } = z
+        .object({
+            scope: z.literal("archive-only"),
+            version: z.literal(1),
+            checkout: z.string().regex(/^[0-9a-f]{40}$/),
+            inventoryHash: digest,
+            group: z.object({ family: z.string(), files: z.number() }),
+            sealed: z.array(
+                z.object({
+                    role: z.enum(["reference-only", "source-candidate"]),
+                    type: z.string(),
+                    sha256: digest,
+                    bytes: z.number(),
+                })
+            ),
+        })
+        .parse(readJson(manifest));
+    if (sealed.length !== group.files) {
+        throw new Error("partial inventory");
+    }
+    for (const row of sealed) {
+        const blob = join(dirname(manifest), row.sha256);
+        if (plainFile(blob).size !== row.bytes || (await sha256FileAsync(blob)) !== row.sha256) {
+            throw new Error("archive drift");
+        }
+    }
+    function read(type: string): unknown {
+        const matches = sealed.filter((x) => x.type === type && x.role === "reference-only");
+        if (matches.length !== 1) {
+            throw new Error(`missing or ambiguous reference: ${type}`);
+        }
+        const data = readFileSync(join(dirname(manifest), matches[0]!.sha256), "utf8").trim();
+        const body = data.startsWith("[") || data.startsWith("{") ? data : data.slice(data.search(/^\{\s*$/m));
+        return SafeJSON.parse(body, { strict: true });
+    }
+    return {
+        read,
+        family: group.family,
+        reference: sealed.find((r) => r.type === "archived-reference-transcript")?.sha256,
+    };
+}

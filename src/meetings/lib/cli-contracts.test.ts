@@ -65,6 +65,7 @@ import * as sourcesModule from "./sources";
 import { linkedSource } from "./sources";
 import * as labelsModule from "./speaker-labels";
 import * as suggestRun from "./suggest-run";
+import { compareRoute, isolatedRoutes, publicCall } from "./testing/public-drivers";
 import * as voicesModule from "./voices";
 import {
     applyVoices,
@@ -4752,4 +4753,28 @@ describe("items from-decisions", () => {
             process.exitCode = 0;
         }
     });
+});
+
+test("real suggestion JSON agrees with a separate reload and CLI decision", async () => {
+    using _guard = isolatedRoutes();
+    const target = await publicCall();
+    const json = spyOn(out, "result").mockImplementation(() => {});
+    async function invoke(requested: string, ...args: string[]) {
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested });
+        json.mockClear();
+        await program.parseAsync([requested, target.id, ...args, "--json"], { from: "user" });
+        expect(json).toHaveBeenCalledTimes(1);
+        return SafeJSON.parse(String(json.mock.calls[0]![0]), { strict: true });
+    }
+    try {
+        const reply = await invoke("suggest", "--rules", "speakers");
+        compareRoute(reply);
+        expect(() => compareRoute([{ id: "i1", speaker: "Other" }])).toThrow();
+        await target.check();
+        expect(await invoke("confirm", "i1")).toMatchObject({ decided: ["i1"] });
+        await target.check(true);
+    } finally {
+        json.mockRestore();
+    }
 });

@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
+import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { guardedSpeakerReview, guardSpeakerAttribution } from "./engine/evidence/attribution";
 import type { SpeakerFacts } from "./speaker-eligibility";
+import { LineSpeakers } from "./speaker-evidence";
 
 // Load inside each case so that the orchestrator's base replay reports each missing eligibility check separately.
 const eligibility = () => import("./speaker-eligibility");
@@ -59,6 +63,86 @@ test("an uncalibrated line whose raw energy contradicts its segments excludes no
     const sureMic = speakersFor(line, { ...facts, micShare: 0.98, energyMicRaw: 0.98 });
     expect(sureMic.choices).toEqual([room]);
     expect(sureMic.excluded.map((row) => row.person)).toContain(remote);
+});
+
+test("guarded seat evidence needs calibrated energy and undisputed sole occupancy", async () => {
+    const { seatSupportsName, speakersFor } = await eligibility();
+    const measured = (micShare: number, energyMic?: number) =>
+        seatSupportsName(speakersFor(line, { ...facts, micShare, energyMic }), energyMic);
+    expect(measured(0.51)).toBe(false);
+    expect(measured(0.51, 0.9)).toBe(false);
+    expect(measured(0.9)).toBe(false);
+    expect(measured(0.9, 0.1)).toBe(false);
+    expect(measured(0.9, 0.9)).toBe(true);
+    const mute = { micShare: 0.05, energyMic: 0.05, muted: [guest] };
+    const survivor = speakersFor(line, { ...facts, ...mute });
+    expect(survivor.choices).toEqual([remote]);
+    expect(seatSupportsName(survivor, mute.energyMic)).toBe(false);
+});
+
+test("guarded attribution can use new positive indicator evidence only at its source target", () => {
+    const instant = "2026-11-02T15:00:00Z";
+    const transcript = [0, 15].map((startSec) => ({
+        speaker: "S1",
+        text: "A distinct utterance.",
+        startSec,
+        endSec: startSec + 5,
+    }));
+    const meeting = {
+        sourceMeetingId: "fixture",
+        start: instant,
+        title: "Planning",
+        transcript,
+        participants: [],
+        speakers: [],
+        folders: [],
+    };
+    const record = meetingRecordSchema.parse({
+        id: "2026-11-02_15-00-planning",
+        start: instant,
+        title: meeting.title,
+        createdAt: instant,
+        createdBy: "new",
+        seats: facts.seats,
+    });
+    const observed = (tSec: number) =>
+        new LineSpeakers({
+            meeting,
+            record,
+            presence: facts.callStays?.map(({ name, fromSec, toSec = Infinity }) => ({ name, fromSec, toSec })),
+            lines: lineEvidence(transcript, {
+                segments: [{ startSec: 0, endSec: 20, channel: "system" }],
+                speaking: [{ tSec, speaking: [remote] }],
+            }),
+        });
+    const item = {
+        id: "i1",
+        kind: "speaker-range" as const,
+        status: "suggested" as const,
+        label: "S1",
+        speaker: remote,
+        fromSec: 15,
+        toSec: 15,
+        confidence: 0.95,
+        rules: [MeetingRule.SpeakingIndicator],
+        suggestedAt: instant,
+        evidence: { transcriptLine: 1 },
+    };
+    const provisional = guardSpeakerAttribution(item, observed(0));
+    expect(guardedSpeakerReview(provisional)).toBe(true);
+    const supported = guardSpeakerAttribution(provisional, observed(15));
+    expect(guardedSpeakerReview(supported)).toBe(false);
+    expect(supported).toMatchObject({
+        id: item.id,
+        speaker: remote,
+        confidence: 0.95,
+        evidence: { reviewOnly: false },
+    });
+    const disputed = guardSpeakerAttribution(
+        { ...item, evidence: { ...item.evidence, labelConflict: true } },
+        observed(15)
+    );
+    expect(guardedSpeakerReview(disputed)).toBe(true);
 });
 
 test("a muted room voice remains eligible on the mic before, during and after its call stay", async () => {

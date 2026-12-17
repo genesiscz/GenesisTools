@@ -33,6 +33,7 @@ import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import {
     correctVoiceSample,
     insertVoiceSample,
+    predictionPrints,
     readVoiceLibrary,
     sourceForVoicePrint,
     voiceLineKeys,
@@ -104,6 +105,7 @@ import { StaleSuggestionError } from "./suggest";
 import { correctTranscript } from "./transcript-corrections";
 import { looksLikeOnePerson } from "./voice-backfill";
 import { enrolRemoteVoices, remoteStays, scoreRemoteLines } from "./voice-enrolment";
+import { nameByVoice } from "./voice-names";
 import { answeredVoiceTargets, replayAnsweredVoiceSamples, transitionAnsweredVoiceSamples } from "./voice-samples";
 
 const now = "2026-11-09T18:00:00.000Z";
@@ -330,6 +332,372 @@ describe("speaker answers and their project voice prints", () => {
         env.testing.set("GENESIS_TOOLS_HOME", mkdtempSync(join(tmpdir(), "journal-voice-")));
     });
     afterEach(() => env.testing.set("GENESIS_TOOLS_HOME", previousHome));
+
+    test("T6 a confirmed relay labels its clip, while only the direct clean window supplies a later match", async () => {
+        const fx = await voiceAnswerFixture(undefined, [
+            speakerRange("i4", 0, { toSec: 4 }),
+            ...[5, 10].map((at, i) =>
+                speakerRange(`i${i + 5}`, at, {
+                    speaker: "Alice Example",
+                    rules: [MeetingRule.VoiceEmbedding],
+                })
+            ),
+        ]);
+        const { store, journal, project } = fx;
+        const meeting = fx.meeting.id;
+        const alice = "Alice Example";
+        const bob = "Bob Example";
+        const earlier = await fixture([], {}, { project, start: "2026-11-08T17:00:00Z" }, store);
+        const later = await fixture([], {}, { project, start: "2026-11-10T17:00:00Z" }, store);
+        const other = await fixture([], {}, { project: "separate-project" }, store);
+        const config = meetingsConfigSchema.parse({});
+        const bytes = () => [earlier, later, other].map((call) => readFileSync(store.path(call.meeting.id)));
+        const untouched = bytes();
+        try {
+            const source = await fx.opened.meeting();
+            const predict = (call: MeetingRecord) =>
+                nameByVoice({
+                    lines: [
+                        {
+                            index: 0,
+                            seat: "mic",
+                            track: "source-mic",
+                            fromSec: 20,
+                            toSec: 25,
+                            channels: [
+                                {
+                                    quality: "ready",
+                                    model: "fixture-model",
+                                    embedding: [1, 0],
+                                    fromSec: 20,
+                                    toSec: 25,
+                                    channel: 0,
+                                    track: "raw-mic",
+                                    source: {
+                                        audioPath: join(store.folder(call.id), "prediction.wav"),
+                                        size: 1,
+                                        mtimeMs: 1,
+                                    },
+                                },
+                            ],
+                        },
+                    ],
+                    attended: [alice, bob].map((name) => ({ person: name, seat: "mic", fromSec: 0, toSec: 30 })),
+                    ...config.global.speakerLabels.voice,
+                    minSamples: 1,
+                    exclusion: { ...config.global.speakerLabels.voice.exclusion, enabled: false },
+                    store: readVoiceStore(call.project!),
+                    meeting: call.id,
+                })[0]!;
+            const prior = predict(earlier.meeting);
+            expect(prior.person).toBeUndefined();
+            expect(predict(later.meeting).person).toBeUndefined();
+
+            const relayer = { kind: "agent", harness: "fixture", session: "relay" } as const;
+            const agent = await journal.apply({
+                meeting,
+                actor: relayer,
+                action: { kind: "confirm", items: ["i4"], speaker: alice },
+                reason: 'In chat: "The first clip sounds like Alice."',
+            });
+            const adopted = adoptionAction(agent.entry!, ["i4"]);
+            const row = relayedRowId(meeting, "i4", agent.entry!.token);
+            const relay = relayedActor({
+                request: {
+                    id: "relayed:fixture",
+                    status: "done",
+                    picked: [row],
+                    rows: [{ id: row, title: "First clip", quote: relayedQuote(agent.entry!) }],
+                },
+                meeting,
+                items: ["i4"],
+                earlier: agent.entry!,
+                action: adopted,
+            });
+            const adoption = await journal.apply({ meeting, action: adopted, actor: relay });
+            const relayedEntry = await fx.learn(adoption.entry!.token);
+            expect(relayedEntry).toMatchObject({ actor: { kind: "request", relayedBy: relayer }, decided: ["i4"] });
+            expect(relayedEntry.voices).toBeUndefined();
+            expect(
+                correctTranscript({
+                    record: store.read(meeting)!,
+                    transcript: source.transcript,
+                    config,
+                    format: "json",
+                }).entries[0]
+            ).toMatchObject({ speaker: alice, band: "confirmed" });
+            expect(fx.embed).not.toHaveBeenCalled();
+            expect(readVoiceLibrary().library.receipts).toEqual([]);
+            expect(predict(later.meeting).person).toBeUndefined();
+
+            fx.embed.mockImplementationOnce(async (input) =>
+                (await fx.embedLines(input)).map((line) => ({
+                    ...line,
+                    channels: line.channels.map((channel) =>
+                        line.index === 2
+                            ? { ...channel, quality: "unknown" as const, reason: "overlapping speech" }
+                            : channel
+                    ),
+                }))
+            );
+            const direct = await journal.apply({
+                meeting,
+                actor: person,
+                action: { kind: "confirm", items: ["i5", "i6"] },
+            });
+            const token = direct.entry!.token;
+            const learned = await fx.learn(token);
+            const [print] = readVoiceLibrary().library.samples;
+            expect(learned.actor).toEqual(person);
+            expect(learned.decided).toEqual(["i5", "i6"]);
+            expect(learned.voices).toMatchObject([{ token, item: "i5", id: print!.id }]);
+            expect(readVoiceLibrary().library.samples).toMatchObject([
+                {
+                    owner: { name: alice },
+                    question: "i5",
+                    fromSec: 5,
+                    toSec: 10,
+                    source: { lineKey: voiceLineKeys(source)[1] },
+                },
+            ]);
+            expect(readVoiceLibrary().library.receipts).toMatchObject([
+                { kind: "learn", token, item: "i5", id: print!.id, source: print!.source },
+            ]);
+            expect(fx.item("i6")).toMatchObject({ status: "confirmed", speaker: alice });
+            expect(predict(later.meeting)).toMatchObject({ person: alice, score: 1 });
+            expect(predict(other.meeting).person).toBeUndefined();
+            expect(bytes()).toEqual(untouched);
+
+            const reopened = new DecisionJournal({ store: new MeetingStore(store.storage) });
+            await reopened.revert({ meeting, token, items: ["i5"], actor: person });
+            expect(readVoiceLibrary().library.samples).toEqual([]);
+            expect(readVoiceLibrary().library.receipts).toMatchObject([
+                { kind: "learn", id: print!.id, active: false },
+            ]);
+            expect(predict(later.meeting).person).toBeUndefined();
+            expect(predictionPrints({ project, scope: "project" }).samples).toEqual([]);
+            expect(reopened.read(meeting).find((entry) => entry.token === token)?.voices?.[0]?.id).toBe(print!.id);
+            expect(fx.item("i6")).toMatchObject({ status: "confirmed", decision: { token } });
+            expect(bytes()).toEqual(untouched);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test.each([
+        ["negative", "not Alice Example"],
+        ["uncertain", "I cannot tell whether this is Alice Example"],
+        ["mixed", "Alice Example and Bob Example"],
+    ])("T6 a speaker response with %s testimony creates no print", async (_, answer) => {
+        const fx = await voiceAnswerFixture();
+        try {
+            const meeting = fx.meeting.id;
+            const result = await fx.journal.apply({
+                meeting,
+                actor: person,
+                action: { kind: "answer", question: "i2", answer },
+            });
+            const token = result.entry!.token;
+            const reopened = new MeetingStore(fx.store.storage);
+            const journal = new DecisionJournal({ store: reopened });
+            const learned = await fx.learn(token);
+            expect(learned).toMatchObject({ token, actor: person, action: { kind: "answer", question: "i2", answer } });
+            expect(learned.voices).toBeUndefined();
+            expect(journal.read(meeting).map((entry) => entry.token)).toEqual([token]);
+            expect(fx.embed).not.toHaveBeenCalled();
+            expect(readVoiceLibrary().library).toMatchObject({ samples: [], receipts: [], rejected: [] });
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("T6 a direct correction fences vectors computed for the superseded answer", async () => {
+        const fx = await voiceAnswerFixture();
+        const { MeetingVoiceJobs } = await import("./service/voice-jobs");
+        const jobs = new MeetingVoiceJobs({ store: fx.store, notify: () => {} });
+        const computed = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        fx.embed.mockImplementationOnce(async (input) => {
+            const vectors = await fx.embedLines(input);
+            computed.resolve();
+            await resume.promise;
+            return vectors;
+        });
+        const meeting = fx.meeting.id;
+        const store = new MeetingStore(fx.store.storage);
+        const journal = new DecisionJournal({ store });
+        try {
+            const wrong = await fx.answer();
+            const oldToken = wrong.entry!.token;
+            const oldWork = jobs.discover(store.read(meeting)!, "answer-samples", oldToken);
+            expect(oldWork).toBeDefined();
+            await waitForVoiceJob(computed.promise, "vectors for the first answer");
+            expect(readVoiceLibrary().library).toMatchObject({ samples: [], receipts: [] });
+
+            const corrected = await journal.apply({
+                meeting,
+                actor: person,
+                action: { kind: "answer", question: "i2", answer: "Bob Example", replaces: oldToken },
+            });
+            const newToken = corrected.entry!.token;
+            const currentWork = jobs.discover(store.read(meeting)!, "answer-samples", newToken);
+            expect(currentWork).toBeDefined();
+            resume.resolve();
+            expect(await oldWork).toEqual([
+                {
+                    meeting,
+                    person: "Alice Example",
+                    added: 0,
+                    present: 0,
+                    skipped: { "confirmation undone or replaced": 2 },
+                },
+            ]);
+            expect(await currentWork).toEqual([{ meeting, person: "Bob Example", added: 2, present: 0, skipped: {} }]);
+
+            const { library } = readVoiceLibrary();
+            const expected = library.samples.map((sample) => ({
+                id: sample.id,
+                token: newToken,
+                item: "i2",
+                source: sample.source,
+                owner: { name: "Bob Example" },
+            }));
+            expect(library.samples).toMatchObject([
+                { meeting, question: "i2", owner: { name: "Bob Example" }, fromSec: 0, toSec: 5 },
+                { meeting, question: "i2", owner: { name: "Bob Example" }, fromSec: 5, toSec: 10 },
+            ]);
+            expect(new Set(library.samples.map((sample) => sample.id)).size).toBe(2);
+            expect(library.receipts).toMatchObject(expected.map((print) => ({ ...print, kind: "learn" })));
+            const [live, superseded] = journal.read(meeting);
+            expect(live).toMatchObject({ token: newToken, voices: expected });
+            expect(superseded).toMatchObject({ token: oldToken, revertedBy: newToken });
+            expect(superseded?.voices).toBeUndefined();
+            await expect(journal.revert({ meeting, token: oldToken, actor: person })).rejects.toThrow(
+                "nothing was reopened"
+            );
+            expect(readVoiceLibrary().library).toEqual(library);
+        } finally {
+            resume.resolve();
+            jobs.stop();
+            fx.restore();
+        }
+    });
+
+    test("T6 two joined source lines with the same words and time need an exact address to teach", async () => {
+        const open = OpenedMeeting.of.bind(OpenedMeeting);
+        const inJoinedSource = (id: string, evidence?: Record<string, unknown>) =>
+            question(id, {
+                about: "speaker",
+                fromSec: 0,
+                toSec: 0,
+                choices: ["Alice Example", "Bob Example"],
+                ...(evidence ? { evidence } : {}),
+            });
+        const fx = await voiceAnswerFixture(undefined, [
+            inJoinedSource("i4"),
+            inJoinedSource("i5", { transcriptLine: 1 }),
+        ]);
+        const { MeetingVoiceJobs } = await import("./service/voice-jobs");
+        const jobs = new MeetingVoiceJobs({ store: fx.store, notify: () => {} });
+        try {
+            const meeting = fx.meeting.id;
+            const source = await fx.opened.meeting();
+            source.transcript = ["fixture-part-a", "fixture-part-b"].map((sourceMeetingId) => ({
+                sourceMeetingId,
+                id: "same-line-id",
+                speaker: "Voice",
+                text: "We can start.",
+                startSec: 0,
+                endSec: 5,
+            }));
+            const answer = (id: string) =>
+                fx.journal.apply({
+                    meeting,
+                    actor: person,
+                    action: { kind: "answer", question: id, answer: "Bob Example", lookAlikes: "leave" },
+                });
+            const vague = await answer("i4");
+            expect(await jobs.discover(fx.store.read(meeting)!, "answer-samples", vague.entry!.token)).toMatchObject([
+                { added: 0, skipped: { "two lines start at the decision's second": 1 } },
+            ]);
+            expect(fx.embed).not.toHaveBeenCalled();
+            expect(readVoiceLibrary().library.samples).toEqual([]);
+
+            const precise = await answer("i5");
+            const token = precise.entry!.token;
+            const learn = jobs.discover(fx.store.read(meeting)!, "answer-samples", token);
+            expect(jobs.discover(fx.store.read(meeting)!, "answer-samples", token)).toBeUndefined();
+            expect(await learn).toMatchObject([{ added: 1, person: "Bob Example" }]);
+            const [sample] = readVoiceLibrary().library.samples;
+            const address = '["entry-v1","fixture-part-b","same-line-id"]';
+            expect(sample).toMatchObject({
+                owner: { name: "Bob Example" },
+                question: "i5",
+                fromSec: 0,
+                toSec: 5,
+                source: { rootMeeting: meeting, lineKey: address },
+            });
+            const reopened = new DecisionJournal({ store: new MeetingStore(fx.store.storage) });
+            expect(reopened.read(meeting, { item: "i5" })).toMatchObject([
+                { token, voices: [{ id: sample!.id, token, item: "i5", source: { lineKey: address } }] },
+            ]);
+            expect(readVoiceLibrary().library.receipts).toMatchObject([
+                { kind: "learn", token, item: "i5", id: sample!.id },
+            ]);
+            expect(reopened.read(meeting, { item: "i4" })[0]?.voices).toBeUndefined();
+
+            const { duplicateMeeting } = await import("./duplicate");
+            const { id: copy } = await duplicateMeeting({ store: fx.store, ref: meeting, withoutItems: true });
+            const copyRecord = await fx.store.update(
+                copy,
+                { command: "fixture", change: "address the same source line" },
+                (record) => {
+                    record.items = meetingRecord("fixture", {
+                        items: [inJoinedSource("i5", { transcriptLine: 1 })],
+                    }).items;
+                }
+            );
+            const copyOpened = open(fx.store, copyRecord);
+            const spies = [
+                spyOn(copyOpened, "meeting").mockResolvedValue(source),
+                spyOn(copyOpened, "energy").mockResolvedValue(await fx.opened.energy()),
+                spyOn(copyOpened, "evidence").mockResolvedValue(await fx.opened.evidence()),
+                spyOn(copyOpened, "sound").mockResolvedValue(await fx.opened.sound()),
+            ];
+            const chooseOpened = spyOn(OpenedMeeting, "of").mockImplementation((_store, record) => {
+                if (record.id === copy) {
+                    return copyOpened;
+                }
+                if (record.id === meeting) {
+                    return fx.opened;
+                }
+                throw new Error(`Unexpected source ${record.id} in test fixture`);
+            });
+            try {
+                const copied = await reopened.apply({
+                    meeting: copy,
+                    actor: person,
+                    action: { kind: "answer", question: "i5", answer: "Bob Example", lookAlikes: "leave" },
+                });
+                expect(await jobs.discover(fx.store.read(copy)!, "answer-samples", copied.entry!.token)).toMatchObject([
+                    { added: 0, present: 1 },
+                ]);
+                expect(readVoiceLibrary().library.samples).toEqual([sample!]);
+                expect(reopened.read(copy, { item: "i5" })[0]?.voices).toBeUndefined();
+                await reopened.revert({ meeting: copy, token: copied.entry!.token, actor: person });
+                expect(readVoiceLibrary().library.samples).toEqual([sample!]);
+                expect(fx.store.read(meeting)?.items.find((item) => item.id === "i5")?.decision?.token).toBe(token);
+            } finally {
+                chooseOpened.mockRestore();
+                for (const spy of spies.reverse()) {
+                    spy.mockRestore();
+                }
+            }
+        } finally {
+            jobs.stop();
+            fx.restore();
+        }
+    });
 
     test.each([
         "partial Undo",
@@ -1376,9 +1744,11 @@ describe("speaker answers and their project voice prints", () => {
 
     test("a failed record save rolls the samples and journal back together", async () => {
         const fx = await voiceAnswerFixture();
+        const path = fx.store.path(fx.meeting.id);
+        const before = readFileSync(path);
         const write = atomicFile.atomicWriteFileSync;
         const fail = spyOn(atomicFile, "atomicWriteFileSync").mockImplementation((file, data, options) => {
-            if (file === fx.store.path(fx.meeting.id)) {
+            if (file === path) {
                 throw new Error("fixture save refused");
             }
             return write(file, data, options);
@@ -1387,6 +1757,9 @@ describe("speaker answers and their project voice prints", () => {
             await expect(fx.answer()).rejects.toThrow("fixture save refused");
             expect(fx.embed).not.toHaveBeenCalled();
             expect(readVoiceStore(fx.project).people).toEqual({});
+            expect(readVoiceLibrary().library).toMatchObject({ samples: [], receipts: [] });
+            expect(readFileSync(path)).toEqual(before);
+            expect(fx.events()).toEqual([]);
             expect(
                 new DecisionJournal({ store: new MeetingStore(fx.store.storage), ledger: () => {} }).read(fx.meeting.id)
             ).toEqual([]);

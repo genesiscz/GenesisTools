@@ -2,15 +2,220 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli";
 import { logger } from "@genesiscz/utils/logger";
-import { changedLines, frameBoxes, imageSize, type OcrBox } from "@genesiscz/utils/macos/ocr-boxes";
+import { boxOverlap, changedLines, frameBoxes, imageSize, type OcrBox } from "@genesiscz/utils/macos/ocr-boxes";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { CallTimeline } from "./call-timeline";
 import { hasFrameIndex } from "./frame-index";
 import { readRecorderState } from "./recorder-shared";
 import { type ScreenCaptureCoverage, screenCaptureCoverage } from "./screen";
-import { readScreenRows } from "./screen-boxes";
+import {
+    type OcrRow,
+    readScreenRows,
+    type ScreenRecordRead,
+    type ScreenTextRegion,
+    screenTextRegions,
+} from "./screen-boxes";
 
 const { log } = logger.scoped("meetings-screen-timeline");
+
+/** A stored screen reading. Every block from one frame shares that frame's origin. */
+export interface TimedScreenText extends ScreenTextRegion {
+    frame: string;
+    capturedAt: string;
+    displayId: number;
+    layoutEpoch: number;
+    atSec: number;
+    /** Null when the recorder kept an origin but did not measure drift or clock error. */
+    clockUncertaintySec: number | null;
+    frameOrigin: string;
+    /** Screen and platform readings can come from the same UI. They grant no identity votes. */
+    observationGroup: string;
+}
+
+interface ContextFrame {
+    atSec: number;
+    captureEndSec: number;
+    observations: TimedScreenText[];
+}
+
+export interface ScreenContextTimeline {
+    frames: number;
+    pending: number;
+    duplicates: number;
+    unbound: number;
+    observations: TimedScreenText[];
+    near(window: { fromSec: number; toSec: number }): TimedScreenText[];
+}
+
+// A change-triggered frame proves its capture moment alone. Limit text corroboration to a short look-back.
+const FRAME_TEXT_FRESH_SEC = 2;
+const UNMEASURED_CLOCK_MARGIN_SEC = 0.25;
+const MOVED_REGION_OVERLAP = 0.2;
+const CONTEXT_FRAME_FILE = /^frames\/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:jpe?g|png|webp)$/iu;
+
+function movedRegion(before: readonly ScreenTextRegion[], after: readonly ScreenTextRegion[]): boolean {
+    const previous = Map.groupBy(before, (region) => region.text);
+    const current = Map.groupBy(after, (region) => region.text);
+    for (const [text, positions] of current) {
+        const old = previous.get(text);
+        if (
+            positions.length === 1 &&
+            old?.length === 1 &&
+            boxOverlap(old[0]!.bounds, positions[0]!.bounds) < MOVED_REGION_OVERLAP
+        ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function latestFrame(frames: readonly ContextFrame[], atSec: number): number {
+    let low = 0;
+    let high = frames.length;
+    while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (frames[mid]!.atSec <= atSec) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+
+    return low - 1;
+}
+
+/** Binds retained OCR to verified display intervals and layout epochs without reading pixels. */
+export function alignScreenContext(options: {
+    read: ScreenRecordRead;
+    observationGroup: string;
+}): ScreenContextTimeline {
+    const { read, observationGroup } = options;
+    const physical = Map.groupBy(read.rows, (row) => row.file);
+    const rows = [...physical.values()].flatMap((copies): OcrRow[] => {
+        const first = copies[0]!;
+        return copies.every((copy) => Bun.deepEquals(first, copy))
+            ? [first]
+            : copies.map((copy) => ({ ...copy, text: "", blocks: [], pending: true }));
+    });
+    const captureByDisplay = Map.groupBy(read.displaySpans ?? [], (span) => span.displayId);
+    const timed = rows.map((row) => {
+        const atMs = Date.parse(row.at);
+        const meetingSec = (atMs - read.zeroMs) / 1000;
+        return { row, atMs, meetingSec, focusedDisplayId: row.focusedDisplayId };
+    });
+    const ordered = timed
+        .filter(({ meetingSec }) => Number.isFinite(meetingSec))
+        .sort((a, b) => a.meetingSec - b.meetingSec);
+    const focus = displayFocusSpans(ordered);
+    const clockMargin = read.clockUncertaintySec ?? UNMEASURED_CLOCK_MARGIN_SEC;
+    const framesByDisplay = new Map<number, ContextFrame[]>();
+    const lastByDisplay = new Map<
+        number,
+        {
+            captureStart: number;
+            layoutEpoch: number;
+            focus: number | undefined;
+            focusEpoch: number | undefined;
+            regions: ScreenTextRegion[];
+        }
+    >();
+    const observed: TimedScreenText[] = [];
+    const incomplete = new Set(
+        timed.filter(({ meetingSec }) => !Number.isFinite(meetingSec)).map(({ row }) => row.file)
+    );
+    const waiting = new Set(rows.filter((row) => row.pending).map((row) => row.file));
+
+    for (const { row, atMs, meetingSec: atSec } of ordered) {
+        const displayId = row.displayId;
+        if (displayId === undefined || !CONTEXT_FRAME_FILE.test(row.file)) {
+            incomplete.add(row.file);
+            continue;
+        }
+
+        const focusSpan = focus.find(
+            (span) =>
+                span.displayId === row.focusedDisplayId && span.fromSec <= atSec && atSec < (span.toSec ?? Infinity)
+        );
+        const display = captureByDisplay.get(displayId)?.find((span) => span.fromMs <= atMs && atMs < span.toMs);
+        const captured = read.spans.find((span) => span.fromMs <= atMs && atMs < span.toMs);
+        const regions = row.pending ? [] : screenTextRegions(row);
+        if (!regions.length || !display || !captured) {
+            incomplete.add(row.file);
+        }
+
+        const frames = framesByDisplay.get(displayId) ?? [];
+        const previous = lastByDisplay.get(displayId);
+        const captureStart = Math.max(display?.fromMs ?? Infinity, captured?.fromMs ?? Infinity);
+        const moved =
+            previous &&
+            (captureStart !== previous.captureStart ||
+                row.focusedDisplayId !== previous.focus ||
+                focusSpan?.fromSec !== previous.focusEpoch ||
+                !previous.regions.length ||
+                movedRegion(previous.regions, regions));
+        const layoutEpoch = (previous?.layoutEpoch ?? 0) + Number(Boolean(moved));
+        lastByDisplay.set(displayId, {
+            captureStart,
+            layoutEpoch,
+            focus: row.focusedDisplayId,
+            focusEpoch: focusSpan?.fromSec,
+            regions,
+        });
+        const observations =
+            display && captured
+                ? regions.map(
+                      (region): TimedScreenText => ({
+                          ...region,
+                          frame: row.file,
+                          capturedAt: row.at,
+                          displayId,
+                          layoutEpoch,
+                          atSec,
+                          clockUncertaintySec: read.clockUncertaintySec ?? null,
+                          frameOrigin: `${observationGroup}:frame:${row.file}`,
+                          observationGroup,
+                      })
+                  )
+                : [];
+        const recordedEndSec = (Math.min(display?.toMs ?? -Infinity, captured?.toMs ?? -Infinity) - read.zeroMs) / 1000;
+        const captureEndSec = Math.min(recordedEndSec, focusSpan?.toSec ?? Infinity);
+        frames.push({ atSec, captureEndSec, observations });
+        framesByDisplay.set(displayId, frames);
+        observed.push(...observations);
+    }
+
+    return {
+        frames: physical.size,
+        pending: waiting.size,
+        duplicates: read.rows.length - physical.size,
+        unbound: incomplete.size,
+        observations: observed,
+        near({ fromSec, toSec }) {
+            if (!Number.isFinite(fromSec) || !Number.isFinite(toSec) || fromSec > toSec) {
+                return [];
+            }
+
+            const earliest = fromSec - clockMargin;
+            const latest = toSec + clockMargin;
+            return [...framesByDisplay.values()].flatMap((frames) => {
+                const index = latestFrame(frames, earliest);
+                const frame = frames[index];
+                if (
+                    !frame ||
+                    latest - frame.atSec > FRAME_TEXT_FRESH_SEC ||
+                    latest >= frame.captureEndSec ||
+                    frames[index - 1]?.atSec === frame.atSec ||
+                    (frames[index + 1]?.atSec ?? Infinity) <= latest
+                ) {
+                    return [];
+                }
+
+                return frame.observations;
+            });
+        },
+    };
+}
 
 export interface TimelineFrame {
     /** The frame's file, relative to the meeting folder (`frames/16-32-42-232-d4.jpg`). */

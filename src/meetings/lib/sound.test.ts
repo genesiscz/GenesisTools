@@ -2,10 +2,15 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { speakerEmbeddingOf } from "@genesiscz/utils/ai/local/runtimes/sherpa/speaker-embedding";
+import * as converter from "@genesiscz/utils/audio/converter";
+import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
+import { TemporaryArtifacts } from "@genesiscz/utils/fs/temporary-artifacts";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import * as voice from "@genesiscz/utils/meetings/voice";
 import * as audioSession from "@genesiscz/utils/screen-recorder/audio-session";
 import type { AudioSource } from "@genesiscz/utils/screen-recorder/control";
 import { callRecorder } from "@genesiscz/utils/screen-recorder/live";
@@ -19,13 +24,34 @@ import {
     FrameRecorder,
 } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { channelForSeat, observeChannels } from "./engine/signal/channel";
+import { fitPieceClock, transcriptToSamples } from "./engine/signal/clock";
+import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import { MeetingRun } from "./meeting-run";
 import { runRecorder } from "./recorder";
 import { meetingLiveId } from "./recorder-shared";
 import * as soundModule from "./sound";
-import { type AudioRow, meetingSound, readAudioRows, type SoundInputs, soundRun } from "./sound";
+import {
+    type AudioRow,
+    measureSoundClock,
+    meetingSound,
+    readAudioRows,
+    type SoundInputs,
+    type SoundSlice,
+    soundRun,
+} from "./sound";
 import { alignPiece, alignReferenceFromSec } from "./sound-align";
 import * as soundLoss from "./sound-loss";
+import {
+    comparePcm,
+    DECODE_RATE,
+    decodeCut,
+    noise,
+    pcmHash,
+    requireSamePcm,
+    runFixtureFfmpeg,
+    writePcm16,
+} from "./testing/signals";
 
 const display: DisplayInfo = {
     id: 1,
@@ -850,6 +876,96 @@ describe("soundRun", () => {
     });
 });
 
+const missingDecoder = !Bun.which("ffmpeg");
+const decoderPrerequisite = missingDecoder ? " (unverified: FFmpeg is unavailable)" : "";
+
+function requireSlice(slice: SoundSlice | undefined): SoundSlice {
+    if (!slice) {
+        throw new Error("Requested interval has no usable track");
+    }
+
+    return slice;
+}
+
+async function checkPcmMarker(cut: SoundSlice, marker: { index: number; value: number }) {
+    const pcm = await decodeCut(cut);
+    const index = pcm.findIndex((value) => Math.abs(value) > 0.8);
+
+    if (index !== marker.index || pcm[index] !== marker.value) {
+        throw new Error(`PCM marker differs: expected sample ${marker.index} = ${marker.value}, found ${index}`);
+    }
+
+    expect(pcm.length).toBe(Math.round((cut.fileToSec - cut.fileFromSec) * DECODE_RATE));
+}
+
+test.skipIf(missingDecoder)(
+    `decoded markers follow both seats across a resumed recording with swapped channels${decoderPrerequisite}`,
+    async () => {
+        const files = new TemporaryArtifacts({ prefix: "signal-routes", maxFiles: 2 });
+        try {
+            const first = files.allocate("wav");
+            const resumed = files.allocate("wav");
+            const mic = new Float32Array(4 * DECODE_RATE);
+            const call = new Float32Array(4 * DECODE_RATE);
+            mic[2.25 * DECODE_RATE] = 0.875;
+            call[2.5 * DECODE_RATE] = -0.875;
+            await Promise.all([writePcm16(first, [mic, call]), writePcm16(resumed, [call, mic])]);
+
+            const source = {
+                path: first,
+                source: "wisprflow",
+                layout: "left-mic",
+                durationSec: 4,
+                pieces: [
+                    { path: first, zeroSec: 0, durationSec: 4, layout: "left-mic" },
+                    { path: resumed, zeroSec: 6, durationSec: 4, layout: "right-mic" },
+                ],
+            } as const;
+            const inputs: SoundInputs = {
+                source: { ...source, pieces: [...source.pieces] },
+                folder: join(first, ".."),
+                timelineZeroMs: 0,
+                rows: [],
+                tracks: "best",
+            };
+            const sound = meetingSound(inputs);
+            for (const [path, fromSec, micChannel] of [
+                [first, 2, 0],
+                [resumed, 8, 1],
+            ] as const) {
+                for (const [seat, channel, index, value] of [
+                    ["mic", micChannel, 4000, 0.875],
+                    ["call", micChannel === 0 ? 1 : 0, 8000, -0.875],
+                ] as const) {
+                    const slice = requireSlice(sound.slice({ seat, fromSec, toSec: fromSec + 1, purpose: "voice" }));
+                    expect(slice).toEqual({
+                        track: `source-${seat}`,
+                        path,
+                        channel,
+                        clock: "source",
+                        fileFromSec: 2,
+                        fileToSec: 3,
+                    });
+                    await checkPcmMarker(slice, { index, value });
+                }
+            }
+
+            const request = { seat: "mic", fromSec: 8, toSec: 9, purpose: "voice" } as const;
+            const wrong = meetingSound({
+                ...inputs,
+                source: { ...source, pieces: [source.pieces[0], { ...source.pieces[1], layout: "left-mic" }] },
+            });
+            await expect(
+                checkPcmMarker(requireSlice(wrong.slice(request)), { index: 4000, value: 0.875 })
+            ).rejects.toThrow("found 8000");
+            expect(sound.slice({ ...request, fromSec: 3.5, toSec: 6.5 })).toBeUndefined();
+        } finally {
+            files.dispose();
+        }
+    },
+    20_000
+);
+
 describe("alignPiece", () => {
     const rate = 1000;
 
@@ -900,4 +1016,485 @@ describe("alignPiece", () => {
         expect(aligned.clear).toBe(true);
         expect(aligned.zeroSec).toBeCloseTo(10.37, 2);
     });
+
+    test.skipIf(missingDecoder)(
+        `a measured recorder offset selects the exact marker and a silent piece remains stamped${decoderPrerequisite}`,
+        async () => {
+            const files = new TemporaryArtifacts({ prefix: "signal-clock", maxFiles: 3 });
+            try {
+                const folder = files.allocateDirectory();
+                mkdirSync(join(folder, "audio"));
+                const sourcePath = files.allocate("wav");
+                const envelope = bursts(18);
+                const mic = Float32Array.from(
+                    { length: 18 * DECODE_RATE },
+                    (_, index) => envelope[Math.floor((index * rate) / DECODE_RATE)]! * 0.5
+                );
+                mic[10.25 * DECODE_RATE] = 0.875;
+                const call = noise(mic.length, 31);
+                const activeRow: AudioRow = {
+                    file: "audio/piece-a.wav",
+                    source: "mic",
+                    at: new Date(9_750).toISOString(),
+                    durationMs: 5000,
+                    mutedSpans: [],
+                };
+                const quietRow: AudioRow = {
+                    ...activeRow,
+                    file: "audio/piece-b.wav",
+                    source: "system",
+                };
+                await Promise.all([
+                    writePcm16(sourcePath, [mic, call]),
+                    writePcm16(join(folder, activeRow.file), [mic.slice(10 * DECODE_RATE, 15 * DECODE_RATE)]),
+                    writePcm16(join(folder, quietRow.file), [new Float32Array(5 * DECODE_RATE)]),
+                ]);
+                const inputs: SoundInputs = {
+                    folder,
+                    timelineZeroMs: 0,
+                    tracks: "best",
+                    rows: [activeRow, quietRow],
+                    source: { path: sourcePath, source: "wisprflow", layout: "left-mic", durationSec: 18 },
+                };
+                const measured = await measureSoundClock(inputs);
+                expect(measured?.pieces).toEqual([
+                    { source: "mic", file: activeRow.file, stampSec: 9.75, zeroSec: 10, clear: true },
+                    { source: "system", file: quietRow.file, stampSec: 9.75, zeroSec: 9.75, clear: false },
+                ]);
+                const clock = measured!.clock;
+                expect(clock.sources).toEqual({
+                    mic: { correctionSec: 0.25, pieces: 1, clear: 1 },
+                    system: { correctionSec: 0, pieces: 1, clear: 0 },
+                });
+                const request = { seat: "mic", fromSec: 10, toSec: 11, purpose: "voice" } as const;
+                const sound = meetingSound({ ...inputs, clock });
+                const cut = requireSlice(sound.slice(request));
+                expect(cut).toEqual({
+                    track: "mic-raw",
+                    path: join(folder, activeRow.file),
+                    fileFromSec: 0,
+                    fileToSec: 1,
+                    clock: "measured",
+                });
+                await checkPcmMarker(cut, { index: 4000, value: 0.875 });
+                const negativeOffset = meetingSound({
+                    ...inputs,
+                    clock: {
+                        ...clock,
+                        sources: { ...clock.sources, mic: { correctionSec: -0.25, pieces: 1, clear: 1 } },
+                    },
+                });
+                await expect(
+                    checkPcmMarker(requireSlice(negativeOffset.slice(request)), { index: 4000, value: 0.875 })
+                ).rejects.toThrow("found -1");
+                expect(sound.slice({ ...request, seat: "call", track: "system" })).toBeUndefined();
+                expect(sound.slice({ ...request, seat: "call" })).toMatchObject({
+                    track: "source-call",
+                    clock: "source",
+                    fileFromSec: 10,
+                    fileToSec: 11,
+                });
+                expect(sound.slice({ ...request, seat: "call", track: "system", purpose: "listen" })).toMatchObject({
+                    track: "system",
+                    clock: "stamp",
+                });
+            } finally {
+                files.dispose();
+            }
+        },
+        20_000
+    );
 });
+
+test("the same-input check rejects one changed PCM sample", () => {
+    const clean = new Float32Array([0, 0.125, -0.5]);
+    const altered = new Float32Array([0, 0.125, -0.499]);
+    expect(() => requireSamePcm(pcmHash(clean), pcmHash(altered))).toThrow("Selected PCM bytes differ");
+});
+
+test.skipIf(missingDecoder)(
+    `a silent decode and a failed decode both leave identity unknown with different reasons${decoderPrerequisite}`,
+    async () => {
+        const files = new TemporaryArtifacts({ prefix: "signal-decode-status", maxFiles: 4 });
+        const backend = spyOn(voice, "localVoiceBackend").mockReturnValue({
+            model: "fixture-speech-status",
+            embed(samples) {
+                return speakerEmbeddingOf(() => {
+                    throw new Error("Silence reached the inference backend");
+                }, samples);
+            },
+        });
+        try {
+            const quiet = files.allocate("wav");
+            const broken = files.allocate("wav");
+            const quietCache = files.allocate("json");
+            const brokenCache = files.allocate("json");
+            await writePcm16(quiet, [new Float32Array(2 * DECODE_RATE)]);
+            await Bun.write(broken, "not audio");
+            const read = (audioPath: string, cachePath: string) =>
+                voice.embedVoiceLines({
+                    audioPath,
+                    cachePath,
+                    spans: [{ index: 0, fromSec: 0, toSec: 2 }],
+                    channels: [{ channel: 0, track: "raw-mic" }],
+                });
+            const [silent] = await read(quiet, quietCache);
+            const [failed] = await read(broken, brokenCache);
+            expect(silent?.channels[0]).toMatchObject({
+                quality: "unknown",
+                reason: "Voice sample is quiet; identity remains unknown",
+            });
+            expect(failed?.channels[0]).toMatchObject({
+                quality: "unknown",
+                reason: expect.stringContaining("Audio window decode failed"),
+            });
+            expect(existsSync(quietCache)).toBe(true);
+            expect(existsSync(brokenCache)).toBe(false);
+        } finally {
+            backend.mockRestore();
+            files.dispose();
+        }
+    },
+    20_000
+);
+
+test.skipIf(missingDecoder)(
+    `a 44.1 kHz marker stays on the 16 kHz sample clock${decoderPrerequisite}`,
+    async () => {
+        const files = new TemporaryArtifacts({ prefix: "signal-resample", maxFiles: 1 });
+        const inputRate = 44_100;
+        // Allow one input sample of seek rounding and one output sample for the center of the resampling filter.
+        const tolerance = Math.ceil(DECODE_RATE / inputRate + 1);
+        const offsetSec = 0.5;
+        try {
+            const path = files.allocate("wav");
+            await runFixtureFfmpeg([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                `aevalsrc=eq(n\\,${inputRate * offsetSec}):s=${inputRate}:d=1`,
+                "-c:a",
+                "pcm_s16le",
+                path,
+            ]);
+            const samples = await decodeCut({ path, fileFromSec: 0, fileToSec: 1 });
+            expect(samples.length).toBe(DECODE_RATE);
+            const peak = samples.reduce(
+                (best, value, index) => (Math.abs(value) > Math.abs(samples[best]!) ? index : best),
+                0
+            );
+            expect(Math.abs(samples[peak]!)).toBeGreaterThan(0.1);
+            expect(Math.abs(peak - offsetSec * DECODE_RATE)).toBeLessThanOrEqual(tolerance);
+        } finally {
+            files.dispose();
+        }
+    },
+    20_000
+);
+
+test.skipIf(missingDecoder)(
+    `identical WAV and M4A controls repeat at each origin and a partial cache retains the non-grid origin${decoderPrerequisite}`,
+    async () => {
+        const files = new TemporaryArtifacts({ prefix: "signal-decode-origin", maxFiles: 4 });
+        const probe = spyOn(converter, "toFloat32AudioWindow");
+        const embedded: string[] = [];
+        const backend = spyOn(voice, "localVoiceBackend").mockReturnValue({
+            model: "fixture-pcm-hash",
+            embed(samples) {
+                embedded.push(pcmHash(samples));
+                return { embedding: [1, 0] };
+            },
+        });
+        try {
+            const filter = "aevalsrc=0.25*sin(2*PI*(193*t+8*t*t))|0.19*sin(2*PI*440*t):s=44100:d=12";
+            for (const [extension, codec] of [
+                ["wav", "pcm_s16le"],
+                ["m4a", "aac"],
+            ] as const) {
+                const path = files.allocate(extension);
+                await runFixtureFfmpeg(["-v", "error", "-f", "lavfi", "-i", filter, "-c:a", codec, path]);
+                const read = async (origin: number) => {
+                    const window = await decodeCut({ path, channel: 0, fileFromSec: origin, fileToSec: origin + 60 });
+                    const samples = window.slice(
+                        Math.round((5 - origin) * DECODE_RATE),
+                        Math.round((8 - origin) * DECODE_RATE)
+                    );
+                    expect(samples.length).toBe(3 * DECODE_RATE);
+                    return { samples, hash: pcmHash(samples) };
+                };
+                const zero = await read(0);
+                const zeroRepeat = await read(0);
+                const nonGrid = await read(1.123);
+                const nonGridRepeat = await read(1.123);
+                const grid = await read(2);
+                const gridRepeat = await read(2);
+                const repeats = [
+                    [zero, zeroRepeat],
+                    [nonGrid, nonGridRepeat],
+                    [grid, gridRepeat],
+                ] as const;
+                const noiseFloor = Math.max(
+                    ...repeats.map(([first, repeat]) => {
+                        requireSamePcm(first.hash, repeat.hash);
+                        return comparePcm(first.samples, repeat.samples).maxAbsoluteDelta;
+                    })
+                );
+                expect(noiseFloor).toBe(0);
+
+                // Other FFmpeg builds can seek differently. Measure the effect of origin alone before the cache test.
+                for (const shifted of [nonGrid, grid]) {
+                    const delta = comparePcm(zero.samples, shifted.samples);
+                    if (delta.differentSamples > 0) {
+                        expect(delta.differentSamples).toBeGreaterThan(0);
+                        expect(() => requireSamePcm(zero.hash, shifted.hash)).toThrow("Selected PCM bytes differ");
+                    } else {
+                        requireSamePcm(zero.hash, shifted.hash);
+                    }
+                }
+
+                const common = {
+                    audioPath: path,
+                    channels: [{ channel: 0, track: "raw-mic" }],
+                } satisfies Pick<Parameters<typeof voice.embedVoiceLines>[0], "audioPath" | "channels">;
+                const anchor = { index: 0, fromSec: 1.123, toSec: 3 };
+                const selected = { index: 1, fromSec: 5, toSec: 8 };
+                const cachePath = files.allocate("json");
+                embedded.length = 0;
+                const cold = await voice.embedVoiceLines({ ...common, spans: [anchor, selected], cachePath: "" });
+                expect(embedded).toHaveLength(2);
+                requireSamePcm(nonGrid.hash, embedded[1]!);
+                await voice.embedVoiceLines({ ...common, spans: [anchor], cachePath });
+
+                embedded.length = 0;
+                probe.mockClear();
+                const partial = await voice.embedVoiceLines({ ...common, spans: [anchor, selected], cachePath });
+                expect(partial).toEqual(cold);
+                expect(probe.mock.calls).toEqual([
+                    [path, expect.objectContaining({ fromSec: 1.123, toSec: 61.123, channel: 0 })],
+                ]);
+                expect(embedded).toHaveLength(1);
+                requireSamePcm(nonGrid.hash, embedded[0]!);
+            }
+        } finally {
+            backend.mockRestore();
+            probe.mockRestore();
+            files.dispose();
+        }
+    },
+    30_000
+);
+
+test("piece clocks measure a resumed piece and refuse stamps, unsupported tails, and a bad middle marker", () => {
+    const evidence = {
+        sourceRevision: "a".repeat(64),
+        presentationId: "resumed",
+        pieceId: "piece-b",
+        sampleRate: DECODE_RATE,
+        source: "measured",
+        maxErrorSec: 0.0001,
+        markers: [
+            { sample: 0, transcriptSec: 6 },
+            { sample: 32000, transcriptSec: 8.002 },
+            { sample: 64000, transcriptSec: 10.004 },
+        ],
+    } as const;
+
+    expect(fitPieceClock("fixed-offset", evidence)).toMatchObject({ kind: "unavailable" });
+    expect(fitPieceClock("piece-drift", { ...evidence, source: "stamp" })).toMatchObject({ kind: "unavailable" });
+    expect(
+        fitPieceClock("piece-drift", {
+            ...evidence,
+            markers: [evidence.markers[0], { sample: 32000, transcriptSec: 8.1 }, evidence.markers[2]],
+        })
+    ).toMatchObject({ kind: "unavailable" });
+
+    const fitted = fitPieceClock("piece-drift", evidence);
+    expect(fitted.kind).toBe("ok");
+    if (fitted.kind !== "ok") {
+        throw new Error(fitted.reason);
+    }
+    expect(transcriptToSamples(fitted.value, { fromSec: 8.002, toSec: 10.004 })).toEqual({
+        fromSample: 32000,
+        toSample: 64000,
+    });
+    expect(transcriptToSamples(fitted.value, { fromSec: 5.99, toSec: 6.05 })).toBeUndefined();
+    expect(transcriptToSamples(fitted.value, { fromSec: 10.003, toSec: 10.005 })).toBeUndefined();
+});
+
+test("copies of a recording keep physical lineage and retain separate immutable PCM addresses", () => {
+    const samples = new Float32Array([0.125, -0.5, 0.25]);
+    const origin = {
+        sourceRevision: "a".repeat(64),
+        pieceId: "one",
+        track: "source-mic",
+        channel: 1,
+        sampleRate: 16_000,
+        fromSample: 40,
+        decodeOrigin: "ffmpeg:0",
+        clockMapId: "map-one",
+        presentationId: "one",
+    } as const;
+    const one = VerifiedPcm.create(samples, origin);
+    const two = VerifiedPcm.create(samples, {
+        ...origin,
+        pieceId: "copy",
+        clockMapId: "map-two",
+        presentationId: "copy",
+    });
+    const derived = one.copySamples({ fromSample: 41, toSample: 43 });
+    samples[1] = 0;
+    derived[0] = 0;
+    expect(one.copySamples({ fromSample: 41, toSample: 43 })).toEqual(new Float32Array([-0.5, 0.25]));
+    expect(one.address.pcmDigest).toBe(two.address.pcmDigest);
+    expect(one.address.lineageId).toBe(two.address.lineageId);
+    expect(one.address.presentationId).not.toBe(two.address.presentationId);
+    expect(one.address.clockMapId).not.toBe(two.address.clockMapId);
+    expect(() => one.copySamples({ fromSample: 41, toSample: 44 })).toThrow();
+});
+
+test("decoded overshoot cannot discard the rest of a verified comparison window", async () => {
+    const source = Float32Array.of(0, 1.01778, -1.04578, 0.875, -0.5);
+    const decode = spyOn(converter, "toFloat32AudioWindow").mockResolvedValue(source);
+    try {
+        const decoder = soundModule.meetingWindowPcmDecoder(0);
+        const request = { path: "speaker.wav", channel: 0 as const, span: { fromSample: 1, toSample: 5 } };
+        const result = await decoder.decode(request);
+        expect(result.samples).toEqual(Float32Array.of(1, -1, 0.875, -0.5));
+        expect(result.originSample).toBe(0);
+        expect(source[1]).toBeGreaterThan(1);
+        for (const invalid of [NaN, Infinity, -Infinity]) {
+            decode.mockResolvedValueOnce(Float32Array.of(0, invalid, 0, 0, 0));
+            await expect(decoder.decode(request)).rejects.toThrow("finite");
+        }
+    } finally {
+        decode.mockRestore();
+    }
+});
+
+test("verified channel observations preserve independent activity and refuse missing layout", () => {
+    expect(channelForSeat({ seat: "mic", layout: "right-mic" })).toBe(1);
+    expect(channelForSeat({ seat: "call", layout: "right-mic" })).toBe(0);
+    expect(channelForSeat({ seat: "mic", layout: "unknown" })).toBeUndefined();
+    const samples = noise(4000, 661);
+    const mic = VerifiedPcm.create(samples, {
+        sourceRevision: "a".repeat(64),
+        pieceId: "one",
+        track: "source-mic",
+        channel: 1,
+        sampleRate: 2000,
+        fromSample: 0,
+        decodeOrigin: "fixture:0",
+        clockMapId: "map-one",
+    });
+    const observation = observeChannels({
+        pcm: mic,
+        activity: {
+            id: "fixture-mask",
+            spans: [
+                { fromSample: 1600, toSample: 2200 },
+                { fromSample: 2000, toSample: 2600 },
+            ],
+        },
+    });
+    expect(observation.activity).toEqual({ kind: "observed", id: "fixture-mask", durationSamples: 1000 });
+    expect(observation.rms).toBeGreaterThan(0.1);
+    expect(observation.echo).toMatchObject({ kind: "unavailable" });
+    expect(observeChannels({ pcm: mic }).activity).toMatchObject({ kind: "unavailable" });
+});
+
+test.skipIf(missingDecoder)(
+    `verified resumed route decodes exact marker samples, file revision and origin${decoderPrerequisite}`,
+    async () => {
+        const files = new TemporaryArtifacts({ prefix: "verified-routes", maxFiles: 1 });
+        try {
+            const path = files.allocate("wav");
+            const room = new Float32Array(DECODE_RATE * 4);
+            const remote = new Float32Array(room.length);
+            room[DECODE_RATE * 2.25] = 0.875;
+            remote[DECODE_RATE * 2.5] = -0.875;
+            await writePcm16(path, [remote, room]);
+            const source = {
+                path,
+                source: "wisprflow",
+                layout: "left-mic",
+                durationSec: 4,
+                pieces: [
+                    { path, durationSec: 4, zeroSec: 0 },
+                    { path, durationSec: 4, zeroSec: 6, layout: "right-mic" },
+                ],
+            } as const;
+            const sound = meetingSound({
+                folder: join(path, ".."),
+                timelineZeroMs: 0,
+                rows: [],
+                source,
+                tracks: "best",
+            });
+            expect(sound.slice({ seat: "mic", fromSec: 2, toSec: 3, purpose: "voice" })?.channel).toBe(0);
+            expect(sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 2, toSec: 3 })).toBeUndefined();
+            expect(sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 3, toSec: 7 })).toBeUndefined();
+            const span = { fromSec: 8, toSec: 9 };
+            const route = sound.verifiedVoiceSlice?.({ ...span, seat: "mic" });
+            expect(route).toMatchObject({ channel: 1, sourceClockZeroSec: 6, path, track: "source-mic" });
+            if (route?.channel === undefined) {
+                throw new Error("Missing verified source channel");
+            }
+
+            const sourceRevision = await sha256FileAsync(path);
+            const fitted = fitPieceClock("fixed-offset", {
+                sourceRevision,
+                presentationId: "resumed",
+                pieceId: "physical-recording",
+                source: "source",
+                sampleRate: DECODE_RATE,
+                maxErrorSec: 0,
+                markers: [
+                    { sample: 0, transcriptSec: 6 },
+                    { sample: 32000, transcriptSec: 8 },
+                    { sample: 64000, transcriptSec: 10 },
+                ],
+            });
+            if (fitted.kind !== "ok") {
+                throw new Error(fitted.reason);
+            }
+
+            const request = {
+                path,
+                span,
+                track: route.track,
+                channel: route.channel,
+                clock: fitted.value,
+                sourceRevision,
+            };
+            const target = await soundModule.decodeSoundRegion(request);
+            const repeat = await soundModule.decodeSoundRegion(request);
+            const fromFileStart = await soundModule.decodeSoundRegion({
+                ...request,
+                decoder: soundModule.meetingWindowPcmDecoder(0),
+            });
+            if (target.kind !== "ok" || repeat.kind !== "ok" || fromFileStart.kind !== "ok") {
+                throw new Error("The generated marker recording failed to decode");
+            }
+
+            expect(target.value.address).toMatchObject({
+                fromSample: 32000,
+                toSample: 48000,
+                sourceRevision: request.sourceRevision,
+                clockMapId: fitted.value.id,
+            });
+            expect(repeat.value.address).toEqual(target.value.address);
+            expect(target.value.copySamples().indexOf(0.875)).toBe(4000);
+            expect(fromFileStart.value.address.pcmDigest).toBe(target.value.address.pcmDigest);
+            expect(fromFileStart.value.address.decodeOrigin).not.toBe(target.value.address.decodeOrigin);
+            expect(await soundModule.decodeSoundRegion({ ...request, sourceRevision: "e".repeat(64) })).toMatchObject({
+                kind: "unavailable",
+                reason: "Recording revision differs from the verified piece clock",
+            });
+        } finally {
+            files.dispose();
+        }
+    },
+    20_000
+);

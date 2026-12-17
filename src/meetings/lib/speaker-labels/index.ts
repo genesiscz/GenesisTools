@@ -4,11 +4,14 @@ import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { AcousticShare } from "@genesiscz/utils/meetings/echo";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { seatSpan } from "@genesiscz/utils/meetings/seats";
-import { readVoiceLibrary, type VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
+import { copyVoiceView, readVoiceLibrary, type VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
 import { profiler } from "@genesiscz/utils/profile";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
+import type { AttributionMode } from "../engine/evidence/attribution";
+import type { LearningSupport } from "../engine/learning/profile-view";
 import type { OpenedMeeting } from "../opened-meeting";
+import { seatSupportsName } from "../speaker-eligibility";
 import { LineSpeakers } from "../speaker-evidence";
 import type { VoiceLine } from "../voice-names";
 import { ENERGY_CALL_LEANS } from "./seat";
@@ -77,7 +80,8 @@ export function strangerSettled(options: {
 export function mergeLineLabels(
     byLabeler: ReadonlyMap<SpeakerLabelerId, LineLabel[]>,
     /** The lines where a stranger veto is not asked (`strangerSettled`). */
-    settled?: (index: number) => boolean
+    settled?: (index: number) => boolean,
+    attributionMode?: AttributionMode
 ): LineLabel[] {
     const byLine = new Map<number, LineLabel[]>();
 
@@ -96,13 +100,22 @@ export function mergeLineLabels(
     return [...byLine]
         .sort(([a], [b]) => a - b)
         .map(([, labels]) => {
+            const guarded = attributionMode === "guarded";
             const matched = labels.find(
-                (label) => label.labeler === "voice" && label.reason === "named" && label.person
+                (label) =>
+                    label.labeler === "voice" &&
+                    label.reason === "named" &&
+                    label.person &&
+                    (!guarded || !label.reviewOnly)
             );
             if (
                 matched &&
                 !labels.some(
-                    (label) => label.reason === "seat-of-one" && label.person && sameName(label.person, matched.person!)
+                    (label) =>
+                        label.reason === "seat-of-one" &&
+                        label.person &&
+                        (!guarded || !label.reviewOnly) &&
+                        sameName(label.person, matched.person!)
                 )
             ) {
                 return matched;
@@ -127,12 +140,20 @@ export function mergeLineLabels(
         });
 }
 
-async function labelContext(
-    opened: OpenedMeeting,
-    voiceEnabled: boolean,
-    storedPresence?: Presence[],
-    measuredEnergy?: AcousticShare
-) {
+async function labelContext({
+    opened,
+    voiceEnabled,
+    storedPresence,
+    measuredEnergy,
+    attributionMode,
+}: {
+    opened: OpenedMeeting;
+    voiceEnabled: boolean;
+    storedPresence?: Presence[];
+    measuredEnergy?: AcousticShare;
+    attributionMode?: AttributionMode;
+}) {
+    const guarded = attributionMode === "guarded";
     const meeting = await opened.meeting();
     const evidence = await prof.measureAsync("speakers.evidence", () => opened.evidence());
     const energy = measuredEnergy ?? (await prof.measureAsync("speakers.energy", () => opened.energy())).share;
@@ -200,7 +221,7 @@ async function labelContext(
         meeting.transcript,
         evidence ?? { segments: [], speaking: [] },
         presence,
-        voiceEnabled ? energy : energy && ((from, to) => energy(from, to) ?? energy.raw?.(from, to))
+        voiceEnabled || guarded ? energy : energy && ((from, to) => energy(from, to) ?? energy.raw?.(from, to))
     );
     const speakers = new LineSpeakers({
         devices: opened.roomDevices,
@@ -211,6 +232,7 @@ async function labelContext(
         selfName: record.participants.find((p) => p.self)?.name ?? evidence?.selfName,
     });
     const context: LabelContext = {
+        attributionMode,
         lines: prof.measure("speakers.line-evidence", () =>
             measured.flatMap((line): LabelContext["lines"][number][] => {
                 const { index, startSec: fromSec, endSec: toSec } = line;
@@ -230,11 +252,12 @@ async function labelContext(
                         seat: share > ENERGY_CALL_LEANS ? "mic" : "call",
                         energyMic,
                         eligible: eligibility.channel.side === "mixed" ? [] : eligibility.choices,
-                        rosterOnly:
-                            eligibility.channel.side === "call" &&
-                            eligibility.choices.length === 1 &&
-                            (!record.seats?.remote.some((row) => sameName(row.name, eligibility.choices[0]!)) ||
-                                eligibility.excluded.some((row) => row.reason.includes("muted"))),
+                        rosterOnly: guarded
+                            ? !seatSupportsName(eligibility, line.energyMic)
+                            : eligibility.channel.side === "call" &&
+                              eligibility.choices.length === 1 &&
+                              (!record.seats?.remote.some((row) => sameName(row.name, eligibility.choices[0]!)) ||
+                                  eligibility.excluded.some((row) => row.reason.includes("muted"))),
                     },
                 ];
             })
@@ -278,18 +301,26 @@ export async function proposeSpeakerLabels(
     opened: OpenedMeeting,
     settings: MeetingsConfig["global"]["speakerLabels"],
     storedPresence?: Presence[],
-    options: { voiceOnly?: boolean; applyAbove?: number; energyMicShare?: AcousticShare; warnings?: string[] } = {}
+    options: {
+        voiceOnly?: boolean;
+        applyAbove?: number;
+        energyMicShare?: AcousticShare;
+        warnings?: string[];
+        attributionMode?: AttributionMode;
+        assignmentMode?: AttributionMode;
+    } = {}
 ): Promise<LineLabel[]> {
     const enabled = SPEAKER_LABELER_IDS.filter((id) => settings[id].enabled);
     if (!enabled.length) {
         return [];
     }
-    const { context, forVoice, settledFor } = await labelContext(
+    const { context, forVoice, settledFor } = await labelContext({
         opened,
-        settings.voice.enabled,
+        voiceEnabled: settings.voice.enabled,
         storedPresence,
-        options.energyMicShare
-    );
+        measuredEnergy: options.energyMicShare,
+        attributionMode: options.attributionMode,
+    });
     const applyAbove = options.applyAbove ?? (await opened.config()).global.suggest.applyAbove;
     const byLabeler = new Map<SpeakerLabelerId, LineLabel[]>();
 
@@ -308,7 +339,7 @@ export async function proposeSpeakerLabels(
         ? (byLabeler.get("voice") ?? []).filter(
               (label) => !(label.reason === "not-the-seat-person" && settled(label.index))
           )
-        : mergeLineLabels(byLabeler, settled);
+        : mergeLineLabels(byLabeler, settled, options.assignmentMode ?? options.attributionMode);
 }
 
 /** One sentence per person the voice left out of a split for too few samples, with the count of lines that wait. */
@@ -373,27 +404,48 @@ export async function preparePreviewLabels(options: {
     presence?: Presence[];
     signal?: AbortSignal;
     measuredEnergy?: AcousticShare;
+    attributionMode?: AttributionMode;
+    assignmentMode?: AttributionMode;
+    readVoiceLines?: (context: LabelContext, model: string) => Promise<VoiceLine[]>;
     /** Both sides of one threshold preview score against the same voice library snapshot. */
     voiceLibrary?: () => VoiceLibrarySnapshot;
+    learningSupport?: LearningSupport;
 }) {
     const { opened, settings, presence, signal, measuredEnergy } = options;
     type VoiceSettings = typeof settings.voice;
     if (!settings.seat.enabled && !settings.voice.enabled) {
         return (_voice: VoiceSettings, _applyAbove: number): LineLabel[] => [];
     }
-    const { context, forVoice, settledFor } = await labelContext(
+    const { context, forVoice, settledFor } = await labelContext({
         opened,
-        settings.voice.enabled,
-        presence,
-        measuredEnergy
-    );
+        voiceEnabled: settings.voice.enabled,
+        storedPresence: presence,
+        measuredEnergy,
+        attributionMode: options.attributionMode,
+    });
     const seat = settings.seat.enabled ? await LABELERS.seat(opened, settings) : undefined;
     const seatsAt = (applyAbove: number) => seat?.propose({ ...context, applyAbove }) ?? [];
     if (!settings.voice.enabled || !context.project || !context.attended.some((stay) => stay.seat)) {
         return (_voice: VoiceSettings, applyAbove: number) => seatsAt(applyAbove);
     }
     const { voiceLabeler } = await import("./voice");
-    const voiceLibrary = (options.voiceLibrary ?? readVoiceLibrary)();
+    if (options.learningSupport && !options.voiceLibrary) {
+        throw new Error("Trial voice support requires its own frozen library.");
+    }
+    const supplied = options.voiceLibrary?.();
+    const voiceLibrary = supplied ? (options.learningSupport ? copyVoiceView(supplied) : supplied) : readVoiceLibrary();
+    const capturedAt = new Date().toISOString();
+    const learningSupport = options.learningSupport
+        ? (await import("../engine/learning/profile-view")).checkedTrialSupport({
+              view: voiceLibrary,
+              support: options.learningSupport,
+              meeting: opened.record.id,
+              project: context.project,
+              scope: settings.voice.sampleScope,
+          })
+        : options.voiceLibrary
+          ? null
+          : undefined;
     let embeddings: { model: string; lines: Promise<VoiceLine[]> } | undefined;
     const previewLines = (inputs: LabelContext, model: string) => {
         if (embeddings?.model !== model) {
@@ -402,17 +454,26 @@ export async function preparePreviewLabels(options: {
         return embeddings.lines;
     };
     return async (voice: VoiceSettings, applyAbove: number) => {
+        if (learningSupport && voice.sampleScope !== learningSupport.scope) {
+            throw new Error("Trial voice support is for a different scope.");
+        }
         const seats = await seatsAt(applyAbove);
         const inputs = await forVoice(seats, applyAbove);
-        const voices = await voiceLabeler({ opened, settings: voice, readLines: previewLines, voiceLibrary }).propose(
-            inputs
-        );
+        const voices = await voiceLabeler({
+            opened,
+            settings: voice,
+            readLines: options.readVoiceLines ?? previewLines,
+            learningSupport,
+            capturedAt,
+            voiceLibrary,
+        }).propose(inputs);
         return mergeLineLabels(
             new Map([
                 ["seat", seats],
                 ["voice", voices],
             ]),
-            settledFor(seats)
+            settledFor(seats),
+            options.assignmentMode ?? options.attributionMode
         );
     };
 }
