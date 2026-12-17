@@ -8,6 +8,7 @@ import type { VerifiedPcm } from "../engine/signal/VerifiedPcm";
 export const limits = {
     audio: 1920000,
     text: 8192,
+    excerptBytes: 2400,
     header: 2048,
     output: 65536,
     lifetime: 30000,
@@ -174,6 +175,7 @@ export function validateJob({ submission, body }: { submission: unknown; body: U
         const result = choices.parse(parse(body));
         return (
             result.candidates.length === spec.choices &&
+            result.candidates.reduce((sum, item) => sum + Buffer.byteLength(item.excerpt), 0) <= limits.excerptBytes &&
             result.candidates.every((c, i) => c.key === i && Buffer.byteLength(c.excerpt) <= 480)
         );
     } catch {

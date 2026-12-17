@@ -400,13 +400,14 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
                 entry: lead.occurrence.entry,
                 atSec: lead.occurrence.atSec,
             }));
-        const document = engine.publisher.build({
+        const documentInput: import("./polish/automatic").AutomaticPolishInput = {
             record: corrections.record,
             disputed,
             glossary,
             issues: [...corrections.issues, ...issues],
             transcript: { state: "available", sourceId: source.meeting.sourceMeetingId, entries: applied.entries },
-        });
+        };
+        const document = engine.publisher.build(documentInput);
 
         const documentDigest = digest(document.markdown);
         const change = { command: "finish", change: `${label} ${sha256Json([request, documentDigest])}` };
@@ -451,7 +452,22 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         if (staged?.kind !== "prepared") {
             throw new FinishConflict("Publication could not verify the staged notes.");
         }
-        return publish(staged, saved);
+        const published = await publish(staged, saved);
+        if (context.excerptTrial && context.onSelection) {
+            // A crash here loses a comparison. It must never repeat an external call
+            // or turn a verified publication into a reported failure.
+            try {
+                const report = await context.excerptTrial.compare(
+                    documentInput,
+                    signal ?? new AbortController().signal
+                );
+                context.onSelection(report);
+            } catch {
+                // An observer is outside the publication transaction and its error can include private text.
+                return published;
+            }
+        }
+        return published;
     }
 
     try {
