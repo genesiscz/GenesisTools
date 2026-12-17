@@ -205,6 +205,18 @@ describe.skipIf(process.platform !== "darwin")("tools compress transparent", () 
             ).rejects.toThrow(`Path not found: ${missing}`);
         });
 
+        it("is refused when it is a symbolic link to a folder, so the walker never rewrites the link's target", async () => {
+            const folder = join(root, "folder-link");
+            agedJsonl(join(folder, "real"), "session.jsonl", 8000);
+            const link = join(folder, "link");
+            symlinkSync(join(folder, "real"), link);
+            const program = new Command("compress");
+            registerTransparentCommands(program);
+            await expect(program.parseAsync(["transparent", "plan", link, "--json"], { from: "user" })).rejects.toThrow(
+                `Not a folder or a regular file: ${link}`
+            );
+        });
+
         it("is refused when it is a symbolic link, which no transparent run rewrites", async () => {
             const folder = join(root, "single-link");
             const target = agedJsonl(folder, "real.jsonl", 8000);
@@ -263,6 +275,7 @@ describe.skipIf(process.platform !== "darwin")("tools compress transparent", () 
             expect(gated).toMatchObject({
                 files: 0,
                 failed: false,
+                deferred: { files: 0, bytes: 0 },
                 budget: { maxLoad: 4, load: 12, skippedLoad: true },
             });
             expect(statSync(file).ino).toBe(ino);

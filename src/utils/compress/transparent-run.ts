@@ -24,7 +24,8 @@ export interface TransparentRunOptions {
     batchBytes?: number;
     /**
      * Allocated bytes of input per run. A file starts only while the bytes already started are below this, so the
-     * last file can pass it; the files after it wait for the next run and are counted in `deferred`.
+     * last file can pass it; the files after it wait for the next run and are counted in `deferred`. The clone
+     * partners of a started file count as started input too, and they always finish with it.
      */
     maxInputBytes?: number;
 }
@@ -147,11 +148,11 @@ export async function applyTransparent(options: TransparentRunOptions): Promise<
                             throw new Error("clone partner is open");
                         }
 
-                        const outcome = await clonePartner(
-                            candidate.path,
-                            partnerCandidate(partner),
-                            options.writer.algorithm
-                        );
+                        // A started family finishes as one: a partner left behind keeps the old extent, so the
+                        // rewrite saves nothing. Its input still counts, so the budget stops the next file instead.
+                        const member = partnerCandidate(partner);
+                        startedBytes += member.alloc;
+                        const outcome = await clonePartner(candidate.path, member, options.writer.algorithm);
                         group.swaps.push(outcome);
                         group.complete &&= outcome.status === "compressed";
                     } catch (error) {
