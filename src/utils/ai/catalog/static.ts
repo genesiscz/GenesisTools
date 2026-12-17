@@ -608,6 +608,7 @@ function openAiPricing(options: {
         };
     };
     const long = { ctxFrom: 272_001 };
+
     if (options.shortFastMultiplier) {
         rules.push({ serviceTier: "priority", ...rates(options.shortFastMultiplier, false) });
     }
@@ -638,7 +639,9 @@ function openAiPricing(options: {
 
     if (options.promo) {
         const { from, to, ...discount } = options.promo;
-        const { rules: tiers, ...standard } = openAiPricing(discount);
+        const { promo: _promo, ...parent } = options;
+        // Keep the parent's Fast, ultrafast and cache-write options; replace only the three rates.
+        const { rules: tiers, ...standard } = openAiPricing({ ...parent, ...discount });
         rules.push({ from, to, ...standard }, ...(tiers ?? []).map((rule) => ({ from, to, ...rule })));
     }
 
