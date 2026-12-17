@@ -1,9 +1,20 @@
-/** A date-only value is local midnight; anything else goes through Date. */
+/** True when the day exists in that month: 2026-02-30 and 2026-13-01 are not calendar dates. */
+function isCalendarDate(year: number, month: number, day: number): boolean {
+    return month >= 1 && month <= 12 && day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** A date-only value is local midnight; anything else goes through Date. A day the month does not have is refused. */
 export function parseDateOption(value: string): Date {
-    const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-    const date = dateOnly
-        ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
-        : new Date(value);
+    const parts = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+
+    if (parts && !isCalendarDate(Number(parts[1]), Number(parts[2]), Number(parts[3]))) {
+        throw new Error(`"${value}" is not a calendar date. Use YYYY-MM-DD or an ISO time.`);
+    }
+
+    const date =
+        parts && parts[0] === value
+            ? new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]))
+            : new Date(value);
 
     if (Number.isNaN(date.getTime())) {
         throw new Error(`"${value}" is not a date. Use YYYY-MM-DD or an ISO time.`);
