@@ -37,6 +37,7 @@ import {
 } from "../lib/session-new";
 import {
     confirmedPlans,
+    distinctPlans,
     inspectRestart,
     namesSession,
     type RestartPlan,
@@ -484,10 +485,11 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
     const inspected: RestartPlan[] = [];
 
     for (const query of unique) {
-        inspected.push((await inspectRestart(query, { account: blank(options.account) }, io)).plan);
+        inspected.push((await inspectRestart({ query, options: { account: blank(options.account) }, io })).plan);
     }
 
-    const plans = inspected.filter(
+    // A session id and its surface name one session: it gets one plan, so a confirmed run never restarts it twice.
+    const plans = distinctPlans(inspected).filter(
         (plan) =>
             (only.length === 0 || only.some((word) => namesSession(word, plan))) &&
             !exclude.some((word) => namesSession(word, plan))
@@ -545,17 +547,21 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
 
     // One after another: each restart types into a tab and waits for it, and a failure should not hide in a crowd.
     for (const plan of chosen) {
-        const report = await restartSession(
-            plan.query,
-            {
+        const report = await restartSession({
+            query: plan.query,
+            options: {
                 account: blank(options.account),
                 message: blank(options.then),
                 accept: new Set(plan.warnings),
                 graceMs: grace * 1000,
                 resumeMs: RESTART_RESUME_MS,
+                // The session the person saw in the plan: a ref that names another one now is refused.
+                ...(plan.sessionId && plan.surface
+                    ? { expect: { sessionId: plan.sessionId, surface: plan.surface } }
+                    : {}),
             },
-            io
-        );
+            io,
+        });
         reports.push(report);
 
         if (!options.json) {

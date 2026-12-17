@@ -1,6 +1,6 @@
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { sendToSession } from "@genesiscz/utils/ai/live-sessions/input";
-import { notePlannedQuit } from "@genesiscz/utils/ai/live-sessions/planned-quit";
+import { cancelPlannedQuit, notePlannedQuit } from "@genesiscz/utils/ai/live-sessions/planned-quit";
 import { harnessDriver } from "@genesiscz/utils/ai/providers/harness-index";
 import { liveTree } from "@genesiscz/utils/cmux/live-layout";
 import { ancestry, childPids, descendantPids, readProcess } from "@genesiscz/utils/process/processes";
@@ -10,7 +10,13 @@ import { liveSessionCloseIO } from "./session-close-live";
 import type { RestartIO, RunningItem } from "./session-restart";
 import type { SessionStore } from "./session-store";
 import { sessionTerminal } from "./session-terminal";
-import { agentProcessOnTty, liveAccountOnTty, shellLeftAfterQuit } from "./tab-process";
+import {
+    agentProcessOnTty,
+    agentSessionOnTty,
+    liveAccountOnTty,
+    shellLeftAfterQuit,
+    shellReadyOnTty,
+} from "./tab-process";
 
 /** How many lines of the tab the question is looked for in: it is the last thing the launcher printed. */
 const QUESTION_LINES = 30;
@@ -48,9 +54,20 @@ export function liveSessionRestartIO(store: SessionStore): RestartIO {
         },
         async readPrompt(subject) {
             const prompt = harnessDriver(subject.agent).parts.prompt;
-            const screen = prompt.supported ? await sessionTerminal(subject).read(PROMPT_LINES) : null;
 
-            return prompt.supported && screen !== null ? prompt.read(screen) : null;
+            if (!prompt.supported) {
+                return { kind: "unread", reason: prompt.reason };
+            }
+
+            const screen = await sessionTerminal(subject).read(PROMPT_LINES);
+
+            if (screen === null) {
+                return { kind: "unread", reason: "the terminal could not be read" };
+            }
+
+            const read = prompt.read(screen);
+
+            return read ? { kind: "read", text: read.text } : { kind: "unread", reason: "the screen shows no prompt" };
         },
         keepsDraft: (agent) => harnessDriver(agent).parts.prompt.supported,
         async clearDraft(subject) {
@@ -105,8 +122,14 @@ export function liveSessionRestartIO(store: SessionStore): RestartIO {
             return question.shows.test(tail) ? question.decline : null;
         },
         pressKey: (subject, key) => sessionTerminal(subject).write({ keys: [key] }),
+        shellReady: async (subject) => shellReadyOnTty(subject.tty),
+        runningSession: async (subject) => agentSessionOnTty(subject.tty, subject.agent),
         typeLine: (subject, line) => sessionTerminal(subject).write({ keys: [{ text: line }, "enter"] }),
-        notePlannedQuit: (subject) => notePlannedQuit(subject.agent, subject.sessionId),
+        notePlannedQuit(subject) {
+            const notedAt = notePlannedQuit(subject.agent, subject.sessionId);
+
+            return () => cancelPlannedQuit(subject.agent, subject.sessionId, notedAt);
+        },
         async say(subject, text) {
             const outcome = await sendToSession({
                 sessionId: subject.sessionId,
