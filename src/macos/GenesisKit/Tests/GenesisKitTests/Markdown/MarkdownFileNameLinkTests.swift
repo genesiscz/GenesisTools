@@ -61,6 +61,15 @@ final class MarkdownFileNameLinkTests: XCTestCase {
     }
 
     /// MARKDOWN_SCAN_CORPUS=<folder>: the scan against the pattern on every note under a real folder (read only).
+    /// Two spellings of one letter are two texts to the page, which looks a picture up by its own note's spelling: the
+    /// remembered scan of one is not handed to the other.
+    func testTheRememberedScanTellsTwoSpellingsOfALetterApart() {
+        let composed = "![](caf\u{E9}.png)", decomposed = "![](cafe\u{301}.png)"
+        XCTAssertEqual(composed, decomposed, "Swift's == calls them equal")
+        XCTAssertEqual(MarkdownMedia.scan(composed).references.map { Array($0.key.utf8) }, [Array("caf\u{E9}.png".utf8)])
+        XCTAssertEqual(MarkdownMedia.scan(decomposed).references.map { Array($0.key.utf8) }, [Array("cafe\u{301}.png".utf8)])
+    }
+
     func testTheScanAgreesWithThePatternOnACorpus() throws {
         guard let root = ProcessInfo.processInfo.environment["MARKDOWN_SCAN_CORPUS"] else {
             throw XCTSkip("set MARKDOWN_SCAN_CORPUS to a folder of notes")
