@@ -510,7 +510,9 @@ bun .claude/skills/babysit/scripts/merge-train.ts          # every open PR: base
 ```
 
 - **The gate is facts, not size.** A PR is ready when a bot approved its current head, CI is green on that head, and no
-  open thread is Critical, High or Security. Size only decides the order. A valid Security thread is fixed before the
+  open thread and no finding a review keeps in its body outside the diff is Critical, High or Security. Only a severity
+  a named reviewer declared counts. Once a body finding is fixed and answered, pass `--ack-body <review id>` (the id
+  the table prints). Size only decides the order. A valid Security thread is fixed before the
   merge in any round; a High gets one more round. Everything else that is open goes into ONE tracking handoff
   (`handoff_post`, one task per PR with its thread count and severities), worked later as a batch.
 - **The order.** Ready PRs that merge clean first, smallest first; then the ready ones that conflict; then stacks

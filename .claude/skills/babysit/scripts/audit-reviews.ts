@@ -20,6 +20,7 @@
  */
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { OUTSIDE_DIFF } from "./merge-train";
 import { has, loadRun } from "./run";
 
 interface Comment {
@@ -162,7 +163,7 @@ for (const n of prs) {
             // Findings a review keeps in its body: CodeRabbit's "outside the diff" and nitpick blocks, a bot's
             // summary that names actionable items. They have no thread, so the round tooling never sees them.
             const actionable = Number(/Actionable comments posted:\s*(\d+)/.exec(review.body)?.[1] ?? 0);
-            const outside = /Outside diff range|outside the diff/i.test(review.body);
+            const outside = OUTSIDE_DIFF.test(review.body);
 
             if (outside) {
                 const acknowledged = acknowledgedBodies.has(review.id);
@@ -171,7 +172,7 @@ for (const n of prs) {
                 }
 
                 flags.push(
-                    `⚠ ${who} review ${local(review.createdAt)} [${review.id}] has findings outside the diff (no thread; ${acknowledged ? "acknowledged" : "needs work"})${bodies ? `\n${review.body.slice(review.body.search(/Outside diff range|outside the diff/i), review.body.search(/Outside diff range|outside the diff/i) + 1500).replace(/^/gm, "      | ")}` : ""}`
+                    `⚠ ${who} review ${local(review.createdAt)} [${review.id}] has findings outside the diff (no thread; ${acknowledged ? "acknowledged" : "needs work"})${bodies ? `\n${review.body.slice(review.body.search(OUTSIDE_DIFF), review.body.search(OUTSIDE_DIFF) + 1500).replace(/^/gm, "      | ")}` : ""}`
                 );
             }
 
