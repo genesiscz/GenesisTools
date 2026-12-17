@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiffFile, PrReviewFacts } from "@app/gitlab/lib/pr-review";
 import { renderPrReviewMarkdown } from "@app/gitlab/lib/pr-review-output";
 import { changedSourceFiles, moduleStem } from "@app/gitlab/lib/source-files";
-import { checkoutReader, collectTestCases, type TestCasesFacts, testCaseBlocks } from "@app/gitlab/lib/test-cases";
+import { collectTestCases, revisionReader, type TestCasesFacts, testCaseBlocks } from "@app/gitlab/lib/test-cases";
 import { json2md } from "@genesiscz/utils/json2md";
 
 function changed(path: string, over: Partial<DiffFile> = {}): DiffFile {
@@ -109,15 +110,27 @@ describe("collectTestCases", () => {
         ).toEqual({ tests: [], untested: ["src/a.ts"] });
     });
 
-    test("checkoutReader reads a repository path in the worktree and gives null for a file that is not there", () => {
+    test("revisionReader reads the committed text, ignores uncommitted edits, and gives null for a file that is not there or cannot be read", () => {
         const dir = realpathSync(mkdtempSync(join(tmpdir(), "gt-gitlab-test-cases-")));
+        const git = (...args: string[]) =>
+            spawnSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-C", dir, ...args], {
+                encoding: "utf8",
+                env: process.env,
+            });
+        git("init", "-q", "-b", "main");
         mkdirSync(join(dir, "src"));
         writeFileSync(join(dir, "src/Form.test.tsx"), FORM_TEST);
+        git("add", "-A");
+        git("commit", "-q", "-m", "init");
+        const sha = git("rev-parse", "HEAD").stdout.trim();
+        writeFileSync(join(dir, "src/Form.test.tsx"), 'it("only in the worktree", () => {});');
 
-        const read = checkoutReader(dir);
+        const read = revisionReader(dir, sha);
 
         expect(read("src/Form.test.tsx")).toBe(FORM_TEST);
         expect(read("src/none.test.ts")).toBeNull();
+        expect(read("src")).toBeNull();
+        expect(revisionReader(dir, "0".repeat(40))("src/Form.test.tsx")).toBeNull();
     });
 });
 
