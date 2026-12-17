@@ -10,9 +10,34 @@ import {
     readVoiceLibrary,
 } from "@genesiscz/utils/meetings/voice-library";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { persistent } from "./engine/evidence/RecordingSupport";
+import type { Hearing } from "./engine/input/RecordingObservations";
 import type { Seat } from "./sound";
 
 export const VOICE_PASS_HISTORY = "suggest findings and questions with voice naming";
+
+export const MICROPHONE_QUESTION = "Who used the room microphone throughout this recording?";
+
+/** Seat context is a recording-level answer. A recurring group is a reason to ask, not permission to set a seat. */
+export function microphoneQuestion(record: MeetingRecord, heard: readonly Hearing[]) {
+    if (record.seats || record.join || record.recordedBy || record.speakers.assignments?.length) {
+        return;
+    }
+    const people = record.participants.filter((p) => p.from.includes("platform-roster"));
+    const speech = heard.filter(
+        (h) => h.verified && h.side === "mic" && h.kind === "single" && h.group && h.samples >= 16000
+    );
+    if (!people.length || !persistent(speech)) {
+        return;
+    }
+    const [owner, other] = people.filter((p) => p.self);
+    const preview = toolCommand("meetings seats", record.id);
+    const command =
+        owner && !other && !owner.name.startsWith("-") && !/\p{Cc}/u.test(owner.name)
+            ? ` If only ${owner.name} used it, run ${toolCommand("meetings seats", record.id, "--room-only", owner.name)}.`
+            : "";
+    return `${MICROPHONE_QUESTION} ${speech.length} microphone passages have measurable speech.${command} Check ${preview} for shared seating or changes, then finish with a new intent.`;
+}
 
 export function voiceReadiness(record: MeetingRecord, { seatsHint = true } = {}) {
     const room = roomSeatNames(record.seats);

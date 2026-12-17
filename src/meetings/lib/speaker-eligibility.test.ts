@@ -357,6 +357,22 @@ test("a recurring personal input needs corroboration and loses it on a shared mi
         digest: "e".repeat(64),
     }));
     const input = { record, lines: rows, heard };
+    const { microphoneQuestion } = await import("./voice-readiness");
+    expect(microphoneQuestion(record, heard)).toContain("--room-only");
+    expect(microphoneQuestion(record, heard.slice(0, 3))).toBeUndefined();
+    expect(microphoneQuestion({ ...record, seats: { room: [room, guest], remote: [] } }, heard)).toBeUndefined();
+    expect(
+        microphoneQuestion(
+            record,
+            heard.map((h) => ({ ...h, verified: false }))
+        )
+    ).toBeUndefined();
+    expect(
+        microphoneQuestion(
+            record,
+            heard.map((h) => ({ ...h, kind: "echo" as const }))
+        )
+    ).toBeUndefined();
     expect(supportForRecord(input).get(0)?.person).toBe(room);
     expect(supportForRecord({ ...input, heard: heard.map((row) => ({ ...row, verified: false })) }).size).toBe(0);
     expect(supportForRecord({ ...input, heard: heard.map((row) => ({ ...row, share: 0.6 })) }).size).toBe(0);
