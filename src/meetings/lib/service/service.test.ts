@@ -4265,6 +4265,14 @@ async function captureExamples(): Promise<Example[]> {
     await ask(window, "people.devices.decide", { action: "map", account: "Boardroom PC", group: "table" });
     await ask(window, "people.devices.list", {});
     await ask(window, "meeting.finish", { ref: "nope", intent: "finish-fixture" });
+    seedSuggestedSpeaker(store);
+    await ask(window, "voices.corrections", { meeting: REVIEW.id }, "A presence suggestion has no voice withdrawal.");
+    await ask(
+        window,
+        "voices.withdraw",
+        { meeting: REVIEW.id, item: "i1", key: "0".repeat(64) },
+        "An expired comparison cannot withdraw another suggestion."
+    );
     return examples;
 }
 

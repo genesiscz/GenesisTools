@@ -40,6 +40,9 @@ To preview or apply a timed seat, pass `room: [{ name, fromSec: 30, toSec: 90 }]
 | `meetings.voices.samples({ project, person })` | `tools meetings voices samples <person> --project <p> --json` |
 | `meetings.voices.move({ id, person, to: { name } })` | `tools meetings voices move <person> --sample <id> --to <name>` |
 | `meetings.voices.quality({ project, person })` | `tools meetings voices quality --project <p> --person <person> --json` |
+| `meetings.voices.corrections({ meeting })` | `tools meetings voices corrections <meeting> --json` returns the comparison key, changes, unavailable items and private draft status |
+| `meetings.voices.withdraw({ meeting, item, key })` | `tools meetings voices corrections <meeting> --item <id> --apply <key> --json` requires a person's direct selection and returns a decision receipt |
+| `meetings.open(meeting).items.reopen({ token: entry.token })` | `tools meetings reopen <meeting> --token <token> --json` undoes a suggestion withdrawal |
 | `meetings.voices.reject({ id, person, reason: "bad-audio" })` | `tools meetings voices reject <person> --sample <id> --reason bad-audio` |
 | `meetings.voices.remove({ id, planToken })` | `tools meetings voices remove <person> --sample <id> --plan-token <token>` |
 | `meetings.voices.sample({ id })` | `tools meetings voices play <person> --sample <id> --no-start --json` |
