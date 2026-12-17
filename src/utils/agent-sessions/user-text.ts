@@ -1,6 +1,9 @@
 import { isBareSlashCommandText } from "@genesiscz/utils/ai/transcripts/clean-text";
 import { HARNESS_DELIVERY_PREFIXES } from "@genesiscz/utils/ai/transcripts/prompt-parts";
 
+// It lives beside the prefix list, so `ownPromptText` there reads the same rule; callers keep this import.
+export { isHarnessDeliveryText } from "@genesiscz/utils/ai/transcripts/prompt-parts";
+
 /**
  * Codex and Grok wrap machine-generated context in a leading tag and send it as a user-role
  * message. Treating one as the session's own first prompt made 48 of 111 Codex sessions on this
@@ -51,12 +54,6 @@ export function cleanSessionTitle(raw: string | null | undefined): string | null
         .replace(/\s+/g, " ")
         .trim();
     return text || null;
-}
-
-/** A user-role turn the harness delivered (a peer's message, a task result, an Esc marker), not a prompt. */
-export function isHarnessDeliveryText(text: string): boolean {
-    const trimmed = text.trimStart();
-    return HARNESS_DELIVERY_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
 }
 
 export function isWrapperUserText(text: string): boolean {

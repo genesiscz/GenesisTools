@@ -3,6 +3,7 @@
  * the cap. Each harness supplies its row dialect (`claude-prompt.ts`, `codex-prompt.ts`, Grok's in `grok.ts`).
  */
 import { cleanTranscriptText } from "@genesiscz/utils/ai/transcripts/clean-text";
+import { isHarnessDeliveryText } from "@genesiscz/utils/ai/transcripts/prompt-parts";
 import { type EdgeLines, readLastLines } from "@genesiscz/utils/fs/read-lines";
 import { logger } from "@genesiscz/utils/logger";
 import { truncateText } from "@genesiscz/utils/string";
@@ -58,7 +59,11 @@ export function cleanTypedPrompt(raw: string): string {
     return cleanTranscriptText(raw, { slashFallback: false });
 }
 
-/** The newest typed prompt and the newest row time in `lines` (oldest first), scanned from the end. Not cut. */
+/**
+ * The newest typed prompt and the newest row time in `lines` (oldest first), scanned from the end. Not cut. A row whose
+ * cleaned text is a harness delivery ({@link isHarnessDeliveryText}: a peer's message, an Esc marker, a T3 pull-request
+ * notice) is no prompt in any harness, as in session titles.
+ */
 export function lastPromptIn(lines: readonly string[], dialect: PromptDialect): LastPromptRead {
     let prompt: string | null = null;
     let lastActivityAt: number | null = null;
@@ -75,7 +80,8 @@ export function lastPromptIn(lines: readonly string[], dialect: PromptDialect): 
         }
 
         if (prompt === null && found.typed !== null) {
-            prompt = cleanTypedPrompt(found.typed) || null;
+            const cleaned = cleanTypedPrompt(found.typed);
+            prompt = cleaned && !isHarnessDeliveryText(cleaned) ? cleaned : null;
         }
 
         if (prompt !== null && (lastActivityAt !== null || !dialect.timedRows)) {

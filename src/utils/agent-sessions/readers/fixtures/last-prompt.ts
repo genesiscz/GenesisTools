@@ -17,11 +17,20 @@ export interface LastPromptFixture {
     before: { rows: number; prompt: string | null; lastActivityAt: number | null };
 }
 
+/**
+ * What T3 Code's pull-request watch sends when it wakes a thread (`pullRequestWatchMessage`): a notice delivered as a
+ * user message in Claude and Codex alike, which nobody typed.
+ */
+const T3_PULL_REQUEST_NOTICE =
+    "Update on pull request #42 (https://github.com/example/shop/pull/42), which T3 Code is watching for you:\n" +
+    "- All 2 checks passed on 1a2b3c4.\n\nLook into each item and act on it as your task requires.";
+
 const claudeAt = (time: string): string => `2026-12-15T${time}.000Z`;
 
 /**
- * A prompt with a harness block in front of it, a reply, a tool result, a meta notice and a compaction summary (all
- * `user` rows nobody typed), then a sub-agent's row whose later time is not the session's clock.
+ * A prompt with a harness block in front of it, a reply, a tool result, a meta notice, a T3 pull-request notice and a
+ * compaction summary (all `user` rows nobody typed), then a sub-agent's row whose later time is not the session's
+ * clock.
  */
 export const CLAUDE_LAST_PROMPT: LastPromptFixture = {
     rows: [
@@ -45,6 +54,7 @@ export const CLAUDE_LAST_PROMPT: LastPromptFixture = {
             },
         },
         { type: "user", timestamp: claudeAt("09:00:20"), isMeta: true, message: { content: "meta notice" } },
+        { type: "user", timestamp: claudeAt("09:20:00"), message: { content: T3_PULL_REQUEST_NOTICE } },
         {
             type: "user",
             timestamp: claudeAt("09:30:00"),
@@ -71,7 +81,8 @@ const codexUserItem = (minute: number, text: string): Record<string, unknown> =>
 /**
  * The injected context a rollout opens with, an older `user_message` event (one marked as the environment, one
  * typed), a compaction, an app-server `UserMessage` item with its response item, then a T3 context handoff summary
- * that only exists as a response item, and a token count as the newest row.
+ * that only exists as a response item, a T3 pull-request notice delivered as a `UserMessage` item, and a token count
+ * as the newest row.
  */
 export const CODEX_LAST_PROMPT: LastPromptFixture = {
     rows: [
@@ -126,6 +137,19 @@ export const CODEX_LAST_PROMPT: LastPromptFixture = {
         },
         codexUserItem(5, "now add a test\nfor the export"),
         codexUserItem(6, "Context handoff (full_thread_summary):\nProvider context handoff. Covered app runs: 1-3."),
+        {
+            timestamp: codexAt(6),
+            type: "event_msg",
+            payload: {
+                type: "item_completed",
+                item: {
+                    type: "UserMessage",
+                    id: "message-3",
+                    content: [{ type: "text", text: T3_PULL_REQUEST_NOTICE, text_elements: [] }],
+                },
+            },
+        },
+        codexUserItem(6, T3_PULL_REQUEST_NOTICE),
         { timestamp: codexAt(7), type: "event_msg", payload: { type: "token_count", info: null } },
     ],
     prompt: "now add a test for the export",

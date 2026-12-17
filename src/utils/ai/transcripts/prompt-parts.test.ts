@@ -350,6 +350,11 @@ describe("ownPromptText", () => {
         expect(ownPromptText("   ")).toBeNull();
         expect(
             ownPromptText(
+                "Update on pull request #42 (https://github.com/example/shop/pull/42), which T3 Code is watching for you:\n- All 2 checks passed"
+            )
+        ).toBeNull();
+        expect(
+            ownPromptText(
                 "This session is being continued from a previous conversation.\n\nSummary: 1. Primary request"
             )
         ).toBeNull();

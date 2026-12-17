@@ -5,8 +5,11 @@ import { cleanTranscriptText } from "./clean-text";
 
 /**
  * What the harness delivers into a running session as a user turn, never typed by the user: a peer's
- * message, a background task's result, and the marker Claude Code stores for an Esc. A handoff quoted a
- * whole teammate report as the session's goal, and "the last 2 prompts" spent one on an Esc marker.
+ * message, a background task's result, the marker Claude Code stores for an Esc, and the notice an
+ * orchestrator wakes a thread with. A handoff quoted a whole teammate report as the session's goal, "the
+ * last 2 prompts" spent one on an Esc marker, and `tools codex who` showed a T3 pull-request notice as a
+ * thread's last message. Session titles (`isWrapperUserText`), every reader's `lastPrompt` (`lastPromptIn`)
+ * and {@link ownPromptText} all skip them.
  */
 export const HARNESS_DELIVERY_PREFIXES = [
     "Another Claude session sent a message",
@@ -14,7 +17,23 @@ export const HARNESS_DELIVERY_PREFIXES = [
     "<task-notification>",
     "[SYSTEM NOTIFICATION",
     "[Request interrupted by user",
+    // T3 Code wakes a Claude or Codex thread with a plain user message, so no tag or item kind tells these from a typed
+    // prompt: its pull-request watch (`pullRequestWatchMessage` and its give-up notice), a background command that
+    // finished in a Codex thread (`CodexAdapterV2`), and a delegated task's result (its ids open with that namespace).
+    "Update on pull request #",
+    "T3 Code stopped watching pull request #",
+    "Background command completed",
+    "Delegated task node:delegated-task:",
 ] as const;
+
+/**
+ * A user-role turn the harness delivered (a peer's message, a task result, an Esc marker, a T3 pull-request notice),
+ * not a prompt.
+ */
+export function isHarnessDeliveryText(text: string): boolean {
+    const trimmed = text.trimStart();
+    return HARNESS_DELIVERY_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
 
 /** The user's own words. `midTurn` when the harness delivered them while the agent was still working. */
 export interface UserPromptPart {
@@ -381,7 +400,8 @@ const CONTINUATION_SUMMARY = "This session is being continued from a previous co
 
 /**
  * The user's own words in a prompt, or null when the prompt is a harness delivery (a task result, a peer's message, a
- * notification) or the summary that opens a compacted conversation. A reader that shows "the last prompt" uses it.
+ * notification, a T3 pull-request notice) or the summary that opens a compacted conversation. A reader that shows "the
+ * last prompt" uses it.
  */
 export function ownPromptText(raw: string): string | null {
     const words = parsePromptParts(raw).flatMap((part) => (part.kind === "user" ? [part.text.trim()] : []));
@@ -390,6 +410,6 @@ export function ownPromptText(raw: string): string | null {
         return null;
     }
 
-    const joined = words.filter((text) => text !== "").join("\n");
+    const joined = words.filter((text) => text !== "" && !isHarnessDeliveryText(text)).join("\n");
     return joined === "" ? null : joined;
 }
