@@ -336,3 +336,73 @@ describe("grouping anonymous voices on fixed native boundaries", () => {
         expect(calls).toBe(8);
     });
 });
+
+test("one recording can link a recurring voice across a gap without forcing an ambiguous or simultaneous speaker", async () => {
+    const { RecordingAssignment } = await import("./RecordingAssignment");
+    const { VerifiedPcm } = await import("../signal/VerifiedPcm");
+    const batch = (offset: number, group: string, vector: number[], overlap = false) => {
+        const fromSample = offset * rate;
+        const pcm = VerifiedPcm.create(new Float32Array(2 * rate).fill(0.1), {
+            fromSample,
+            clockMapId: "base",
+            pieceId: "session",
+            decodeOrigin: String(offset),
+            channel: 0,
+            track: "source-mic",
+            sampleRate: rate,
+            sourceRevision: "a".repeat(64),
+        });
+        const speaker = { fromSample, toSample: fromSample + 2 * rate, group };
+        return {
+            pcm,
+            turns: overlap ? [speaker, { ...speaker, group: "7" }] : [speaker],
+            support: "eligible" as const,
+            maskDigest: "d".repeat(64),
+            vector,
+        };
+    };
+    const a = batch(0, "1", [1, 0]);
+    const b = batch(8, "1", [0, 1]);
+    const c = batch(30, "3", [1, 0]);
+    const d = batch(42, "3", [1, 0], true);
+    const make = (rows: (typeof a)[]) => {
+        let calls = 0;
+        using pass = new RecordingAssignment("c".repeat(64));
+        for (const { vector, ...row } of rows) {
+            pass.add({
+                ...row,
+                embed: () => {
+                    calls++;
+                    return vector;
+                },
+            });
+        }
+        const first = pass.assign();
+        expect(pass.assign()).toEqual(first);
+        expect(calls).toBe(6);
+        return first;
+    };
+    const linked = make([a, b, c, d]);
+    expect(linked).toEqual(make([d, c, a, b]));
+    expect(linked.turns.map((t) => t.group)).toEqual(["0", "1", "0", "2", "3"]);
+    expect(linked.unmatched).toBe(3);
+    expect(linked.evidence).toMatchObject({ usable: 3, short: 2 });
+    const bridge = batch(20, "2", [0.707, 0.707]);
+    expect(make([a, b, bridge]).unmatched).toBe(3);
+    using pass = new RecordingAssignment("c".repeat(64));
+    pass.add({ ...a, embed: same });
+    expect(() => pass.add({ ...a, embed: same })).toThrow();
+    const wrong = VerifiedPcm.create(c.pcm.copySamples(), { ...c.pcm.address, channel: 1 });
+    expect(() => pass.add({ ...c, pcm: wrong, embed: same })).toThrow();
+    pass.add({
+        ...c,
+        support: "mixed",
+        embed: () => {
+            throw new Error("forbidden");
+        },
+    });
+    expect(pass.assign().unmatched).toBe(2);
+    expect(pass.assign().evidence).toMatchObject({ usable: 1, excluded: 1 });
+    pass[Symbol.dispose]();
+    expect(() => pass.assign()).toThrow();
+});
