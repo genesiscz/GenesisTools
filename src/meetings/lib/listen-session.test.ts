@@ -13,9 +13,11 @@ import type { cutClip } from "./audio";
 import { decideItems } from "./decide";
 import { DecisionJournal } from "./decision-journal";
 import { duplicateMeeting } from "./duplicate";
+import { type BlindReviewObservation, prepareMeetingReview, reconcileBlindReview } from "./engine/review/blind";
+import { previouslyAskedReviewTargets, selectReviewQuestions } from "./engine/review/material-questions";
 import { findingItems, findingsFileSchema } from "./findings";
 import { itemLines } from "./listen-answers";
-import { SPEAKER_PAD_SEC, writeQuestionClips } from "./listen-clips";
+import { questionClip, SPEAKER_PAD_SEC, writeQuestionClips } from "./listen-clips";
 import { listenQuestionFindings, roundQuestionIds, selectedQuestionIds } from "./listen-input";
 import {
     type AskedQuestion,
@@ -29,8 +31,10 @@ import { answerVocabulary, siblingChoices } from "./question-answers";
 import {
     askedSpotSec,
     heardClip,
+    type NewQuestion,
     openQuestions,
     type QuestionItem,
+    questionKey,
     questionView,
     questionWarnings,
     wordQuestions,
@@ -141,6 +145,167 @@ async function fixture(items: Record<string, unknown>[]) {
     const events = () => readAnswerEvents(logPath).map((event) => event.event);
     return { store, meeting, logPath, ledger, session, read, item, events };
 }
+
+describe("optional review policy", () => {
+    const speaker = (id: string, fromSec: number, name: string, extra?: Record<string, unknown>) => ({
+        id,
+        kind: "speaker-range",
+        status: "suggested",
+        label: "Host channel",
+        speaker: name,
+        fromSec,
+        toSec: fromSec,
+        suggestedAt: now,
+        rules: [],
+        evidence: { endSec: fromSec + 4 },
+        ...extra,
+    });
+    const candidate = (id: string, at: number, extra?: Partial<NewQuestion>): NewQuestion => ({
+        kind: "question",
+        status: "suggested",
+        about: "speaker",
+        fromSec: at,
+        toSec: at + 4,
+        question: "Who is speaking?",
+        choices: ["Alice Example", "Bob Example"],
+        decides: [id],
+        clip: { fromSec: at, toSec: at + 4 },
+        rules: [],
+        confidence: 0.4,
+        signature: "same-choice-list",
+        evidence: { labels: ["Host channel"], words: 14, impact: 2 },
+        ...extra,
+    });
+
+    test("one shared budget keeps a disputed owner, deduplicates a passage, and retains contradictory work", async () => {
+        const easy = Array.from({ length: 298 }, (_, index) => speaker(`i${index + 1}`, 10, "Alice Example"));
+        const { meeting } = await fixture([
+            ...easy,
+            speaker("i299", 10, "Bob Example"),
+            speaker("i300", 100, "Bob Example"),
+            speaker("i301", 100, "Carol Example", { status: "confirmed", rules: [MeetingRule.User] }),
+            term("i302", 101, { proposed: "QueueRetry", scope: "line" }),
+        ]);
+        const original = structuredClone(meeting.items);
+        const selected = selectReviewQuestions(
+            [
+                ...easy.map(({ id }) => candidate(id, 10)),
+                candidate("i299", 10, { clip: { fromSec: 11, toSec: 14 } }),
+                candidate("i300", 100, {
+                    question: "Who committed to the rollback?",
+                    decides: ["i300", "i301"],
+                    evidence: { consequential: true },
+                }),
+                candidate("i302", 101, {
+                    about: "term",
+                    heard: "queue retry",
+                    choices: ["QueueRetry"],
+                    evidence: { impact: 3 },
+                }),
+            ],
+            meeting.items,
+            { budget: 2 }
+        );
+
+        expect(selected.questions.map((item) => item.decides)).toEqual([["i300"], easy.map(({ id }) => id)]);
+        expect(selected.questions.every((item) => item.signature === undefined)).toBe(true);
+        expect(selected.questions[1]?.clip).toEqual({ fromSec: 10, toSec: 14 });
+        expect(selected.deferred).toHaveLength(2);
+        expect(
+            selected.deferred
+                .filter((item) => item.reason === "budget")
+                .flatMap((item) => item.targetIds)
+                .sort()
+        ).toEqual(["i299", "i302"]);
+        expect(selected.deferredCounts.budget).toBe(2);
+        const [mustAsk, repeat] = selected.questions;
+        expect(repeat?.evidence?.review).toMatchObject({
+            counterexample: { fromSec: 11, toSec: 14, targetIds: ["i299"] },
+        });
+        const [question] = (await fixture([{ ...repeat, id: "i401", suggestedAt: now }])).meeting.items;
+        const listen = meetingsConfigSchema.parse({}).global.playback.listen;
+        expect(
+            questionClip({
+                record: meeting,
+                question: asQuestion(question),
+                transcript,
+                listen,
+                pads: { beforeSec: 1, afterSec: 1 },
+                playback: "counterexample",
+            })
+        ).toEqual({ fromSec: 11, toSec: 14, padSec: 0 });
+        expect(selectReviewQuestions([mustAsk!], meeting.items, { budget: 0 }).questions).toHaveLength(1);
+        expect(meeting.items).toEqual(original);
+    });
+
+    test("sealed review reveals preferences only after independent, complete, current observations", async () => {
+        const { meeting } = await fixture([
+            speaker("i1", 10, "Alice Example"),
+            speaker("i2", 12, "Bob Example", { status: "confirmed", rules: [MeetingRule.User] }),
+            term("i3", 20, { proposed: "QueueRetry", scope: "line" }),
+            question("i4", { question: "The model chose Alice Example", decides: ["i1", "i2"], priority: 3 }),
+            question("i5", { about: "term", heard: "queue retry", decides: ["i3"], fromSec: 20, toSec: 24 }),
+        ]);
+        const { packet, sealed } = prepareMeetingReview({ record: meeting, sourceRevision: "revision-one" });
+        const original = structuredClone(meeting.items);
+        expect(packet.targets.map(({ targetId, fromSec, toSec }) => [targetId, fromSec, toSec])).toEqual([
+            ["i1", 10, 14],
+            ["i3", 20, 24],
+        ]);
+        expect(Bun.inspect(packet)).not.toContain("Alice Example");
+        expect(Bun.inspect(packet)).not.toContain("QueueRetry");
+        const observations = [
+            { targetId: "i3", answer: { kind: "unclear" } },
+            { targetId: "i1", answer: { kind: "speaker", value: "Bob Example" }, explanation: "Different voice." },
+        ] satisfies [BlindReviewObservation, BlindReviewObservation];
+        const submission = { packetId: packet.packetId, sourceRevision: packet.sourceRevision, observations };
+        expect(reconcileBlindReview(sealed, { ...submission, sourceRevision: "revision-two" })).toEqual({
+            status: "stale",
+        });
+        expect(
+            reconcileBlindReview(sealed, { ...submission, observations: [observations[0], observations[0]] })
+        ).toMatchObject({
+            status: "invalid",
+        });
+        expect(reconcileBlindReview(sealed, submission)).toEqual({
+            status: "reconciled",
+            dependentTargetIds: ["i1"],
+            observations: [
+                {
+                    ...observations[1],
+                    machinePreference: "Alice Example",
+                    disposition: "conflict",
+                    questionIds: ["i4"],
+                },
+                { ...observations[0], machinePreference: "QueueRetry", disposition: "unresolved", questionIds: ["i5"] },
+            ],
+        });
+        expect(meeting.items).toEqual(original);
+    });
+
+    test("a skipped opt-in question reopens for a different hypothesis and keeps a distinct key", async () => {
+        const { meeting } = await fixture([speaker("i1", 10, "Alice Example")]);
+        const target = meeting.items[0];
+        if (target?.kind !== "speaker-range") {
+            throw new Error("Expected a speaker range");
+        }
+
+        const selected = selectReviewQuestions([candidate(target.id, 10)], [target]);
+        const { meeting: history } = await fixture([
+            target,
+            { ...selected.questions[0], id: "i2", status: "rejected", suggestedAt: now },
+        ]);
+        const prior = asQuestion(history.items[1]);
+        expect(previouslyAskedReviewTargets(history.items)).toEqual(new Set([target.id]));
+        expect(previouslyAskedReviewTargets([{ ...target, confidence: 0.41 }, prior])).toEqual(new Set([target.id]));
+
+        const changed = { ...target, speaker: "Bob Example" };
+        expect(previouslyAskedReviewTargets([changed, prior]).has(target.id)).toBe(false);
+        expect(previouslyAskedReviewTargets([changed, { ...prior, status: "suggested" }]).has(target.id)).toBe(true);
+        const next = selectReviewQuestions([candidate(target.id, 10)], [changed]).questions[0]!;
+        expect(questionKey(next)).not.toBe(questionKey(prior));
+    });
+});
 
 describe("listen session", () => {
     const range = (id: string, label: string, fromSec: number) => ({
