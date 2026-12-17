@@ -1,0 +1,32 @@
+[youtube] Extracting URL: https://www.youtube.com/watch?v=4t4AQ15yj1M
+[youtube] 4t4AQ15yj1M: Downloading webpage
+[youtube] 4t4AQ15yj1M: Downloading tv samsung player API JSON
+[youtube] 4t4AQ15yj1M: Downloading visionos player API JSON
+[youtube] 4t4AQ15yj1M: Downloading player f0922d86-main
+[youtube] [jsc:deno] Solving JS challenges using deno
+WARNING: [youtube] 4t4AQ15yj1M: n challenge solving failed: Some formats may be missing. Ensure you have a supported JavaScript runtime and challenge solver script distribution installed. Review any warnings presented before this message. For more details, refer to  https://github.com/yt-dlp/yt-dlp/wiki/EJS
+[info] 4t4AQ15yj1M: Downloading 1 format(s): 140
+[dashsegments] Total fragments: unknown (live)
+[download] Destination: /parts/audio.m4a
+WARNING: [youtube] Starting download from the last 120 hours of the live stream since YouTube does not have data before that. If you think this is wrong, please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
+[download]    1.00KiB at    753.99B/s (00:00:00) (frag 0)
+[download]    3.00KiB at    753.99B/s (00:00:00) (frag 0)
+[download]    4.00KiB at    753.99B/s (00:00:00) (frag 0)
+[download]    8.00KiB at    753.99B/s (00:00:00) (frag 0)
+[download]   10.00KiB at    753.99B/s (00:00:00) (frag 0)
+[download]   18.00KiB at   12.04KiB/s (00:00:00) (frag 0)
+[download]   39.07MiB at    2.82MiB/s (00:00:20) (frag 500)
+[download]   39.07MiB at    2.82MiB/s (00:00:20) (frag 500)
+[download]   78.15MiB at    2.61MiB/s (00:00:34) (frag 1000)
+[download]  117.28MiB at    3.06MiB/s (00:00:47) (frag 1500)
+[download]  156.34MiB at    2.93MiB/s (00:01:01) (frag 2000)
+[download]  195.38MiB at    3.09MiB/s (00:01:15) (frag 2500)
+[download]  234.50MiB at    2.98MiB/s (00:01:28) (frag 3000)
+[download]  273.51MiB at    2.58MiB/s (00:01:43) (frag 3500)
+[download]  273.51MiB at    2.58MiB/s (00:01:43) (frag 3500)
+[download]  273.51MiB at    2.58MiB/s (00:01:43) (frag 3500)
+[download]  312.63MiB at    3.00MiB/s (00:01:56) (frag 4000)
+[download]  339.22MiB at    2.72MiB/s (00:02:06) (frag 4340)
+[download]  339.22MiB at    2.72MiB/s (00:02:06) (frag 4340)
+[download]  339.22MiB at    2.72MiB/s (00:02:06) (frag 4340)
+[download]  339.23MiB at    2.72MiB/s (00:02:06) (frag 4340)

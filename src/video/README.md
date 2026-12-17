@@ -420,7 +420,9 @@ processes, `--fragments` each, default 8) into `<out-dir>/<id>.parts`, and joins
 from their first second unless `--no-from-start`. The joined file is checked (a video and an audio track, not
 shorter than its input, and the video and the audio within 3 s of each other's length) before it gets its name, and
 the parts then go to the `tools rm` trash. A fragment that never arrives fails its track, except in a broadcast still
-on air, whose newest fragment is asked for before it exists; there yt-dlp skips it and the day log names it.
+on air, whose newest fragment is asked for before it exists; there yt-dlp skips it. A skipped fragment with a later one
+after it is a hole in the middle: the file is still joined (a broadcast cannot be fetched again), but the parts stay,
+a warning names the fragments, and `--json` carries them in `holes` with the folder in `keptParts`.
 `--quality 720` takes the best video not taller than 720 and fails when the video has none that low. Run the same
 command again to resume; a finished file is not downloaded again. `--max-hours` (default 12) stops a stream that
 never ends. `--progress-every <seconds>` (default 1) sets how often the progress line updates; it updates in place. Needs `yt-dlp` and `ffmpeg`; when one is missing, the command stops at once and prints the `brew install` line

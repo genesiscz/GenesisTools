@@ -1,13 +1,18 @@
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
     buildYtDlpArgs,
     canStartFromBeginning,
+    FragmentTally,
     finishedTrackFile,
     formatSelector,
+    fragmentHoles,
     outputName,
     parseMeta,
     parseProgress,
     safeFileName,
+    skippedFragment,
 } from "./plan";
 
 describe("youtube download plan", () => {
@@ -62,7 +67,14 @@ describe("youtube download plan", () => {
             fragments: { done: 4047, total: 6443 },
         });
         expect(parseProgress("[download] 100% of 1.20MiB in 00:00:02")).toEqual({ percent: 100, fragments: undefined });
+        expect(parseProgress("[download]  339.22MiB at    2.72MiB/s (00:02:06) (frag 4340)")).toEqual({
+            percent: null,
+            fragments: { done: 4340, total: null },
+        });
         expect(parseProgress("[youtube] abc: Downloading webpage")).toBeNull();
+        expect(
+            parseProgress("[download] Got error: HTTP Error 404: Not Found. Retrying fragment 4 (1/10)...")
+        ).toBeNull();
     });
 
     it("never takes a part or bookkeeping file as a finished track", () => {
@@ -79,5 +91,56 @@ describe("youtube download plan", () => {
         expect(outputName({ id: "ID", liveStatus: "not_live", channel: "Chan", title: "A: B" })).toBe(
             "Chan - A B [ID].mp4"
         );
+    });
+});
+
+/**
+ * Two recorded yt-dlp logs, cut down and with paths replaced:
+ * - youtube-live-from-start.log: the audio track of a 24/7 YouTube broadcast with the flags the tool passes for a live
+ *   track (`-f ba -N 8 --fragment-retries 10 --live-from-start`), stopped after two minutes while still on air.
+ * - dash-middle-and-end-skip.log: the same flags against a local DASH stream of 8 fragments whose fragments 4 and 8
+ *   answer 404, so yt-dlp skips one in the middle and one at the end, with 8 fragments in flight at once.
+ */
+describe("fragment holes", () => {
+    const fixture = (name: string) =>
+        readFileSync(join(import.meta.dir, "fixtures", name), "utf8")
+            .split("\n")
+            .filter(Boolean);
+    const holesIn = (lines: string[]) => {
+        const tally = new FragmentTally();
+
+        for (const line of lines) {
+            tally.read(line);
+        }
+
+        return tally.holes();
+    };
+    const live = fixture("youtube-live-from-start.log");
+    // The skip line as yt-dlp prints it, taken from the DASH recording.
+    const skip = (index: number) => `[download] fragment not found; Skipping fragment ${index} ...`;
+
+    it("reads a running broadcast: no share, a fragment count, and no hole", () => {
+        const progress = live.map((line) => parseProgress(line)).filter((line) => line !== null);
+        expect(progress.length).toBeGreaterThan(20);
+        expect(progress.every((line) => line.percent === null && line.fragments?.total === null)).toBe(true);
+        expect(holesIn(live)).toEqual([]);
+    });
+
+    it("tells the fragment missing in the middle from the one missing at the end, with fragments in flight at once", () => {
+        const dash = fixture("dash-middle-and-end-skip.log");
+        expect(dash.filter((line) => skippedFragment(line) !== null).map(skippedFragment)).toEqual([4, 8]);
+        expect(holesIn(dash)).toEqual([4]);
+    });
+
+    it("lets the broadcast end on its newest fragment, but names a fragment it skipped before more arrived", () => {
+        expect(holesIn([...live, skip(4341)])).toEqual([]);
+        const at = live.findIndex((line) => line.includes("(frag 1500)"));
+        expect(holesIn([...live.slice(0, at), skip(1200), ...live.slice(at)])).toEqual([1200]);
+    });
+
+    it("counts a run of skips at the very end as the end, and every earlier skip as a hole", () => {
+        expect(fragmentHoles({ finished: 5, skipped: [6, 7] })).toEqual([]);
+        expect(fragmentHoles({ finished: 5, skipped: [8, 2, 7] })).toEqual([2]);
+        expect(fragmentHoles({ finished: 0, skipped: [] })).toEqual([]);
     });
 });

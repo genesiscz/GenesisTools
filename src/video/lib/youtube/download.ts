@@ -9,6 +9,7 @@ import { discardParts } from "../../stream/download";
 import {
     buildYtDlpArgs,
     canStartFromBeginning,
+    FragmentTally,
     finishedTrackFile,
     META_PRINT,
     outputName,
@@ -57,6 +58,16 @@ export interface YoutubeDownloadResult {
     liveStatus: string;
     fromStart: boolean;
     partsTrashBatch: string | null;
+    /** Fragments this run's yt-dlp skipped in the middle of each track (only a live broadcast can have them). */
+    holes: Record<TrackKind, number[]>;
+    /** The parts folder, kept because a track has a hole; null when the parts went to the trash. */
+    keptParts: string | null;
+}
+
+/** One finished track: its file and the fragments missing from its middle. */
+interface TrackFile {
+    file: string;
+    holes: number[];
 }
 
 async function readMeta(url: string, signal: AbortSignal): Promise<YoutubeMeta> {
@@ -115,12 +126,14 @@ async function downloadTrack({
     partsDir: string;
     onProgress: (kind: TrackKind, progress: TrackProgress) => void;
     signal: AbortSignal;
-}): Promise<string> {
+}): Promise<TrackFile> {
     logger.info({ kind, args }, "yt-dlp track started");
     const proc = Bun.spawn(args, { stdout: "pipe", stderr: "pipe", signal });
     const tail: string[] = [];
     const seen = new Set<string>();
+    const tally = new FragmentTally();
     const onLine = (line: string) => {
+        tally.read(line);
         const progress = parseProgress(line);
 
         if (progress) {
@@ -162,7 +175,7 @@ async function downloadTrack({
         );
     }
 
-    return join(partsDir, file);
+    return { file: join(partsDir, file), holes: tally.holes() };
 }
 
 /**
@@ -211,6 +224,8 @@ export async function downloadYoutube({
             liveStatus: meta.liveStatus,
             fromStart,
             partsTrashBatch: null,
+            holes: { video: [], audio: [] },
+            keptParts: null,
         };
     }
 
@@ -223,7 +238,7 @@ export async function downloadYoutube({
         Math.max(100, options.progressEveryMs)
     );
 
-    let tracks: string[];
+    let tracks: TrackFile[];
 
     try {
         const kinds: TrackKind[] = ["video", "audio"];
@@ -256,8 +271,17 @@ export async function downloadYoutube({
 
     const [video, audio] = tracks;
     onEvent({ kind: "joining" });
-    const durationSec = await joinTracks({ video, audio, output: final, signal: deadline });
-    const partsTrashBatch = discardParts(partsDir);
+    const durationSec = await joinTracks({ video: video.file, audio: audio.file, output: final, signal: deadline });
+    const holes = { video: video.holes, audio: audio.holes };
+    // A broadcast cannot be fetched again, so a track with a hole is still joined, but its parts stay and the result
+    // names the missing fragments.
+    const holed = holes.video.length > 0 || holes.audio.length > 0;
+
+    if (holed) {
+        logger.warn({ holes, partsDir }, "yt-dlp skipped fragments in the middle of a track; the parts stay");
+    }
+
+    const partsTrashBatch = holed ? null : discardParts(partsDir);
 
     return {
         id: meta.id,
@@ -268,5 +292,7 @@ export async function downloadYoutube({
         liveStatus: meta.liveStatus,
         fromStart,
         partsTrashBatch,
+        holes,
+        keptParts: holed ? partsDir : null,
     };
 }
