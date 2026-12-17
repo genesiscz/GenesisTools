@@ -1,16 +1,17 @@
 import { sha256Json } from "@genesiscz/utils/hash";
 import { probe } from "../../../src/meetings/lib/engine/comparison/compare";
 import { ProbeSession } from "../../../src/meetings/lib/engine/comparison/ProbeSession";
-import type { SherpaRequest } from "../../../src/meetings/lib/engine/diarization/SherpaDiarizer";
+import type { TurnModels } from "../../../src/meetings/lib/engine/diarization/Diarizer";
 import { MeetingEngine } from "../../../src/meetings/lib/engine/MeetingEngine";
 import { modes, substitute } from "../../../src/meetings/lib/engine/modes";
 import { meetingParts } from "../../../src/meetings/lib/engine/modes/parts";
 import type { VoiceSamplingInput } from "../../../src/meetings/lib/engine/sampling/VoiceSampler";
 import { VerifiedPcm } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
+import { compareDetections, probeTurnBackends } from "./turn-reference";
 
 // Physical selector control. Two generated signals overlap only in the first
 // half second. A speech model is free to call these tones silence.
-export async function compareAcoustics(models?: SherpaRequest["models"]) {
+export async function compareAcoustics(models?: TurnModels) {
     const sampleRate = 16000;
     const span = { fromSample: 0, toSample: 6 * sampleRate };
     const overlap = sampleRate / 2;
@@ -83,41 +84,37 @@ export async function compareAcoustics(models?: SherpaRequest["models"]) {
             cacheMs: hit[i]?.activeMs,
         };
     });
-    const native = substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" });
-    const start = performance.now();
-    const result = models
-        ? await new MeetingEngine(native).diarizer.detect({ models, lines: turns, pcm, timeoutMs: 30000 })
-        : { kind: "unavailable" as const, reason: "No model capability in this run" };
-    const grouping = [
-        {
-            name: "D1+S0",
-            pcmDigest,
-            parts: native.parts,
-            kind: result.kind,
-            elapsedMs: performance.now() - start,
-            evidence: result,
-            contaminatedSamples: null,
-            keptSamples: null,
-        },
-        {
-            name: "D2+S0",
-            pcmDigest,
-            kind: "unavailable",
-            reason: "No approved second reference backend",
-            contaminatedSamples: null,
-            keptSamples: null,
-        },
-    ];
+    const request = { pcm, models, timeoutMs: 30000 };
+    const detection = await probeTurnBackends(request);
+    const reverse = await probeTurnBackends(request, true);
+    const detectionChecks = detection.map(({ adapter, result }, i) => ({
+        adapter,
+        status: compareDetections(result, reverse[i]!.result),
+        repeatMs: reverse[i]!.elapsedMs,
+    }));
+    const grouping = detection.map(({ result, parts, elapsedMs }, i) => ({
+        name: `D${i + 1}+S0`,
+        pcmDigest,
+        parts,
+        kind: result.kind,
+        elapsedMs,
+        evidence: result,
+        contaminatedSamples: null,
+        keptSamples: null,
+    }));
     return {
         version: 1,
         scope: "Generated signals only. No human identity reference.",
         caseDigest: sourceRevision,
         arms: [...controls, ...grouping],
-        repeatable: first.every(
-            (row, i) =>
-                row.outputDigest === repeated[i]?.outputDigest &&
-                hit[i]?.hit &&
-                hit[i]?.outputDigest === row.outputDigest
-        ),
+        detectionChecks,
+        repeatable:
+            detectionChecks.every((row) => row.status !== "changed") &&
+            first.every(
+                (row, i) =>
+                    row.outputDigest === repeated[i]?.outputDigest &&
+                    hit[i]?.hit &&
+                    hit[i]?.outputDigest === row.outputDigest
+            ),
     };
 }
