@@ -509,3 +509,110 @@ test("a new OCR revision invalidates a prepared document without invalidating a 
     expect(speakers).not.toThrow();
     expect(document).toThrow(/changed/);
 });
+
+test("automatic judges the whole saved range and rechecks independent support on each side of a conflict", async () => {
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { MeetingRule } = await import("@genesiscz/utils/meetings/rules");
+    const now = "2026-03-01T10:00:00Z";
+    const person = "Alex Example",
+        rival = "Bob Example";
+    const record = meetingRecordSchema.parse({
+        id: "test",
+        title: "Example",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [person, rival].map((name) => ({ name, from: ["platform-roster"] })),
+        seats: { room: [], remote: [{ name: person }, { name: rival }] },
+        items: [
+            {
+                id: "i1",
+                kind: "speaker-range",
+                label: "Remote",
+                speaker: person,
+                status: "suggested",
+                suggestedAt: now,
+                fromSec: 0,
+                toSec: 8,
+                rules: [MeetingRule.Attendance, MeetingRule.Muted],
+                confidence: 0.95,
+                evidence: { transcriptLine: 0, reviewOnly: true, reason: "roster-elimination" },
+            },
+        ],
+    });
+    const measuredLines: LineEvidence[] = [0, 4, 8].map((startSec, index) => ({
+        index,
+        startSec,
+        endSec: startSec + 4,
+        text: "A sentence.",
+        label: "Remote",
+        speaking: { [person]: 2 },
+        liveName: index === 1 ? rival : person,
+        muted: [rival],
+        energyMic: 0.02,
+        micShare: 0,
+        echoOfCall: 0,
+    }));
+    const meeting = {
+        sourceMeetingId: "fixture",
+        title: "Planning",
+        participants: record.participants,
+        transcript: measuredLines.map((row) => ({
+            speaker: row.label,
+            startSec: row.startSec,
+            endSec: row.endSec,
+            text: row.text,
+        })),
+        speakers: [],
+        folders: [],
+        start: now,
+    };
+    const inputs: SuggestInputs = {
+        record,
+        meeting,
+        measuredLines,
+        rules: ["speakers"],
+        now,
+        dictionary: { abbrExpansion: "every", entries: [] },
+        sourceWords: [],
+    };
+    const run = (mode: "automatic" | "guarded" | "three-pass", data = inputs) => {
+        const proposed = structuredClone(data.record);
+        applySuggestionChanges(proposed, MeetingEngine.named(mode).plan(data));
+        return proposed;
+    };
+    const bands = (saved: typeof record) =>
+        saved.items
+            .filter((r) => r.kind === "speaker-range" && r.status === "suggested")
+            .map((row) => [row.evidence?.transcriptLine, row.evidence?.reviewOnly === true]);
+    expect(bands(run("guarded"))).toEqual([[0, true]]);
+    const proposed = run("automatic");
+    expect(bands(proposed)).toEqual([
+        [0, false],
+        [1, true],
+        [2, false],
+    ]);
+    expect(bands(run("three-pass"))).toEqual(bands(proposed));
+    expect(bands(run("automatic", { ...inputs, record: proposed }))).toEqual(bands(proposed));
+    const tied = {
+        ...inputs,
+        meeting: {
+            ...meeting,
+            transcript: meeting.transcript.map((row, index) => (index === 1 ? { ...row, startSec: 0 } : row)),
+        },
+        measuredLines: measuredLines.map((row) => (row.index === 1 ? { ...row, startSec: 0 } : row)),
+    };
+    expect(bands(run("automatic", tied))).toEqual(bands(proposed));
+    const failed = measuredLines.map((row) => ({ ...row, energyMic: undefined }));
+    expect(bands(run("automatic", { ...inputs, measuredLines: failed })).every(([, held]) => held)).toBe(true);
+    const stale = run("automatic", { ...inputs, record: proposed, measuredLines: failed });
+    expect(bands(stale)).toEqual([
+        [0, true],
+        [1, true],
+        [2, true],
+    ]);
+    expect(stale.items.some((row) => row.evidence?.indicatorSupport)).toBe(false);
+    const answered = structuredClone(record);
+    answered.items[0]!.status = "confirmed";
+    expect(run("automatic", { ...inputs, record: answered }).items[0]).toEqual(answered.items[0]);
+});

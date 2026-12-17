@@ -112,11 +112,14 @@ export class MeetingEngine {
     }
 
     plan(inputs: SuggestInputs) {
-        return planWithExistingRules({
-            ...inputs,
-            attributionMode: this.assignment,
-            reviewPolicy: this.mode.parts.review,
-        });
+        return planWithExistingRules(
+            {
+                ...inputs,
+                attributionMode: this.assignment.labelMode,
+                reviewPolicy: this.mode.parts.review,
+            },
+            this.assignment
+        );
     }
 
     voiceReader({

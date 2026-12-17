@@ -29,7 +29,9 @@ import type { SummaryPoint } from "@genesiscz/utils/transcribe/summary";
 import { arrivalItems } from "./arrival";
 
 import { identifiedDepartures, matchedCallVoices } from "./departure";
-import { type AttributionMode, guardedSpeakerReview, guardSpeakerAttribution } from "./engine/evidence/attribution";
+import { type AttributionPolicy, eligibleRanges, tiedSpeakerRows } from "./engine/evidence/AttributionPolicy";
+import { type AttributionMode, guardedSpeakerReview } from "./engine/evidence/attribution";
+import { assignments } from "./engine/evidence/registry";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
 import { indicatorLabels } from "./indicator-facts";
@@ -348,69 +350,6 @@ function lineScored(
         samePerson: options.samePerson,
     }).filter((score) => !candidates || candidates.some((name) => sameName(name, score.speaker)));
     return scores.length > 0 ? { ...item, evidence: { ...item.evidence, candidateScores: scores } } : item;
-}
-
-/** Split coarse rules before reconciling or asking about a line whose eligible people changed. */
-function eligibleRanges(item: NewItem, speakers: LineSpeakers): NewItem[] {
-    if (item.kind !== "speaker-range") {
-        return [item];
-    }
-    const lines = speakers.linesFor(item);
-    if (!lines.length) {
-        if (item.speaker && speakers.isRoomDevice(item.speaker)) {
-            return [];
-        }
-        return item.candidates?.some((name) => speakers.isRoomDevice(name))
-            ? [{ ...item, candidates: item.candidates.filter((name) => !speakers.isRoomDevice(name)) }]
-            : [item];
-    }
-    const parts: LineEvidence[][] = [];
-    for (const line of lines) {
-        const prev = parts.at(-1);
-        if (prev && speakers.key(prev[0]!.index) === speakers.key(line.index)) {
-            prev.push(line);
-        } else {
-            parts.push([line]);
-        }
-    }
-    return parts.flatMap((part): NewItem[] => {
-        const first = part[0]!;
-        const last = part.at(-1)!;
-        const eligible = speakers.eligibility.get(first.index)!;
-        const allows = (name: string) =>
-            !speakers.isRoomDevice(name) && eligible.choices.some((other) => sameName(name, other));
-        const candidates = item.candidates?.filter(allows);
-        const scores = speakerScoresOf(item);
-        const evidence = {
-            ...item.evidence,
-            ...(scores.length ? { candidateScores: scores.filter((score) => allows(score.speaker)) } : {}),
-            ...(parts.length > 1 ? { endSec: last.endSec } : {}),
-        };
-        const range = {
-            ...item,
-            ...(Object.keys(evidence).length ? { evidence } : {}),
-            ...(parts.length > 1 ? { fromSec: first.startSec, toSec: last.startSec } : {}),
-            ...(candidates ? { candidates } : {}),
-        };
-        if (item.speaker && !allows(item.speaker)) {
-            return [];
-        }
-        if (
-            !item.speaker &&
-            candidates?.length === 1 &&
-            (item.candidates?.length ?? 0) > 1 &&
-            item.rules.includes(MeetingRule.Attendance)
-        ) {
-            return [
-                {
-                    ...range,
-                    speaker: candidates[0],
-                    evidence: { ...evidence, reviewOnly: true, reason: "roster-elimination", listen: true },
-                },
-            ];
-        }
-        return [range];
-    });
 }
 
 /** Two independent rules agreeing never reach certainty: a person still confirms. */
@@ -1006,7 +945,7 @@ export interface SuggestInputs {
     retireTerms?: boolean;
 }
 
-function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
+function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy): SuggestChanges["review"] {
     const { record } = options;
     // A label item says the label tracks no one person in its stretch: the speaker rules see those lines unlabeled.
     const indicated: NewItem[] = options.rules.some((rule) => rule === "speakers" || rule === "evidence")
@@ -1036,8 +975,19 @@ function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
           )
         : [];
     // A stretch a person rejected (or any decision already made on it) is never manufactured again for this run.
-    const decidedKeys = new Set(record.items.map(itemKey));
-    const prehistory = indicated.filter((item) => !decidedKeys.has(itemKey(item)));
+    const ties = assignment.addressParts ? tiedSpeakerRows(options.meeting.transcript) : undefined;
+    const keyFor = (item: NewItem) => {
+        const key = itemKey(item);
+        const index = item.evidence?.transcriptLine;
+        return item.kind === "speaker-range" &&
+            item.fromSec === item.toSec &&
+            typeof index === "number" &&
+            ties?.has(index)
+            ? key + "|line|" + index
+            : key;
+    };
+    const decidedKeys = new Set(record.items.map(keyFor));
+    const prehistory = indicated.filter((item) => !decidedKeys.has(keyFor(item)));
     const unlabeled = unlabeledView(
         options.meeting,
         unlabeledStretches([
@@ -1390,9 +1340,13 @@ function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
     }
 
     // Two rules that reach the same item (same label, range and speaker) agree: one item with both, scored higher.
-    const guarded = options.attributionMode === "guarded";
-    const labelIndex = guarded ? new Map(options.labels?.map((l) => [l.index, l])) : undefined;
-    const restrict = (item: NewItem) => (guarded ? guardSpeakerAttribution(item, speakers, labelIndex) : item);
+    const attribution = {
+        ties,
+        speakers,
+        labels: options.labels && new Map(options.labels.map((label) => [label.index, label])),
+    };
+    const restrict = (item: NewItem) => assignment.judge(item, attribution);
+    const partition = (item: NewItem) => eligibleRanges(item, attribution, assignment);
     if (options.rules.some((rule) => rule !== "terms")) {
         for (const prior of record.items) {
             if (
@@ -1405,8 +1359,8 @@ function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
             ) {
                 continue;
             }
-            const parts = eligibleRanges(prior, speakers).map(restrict);
-            if (parts.length !== 1 || itemKey(parts[0]!) !== itemKey(prior)) {
+            const parts = partition(prior).map(restrict);
+            if (parts.length !== 1 || keyFor(parts[0]!) !== keyFor(prior)) {
                 prior.status = "rejected";
                 prior.evidence = { ...prior.evidence, retired: "speaker-eligibility" };
                 found.push(...parts);
@@ -1425,21 +1379,21 @@ function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
     }
     const merged = new Map<string, NewItem>();
 
-    for (const item of found.flatMap((one) => eligibleRanges(one, speakers))) {
-        const key = itemKey(item);
+    for (const item of found.flatMap(partition)) {
+        const key = keyFor(item);
         const seen = merged.get(key);
         merged.set(key, seen ? agreeing(seen, item, options.applyAbove) : item);
     }
 
     // Old recordings can contain an automatic above-threshold attribution for the same elimination.
     // Keep its ID so open questions and the decision journal still address the same target.
-    const priorByKey = new Map(record.items.map((item) => [itemKey(item), item]));
+    const priorByKey = new Map(record.items.map((item) => [keyFor(item), item]));
     // The voice pass's own earlier names by line (label and time, no name), the latest last: a confident new voice name
     // takes one over in place, so the line keeps one range and its id however often the voice changes its mind.
     const ownVoiceByLine = new Map<string, MeetingItem>();
     for (const item of record.items) {
         if (item.kind === "speaker-range" && ownVoiceName(item, { retired: true })) {
-            ownVoiceByLine.set(itemKey({ ...item, speaker: undefined }), item);
+            ownVoiceByLine.set(keyFor({ ...item, speaker: undefined }), item);
         }
     }
     const applyAbove = options.applyAbove ?? DEFAULT_APPLY_ABOVE;
@@ -1454,7 +1408,7 @@ function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
             return exact.status !== "suggested" && ownVoiceName(exact, { retired: true }) ? exact : undefined;
         }
 
-        return ownVoiceByLine.get(itemKey({ ...item, speaker: undefined }));
+        return ownVoiceByLine.get(keyFor({ ...item, speaker: undefined }));
     };
     const statedAt = statedNames(record.items);
     const known = decidedKeys;
@@ -1463,7 +1417,7 @@ function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
 
     for (const proposal of merged.values()) {
         const item = restrict(proposal);
-        const namedKey = itemKey(item);
+        const namedKey = keyFor(item);
         if (item.kind === "speaker-range" && item.evidence?.reviewOnly === true && !guardedSpeakerReview(item)) {
             item.confidence = Math.min(item.confidence ?? 1, Math.max(0, Math.round(applyAbove * 100) - 1) / 100);
             if (item.speaker) {
@@ -1474,14 +1428,14 @@ function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
                 }
             }
         }
-        const key = itemKey(item);
+        const key = keyFor(item);
         const renamed = ownVoiceTarget(item, priorByKey.get(key));
         const prior =
             renamed ??
             priorByKey.get(key) ??
             priorByKey.get(namedKey) ??
             (item.kind === "speaker-range" && item.evidence?.reviewOnly && item.speaker
-                ? priorByKey.get(itemKey({ ...item, speaker: undefined }))
+                ? priorByKey.get(keyFor({ ...item, speaker: undefined }))
                 : undefined);
         // A rule's one-line range never contradicts a line a person or an agent named, whatever its age: it would
         // only stand beside the stated name as a weaker doubt, and it never updates or reactivates an earlier one.
@@ -1543,7 +1497,11 @@ function buildSuggestions(options: SuggestInputs): SuggestChanges["review"] {
         }
 
         // Older removals can address a passage only by its time and words.
-        if (known.has(key) || (item.kind === "removal" && known.has(`removal|${item.fromSec}|${item.heard}`))) {
+        if (
+            known.has(key) ||
+            (ties?.size && key !== itemKey(item) && known.has(itemKey(item))) ||
+            (item.kind === "removal" && known.has(`removal|${item.fromSec}|${item.heard}`))
+        ) {
             continue;
         }
 
@@ -1693,7 +1651,10 @@ export interface SuggestChanges {
     stays: StayEdit[];
 }
 
-export function planSuggestions(inputs: SuggestInputs): SuggestChanges {
+export function planSuggestions(
+    inputs: SuggestInputs,
+    assignment = assignments.create(inputs.attributionMode ?? "legacy")
+): SuggestChanges {
     const source = inputs.record;
     // Only these two collections have writers in the rules. Large saved evidence stays shared and read-only.
     const draft = {
@@ -1724,7 +1685,7 @@ export function planSuggestions(inputs: SuggestInputs): SuggestChanges {
             unknownCandidate: inputs.termThresholds.unknownCandidate,
         });
     }
-    const review = buildSuggestions({ ...inputs, record: draft });
+    const review = buildSuggestions({ ...inputs, record: draft }, assignment);
     return {
         ...(review ? { review } : {}),
         meeting: source.id,
