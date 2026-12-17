@@ -877,3 +877,88 @@ test("a blind recording audit compares the same intervals and separates mixed, m
     expect(() => scoreAudit(audit, { input, answers: [{ ...answers[0], to: 0.9 }] })).toThrow("interval");
     expect(() => scoreAudit(audit, { input, answers: [{ ...answers[0], answer: 2 }] })).toThrow("interval");
 });
+
+test("historical replay admits source roster and declared seats only, never post-call answers or corrections", async () => {
+    const { meetingRecordSchema } = await import("@genesiscz/utils/meetings/record");
+    const { blindSourceRecord } = await import("../../../scripts/benchmarks/meetings/replay-source");
+    const at = "2026-02-02T10:00:00Z";
+    const source = {
+        sourceMeetingId: "public",
+        title: "Planning",
+        start: at,
+        participants: [
+            { name: owner, self: true, from: ["platform-roster"] },
+            { name: "Visitor Example", self: false, from: ["platform-roster"] },
+        ],
+        folders: [],
+        speakers: [],
+        transcript: [],
+    };
+    const original = meetingRecordSchema.parse({
+        id: "historical",
+        title: "Changed title",
+        start: at,
+        createdAt: at,
+        createdBy: "new",
+        project: "test",
+        sources: { wisprflow: { meetingId: "public", privateNote: "answer" } },
+        audio: {
+            sources: {
+                wisprflow: { sourceMeetingId: "public", path: "ignore", sha256: "a".repeat(64), bytes: 3, savedAt: at },
+            },
+        },
+        speakers: { labels: { "Speaker 1": "Hidden answer" } },
+        participants: [{ name: "Hidden answer", from: ["user"], self: true, stays: [{ fromSec: 55, source: "hand" }] }],
+        seats: { room: [owner], remote: [{ name: "Visitor Example", label: "Hidden answer" }] },
+        items: [
+            {
+                id: "i1",
+                kind: "speaker-range",
+                label: "Speaker 1",
+                speaker: "Hidden answer",
+                status: "confirmed",
+                fromSec: 1,
+                toSec: 3,
+                suggestedAt: at,
+                rules: [],
+            },
+        ],
+        history: [{ command: "assign", change: "Hidden answer", at }],
+    });
+    const isolated = blindSourceRecord({ original, source, withSeats: false });
+    expect(isolated.participants.map((p) => p.name)).toEqual([owner, "Visitor Example"]);
+    expect(isolated.seats).toBeUndefined();
+    expect(isolated.project).toBeUndefined();
+    expect(isolated.title).toBe(source.title);
+    expect(isolated.items).toEqual([]);
+    expect(isolated.history).toEqual([]);
+    expect(isolated.speakers.labels).toEqual({});
+    const declared = blindSourceRecord({ original, source, withSeats: true });
+    expect(declared.seats?.room).toEqual([owner]);
+    expect(SafeJSON.stringify(declared)).not.toContain("Hidden answer");
+    expect(SafeJSON.stringify(declared)).not.toContain("privateNote");
+    expect(original.items[0]?.status).toBe("confirmed");
+    expect(() =>
+        blindSourceRecord({ original, source: { ...source, sourceMeetingId: "foreign" }, withSeats: true })
+    ).toThrow("same source");
+});
+
+test("historical replay can resolve an unknown layout but cannot replace a known side or use another echo cache", async () => {
+    const { replayLayout } = await import("../../../scripts/benchmarks/meetings/replay-source");
+    expect(replayLayout(2, "unknown", "left-mic", false)).toBe("left-mic");
+    expect(replayLayout(2, "unknown", "unknown", false)).toBe("unknown");
+    expect(replayLayout(2, "right-mic", "right-mic", true)).toBe("right-mic");
+    expect(() => replayLayout(2, "left-mic", "right-mic", false)).toThrow();
+    expect(() => replayLayout(1, "unknown", "left-mic", false)).toThrow();
+    expect(() => replayLayout(2, "unknown", "left-mic", true)).toThrow();
+    expect(() => replayLayout(2, "unknown", undefined, false)).toThrow();
+});
+test("a listening question only covers the same label and source index at a time tie", async () => {
+    const { rangeCovers } = await import("../../../scripts/benchmarks/meetings/whole-observations");
+    const range = { label: "speaker", fromSec: 2, toSec: 2, evidence: { transcriptLine: 2 } };
+    expect(rangeCovers(range, 2, "speaker", 2)).toBe(true);
+    expect(rangeCovers(range, 1, "speaker", 2)).toBe(false);
+    expect(rangeCovers(range, 2, "other", 2)).toBe(false);
+    expect(rangeCovers({ ...range, toSec: 4 }, 3, "speaker", 4)).toBe(true);
+    expect(rangeCovers({ ...range, toSec: 4 }, 3, "speaker", 5)).toBe(false);
+});
