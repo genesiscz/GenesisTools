@@ -4,6 +4,7 @@
  */
 import { type ChangeRow, moveWords } from "@app/work/ui/features/activity/activity-model";
 import { formatDate } from "@app/work/ui/lib/dates";
+import { PAIRED_WORDS, type PairingFace } from "@app/work/ui/lib/pairing";
 import { typedTags } from "@app/work/ui/lib/tags";
 import { MENTION_KEY_PREFIX } from "@genesiscz/utils/work/mentions";
 import type { Change } from "@genesiscz/utils/work/model/change";
@@ -152,6 +153,11 @@ export interface ChangeLine {
     diff?: TextDiff;
     /** The values this change replaced, which a person can put back. */
     restore?: { key: string; label: string; value: unknown }[];
+    /**
+     * The outside item a "paired" change names. A place that can show a link draws `PairedWords` with it where the
+     * title would be; the title holds the same words as text.
+     */
+    pairing?: PairingFace;
 }
 
 function originNote(change: Change): string | undefined {
@@ -335,8 +341,11 @@ export function describeChange(change: { kind: string; payload: unknown }, conte
         }
         case "paired": {
             const pairing = record(p.pairing);
+            const connector = text(pairing.connector);
+            const remoteKey = text(pairing.remoteKey);
             return {
-                title: `paired it with ${text(pairing.connector) ?? "?"} ${text(pairing.remoteKey) ?? ""}`.trim(),
+                title: `${PAIRED_WORDS} ${connector ?? "?"} ${remoteKey ?? ""}`.trim(),
+                ...(connector !== undefined && remoteKey !== undefined ? { pairing: { connector, remoteKey } } : {}),
             };
         }
         case "unpaired":

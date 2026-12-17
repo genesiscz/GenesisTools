@@ -2,6 +2,7 @@
  * The blockers behind a "Blocked" badge (M3-4): a click on the badge, or a pointer resting on it when the peek's hover
  * is on, lists the items that block this one with their state. Each line opens its item.
  */
+import { BackendLink } from "@app/work/ui/components/BackendLink";
 import { ReadError } from "@app/work/ui/components/Failure";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { useItem } from "@app/work/ui/lib/hooks";
@@ -69,21 +70,14 @@ function OutsideLine({ label, target }: { label: string; target: string }) {
     );
     const line = "flex min-w-0 items-center gap-1.5 rounded-sm px-1 py-0.5 text-[0.8125rem]";
 
-    return /^https?:\/\//.test(target) ? (
-        <a
-            className={cn(line, "hover:bg-[var(--work-wash)]")}
-            href={target}
-            target="_blank"
-            rel="noreferrer"
-            title={`${target} (opens in a new tab)`}
-            data-outside-blocker=""
+    return (
+        <BackendLink
+            target={target}
+            title={target}
+            className={cn(line, "data-[backend-link=web]:hover:bg-[var(--work-wash)]")}
         >
             {face}
-        </a>
-    ) : (
-        <span className={line} title={target} data-outside-blocker="">
-            {face}
-        </span>
+        </BackendLink>
     );
 }
 

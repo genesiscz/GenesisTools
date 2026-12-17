@@ -6,6 +6,7 @@
 import { BackendLink } from "@app/work/ui/components/BackendLink";
 import { DraftLine } from "@app/work/ui/components/DraftLine";
 import { InlineError, retryOf } from "@app/work/ui/components/Failure";
+import { PairingLink } from "@app/work/ui/components/PairingLink";
 import { usePeople } from "@app/work/ui/components/pickers/data";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { ATTACHMENT_KINDS } from "@app/work/ui/features/comments/attachment-model";
@@ -329,8 +330,7 @@ export function Pairings({ data }: { data: ShowResult }) {
                     data-pairing={pairing.connector}
                 >
                     <div className="flex flex-wrap items-center gap-2 text-[0.8125rem]">
-                        <span>{pairing.displayName ?? pairing.connector}</span>
-                        <span className="work-ref">{pairing.remoteKey}</span>
+                        <PairingLink pairing={pairing} />
                         <span
                             className={
                                 pairing.state === "in-sync"
