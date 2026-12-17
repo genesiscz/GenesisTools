@@ -42,6 +42,8 @@ export interface ConnectorConfig {
     enabled: boolean;
     settings: unknown;
     labelTemplate: string;
+    /** What a person calls the outside system; absent when the config gives no name. */
+    name?: string;
     /** The web address of one outside item (`pairingLinkFor`); absent when the config gives none. */
     linkTemplate?: string;
     /** The types whose new items are made outside by the push. */

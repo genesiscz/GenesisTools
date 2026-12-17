@@ -28,7 +28,24 @@ interface ConnectorFace {
     urlOf(remoteKey: string): string | undefined;
 }
 
-function connectorFace(layers: readonly RuleLayerInput[], connector: string): ConnectorFace {
+/** The name of the MCP server in a connector's settings: `mcp.server`, or the flat `server` of an older section. */
+function serverNameOf(settings: unknown): string | undefined {
+    if (settings === null || typeof settings !== "object") {
+        return undefined;
+    }
+
+    if ("mcp" in settings && settings.mcp !== null && typeof settings.mcp === "object") {
+        const { mcp } = settings;
+
+        if ("server" in mcp && typeof mcp.server === "string") {
+            return mcp.server;
+        }
+    }
+
+    return "server" in settings && typeof settings.server === "string" ? settings.server : undefined;
+}
+
+export function connectorFace(layers: readonly RuleLayerInput[], connector: string): ConnectorFace {
     const config = connectorConfigOf(layers, connector).config;
     const settings = config?.settings;
     const template = config?.linkTemplate;
@@ -38,8 +55,11 @@ function connectorFace(layers: readonly RuleLayerInput[], connector: string): Co
             template === undefined ? undefined : (pairingLinkFor(template, { key: remoteKey, settings }) ?? undefined),
     };
 
-    if (settings && typeof settings === "object" && "server" in settings && typeof settings.server === "string") {
-        face.displayName = settings.server;
+    // The section's own name wins: the name of an MCP server is only a stand-in, and the API way has none.
+    const displayName = config?.name ?? serverNameOf(settings);
+
+    if (displayName !== undefined) {
+        face.displayName = displayName;
     }
 
     return face;

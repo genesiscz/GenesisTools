@@ -141,7 +141,10 @@ export interface Connector<S = unknown> {
         parents: boolean;
         links: boolean;
     };
+    /** Whether the settings fit, and where the connector's calls go. It reaches nothing outside. */
     status(ctx: ConnectorContext<S>): Promise<{ ok: boolean; detail: string }>;
+    /** One read of the outside system, to prove that the settings and the credential reach it. It changes nothing. */
+    reach?(ctx: ConnectorContext<S>): Promise<{ ok: boolean; detail: string }>;
     push(intents: readonly PushIntent[], ctx: ConnectorContext<S>): Promise<PushResult[]>;
     /**
      * The outside items of these keys, each parent before its children. With `tree` also every item below them,
