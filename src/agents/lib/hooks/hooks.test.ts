@@ -890,6 +890,11 @@ describe("applySetting", () => {
             HOOK_CONFIG_SECTIONS.mods.merge({ diff: { scriptWrites: "line" }, codemode: { writes: "full" } }, problems)
                 .codemode.writes
         ).toBe("full");
+        // A broken new value does not hide a valid old one.
+        expect(
+            HOOK_CONFIG_SECTIONS.mods.merge({ diff: { scriptWrites: "line" }, codemode: { writes: 3 } }, problems)
+                .codemode.writes
+        ).toBe("line");
     });
 
     it("mods.codemode: off by default, its choices and numbers checked", () => {
