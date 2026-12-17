@@ -35,6 +35,14 @@ import { voiceLabeler } from "./speaker-labels/voice";
 import { DECODE_RATE, noise, pcmHash, writePcm16 } from "./testing/signals";
 import { prepareVoicePrints } from "./voice-samples";
 
+test("an explicit local deadline releases a caller even when the sampler never replies", async () => {
+    const client = new InProcessMeetingsClient({ deps: { freeCores: () => new Promise<never>(() => {}) } });
+    try {
+        await expect(client.call("voices.workers", {}, { timeoutMs: 40 })).rejects.toThrow("no answer within");
+    } finally {
+        client.close();
+    }
+});
 const finch = "Finch Example";
 const lark = "Lark Example";
 const model = "fixture-voice";

@@ -170,6 +170,7 @@ export async function runSuggest(
     const warnings: string[] = [];
     options.signal?.throwIfAborted();
     const source = prof.measure("open", () => OpenedMeeting.of(store, store.read(record.id) ?? record));
+    const collectedFrom = captureSuggestionRevision({ store, record: source.record });
     const collected = await prof.measureAsync("collectForSuggest", () =>
         collectForSuggest(
             source,
@@ -182,8 +183,13 @@ export async function runSuggest(
         options.signal?.throwIfAborted();
         const snapshot = store.read(record.id) ?? collected;
         // If another writer changed seats or decisions during collection, derive every input from the new snapshot.
-        const opened =
-            attempt === 1 && Bun.deepEquals(snapshot, source.record) ? source : OpenedMeeting.of(store, snapshot);
+        // Collection may itself refresh the source copy, or race with a settings edit.
+        // Never reuse its memoized readers across a change to any input.
+        const reusable =
+            attempt === 1 &&
+            Bun.deepEquals(snapshot, source.record) &&
+            collectedFrom.digest === captureSuggestionRevision({ store, record: snapshot }).digest;
+        const opened = reusable ? source : OpenedMeeting.of(store, snapshot);
         let saved: Awaited<ReturnType<typeof suggestFromSnapshot>>;
 
         try {
