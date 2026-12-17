@@ -25,6 +25,11 @@ export const connectorSectionSchema = z.object({
     enabled: z.boolean().optional(),
     settings: z.record(z.string(), z.unknown()).optional(),
     labelTemplate: z.string().optional(),
+    /**
+     * What a person calls the outside system (the tracker's name); a pairing shows it. Without it the name of the
+     * settings' MCP server stands in, and without that the connector's id.
+     */
+    name: z.string().optional(),
     createTypes: z.array(z.enum(ITEM_TYPES)).optional(),
     push: z.partialRecord(z.enum(ITEM_TYPES), roleRule).optional(),
     scope: scopeSchema.optional(),
@@ -84,6 +89,7 @@ export function connectorConfigOf(layers: readonly RuleLayerInput[], connector: 
             enabled: merged.enabled ?? false,
             settings: merged.settings ?? {},
             labelTemplate: merged.labelTemplate ?? DEFAULT_LABEL_TEMPLATE,
+            ...(merged.name !== undefined && merged.name !== "" ? { name: merged.name } : {}),
             createTypes: merged.createTypes ?? [],
             scope: {
                 handoffTasks: merged.scope?.handoffTasks ?? false,

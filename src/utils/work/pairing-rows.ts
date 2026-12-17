@@ -21,15 +21,30 @@ interface StoredRow {
 
 type ConnectorDetails = Pick<PairingRow, "displayName" | "enabled">;
 
-function connectorDetails(layers: readonly RuleLayerInput[], connector: string): ConnectorDetails {
-    const config = connectorConfigOf(layers, connector).config;
-    const enabled = config?.enabled === true;
-    const settings = config?.settings;
-    if (settings && typeof settings === "object" && "server" in settings && typeof settings.server === "string") {
-        return { enabled, displayName: settings.server };
+/** The name of the MCP server in a connector's settings: `mcp.server`, or the flat `server` of an older section. */
+function serverNameOf(settings: unknown): string | undefined {
+    if (settings === null || typeof settings !== "object") {
+        return undefined;
     }
 
-    return { enabled };
+    if ("mcp" in settings && settings.mcp !== null && typeof settings.mcp === "object") {
+        const { mcp } = settings;
+
+        if ("server" in mcp && typeof mcp.server === "string") {
+            return mcp.server;
+        }
+    }
+
+    return "server" in settings && typeof settings.server === "string" ? settings.server : undefined;
+}
+
+export function connectorDetails(layers: readonly RuleLayerInput[], connector: string): ConnectorDetails {
+    const config = connectorConfigOf(layers, connector).config;
+    const enabled = config?.enabled === true;
+    // The section's own name wins: the name of an MCP server is only a stand-in, and the API way has none.
+    const displayName = config?.name ?? serverNameOf(config?.settings);
+
+    return displayName === undefined ? { enabled } : { enabled, displayName };
 }
 
 function pairingRow({ connector, remoteKey, state, note }: StoredRow, details: ConnectorDetails): PairingRow {

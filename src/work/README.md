@@ -404,6 +404,18 @@ which new items it makes: the tasks of a handoff only with `scope.handoffTasks: 
 syncs. The tracker connector sends an item's parent as the outside task's parent, its links as task links (a link the item
 drops is deleted outside when the connector made it; a link made by hand there stays), and cuts a title over `settings.titleLimit` (500) with the full title at the top of the body.
 
+- **The way to the tracker.** `settings.transport` names it. `mcp` calls the tools of an MCP server of the registry
+  (`settings.mcp.server`); the gateway of mcp-manager holds the login. `api` calls the tracker's own HTTP API
+  (`settings.api.baseUrl` and `settings.api.token`, a pointer into the vault, never the token itself). Without
+  `transport` the MCP way is in use when it has settings, and a section written before (`settings.server`) reads as
+  `mcp.server`. Both ways send the same calls and read the same answers (`docs/adr/0069-work-tracker-door.md`).
+  `tools work connector api tracker --base-url <url> [--project <p>] [--use]` saves the address and the token: the
+  token is piped on standard input or typed at a hidden prompt, never given as a flag. `tools work connector check
+  tracker` makes one read through the way in use and changes nothing. `tools work config set
+  projects.<p>.rules.connectors.tracker.settings.transport '"mcp"'` switches back. A parent removed here goes out as
+  `parentId: 0`, which removes it outside.
+- **Name.** `name` (beside `settings`) is what a person calls the outside system; a pairing shows it. Without it
+  the name of the settings' MCP server stands in, and without that the connector's id.
 - **Types.** `settings.types` maps a local type to the tracker's type (defaults: feature story, incident bug, test
   qa, check qa, risk watch, epic, bug, task and todo as they are, the rest task). When the two differ, the task gets
   the label `settings.typeLabel` (`type:{type}`; an empty string turns it off), and a pull reads the local type
