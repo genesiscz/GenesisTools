@@ -23,7 +23,7 @@ import { z } from "zod";
 import { RecordingCapture } from "../../../src/meetings/lib/engine/diarization/RecordingCapture";
 import type { RecordingReport } from "../../../src/meetings/lib/engine/input/RecordingInputs";
 import type { ModeName } from "../../../src/meetings/lib/engine/modes";
-import { finishMeeting } from "../../../src/meetings/lib/finish";
+import { type FinishResult, finishMeeting } from "../../../src/meetings/lib/finish";
 import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
 import { readSourceCopy } from "../../../src/meetings/lib/source-copy";
 import { localCompletionSource, sourceRefOf } from "../../../src/meetings/lib/sources";
@@ -107,6 +107,50 @@ export function stageCase(folder: string, scratch: string) {
     }
     writeReceipt(join(data, "manifest.json"), pin);
     return sha256Json(pin);
+}
+
+/** Real packet lifecycle on a disposable case. A scripted abstention tests recovery,
+ * never the accuracy of an independent listener. No answer key enters this process. */
+async function exerciseContinuation(store: MeetingStore, meeting: string, packet: NonNullable<FinishResult["packet"]>) {
+    const original = store.read(meeting)!;
+    const review = {
+        sourceRevision: packet.sourceRevision,
+        packetId: packet.packetId,
+        observations: packet.targets.map(({ targetId }) => ({ targetId, answer: { kind: "unclear" as const } })),
+    };
+    const submission = { mode: "three-pass" as const, ref: meeting, intent: crypto.randomUUID(), review };
+    const invalid = await finishMeeting(
+        { ...submission, intent: crypto.randomUUID(), review: { ...review, packetId: "changed" } },
+        { store }
+    );
+    assert.ok(invalid.status === "conflict" && !invalid.committed);
+    assert.deepEqual(store.read(meeting), original);
+    const start = performance.now();
+    const result = await finishMeeting(submission, {
+        store,
+        onRecording() {
+            throw new Error("Resume repeated the detector");
+        },
+    });
+    assert.ok(
+        result.status === "partial" && result.committed && result.document,
+        "An abstention requires an explicit partial publication"
+    );
+    assert.equal(result.document.digest, sha256File(result.document.path));
+    const remaining = result.reasons.filter((reason) => reason.startsWith("Independent review unresolved")).length;
+    assert.equal(remaining, review.observations.length);
+    const saved = store.read(meeting)!;
+    assert.equal(saved.items.filter((item) => item.status === "confirmed").length, 0);
+    assert.deepEqual(await finishMeeting(submission, { store }), result);
+    assert.deepEqual(store.read(meeting), saved);
+    return {
+        observations: remaining,
+        submitted: "unclear",
+        status: result.status,
+        retryMatched: true,
+        wrongPacketRefused: true,
+        elapsedMs: performance.now() - start,
+    };
 }
 
 export async function replayWhole(scratch: string, mode: ModeName) {
@@ -209,6 +253,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     assert.ok(!initial.receipts.length && !initial.samples.length && !initial.questions.length);
     let status: string = "planned";
     let packet: number | undefined;
+    let pending: FinishResult["packet"];
     let documentBytes: number | undefined;
     let actions: ReturnType<typeof publishedActions> | undefined;
     let warnings: readonly string[];
@@ -248,6 +293,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
         if (result.status === "review") {
             assert.ok(mode === "three-pass" && result.packet && !result.committed);
             packet = result.packet.targets.length;
+            pending = result.packet;
             assert.deepEqual(store.read(id), before);
         } else {
             assert.ok(result.document && result.committed, "No local publication");
@@ -296,7 +342,16 @@ export async function replayWhole(scratch: string, mode: ModeName) {
         packet === undefined ? await observeSpeakers({ opened, record, saved, observed, hearings }) : undefined;
     const observations = audit?.observations ?? [];
     const usage = process.resourceUsage();
+    const elapsedMs = performance.now() - start;
+    const drill = pending && (await exerciseContinuation(reopened, id, pending));
+    if (drill) {
+        const after = await observeCall({ store: reopened, record: reopened.read(id)!, linked });
+        assert.equal(after.library, initial.library);
+        assert.deepEqual(after.receipts, []);
+        assert.equal(sha256File(path), audio.sha256);
+    }
     return {
+        ...(drill ? { drill } : {}),
         version: 1,
         observations,
         rosterSize: record.participants.length,
@@ -336,7 +391,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
             : {}),
         warnings: warnings.length,
         missingPitch: warnings.some((w) => w.includes("Voice change points unavailable")),
-        elapsedMs: performance.now() - start,
+        elapsedMs,
         cpuMicros: usage.userCPUTime + usage.systemCPUTime,
         maxRSS: usage.maxRSS,
     };
