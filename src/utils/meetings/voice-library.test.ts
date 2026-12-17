@@ -304,6 +304,9 @@ test("simultaneous transcript entries can persist distinct samples and undo only
         acquiredBy: "live",
         decision: { token: "first", item: "i1" },
     };
+    for (const name of ["Has control of production tools", "Ann Example,Bea Example"]) {
+        expect(() => insertVoiceSample({ ...sample, owner: { name } })).toThrow(/one person/i);
+    }
     const one = insertVoiceSample(sample);
     const two = insertVoiceSample({
         ...sample,

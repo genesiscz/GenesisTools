@@ -982,6 +982,16 @@ test("the indicator stops at the next read, including a partial or muted-only re
     ]
         .map((row) => SafeJSON.stringify(row))
         .join("\n");
+    const status = [
+        { participant: { pid: "ui", name: "Has control of production tools", self: true } },
+        { participant: { pid: "ok", name: "Reed Control" } },
+        { obs: { tMs: 10, speaking: ["ui", "ok"], muted: ["ui"] } },
+    ]
+        .map((row) => SafeJSON.stringify(row))
+        .join("\n");
+    expect(parseRoster(status).map((r) => r.name)).toEqual(["Reed Control"]);
+    expect(parseObservations(status, "Elm Example")[0]).toMatchObject({ speaking: ["Reed Control"], muted: [] });
+    expect(parseRoster(status, "Elm Example").map((r) => r.name)).toEqual(["Reed Control"]);
     expect(parseObservations(raw, "Alice Example")).toEqual([
         { tSec: 0, speaking: ["Alice Example"], validUntilSec: 5 },
         { tSec: 5, speaking: [], speakingUnknown: true, reason: "partial_tree", validUntilSec: 15 },

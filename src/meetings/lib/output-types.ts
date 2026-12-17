@@ -203,6 +203,7 @@ export const MEETING_OUTPUTS = {
         command: toolCommand("meetings", "seats") + " <meeting> --json",
         schema: seatsRpc.result.extend({
             saved: z.boolean(),
+            refused: z.string().optional(),
             unresolved: z.array(z.object({ name: z.string(), room: z.string(), remote: z.string() })),
         }),
     },

@@ -1,5 +1,11 @@
 import { IntervalIndex } from "@genesiscz/utils/array";
-import { nameKey, type RoomDevice, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
+import {
+    isRosterControl,
+    nameKey,
+    type RoomDevice,
+    roomDeviceAccountKeys,
+    rosterAccountKey,
+} from "@genesiscz/utils/meetings/people";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { withoutEmptyRemoteSeats } from "@genesiscz/utils/meetings/room-people";
 import {
@@ -215,7 +221,7 @@ export function suggestSeats(options: {
 }): { seats: MeetingSeats; people: SeatPerson[] } {
     const { record, ranges, lines, samePerson } = options;
     const devices = roomDeviceAccountKeys(options.devices);
-    const human = (name: string) => !devices.has(rosterAccountKey(name));
+    const human = (name: string) => !isRosterControl(name) && !devices.has(rosterAccountKey(name));
     const facts = new Map<string, Facts>();
     // The row a name belongs to: its own name key, or the row that already holds another name of this person.
     function keyOf(name: string): string {
@@ -334,6 +340,9 @@ export function suggestSeats(options: {
     for (const seat of ["room", "remote"] as const) {
         for (const entry of options[seat] ?? []) {
             const { name } = seatSpan(entry);
+            if (isRosterControl(name)) {
+                throw new Error("Choose a person's name instead of a call control.");
+            }
             if (!human(name)) {
                 throw new Error(`${name} is a mapped room device. Unmap the account before seating it as a person.`);
             }
