@@ -2,7 +2,12 @@ import { outputAgentInstructions } from "@genesiscz/utils/ai/agent-instructions"
 import { env } from "@genesiscz/utils/env";
 import { macosBatteryRulesCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { logger } from "@genesiscz/utils/logger";
-import { type PowerSignalName, type PowerSnapshot, readPowerSignals } from "@genesiscz/utils/macos/power";
+import {
+    type PowerSignalName,
+    type PowerSignalReads,
+    type PowerSnapshot,
+    readPowerSignals,
+} from "@genesiscz/utils/macos/power";
 import type { Dims } from "@genesiscz/utils/metrics";
 import { metrics } from "@genesiscz/utils/metrics";
 import { type GateId, gateInfo, type RunnableGateId } from "./catalog";
@@ -69,6 +74,27 @@ function warnProblemsOnce(inputs: PowerInputs): void {
 /** An empty reading: no signal was needed. */
 export function emptySnapshot(at: number): PowerSnapshot {
     return { at, signals: {} };
+}
+
+/** A reading where every named signal failed with one reason (a read that timed out or threw as a whole). */
+export function failedSnapshot(input: { names: Iterable<PowerSignalName>; at: number; reason: string }): PowerSnapshot {
+    const signals: PowerSignalReads = {};
+    for (const name of input.names) {
+        signals[name] = { ok: false, reason: input.reason };
+    }
+
+    return { at: input.at, signals };
+}
+
+/** The reason when the reading holds signals and none of them was read; null when one was, or none was asked. */
+export function wholeReadFailure(snapshot: PowerSnapshot): string | null {
+    const reads = Object.values(snapshot.signals).filter((read) => read !== undefined);
+    if (reads.length === 0 || reads.some((read) => read.ok)) {
+        return null;
+    }
+
+    const failed = reads.find((read) => !read.ok);
+    return failed && !failed.ok ? failed.reason : null;
 }
 
 /**
@@ -145,29 +171,48 @@ export async function runGated(
         return { ran: false, verdict };
     }
 
-    // source and percent on every check.run: the battery read runs beside the work, so it costs no wall time.
-    const reading =
-        verdict.why.kind === "outer"
-            ? null
-            : (runtime.readSignals ?? readPowerSignals)(["battery"]).catch((err: unknown) => {
-                  log.debug({ err, gate: input.gate }, "power: the battery read for check.run failed");
-                  return null;
-              });
-    const started = Date.now();
-    const outcome = await input.work(decisionEnv(verdict, now));
-    const durationMs = Date.now() - started;
-    if (reading !== null) {
-        recordCheckRun({
-            gate: input.gate,
-            outcome: outcome.kind,
-            durationMs,
-            trigger,
-            snapshot: await reading,
-            caller: input.caller,
-            exitCode: outcome.kind === "fail" ? outcome.exitCode : undefined,
-        });
+    // source and percent on every check.run: the battery read runs beside the work and is used only when it is in by
+    // the time the work ends, so it never adds wall time; a slower read records the run without a reading.
+    const recorded = verdict.why.kind !== "outer";
+    const latest: { snapshot: PowerSnapshot | null } = { snapshot: null };
+    if (recorded) {
+        (runtime.readSignals ?? readPowerSignals)(["battery"]).then(
+            (snapshot) => {
+                latest.snapshot = snapshot;
+            },
+            (err: unknown) => {
+                log.debug({ err, gate: input.gate }, "power: the battery read for check.run failed");
+            }
+        );
     }
 
+    const record = (outcome: CheckRunOutcome, durationMs: number, exitCode?: number): void => {
+        if (!recorded) {
+            return;
+        }
+
+        recordCheckRun({
+            gate: input.gate,
+            outcome,
+            durationMs,
+            trigger,
+            snapshot: latest.snapshot,
+            caller: input.caller,
+            exitCode,
+        });
+    };
+    const started = Date.now();
+    let outcome: CheckOutcome;
+    try {
+        outcome = await input.work(decisionEnv(verdict, now));
+    } catch (err) {
+        // A work that throws is a failed attempt in check.run; the caller still gets the original error.
+        record("fail", Date.now() - started);
+        throw err;
+    }
+
+    const durationMs = Date.now() - started;
+    record(outcome.kind, durationMs, outcome.kind === "fail" ? outcome.exitCode : undefined);
     return { ran: true, verdict, outcome, durationMs };
 }
 

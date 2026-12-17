@@ -2,7 +2,13 @@ import { createHash } from "node:crypto";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import { BUILTIN_PRESETS, checkGateKey, type GateKey, isBuiltinPreset } from "./catalog";
-import { CONDITION_KEYS, CONDITIONS, type ConditionInput } from "./conditions";
+import {
+    CONDITION_KEYS,
+    CONDITIONS,
+    type ConditionInput,
+    splitConditionText,
+    unescapeConditionItem,
+} from "./conditions";
 import {
     DOMAINS,
     type Domain,
@@ -43,6 +49,9 @@ export const presetDefSchema = z.strictObject({
     description: z.string().optional(),
     holdWhen: holdWhenSchema,
 }) satisfies z.ZodType<PresetDef>;
+
+/** Words the CLI and the editors offer beside the preset names (`rules set <gate> inherit`, the task editor's keep). */
+export const RESERVED_PRESET_NAMES: readonly string[] = ["inherit", "keep"];
 
 export const presetNameSchema = z
     .string()
@@ -272,22 +281,35 @@ export function gateEntries(policy: PowerPolicy): Array<{ key: GateKey; domain: 
     return entries;
 }
 
-/** The preset definition by name, built-ins included; null for an unknown name. */
+/** A copy of a preset definition, its conditions included: editing the copy never changes a built-in preset. */
+export function copyPresetDef(def: {
+    readonly description?: string;
+    readonly holdWhen: readonly PowerCondition[];
+}): PresetDef {
+    return {
+        ...(def.description !== undefined ? { description: def.description } : {}),
+        holdWhen: def.holdWhen.map((condition) => structuredClone(condition)),
+    };
+}
+
+/** The preset definition by name, built-ins included (as a copy); null for an unknown name. */
 export function presetDef(policy: Pick<PowerPolicy, "presets">, name: string): PresetDef | null {
     if (isBuiltinPreset(name)) {
-        return { description: BUILTIN_PRESETS[name].description, holdWhen: [...BUILTIN_PRESETS[name].holdWhen] };
+        return copyPresetDef(BUILTIN_PRESETS[name]);
     }
 
     return Object.hasOwn(policy.presets, name) ? policy.presets[name] : null;
 }
 
-/** `on=battery,below=90` (the CLI form) as a condition; flags stand alone (`draining`), lists use `|`. */
+/**
+ * `on=battery,below=90` (the CLI form) as a condition; flags stand alone (`draining`), lists use `|`, and a
+ * backslash escapes a `,` or `|` inside a list item (`conditionText` writes it that way).
+ */
 export function parseConditionText(
     text: string
 ): { ok: true; condition: PowerCondition } | { ok: false; message: string } {
     const raw: Record<string, unknown> = {};
-    for (const part of text
-        .split(",")
+    for (const part of splitConditionText(text, ",")
         .map((piece) => piece.trim())
         .filter((piece) => piece.length > 0)) {
         const eq = part.indexOf("=");
@@ -301,8 +323,12 @@ export function parseConditionText(
         }
 
         const input = CONDITIONS[key].input;
-        const value = eq === -1 ? undefined : part.slice(eq + 1);
-        raw[key] = conditionValue({ input, value });
+        const value = conditionValue({ token, input, value: eq === -1 ? undefined : part.slice(eq + 1) });
+        if (!value.ok) {
+            return value;
+        }
+
+        raw[key] = value.value;
     }
 
     const parsed = powerConditionSchema.safeParse(raw);
@@ -313,24 +339,48 @@ export function parseConditionText(
     return { ok: true, condition: parsed.data };
 }
 
-function conditionValue(input: { input: ConditionInput; value: string | undefined }): unknown {
+const TRUE_WORDS = new Set(["true", "1", "yes"]);
+const FALSE_WORDS = new Set(["false", "0", "no"]);
+
+/** One `token=value` as the condition's value; an empty number or a word that is not true or false is refused. */
+function conditionValue(input: {
+    token: string;
+    input: ConditionInput;
+    value: string | undefined;
+}): { ok: true; value: unknown } | { ok: false; message: string } {
     if (input.value === undefined) {
-        return true;
+        return { ok: true, value: true };
     }
 
     if (input.input.kind === "number") {
-        return Number(input.value);
+        const text = input.value.trim();
+        const number = Number(text);
+        if (text.length === 0 || !Number.isFinite(number)) {
+            return { ok: false, message: `${input.token}= needs a number, not "${input.value}"` };
+        }
+
+        return { ok: true, value: number };
     }
 
     if (input.input.kind === "boolean" || input.input.kind === "flag") {
-        return input.value === "true" || input.value === "1" || input.value === "yes";
+        const word = input.value.trim().toLowerCase();
+        if (TRUE_WORDS.has(word) || FALSE_WORDS.has(word)) {
+            return { ok: true, value: TRUE_WORDS.has(word) };
+        }
+
+        return { ok: false, message: `${input.token}= is true or false, not "${input.value}"` };
     }
 
     if (input.input.kind === "names") {
-        return input.value.split("|").filter((name) => name.length > 0);
+        return {
+            ok: true,
+            value: splitConditionText(input.value, "|")
+                .map(unescapeConditionItem)
+                .filter((name) => name.length > 0),
+        };
     }
 
-    return input.value;
+    return { ok: true, value: input.value };
 }
 
 // ─── Pauses (power-state.json) ──────────────────────────────────────────────

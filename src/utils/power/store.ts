@@ -18,6 +18,7 @@ import {
     presetDefSchema,
     presetExists,
     presetNameSchema,
+    RESERVED_PRESET_NAMES,
 } from "./policy";
 import {
     DOMAINS,
@@ -229,6 +230,10 @@ function applyOne(working: JsonObject, op: PolicyOp): void {
         case "put-preset": {
             if (isBuiltinPreset(op.name)) {
                 throw new PolicyOpError(op, `"${op.name}" is a built-in preset`);
+            }
+
+            if (RESERVED_PRESET_NAMES.includes(op.name)) {
+                throw new PolicyOpError(op, `"${op.name}" is reserved: the rule editors offer it beside the presets`);
             }
 
             const name = presetNameSchema.safeParse(op.name);
