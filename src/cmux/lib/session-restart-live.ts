@@ -3,14 +3,14 @@ import { sendToSession } from "@genesiscz/utils/ai/live-sessions/input";
 import { notePlannedQuit } from "@genesiscz/utils/ai/live-sessions/planned-quit";
 import { harnessDriver } from "@genesiscz/utils/ai/providers/harness-index";
 import { liveTree } from "@genesiscz/utils/cmux/live-layout";
-import { childPids, descendantPids, readProcess } from "@genesiscz/utils/process/processes";
+import { ancestry, childPids, descendantPids, readProcess } from "@genesiscz/utils/process/processes";
 import { isShellProgram } from "@genesiscz/utils/shell/programs";
 import { pickSessionAccount, sessionAgent } from "./session-agents";
 import { liveSessionCloseIO } from "./session-close-live";
 import type { RestartIO, RunningItem } from "./session-restart";
 import type { SessionStore } from "./session-store";
 import { sessionTerminal } from "./session-terminal";
-import { agentProcessOnTty, liveAccountOnTty } from "./tab-process";
+import { agentProcessOnTty, liveAccountOnTty, shellLeftAfterQuit } from "./tab-process";
 
 /** How many lines of the tab the question is looked for in: it is the last thing the launcher printed. */
 const QUESTION_LINES = 30;
@@ -85,6 +85,11 @@ export function liveSessionRestartIO(store: SessionStore): RestartIO {
             }
 
             return items;
+        },
+        async shellAfterQuit(subject) {
+            const agent = agentProcessOnTty(subject.tty, subject.agent);
+
+            return agent ? shellLeftAfterQuit(ancestry(agent.pid)) : null;
         },
         async launcherQuestion(subject) {
             const question = harnessDriver(subject.agent).parts.launch.quitQuestion;

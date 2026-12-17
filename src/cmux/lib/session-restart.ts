@@ -9,6 +9,7 @@ import {
     closeSession,
     type SessionCloseIO,
 } from "./session-close";
+import type { ShellAfterQuit } from "./tab-process";
 
 export type RestartReason =
     | CloseReason
@@ -18,7 +19,8 @@ export type RestartReason =
     | "not-accepted"
     | "quit-failed"
     | "tab-busy"
-    | "not-resumed";
+    | "not-resumed"
+    | "no-shell";
 
 /** What a person must accept before a session is restarted: each one costs something the plan names. */
 export type RestartWarning = "prompt-drafted" | "turn-unfinished" | "running-items";
@@ -110,6 +112,11 @@ export interface RestartIO extends SessionCloseIO {
     typeDraft(subject: AdoptedSession, text: string): Promise<void>;
     /** The commands the agent still runs in the background. */
     runningItems(subject: AdoptedSession): Promise<RunningItem[]>;
+    /**
+     * Whether a shell stays in the agent's terminal (its tab, or its tmux pane) once the agent quits, read off the
+     * processes above the agent; null when it cannot be told. Without one the terminal closes with the agent.
+     */
+    shellAfterQuit(subject: AdoptedSession): Promise<ShellAfterQuit | null>;
     /**
      * The key that declines a question the agent's launcher shows in the tab after the agent quit (`tools claude run`
      * asks to switch accounts when the account is low), or null when it shows none.
@@ -203,6 +210,22 @@ export async function inspectRestart(
     }
 
     plan.command = resumeLine(subject, plan.account);
+
+    // The resume command is typed into the shell the agent returns to. An agent that is its terminal's own command
+    // (`tmux new 'tools claude run'`, `exec claude`) leaves none: the terminal closes when it quits.
+    const shell = await io.shellAfterQuit(subject);
+    const terminal = subject.tmuxSession ? `tmux pane ${subject.tmuxPane ?? subject.tmuxSession}` : subject.surface;
+
+    if (shell === null) {
+        plan.notes.push(
+            `whether a shell stays in ${terminal} after the ${subject.agent} quits could not be read from its processes`
+        );
+    } else if (!shell.stays) {
+        return refuse(
+            "no-shell",
+            `no shell stays in ${terminal} after the ${subject.agent} quits: it runs as the terminal's own command (${shell.root}), so ${terminal} closes with it and the resume command has nowhere to go. Quit it yourself, then run this in a shell: ${plan.command}`
+        );
+    }
 
     const turn = await io.turnState(subject);
     plan.turnState = turn ? (turn.kind === "read" ? turn.state : "UNREADABLE") : null;

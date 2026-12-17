@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { notePlannedQuit, PLANNED_QUIT_TTL_MS, takePlannedQuit } from "@genesiscz/utils/ai/live-sessions/planned-quit";
 import { claudePromptOf } from "@genesiscz/utils/ai/providers/plugins/anthropic-sub/harness-prompt";
 import type { SessionCmuxRefs } from "@genesiscz/utils/cmux/session-refs";
+import type { ProcessEntry } from "@genesiscz/utils/process/processes";
+import { isShellProgram, programName } from "@genesiscz/utils/shell/programs";
 import type { TmuxListing, TmuxPaneInfo } from "@genesiscz/utils/tmux/sessions";
 import {
     type AdoptedSession,
@@ -28,6 +30,7 @@ import {
 } from "./session-restart";
 import { openSessions, type SessionCreatedRecord, SessionNameBusyError, type SessionRecordLine } from "./session-store";
 import { type SessionTerminalDeps, sessionTerminal, tmuxKeyName } from "./session-terminal";
+import { type ShellAfterQuit, shellLeftAfterQuit } from "./tab-process";
 
 function created(overrides: Partial<SessionCreatedRecord> = {}): SessionCreatedRecord {
     return {
@@ -891,6 +894,7 @@ function restartFake(input: {
     questions?: (string | null)[];
     prompts?: Prompt[];
     items?: RunningItem[];
+    shells?: (ShellAfterQuit | null)[];
     said?: ({ sent: true } | { sent: false; reason: string })[];
     turn?: TurnLookup | null;
     subject?: AdoptedSession | null;
@@ -920,6 +924,7 @@ function restartFake(input: {
     const account = next(input.accounts, null);
     const question = next(input.questions ?? [], null);
     const prompt = next<Prompt>(input.prompts ?? [], { text: "" });
+    const shell = next<ShellAfterQuit | null>(input.shells ?? [], { stays: true, shell: "-zsh" });
     const said = next<{ sent: true } | { sent: false; reason: string }>(input.said ?? [], { sent: true });
     const io: RestartIO = {
         ...base.io,
@@ -942,6 +947,7 @@ function restartFake(input: {
             base.calls.push(`draft ${text}`);
         },
         runningItems: async () => input.items ?? [],
+        shellAfterQuit: async () => shell(),
         launcherQuestion: async () => question(),
         pressKey: async (_subject, key) => {
             base.calls.push(`key ${key}`);
@@ -1104,6 +1110,161 @@ test("a session inside tmux restarts like one in a tab: a ready plan, then the q
         reason: "workspace-moved",
     });
     expect(acted(moved.calls)).toEqual(["note"]);
+});
+
+test("an agent that is its terminal's own command is refused before anything quits, with the resume command to run by hand", async () => {
+    const subject: AdoptedSession = { ...adoptedClaude(), tmuxSession: "work-claude", tmuxPane: "%41", tty: "ttys041" };
+    // `tmux new 'tools claude run work'`: the pane closes when Claude quits, so no shell would take the resume command.
+    const closes: ShellAfterQuit = { stays: false, root: "/bin/zsh -c tools claude run work" };
+    const planned = restartFake({
+        running: [true],
+        accounts: ["work"],
+        subject,
+        shells: [closes],
+        forbidIrreversible: true,
+    });
+    const { plan } = await inspectRestart("0199cc33", { account: "side" }, planned.io);
+
+    expect(plan).toMatchObject({ verdict: "refused", reason: "no-shell" });
+    expect(`type ${plan.command}`).toBe(RESUME_SIDE);
+    expect(plan.notes.join(" ")).toContain("no shell stays in tmux pane %41 after the claude quits");
+    expect(plan.notes.join(" ")).toContain(`then run this in a shell: ${plan.command}`);
+    expect(acted(planned.calls)).toEqual([]);
+
+    const { io, calls } = restartFake({
+        running: QUITS_AND_RESUMES,
+        accounts: ["work", "side"],
+        subject,
+        shells: [closes],
+        forbidIrreversible: true,
+    });
+    const report = await restartSession("0199cc33", { ...RESTART, account: "side" }, io);
+
+    expect({ outcome: report.outcome, reason: report.reason, exitSent: report.steps.exitSent }).toEqual({
+        outcome: "refused",
+        reason: "no-shell",
+        exitSent: false,
+    });
+    expect(acted(calls)).toEqual([]);
+
+    // Processes that cannot be read do not refuse: the plan says so and stays ready.
+    const unread = restartFake({ running: [true], accounts: ["work"], shells: [null], forbidIrreversible: true });
+    const open = (await inspectRestart("0199cc33", { account: "side" }, unread.io)).plan;
+
+    expect(open.verdict).toBe("ready");
+    expect(open.notes.join(" ")).toContain(
+        "whether a shell stays in surface:21 after the claude quits could not be read"
+    );
+});
+
+const CLAUDE_LINE = "/Users/alice/.bun/bin/claude --resume 0199cc33-0000-7000-8000-000000000003";
+/** `tools claude run` starts Claude through its launcher (bun) and `zsh -ic 'exec …'`: both end with Claude. */
+const LAUNCHED = [
+    CLAUDE_LINE,
+    "/bin/zsh -ic exec ccc '--resume' '0199cc33-0000-7000-8000-000000000003'",
+    "bun run /Users/alice/GenesisTools/src/claude/index.ts run work --",
+];
+const LOGIN = "/usr/bin/login -flp alice /bin/bash --noprofile --norc -c exec -l /bin/zsh";
+const CMUX_APP = "/Applications/cmux.app/Contents/MacOS/cmux";
+
+/** An agent's ancestry as `ancestry` reads it, the agent first: user 501's processes on `tty`, unless an entry says otherwise. */
+function ancestryOf(tty: string, entries: (string | Partial<ProcessEntry>)[]): ProcessEntry[] {
+    return entries.map((entry, index) => {
+        const given = typeof entry === "string" ? { command: entry } : entry;
+        const command = given.command ?? null;
+
+        return {
+            pid: 900 - index,
+            ppid: 899 - index,
+            pgid: null,
+            uid: 501,
+            name: command === null ? "" : programName(command),
+            command,
+            tty,
+            startMs: null,
+            zombie: false,
+            state: "S",
+            ...given,
+        };
+    });
+}
+
+test("a shell stays after the agent quits only when one waits at its prompt above the agent on its terminal; its name alone answers wrong", () => {
+    const cases: { label: string; chain: ProcessEntry[]; expected: ShellAfterQuit | null }[] = [
+        {
+            label: "a cmux tab where the person typed tools claude run",
+            chain: ancestryOf("ttys015", [
+                ...LAUNCHED,
+                "-/bin/zsh",
+                { command: LOGIN, uid: 0 },
+                { command: CMUX_APP, tty: null },
+            ]),
+            expected: { stays: true, shell: "-/bin/zsh" },
+        },
+        {
+            label: "a tmux pane with no command of its own: its login shell",
+            chain: ancestryOf("ttys041", [...LAUNCHED, "/bin/zsh", { command: "tmux new-session -d", tty: null }]),
+            expected: { stays: true, shell: "/bin/zsh" },
+        },
+        {
+            label: "tmux new 'tools claude run work': the pane runs its command through zsh -c",
+            chain: ancestryOf("ttys041", [
+                ...LAUNCHED,
+                "/bin/zsh -c tools claude run work",
+                { command: "tmux new-session -d tools claude run work", tty: null },
+            ]),
+            expected: { stays: false, root: "/bin/zsh -c tools claude run work" },
+        },
+        {
+            label: "a wrapper script under bash as the pane's own command",
+            chain: ancestryOf("ttys041", [
+                CLAUDE_LINE,
+                "bash /Users/alice/bin/tools claude run work",
+                { command: "tmux new-session -d", tty: null },
+            ]),
+            expected: { stays: false, root: "bash /Users/alice/bin/tools claude run work" },
+        },
+        {
+            label: "a pane GenesisTools starts for a command line: the login shell with -lic",
+            chain: ancestryOf("ttys041", [
+                CLAUDE_LINE,
+                "/bin/zsh -lic claude --resume 0199cc33-0000-7000-8000-000000000003",
+                { command: "tmux new-session -d", tty: null },
+            ]),
+            expected: { stays: false, root: "/bin/zsh -lic claude --resume 0199cc33-0000-7000-8000-000000000003" },
+        },
+        {
+            label: "exec claude in a tab: only root's login is above it",
+            chain: ancestryOf("ttys015", [CLAUDE_LINE, { command: LOGIN, uid: 0 }, { command: CMUX_APP, tty: null }]),
+            expected: { stays: false, root: CLAUDE_LINE },
+        },
+        {
+            label: "the chain ends on the terminal (a parent went away)",
+            chain: ancestryOf("ttys041", LAUNCHED),
+            expected: null,
+        },
+        {
+            label: "a shell above the agent with no readable command line",
+            chain: ancestryOf("ttys041", [CLAUDE_LINE, { command: null, name: "zsh" }, { command: "tmux", tty: null }]),
+            expected: null,
+        },
+        {
+            label: "an agent with no terminal",
+            chain: ancestryOf("ttys041", [{ command: CLAUDE_LINE, tty: null }]),
+            expected: null,
+        },
+    ];
+
+    for (const entry of cases) {
+        expect({ label: entry.label, shell: shellLeftAfterQuit(entry.chain) }).toEqual({
+            label: entry.label,
+            shell: entry.expected,
+        });
+    }
+
+    // The control: by name the launcher's `zsh -ic` and the bash wrapper are shells, which is why a name test cannot tell.
+    expect(isShellProgram(LAUNCHED[1])).toBe(true);
+    expect(isShellProgram("bash /Users/alice/bin/tools claude run work")).toBe(true);
 });
 
 test("a warning nobody accepted refuses the restart before anything is sent, also one that showed up since the plan", async () => {

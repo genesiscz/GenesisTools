@@ -580,8 +580,11 @@ state, title, surface and accounts, then what a restart would cost:
   session needs a `continue` after.
 - `running-items`: the agent still runs background commands. The plan lists each one with its pid, its age and
   its command line. A restart ends them.
-- `refused (<reason>)`: it cannot be restarted: the tab the command runs in, an unknown account, or an agent
-  whose draft cannot be typed back.
+- `refused (<reason>)`: it cannot be restarted: the tab the command runs in, an unknown account, an agent
+  whose draft cannot be typed back, or `no-shell`: the agent is its tab's or tmux pane's own command
+  (`tmux new 'tools claude run'`, `exec claude`), so the tab or pane closes when the agent quits and the resume
+  command has nowhere to go. The plan prints the resume command to run by hand. Only a shell that waits at its own
+  prompt above the agent counts: a `zsh -c` line or a script under `bash` ends with the agent.
 
 In a terminal, without `--confirm`, a picker follows the plan: the ready sessions are selected, each chosen
 session with a warning asks its own question with the details, and one last question starts the restarts. Off a
