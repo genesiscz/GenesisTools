@@ -576,6 +576,56 @@ describe("the frame index and the OCR worker (two phases)", () => {
         expect(rows(meeting.dir).map((row) => row.text)).toEqual(["", "text of f2-d1.jpg", "text of f3-d1.jpg"]);
     });
 
+    it("--retry-failed with --reread-empty-since on WebP frames keeps every row read from the original JPEG", async () => {
+        // After the frame pass the JPEGs are gone and the rows name the WebPs, but their text was read from the JPEGs.
+        const jpegRead = (text: string): Partial<OcrRow> => ({
+            text,
+            blocks: [{ text, confidence: 0.98, bounds: { x: 10, y: 20, width: 300, height: 24 } }],
+        });
+        const frames: Array<[string, Partial<OcrRow>]> = [
+            ["f1-d1.webp", jpegRead("Quarterly roadmap, read from the JPEG")],
+            ["f2-d1.webp", { failed: "TextRecognition.CRImageReaderError error 1", attempts: OCR_MAX_ATTEMPTS }],
+            ["f3-d1.webp", {}],
+            ["f4-d1.webp", jpegRead("Action items, read from the JPEG")],
+        ];
+        const meeting = await meetingWith(frames.map(([name], i) => ({ name, at: `2026-11-11T14:00:0${i + 1}.000Z` })));
+        const before = frames.map(([name, read], i) =>
+            SafeJSON.stringify({
+                file: `frames/${name}`,
+                at: `2026-11-11T14:00:0${i + 1}.000Z`,
+                displayId: 1,
+                changePercent: 40,
+                reason: "change",
+                text: "",
+                blocks: [],
+                ...read,
+            })
+        );
+        writeFileSync(join(meeting.dir, "ocr.jsonl"), `${before.join("\n")}\n`);
+        const engine = fakeEngine(() => false);
+        const result = await runOcrWorker({
+            store: meeting.store,
+            meetingId: meeting.id,
+            settings,
+            engine,
+            retryFailed: true,
+            rereadEmptySince: new Date(0),
+        });
+        const after = readFileSync(join(meeting.dir, "ocr.jsonl"), "utf8").trim().split("\n");
+
+        expect([after[0], after[3]]).toEqual([before[0], before[3]]);
+        expect(after[1]).not.toBe(before[1]);
+        expect(after[2]).not.toBe(before[2]);
+        expect(engine.reads).toEqual(["f2-d1.webp", "f3-d1.webp"]);
+        expect(result).toMatchObject({ read: 0, reread: 2, failed: 0 });
+        expect(rows(meeting.dir).map((row) => [row.file, row.text, row.failed])).toEqual([
+            ["frames/f1-d1.webp", "Quarterly roadmap, read from the JPEG", undefined],
+            ["frames/f2-d1.webp", "text of f2-d1.webp", undefined],
+            ["frames/f3-d1.webp", "text of f3-d1.webp", undefined],
+            ["frames/f4-d1.webp", "Action items, read from the JPEG", undefined],
+        ]);
+    });
+
     it("leaves a meeting a live worker holds alone", async () => {
         const meeting = await meetingWith([{ name: "f1-d1.jpg", at: "2026-11-11T14:00:01.000Z" }]);
         writePidFile(join(meeting.dir, OCR_PID_FILE));
