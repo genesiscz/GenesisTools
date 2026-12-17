@@ -1170,6 +1170,58 @@ describe("comments post", () => {
         expect(ran.stdout).toContain("a re-run reads them back again and does not post them twice.");
         expect(process.exitCode).toBe(1);
     });
+
+    test("a reply whose fix link moved to a newer commit is not posted again, and is read back against the text it posted", async () => {
+        const { fake, drafts } = reviewFake(106);
+        const sha = (prefix: string): string => prefix.padEnd(40, "0");
+        const older = sha("f01b5af");
+        const newer = sha("a1a1a1a");
+        let commits = [{ id: older, parent_ids: [sha("9")] }];
+        let hidden = true;
+
+        fake.get(`${PROJECT_API}/merge_requests/106/commits`, () => commits);
+        fake.get(`${PROJECT_API}/repository/commits/${older}/diff`, [{ old_path: "src/a.ts", new_path: "src/a.ts" }]);
+        fake.get(`${PROJECT_API}/repository/commits/${newer}/diff`, [{ old_path: "src/a.ts", new_path: "src/a.ts" }]);
+        // GitLab does not list the new reply yet, so the first run cannot read it back.
+        fake.get(`${PROJECT_API}/merge_requests/106/draft_notes`, () =>
+            hidden ? drafts.filter((draft) => draft.discussion_id !== THREAD) : drafts
+        );
+        const file = join(dir, "j106.md");
+        writeFileSync(
+            file,
+            filled(RECEIVE_FILE, 106).replace("@carol Fixed in the next commit.", "@carol Fixed {{fixed src/a.ts}}.")
+        );
+        const post = async (): Promise<Ran> => {
+            process.exitCode = 0;
+
+            return run(fake, ...POST_BASE, "106", "--receive", "--file", file, "--do", "T01", "--apply", ...TARGET);
+        };
+
+        const first = await post();
+
+        expect(first.stdout).toContain("⛔ read back:\n  T01: no pending reply with this text");
+        expect(fake.writes()).toHaveLength(1);
+        expect(fake.writes()[0]?.body).toMatchObject({ note: expect.stringContaining(`commit_id=${older}`) });
+
+        commits = [{ id: newer, parent_ids: [older] }, ...commits];
+        const stillHidden = await post();
+
+        expect(stillHidden.stdout).toContain("not read back yet: read back against that text, not posted again");
+        expect(stillHidden.stdout).toContain("T01: the pending draft does not hold the text posted");
+        expect(process.exitCode).toBe(1);
+
+        hidden = false;
+        const shown = await post();
+
+        expect(shown.stdout).toContain("✅ 1 step(s) posted as drafts and read back on !106.");
+        expect(process.exitCode).toBe(0);
+
+        const again = await post();
+
+        expect(again.stdout).toContain("with the fix link of an older commit, skipped: the draft keeps that link");
+        expect(again.stdout).toContain("✅ 0 step(s) posted as drafts and read back on !106.");
+        expect(fake.writes()).toHaveLength(1);
+    });
 });
 
 describe("review gaps: uploads, refusals and warnings", () => {
