@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { notePlannedQuit, PLANNED_QUIT_TTL_MS, takePlannedQuit } from "@genesiscz/utils/ai/live-sessions/planned-quit";
+import {
+    cancelPlannedQuit,
+    notePlannedQuit,
+    PLANNED_QUIT_TTL_MS,
+    takePlannedQuit,
+} from "@genesiscz/utils/ai/live-sessions/planned-quit";
 import { claudePromptOf } from "@genesiscz/utils/ai/providers/plugins/anthropic-sub/harness-prompt";
 import type { SessionCmuxRefs } from "@genesiscz/utils/cmux/session-refs";
 import type { ProcessEntry } from "@genesiscz/utils/process/processes";
@@ -19,6 +24,7 @@ import {
 } from "./session-close";
 import {
     confirmedPlans,
+    distinctPlans,
     inspectRestart,
     namesSession,
     type RestartIO,
@@ -896,6 +902,10 @@ function restartFake(input: {
     items?: RunningItem[];
     shells?: (ShellAfterQuit | null)[];
     said?: ({ sent: true } | { sent: false; reason: string })[];
+    /** Whether a shell owns the tab, per check; true when absent. */
+    ready?: boolean[];
+    /** The session the agent in the tab runs, per check; the subject's own when absent. */
+    sessions?: (string | null)[];
     turn?: TurnLookup | null;
     subject?: AdoptedSession | null;
     forbidIrreversible?: boolean;
@@ -926,6 +936,8 @@ function restartFake(input: {
     const prompt = next<Prompt>(input.prompts ?? [], { text: "" });
     const shell = next<ShellAfterQuit | null>(input.shells ?? [], { stays: true, shell: "-zsh" });
     const said = next<{ sent: true } | { sent: false; reason: string }>(input.said ?? [], { sent: true });
+    const ready = next(input.ready ?? [], true);
+    const session = next<string | null>(input.sessions ?? [], subject?.sessionId.toLowerCase() ?? null);
     const io: RestartIO = {
         ...base.io,
         agentRunning: async () => running(),
@@ -938,7 +950,10 @@ function restartFake(input: {
         },
         liveAccount: async () => account(),
         sessionTitle: async () => "fix login",
-        readPrompt: async () => prompt(),
+        readPrompt: async () => {
+            const read = prompt();
+            return read === null ? { kind: "unread", reason: "the screen shows no prompt" } : { kind: "read", ...read };
+        },
         keepsDraft: () => true,
         clearDraft: async () => {
             base.calls.push("clear-draft");
@@ -952,11 +967,14 @@ function restartFake(input: {
         pressKey: async (_subject, key) => {
             base.calls.push(`key ${key}`);
         },
+        shellReady: async () => ready(),
+        runningSession: async () => session(),
         typeLine: async (_subject, line) => {
             base.calls.push(`type ${line}`);
         },
         notePlannedQuit: () => {
             base.calls.push("note");
+            return () => base.calls.push("cancel-note");
         },
         say: async (_subject, text) => {
             base.calls.push(`say ${text}`);
@@ -977,7 +995,7 @@ const acted = (calls: string[]) => calls.filter((call) => !call.startsWith("adop
 
 test("a plan says what a restart would do and cost, and changes nothing", async () => {
     const ready = restartFake({ running: [true], accounts: ["work"], forbidIrreversible: true });
-    const { plan } = await inspectRestart("0199cc33", { account: "side" }, ready.io);
+    const { plan } = await inspectRestart({ query: "0199cc33", options: { account: "side" }, io: ready.io });
 
     expect(plan).toMatchObject({
         verdict: "ready",
@@ -999,13 +1017,13 @@ test("a plan says what a restart would do and cost, and changes nothing", async 
         items: [{ pid: 77, command: "bun seek-monitor.ts", startedAt: 1_000 }],
         forbidIrreversible: true,
     });
-    const found = (await inspectRestart("0199cc33", {}, costly.io)).plan;
+    const found = (await inspectRestart({ query: "0199cc33", options: {}, io: costly.io })).plan;
 
     expect(found).toMatchObject({
         verdict: "needs-ok",
         account: "work",
         warnings: ["turn-unfinished", "prompt-drafted", "running-items"],
-        draft: "also check the links\n  and the relay",
+        draft: "  also check the links\n  and the relay",
         running: [{ pid: 77, command: "bun seek-monitor.ts" }],
     });
     expect(acted(costly.calls)).toEqual([]);
@@ -1017,7 +1035,7 @@ test("a plan says what a restart would do and cost, and changes nothing", async 
         turn: { kind: "read", sessionId: "s-1", state: "AWAITING-INPUT", error: "rate_limit: the 5-hour limit" },
         forbidIrreversible: true,
     });
-    const failed = (await inspectRestart("0199cc33", { account: "side" }, cut.io)).plan;
+    const failed = (await inspectRestart({ query: "0199cc33", options: { account: "side" }, io: cut.io })).plan;
 
     expect(failed).toMatchObject({ verdict: "ready", warnings: [], turnError: "rate_limit: the 5-hour limit" });
     expect(failed.notes.join(" ")).toContain("ended with an error (rate_limit: the 5-hour limit)");
@@ -1047,7 +1065,11 @@ test("a plan refuses what cannot be restarted: an unknown account, no account at
 
     for (const entry of cases) {
         const { io, calls } = restartFake({ ...entry.fake, forbidIrreversible: true });
-        const report = await restartSession("0199cc33", { ...RESTART, account: entry.account }, io);
+        const report = await restartSession({
+            query: "0199cc33",
+            options: { ...RESTART, account: entry.account },
+            io: io,
+        });
 
         expect({ label: entry.label, outcome: report.outcome, reason: report.reason }).toEqual({
             label: entry.label,
@@ -1060,7 +1082,7 @@ test("a plan refuses what cannot be restarted: an unknown account, no account at
 
 test("a restart quits the agent, types the harness's resume command for the account into the same tab, and checks the account", async () => {
     const { io, calls } = restartFake({ running: QUITS_AND_RESUMES, accounts: ["work", "side"] });
-    const report = await restartSession("0199cc33", { ...RESTART, account: "side" }, io);
+    const report = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: io });
 
     expect(report).toMatchObject({
         outcome: "restarted",
@@ -1077,7 +1099,9 @@ test("a session inside tmux restarts like one in a tab: a ready plan, then the q
     const subject: AdoptedSession = { ...adoptedClaude(), tmuxSession: "work-claude", tmuxPane: "%41", tty: "ttys041" };
     const planned = restartFake({ running: [true], accounts: ["work"], subject, forbidIrreversible: true });
 
-    expect((await inspectRestart("0199cc33", { account: "side" }, planned.io)).plan).toMatchObject({
+    expect(
+        (await inspectRestart({ query: "0199cc33", options: { account: "side" }, io: planned.io })).plan
+    ).toMatchObject({
         verdict: "ready",
         reason: null,
         fromAccount: "work",
@@ -1086,7 +1110,7 @@ test("a session inside tmux restarts like one in a tab: a ready plan, then the q
     expect(acted(planned.calls)).toEqual([]);
 
     const { io, calls } = restartFake({ running: QUITS_AND_RESUMES, accounts: ["work", "side"], subject });
-    const report = await restartSession("0199cc33", { ...RESTART, account: "side" }, io);
+    const report = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: io });
 
     expect(report).toMatchObject({
         outcome: "restarted",
@@ -1103,13 +1127,14 @@ test("a session inside tmux restarts like one in a tab: a ready plan, then the q
         tmuxPanes: () => ({ ok: true, items: [] }),
         forbidIrreversible: true,
     });
-    const refused = await restartSession("0199cc33", { ...RESTART, account: "side" }, moved.io);
+    const refused = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: moved.io });
 
     expect({ outcome: refused.outcome, reason: refused.reason }).toEqual({
         outcome: "refused",
         reason: "workspace-moved",
     });
-    expect(acted(moved.calls)).toEqual(["note"]);
+    // No exit went out, so the planned-quit note is taken back: a quit the person makes later is their own.
+    expect(acted(moved.calls)).toEqual(["note", "cancel-note"]);
 });
 
 test("an agent that is its terminal's own command is refused before anything quits, with the resume command to run by hand", async () => {
@@ -1123,7 +1148,7 @@ test("an agent that is its terminal's own command is refused before anything qui
         shells: [closes],
         forbidIrreversible: true,
     });
-    const { plan } = await inspectRestart("0199cc33", { account: "side" }, planned.io);
+    const { plan } = await inspectRestart({ query: "0199cc33", options: { account: "side" }, io: planned.io });
 
     expect(plan).toMatchObject({ verdict: "refused", reason: "no-shell" });
     expect(`type ${plan.command}`).toBe(RESUME_SIDE);
@@ -1138,7 +1163,7 @@ test("an agent that is its terminal's own command is refused before anything qui
         shells: [closes],
         forbidIrreversible: true,
     });
-    const report = await restartSession("0199cc33", { ...RESTART, account: "side" }, io);
+    const report = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: io });
 
     expect({ outcome: report.outcome, reason: report.reason, exitSent: report.steps.exitSent }).toEqual({
         outcome: "refused",
@@ -1149,7 +1174,7 @@ test("an agent that is its terminal's own command is refused before anything qui
 
     // Processes that cannot be read do not refuse: the plan says so and stays ready.
     const unread = restartFake({ running: [true], accounts: ["work"], shells: [null], forbidIrreversible: true });
-    const open = (await inspectRestart("0199cc33", { account: "side" }, unread.io)).plan;
+    const open = (await inspectRestart({ query: "0199cc33", options: { account: "side" }, io: unread.io })).plan;
 
     expect(open.verdict).toBe("ready");
     expect(open.notes.join(" ")).toContain(
@@ -1280,7 +1305,7 @@ test("a warning nobody accepted refuses the restart before anything is sent, als
 
     for (const input of warned) {
         const { io, calls } = restartFake({ ...input, forbidIrreversible: true });
-        const report = await restartSession("0199cc33", { ...RESTART, account: "side" }, io);
+        const report = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: io });
 
         expect(report).toMatchObject({ outcome: "refused", reason: "not-accepted" });
         expect(acted(calls)).toEqual([]);
@@ -1294,11 +1319,11 @@ test("an accepted draft is taken out before the quit and typed back, not sent, a
         // What the plan reads, then the empty prompt after the clear keys, then the resumed session's prompt.
         prompts: [{ text: "also check the links" }, { text: "" }],
     });
-    const report = await restartSession(
-        "0199cc33",
-        { ...RESTART, account: "side", accept: new Set<RestartWarning>(["prompt-drafted"]) },
-        io
-    );
+    const report = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, account: "side", accept: new Set<RestartWarning>(["prompt-drafted"]) },
+        io: io,
+    });
 
     expect(report).toMatchObject({
         outcome: "restarted",
@@ -1314,11 +1339,11 @@ test("a text that stays in the prompt after the clear keys is a suggestion: noth
         accounts: ["work", "side"],
         prompts: [{ text: "continue" }],
     });
-    const report = await restartSession(
-        "0199cc33",
-        { ...RESTART, account: "side", accept: new Set<RestartWarning>(["prompt-drafted"]) },
-        io
-    );
+    const report = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, account: "side", accept: new Set<RestartWarning>(["prompt-drafted"]) },
+        io: io,
+    });
 
     expect(report).toMatchObject({
         outcome: "restarted",
@@ -1335,11 +1360,11 @@ test("an accepted unfinished turn is quit, and the message goes out once the ses
         turn: { kind: "read", sessionId: "s-1", state: "RUNNING", error: null },
         said: [{ sent: false, reason: "session 0199cc33 has no live cmux surface" }, { sent: true }],
     });
-    const report = await restartSession(
-        "0199cc33",
-        { ...RESTART, message: "continue", accept: new Set<RestartWarning>(["turn-unfinished"]) },
-        io
-    );
+    const report = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, message: "continue", accept: new Set<RestartWarning>(["turn-unfinished"]) },
+        io: io,
+    });
 
     expect(report).toMatchObject({
         outcome: "restarted",
@@ -1357,7 +1382,11 @@ test("a launcher that still holds the tab with its question gets the decline key
         accounts: ["work", "side"],
         questions: ["escape", null],
     });
-    const report = await restartSession("0199cc33", { ...RESTART, graceMs: 1_000, account: "side" }, io);
+    const report = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, graceMs: 1_000, account: "side" },
+        io: io,
+    });
 
     expect(report).toMatchObject({ outcome: "restarted", steps: { questionDeclined: true, resumed: true } });
     expect(calls.indexOf("key escape")).toBeGreaterThan(calls.indexOf("exit /exit"));
@@ -1367,7 +1396,7 @@ test("a launcher that still holds the tab with its question gets the decline key
 
 test("a tab that never returns to its shell gets no resume command; a wrong account after the resume is partial", async () => {
     const busy = restartFake({ running: [true], accounts: ["work"] });
-    const stuck = await restartSession("0199cc33", { ...RESTART, account: "side" }, busy.io);
+    const stuck = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: busy.io });
 
     expect(stuck).toMatchObject({
         outcome: "partial",
@@ -1378,7 +1407,7 @@ test("a tab that never returns to its shell gets no resume command; a wrong acco
     expect(stuck.notes.join(" ")).toContain("'start' 'side'");
 
     const wrong = restartFake({ running: QUITS_AND_RESUMES, accounts: ["work", "work"] });
-    const report = await restartSession("0199cc33", { ...RESTART, account: "side" }, wrong.io);
+    const report = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: wrong.io });
 
     expect(report).toMatchObject({
         outcome: "partial",
@@ -1394,7 +1423,7 @@ test("a draft cmux finds itself refuses the restart with cmux's own word, and a 
             "cmux paste failed (1): the agent prompt in surface:21 holds text someone is typing, so nothing was sent"
         );
     };
-    const refused = await restartSession("0199cc33", { ...RESTART, account: "side" }, draft.io);
+    const refused = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: draft.io });
 
     expect(refused).toMatchObject({ outcome: "refused", reason: "draft-present", steps: { resumeTyped: false } });
 
@@ -1402,7 +1431,7 @@ test("a draft cmux finds itself refuses the restart with cmux's own word, and a 
     broken.io.sendExit = async () => {
         throw new Error("cmux paste timed out");
     };
-    const failed = await restartSession("0199cc33", { ...RESTART, account: "side" }, broken.io);
+    const failed = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: broken.io });
 
     expect(failed).toMatchObject({ outcome: "partial", reason: "quit-failed" });
     expect(failed.notes.join(" ")).toContain("'start' 'side' '--' '--resume'");
@@ -1458,6 +1487,8 @@ test("Claude's prompt is read off the screen: empty, one line, several lines, an
     expect(claudePromptOf(`${rule}\n❯ also the links\n  and the relay\n${rule}\n${status}`)).toEqual({
         text: "also the links\nand the relay",
     });
+    // An indented draft keeps its indent: it is typed back as it stood.
+    expect(claudePromptOf(`${rule}\n❯   return 1\n${rule}\n${status}`)).toEqual({ text: "  return 1" });
     expect(claudePromptOf(` Do you trust this folder?\n ❯ No, exit\n   Yes\n Enter to confirm`)).toBeNull();
     expect(claudePromptOf("➜  app git:(main) ✗ ")).toBeNull();
 });
@@ -1472,6 +1503,14 @@ test("a planned quit note is taken once, within its time", () => {
     expect(takePlannedQuit("claude", id, 2_500)).toBe(false);
     notePlannedQuit("claude", id, 10_000);
     expect(takePlannedQuit("claude", id, 10_000 + PLANNED_QUIT_TTL_MS)).toBe(false);
+
+    // A restart whose exit never went out takes its own note back, and never a newer one.
+    cancelPlannedQuit("claude", id, notePlannedQuit("claude", id, 20_000));
+    expect(takePlannedQuit("claude", id, 20_500)).toBe(false);
+    const older = notePlannedQuit("claude", id, 30_000);
+    notePlannedQuit("claude", id, 30_100);
+    cancelPlannedQuit("claude", id, older);
+    expect(takePlannedQuit("claude", id, 30_200)).toBe(true);
 });
 
 /** The tmux and cmux ends of a session's terminal, each call written down; the agent's pane is %41 on ttys041. */
@@ -1562,4 +1601,137 @@ test("a tmux pane that left its session or now runs another terminal is neither 
         "C-u",
         "Tab",
     ]);
+});
+
+test("an accepted unfinished turn still gets every identity check; only --force skips a recorded one", async () => {
+    const lines = [created({ tmuxSession: "cmux-app-ab12cd", tmuxPane: "%41" })];
+    const turn: TurnLookup = { kind: "read", sessionId: "s-1", state: "RUNNING", error: null };
+    const gone = fake({ lines, turn, tmuxPanes: () => ({ ok: true, items: [] }), forbidIrreversible: true });
+
+    expect((await closeSession("codex-app-ab12cd", { graceMs: 0, allowUnfinishedTurn: true }, gone.io)).reason).toBe(
+        "workspace-moved"
+    );
+    expect(gone.calls).toEqual([]);
+
+    const running = fake({ lines, turn, forbidIrreversible: true });
+    expect((await closeSession("codex-app-ab12cd", { graceMs: 0 }, running.io)).reason).toBe("turn-running");
+
+    const holds = fake({ lines, turn, runningChecks: 1 });
+    expect(
+        (await closeSession("codex-app-ab12cd", { graceMs: 1_000, allowUnfinishedTurn: true }, holds.io)).outcome
+    ).toBe("closed");
+});
+
+test("an unread prompt is no empty prompt: the plan asks to accept it, and a failed read after the clear keys quits nothing", async () => {
+    const unread = restartFake({ running: [true], accounts: ["work"], prompts: [null], forbidIrreversible: true });
+    const { plan } = await inspectRestart({ query: "0199cc33", options: { account: "side" }, io: unread.io });
+
+    expect(plan).toMatchObject({ verdict: "needs-ok", warnings: ["prompt-unread"], draft: null });
+
+    const refused = restartFake({ running: [true], accounts: ["work"], prompts: [null], forbidIrreversible: true });
+    expect(
+        await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: refused.io })
+    ).toMatchObject({ outcome: "refused", reason: "not-accepted" });
+    expect(acted(refused.calls)).toEqual([]);
+
+    // The draft was read and the clear keys went out, then the prompt could not be read: nothing quits.
+    const lost = restartFake({ running: [true], accounts: ["work"], prompts: [{ text: "half a thought" }, null] });
+    const stopped = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, account: "side", accept: new Set<RestartWarning>(["prompt-drafted"]) },
+        io: lost.io,
+    });
+
+    expect(stopped).toMatchObject({ outcome: "refused", reason: "prompt-unread", steps: { exitSent: false } });
+    expect(stopped.notes.join(" ")).toContain("it was: half a thought");
+    expect(acted(lost.calls)).toEqual(["clear-draft"]);
+
+    // Other text than the draft after the clear keys cannot be told from a suggestion: nothing quits either.
+    const other = restartFake({
+        running: [true],
+        accounts: ["work"],
+        prompts: [{ text: "half a thought" }, { text: "half" }],
+    });
+    const kept = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, account: "side", accept: new Set<RestartWarning>(["prompt-drafted"]) },
+        io: other.io,
+    });
+
+    expect(kept).toMatchObject({ outcome: "refused", reason: "prompt-unread" });
+    expect(acted(other.calls)).toEqual(["clear-draft"]);
+});
+
+test("the draft goes back only into an empty prompt, and every end that does not type it back carries its text", async () => {
+    const accept = new Set<RestartWarning>(["prompt-drafted"]);
+    // The resumed session's prompt never reads: nothing is typed, and the report holds the draft.
+    const unread = restartFake({
+        running: QUITS_AND_RESUMES,
+        accounts: ["work", "side"],
+        prompts: [{ text: "also check the links" }, { text: "" }, null],
+    });
+    const partial = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, account: "side", accept },
+        io: unread.io,
+    });
+
+    expect(partial).toMatchObject({ outcome: "partial", steps: { resumed: true, draftRestored: false } });
+    expect(partial.notes.join(" ")).toContain("was not typed back; it was: also check the links");
+    expect(unread.calls.some((call) => call.startsWith("draft "))).toBe(false);
+
+    // The session never runs again: the report names the draft as well.
+    const gone = restartFake({
+        running: [true, false],
+        accounts: ["work"],
+        prompts: [{ text: "also check the links" }, { text: "" }],
+    });
+    const lost = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, account: "side", accept },
+        io: gone.io,
+    });
+
+    expect(lost).toMatchObject({ outcome: "partial", reason: "not-resumed" });
+    expect(lost.notes.join(" ")).toContain("it was: also check the links");
+});
+
+test("the resume command waits for a shell, and only the restarted session counts as resumed", async () => {
+    // The agent quit, but the launcher still owns the terminal: nothing is typed.
+    const held = restartFake({ running: [true, false], accounts: ["work"], ready: [false] });
+    const busy = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: held.io });
+
+    expect(busy).toMatchObject({ outcome: "partial", reason: "tab-busy" });
+    expect(held.calls.some((call) => call.startsWith("type "))).toBe(false);
+
+    // Another session on the same account starts in the tab: it is not the restarted one.
+    const other = restartFake({
+        running: QUITS_AND_RESUMES,
+        accounts: ["work", "side"],
+        sessions: ["0199dd44-0000-7000-8000-000000000009"],
+    });
+    const wrong = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: other.io });
+
+    expect(wrong).toMatchObject({ outcome: "partial", reason: "not-resumed", steps: { resumed: false } });
+    expect(wrong.notes.join(" ")).toContain("session 0199dd44-0000-7000-8000-000000000009");
+});
+
+test("a restart runs only on the session and tab the person confirmed, and one session named twice gets one plan", async () => {
+    const { io, calls } = restartFake({ running: [true], accounts: ["work"], forbidIrreversible: true });
+    const changed = await restartSession({
+        query: "surface:21",
+        options: {
+            ...RESTART,
+            account: "side",
+            expect: { sessionId: "0199dd44-0000-7000-8000-000000000009", surface: "surface:21" },
+        },
+        io,
+    });
+
+    expect(changed).toMatchObject({ outcome: "refused", reason: "session-changed" });
+    expect(acted(calls)).toEqual([]);
+
+    const byId = (await inspectRestart({ query: "0199cc33", options: { account: "side" }, io })).plan;
+    const bySurface = (await inspectRestart({ query: "surface:21", options: { account: "side" }, io })).plan;
+    expect(distinctPlans([byId, bySurface])).toEqual([byId]);
 });

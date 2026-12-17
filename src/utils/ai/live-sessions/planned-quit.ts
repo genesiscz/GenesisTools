@@ -24,9 +24,27 @@ function writeNote(path: string, at: number): void {
  * so the agent's launcher asks nothing when the agent quits: `tools claude run` skips its "switch to another
  * account?" question, which would hold the tab the resume command is typed into.
  */
-export function notePlannedQuit(agent: AccountProviderAlias, sessionId: string, now = Date.now()): void {
+export function notePlannedQuit(agent: AccountProviderAlias, sessionId: string, now = Date.now()): number {
     writeNote(notePath(agent, sessionId), now);
     log.debug({ agent, sessionId }, "a planned quit was noted");
+    return now;
+}
+
+/** Takes back the note written at `notedAt` (a quit that was never sent); a newer note of the session stays. */
+export function cancelPlannedQuit(agent: AccountProviderAlias, sessionId: string, notedAt: number): void {
+    const path = notePath(agent, sessionId);
+
+    try {
+        const parsed: unknown = existsSync(path) ? SafeJSON.parse(readFileSync(path, "utf8"), { strict: true }) : null;
+        const at = typeof parsed === "object" && parsed !== null && "at" in parsed ? Number(parsed.at) : Number.NaN;
+
+        if (at === notedAt) {
+            writeNote(path, 0);
+            log.debug({ agent, sessionId }, "a planned quit note was taken back");
+        }
+    } catch (error) {
+        log.debug({ error, path }, "a planned quit note could not be read; it ages out by itself");
+    }
 }
 
 /** Whether a quit of this session was noted in the last `PLANNED_QUIT_TTL_MS`. The note is used up: a second take is false. */

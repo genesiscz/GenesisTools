@@ -170,6 +170,20 @@ export function agentProcessOnTty(tty: string | null, agent: AccountProviderAlia
     );
 }
 
+/** The session id of the agent on a terminal now, read off its command line (lower-cased); null when none is told. */
+export function agentSessionOnTty(tty: string | null, agent: AccountProviderAlias): string | null {
+    const running = agentProcessOnTty(tty, agent);
+
+    return running?.command ? (agentOfCommand(running.command)?.sessionId ?? null) : null;
+}
+
+/** Whether a shell owns the terminal: this user's only process there is a shell at its prompt (`idleShellTtys`). */
+export function shellReadyOnTty(tty: string | null): boolean {
+    const uid = globalThis.process.getuid?.();
+
+    return tty !== null && uid !== undefined && idleShellTtys(processesOnTty(tty), uid).size > 0;
+}
+
 /**
  * The account the agent on a terminal runs as now, read from its own environment: the launcher sets it there, and a
  * restart onto another account changes it. Null when no agent runs there, or it names none (a keychain login).
