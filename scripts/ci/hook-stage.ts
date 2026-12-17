@@ -294,7 +294,24 @@ function outcomeOf(exitCode: number, timedOut: boolean): CheckOutcome {
     return exitCode === 0 ? { kind: "pass" } : { kind: "fail", exitCode };
 }
 
-/** Runs one child with the decision env, samples its tree when asked, and kills it at the deadline. */
+/**
+ * Signals a stage and every process it started, deepest first. Bun's `kill` reaches the direct child only, so a
+ * compiler a typecheck stage started would run on after the stage was killed.
+ */
+export function signalTree(child: { pid: number; kill(signal: NodeJS.Signals): void }, signal: NodeJS.Signals): void {
+    for (const pid of descendantPids(child.pid).reverse()) {
+        try {
+            // pid-verified: a descendant of our running child, read from the process table just now.
+            process.kill(pid, signal);
+        } catch (error) {
+            log.debug({ error, pid, signal }, "a stage process already ended");
+        }
+    }
+
+    child.kill(signal);
+}
+
+/** Runs one child with the decision env, samples its tree when asked, and kills its whole tree at the deadline. */
 async function spawnStage(input: {
     argv: string[];
     childEnv: Record<string, string>;
@@ -307,15 +324,15 @@ async function spawnStage(input: {
         stdio: ["inherit", "inherit", "inherit"],
         env: { ...env.getProcessEnv(), ...input.childEnv },
     });
-    // The hook's watchdog kills this wrapper; pass the signal on so the stage really stops.
+    // The hook's watchdog kills this wrapper; pass the signal on to the whole stage, so its compiler stops too.
     for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
-        process.on(signal, () => child.kill(signal));
+        process.on(signal, () => signalTree(child, signal));
     }
 
     let timedOut = false;
     const deadline = setTimeout(() => {
         timedOut = true;
-        child.kill("SIGKILL");
+        signalTree(child, "SIGKILL");
     }, STAGE_DEADLINE_MS);
     let peakTreeBytes = 0;
     let peakProcessBytes = 0;

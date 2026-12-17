@@ -16,7 +16,7 @@
         "lint": "bun run lint:biome && bun run lint:rules",
         "check:ui-palette": "bun scripts/check-ui-palette.ts",
         "lint:fix": "biome check --write . && bun scripts/ci/lint-rules.ts",
-        "lint:dashboard": "bun scripts/ci/hook-stage.ts check run.lint-dashboard -- sh -c 'cd src/claude-history-dashboard && biome check .'",
+        "lint:dashboard": "bun scripts/ci/hook-stage.ts check run.lint-dashboard -- sh -c 'cd src/claude-history-dashboard && biome check . \"$@\"' lint-dashboard",
         "install:dashboard-web": "cd src/dashboard && bun install --frozen-lockfile",
         "typecheck:dashboard-web": "cd src/dashboard/apps/web && bun run check-types",
         "test:dashboard-web": "cd src/dashboard/apps/web && bun run test",

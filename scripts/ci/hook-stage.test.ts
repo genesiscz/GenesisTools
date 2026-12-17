@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
 import { GATE_FAMILIES, gateInfo, type PowerInputs, parsePolicy } from "@genesiscz/utils/power";
-import { HOOK_SEQUENCES, heldVerdicts, hookGates, hookSignals, planHook, stageGate } from "./hook-stage";
+import { descendantPids } from "@genesiscz/utils/process/processes";
+import { isProcessAlive } from "@genesiscz/utils/process-alive";
+import { HOOK_SEQUENCES, heldVerdicts, hookGates, hookSignals, planHook, signalTree, stageGate } from "./hook-stage";
 
 const ROOT = join(import.meta.dir, "../..");
 const NOW = 1_765_000_000_000;
@@ -43,6 +45,29 @@ function prePushStages(): string[] {
     const guards = [...hook.matchAll(/^run_guard ([\w-]+) /gm)].map((m) => `guard:${m[1]}`);
     return [...stages, ...guards];
 }
+
+describe("signalTree", () => {
+    test("a deadline kill reaches the processes a stage started, not only the stage", async () => {
+        const child = Bun.spawn(["sh", "-c", "sleep 30 & wait"], {
+            stdio: ["ignore", "ignore", "ignore"],
+            env: process.env,
+        });
+        let started: number[] = [];
+        for (let tries = 0; tries < 100 && started.length === 0; tries++) {
+            await Bun.sleep(20);
+            started = descendantPids(child.pid);
+        }
+
+        expect(started.length).toBeGreaterThan(0);
+        signalTree(child, "SIGKILL");
+        await child.exited;
+        for (let tries = 0; tries < 100 && started.some(isProcessAlive); tries++) {
+            await Bun.sleep(20);
+        }
+
+        expect(started.filter(isProcessAlive)).toEqual([]);
+    });
+});
 
 describe("the hooks and the gate catalog", () => {
     test("every pre-push stage is a catalog member or ungated, and every pre-push gate has a stage", () => {
