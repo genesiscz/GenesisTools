@@ -151,7 +151,7 @@ export function selectReviewQuestions(
 
         const { signature: _signature, ...question } = candidate;
         question.decides = targets.map((item) => item.id);
-        const consequential = consequentialQuestion(question, options.context);
+        const consequential = consequentialQuestion(question, options.context, targets);
         if (question.about === "speaker" && !consequential && lines) {
             const spoken = lines.startingBetween(question.fromSec, question.toSec).filter(({ entry }) => {
                 const start = entry.startSec!;
