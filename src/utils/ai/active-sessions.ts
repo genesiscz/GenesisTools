@@ -2,6 +2,7 @@ import { resolveHistoryProvider } from "@genesiscz/utils/agent-sessions/provider
 import type { AgentSessionAdapter, LastPromptRead } from "@genesiscz/utils/agent-sessions/types";
 import { type ActiveAgentProcess, listActiveAgentProcesses } from "@genesiscz/utils/ai/active-processes";
 import type { AccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-list";
+import { mtimeOf } from "@genesiscz/utils/ai/transcripts/resolve-core";
 import { readSessionCmuxRecords, type SessionCmuxRefs } from "@genesiscz/utils/cmux/session-refs";
 import { cmuxDidNotAnswer, cmuxTreeFromJson, type ParsedCmuxTree, readCmuxTree } from "@genesiscz/utils/cmux/tree-read";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -27,7 +28,10 @@ export interface AgentSessionFacts {
     filePath?: string;
     /** Eligible for cwd inference: recent and from a catalog known not to be truncated. Default true. */
     active?: boolean;
-    /** When the transcript was last written (epoch ms): the last-turn clock where its rows carry no time (Grok). */
+    /**
+     * When the listing saw the transcript last written (epoch ms): the last-turn clock where its rows carry no time
+     * (Grok) and the file cannot be read now.
+     */
     mtimeMs?: number;
 }
 
@@ -477,8 +481,10 @@ export async function listActiveAgentSessions(
         }
 
         const read = lastPromptOf(source.alias, facts.filePath);
-        // Grok's rows carry no time: its clock is when the transcript was last written.
-        tails.set(sessionId, { prompt: read.prompt, lastActivityAt: read.lastActivityAt ?? facts.mtimeMs ?? null });
+        // Grok's rows carry no time: its clock is when the transcript was last written, read now, because the listed
+        // `mtimeMs` comes from the index (`listCached`), which lags a transcript written after its last refresh.
+        const lastActivityAt = read.lastActivityAt ?? (mtimeOf(facts.filePath) || facts.mtimeMs) ?? null;
+        tails.set(sessionId, { prompt: read.prompt, lastActivityAt });
     }
     const surfaceIdByTty = new Map(
         [...cmux.surfaces.ttyBySurfaceId].map(([surfaceId, tty]) => [tty, surfaceId] as const)
