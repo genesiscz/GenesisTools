@@ -13,10 +13,12 @@ import type {
     ItemId,
     ItemPlan,
     OutsideBlocker,
+    PlainFields,
+    PlainFieldsPatch,
     Pointer,
     WaitingFor,
 } from "../model/item";
-import { asItemId, mergeFields } from "../model/item";
+import { asItemId, mergeFields, plainFields } from "../model/item";
 import type {
     CreatedPayload,
     ItemPatch,
@@ -63,7 +65,7 @@ export type WorkCommand =
           verb: "spot";
           title: string;
           type: ItemType;
-          fields: ItemFields;
+          fields: PlainFields;
           severity?: Severity;
           during?: string;
           project?: string;
@@ -79,7 +81,7 @@ export type WorkCommand =
           under?: string;
           for?: string;
           tags?: string[];
-          fields?: ItemFields;
+          fields?: PlainFields;
           wait?: WaitPatch;
           closeCheck?: CloseCheckPatch;
           /** The handler's reading of a review wait's link; the store arms its approved trigger. */
@@ -101,8 +103,8 @@ export type WorkCommand =
           acceptance?: string | null;
           /** The whole new list of tags. */
           tags?: string[];
-          /** A `null` value clears that field. */
-          fields?: ItemFieldsPatch;
+          /** A `null` value clears that field. The wait, the close check and triggers have their own params. */
+          fields?: PlainFieldsPatch;
           /** `null` clears the wait. */
           wait?: WaitPatch | null;
           /** `null` clears the close check. */
@@ -633,7 +635,7 @@ function decideSpot(cmd: Extract<WorkCommand, { verb: "spot" }>, view: StoreView
     }
 
     const id = env.newId();
-    const fields = cleanFields(cmd.fields);
+    const fields = cleanFields(plainFields(cmd.fields));
     const rules = rulesFor(env, cmd.project ?? env.project);
     const route = rules.routeSpotted({
         type: cmd.type,
@@ -735,7 +737,7 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
         title,
         tags: tagsForState(cmd.tags ?? [], "open"),
         fields: cleanFields({
-            ...cmd.fields,
+            ...plainFields(cmd.fields),
             ...(wait.value ? { waitingFor: wait.value } : {}),
             ...(closeCheck.value ? { closeCheck: closeCheck.value } : {}),
             ...(wait.value && reviewTrigger(wait.value, cmd.reviewTarget, 1, env.now).length > 0
@@ -895,7 +897,7 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
           ]
         : held;
     const fields = cleanFields({
-        ...cmd.fields,
+        ...plainFields(cmd.fields),
         ...(wait.value !== undefined ? { waitingFor: wait.value } : {}),
         ...(closeCheck.value !== undefined ? { closeCheck: closeCheck.value } : {}),
         ...(sameDefs(triggers, held) ? {} : { triggers: triggers.length > 0 ? triggers : null }),

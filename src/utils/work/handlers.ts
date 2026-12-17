@@ -377,7 +377,10 @@ function closeCheckPatchOf(p: {
     return Object.keys(patch).length > 0 ? patch : undefined;
 }
 
-/** The longest a triggersRun call checks before it stops starting observes, under the daemon task's 120 s. */
+/**
+ * The time by which the last observe of a triggersRun call must end (each may take OBSERVE_TIMEOUT_MS), leaving 30 s
+ * of the daemon task's 120 s for the firings, the reminders and the notify pass.
+ */
 const TRIGGERS_RUN_DEADLINE_MS = 90_000;
 
 function triggersMissing(verb: string): Reply<never> {
@@ -2436,7 +2439,12 @@ export const workHandlers: WorkHandlers = {
                         url: f.url,
                     })
                 );
-                return reply.ok && reply.data.noop !== true ? "fired" : "gone";
+                // A refused write is no firing: the run keeps the trigger's snapshot and tries again later.
+                if (!reply.ok) {
+                    return "failed";
+                }
+
+                return reply.data.noop !== true ? "fired" : "gone";
             },
         });
         // Reminders (w_q6oyrv10, w_uaw57n2p): the same pass tells due days and old waits, each once, as the trigger actor.

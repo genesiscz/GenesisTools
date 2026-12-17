@@ -14,7 +14,7 @@ import type { CommandRunner } from "@genesiscz/utils/git/origins/types";
 import { logger } from "@genesiscz/utils/logger";
 import { type TextRef, textRefsOf } from "./linkify";
 import type { Change } from "./model/change";
-import type { ShowResult } from "./read";
+import { foldComments, foldProofs, type ShowResult } from "./read";
 import { type NamedRepository, repositoriesOf } from "./repository";
 
 const GIT_TIMEOUT_MS = 5_000;
@@ -217,9 +217,13 @@ export async function resolveTextLinks(options: TextLinkOptions): Promise<Record
     return links;
 }
 
-/** The texts of a log that a reader sees as notes: each comment, and the proof or the reason of each close. */
+/**
+ * The texts of a log that a reader sees as notes: the newest text of each comment that stands, and the newest proof,
+ * the reason and the confirm note of each move. The log is folded first (a folded one folds to itself), so an edited
+ * text counts as it reads now and a deleted comment not at all.
+ */
 export function noteTexts(log: readonly Change[]): string[] {
-    return log.flatMap((change) => {
+    return foldProofs(foldComments([...log])).flatMap((change) => {
         const payload = change.payload !== null && typeof change.payload === "object" ? change.payload : {};
 
         if (change.kind === "commented") {
@@ -232,9 +236,10 @@ export function noteTexts(log: readonly Change[]): string[] {
         }
 
         const why = Reflect.get(payload, "why");
+        const note = Reflect.get(payload, "note");
         const proof = Reflect.get(payload, "proof");
         const said = proof !== null && typeof proof === "object" ? Reflect.get(proof, "text") : undefined;
-        return [why, said].filter((text): text is string => typeof text === "string");
+        return [why, said, note].filter((text): text is string => typeof text === "string");
     });
 }
 
