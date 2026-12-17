@@ -736,6 +736,14 @@ describe("decision store", () => {
         // A real ask below the same label still fires, and a `❓` line counts even when bold.
         expect(decisionQuestion(`${answered}\n\nShould I keep the cache?`)).toBe("Should I keep the cache?");
         expect(decisionQuestion("**❓ DECISION 7: Which store?**")).toBe("**❓ DECISION 7: Which store?**");
+
+        // A label the reply ends on is the ask itself: nothing under it answers it.
+        expect(decisionQuestion("Two ways to go.\n\n**Should I proceed with this decision?**")).toBe(
+            "**Should I proceed with this decision?**"
+        );
+        expect(decisionQuestion("Both are ready.\n\n## Which store should I choose?\n")).toBe(
+            "## Which store should I choose?"
+        );
     });
 
     test("the question nudge is off, allows a turn that logged a decision, warns, or blocks", () => {

@@ -416,4 +416,15 @@ describe("decision messages on the Telegram channel", () => {
             expect(body).toContain(`\n${letter}) `);
         }
     });
+
+    test("options that cannot all fit at the shortest share are counted, and the text never passes the limit", () => {
+        const options = Array.from({ length: 100 }, (_, index) => `${index} ${long(60, "option")}`);
+        const body = fitDecisionText({ head: ["work"], prompt: "Pick one.", options, foot: ["Recommended: a"] }, 4000);
+
+        expect(body.length).toBeLessThanOrEqual(4000);
+        expect(body).toContain("Pick one.");
+        expect(body).toContain("\na) ");
+        expect(body).toMatch(/\n… \d+ more options in the hub\n/);
+        expect(body.endsWith("Recommended: a")).toBe(true);
+    });
 });

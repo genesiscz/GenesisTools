@@ -242,12 +242,12 @@ async function harvestListed({
  * The inbox needs no session-wide turn position, so it never builds or trusts the turn index: on a 2.2 GB transcript a
  * missing or stale index costs more than 60 s of CPU and 11 GB of memory to rebuild (measured 2026-12-09), and the mods
  * kill the call at 20 s before it saves, so every later call started over. A small file, or a window too short for the
- * page, reads the usual way.
+ * page, reads the usual way, still without the index.
  */
 async function newestTurns(resolved: ResolvedTranscript): Promise<TranscriptTurn[]> {
     const tail = await transcriptTailEnvelope(resolved, TAIL_TURNS);
 
-    return (tail ?? (await transcriptEnvelope(resolved, { limit: TAIL_TURNS }))).turns;
+    return (tail ?? (await transcriptEnvelope(resolved, { limit: TAIL_TURNS }, { skipTurnIndex: true }))).turns;
 }
 
 /** Where a session's transcript is when the caller knows it, and what a cursor records of the read. */
@@ -517,9 +517,14 @@ export async function loadInbox({
     deps?: InboxDeps;
 } = {}): Promise<InboxResult> {
     const started = performance.now();
-    const parts = await gatherInbox(hours, deps);
     const itemsSince = itemsInWindow ? Date.now() - hours * 3_600_000 : undefined;
-    const built = buildInbox({ ...parts, kinds: await deps.kinds?.(), unread: deps.unread?.(), itemsSince });
+    const parts = await gatherInbox(hours, deps);
+    const built = buildInbox({
+        ...parts,
+        ...inWindow({ rows: parts.rows, unread: deps.unread?.(), since: itemsSince }),
+        kinds: await deps.kinds?.(),
+        itemsSince,
+    });
     const inbox = built.map((session) => ({
         ...session,
         items: session.items.map((item) =>
@@ -531,6 +536,35 @@ export async function loadInbox({
     log.debug({ hours, ...parts.scanned, waiting: inbox.length, elapsedMs }, "inbox loaded");
 
     return { sessions: inbox, scanned: parts.scanned, elapsedMs, pendingFormIDs };
+}
+
+/**
+ * The rows and unread groups a window (`itemsSince`) can show, so the builder never builds an item only to drop it. A
+ * row's items are asked at or before its last write, and an unread group's newest item is its `at`, so neither test
+ * drops an item the window shows. The decision log itself is still read whole: the harvest's dedupe
+ * (`harvestListed`) must see every stored decision of the listed sessions, or an old one still in a reply is stored
+ * again. The unread read is bounded by its own query (the newest 257 groups).
+ */
+function inWindow({
+    rows,
+    unread,
+    since,
+}: {
+    rows: DecisionRecord[];
+    unread: WidgetInboxGroup[] | undefined;
+    since: number | undefined;
+}): { rows: DecisionRecord[]; unread: WidgetInboxGroup[] | undefined } {
+    if (since === undefined) {
+        return { rows, unread };
+    }
+
+    const lastWrite = (row: DecisionRecord) =>
+        Math.max(Date.parse(row.createdTs ?? row.updatedTs) || 0, Date.parse(row.updatedTs) || 0);
+
+    return {
+        rows: rows.filter((row) => lastWrite(row) >= since),
+        unread: unread?.filter((group) => group.at >= since),
+    };
 }
 
 /** What `loadInbox` reads before it builds: the listed sessions, their scans, the rows, forms and open dialogs. */
