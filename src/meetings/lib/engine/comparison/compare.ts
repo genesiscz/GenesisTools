@@ -1,3 +1,4 @@
+import { serialize } from "node:v8";
 import { mapPool } from "@genesiscz/utils/async";
 import { sha256Json } from "@genesiscz/utils/hash";
 import type { Operation } from "../modes/catalog";
@@ -55,7 +56,8 @@ export async function probe<I, O>({
         }
     }
     const frozen = structuredClone(input);
-    const inputDigest = sha256Json(frozen);
+    // The structured payload preserves typed-array kinds, missing keys and non-JSON values.
+    const inputDigest = Bun.SHA256.hash(serialize(frozen), "hex");
     if (expectedDigest !== undefined && expectedDigest !== inputDigest) {
         throw new Error("wrong input digest");
     }

@@ -101,7 +101,7 @@ export const open = defineMethod({
 export const finish = defineMethod({
     ...meetingFinish,
     name: "finish",
-    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Mode defaults to automatic. Three-pass can return a blind review packet. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, and document {path, digest, version} or packet when available. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> --intent <id> [--mode automatic|three-pass] [--review <file>] --json.`,
+    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Mode defaults to automatic. Three-pass can return a blind review packet. Submit it with a new intent, the same ref and mode, and review {packetId, sourceRevision, observations}. Return one {targetId, answer} per target. An unclear answer is {kind: "unclear"}. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, and document {path, digest, version} or packet when available. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> --intent <id> [--mode automatic|three-pass] [--review <file>] --json.`,
 });
 export const look = defineMethod({
     name: "look",

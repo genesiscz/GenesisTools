@@ -4,14 +4,17 @@ import {
     copyFileSync,
     existsSync,
     lstatSync,
-    mkdirSync,
+    mkdtempSync,
     readFileSync,
     realpathSync,
+    renameSync,
     writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isInsideDir } from "@genesiscz/utils/fs/canonical";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
+import { removeRecursive } from "@genesiscz/utils/fs/remove";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { genesisToolsDir, genesisToolsDirIn } from "@genesiscz/utils/storage/root";
@@ -165,8 +168,7 @@ function plainFile(file: string) {
     return st;
 }
 function within(root: string, file: string) {
-    const rel = relative(root, file);
-    return !isAbsolute(rel) && !rel.startsWith("..");
+    return isInsideDir(root, file);
 }
 export async function inspectInventory(input: string) {
     const source = resolve(input);
@@ -262,35 +264,50 @@ export async function freezeInventory({
     ) {
         throw new Error("unsafe destination");
     }
-    mkdirSync(folder, { mode: 0o700 });
-    const sealed = [];
-    const copied = new Set<string>();
-    for (const row of inspected.files.filter((x) => x.family === family)) {
-        // No adjacent files or embedded meeting paths are ever resolved. All inputs
-        // including media remain private to the scorer until a replay is authorized.
-        const dest = join(folder, row.sha256);
-        if (!copied.has(row.sha256)) {
-            plainFile(row.file);
-            copyFileSync(row.file, dest, constants.COPYFILE_EXCL);
-            chmodSync(dest, 0o400);
-            if ((await sha256FileAsync(dest)) !== row.sha256) {
-                throw new Error("changed during freeze");
-            }
-            copied.add(row.sha256);
-        }
-        const type = row.type === "archived-output" ? row.file.split("/").at(-1) : row.type;
-        sealed.push({ type, role: row.role, sha256: row.sha256, bytes: row.bytes });
+    if (existsSync(folder)) {
+        throw new Error("Archive destination exists");
     }
-    const receipt = {
-        version: 1,
-        checkout: inspected.checkout,
-        inventoryHash: inspected.inventoryHash,
-        group,
-        sealed,
-        scope: "archive-only",
-    };
-    writeReceipt(join(folder, "manifest.json"), receipt);
-    return { files: sealed.length, unique: copied.size, hash: sha256Json(receipt) };
+    const staging = mkdtempSync(`${folder}.partial-`);
+    let published = false;
+    try {
+        const sealed = [];
+        const copied = new Set<string>();
+        for (const row of inspected.files.filter((x) => x.family === family)) {
+            // No adjacent files or embedded meeting paths are ever resolved. All inputs
+            // including media remain private to the scorer until a replay is authorized.
+            const dest = join(staging, row.sha256);
+            if (!copied.has(row.sha256)) {
+                plainFile(row.file);
+                copyFileSync(row.file, dest, constants.COPYFILE_EXCL);
+                chmodSync(dest, 0o400);
+                if ((await sha256FileAsync(dest)) !== row.sha256) {
+                    throw new Error("changed during freeze");
+                }
+                copied.add(row.sha256);
+            }
+            const type = row.type === "archived-output" ? row.file.split("/").at(-1) : row.type;
+            sealed.push({ type, role: row.role, sha256: row.sha256, bytes: row.bytes });
+        }
+        const receipt = {
+            version: 1,
+            checkout: inspected.checkout,
+            inventoryHash: inspected.inventoryHash,
+            group,
+            sealed,
+            scope: "archive-only",
+        };
+        writeReceipt(join(staging, "manifest.json"), receipt);
+        if (existsSync(folder)) {
+            throw new Error("Archive destination was taken");
+        }
+        renameSync(staging, folder);
+        published = true;
+        return { files: sealed.length, unique: copied.size, hash: sha256Json(receipt) };
+    } finally {
+        if (!published) {
+            removeRecursive(staging);
+        }
+    }
 }
 
 export async function readArchive(file: string) {
