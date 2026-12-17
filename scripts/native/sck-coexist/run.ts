@@ -20,6 +20,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { genesisAppLauncher, isRunningUnderGenesisApp } from "@genesiscz/utils/macos/genesis-app";
 import { listProcesses } from "@genesiscz/utils/process/processes";
+import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { formatTable } from "@genesiscz/utils/table";
 import type { Socket } from "bun";
 
@@ -527,7 +528,7 @@ async function runMeetingsRecording(context: ArmContext): Promise<void> {
     let lastPieceAt: number | null = null;
 
     while (Date.now() < deadline) {
-        for (const name of pieceFolders(join(home, ".genesis-tools", "meetings"))) {
+        for (const name of pieceFolders(genesisToolsDirIn(home, "meetings"))) {
             if (!seenPieces.has(name)) {
                 seenPieces.add(name);
                 lastPieceAt = Date.now();
@@ -608,7 +609,7 @@ function axToolCaptures(): Array<{ pid: number; ppid: number; name: string; unti
 /** The capture path the scratch home's recorder logged since `since` (`screen-recorder-session`). */
 function capturePath(home: string, since: number): { path: string } {
     const day = new Date().toLocaleDateString("sv-SE");
-    const file = join(home, ".genesis-tools", "logs", `${day}.log`);
+    const file = genesisToolsDirIn(home, "logs", `${day}.log`);
 
     if (!existsSync(file)) {
         return { path: "no log" };
