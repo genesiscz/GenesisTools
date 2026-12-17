@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { BatterySignal, PowerSnapshot } from "@genesiscz/utils/macos/power";
 import { buildPowerView, parseAssume, toPolicyOp } from "./api";
-import { checkGateKey, gateInfo, listGates } from "./catalog";
+import { BUILTIN_PRESETS, checkGateKey, gateInfo, listGates } from "./catalog";
 import { conditionText } from "./conditions";
 import { decide, describeHold, neededSignals, OUTER_DECISION_TTL_MS } from "./decide";
 import { diffSnapshots, policyThresholds } from "./events";
-import { parseConditionText, parsePolicy, policyRevision, withSeededGates } from "./policy";
+import { parseConditionText, parsePolicy, policyRevision, presetDef, withSeededGates } from "./policy";
 import type { GateOverrides, PowerInputs, PowerPolicy } from "./types";
 
 const NOW = 1_800_000_000_000;
@@ -90,7 +90,7 @@ describe("catalog", () => {
         });
         expect(gateInfo("pre-push.placeholder-check")?.ungated).toContain("personal-data");
         expect(gateInfo("daemon.anything")).toMatchObject({ family: "daemon", domain: "tooling", action: "defer" });
-        expect(gateInfo("daemon.power-sample")?.ungated).not.toBeNull();
+        expect(typeof gateInfo("daemon.power-sample")?.ungated).toBe("string");
         expect(gateInfo("run.test.suite")?.action).toBe("refuse");
         expect(gateInfo("pre-push.nope")).toBeNull();
         expect(gateInfo("nofamily.x")).toBeNull();
@@ -103,6 +103,12 @@ describe("catalog", () => {
         expect(checkGateKey("pre-push.placeholder-check").ok).toBe(false);
         expect(checkGateKey("*").ok).toBe(false);
         expect(checkGateKey("bogus.*").ok).toBe(false);
+        // A closed family's pattern must cover one of its gates; an open family takes any prefix.
+        expect(checkGateKey("pre-push.gaurd.*")).toMatchObject({
+            ok: false,
+            message: expect.stringContaining("covers no"),
+        });
+        expect(checkGateKey("daemon.not-yet.*")).toMatchObject({ ok: true, pattern: true });
     });
 
     test("listGates adds daemon tasks and jobs", () => {
@@ -193,6 +199,56 @@ describe("parsePolicy", () => {
 
         expect(parseConditionText("nope=1").ok).toBe(false);
         expect(parseConditionText("below=150").ok).toBe(false);
+    });
+
+    test("a process name holding | or , round-trips as one name", () => {
+        const condition = { keepAwakeBy: ["Foo|Bar", "a,b", "back\\slash", "Amphetamine"] };
+        const text = conditionText(condition);
+        expect(text).toBe("keep-awake-by=Foo\\|Bar|a\\,b|back\\\\slash|Amphetamine");
+        expect(parseConditionText(text)).toEqual({ ok: true, condition });
+        expect(parseConditionText("on=battery,keep-awake-by=Amphetamine|caffeinate")).toEqual({
+            ok: true,
+            condition: { on: "battery", keepAwakeBy: ["Amphetamine", "caffeinate"] },
+        });
+    });
+
+    test("an empty number and a word that is not true or false are refused", () => {
+        expect(parseConditionText("wall-below=")).toMatchObject({
+            ok: false,
+            message: expect.stringContaining("number"),
+        });
+        expect(parseConditionText("wall-below= ").ok).toBe(false);
+        expect(parseConditionText("wall-below=0")).toEqual({ ok: true, condition: { wallWattsBelow: 0 } });
+        expect(parseConditionText("lid-closed=flase")).toMatchObject({
+            ok: false,
+            message: expect.stringContaining("true or false"),
+        });
+        expect(parseConditionText("lid-closed=false")).toEqual({ ok: true, condition: { lidClosed: false } });
+        expect(parseConditionText("lid-closed")).toEqual({ ok: true, condition: { lidClosed: true } });
+    });
+
+    test("a built-in preset handed out by presetDef or the view is a copy", () => {
+        const def = presetDef({ presets: {} }, "on-battery");
+        if (!def) {
+            throw new Error("on-battery is a built-in preset");
+        }
+
+        def.holdWhen[0].on = "ac";
+        expect(presetDef({ presets: {} }, "on-battery")?.holdWhen).toEqual([{ on: "battery" }]);
+        const view = buildPowerView({
+            inputs: inputsOf(undefined),
+            snapshot: ON_BATTERY_64,
+            gates: [],
+            overrides: NO_OVERRIDES,
+            now: NOW,
+        });
+        const shown = view.presets.find((preset) => preset.name === "on-battery");
+        if (!shown) {
+            throw new Error("the view lists on-battery");
+        }
+
+        shown.def.holdWhen[0].on = "ac";
+        expect(BUILTIN_PRESETS["on-battery"].holdWhen).toEqual([{ on: "battery" }]);
     });
 });
 
@@ -323,8 +379,7 @@ describe("decide", () => {
         ).toMatchObject({ why: { kind: "ungated" } });
         expect(
             decide({ gate: "daemon.power-sample", inputs, snapshot: ON_BATTERY_64, overrides: NO_OVERRIDES, now: NOW })
-                .run
-        ).toBe(true);
+        ).toMatchObject({ run: true, why: { kind: "ungated" } });
         expect(
             decide({ gate: "pre-push.nope", inputs, snapshot: ON_BATTERY_64, overrides: NO_OVERRIDES, now: NOW })
         ).toMatchObject({ why: { kind: "unknown-gate" } });
@@ -477,6 +532,18 @@ describe("events", () => {
                 ["keep-awake", "started", "stopped", "caffeinate"],
             ].map((row) => (row.length === 3 ? [...row, null] : row))
         );
+    });
+
+    test("the thermal state leaving nominal at the same level is one event", () => {
+        const thermal = (nominal: boolean): PowerSnapshot =>
+            snap({ thermal: { ok: true, value: { level: "nominal", cpuSpeedLimit: nominal ? null : 80, nominal } } });
+        const events = diffSnapshots(thermal(true), thermal(false), []).map((event) => [
+            event.kind,
+            event.from,
+            event.to,
+        ]);
+        expect(events).toEqual([["thermal", "nominal", "throttled"]]);
+        expect(diffSnapshots(thermal(true), thermal(true), [])).toEqual([]);
     });
 
     test("thresholds come from every preset and inline rule", () => {

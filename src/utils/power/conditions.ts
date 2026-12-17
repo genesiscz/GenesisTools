@@ -268,6 +268,41 @@ export function conditionSignals(condition: PowerCondition): PowerSignalName[] {
     return [...new Set(conditionKeys(condition).map((key) => CONDITIONS[key].signal))];
 }
 
+/** A list item in the CLI form: a backslash escapes `\`, `,` and `|`, so a name holding them reads back as one name. */
+export function escapeConditionItem(item: string): string {
+    return item.replace(/[\\,|]/g, (char) => `\\${char}`);
+}
+
+/** An escaped list item as the name it stands for. */
+export function unescapeConditionItem(item: string): string {
+    return item.replace(/\\(.)/gs, "$1");
+}
+
+/** Splits the CLI form at each `separator` no backslash escapes; the pieces keep their escapes. */
+export function splitConditionText(text: string, separator: "," | "|"): string[] {
+    const pieces: string[] = [];
+    let current = "";
+    for (let at = 0; at < text.length; at++) {
+        const char = text[at];
+        if (char === "\\" && at + 1 < text.length) {
+            current += char + text[at + 1];
+            at++;
+            continue;
+        }
+
+        if (char === separator) {
+            pieces.push(current);
+            current = "";
+            continue;
+        }
+
+        current += char;
+    }
+
+    pieces.push(current);
+    return pieces;
+}
+
 /** `{ on: "battery", batteryBelow: 90 }` as `on=battery,below=90`: the CLI form of a condition. */
 export function conditionText(condition: PowerCondition): string {
     return conditionKeys(condition)
@@ -278,7 +313,7 @@ export function conditionText(condition: PowerCondition): string {
                 return token;
             }
 
-            return `${token}=${Array.isArray(value) ? value.join("|") : String(value)}`;
+            return `${token}=${Array.isArray(value) ? value.map(escapeConditionItem).join("|") : String(value)}`;
         })
         .join(",");
 }
