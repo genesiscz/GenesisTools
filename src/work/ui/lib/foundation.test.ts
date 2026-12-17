@@ -245,6 +245,25 @@ describe("settings on the server", () => {
         expect(settingsFor(store.get().doc, "infra").density).toBe("comfortable");
     });
 
+    test("a change made while the server's settings are read goes on top of them, and its write sends it", async () => {
+        const server: FakeServer = {
+            hasMethods: true,
+            rev: 4,
+            calls: [],
+            value: { v: 1, global: { detailChildren: { levels: 2, closed: true } }, projects: {} },
+        };
+        globalThis.fetch = fakeFetch(server);
+        const store = createWorkSettingsStore({ call: (m, p) => callWorkLoose(m, p), storage: memoryStorage() });
+        const started = store.start();
+        const wrote = store.update({ detailChildren: { levels: 3, closed: true } }, "global");
+        await started;
+        expect(store.get().doc.global.detailChildren.levels).toBe(3);
+        await wrote;
+        expect(server.calls).toEqual(["uiGet", "uiSet"]);
+        const saved = server.value as { global: { detailChildren: { levels: number } } };
+        expect(saved.global.detailChildren.levels).toBe(3);
+    });
+
     test("a server value wins over the browser's at start", async () => {
         const server: FakeServer = {
             hasMethods: true,

@@ -91,6 +91,11 @@ const WHO: { name: string; who: string | WorkerStampLike; sessions: SessionRow[]
         sessions: SESSIONS,
     },
     {
+        name: "a stamp whose session id is no UUID, before the sessions read ends",
+        who: stamp({ kind: "agent", harness: "codex", sessionId: "s-plain" }),
+        sessions: [],
+    },
+    {
         name: "a stamp without a title that no read knows",
         who: stamp({ kind: "agent", harness: "claude-code", sessionId: UNKNOWN, model: "sonnet" }),
         sessions: [],

@@ -537,11 +537,9 @@ export function createWorkSettingsStore(options: {
     /** The server's revision of "web.settings"; undefined while the server has none. */
     let rev: number | undefined;
     let started: Promise<void> | undefined;
-    let writes: Promise<unknown> = Promise.resolve();
-    /** The last read of the server failed, so nothing can be written to it. */
-    let unread = false;
-    /** The changes whose write has not ended: they go on top of every document that replaces ours meanwhile. */
-    let pending: SettingsChange[] = [];
+    /** The changes made while the server's document was being read: they go on top of it when it comes. */
+    let early: { patch: SettingsPatch; scope: SettingsScope; project?: string }[] | undefined = [];
+    let writes: Promise<void> = Promise.resolve();
     const listeners = new Set<() => void>();
 
     const replay = (base: WebSettingsDoc): WebSettingsDoc =>
@@ -612,13 +610,22 @@ export function createWorkSettingsStore(options: {
                     unread = false;
 
                     if (server === undefined) {
+                        early = undefined;
                         return;
                     }
 
                     rev = server.rev;
-                    // An empty server keeps this browser's values; the first write copies them up.
-                    // A change made while the read ran goes on top of the server's values.
-                    const doc = server.doc === undefined ? state.doc : replay(server.doc);
+                    // An empty server keeps this browser's values; the first write copies them up. A change made
+                    // while the read ran goes on top of the server's values, so the write it queued sends it.
+                    const changes = early ?? [];
+                    early = undefined;
+                    const doc =
+                        server.doc === undefined
+                            ? state.doc
+                            : changes.reduce(
+                                  (base, change) => patchDoc(base, change.patch, change.scope, change.project),
+                                  server.doc
+                              );
                     set({ doc, source: "server" });
 
                     if (server.doc !== undefined) {
@@ -626,9 +633,7 @@ export function createWorkSettingsStore(options: {
                     }
                 },
                 (error: unknown) => {
-                    // The next call reads again.
-                    unread = true;
-                    started = undefined;
+                    early = undefined;
                     console.debug("[work] the server settings could not be read; local ones stay", error);
                 }
             );
@@ -644,8 +649,7 @@ export function createWorkSettingsStore(options: {
             set({ ...state, doc: next });
         },
         update(patch, scope, project) {
-            const change: SettingsChange = { patch, scope, project };
-            pending.push(change);
+            early?.push({ patch, scope, project });
             const doc = patchDoc(state.doc, patch, scope, project);
             set({ ...state, doc });
             keepLocal(doc);

@@ -280,7 +280,8 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
     const shown = useItem(itemRef);
     // The levels below the item are read as soon as the item's read says something hangs below it, before its deferred
     // body draws; a leaf reads no tree.
-    useChildOutline(itemRef, shown.data !== undefined && hangsBelow(shown.data));
+    // keyed by the resolved id, as the Children block keys it, so an alias route ("<handoff>:<slot>") reads it once.
+    useChildOutline(shown.data?.item.id, shown.data !== undefined && hangsBelow(shown.data));
     const inBrowser = useInBrowser();
     const close = onClose ?? noop;
     const data = shown.data;

@@ -186,3 +186,29 @@ export function belowWords(progress: Progress, deep: number | undefined): string
 
     return `${formatCount(progress.total, "item")} in ${where} · ${closed}`;
 }
+
+/** The address keys of the Children block's find: its words, and the item whose block they belong to. */
+const FIND_KEY = "childFind";
+const FIND_OF_KEY = "childFindOf";
+
+/**
+ * The find of `ref`'s Children block that the address keeps; "" when it keeps none, or one of another item (a row
+ * opened from the block drops it, so Back to the parent finds it again). A find of digits only comes back as a number.
+ */
+export function childFindOf(search: Record<string, unknown>, ref: string): string {
+    const text = search[FIND_KEY];
+
+    if (search[FIND_OF_KEY] !== ref) {
+        return "";
+    }
+
+    return typeof text === "string" ? text : typeof text === "number" ? String(text) : "";
+}
+
+/** The address with the find of `ref`'s Children block in it; an empty find takes both keys out. */
+export function withChildFind(search: Record<string, unknown>, ref: string, text: string): Record<string, unknown> {
+    const next: Record<string, unknown> = { ...search };
+    delete next[FIND_KEY];
+    delete next[FIND_OF_KEY];
+    return text === "" ? next : { ...next, [FIND_KEY]: text, [FIND_OF_KEY]: ref };
+}
