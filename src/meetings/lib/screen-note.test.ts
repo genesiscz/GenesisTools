@@ -294,6 +294,65 @@ it("uses fresh stored OCR as spelling evidence once per occurrence and never as 
 
     writeFileSync(join(folder, "frames.jsonl"), index.join("\n"));
     writeFileSync(join(folder, "ocr.jsonl"), ocr);
+    const parts = [
+        {
+            record: "one",
+            title: "First",
+            sourceId: "wisprflow",
+            sourceMeetingId: meeting.sourceMeetingId,
+            zeroAt: at(0),
+            offsetMs: 0,
+            firstLine: 0,
+            endSec: 11.5,
+        },
+        {
+            record: "two",
+            title: "Next",
+            sourceId: "wisprflow",
+            sourceMeetingId: "another",
+            zeroAt: at(14),
+            offsetMs: 14000,
+            firstLine: 2,
+            endSec: 32,
+        },
+    ];
+    const joined = meetingRecordSchema.parse({
+        ...contextRecord,
+        version: 2,
+        join: { version: 2, backup: "backup", at: at(60), parts },
+    });
+    const call = {
+        ...meeting,
+        transcript: meeting.transcript.map((line, i) => ({
+            ...line,
+            sourceMeetingId: i < 2 ? meeting.sourceMeetingId : "another",
+        })),
+    };
+    const joinedRead = (record = joined, source = call) =>
+        loadMeetingContext({ ...options, record, meeting: source, mode: "stored-ocr" });
+    const verified = await joinedRead();
+    expect(verified.screen).toMatchObject({ kind: "ready", frames: 3, unbound: 2 });
+    expect([...new Set(verified.observations.ocr.map((observation) => observation.atSec))]).toEqual([10]);
+    const shiftedPart = structuredClone(joined);
+    shiftedPart.join!.parts[1]!.zeroAt = at(13.875);
+    expect((await joinedRead(shiftedPart)).screen).toMatchObject({ reason: "unverified-clock" });
+    const mixed = structuredClone(call);
+    mixed.transcript[1]!.sourceMeetingId = "another";
+    expect((await joinedRead(joined, mixed)).screen).toMatchObject({ reason: "unverified-clock" });
+    const overlap = structuredClone(joined);
+    overlap.join!.parts[0]!.endSec = 15;
+    expect((await joinedRead(overlap)).screen).toMatchObject({ reason: "unverified-clock" });
+    expect(
+        (
+            await loadMeetingContext({
+                ...options,
+                record: joined,
+                meeting: call,
+                mode: "stored-ocr",
+                transcriptZeroMs: ZERO_MS + 5,
+            })
+        ).screen
+    ).toMatchObject({ reason: "unverified-clock" });
     const shifted = await loadMeetingContext({ ...options, mode: "stored-ocr", transcriptZeroMs: ZERO_MS + 120000 });
     expect(shifted.terms.filter((term) => term.authority === "review" && term.evidence.screen)).toEqual([]);
     writeFileSync(join(folder, "frames.jsonl"), index.slice(2).join("\n"));
