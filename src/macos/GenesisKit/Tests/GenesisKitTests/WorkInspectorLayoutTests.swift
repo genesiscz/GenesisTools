@@ -179,6 +179,8 @@ final class WorkInspectorLayoutTests: XCTestCase {
         XCTAssertEqual(WorkHistoryDay.exact(at(16, 10), now: now, calendar: calendar),
                        "Wednesday 16 December 2026, 10:15 (2 h ago)")
         XCTAssertEqual(WorkHistoryDay.exact(at(1, 8), now: now, calendar: calendar), "Tuesday 1 December 2026, 08:15")
+        XCTAssertEqual(WorkHistoryDay.exact(at(16, 10), now: now, calendar: calendar, withAge: false),
+                       "Wednesday 16 December 2026, 10:15", "a tooltip drawn again only at midnight has no age")
         // Half an hour after the spring change in Prague, 24 hours back lands two days back: Yesterday is the day before.
         let spring = calendar.date(from: DateComponents(year: 2026, month: 3, day: 30, hour: 0, minute: 30)) ?? Date()
         let sunday = calendar.date(from: DateComponents(year: 2026, month: 3, day: 29, hour: 10)) ?? Date()
@@ -187,6 +189,13 @@ final class WorkInspectorLayoutTests: XCTestCase {
         XCTAssertEqual(Calendar.work.identifier, .gregorian)
         XCTAssertNil(WorkMoment("2026-12-18T00:15+00:60", calendar: .work), "a minute of the offset past 59 is no moment")
         XCTAssertNotNil(WorkMoment("2026-12-18T00:15+05:30", calendar: .work))
+        // An offset past the 18 hours of a fixed zone is still the moment it names, never the Mac's local time.
+        XCTAssertEqual(WorkMoment("2026-12-18T00:15+19:00", calendar: .work)?.date,
+                       ISO8601DateFormatter().date(from: "2026-12-17T05:15:00Z"))
+        XCTAssertEqual(WorkMoment("2026-12-18T00:15-05:30", calendar: .work)?.date,
+                       ISO8601DateFormatter().date(from: "2026-12-18T05:45:00Z"))
+        XCTAssertNotNil(WorkMoment("2026-12-18T24:00:00.000Z", calendar: .work), "hour 24 is the midnight that ends the day")
+        XCTAssertNil(WorkMoment("2026-12-18T24:00:00.500Z", calendar: .work), "a fraction after hour 24 is no moment")
 
         let log = #"""
         [{"seq":1,"ts":"2026-12-09T08:00:00.000Z","actor":{"kind":"owner","harness":"web"},"kind":"linked",

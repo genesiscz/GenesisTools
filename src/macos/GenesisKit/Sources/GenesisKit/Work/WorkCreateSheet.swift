@@ -22,6 +22,9 @@ public struct WorkCreateSheet: View {
     @State private var estimate = ""
     @State private var submitting = false
     @State private var failure: String?
+    /// Whether this sheet is still on screen: a create that answers after Esc closed it closes nothing, so a newer
+    /// sheet stays open.
+    @State private var presence = WorkCreatePresence()
     @FocusState private var titleFocused: Bool
 
     /// `drafts` is the screen's drafts store; nil takes the one of `model` (`WorkItemInspectorDrafts.store(for:)`).
@@ -142,10 +145,16 @@ public struct WorkCreateSheet: View {
                     TextField("Title", text: $item.title, prompt: Text("What is to be done"))
                         .focused($titleFocused)
                         .accessibilityIdentifier("work.create.title")
-                    Picker("Project", selection: $item.project) {
+                    // A project picked by hand leaves the parent of the old one behind; Discard of the kept line puts
+                    // back the opening project and parent together, so it goes around this setter.
+                    Picker("Project", selection: Binding(get: { item.project }, set: { project in
+                        guard project != item.project else { return }
+                        item.project = project
+                        item.parent = nil
+                        parentTitle = nil
+                    })) {
                         ForEach(projectChoices, id: \.self) { Text(verbatim: $0).tag($0) }
                     }
-                    .onChange(of: item.project) { item.parent = nil; parentTitle = nil }
                     .accessibilityIdentifier("work.create.project")
                     LabeledContent("Parent") { parentField }
                 }
@@ -199,7 +208,11 @@ public struct WorkCreateSheet: View {
             .padding(.horizontal, 20).padding(.vertical, 14)
         }
         .frame(width: 480, height: 680)
-        .onAppear { titleFocused = true }
+        .onAppear {
+            presence.shown = true
+            titleFocused = true
+        }
+        .onDisappear { presence.shown = false }
         .onChange(of: fields.withoutTime) { keep() }
         // Esc closes and keeps what was typed; Cancel throws it away.
         .onExitCommand(perform: close)
@@ -286,15 +299,24 @@ public struct WorkCreateSheet: View {
         guard !submitting, !title.isEmpty, estimateReadable else { return }
         submitting = true
         failure = nil
+        let sent = fields.withoutTime
+        let presence = presence
         let reason = await model.create(filled)
         submitting = false
         if let reason {
             failure = reason
         } else {
-            drafts.keepCreate(nil)
-            close()
+            // Only the fields this sheet sent leave the drafts: words a newer sheet kept while the create ran stay.
+            if drafts.createDraft.map({ $0.withoutTime == sent }) ?? true { drafts.keepCreate(nil) }
+            if presence.shown { close() }
         }
     }
+}
+
+/// Whether one create sheet is on screen. A reference, so the end of a create that outlived its sheet reads the same
+/// value as the sheet's `onDisappear` wrote.
+@MainActor final class WorkCreatePresence {
+    var shown = false
 }
 
 /// The typed fields of a create sheet that closed without Add or Cancel, kept in the screen's drafts store

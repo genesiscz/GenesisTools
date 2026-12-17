@@ -1068,12 +1068,19 @@ struct WorkInlineText: View {
             editing = false
             return
         }
+        let sent = draft
         saving = true
         Task { @MainActor in
             let saved = await save(text)
             saving = false
             if saved {
-                forget()
+                // A draft typed again while the save ran (the inspector closed and opened again) is newer than the
+                // saved text: it stays.
+                if let ref, let waiting = drafts?.inline(ref, identifier), waiting != sent {
+                    kept = nil
+                } else {
+                    forget()
+                }
                 editing = false
             }
         }

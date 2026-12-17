@@ -445,6 +445,11 @@ public final class WorkScreenModel: ObservableObject {
 
     /// A project opened: its own settings from the saved document at once, then a read of its sessions and the looks.
     private func openedProjectLooks() {
+        // The sessions of another project name nobody here: the rows read without them until this project's read.
+        if sessionsProject != project {
+            sessionsProject = project
+            if !sessions.isEmpty { sessions = [] }
+        }
         updateWebSettings()
         readLooksSoon()
     }

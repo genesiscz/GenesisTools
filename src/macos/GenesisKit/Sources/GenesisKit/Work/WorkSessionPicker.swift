@@ -126,7 +126,10 @@ public struct WorkSessionPicker: View {
         var listed = Set<String>()
         var groups: [Row.Group: [Row]] = [:]
         func key(_ face: WorkSessionFace) -> String {
-            face.kind == .session ? "session " + (face.shortId ?? face.label).lowercased() : face.label.lowercased()
+            // A session by its whole id when it is known, so two sessions that share their first eight characters
+            // both list, as the web's picker keys them.
+            face.kind == .session ? "session " + (face.sessionId ?? face.shortId ?? face.label).lowercased()
+                : face.label.lowercased()
         }
         func add(_ group: Row.Group, _ value: String, _ face: WorkSessionFace) {
             let key = key(face)
