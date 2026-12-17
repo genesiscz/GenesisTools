@@ -5814,7 +5814,8 @@
         "data": {
           "project": "fixture",
           "nodes": [],
-          "truncated": true
+          "truncated": true,
+          "deeper": true
         },
         "diagnostics": [],
         "next": [],
@@ -5943,7 +5944,8 @@
               "triggers": -9007199254740991
             }
           ],
-          "truncated": true
+          "truncated": true,
+          "deeper": true
         },
         "diagnostics": [
           {
@@ -6103,7 +6105,8 @@
               "triggers": -9007199254740991
             }
           ],
-          "truncated": true
+          "truncated": true,
+          "deeper": true
         },
         "diagnostics": [],
         "next": [],
