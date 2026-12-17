@@ -273,8 +273,13 @@ export function parseIoregBattery(text: string): BatterySignal | null {
         return null;
     }
 
+    // No ExternalConnected names no source: null, so the reader asks `pmset -g batt` instead of guessing AC.
     const external = ioregBool(props.get("ExternalConnected"));
-    const source: PowerSource = external === false ? "battery" : "ac";
+    if (external === null) {
+        return null;
+    }
+
+    const source: PowerSource = external ? "ac" : "battery";
     const installed = ioregBool(props.get("BatteryInstalled")) !== false;
     const current = ioregSigned(props.get("CurrentCapacity"));
     const max = ioregSigned(props.get("MaxCapacity"));
@@ -507,36 +512,27 @@ function failed<T>(reason: string): SignalRead<T> {
     return { ok: false, reason };
 }
 
-/** ioreg first (flow, adapter, cycle count); `pmset -g batt` when ioreg fails or lists no battery. */
-export async function readBatterySignal(): Promise<SignalRead<BatterySignal>> {
-    const ioreg = await runPowerCommand(["/usr/sbin/ioreg", "-rn", "AppleSmartBattery"]);
+/**
+ * ioreg first (flow, adapter, cycle count); `pmset -g batt` when ioreg fails or names no source (a desktop Mac lists
+ * no battery, and its pmset names AC). A failed read when neither names the source: never a guessed AC.
+ */
+export async function readBatterySignal(
+    run: (argv: string[]) => Promise<CommandText> = runPowerCommand
+): Promise<SignalRead<BatterySignal>> {
+    const ioreg = await run(["/usr/sbin/ioreg", "-rn", "AppleSmartBattery"]);
     const fromIoreg = ioreg.ok ? parseIoregBattery(ioreg.stdout) : null;
     if (fromIoreg) {
         return { ok: true, value: fromIoreg };
     }
 
-    const pmset = await runPowerCommand(["/usr/bin/pmset", "-g", "batt"]);
+    const pmset = await run(["/usr/bin/pmset", "-g", "batt"]);
     const fromPmset = pmset.ok ? batterySignalFromPmset(pmset.stdout) : null;
     if (fromPmset) {
         return { ok: true, value: fromPmset };
     }
 
-    if (ioreg.ok) {
-        // ioreg answered and lists no battery: a desktop Mac on mains power.
-        return {
-            ok: true,
-            value: {
-                source: "ac",
-                battery: null,
-                adapter: null,
-                flow: { wallWatts: null, systemWatts: null, batteryWatts: null },
-                reader: "ioreg",
-            },
-        };
-    }
-
     logger.warn({ ioreg: ioreg.reason, pmset: pmset.reason || "named no power source" }, "power: no battery reading");
-    return failed(ioreg.reason || pmset.reason || "no power source");
+    return failed(pmset.reason || ioreg.reason || "neither ioreg nor pmset -g batt named the power source");
 }
 
 export async function readLidSignal(): Promise<SignalRead<LidSignal>> {

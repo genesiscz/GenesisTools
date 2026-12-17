@@ -11,6 +11,7 @@ import {
     parsePmsetBatt,
     parsePmsetTherm,
     parsePowerMode,
+    readBatterySignal,
     readPowerSignals,
 } from "@genesiscz/utils/macos/power";
 
@@ -62,6 +63,14 @@ describe("parseIoregBattery", () => {
         });
     });
 
+    test("an entry without ExternalConnected names no source: null, so the reader asks pmset", () => {
+        const text = fixture("ioreg-battery-ac.txt")
+            .split("\n")
+            .filter((line) => !line.includes("ExternalConnected"))
+            .join("\n");
+        expect(parseIoregBattery(text)).toBeNull();
+    });
+
     test("no AppleSmartBattery entry is null", () => {
         expect(parseIoregBattery("")).toBeNull();
         expect(parseIoregBattery("+-o IOPMrootDomain  <class IOPMrootDomain>\n")).toBeNull();
@@ -95,6 +104,25 @@ describe("pmset batt", () => {
             reader: "pmset",
         });
         expect(batterySignalFromPmset(fixture("pmset-batt-ac.txt"))?.battery?.state).toBe("charged");
+    });
+});
+
+describe("readBatterySignal", () => {
+    const ioregWithoutBattery = { ok: true, stdout: "+-o IOPMrootDomain  <class IOPMrootDomain>\n", reason: "" };
+    const isIoreg = (argv: string[]) => argv[0].endsWith("ioreg");
+
+    test("ioreg lists no battery and pmset fails: a failed read, never a guessed AC", async () => {
+        const read = await readBatterySignal(async (argv) =>
+            isIoreg(argv) ? ioregWithoutBattery : { ok: false, stdout: "", reason: "pmset -g batt exited 1" }
+        );
+        expect(read).toEqual({ ok: false, reason: "pmset -g batt exited 1" });
+    });
+
+    test("a desktop Mac: ioreg lists no battery, and pmset names AC", async () => {
+        const read = await readBatterySignal(async (argv) =>
+            isIoreg(argv) ? ioregWithoutBattery : { ok: true, stdout: "Now drawing from 'AC Power'\n", reason: "" }
+        );
+        expect(read).toMatchObject({ ok: true, value: { source: "ac", reader: "pmset" } });
     });
 });
 
