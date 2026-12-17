@@ -8,7 +8,7 @@ import { type Area, type EngineDeps, liveEngineDeps } from "@genesiscz/utils/gen
 import { actionBudgetMs, explainAction, runAreaAction } from "@genesiscz/utils/genesis-tools/actions/run";
 import { createStateStore } from "@genesiscz/utils/genesis-tools/actions/state";
 import { AREAS } from "@genesiscz/utils/genesis-tools/areas";
-import { createRequestJournal } from "@genesiscz/utils/genesis-tools/areas/person/journal";
+import { createRequestJournal, type RequestView } from "@genesiscz/utils/genesis-tools/areas/person/journal";
 import {
     type RequestOutcome,
     requestOutcomeSchema,
@@ -23,7 +23,7 @@ import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { isTestProcess } from "@genesiscz/utils/test-process";
 import { z } from "zod";
 import { personConfigSchema } from "../areas/person/deliveries";
-import { noticeRepeatDue } from "../areas/person/request";
+import { noticesDueTogether, REQUEST_GROUP_NOTICE_ID, requestGroupNotice } from "../areas/person/request";
 import { genesisToolsApi, type serviceMethods } from "./api";
 import { genesisToolsServiceDir, type ServiceDoor, serviceActionDeadlineMs } from "./clients";
 
@@ -262,6 +262,29 @@ export async function startGenesisToolsService(
     let repeating = false;
     /** Aborts when the host stops: a repeat pass then sends and records nothing more, so a new host owns the requests. */
     const stopping = new AbortController();
+    /** One banner for several requests that fall due together; each request counts it as one more showing. */
+    async function notifyTogether(views: RequestView[]): Promise<void> {
+        const result = await runAreaAction(AREAS, "person.notifyGroup", requestGroupNotice(views), deps, {
+            timeoutMs: 15_000,
+            signal: stopping.signal,
+        });
+        if (stopping.signal.aborted || result.status !== "ran") {
+            return;
+        }
+
+        const at = new Date().toISOString();
+        for (const view of views) {
+            if (journal.get(view.id)?.state === "waiting") {
+                journal.append(view.id, {
+                    type: "delivered",
+                    at,
+                    channel: "notification",
+                    noticeId: REQUEST_GROUP_NOTICE_ID,
+                });
+            }
+        }
+    }
+
     async function repeatNotices(): Promise<void> {
         if (repeating || stopping.signal.aborted) {
             return;
@@ -274,13 +297,15 @@ export async function startGenesisToolsService(
                 return;
             }
 
-            for (const view of journal.pending()) {
+            const due = noticesDueTogether(journal.pending(), policy, Date.now());
+            if (policy.grouping === "grouped" && due.length > 1) {
+                await notifyTogether(due);
+                return;
+            }
+
+            for (const view of due) {
                 if (stopping.signal.aborted) {
                     return;
-                }
-
-                if (!noticeRepeatDue(view, policy, Date.now())) {
-                    continue;
                 }
 
                 // An earlier notification of this loop awaited; the request may have been answered or withdrawn since.

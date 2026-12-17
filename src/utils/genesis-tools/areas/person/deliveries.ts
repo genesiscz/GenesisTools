@@ -16,7 +16,12 @@ export const personConfigSchema = z.object({
             repeatAfterMinutes: z.number().min(0).default(30),
             /** How many times an unanswered notification shows again after the first; 0 never shows it again. */
             repeatTimes: z.number().int().min(0).default(2),
+            /**
+             * `grouped`: requests whose notification falls due within a few minutes of each other show as one banner
+             * that names the count and opens their list. `separate`: one banner per request.
+             */
+            grouping: z.enum(["grouped", "separate"]).default("grouped"),
         })
-        .default({ sound: "default", repeatAfterMinutes: 30, repeatTimes: 2 }),
+        .default({ sound: "default", repeatAfterMinutes: 30, repeatTimes: 2, grouping: "grouped" }),
     dialog: z.object({ takesFocus: z.boolean().default(true) }).default({ takesFocus: true }),
 });

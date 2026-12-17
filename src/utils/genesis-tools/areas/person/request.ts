@@ -197,6 +197,110 @@ export function noticeRepeatDue(
     return nowMs - Date.parse(last.at) >= policy.repeatAfterMinutes * 60_000;
 }
 
+/** The id of the one banner that stands for several requests that fall due together: a newer one replaces it. */
+export const REQUEST_GROUP_NOTICE_ID = "genesis-tools-requests";
+
+/** A request whose notification falls due this soon after the first due one shows in the same banner. */
+export const NOTICE_GROUP_WINDOW_MS = 5 * 60_000;
+
+/**
+ * The waiting requests whose notification shows now. With `grouping: "grouped"`, a request that falls due within
+ * NOTICE_GROUP_WINDOW_MS of now comes along with the due ones, so an agent batch (16 meeting notices posted minutes
+ * apart) shows again as one banner, not as one banner per request.
+ */
+export function noticesDueTogether(
+    views: readonly RequestView[],
+    policy: { repeatAfterMinutes: number; repeatTimes: number; grouping: "grouped" | "separate" },
+    nowMs: number
+): RequestView[] {
+    const due = views.filter((view) => noticeRepeatDue(view, policy, nowMs));
+    if (due.length === 0 || policy.grouping !== "grouped") {
+        return due;
+    }
+
+    return views.filter((view) => noticeRepeatDue(view, policy, nowMs + NOTICE_GROUP_WINDOW_MS));
+}
+
+export const requestGroupNoticeSchema = z.object({
+    title: z.string().min(1).max(200),
+    message: z.string().min(1).max(20_000),
+    ids: z.array(z.string().regex(REQUEST_ID_PATTERN)).min(2).max(500),
+});
+export type RequestGroupNotice = z.infer<typeof requestGroupNoticeSchema>;
+export const requestGroupNoticeResultSchema = z.object({ id: z.string() });
+
+/** The kinds of request one group banner names; the rest is "and N more". */
+const GROUP_NOTICE_KINDS = 4;
+
+/** The one banner for several waiting requests: the count in its title, each title (with its count) in its text. */
+export function requestGroupNotice(views: readonly RequestView[]): RequestGroupNotice {
+    const counts = new Map<string, number>();
+    for (const view of views) {
+        counts.set(view.request.title, (counts.get(view.request.title) ?? 0) + 1);
+    }
+
+    const kinds = [...counts].map(([title, count]) => (count > 1 ? `${title} (${count})` : title));
+    const shown = kinds.slice(0, GROUP_NOTICE_KINDS);
+    const more = kinds.length - shown.length;
+    return {
+        title: `${views.length} requests wait for you`,
+        message: [...shown, ...(more > 0 ? [`and ${more} more`] : []), "Click to see the list."].join("\n"),
+        ids: views.map((view) => view.id),
+    };
+}
+
+/** The request window takes at most 40 rows, so the list shows the 40 oldest waiting requests. */
+export const WAITING_LIST_MAX_ROWS = 40;
+
+/**
+ * The list a group banner's click opens: one window with a ticked row per waiting request. Done settles the rows the
+ * person left ticked as done; Not now answers none of them, so each stays waiting.
+ */
+export async function presentWaitingRequests(options: {
+    views: readonly RequestView[];
+    journal: Pick<RequestJournal, "get" | "settle">;
+    show: (request: PersonRequest) => Promise<RequestOutcome>;
+    now?: () => Date;
+}): Promise<{ done: string[]; waiting: string[]; outcome: RequestOutcome | null }> {
+    const waiting = options.views.filter((view) => view.state === "waiting").slice(0, WAITING_LIST_MAX_ROWS);
+    if (waiting.length === 0) {
+        return { done: [], waiting: [], outcome: null };
+    }
+
+    // A request id may be longer than a row id may be, so the rows count.
+    const rowIds = waiting.map((_, index) => `request-${index + 1}`);
+    const outcome = await options.show({
+        kind: "notice",
+        id: "requests:waiting",
+        title: waiting.length === 1 ? "1 request waits for you" : `${waiting.length} requests wait for you`,
+        reason: "Tick the requests you have dealt with and press Done. Not now leaves every one of them waiting.",
+        buttons: { confirm: "Done", decline: "Not now" },
+        rows: waiting.map((view, index) => ({
+            id: rowIds[index],
+            title: view.request.title,
+            detail: view.request.reason.slice(0, 500),
+        })),
+        createdAt: (options.now?.() ?? new Date()).toISOString(),
+    });
+    const ids = waiting.map((view) => view.id);
+    if (outcome.status !== "done") {
+        return { done: [], waiting: ids, outcome };
+    }
+
+    const picked = new Set(outcome.picked ?? rowIds);
+    const done: string[] = [];
+    for (const [index, view] of waiting.entries()) {
+        if (!picked.has(rowIds[index]) || options.journal.get(view.id)?.state !== "waiting") {
+            continue;
+        }
+
+        await options.journal.settle(view.id, "done", null, { via: "request-list", method: "click" });
+        done.push(view.id);
+    }
+
+    return { done, waiting: ids.filter((id) => !done.includes(id)), outcome };
+}
+
 /** The surface that took the request, from the way that ran and what it answered. */
 function deliveredChannel(
     delivery: DeliveryName,

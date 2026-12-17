@@ -42,8 +42,11 @@ import {
     type NoticeInput,
     noticeInputSchema,
     noticeRepeatDue,
+    noticesDueTogether,
     type PersonRequest,
     presentPostedRequest,
+    presentWaitingRequests,
+    requestGroupNotice,
     requestPlainText,
     requestSchema,
     requestWindowDeadline,
@@ -203,6 +206,84 @@ test("an unanswered notification shows again after the interval, at most repeatT
     ).toBe(false);
     const declined: RequestEvent = { type: "declined", at: at(1), via: "fixture", note: "Later" };
     expect(noticeRepeatDue(view(shown(0), declined), policy, minute(600))).toBe(false);
+});
+
+test("requests that fall due within the group window show as one banner that names the count", () => {
+    const at = (minutes: number) => new Date(now().getTime() + minutes * 60_000).toISOString();
+    const notifiedAt = (id: string, title: string, minutes: number): RequestView => {
+        const events: RequestEvent[] = [
+            { type: "posted", at: at(minutes), request: { ...input, id, title, createdAt: at(minutes) }, asker: null },
+            { type: "delivered", at: at(minutes), channel: "notification", noticeId: id },
+        ];
+        const folded = stateOf(events, () => true);
+        if (!folded) {
+            throw new Error("fixture request did not fold");
+        }
+
+        return folded;
+    };
+    const views = [
+        notifiedAt("notice:a", "Meeting words need your review", 0),
+        notifiedAt("notice:b", "Meeting words need your review", 2),
+        notifiedAt("notice:c", "Export complete", 20),
+    ];
+    const policy = { repeatAfterMinutes: 30, repeatTimes: 2 };
+    const ids = (due: RequestView[]) => due.map((view) => view.id);
+    const minute = (minutes: number) => Date.parse(at(minutes));
+
+    expect(ids(noticesDueTogether(views, { ...policy, grouping: "separate" }, minute(30)))).toEqual(["notice:a"]);
+    expect(ids(noticesDueTogether(views, { ...policy, grouping: "grouped" }, minute(30)))).toEqual([
+        "notice:a",
+        "notice:b",
+    ]);
+    expect(noticesDueTogether(views, { ...policy, grouping: "grouped" }, minute(29))).toEqual([]);
+    expect(ids(noticesDueTogether(views, { ...policy, grouping: "grouped" }, minute(50)))).toEqual([
+        "notice:a",
+        "notice:b",
+        "notice:c",
+    ]);
+    expect(requestGroupNotice(views)).toEqual({
+        title: "3 requests wait for you",
+        message: "Meeting words need your review (2)\nExport complete\nClick to see the list.",
+        ids: ["notice:a", "notice:b", "notice:c"],
+    });
+});
+
+test("the list a group banner opens settles only the ticked requests, and Not now leaves every one waiting", async () => {
+    const journal = createRequestJournal({ dir: scratch(), now });
+    await journal.post({ input });
+    await journal.post({ input: { ...input, id: "notice:second", title: "Second notice" } });
+    const shown: PersonRequest[] = [];
+    const notNow = await presentWaitingRequests({
+        views: journal.pending(),
+        journal,
+        show: async (request) => {
+            shown.push(request);
+            return { id: request.id, status: "declined", reason: null };
+        },
+        now,
+    });
+    expect(notNow.done).toEqual([]);
+    expect(journal.pending()).toHaveLength(2);
+    expect(
+        requestSchema
+            .parse(shown[0])
+            .rows?.map((row) => row.title)
+            .sort()
+    ).toEqual(["Export complete", "Second notice"]);
+
+    const views = journal.pending();
+    const secondRow = `request-${views.findIndex((view) => view.id === "notice:second") + 1}`;
+    const ticked = await presentWaitingRequests({
+        views,
+        journal,
+        show: async (request) => ({ id: request.id, status: "done", reason: null, picked: [secondRow] }),
+        now,
+    });
+    expect(ticked.done).toEqual(["notice:second"]);
+    expect(ticked.waiting).toEqual([input.id]);
+    expect(journal.get("notice:second")?.state).toBe("done");
+    expect(journal.get(input.id)?.state).toBe("waiting");
 });
 
 test("a caller deadline returns pending, leaves the request open, and a later answer wakes a waiter", async () => {

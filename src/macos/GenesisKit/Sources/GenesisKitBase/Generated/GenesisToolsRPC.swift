@@ -4147,6 +4147,218 @@ public enum PersonNotifyThenAskResult: Codable, Sendable {
     }
 }
 
+public struct PersonNotifyGroupParams: Codable, Sendable {
+    public var `title`: String
+    public var `message`: String
+    public var `ids`: [String]
+    public init(`title`: String, `message`: String, `ids`: [String]) {
+        self.`title` = `title`
+        self.`message` = `message`
+        self.`ids` = `ids`
+    }
+    private enum CodingKeys: String, CodingKey { case `title`; case `message`; case `ids` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`title` = try box.decode(String.self, forKey: .`title`)
+        self.`message` = try box.decode(String.self, forKey: .`message`)
+        self.`ids` = try box.decode([String].self, forKey: .`ids`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`title`, forKey: .`title`)
+        try box.encode(`message`, forKey: .`message`)
+        try box.encode(`ids`, forKey: .`ids`)
+    }
+}
+
+public enum PersonNotifyGroupResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct PersonNotifyGroupResultOption0Value: Codable, Sendable {
+    public var `id`: String
+    public init(`id`: String) {
+        self.`id` = `id`
+    }
+    private enum CodingKeys: String, CodingKey { case `id` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+    }
+}
+
+public struct PersonNotifyGroupResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct PersonNotifyGroupResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: PersonNotifyGroupResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: PersonNotifyGroupResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(PersonNotifyGroupResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct PersonNotifyGroupResultOption0: Codable, Sendable {
+    public var `status`: PersonNotifyGroupResultOption0Status
+    public var `via`: String
+    public var `value`: PersonNotifyGroupResultOption0Value
+    public var `skipped`: [PersonNotifyGroupResultOption0SkippedItem]
+    public init(`status`: PersonNotifyGroupResultOption0Status, `via`: String, `value`: PersonNotifyGroupResultOption0Value, `skipped`: [PersonNotifyGroupResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(PersonNotifyGroupResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(PersonNotifyGroupResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([PersonNotifyGroupResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum PersonNotifyGroupResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct PersonNotifyGroupResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct PersonNotifyGroupResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: PersonNotifyGroupResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: PersonNotifyGroupResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(PersonNotifyGroupResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct PersonNotifyGroupResultOption1: Codable, Sendable {
+    public var `status`: PersonNotifyGroupResultOption1Status
+    public var `skipped`: [PersonNotifyGroupResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: PersonNotifyGroupResultOption1Status, `skipped`: [PersonNotifyGroupResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(PersonNotifyGroupResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([PersonNotifyGroupResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum PersonNotifyGroupResult: Codable, Sendable {
+    case option0(PersonNotifyGroupResultOption0)
+    case option1(PersonNotifyGroupResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? PersonNotifyGroupResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? PersonNotifyGroupResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No PersonNotifyGroupResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
 public enum PersonAskNowParamsKind: String, Codable, Sendable {
     case value0 = "notice"
 }
@@ -43692,27 +43904,36 @@ public struct ConfigWindowsOpen: Codable, Sendable {
     }
 }
 
+public enum ConfigPersonAreaNotificationGrouping: String, Codable, Sendable {
+    case value0 = "grouped"
+    case value1 = "separate"
+}
+
 public struct ConfigPersonAreaNotification: Codable, Sendable {
     public var `sound`: String?
     public var `repeatAfterMinutes`: Double?
     public var `repeatTimes`: Int?
-    public init(`sound`: String? = nil, `repeatAfterMinutes`: Double? = nil, `repeatTimes`: Int? = nil) {
+    public var `grouping`: ConfigPersonAreaNotificationGrouping?
+    public init(`sound`: String? = nil, `repeatAfterMinutes`: Double? = nil, `repeatTimes`: Int? = nil, `grouping`: ConfigPersonAreaNotificationGrouping? = nil) {
         self.`sound` = `sound`
         self.`repeatAfterMinutes` = `repeatAfterMinutes`
         self.`repeatTimes` = `repeatTimes`
+        self.`grouping` = `grouping`
     }
-    private enum CodingKeys: String, CodingKey { case `sound`; case `repeatAfterMinutes`; case `repeatTimes` }
+    private enum CodingKeys: String, CodingKey { case `sound`; case `repeatAfterMinutes`; case `repeatTimes`; case `grouping` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`sound` = try box.decodeIfPresent(String.self, forKey: .`sound`)
         self.`repeatAfterMinutes` = try box.decodeIfPresent(Double.self, forKey: .`repeatAfterMinutes`)
         self.`repeatTimes` = try box.decodeIfPresent(Int.self, forKey: .`repeatTimes`)
+        self.`grouping` = try box.decodeIfPresent(ConfigPersonAreaNotificationGrouping.self, forKey: .`grouping`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encodeIfPresent(`sound`, forKey: .`sound`)
         try box.encodeIfPresent(`repeatAfterMinutes`, forKey: .`repeatAfterMinutes`)
         try box.encodeIfPresent(`repeatTimes`, forKey: .`repeatTimes`)
+        try box.encodeIfPresent(`grouping`, forKey: .`grouping`)
     }
 }
 
@@ -43997,6 +44218,7 @@ public final class GenesisToolsRPC {
         public func windowNotice(_ params: PersonWindowNoticeParams) async throws -> PersonWindowNoticeResult { try await owner.call("person.windowNotice", params, timeout: 140) }
         public func showWindow(_ params: PersonShowWindowParams) async throws -> PersonShowWindowResult { try await owner.call("person.showWindow", params, timeout: 140) }
         public func notifyThenAsk(_ params: PersonNotifyThenAskParams) async throws -> PersonNotifyThenAskResult { try await owner.call("person.notifyThenAsk", params, timeout: 140) }
+        public func notifyGroup(_ params: PersonNotifyGroupParams) async throws -> PersonNotifyGroupResult { try await owner.call("person.notifyGroup", params, timeout: 140) }
         public func askNow(_ params: PersonAskNowParams) async throws -> PersonAskNowResult { try await owner.call("person.askNow", params, timeout: 140) }
         public func askElseNotify(_ params: PersonAskElseNotifyParams) async throws -> PersonAskElseNotifyResult { try await owner.call("person.askElseNotify", params, timeout: 140) }
     }
@@ -44189,6 +44411,7 @@ public final class GenesisToolsRPC {
         case "person.windowNotice": _ = try decoder.decode(PersonWindowNoticeParams.self, from: params); _ = try decoder.decode(PersonWindowNoticeResult.self, from: result)
         case "person.showWindow": _ = try decoder.decode(PersonShowWindowParams.self, from: params); _ = try decoder.decode(PersonShowWindowResult.self, from: result)
         case "person.notifyThenAsk": _ = try decoder.decode(PersonNotifyThenAskParams.self, from: params); _ = try decoder.decode(PersonNotifyThenAskResult.self, from: result)
+        case "person.notifyGroup": _ = try decoder.decode(PersonNotifyGroupParams.self, from: params); _ = try decoder.decode(PersonNotifyGroupResult.self, from: result)
         case "person.askNow": _ = try decoder.decode(PersonAskNowParams.self, from: params); _ = try decoder.decode(PersonAskNowResult.self, from: result)
         case "person.askElseNotify": _ = try decoder.decode(PersonAskElseNotifyParams.self, from: params); _ = try decoder.decode(PersonAskElseNotifyResult.self, from: result)
         case "terminal.prompt": _ = try decoder.decode(TerminalPromptParams.self, from: params); _ = try decoder.decode(TerminalPromptResult.self, from: result)

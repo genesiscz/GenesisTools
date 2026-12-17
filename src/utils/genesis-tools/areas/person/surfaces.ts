@@ -1,12 +1,17 @@
 import { createInterface } from "node:readline/promises";
 import { env } from "@genesiscz/utils/env";
 import type { ActionContext, Pass } from "@genesiscz/utils/genesis-tools/actions/define";
-import { genesisToolsRequestOpenCommand } from "@genesiscz/utils/genesis-tools/tools/system";
+import {
+    genesisToolsRequestOpenCommand,
+    genesisToolsWaitingRequestsCommand,
+} from "@genesiscz/utils/genesis-tools/tools/system";
 import { out } from "@genesiscz/utils/logger";
 import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
 import { personConfigSchema } from "./deliveries";
 import {
     type PersonRequest,
+    REQUEST_GROUP_NOTICE_ID,
+    type RequestGroupNotice,
     type RequestOutcome,
     requestOutcomeSchema,
     requestPlainText,
@@ -118,6 +123,26 @@ export async function notifyRequest(ctx: RequestContext): Promise<RequestOutcome
     return reply.ok
         ? { id: ctx.args.id, status: "pending", reason: "The notification opens this request when clicked." }
         : ctx.pass(`${reply.error.code}: ${reply.error.message}`);
+}
+
+/** One banner for several waiting requests, under one id so a newer group banner replaces it; a click opens the list. */
+export async function notifyRequestGroup(
+    ctx: ActionContext<RequestGroupNotice, Record<string, unknown>>
+): Promise<{ id: string } | Pass> {
+    refuseHostEffectInTest("request group notification", "Inject a notification sender in tests.");
+    const reply = await ctx.app.rpc(
+        "notify.post",
+        {
+            id: REQUEST_GROUP_NOTICE_ID,
+            title: ctx.args.title,
+            message: ctx.args.message,
+            sound: personConfigSchema.parse(ctx.areaConfig).notification.sound,
+            execute: genesisToolsWaitingRequestsCommand(),
+            genesisHome: env.tools.getHome(),
+        },
+        { timeoutMs: Math.min(ctx.timeoutMs, 10_000) }
+    );
+    return reply.ok ? { id: REQUEST_GROUP_NOTICE_ID } : ctx.pass(`${reply.error.code}: ${reply.error.message}`);
 }
 
 export async function notifyViaChannels(ctx: RequestContext): Promise<RequestOutcome | Pass> {
