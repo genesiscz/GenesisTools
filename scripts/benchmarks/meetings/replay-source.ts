@@ -3,6 +3,7 @@ import { nameKey } from "@genesiscz/utils/meetings/people";
 import { type MeetingRecord, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { roomSeatNames } from "@genesiscz/utils/meetings/seats";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
+import { ownerKey, refused, voiceLibrarySchema } from "@genesiscz/utils/meetings/voice-library";
 import { sourceRefOf } from "../../../src/meetings/lib/sources";
 
 /** Only a blind archive without cached echo can upgrade a previously unknown side. */
@@ -95,4 +96,56 @@ export function blindSourceRecord({
             clock: capture.clock,
         },
     });
+}
+
+/** Conservative replay from the surviving bank. Exclude undated acquisitions, transfers and issue
+ * metadata before the worker starts. A bank from after a refusal cannot recreate an older bank. */
+export function priorHistory(
+    raw: unknown,
+    target: Pick<MeetingRecord, "project" | "start" | "id" | "voiceRootMeeting">,
+    audio: string
+) {
+    const bank = voiceLibrarySchema.parse(raw);
+    const cutoff = Date.parse(target.start);
+    const own = new Set([target.id, target.voiceRootMeeting]);
+    if (
+        !target.project ||
+        !Number.isFinite(cutoff) ||
+        bank.samples.some(
+            (row) =>
+                row.project !== target.project ||
+                own.has(row.meeting) ||
+                own.has(row.source.rootMeeting) ||
+                !(Date.parse(row.confirmedAt) < cutoff) ||
+                row.sourceSha === audio
+        ) ||
+        bank.rejected.some((row) => own.has(row.source.rootMeeting) || !(Date.parse(row.at) < cutoff))
+    ) {
+        throw new Error("The reference archive overlaps the target, project or time boundary");
+    }
+    const receipts = Map.groupBy(
+        bank.receipts.filter((row) => row.kind === "learn" && row.active !== false),
+        (row) => (row.kind === "learn" ? row.id : "")
+    );
+    const samples = bank.samples.filter((sample) => {
+        if (sample.acquiredBy !== "live" || sample.transferred) {
+            return false;
+        }
+        const rows = receipts.get(sample.id),
+            receipt = rows?.[0];
+        return (
+            rows?.length === 1 &&
+            receipt?.kind === "learn" &&
+            receipt.project === sample.project &&
+            receipt.item === sample.question &&
+            ownerKey(sample.owner) === ownerKey(receipt.owner) &&
+            receipt.revision <= bank.revision &&
+            Bun.deepEquals(sample.source, receipt.source) &&
+            !refused(bank, sample.source, sample.owner)
+        );
+    });
+    if (!samples.length) {
+        throw new Error("The reference archive contains no eligible active acquisition");
+    }
+    return voiceLibrarySchema.parse({ ...bank, samples, imports: [], receipts: [] });
 }
