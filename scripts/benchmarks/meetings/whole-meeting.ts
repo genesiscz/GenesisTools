@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
-import { copyFileSync, lstatSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { sha256File } from "@genesiscz/utils/fs/hash";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { readEchoCache } from "@genesiscz/utils/meetings/echo";
-import { nameKey } from "@genesiscz/utils/meetings/people";
+
 import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
-import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+
 import { z } from "zod";
 import type { ModeName } from "../../../src/meetings/lib/engine/modes";
 import { finishMeeting } from "../../../src/meetings/lib/finish";
@@ -20,25 +20,50 @@ import { applySuggestionChanges, SUGGEST_RULES } from "../../../src/meetings/lib
 import { previewSuggestions } from "../../../src/meetings/lib/suggest-run";
 import { observeCall } from "../../../src/meetings/lib/testing/behavior-driver";
 import { readJson, writeReceipt } from "./regression-inputs";
+import { blindSourceRecord, replayLayout } from "./replay-source";
+import { observeSpeakers, publishedActions } from "./whole-observations";
 
-const files = [
+const requiredFiles = [
     "meeting.json",
     "source-copy/meeting.json",
     "source-copy/evidence.json",
     "source-copy/clock.json",
     "recording.ogg",
-    "frames.jsonl",
-    "ocr.jsonl",
+    "energy.bin",
+] as const;
+const screen = ["frames.jsonl", "ocr.jsonl"] as const;
+const allFiles = [
+    "meeting.json",
+    "source-copy/meeting.json",
+    "source-copy/evidence.json",
+    "source-copy/clock.json",
+    "recording.ogg",
+    ...screen,
     "energy.bin",
     "echo.json",
 ] as const;
-const manifest = z.strictObject({
-    version: z.literal(1),
-    role: z.literal("unreviewed-copy"),
-    files: z.record(z.enum(files), z.string().regex(/^[a-f0-9]{64}$/)),
-});
+const sha = z.string().regex(/^[a-f0-9]{64}$/);
+const filesSchema = z.record(z.enum(allFiles), sha);
+const manifest = z.discriminatedUnion("version", [
+    z.strictObject({ version: z.literal(1), role: z.literal("unreviewed-copy"), files: filesSchema }),
+    z.strictObject({
+        version: z.literal(2),
+        role: z.enum(["source-only", "declared-seats"]),
+        files: z.partialRecord(z.enum(allFiles), sha),
+    }),
+]);
 
-function verify(folder: string, file: string, digest: string) {
+function included(pin: z.infer<typeof manifest>) {
+    if (
+        requiredFiles.some((file) => !pin.files[file]) ||
+        Boolean(pin.files["frames.jsonl"]) !== Boolean(pin.files["ocr.jsonl"])
+    ) {
+        throw new Error("Missing required evidence or unpaired capture indexes");
+    }
+    return allFiles.filter((file) => pin.files[file] !== undefined);
+}
+
+function verify({ folder, file, digest }: { folder: string; file: string; digest: string }) {
     const target = join(folder, file);
     const stat = lstatSync(target);
     if (!stat.isFile() || stat.nlink !== 1 || realpathSync(target) !== target || sha256File(target) !== digest) {
@@ -51,10 +76,23 @@ export function stageCase(folder: string, scratch: string) {
     const pin = manifest.parse(readJson(join(folder, "manifest.json")));
     const data = join(scratch, "case");
     mkdirSync(join(data, "source-copy"), { recursive: true, mode: 0o700 });
-    for (const file of files) {
-        verify(folder, file, pin.files[file]);
+    for (const file of included(pin)) {
+        verify({ folder, file, digest: pin.files[file]! });
+        if (pin.version === 2 && file === "meeting.json") {
+            continue;
+        }
         copyFileSync(join(folder, file), join(data, file));
-        verify(data, file, pin.files[file]);
+        verify({ folder: data, file, digest: pin.files[file]! });
+    }
+    if (pin.version === 2) {
+        const original = meetingRecordSchema.parse(readJson(join(folder, "meeting.json")));
+        const ref = sourceRefOf(original);
+        const copy = ref && readSourceCopy(data, "meeting", ref);
+        assert.ok(copy && copy.sha256 === sha256Json(copy.value), "Invalid historical transcript");
+        const blank = blindSourceRecord({ original, source: copy.value, withSeats: pin.role === "declared-seats" });
+        writeReceipt(join(data, "meeting.json"), blank);
+        verify({ folder, file: "meeting.json", digest: pin.files["meeting.json"]! });
+        pin.files["meeting.json"] = sha256File(join(data, "meeting.json"));
     }
     writeReceipt(join(data, "manifest.json"), pin);
     return sha256Json(pin);
@@ -64,8 +102,8 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     const data = join(scratch, "case");
     const pin = manifest.parse(readJson(join(data, "manifest.json")));
     const input = sha256Json(pin);
-    for (const file of files) {
-        verify(data, file, pin.files[file]);
+    for (const file of included(pin)) {
+        verify({ folder: data, file, digest: pin.files[file]! });
     }
     const original = meetingRecordSchema.parse(readJson(join(data, "meeting.json")));
     const ref = sourceRefOf(original);
@@ -76,6 +114,11 @@ export async function replayWhole(scratch: string, mode: ModeName) {
         audio.pieces ||
         original.join ||
         original.items.length ||
+        original.dictionary ||
+        (pin.version === 2 && (original.attendance || original.sections)) ||
+        original.evidence?.voice ||
+        original.voiceRootMeeting ||
+        (pin.role === "source-only" && original.seats) ||
         original.project ||
         Object.keys(original.speakers.labels).length ||
         original.speakers.assignments?.length ||
@@ -102,7 +145,9 @@ export async function replayWhole(scratch: string, mode: ModeName) {
         "frames.jsonl",
         "ocr.jsonl",
     ]) {
-        copyFileSync(join(data, file), join(dir, file));
+        if (!screen.some((key) => key === file) || pin.files["frames.jsonl"]) {
+            copyFileSync(join(data, file), join(dir, file));
+        }
     }
     const path = join(data, "recording.ogg");
     const stat = statSync(path);
@@ -118,21 +163,24 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     });
     writeFileSync(store.path(id), SafeJSON.stringify(record), { mode: 0o600, flag: "wx" });
     copyFileSync(join(data, "energy.bin"), join(dir, "evidence", "energy.bin"));
-    // The exported cache must identify the original media, including its original file stamp.
-    const echo = z
-        .object({ source: z.string() })
-        .passthrough()
-        .parse(readJson(join(data, "echo.json")));
-    const [originalPath, bytes, originalStamp] = z
-        .tuple([z.string(), z.number(), z.number()])
-        .parse(SafeJSON.parse(echo.source, { strict: true }));
-    assert.equal(originalPath, audio.path);
-    assert.equal(bytes, stat.size);
-    assert.ok(originalStamp > 0);
-    const cachePath = join(dir, "evidence", "echo.json");
-    writeReceipt(cachePath, { ...echo, source: SafeJSON.stringify([path, stat.size, stat.mtimeMs]) });
     const layout = record.evidence?.channels?.layout;
-    assert.ok(layout && layout !== "unknown" && (await readEchoCache({ cachePath, audioPath: path, layout })));
+    assert.ok(layout);
+    if (pin.files["echo.json"]) {
+        // The exported cache must identify the original media, including its original file stamp.
+        const echo = z
+            .object({ source: z.string() })
+            .passthrough()
+            .parse(readJson(join(data, "echo.json")));
+        const [originalPath, bytes, originalStamp] = z
+            .tuple([z.string(), z.number(), z.number()])
+            .parse(SafeJSON.parse(echo.source, { strict: true }));
+        assert.equal(originalPath, audio.path);
+        assert.equal(bytes, stat.size);
+        assert.ok(originalStamp > 0);
+        const cachePath = join(dir, "evidence", "echo.json");
+        writeReceipt(cachePath, { ...echo, source: SafeJSON.stringify([path, stat.size, stat.mtimeMs]) });
+        assert.ok(layout !== "unknown" && (await readEchoCache({ cachePath, audioPath: path, layout })));
+    }
     const start = performance.now();
     const before = store.read(id)!;
     const linked = await localCompletionSource(before, store);
@@ -140,12 +188,18 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     const source = await opened.meeting();
     const seconds = (Date.parse(source.end ?? "") - Date.parse(source.start)) / 1000;
     assert.ok(seconds > 0 && source.transcript.length);
-    assert.equal((await opened.energy()).calibration?.layout, layout);
+    const measured = replayLayout(
+        pin.version,
+        layout,
+        (await opened.energy()).calibration?.layout,
+        Boolean(pin.files["echo.json"])
+    );
     const initial = await observeCall({ store, record: before, linked });
     assert.ok(!initial.receipts.length && !initial.samples.length && !initial.questions.length);
     let status: string = "planned";
     let packet: number | undefined;
     let documentBytes: number | undefined;
+    let actions: ReturnType<typeof publishedActions> | undefined;
     let warnings: readonly string[];
     if (mode === "automatic" || mode === "three-pass") {
         const params = { ref: id, mode, intent: crypto.randomUUID() };
@@ -160,6 +214,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
             assert.ok(result.document && result.committed, "No local publication");
             assert.equal(sha256File(result.document.path), result.document.digest);
             documentBytes = statSync(result.document.path).size;
+            actions = publishedActions(readFileSync(result.document.path, "utf8"));
         }
         assert.deepEqual(await finishMeeting(params, { store }), result);
     } else {
@@ -192,47 +247,26 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     );
     assert.equal(initial.lines.length, observed.lines.length);
     for (const file of ["source-copy/meeting.json", "source-copy/evidence.json", "source-copy/clock.json"] as const) {
-        verify(dir, file, pin.files[file]);
+        verify({ folder: dir, file, digest: pin.files[file]! });
     }
     const proposedEdits = observed.lines.filter((l, i) => l.text !== initial.lines[i]?.text).length;
     assert.equal(sha256File(path), audio.sha256);
     const open = observed.questions.filter((q) => q.state === "suggested");
     const count = (kind: string) => observed.lines.filter((l) => l.disposition === kind).length;
-    // Roster ordinals stay within this case. No label, excerpt, transcript or
-    // stable cross-meeting identifier crosses the process boundary.
-    const roster = record.participants.map((p) => nameKey(p.name));
-    const requested = new Set(open.flatMap((q) => q.targets));
-    const lines = new TranscriptLines(source.transcript);
-    const asked = saved.items.filter((item) => item.kind === "speaker-range" && requested.has(item.id));
-    const observations =
-        packet === undefined
-            ? observed.lines.map((row, index) => {
-                  const slot = row.disposition === "supported" && row.name ? roster.indexOf(nameKey(row.name)) : -1;
-                  const assigned = slot >= 0 && roster.lastIndexOf(roster[slot]!) === slot ? slot : null;
-                  return {
-                      index,
-                      from: row.from ?? null,
-                      to: row.to ?? lines.span(index)?.toSec ?? null,
-                      band: row.disposition,
-                      assigned,
-                      requested:
-                          row.evidenceRefs.some((id) => requested.has(id)) ||
-                          asked.some(
-                              (item) =>
-                                  item.kind === "speaker-range" &&
-                                  row.from !== undefined &&
-                                  item.label === source.transcript[index]?.speaker &&
-                                  row.from >= item.fromSec &&
-                                  row.from <= item.toSec
-                          ),
-                  };
-              })
-            : [];
+    const audit = packet === undefined ? await observeSpeakers({ opened, record, saved, observed }) : undefined;
+    const observations = audit?.observations ?? [];
     const usage = process.resourceUsage();
     return {
         version: 1,
         observations,
-        rosterSize: roster.length,
+        rosterSize: record.participants.length,
+        scope: pin.role,
+        channels: measured,
+        storedChannels: layout,
+        actions,
+        ...audit?.summary,
+        echoAvailable: Boolean(pin.files["echo.json"]),
+        screenAvailable: Boolean(pin.files["frames.jsonl"]),
         input,
         mode,
         seconds,
