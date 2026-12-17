@@ -333,16 +333,24 @@ export function selectReviewQuestions(
         for (const id of targetIds) {
             covered.add(id);
         }
-        selected.set(row, priority);
-        if (pendingRows.filter(narrow).length > 0) {
-            // A question that lost a target may now rank below one it was ahead of.
-            pendingRows.sort(byRank);
+        // A previous question can consume the occurrence that supplied this clip.
+        const ranges = targetIds.flatMap((id) => reviewTargetBounds(byId.get(id)!, question) ?? []);
+        const prior = evidence.representative;
+        if (
+            prior &&
+            ranges.length &&
+            !ranges.some((r) => r.fromSec < prior.toSec && (r.toSec > prior.fromSec || r.fromSec === prior.fromSec))
+        ) {
+            const fresh = ranges.find((r) => r.toSec > r.fromSec);
+            delete question.clip;
+            delete evidence.representative;
+            delete evidence.context;
+            if (fresh) {
+                evidence.representative = { fromSec: fresh.fromSec, toSec: Math.min(fresh.toSec, fresh.fromSec + 8) };
+                question.fromSec = Math.min(...ranges.map((r) => r.fromSec));
+                question.toSec = Math.max(...ranges.map((r) => r.toSec));
+            }
         }
-    }
-
-    // Finalize every contrary clip before giving any other question a reference to it.
-    for (const [{ question, evidence, cluster, hypothesis }, priority] of selected) {
-        const targetIds = question.decides;
         const contrary = (cluster ? byCluster.get(cluster) : undefined)?.find(
             (entry) =>
                 entry.question.decides.length > 0 &&

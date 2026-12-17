@@ -177,6 +177,20 @@ describe("optional review policy", () => {
         ...extra,
     });
 
+    test("a second question plays a remaining target when a higher-priority question consumed its clip", async () => {
+        const { meeting } = await fixture([speaker("i1", 10, "Alice Example"), speaker("i2", 30, "Bob Example")]);
+        const selected = selectReviewQuestions(
+            [
+                candidate("i1", 10, { evidence: { consequential: true } }),
+                candidate("i1", 10, { toSec: 34, decides: ["i1", "i2"] }),
+            ],
+            meeting.items
+        );
+        expect(selected.questions.map((q) => q.decides)).toEqual([["i1"], ["i2"]]);
+        expect(selected.questions[1]?.clip).toEqual({ fromSec: 30, toSec: 34 });
+        expect(selected.questions[1]?.evidence?.review).toMatchObject({ representative: { fromSec: 30, toSec: 34 } });
+    });
+
     test("one shared budget keeps a disputed owner, deduplicates a passage, and retains contradictory work", async () => {
         const easy = Array.from({ length: 298 }, (_, index) => speaker(`i${index + 1}`, 10, "Alice Example"));
         const { meeting } = await fixture([

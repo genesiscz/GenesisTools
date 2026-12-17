@@ -411,6 +411,14 @@ describe("speaker answers and their project voice prints", () => {
             await fx.journal.apply({ ...request, action: { kind: "confirm", items: ["i2"], speaker: "Bob Example" } })
         ).entry!;
         expect(current().map((row) => row.disposition)).toEqual(["disputed", "disputed"]);
+        const live = fx.store.read(meeting)!.items.filter((item) => item.id === "i1");
+        expect(
+            authorityAt({
+                journal: fx.journal.read(meeting),
+                asOf: now,
+                liveItems: new Map([[meeting, new Map(live.map((item) => [item.id, item]))]]),
+            })
+        ).toEqual(past);
         expect(past[0]?.disposition).toBe("confirmed");
         await fx.journal.revert({ meeting, token: b.token, actor: person });
         expect(current()).toEqual(past);

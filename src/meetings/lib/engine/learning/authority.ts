@@ -129,8 +129,11 @@ export function authorityAt(input: AuthorityInput): DecisionClaim[] {
                     continue;
                 }
                 seen.add(id);
-                const live = input.liveItems?.get(meeting)?.get(id);
-                if (!after || after.status === "suggested" || (input.liveItems && !sameDecision(live, after))) {
+                if (
+                    !after ||
+                    after.status === "suggested" ||
+                    (input.liveItems && !isDeepStrictEqual(input.liveItems.get(meeting)?.get(id), after))
+                ) {
                     continue;
                 }
                 const entry = after.decision ? byToken.get(after.decision.token) : undefined;
