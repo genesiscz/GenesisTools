@@ -705,6 +705,13 @@ function closingLine(line: string): boolean {
 }
 
 describe("renderMarkdown", () => {
+    it("keeps a blank line between an item's paragraphs, and a task's box beside its text", () => {
+        expect(stripAnsi(renderMarkdown("- First.\n\n  Second."))).toBe("- First.\n\n  Second.");
+        expect(stripAnsi(renderMarkdown("- [x] Done\n- [ ] Todo\n  - nested"))).toBe(
+            "- [x] Done\n- [ ] Todo\n  - nested"
+        );
+    });
+
     it("renders a reply with a nested list instead of falling back to raw markdown", () => {
         const shown = stripAnsi(
             renderMarkdown(

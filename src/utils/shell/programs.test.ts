@@ -36,6 +36,9 @@ describe("isInteractiveShellCommand", () => {
             "bash --login -i",
             "bash -o vi",
             "bash --rcfile /tmp/rc",
+            // `-s` reads stdin: the words after the options are positional parameters, not a script.
+            "bash -is -- fixture",
+            "bash -s fixture",
         ]) {
             expect({ command, stays: isInteractiveShellCommand(command) }).toEqual({ command, stays: true });
         }
@@ -50,6 +53,7 @@ describe("isInteractiveShellCommand", () => {
             "bash --rcfile /tmp/rc /Users/alice/bin/script.sh",
             "bash -o vi script.sh",
             "sh -- script.sh",
+            "bash -- script.sh",
             "fish --command=ls",
         ]) {
             expect({ command, byName: isShellProgram(command), stays: isInteractiveShellCommand(command) }).toEqual({
