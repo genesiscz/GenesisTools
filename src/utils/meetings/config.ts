@@ -8,7 +8,7 @@ import {
     NEVER_CAPTURE_ACTIONS,
 } from "@genesiscz/utils/screen-recorder/capture-blockers";
 import { AUDIO_SOURCES, OCR_REGIONS } from "@genesiscz/utils/screen-recorder/control";
-import { FRAME_RECORDER_IDS, type FrameRecorderId } from "@genesiscz/utils/screen-recorder/types";
+import { FRAME_RECORDER_IDS, type FrameRecorderId, MAX_CAPTURE_SECONDS } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import {
     type AbbrExpansion,
@@ -151,6 +151,12 @@ const captureSchema = z.object({
      * moves with the focus; `all` records every connected display at once, one capture each.
      */
     displays: displayPolicySchema.default("follow-focus"),
+    /**
+     * A recording runs in pieces of this many seconds: a piece's frames, OCR rows and sound are saved when it ends,
+     * and the displays are read again. With an ax-tool that keeps its stream across pieces (`--until-stop`) a piece
+     * ends without a stream stop; with an older one every piece is a capture of its own.
+     */
+    pieceSec: z.number().int().min(5).max(MAX_CAPTURE_SECONDS).default(30),
     /** Frames per second while the screen changes. */
     activeFps: z.number().positive().default(1),
     /** Frames per second while it does not. */

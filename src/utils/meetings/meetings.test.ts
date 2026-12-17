@@ -251,6 +251,15 @@ describe("meetings config", () => {
         expect(() => meetingsConfigSchema.parse({ global: { capture: { ocr: { region: "crop" } } } })).toThrow();
     });
 
+    test("a recording's piece length defaults to 30 s and stays within one capture's 5 to 180 s", () => {
+        expect(meetingsConfigSchema.parse({}).global.capture.pieceSec).toBe(30);
+        expect(meetingsConfigSchema.parse({ global: { capture: { pieceSec: 10 } } }).global.capture.pieceSec).toBe(10);
+
+        for (const pieceSec of [4, 181, 10.5]) {
+            expect(meetingsConfigSchema.safeParse({ global: { capture: { pieceSec } } }).success).toBe(false);
+        }
+    });
+
     const shipped = (code: string) => ({
         sounds: [...FILLER_WORDS[code].sounds],
         words: [...FILLER_WORDS[code].words],

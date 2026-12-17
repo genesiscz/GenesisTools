@@ -67,7 +67,8 @@ async function drained(text: Promise<string>): Promise<string> {
  */
 export async function runCaptureProcess(options: {
     argv: string[];
-    timeoutMs: number;
+    /** Past this the capture is stopped as hung; without it, it runs until it ends or `signal` stops it. */
+    timeoutMs?: number;
     signal?: AbortSignal;
     /** Default: the GenesisTools.app launcher. */
     launch?: (argv: string[]) => string[];
@@ -75,6 +76,8 @@ export async function runCaptureProcess(options: {
     onStderrLine?: (line: string) => void;
     /** Keeps stdin open and hands over a writer for it; stdin closes when the process ends. */
     onStdin?: (write: (text: string) => void) => void;
+    /** The id of the process it started. */
+    onSpawn?: (pid: number) => void;
 }): Promise<CaptureProcessResult> {
     const launch = options.launch ?? wrapWithGenesisApp;
     const proc = Bun.spawn(launch(options.argv), {
@@ -84,6 +87,7 @@ export async function runCaptureProcess(options: {
     });
     const stdout = new Response(proc.stdout).text();
     const stderr = readLines(proc.stderr, options.onStderrLine);
+    options.onSpawn?.(proc.pid);
 
     if (options.onStdin && proc.stdin) {
         const sink = proc.stdin;
@@ -115,11 +119,14 @@ export async function runCaptureProcess(options: {
         aborted = true;
         stop();
     };
-    const deadline = setTimeout(() => {
-        timedOut = true;
-        log.warn({ argv: options.argv, timeoutMs: options.timeoutMs }, "capture hung past its deadline");
-        stop();
-    }, options.timeoutMs);
+    const deadline =
+        options.timeoutMs === undefined
+            ? undefined
+            : setTimeout(() => {
+                  timedOut = true;
+                  log.warn({ argv: options.argv, timeoutMs: options.timeoutMs }, "capture hung past its deadline");
+                  stop();
+              }, options.timeoutMs);
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
     if (options.signal?.aborted) {

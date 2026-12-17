@@ -29,8 +29,6 @@ import { frameFiles } from "./frame-index";
 
 export const { log } = logger.scoped("meetings-recorder");
 
-/** One capture runs at most 180 s; shorter pieces also re-read the displays sooner. */
-const CHUNK_SEC = 30;
 /**
  * Consecutive pieces in which every capture failed, after which the recorder gives up on a refused permission, or
  * says once that the capture keeps failing and goes on trying (`captureKeepsTrying`).
@@ -231,7 +229,7 @@ export function defaultDeps(capture: MeetingsConfig["global"]["capture"]): Omit<
                 log.warn({ err }, "notification failed")
             );
         },
-        pieceSec: CHUNK_SEC,
+        pieceSec: capture.pieceSec,
         failurePauseMs: FAILURE_PAUSE_MS,
     };
 }
