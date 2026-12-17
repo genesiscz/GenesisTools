@@ -11838,7 +11838,8 @@
           "type": "delivered",
           "at": "2026-11-17T12:00:00.000Z",
           "channel": "dialog",
-          "noticeId": "fixture"
+          "noticeId": "fixture",
+          "queued": true
         }
       ],
       "outcome": {
@@ -11937,7 +11938,8 @@
           "type": "delivered",
           "at": "2026-11-17T12:00:00.000Z",
           "channel": "dialog",
-          "noticeId": null
+          "noticeId": null,
+          "queued": true
         }
       ],
       "outcome": {
@@ -13320,7 +13322,8 @@
           "type": "delivered",
           "at": "2026-11-17T12:00:00.000Z",
           "channel": "dialog",
-          "noticeId": "fixture"
+          "noticeId": "fixture",
+          "queued": true
         }
       ],
       "outcome": {
@@ -13387,7 +13390,8 @@
           "type": "delivered",
           "at": "2026-11-17T12:00:00.000Z",
           "channel": "dialog",
-          "noticeId": null
+          "noticeId": null,
+          "queued": true
         }
       ],
       "outcome": {
@@ -14505,7 +14509,8 @@
             "type": "delivered",
             "at": "2026-11-17T12:00:00.000Z",
             "channel": "dialog",
-            "noticeId": "fixture"
+            "noticeId": "fixture",
+            "queued": true
           }
         ],
         "outcome": {
@@ -14574,7 +14579,8 @@
             "type": "delivered",
             "at": "2026-11-17T12:00:00.000Z",
             "channel": "dialog",
-            "noticeId": null
+            "noticeId": null,
+            "queued": true
           }
         ],
         "outcome": {

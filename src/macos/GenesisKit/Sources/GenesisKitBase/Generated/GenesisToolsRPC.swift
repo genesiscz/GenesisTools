@@ -21474,19 +21474,22 @@ public struct RequestsPostResultEventsItemOption1: Codable, Sendable {
     public var `at`: String
     public var `channel`: RequestsPostResultEventsItemOption1Channel
     public var `noticeId`: String?
-    public init(`type`: RequestsPostResultEventsItemOption1Type, `at`: String, `channel`: RequestsPostResultEventsItemOption1Channel, `noticeId`: String? = nil) {
+    public var `queued`: Bool?
+    public init(`type`: RequestsPostResultEventsItemOption1Type, `at`: String, `channel`: RequestsPostResultEventsItemOption1Channel, `noticeId`: String? = nil, `queued`: Bool? = nil) {
         self.`type` = `type`
         self.`at` = `at`
         self.`channel` = `channel`
         self.`noticeId` = `noticeId`
+        self.`queued` = `queued`
     }
-    private enum CodingKeys: String, CodingKey { case `type`; case `at`; case `channel`; case `noticeId` }
+    private enum CodingKeys: String, CodingKey { case `type`; case `at`; case `channel`; case `noticeId`; case `queued` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`type` = try box.decode(RequestsPostResultEventsItemOption1Type.self, forKey: .`type`)
         self.`at` = try box.decode(String.self, forKey: .`at`)
         self.`channel` = try box.decode(RequestsPostResultEventsItemOption1Channel.self, forKey: .`channel`)
         self.`noticeId` = try box.decode(String?.self, forKey: .`noticeId`)
+        self.`queued` = try box.decodeIfPresent(Bool.self, forKey: .`queued`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -21494,6 +21497,7 @@ public struct RequestsPostResultEventsItemOption1: Codable, Sendable {
         try box.encode(`at`, forKey: .`at`)
         try box.encode(`channel`, forKey: .`channel`)
         try box.encode(`noticeId`, forKey: .`noticeId`)
+        try box.encodeIfPresent(`queued`, forKey: .`queued`)
     }
 }
 
@@ -22640,19 +22644,22 @@ public struct RequestsGetResultEventsItemOption1: Codable, Sendable {
     public var `at`: String
     public var `channel`: RequestsGetResultEventsItemOption1Channel
     public var `noticeId`: String?
-    public init(`type`: RequestsGetResultEventsItemOption1Type, `at`: String, `channel`: RequestsGetResultEventsItemOption1Channel, `noticeId`: String? = nil) {
+    public var `queued`: Bool?
+    public init(`type`: RequestsGetResultEventsItemOption1Type, `at`: String, `channel`: RequestsGetResultEventsItemOption1Channel, `noticeId`: String? = nil, `queued`: Bool? = nil) {
         self.`type` = `type`
         self.`at` = `at`
         self.`channel` = `channel`
         self.`noticeId` = `noticeId`
+        self.`queued` = `queued`
     }
-    private enum CodingKeys: String, CodingKey { case `type`; case `at`; case `channel`; case `noticeId` }
+    private enum CodingKeys: String, CodingKey { case `type`; case `at`; case `channel`; case `noticeId`; case `queued` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`type` = try box.decode(RequestsGetResultEventsItemOption1Type.self, forKey: .`type`)
         self.`at` = try box.decode(String.self, forKey: .`at`)
         self.`channel` = try box.decode(RequestsGetResultEventsItemOption1Channel.self, forKey: .`channel`)
         self.`noticeId` = try box.decode(String?.self, forKey: .`noticeId`)
+        self.`queued` = try box.decodeIfPresent(Bool.self, forKey: .`queued`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -22660,6 +22667,7 @@ public struct RequestsGetResultEventsItemOption1: Codable, Sendable {
         try box.encode(`at`, forKey: .`at`)
         try box.encode(`channel`, forKey: .`channel`)
         try box.encode(`noticeId`, forKey: .`noticeId`)
+        try box.encodeIfPresent(`queued`, forKey: .`queued`)
     }
 }
 
@@ -23806,19 +23814,22 @@ public struct RequestsListResultItemEventsItemOption1: Codable, Sendable {
     public var `at`: String
     public var `channel`: RequestsListResultItemEventsItemOption1Channel
     public var `noticeId`: String?
-    public init(`type`: RequestsListResultItemEventsItemOption1Type, `at`: String, `channel`: RequestsListResultItemEventsItemOption1Channel, `noticeId`: String? = nil) {
+    public var `queued`: Bool?
+    public init(`type`: RequestsListResultItemEventsItemOption1Type, `at`: String, `channel`: RequestsListResultItemEventsItemOption1Channel, `noticeId`: String? = nil, `queued`: Bool? = nil) {
         self.`type` = `type`
         self.`at` = `at`
         self.`channel` = `channel`
         self.`noticeId` = `noticeId`
+        self.`queued` = `queued`
     }
-    private enum CodingKeys: String, CodingKey { case `type`; case `at`; case `channel`; case `noticeId` }
+    private enum CodingKeys: String, CodingKey { case `type`; case `at`; case `channel`; case `noticeId`; case `queued` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`type` = try box.decode(RequestsListResultItemEventsItemOption1Type.self, forKey: .`type`)
         self.`at` = try box.decode(String.self, forKey: .`at`)
         self.`channel` = try box.decode(RequestsListResultItemEventsItemOption1Channel.self, forKey: .`channel`)
         self.`noticeId` = try box.decode(String?.self, forKey: .`noticeId`)
+        self.`queued` = try box.decodeIfPresent(Bool.self, forKey: .`queued`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -23826,6 +23837,7 @@ public struct RequestsListResultItemEventsItemOption1: Codable, Sendable {
         try box.encode(`at`, forKey: .`at`)
         try box.encode(`channel`, forKey: .`channel`)
         try box.encode(`noticeId`, forKey: .`noticeId`)
+        try box.encodeIfPresent(`queued`, forKey: .`queued`)
     }
 }
 
@@ -26008,19 +26020,22 @@ public struct RequestChangedEventEventsItemOption1: Codable, Sendable {
     public var `at`: String
     public var `channel`: RequestChangedEventEventsItemOption1Channel
     public var `noticeId`: String?
-    public init(`type`: RequestChangedEventEventsItemOption1Type, `at`: String, `channel`: RequestChangedEventEventsItemOption1Channel, `noticeId`: String? = nil) {
+    public var `queued`: Bool?
+    public init(`type`: RequestChangedEventEventsItemOption1Type, `at`: String, `channel`: RequestChangedEventEventsItemOption1Channel, `noticeId`: String? = nil, `queued`: Bool? = nil) {
         self.`type` = `type`
         self.`at` = `at`
         self.`channel` = `channel`
         self.`noticeId` = `noticeId`
+        self.`queued` = `queued`
     }
-    private enum CodingKeys: String, CodingKey { case `type`; case `at`; case `channel`; case `noticeId` }
+    private enum CodingKeys: String, CodingKey { case `type`; case `at`; case `channel`; case `noticeId`; case `queued` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`type` = try box.decode(RequestChangedEventEventsItemOption1Type.self, forKey: .`type`)
         self.`at` = try box.decode(String.self, forKey: .`at`)
         self.`channel` = try box.decode(RequestChangedEventEventsItemOption1Channel.self, forKey: .`channel`)
         self.`noticeId` = try box.decode(String?.self, forKey: .`noticeId`)
+        self.`queued` = try box.decodeIfPresent(Bool.self, forKey: .`queued`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -26028,6 +26043,7 @@ public struct RequestChangedEventEventsItemOption1: Codable, Sendable {
         try box.encode(`at`, forKey: .`at`)
         try box.encode(`channel`, forKey: .`channel`)
         try box.encode(`noticeId`, forKey: .`noticeId`)
+        try box.encodeIfPresent(`queued`, forKey: .`queued`)
     }
 }
 

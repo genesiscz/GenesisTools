@@ -10,6 +10,7 @@ import { logger, out } from "@genesiscz/utils/logger";
 import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
 import { personConfigSchema } from "./deliveries";
 import {
+    NOTICE_QUEUED_VIA,
     noticeQueuedSchema,
     type PersonRequest,
     REQUEST_GROUP_NOTICE_ID,
@@ -136,6 +137,7 @@ export async function notifyRequest(ctx: RequestContext): Promise<RequestOutcome
             id: ctx.args.id,
             status: "pending",
             reason: "The GenesisTools service shows this notification with the requests that come with it.",
+            via: NOTICE_QUEUED_VIA,
         };
     }
 
@@ -180,9 +182,10 @@ export async function notifyRequestGroup(
         return ctx.pass(`${reply.error.code}: ${reply.error.message}`);
     }
 
+    // A request may carry the group banner's own id; removing it would take away the banner just posted.
     const removed = await ctx.app.rpc(
         "notify.remove",
-        { ids: ctx.args.ids },
+        { ids: ctx.args.ids.filter((id) => id !== REQUEST_GROUP_NOTICE_ID) },
         { timeoutMs: Math.min(ctx.timeoutMs, 10_000) }
     );
     if (!removed.ok) {
