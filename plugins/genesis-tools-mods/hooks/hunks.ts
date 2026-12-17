@@ -171,19 +171,39 @@ function applyHunk(entries: Entry[], start: number, lines: readonly string[]): b
 }
 
 /**
- * The lines with each block of changes in the usual order, removed lines then added ones. A block that removes and
- * adds the same lines (a change a later step took back) is no change.
+ * The lines with each block of changes in the usual order, removed lines then added ones. Lines a block removes and
+ * adds back at its start or its end (a change a later step took back) are unchanged lines; a block that adds back all
+ * it removed is no change.
  */
 function settled(run: readonly Line[]): Line[] {
     const lines: Line[] = [];
     let block: Line[] = [];
+    const unchanged = (from: readonly Line[]): Line[] => from.map((line): Line => ({ mark: " ", text: line.text }));
     const close = (): void => {
         const removed = block.filter((line) => line.mark === "-");
         const added = block.filter((line) => line.mark === "+");
-        const same =
-            removed.length === added.length && removed.every((line, index) => line.text === added[index]?.text);
+        let head = 0;
 
-        lines.push(...(same ? removed.map((line): Line => ({ mark: " ", text: line.text })) : [...removed, ...added]));
+        while (head < removed.length && head < added.length && removed[head]?.text === added[head]?.text) {
+            head += 1;
+        }
+
+        let tail = 0;
+
+        while (
+            tail < removed.length - head &&
+            tail < added.length - head &&
+            removed[removed.length - 1 - tail]?.text === added[added.length - 1 - tail]?.text
+        ) {
+            tail += 1;
+        }
+
+        lines.push(
+            ...unchanged(removed.slice(0, head)),
+            ...removed.slice(head, removed.length - tail),
+            ...added.slice(head, added.length - tail),
+            ...unchanged(removed.slice(removed.length - tail))
+        );
         block = [];
     };
 
