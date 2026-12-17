@@ -4979,6 +4979,42 @@ for (const route of ["socket", "in-process"] as const) {
 }
 
 describe("recoverable meeting finish", () => {
+    test("only the first successful publication enters an optional private ranking trial", async () => {
+        using _guard = isolatedRoutes();
+        const { ExcerptTrial } = await import("../engine/authoring/ExcerptRanker");
+        const { fixtureSelectionProfile } = await import("../testing/compute");
+        const { store, params, reopen } = await fixture();
+        let calls = 0;
+        const excerptTrial = new ExcerptTrial({
+            profile: fixtureSelectionProfile,
+            language: "en",
+            approved: () => true,
+            async open() {
+                return {
+                    id: fixtureSelectionProfile.id,
+                    async choose() {
+                        calls++;
+                        return [];
+                    },
+                    dispose() {},
+                };
+            },
+        });
+        expect(finishParamsSchema.safeParse({ ...params, excerptTrial }).success).toBeFalse();
+        const reports: unknown[] = [];
+        const onSelection = (report: unknown) => {
+            reports.push(report);
+            throw new Error("comparison sink closed");
+        };
+        const first = await finishMeeting(params, { store, excerptTrial, onSelection });
+        expect(first.committed).toBeTrue();
+        expect(calls).toBe(1);
+        expect(reports[0]).toMatchObject({ status: "compared", selected: [] });
+        expect(readFileSync(first.document!.path, "utf8")).toContain("send the updated notes");
+        expect(await finishMeeting(params, { store: reopen(), excerptTrial, onSelection })).toEqual(first);
+        expect(calls).toBe(1);
+        expect(reports).toHaveLength(1);
+    });
     test("finish checks the device window before processing and never resends it after a committed reply", async () => {
         using _guard = isolatedRoutes();
         const { TurnCheck } = await import("../compute/TurnCheck");

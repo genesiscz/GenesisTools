@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { limits } from "../compute/contract";
 import {
     type AutomaticPolishInput,
     type AutomaticPolishResult,
@@ -8,7 +9,7 @@ import {
 
 const MAX_PASSAGES = 12;
 const MAX_PASSAGE_BYTES = 480;
-const MAX_TOTAL_BYTES = 2_400;
+const MAX_TOTAL_BYTES = limits.excerptBytes;
 const COMPARISON_TIMEOUT_MS = 2_000;
 
 interface SelectionPassage {
@@ -70,7 +71,7 @@ function boundedPassages(document: AutomaticPolishResult): { passages: Selection
     return { passages, textBytes };
 }
 
-/** Comparison only. The injected fixture can mark a bounded numbered excerpt keep or unknown. */
+/** Comparison only. A bounded selector can mark a bounded numbered excerpt keep or unknown. */
 export async function compareExcerptSelection(options: {
     input: AutomaticPolishInput;
     language: string;
