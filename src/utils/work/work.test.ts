@@ -1273,6 +1273,9 @@ describe("triggers (P3)", () => {
             skipped: [{ reason: "deadline", count: 1 }],
         });
         expect(targets.get(PR)?.reads).toBe(0);
+        // A kind that reads no network answers at once: the same deadline leaves it room.
+        const local: TriggerPort = { ...port, kinds: () => port.kinds().map((kind) => ({ ...kind, network: false })) };
+        expect(await run({ port: local, deadlineMs: OBSERVE_TIMEOUT_MS - 1 })).toMatchObject({ checked: 1 });
 
         const bare: TriggerPort = { ...port, kinds: () => [] };
         expect((await run({ port: bare })).failed).toHaveLength(1);
