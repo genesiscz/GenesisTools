@@ -1,5 +1,7 @@
+import { join } from "node:path";
+import { sha256File } from "@genesiscz/utils/fs/hash";
 import { sha256Json } from "@genesiscz/utils/hash";
-import type { TurnModels } from "../engine/diarization/Diarizer";
+import type { Detection, TurnModels } from "../engine/diarization/Diarizer";
 import { SherpaDiarizer } from "../engine/diarization/SherpaDiarizer";
 import { VerifiedPcm } from "../engine/signal/VerifiedPcm";
 import {
@@ -74,6 +76,19 @@ export function localCompute(worker: WorkerBinding): Compute {
     return new LocalCompute(worker);
 }
 
+/** nativeDigest describes the detected turns and varies with every input. */
+export function nativeProfile(runtime: NonNullable<Detection["runtime"]>): Profile {
+    const code = ["sherpa-worker.ts", "native-protocol.ts", "SherpaDiarizer.ts"].map((file) =>
+        sha256File(join(import.meta.dir, "../engine/diarization", file))
+    );
+    return {
+        id: "native-v1",
+        kind: "turns",
+        implementationHash: sha256Json([runtime.backend, runtime.version, runtime.settings, code]),
+        modelHashes: [runtime.segmentationDigest, runtime.embeddingDigest],
+    };
+}
+
 /** The host supplies pinned paths, never the caller. Worker output is relative to sample zero. */
 export function turnsWorker(profile: Profile, models: TurnModels): WorkerBinding {
     const backend = new SherpaDiarizer();
@@ -106,8 +121,7 @@ export function turnsWorker(profile: Profile, models: TurnModels): WorkerBinding
             if (
                 !runtime ||
                 runtime.backend !== backend.id ||
-                sha256Json([runtime.backend, runtime.version, runtime.nativeDigest, runtime.settings]) !==
-                    profile.implementationHash ||
+                nativeProfile(runtime).implementationHash !== profile.implementationHash ||
                 !Bun.deepEquals([runtime.segmentationDigest, runtime.embeddingDigest], profile.modelHashes)
             ) {
                 return fail("unavailable");

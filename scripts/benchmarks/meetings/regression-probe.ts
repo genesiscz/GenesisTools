@@ -102,13 +102,50 @@ export async function compareAcoustics(models?: TurnModels) {
         contaminatedSamples: null,
         keptSamples: null,
     }));
+    const native = detection.find((row) => row.adapter === "sherpa")?.result;
+    let portable: "unavailable" | "matched" | "changed" = "unavailable";
+    if (models && native?.runtime && "turns" in native) {
+        const { nativeProfile, localCompute, turnsWorker } = await import("../../../src/meetings/lib/compute/local");
+        const { BoundDiarizer } = await import("../../../src/meetings/lib/compute/BoundDiarizer");
+        const profile = nativeProfile(native.runtime);
+        const compute = localCompute(turnsWorker(profile, models));
+        const other = VerifiedPcm.create(new Float32Array(samples.length), {
+            ...pcm.address,
+            fromSample: 10000,
+            sourceRevision: sha256Json("quiet-control"),
+        });
+        const outcomes = [];
+        for (const audio of [pcm, other]) {
+            const input = { pcm: audio, models, lines: [], timeoutMs: 30000 };
+            const control =
+                audio === pcm
+                    ? native
+                    : await new MeetingEngine(
+                          substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" })
+                      ).diarizer.detect(input);
+            const adapter = new BoundDiarizer({ pcm: audio, compute, profile });
+            const one = await adapter.detect(input);
+            const two = await adapter.detect(input);
+            outcomes.push(
+                "turns" in control &&
+                    "turns" in one &&
+                    Bun.deepEquals(one, two) &&
+                    control.kind === one.kind &&
+                    control.pcmDigest === one.pcmDigest &&
+                    Bun.deepEquals(control.turns, one.turns)
+            );
+        }
+        portable = outcomes.every(Boolean) ? "matched" : "changed";
+    }
     return {
         version: 1,
+        portable,
         scope: "Generated signals only. No human identity reference.",
         caseDigest: sourceRevision,
         arms: [...controls, ...grouping],
         detectionChecks,
         repeatable:
+            portable !== "changed" &&
             detectionChecks.every((row) => row.status !== "changed") &&
             first.every(
                 (row, i) =>
