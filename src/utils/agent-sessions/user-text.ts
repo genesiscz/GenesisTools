@@ -1,5 +1,5 @@
 import { isBareSlashCommandText } from "@genesiscz/utils/ai/transcripts/clean-text";
-import { HARNESS_DELIVERY_PREFIXES, withoutDelegationLabel } from "@genesiscz/utils/ai/transcripts/prompt-parts";
+import { isHarnessDeliveryText, withoutDelegationLabel } from "@genesiscz/utils/ai/transcripts/prompt-parts";
 
 // It lives beside the prefix list, so `ownPromptText` there reads the same rule; callers keep this import.
 export { isHarnessDeliveryText } from "@genesiscz/utils/ai/transcripts/prompt-parts";
@@ -23,7 +23,6 @@ const WRAPPER_PREFIXES = [
     "<local-command-caveat>",
     "<system-reminder>",
     "## Context Usage",
-    ...HARNESS_DELIVERY_PREFIXES,
 ] as const;
 
 // A slash command WITH arguments is kept: `/rename board-polish` is the user's own text, and the
@@ -59,7 +58,8 @@ export function cleanSessionTitle(raw: string | null | undefined): string | null
 export function isWrapperUserText(text: string): boolean {
     const trimmed = text.trimStart();
 
-    if (WRAPPER_PREFIXES.some((prefix) => trimmed.startsWith(prefix))) {
+    // A harness delivery (a peer's message, a task result, a T3 Code notice) is no prompt either.
+    if (WRAPPER_PREFIXES.some((prefix) => trimmed.startsWith(prefix)) || isHarnessDeliveryText(trimmed)) {
         return true;
     }
 
