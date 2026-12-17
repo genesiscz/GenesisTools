@@ -22,8 +22,12 @@ function describeTrack(kind: TrackKind, progress: TrackProgress | undefined): st
         return `${kind} waiting`;
     }
 
-    const fragments = progress.fragments ? ` (fragment ${progress.fragments.done}/${progress.fragments.total})` : "";
-    return `${kind} ${progress.percent.toFixed(1)}%${fragments}`;
+    const total = progress.fragments?.total;
+    const fragments = progress.fragments
+        ? ` (fragment ${progress.fragments.done}${total === null || total === undefined ? "" : `/${total}`})`
+        : "";
+    const share = progress.percent === null ? "" : ` ${progress.percent.toFixed(1)}%`;
+    return `${kind}${share}${fragments}`;
 }
 
 type Spinner = ReturnType<typeof out.spinner>;
@@ -86,6 +90,15 @@ export function registerYoutubeCommands(program: Command): void {
                         const length =
                             result.durationSec === null ? "unknown length" : `${Math.round(result.durationSec)} s`;
                         spinner?.stop(`Saved ${result.file} (${formatBytes(result.bytes)}, ${length})`);
+
+                        for (const [kind, missing] of Object.entries(result.holes)) {
+                            if (missing.length > 0) {
+                                out.log.warn(
+                                    `The ${kind} track misses fragment${missing.length === 1 ? "" : "s"} ${missing.join(", ")} in the middle: yt-dlp could not get ${missing.length === 1 ? "it" : "them"}. The parts stay in ${result.keptParts}.`
+                                );
+                            }
+                        }
+
                         out.result(flags.json ? SafeJSON.stringify(result, null, 2) : result.file);
                     } catch (error) {
                         spinner?.stop("Failed.");
