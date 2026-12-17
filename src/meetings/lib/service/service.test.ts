@@ -4981,17 +4981,50 @@ for (const route of ["socket", "in-process"] as const) {
 }
 
 describe("recoverable meeting finish", () => {
+    test("finish checks the device window before processing and never resends it after a committed reply", async () => {
+        using _guard = isolatedRoutes();
+        const { TurnCheck } = await import("../compute/TurnCheck");
+        const { fixtureWindow, fixtureProfile, fixtureWorker } = await import("../testing/compute");
+        const { localCompute } = await import("../compute/local");
+        const { record, meeting, store } = await makeCall({ scenario: ordinary });
+        const params = { ref: record.id, intent: crypto.randomUUID() };
+        const local = localCompute(fixtureWorker);
+        const run = spyOn(local, "run");
+        const options = {
+            ...fixtureWindow(),
+            record,
+            meeting,
+            compute: local,
+            profile: structuredClone(fixtureProfile),
+        };
+        const check = new TurnCheck(options);
+        expect(finishParamsSchema.safeParse({ ...params, speakerEvidence: check }).success).toBeFalse();
+        await expect(check.forMeeting(record, { ...meeting, transcript: [] })).rejects.toThrow("revision");
+        await expect(check.forMeeting(record, meeting, AbortSignal.abort())).rejects.toThrow();
+        expect(run).not.toHaveBeenCalled();
+        options.profile.id = "different";
+        const done = await finishMeeting(params, { store, speakerEvidence: check });
+        expect(done.committed).toBeTrue();
+        expect(readFileSync(done.document!.path, "utf8")).toContain("Multiple speaker groups");
+        const reopened = new MeetingStore(store.storage);
+        expect(
+            await finishMeeting(params, {
+                store: reopened,
+                speakerEvidence: new TurnCheck({ ...options, profile: fixtureProfile }),
+            })
+        ).toEqual(done);
+        expect((await finishMeeting(params, { store: reopened, speakerEvidence: new TurnCheck(options) })).status).toBe(
+            "conflict"
+        );
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(run.mock.calls[0]![0].body.every((byte) => byte === 0)).toBeTrue();
+    });
     async function fixture() {
         const { store, record, meeting } = await makeCall({ scenario: ordinary });
         const params = { ref: record.id, intent: crypto.randomUUID() };
         const reopen = () => new MeetingStore(store.storage);
         const saved = () => readFileSync(store.path(record.id));
-        const editTranscript = (transcript: typeof meeting.transcript) =>
-            saveSourceCopy(store.folder(record.id), "meeting", joinedCopyRef(record.join!.parts), {
-                ...meeting,
-                transcript,
-            });
-        return { store, params, reopen, saved, transcript: meeting.transcript, editTranscript };
+        return { store, params, reopen, saved, record, meeting };
     }
 
     test.skipIf(process.platform !== "darwin")(
@@ -5005,7 +5038,7 @@ describe("recoverable meeting finish", () => {
             const { localCompute } = await import("../compute/local");
             const { delegatedCompute } = await import("../compute/client");
             const { PendingStore } = await import("../compute/pending");
-            const { store, params, reopen, saved } = await fixture();
+            const { record, meeting, params, reopen, saved } = await fixture();
             const initial = saved();
             const folder = mkdtempSync(join(tmpdir(), "computeresume-"));
             const job = audioJob(fixturePcm(), fixtureProfile.id);
@@ -5060,10 +5093,32 @@ describe("recoverable meeting finish", () => {
             expect(await stale.run(edited, fixtureScope())).toMatchObject({ fault: "cancelled" });
             expect(saved()).toEqual(initial);
             allowed = true;
+            const { TurnCheck } = await import("../compute/TurnCheck");
+            const { fixtureWindow } = await import("../testing/compute");
             const commits: string[] = [];
-            const first = await finishMeeting(params, { store, onCommit: (id) => commits.push(id) });
+            const finish = () =>
+                finishMeeting(params, {
+                    store: reopen(),
+                    onCommit: (id) => commits.push(id),
+                    speakerEvidence: new TurnCheck({
+                        ...fixtureWindow(),
+                        record,
+                        meeting,
+                        profile: fixtureProfile,
+                        compute: delegatedCompute({ ...options, pending: new PendingStore(folder) }),
+                    }),
+                });
+            dropped = false;
+            uploads = 0;
+            const interrupted = await finish();
+            expect(interrupted).toMatchObject({ status: "partial", committed: false });
+            expect(uploads).toBe(1);
+            expect(saved()).toEqual(initial);
+            connected = true;
+            const first = await finish();
             expect(first.committed).toBeTrue();
-            expect(await finishMeeting(params, { store: reopen(), onCommit: (id) => commits.push(id) })).toEqual(first);
+            expect(readFileSync(first.document!.path, "utf8")).toContain("Multiple speaker groups");
+            expect(await finish()).toEqual(first);
             expect(commits).toEqual([params.ref]);
             expect(await resume()).toMatchObject({ fault: "conflict" });
             expect(uploads).toBe(1);

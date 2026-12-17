@@ -20,6 +20,10 @@ export function checkRouteClock(pcm: VerifiedPcm, clock: PieceClockMap) {
     }
 }
 
+export function recordingRevision(record: MeetingRecord, meeting: SourceMeeting) {
+    return sha256Json([record, meeting.sourceMeetingId, meeting.transcript]);
+}
+
 /** Private capability. Only exclusions can reach the publisher, never a speaker name or a print. */
 export class RecordingEvidence {
     private constructor(
@@ -78,7 +82,7 @@ export class RecordingEvidence {
         if (!addressed || !model.trim()) {
             throw new Error("No complete transcript line or model identity for this recording window");
         }
-        const input = sha256Json([record, meeting.sourceMeetingId, meeting.transcript]);
+        const input = recordingRevision(record, meeting);
         return new RecordingEvidence(
             input,
             sha256Json([input, pcm.address, view.backend, model, view.result.turns, view.overlapWarnings]),
@@ -87,7 +91,7 @@ export class RecordingEvidence {
     }
 
     forMeeting(record: MeetingRecord, meeting: SourceMeeting) {
-        if (this.input !== sha256Json([record, meeting.sourceMeetingId, meeting.transcript])) {
+        if (this.input !== recordingRevision(record, meeting)) {
             throw new Error("Speaker evidence belongs to a different meeting revision");
         }
         return this.exclusions;
