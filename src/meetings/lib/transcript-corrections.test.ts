@@ -1872,3 +1872,41 @@ test("guarded review keeps a 0.95 measurement and preserves direct confirmation 
     expect(render(confirmed)).toMatchObject({ speaker: name, band: "confirmed" });
     expect(speakerRows(confirmed, transcript, { confirmed: "heard" })[0]).toMatchObject({ name, confidence: 1 });
 });
+
+test("a deferred guarded guess cannot borrow certainty from the same provider name", () => {
+    const name = "Carol Example";
+    const held = item({
+        id: "i1",
+        status: "suggested",
+        kind: "speaker-range",
+        label: name,
+        speaker: name,
+        fromSec: 20,
+        toSec: 20,
+        confidence: 0.95,
+        rules: [MeetingRule.Attendance, MeetingRule.Muted],
+        evidence: { reviewOnly: true, attributionGuard: "review-only", transcriptLine: 2 },
+    });
+    const read = (range: MeetingItem, withSuggested: boolean) =>
+        correctTranscript({
+            record: { ...base, items: [range] },
+            transcript,
+            config,
+            format: "json",
+            withSuggested,
+            applyAbove: 0,
+        });
+    const preview = read(held, true);
+    expect(preview.entries[2]).toMatchObject({
+        band: "guess",
+        guess: true,
+        speaker: "[Carol Example]",
+        confidence: 0.95,
+    });
+    expect(preview.entries[2]?.questioned).toBeUndefined();
+    expect(preview.guesses).toEqual([{ name, lines: 1 }]);
+    expect(preview.entries[1]?.speaker).toBe(name);
+    expect(read(held, false).entries[2]?.band).toBe("open");
+    expect(read({ ...held, status: "confirmed" }, true).entries[2]).toMatchObject({ speaker: name, band: "confirmed" });
+    expect(read({ ...held, status: "rejected" }, true).entries[2]?.band).toBeUndefined();
+});
