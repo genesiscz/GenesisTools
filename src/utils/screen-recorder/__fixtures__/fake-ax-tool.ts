@@ -4,6 +4,10 @@
  * events on stderr, as the real recorder does. The end of stdin or SIGINT stops it with the normal result on stdout.
  * `--fixture-late-png=<epoch ms>` writes the first PNG 800 ms after that capture time and reports the time as
  * `firstFrameEpochMs`, as ax-tool does; `--fixture-late-png-old=<epoch ms>` leaves it out, as an older ax-tool did.
+ * `--fixture-until-stop` names `--until-stop` in its help and takes `rotate`: the open piece closes with a `piece` event
+ * on stderr and the same capture goes on in the new folder, as `ax-tool capture --until-stop` does;
+ * `--fixture-until-stop-dies` exits at the rotate without a result, as a process whose stream failed does;
+ * `--fixture-until-stop-hangs` never answers a rotate, as a process whose stream stalled does, and stops at SIGINT.
  */
 import { appendFileSync, existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +22,7 @@ const commandSchema = z.object({
     idle: z.number().optional(),
     percent: z.number().optional(),
     source: z.string().optional(),
+    out: z.string().optional(),
 });
 
 const args = process.argv.slice(2);
@@ -39,7 +44,8 @@ if (args[0] === "--help") {
         "capture: [--display-id ID] [--follow-focus] [--max-long-side PX] [--control-stdin] mute/unmute | set-mic | set-fps | set-threshold | set-max-long-side\n  [--audio system,mic] [--mic-device UID] [--audio-sidecar]\n  ax-tool audio-devices\n" +
             (fixtureMode === "--fixture-no-audio-session"
                 ? ""
-                : "  ax-tool audio-record --sources mic,system --segment-sec 60 [--without-screen] [--prefer-tap] [--monitor] [--levels]\n")
+                : "  ax-tool audio-record --sources mic,system --segment-sec 60 [--without-screen] [--prefer-tap] [--monitor] [--levels]\n") +
+            (fixtureMode?.startsWith("--fixture-until-stop") ? "  capture [--until-stop] and the rotate command\n" : "")
     );
     process.exit(0);
 }
@@ -314,7 +320,9 @@ if (args[0] === "audio-record") {
 }
 // A capture that follows the focus names no display; ax-tool picks one itself, and this stand-in picks display 1.
 let displayId = Number(value("--display-id") ?? 1);
-const frames: Array<Record<string, unknown>> = [];
+let frames: Array<Record<string, unknown>> = [];
+/** The open piece's folder: `--out`, then the folder of each rotate. */
+let pieceDir = outDir;
 let finished = false;
 const latePng = fixtureMode?.match(/^--fixture-late-png(-old)?=(\d+)$/);
 const capturedAt = latePng ? Number(latePng[2]) : undefined;
@@ -322,7 +330,7 @@ mkdirSync(outDir, { recursive: true });
 
 const keep = (sample: { reason: string; timestampMs?: number; changePercent?: number }) => {
     const file = `keep-${String(frames.length + 1).padStart(4, "0")}.png`;
-    const path = join(outDir, file);
+    const path = join(pieceDir, file);
     writeFileSync(path, "png");
     const frame = {
         index: frames.length,
@@ -338,17 +346,8 @@ const keep = (sample: { reason: string; timestampMs?: number; changePercent?: nu
     return path;
 };
 
-const finish = (cancelled: boolean) => {
-    if (finished) {
-        return;
-    }
-
-    finished = true;
-    if (fixtureMode === "--fixture-corrupt-output") {
-        process.stdout.write('{"data":');
-        process.exit(1);
-    }
-
+/** The result ax-tool prints for the open piece: on stdout at its exit, inside a `piece` event at a rotate. */
+const pieceResult = (cancelled: boolean) => {
     // As ax-tool does when the mic sidecar fails: the track has no file, only its warnings.
     const tracks =
         fixtureMode === "--fixture-failed-audio"
@@ -361,7 +360,7 @@ const finish = (cancelled: boolean) => {
                   },
               ]
             : (value("--audio")?.split(",") ?? []).map((source) => {
-                  const path = join(outDir, `audio-${source}.m4a`);
+                  const path = join(pieceDir, `audio-${source}.m4a`);
                   writeFileSync(path, "invented piece sound");
                   return {
                       source,
@@ -371,7 +370,7 @@ const finish = (cancelled: boolean) => {
                       ...(fixtureMode === "--fixture-audio-loss" ? { lostSpans: [[100, 750]] } : {}),
                   };
               });
-    print({
+    return {
         ok: true,
         success: true,
         data: {
@@ -381,7 +380,21 @@ const finish = (cancelled: boolean) => {
             ...(tracks ? { tracks } : {}),
             ...(capturedAt !== undefined && !latePng?.[1] ? { firstFrameEpochMs: capturedAt } : {}),
         },
-    });
+    };
+};
+
+const finish = (cancelled: boolean) => {
+    if (finished) {
+        return;
+    }
+
+    finished = true;
+    if (fixtureMode === "--fixture-corrupt-output") {
+        process.stdout.write('{"data":');
+        process.exit(1);
+    }
+
+    print(pieceResult(cancelled));
     process.exit(0);
 };
 
@@ -452,6 +465,19 @@ process.stdin.on("data", (chunk) => {
                     : { event: "error", code: "device-missing", message: `no input device ${command.deviceId}` },
                 "stderr"
             );
+        } else if (command.cmd === "rotate" && command.out && fixtureMode !== "--fixture-until-stop-hangs") {
+            if (fixtureMode === "--fixture-until-stop-dies") {
+                process.exit(1);
+            }
+
+            // As ax-tool --until-stop does: the open piece closes with its result, and the same capture goes on.
+            const closed = pieceDir;
+            const result = pieceResult(false);
+            pieceDir = command.out;
+            frames = [];
+            mkdirSync(pieceDir, { recursive: true });
+            print({ event: "piece", out: closed, result }, "stderr");
+            keep({ reason: "first" });
         } else if (command.cmd === "stop") {
             finish(false);
         }

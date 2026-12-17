@@ -582,7 +582,7 @@ permission window, and without the app it says what to install and grant. Withou
 never prompts and only says what to run.
 
 The recorder is a frame recorder from `src/utils/screen-recorder/` (`capture.backend`: `native`, GenesisTools'
-own `ax-tool capture`, by default; or `peekaboo`). It records in 30 s pieces with the capture policy every recorder follows (`capture.activeFps`,
+own `ax-tool capture`, by default; or `peekaboo`). It records in pieces of `capture.pieceSec` (30 s by default, 5 to 180) with the capture policy every recorder follows (`capture.activeFps`,
 `idleFps`, `threshold`, `resolutionCap`) plus the recorder's own block (`capture.recorders.native`: `quietMs`,
 `heartbeatSec`, `maxMb`, unset keeps ax-tool's own; `capture.recorders.peekaboo` has no keys of its own), converts
 each frame to JPEG under the meeting's `frames/` as `<HH-MM-SS-mmm>-d<displayId>.jpg`, and lists it in the frame
