@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
+import { configuredCheckouts, loadConfigSync } from "@app/browser-extension/lib/config";
 import { type LinkGate, linkGate } from "@genesiscz/utils/browser-router/link-gate";
 import { routerLink, schemeLink } from "@genesiscz/utils/browser-router/router-link";
+import { logger } from "@genesiscz/utils/logger";
 import { expandTilde } from "@genesiscz/utils/paths";
 import type { QaRef } from "./types";
 
@@ -34,10 +36,23 @@ export interface RefTargetDeps {
     exists?: (path: string) => boolean;
     /** The router facts (default `linkGate()`); read once per call of `shownRefs`, and only when a commit needs a link. */
     gate?: () => LinkGate;
+    /**
+     * The folder names, lower case, of the projects the hub opens a named commit in: the main checkouts under its repo
+     * roots (default `hubProjectNames()`). Read once per call of `shownRefs`, and only for a word before a sha.
+     */
+    projects?: () => ReadonlySet<string>;
 }
 
 type RefTarget = Pick<ShownRef, "link" | "path" | "line">;
-type Resolver = (value: string, context: RefContext, deps: Required<RefTargetDeps>) => RefTarget | null;
+
+/** One ref's value, where its entry was recorded, and what the lookup reads. */
+interface RefLookup {
+    value: string;
+    context: RefContext;
+    deps: Required<RefTargetDeps>;
+}
+
+type Resolver = (lookup: RefLookup) => RefTarget | null;
 
 /** A sha of 7 to 40 hex characters, or a run `<from>..<to>`, as the hub's `commit=` reads it. */
 const COMMIT_SPEC = /^[0-9a-f]{7,40}(?:\.\.[0-9a-f]{7,40})?$/i;
@@ -51,30 +66,57 @@ const URL_LIKE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const PATH_LINE = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/;
 
 /**
- * A commit opens the hub: in the project the ref names ("GenesisClaude 8ff577fc61", "app@8ff577f"), else in the
- * checkout the entry was recorded in. The hub finds a named project among its checkouts (`HubCommitLookup`).
+ * The folder names, lower case, of the main checkouts under the hub's repo roots (the browser extension's config, which
+ * `tools hub pr projects` scans too). None when the config cannot be read: a word beside a sha then names no project.
  */
-function commitTarget(value: string, context: RefContext, deps: Required<RefTargetDeps>): RefTarget | null {
-    const words = value.trim().split(/\s+/);
+function hubProjectNames(): ReadonlySet<string> {
+    try {
+        const mains = configuredCheckouts(loadConfigSync()).filter((checkout) => checkout.isMain);
+        return new Set(mains.map((checkout) => basename(checkout.root).toLowerCase()));
+    } catch (error) {
+        logger.debug({ error }, "The hub's repo roots could not be read; a word beside a commit names no project");
+        return new Set();
+    }
+}
+
+/**
+ * A commit opens the hub: in the project the ref names ("GenesisClaude 8ff577fc61", "app@8ff577f"), else in the
+ * checkout the entry was recorded in. The hub finds a named project among its checkouts (`HubCommitLookup`), so a bare
+ * word names the project only when it stands before the sha and one of those checkouts has its name: in
+ * "merge 8ff577fc61" and "8ff577fc61 fixes" the word is prose, and the commit opens in the recorded checkout.
+ */
+function commitTarget({ value, context, deps }: RefLookup): RefTarget | null {
     let sha: string | undefined;
     let project: string | undefined;
+    const before: string[] = [];
 
-    for (const word of words) {
+    for (const word of value.trim().split(/\s+/)) {
         const joined = PROJECT_AT_SHA.exec(word);
 
-        if (!sha && joined) {
+        if (joined) {
             project = joined[1];
             sha = joined[2];
-        } else if (!sha && COMMIT_SPEC.test(word)) {
+            break;
+        }
+
+        if (COMMIT_SPEC.test(word)) {
             sha = word;
-        } else if (!project && PROJECT_NAME.test(word) && !COMMIT_SPEC.test(word)) {
-            project = word;
+            break;
+        }
+
+        if (PROJECT_NAME.test(word)) {
+            before.push(word);
         }
     }
 
-    const repo = project ?? context.repoRoot ?? context.cwd;
+    if (!sha) {
+        return null;
+    }
 
-    if (!sha || !repo) {
+    const named = project ?? before.find((word) => deps.projects().has(word.toLowerCase()));
+    const repo = named ?? context.repoRoot ?? context.cwd;
+
+    if (!repo) {
         return null;
     }
 
@@ -106,7 +148,7 @@ function urlTarget(value: string): RefTarget | null {
  * A file or a plan on this Mac: absolute, under `~`, or relative to the entry's checkout or folder. A file that is not
  * there opens nothing, so it stays text.
  */
-function fileTarget(value: string, context: RefContext, deps: Required<RefTargetDeps>): RefTarget | null {
+function fileTarget({ value, context, deps }: RefLookup): RefTarget | null {
     const text = value.trim();
 
     if (!text || URL_LIKE.test(text)) {
@@ -134,7 +176,7 @@ const REF_TARGETS: Record<QaRef["type"], Resolver> = {
     commit: commitTarget,
     file: fileTarget,
     plan: fileTarget,
-    url: (value) => urlTarget(value),
+    url: ({ value }) => urlTarget(value),
 };
 
 function isRefType(type: string): type is QaRef["type"] {
@@ -145,17 +187,26 @@ function isRefType(type: string): type is QaRef["type"] {
  * The refs a card lists, each with its target when one is found. A ref without a string value (old rows hold a few)
  * is left out: it has nothing to show.
  */
-export function shownRefs(
-    refs: ReadonlyArray<{ type?: unknown; value?: unknown }> | null | undefined,
-    context: RefContext,
-    deps: RefTargetDeps = {}
-): ShownRef[] {
+export function shownRefs({
+    refs,
+    context,
+    deps = {},
+}: {
+    refs: ReadonlyArray<{ type?: unknown; value?: unknown }> | null | undefined;
+    context: RefContext;
+    deps?: RefTargetDeps;
+}): ShownRef[] {
     let gate: LinkGate | undefined;
+    let projects: ReadonlySet<string> | undefined;
     const resolved: Required<RefTargetDeps> = {
         exists: deps.exists ?? existsSync,
         gate: () => {
             gate ??= (deps.gate ?? linkGate)();
             return gate;
+        },
+        projects: () => {
+            projects ??= (deps.projects ?? hubProjectNames)();
+            return projects;
         },
     };
     const shown: ShownRef[] = [];
@@ -166,7 +217,7 @@ export function shownRefs(
         }
 
         const type = typeof ref.type === "string" ? ref.type : "";
-        const target = isRefType(type) ? REF_TARGETS[type](ref.value, context, resolved) : null;
+        const target = isRefType(type) ? REF_TARGETS[type]({ value: ref.value, context, deps: resolved }) : null;
         shown.push({ type, value: ref.value, ...(target ?? {}) });
     }
 
