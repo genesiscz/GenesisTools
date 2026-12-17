@@ -1,5 +1,5 @@
 import { WorkloadPage, type WorkloadSearch } from "@app/work/ui/features/views/WorkloadPage";
-import { WORKLOAD_WEEKS } from "@app/work/ui/features/views/workload-model";
+import { WORKLOAD_VIEWS, WORKLOAD_WEEKS } from "@app/work/ui/features/views/workload-model";
 import { createFileRoute } from "@tanstack/react-router";
 
 function text(value: unknown): string | undefined {
@@ -22,19 +22,25 @@ function parse(raw: Record<string, unknown>): WorkloadSearch {
     const capacity =
         typeof raw.capacity === "number" || typeof raw.capacity === "string" ? Number(raw.capacity) : Number.NaN;
     const project = text(raw.project);
+    const person = text(raw.person);
     const item = text(raw.item);
+    const view = WORKLOAD_VIEWS.find((value) => value === raw.view);
     return {
+        ...(view === undefined ? {} : { view }),
         ...(raw.by === "for" ? { by: "for" as const } : {}),
         ...(from === undefined ? {} : { from }),
         ...(weeks === undefined ? {} : { weeks }),
         ...(Number.isFinite(capacity) && capacity > 0 && capacity <= 168 ? { capacity } : {}),
         ...(project === undefined ? {} : { project }),
+        ...(person === undefined ? {} : { person }),
         ...(item === undefined ? {} : { item }),
     };
 }
 
-/** Estimated hours per person per week (M2-17, M3-25). */
+/** Estimated hours per person per week (M2-17, M3-25), open items per person, and the open work with no plan (round 4). */
 export const Route = createFileRoute("/workload")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: parse,
     component: Page,
 });

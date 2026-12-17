@@ -208,6 +208,7 @@ extension MarkdownStyle {
         lineSpacing = transcript.lineSpacing
         blockSpacing = transcript.blockSpacing
         headingScale = transcript.headingScale
+        if let sizes = transcript.headingSizes { headingSizes = sizes }
         selection = .none
         codeFontSize = nil
         codeWraps = true

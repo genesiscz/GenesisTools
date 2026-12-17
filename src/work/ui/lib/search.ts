@@ -72,6 +72,24 @@ export const workSearchSchema = z.object({
     /** Who made the item: "me", "owner", "agent" or a session id; several mean any of them (M2-4). */
     createdBy: listOf(z.string().check(z.minLength(1))),
     for: text,
+    /** Whom an item waits for, without case: "any" (every waiting item), "none" (no wait) or a who; several: any. */
+    waiting: listOf(z.string().check(z.minLength(1))),
+    /** Who should do it, without case: "me", "any" (every assigned item), "none" (nobody assigned) or a name; several: any. */
+    assignee: listOf(z.string().check(z.minLength(1))),
+    /** About a person (w_o3zg6wel): given to them, for them, waiting for them, or named in the text or a comment. */
+    about: listOf(z.string().check(z.minLength(1))),
+    /** Snoozed items: absent hides the ones snoozed until a later day, "show" lists them too, "only" lists only them. */
+    snoozed: z.catch(z.optional(z.enum(["show", "only"])), undefined),
+    /** Only the waits open at least this many days. */
+    waitingDays: z.catch(
+        z.optional(
+            z.pipe(
+                z.transform((value) => (typeof value === "string" ? Number(value) : value)),
+                z.int().check(z.minimum(0))
+            )
+        ),
+        undefined
+    ),
     /** Only what hangs under this item. */
     under: text,
     q: text,

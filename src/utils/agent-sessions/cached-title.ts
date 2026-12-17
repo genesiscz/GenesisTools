@@ -1,3 +1,4 @@
+import { SafeJSON } from "@genesiscz/utils/json";
 import { openHistoryReadOnly } from "./database";
 
 export interface CachedHistoryTitle {
@@ -239,6 +240,77 @@ export function readCachedSessionCwd(options: { sessionId: string; path?: string
             .get(options.sessionId, end, row.session_id);
 
         return another ? null : row.cwd;
+    } finally {
+        db.close();
+    }
+}
+
+export interface CachedSessionName {
+    sessionId: string;
+    /** The custom title, else the summary; null when the index holds neither. */
+    title: string | null;
+    project: string | null;
+    mtime: number;
+}
+
+/**
+ * The names of many main sessions of one provider in one read of the history index (no schema work, no file walk).
+ * A session the index does not hold is absent from the map; an index without these columns answers an empty map.
+ */
+export function readCachedSessionNames(options: {
+    providerId: string;
+    sessionIds: readonly string[];
+    path?: string;
+}): Map<string, CachedSessionName> {
+    const names = new Map<string, CachedSessionName>();
+
+    if (options.sessionIds.length === 0) {
+        return names;
+    }
+
+    const db = openHistoryReadOnly({ path: options.path });
+
+    if (!db) {
+        return names;
+    }
+
+    try {
+        const columns = new Set(
+            db
+                .query<{ name: string }, []>("PRAGMA table_info(session_metadata)")
+                .all()
+                .map((column) => column.name)
+        );
+
+        if (
+            !hasColumns(columns, [
+                "provider",
+                "is_subagent",
+                "session_id",
+                "mtime",
+                "custom_title",
+                "summary",
+                "project",
+            ])
+        ) {
+            return names;
+        }
+
+        const rows = db
+            .query<CachedSessionName, [string, string]>(`
+                SELECT session_id AS sessionId, COALESCE(custom_title, summary) AS title, project, MAX(mtime) AS mtime
+                FROM session_metadata
+                WHERE provider = ? AND COALESCE(is_subagent, 0) = 0
+                  AND session_id IN (SELECT value FROM json_each(?))
+                GROUP BY session_id
+            `)
+            .all(options.providerId, SafeJSON.stringify([...options.sessionIds], { strict: true }));
+
+        for (const row of rows) {
+            names.set(row.sessionId, row);
+        }
+
+        return names;
     } finally {
         db.close();
     }

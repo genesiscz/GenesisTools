@@ -919,6 +919,65 @@ describe("the connector methods", () => {
         expect(missing.ok ? "" : missing.diagnostics[0].code).toBe("NOT_FOUND");
         expect(id).toMatch(/^w_/);
     });
+
+    test("a drift resolve through the door settles the pairing: theirs takes the outside title, ours pushes this one", async () => {
+        const made = await write(ctx("s1"), { verb: "add", title: "first", type: "bug" });
+        const id = made.ok ? made.data.items[0].id : asItemId("none");
+        await runSyncOnce(deps());
+        fake.editedOutside.set(`R-${id}`, "renamed outside");
+        fake.remote.set(`R-${id}`, { remoteKey: `R-${id}`, title: "renamed outside", state: "open" });
+        await write(ctx("s1"), { verb: "edit", ref: id, title: "renamed here" });
+        await runSyncOnce(deps());
+        expect(selectPairings(db, { item: id })[0].state).toBe("drift");
+
+        const theirs = await callWork("sync", { resolve: id, take: "theirs" }, session(true));
+        expect(theirs.ok && theirs.data).toMatchObject({ drift: 0 });
+        expect(selectItem(db, id)?.title).toBe("renamed outside");
+        // The panel reads the pairing back through show after the write, so the state it draws is this one.
+        const shown = await callWork("show", { ref: id }, session(true));
+        expect(shown).toMatchObject({
+            ok: true,
+            data: { pairings: [expect.objectContaining({ connector: "fake", state: "in-sync" })] },
+        });
+
+        fake.editedOutside.set(`R-${id}`, "outside again");
+        await write(ctx("s1"), { verb: "edit", ref: id, title: "mine" });
+        await runSyncOnce(deps());
+        expect(selectPairings(db, { item: id })[0].state).toBe("drift");
+        const ours = await callWork("sync", { resolve: id, take: "ours" }, session(true));
+        expect(ours.ok && ours.data).toMatchObject({ pushed: 1, drift: 0 });
+        expect(fake.pushed.at(-1)?.force).toEqual(["title"]);
+        expect(selectItem(db, id)?.title).toBe("mine");
+        expect(selectPairings(db, { item: id })[0].state).toBe("in-sync");
+    });
+
+    test("a refused drift resolve names the reason without the class name of the error", async () => {
+        const id = await spot("s1", "bug", "ours");
+        await runSyncOnce(deps());
+        const pairing = selectPairings(db, { item: id })[0];
+        applyChange(db, {
+            v: 1,
+            ts: new Date().toISOString(),
+            item: id,
+            actor: actor("s1"),
+            kind: "paired",
+            payload: {
+                pairing: {
+                    ...pairing,
+                    connector: "missing",
+                    state: "drift",
+                    note: "changed outside, owned here: title",
+                },
+            },
+            origin: { via: "connector", id: "missing" },
+        });
+
+        const reply = await callWork("sync", { resolve: id, take: "theirs" }, session(true));
+        const diagnostic = reply.ok ? undefined : reply.diagnostics[0];
+        expect(diagnostic?.code).toBe("RESOLVE_FAILED");
+        expect(diagnostic?.message).toContain("missing");
+        expect(diagnostic?.message.startsWith("Error")).toBe(false);
+    });
 });
 
 describe("what a push makes outside", () => {

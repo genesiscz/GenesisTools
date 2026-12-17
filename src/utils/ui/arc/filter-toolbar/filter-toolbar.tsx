@@ -8,7 +8,8 @@ import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, useRedu
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./filter-toolbar.module.css";
 
-export interface FilterChip { id: string; label: string; value?: string; }
+/** `display` draws the value in place of its text (a label with its colour); `value` stays its accessible name and what a change announces. */
+export interface FilterChip { id: string; label: string; value?: string; display?: ReactNode; }
 /** One value a field can take. `hint` sits at the end of the row, for example a count. */
 export interface FilterOption { value: string; label?: string; hint?: string | number; icon?: ReactNode; }
 export interface FilterField { id: string; label: string; icon?: ReactNode; options: (string | FilterOption)[]; }
@@ -440,7 +441,7 @@ export function FilterToolbar({ filters, onRemove, onClearAll, children, label =
     <motion.div className={styles.frame} style={{ height: frameHeight }}>
       <div ref={list} className={styles.chips}>
         <AnimatePresence initial={false}>
-          {filters.map((filter, index) => <motion.span className={styles.slot} key={filter.id} {...slot(8)}><motion.span className={styles.chip} {...chip}><span className={styles.chipLabel}>{filter.label}{filter.value ? <span className={styles.value}><span className={styles.separator}> · </span><MorphText text={filter.value} /></span> : null}</span><button type="button" data-chip-remove={filter.id} aria-label={`Remove ${filter.label}${filter.value ? `: ${filter.value}` : ""}`} onClick={event => { if (document.activeElement === event.currentTarget) pendingFocus.current = index; onRemove(filter.id); }}><X size={14} strokeWidth={1.8} aria-hidden="true" /></button></motion.span></motion.span>)}
+          {filters.map((filter, index) => <motion.span className={styles.slot} key={filter.id} {...slot(8)}><motion.span className={styles.chip} {...chip}><span className={styles.chipLabel}>{filter.label}{filter.value ? <span className={styles.value}><span className={styles.separator}> · </span>{filter.display ?? <MorphText text={filter.value} />}</span> : null}</span><button type="button" data-chip-remove={filter.id} aria-label={`Remove ${filter.label}${filter.value ? `: ${filter.value}` : ""}`} onClick={event => { if (document.activeElement === event.currentTarget) pendingFocus.current = index; onRemove(filter.id); }}><X size={14} strokeWidth={1.8} aria-hidden="true" /></button></motion.span></motion.span>)}
         </AnimatePresence>
         {/* The empty note sits over the leading edge instead of in the flow, so it fades in where the chips were rather than riding their collapsing slots across the row. */}
         <AnimatePresence initial={false}>

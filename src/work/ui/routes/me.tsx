@@ -8,6 +8,8 @@ interface MyWorkSearch {
 
 /** Everything for the owner across projects (M2-8). */
 export const Route = createFileRoute("/me")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: (search: Record<string, unknown>): MyWorkSearch => {
         const tab = parseMyWorkTab(search.tab);
         return tab === undefined ? {} : { tab };

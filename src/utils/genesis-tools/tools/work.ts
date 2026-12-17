@@ -11,6 +11,11 @@ export function workShowCommand(id: string, section?: string): string {
     return section === undefined ? show : `${show} --section ${section}`;
 }
 
+/** Installs the daemon task that runs the work items' triggers every five minutes. */
+export function workTriggersInstallCommand(): string {
+    return toolCommand("work triggers-install");
+}
+
 /** Lists the saved item templates of the work dashboard. */
 export function workTemplatesCommand(): string {
     return toolCommand("work ui-get", "work.templates");

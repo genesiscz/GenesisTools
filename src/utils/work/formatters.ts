@@ -2,6 +2,7 @@
  * One formatter per method of `workApi`. The table is typed by the results, so a method without a formatter does not
  * compile. A table shape gives md, json-compact and toon with no more code.
  */
+import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
     defineFormatter,
@@ -13,14 +14,19 @@ import {
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { clipOneLine, escapeTerminalControls } from "@genesiscz/utils/string";
 import { type ChangesResult, changeSummary } from "./changes";
+import type { AssignData } from "./comment";
 import type { SyncReport } from "./connectors/sync";
 import type { ContextFact } from "./context";
 import type { ConfigResult, ContextResult, ListResult, TreeResult, WorkResults } from "./handlers";
+import type { CloseCheck, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
 import type { RowPairings } from "./pairing-rows";
 import type { ItemRow, ShowResult, TriageRow } from "./read";
 import type { ReopenData } from "./reopen";
 import type { WriteData } from "./service";
+import type { SessionRow, SessionsResult } from "./sessions";
+import type { SprintRow } from "./sprints";
 import type { Facets, OutlineResult } from "./tree";
+import type { TriggerDef, TriggerRunReport, TriggersResult } from "./triggers/types";
 
 const ROW_COLUMNS: TableShape["columns"] = [
     { key: "slot", title: "Slot" },
@@ -29,11 +35,155 @@ const ROW_COLUMNS: TableShape["columns"] = [
     { key: "type", title: "Type" },
     { key: "severity", title: "Sev" },
     { key: "worker", title: "Worker" },
+    { key: "assignee", title: "Assignee" },
     { key: "title", title: "Title", max: 100 },
 ];
 
+/** "UX · answer": whom an item waits for, and for what. */
+export function waitingLine(wait: Pick<WaitingRow, "who" | "what">): string {
+    return `${wait.who} · ${wait.what}`;
+}
+
+/** The wait and the close check of show, above its fields; a finished item still shows its close check. */
+function waitLines(wait: WaitingFor | undefined, check: CloseCheck | undefined): string[] {
+    const lines: string[] = [];
+
+    if (wait !== undefined) {
+        // Snooze (w_5ijkz4x5): a wait with an until reads as the snooze it is.
+        lines.push(
+            wait.until !== undefined
+                ? `Snoozed until ${wait.until.replace("T", " ")} · since ${wait.since.slice(0, 10)}`
+                : `Waiting for: ${waitingLine(wait)} · since ${wait.since.slice(0, 10)}`
+        );
+
+        if (wait.note !== undefined) {
+            lines.push(`  ${escapeTerminalControls(wait.note)}`);
+        }
+
+        if (wait.link !== undefined) {
+            lines.push(`  ${wait.link}`);
+        }
+    }
+
+    if (check !== undefined) {
+        lines.push("How to verify it can be closed:", ...check.text.split("\n").map((line) => `  ${line}`));
+
+        if (check.command !== undefined) {
+            lines.push(`  $ ${escapeTerminalControls(check.command)}`);
+        }
+    }
+
+    return lines;
+}
+
+/** "r3  github-pr https://…  on approved → ready". */
+/** A stored UTC time as the local minute the reader lives in ("2026-12-09 23:32"), never a sliced ISO string. */
+function minuteOf(ts: string): string {
+    return formatLocalDateTimeStamp(ts, { seconds: false });
+}
+
+function triggerDefLine(
+    def: TriggerDef,
+    wait: WaitingFor | undefined,
+    blockers: readonly OutsideBlocker[] = []
+): string {
+    const arg = def.arg !== undefined ? ` ${def.arg}` : "";
+    // Snooze (w_5ijkz4x5): a snooze makes a fromWait trigger too, so the line names which wait made it.
+    const maker = wait?.until !== undefined ? "the snooze" : "the review wait";
+    const fromWait = def.fromWait === true ? `  (from ${maker})` : "";
+    // Outside blockers (w_v164gb6b): the line names the blocker the trigger clears.
+    const clears = blockers.find((blocker) => blocker.triggers.includes(def.id));
+    const blockerNote = clears !== undefined ? `  (clears the blocker ${clears.id})` : "";
+    return `${def.id}  ${def.kind} ${def.target}  on ${def.on}${arg} → ${def.effect}${fromWait}${blockerNote}`;
+}
+
+/** The daemon task of the trigger checks, as triggersInstall answers. */
+export interface TriggersTaskView {
+    task: string;
+    installed: boolean;
+    every?: string;
+    command?: string;
+}
+
+export const triggersTaskFormatter = defineFormatter<TriggersTaskView>({
+    text: (d) =>
+        d.installed
+            ? [`the daemon task ${d.task} runs the triggers ${d.every ?? ""}`, `  ${d.command ?? ""}`]
+            : d.command !== undefined
+              ? [
+                    `the daemon task ${d.task} is not installed; an install runs the triggers ${d.every ?? ""}`,
+                    `  ${d.command}`,
+                ]
+              : [`the daemon task ${d.task} is not installed; no daemon runs the triggers`],
+});
+
+/** The triggersUninstall answer: what the call removed, or (a dry run) what an uninstall would remove. */
+export const triggersUninstallFormatter = defineFormatter<{ task: string; installed: boolean; removed: boolean }>({
+    text: (d) =>
+        d.removed
+            ? [
+                  `removed the daemon task ${d.task}; the trigger checks and the reminders stop on this Mac until an install, and the saved triggers stay`,
+              ]
+            : d.installed
+              ? [
+                    `the daemon task ${d.task} is installed; an uninstall removes it and stops the trigger checks and the reminders`,
+                ]
+              : [`the daemon task ${d.task} is not installed; no daemon runs the triggers`],
+});
+
+function triggersText(data: TriggersResult): string[] {
+    const rows = data.rows.map((row) => {
+        const state = row.state;
+        const last = state.lastCheckTs === null ? "never checked" : `checked ${minuteOf(state.lastCheckTs)}`;
+        const error =
+            state.lastError !== null ? `  failed ${state.failures}x: ${clipOneLine(state.lastError, 120)}` : "";
+        return `${row.item}  ${row.def.id}  ${row.label} → ${row.def.effect}  ${last}${error}  ${row.title}`;
+    });
+    const scheduled =
+        data.scheduled === true
+            ? []
+            : [
+                  data.scheduled === null
+                      ? "(the daemon config could not be read: nothing may run these triggers)"
+                      : "(no daemon task runs these triggers; install it with triggers-install)",
+              ];
+    const { due, wait } = data.reminders;
+    return [
+        ...(rows.length > 0 ? rows : ["(no triggers)"]),
+        `reminders: due days ${due.enabled ? `on, from ${String(due.hour).padStart(2, "0")}:00` : "off"}; waits ${wait.enabled ? `after ${wait.afterDays} days` : "off"}`,
+        ...scheduled,
+    ];
+}
+
+function triggerRunText(d: TriggerRunReport): string[] {
+    const skipped = d.skipped.map((s) => `${s.count} ${s.reason}`).join(", ");
+    return [
+        `${d.dryRun ? "dry run: " : ""}checked ${d.checked}, fired ${d.fired.length}, failed ${d.failed.length}${skipped ? `, skipped ${skipped}` : ""}, reminded ${d.reminded.length} (power ${d.power})`,
+        ...d.fired.map((f) => `  ${d.dryRun ? "would fire" : "fired"} ${f.item} ${f.trigger}: ${f.text}`),
+        ...d.failed.map((f) => `  failed ${f.item} ${f.trigger}: ${clipOneLine(f.error, 160)}`),
+        ...d.reminded.map((r) => `  ${d.dryRun ? "would remind" : "reminded"} ${r.item} (${r.reminder}): ${r.text}`),
+    ];
+}
+
+/** Fields show prints in blocks of their own, not as raw values. */
+const BLOCK_FIELDS: ReadonlySet<string> = new Set(["waitingFor", "closeCheck", "triggers", "blockers"]);
+
+/** A list row with picked columns: the wait reads as "UX · answer", not as an object. */
+function pickedRow(row: Record<string, unknown>): Record<string, unknown> {
+    const wait = row.waiting;
+
+    if (wait === undefined || wait === null || typeof wait !== "object" || !("who" in wait) || !("what" in wait)) {
+        return row;
+    }
+
+    const until = "until" in wait && typeof wait.until === "string" ? ` · until ${wait.until}` : "";
+    return { ...row, waiting: `${String(wait.who)} · ${String(wait.what)}${until}` };
+}
+
 export function rowLine(row: ItemRow): string {
-    const cells = [row.ref, row.state, row.type, row.severity ?? "-", row.worker ?? "-", row.title];
+    // Assignee (w_vzmvwho2): "@alice" after the worker, only when one is set.
+    const assignee = row.assignee !== undefined ? [`@${row.assignee}`] : [];
+    const cells = [row.ref, row.state, row.type, row.severity ?? "-", row.worker ?? "-", ...assignee, row.title];
     return (row.slot ? [row.slot, ...cells] : cells).join("  ");
 }
 
@@ -71,7 +221,7 @@ const writeFormatter = defineFormatter<WriteData>({
     },
     table(data) {
         return {
-            columns: ROW_COLUMNS.filter((c) => c.key !== "slot" && c.key !== "worker"),
+            columns: ROW_COLUMNS.filter((c) => c.key !== "slot" && c.key !== "worker" && c.key !== "assignee"),
             rows: data.items.map((item) => ({
                 ref: item.id,
                 state: item.state,
@@ -81,6 +231,24 @@ const writeFormatter = defineFormatter<WriteData>({
             })),
         };
     },
+});
+
+/** An add or an edit: the items, then whom it told when it gave the item to a session (w_avqbr4be). */
+const assignFormatter = defineFormatter<AssignData>({
+    text(data, ctx) {
+        const lines = writeFormatter.text(data, ctx);
+        const told = data.told;
+
+        if (told !== undefined) {
+            const r = told.receipt;
+            lines.push(
+                `told the assignee: ${r.outcome} to ${told.worker.harness} ${told.worker.sessionId ?? "?"}${r.route ? ` via ${r.route}` : ""}${r.target ? ` (${r.target})` : ""}`
+            );
+        }
+
+        return lines;
+    },
+    table: (data) => writeFormatter.table?.(data) ?? { columns: [], rows: [] },
 });
 
 /** The reason and the rule of a role override the change carries, for the end of its log line. */
@@ -100,6 +268,25 @@ function overrideNote(change: ShowResult["log"][number]): string {
     return `  [override: ${reason}${rules.length > 0 ? `; ${rules.join("; ")}` : ""}]`;
 }
 
+// Sprints (w_jdvvcrif).
+/** "s_ab12cd34  Proj  Sprint 12  2026-12-01 → 2026-12-14  current". */
+function sprintLine(sprint: SprintRow): string {
+    return `${sprint.id}  ${sprint.project}  ${sprint.name}  ${sprint.start} → ${sprint.end}${sprint.current ? "  current" : ""}`;
+}
+
+// Outside blockers (w_v164gb6b).
+/** "Blocked by: owner/repo#42 (b5) · until it merges or closes", one line each, the note under it. */
+function blockerLines(blockers: readonly OutsideBlocker[] | undefined): string[] {
+    if (blockers === undefined || blockers.length === 0) {
+        return [];
+    }
+
+    return blockers.flatMap((blocker) => [
+        `Blocked by: ${blocker.label} (${blocker.id}) · ${blocker.triggers.length > 0 ? "its trigger clears it" : "unblock clears it"} · since ${blocker.addedTs.slice(0, 10)}`,
+        ...(blocker.note !== undefined ? [`  ${blocker.note}`] : []),
+    ]);
+}
+
 function showText(data: ShowResult, section: string | undefined): string[] {
     const { item } = data;
     const head = [
@@ -108,16 +295,28 @@ function showText(data: ShowResult, section: string | undefined): string[] {
         ...(data.ancestors.length > 0 ? [`path: ${data.ancestors.map((row) => row.ref).join(" > ")}`] : []),
         ...(data.rollup !== undefined ? [`below: ${data.rollup.open}/${data.rollup.total} open`] : []),
     ];
-    const fieldLines = Object.entries(item.fields).map(
-        ([k, v]) => `  ${k}: ${typeof v === "string" ? v : SafeJSON.stringify(v)}`
-    );
+    const fieldLines = Object.entries(item.fields)
+        .filter(([k]) => !BLOCK_FIELDS.has(k))
+        .map(([k, v]) => `  ${k}: ${typeof v === "string" ? v : SafeJSON.stringify(v)}`);
+    const waits = [
+        ...waitLines(item.fields.waitingFor, item.fields.closeCheck),
+        ...blockerLines(item.fields.blockers),
+        ...(item.fields.triggers !== undefined && item.fields.triggers.length > 0
+            ? [
+                  "Triggers:",
+                  ...item.fields.triggers.map(
+                      (def) => `  ${triggerDefLine(def, item.fields.waitingFor, item.fields.blockers)}`
+                  ),
+              ]
+            : []),
+    ];
     const refs = [
         ...data.refs.out.map((r) => `  → ${r.kind}${r.slot ? ` ${r.slot}` : ""} ${r.to}`),
         ...data.refs.in.map((r) => `  ← ${r.kind}${r.slot ? ` ${r.slot}` : ""} ${r.from}`),
     ];
     const log = data.log.map(
         (c) =>
-            `  ${c.ts.slice(0, 16)}  ${c.kind}  ${c.actor.sessionTitle ?? c.actor.sessionId ?? c.actor.harness}${changeSummary(c)}${overrideNote(c)}`
+            `  ${minuteOf(c.ts)}  ${c.kind}  ${c.actor.sessionTitle ?? c.actor.sessionId ?? c.actor.harness}${changeSummary(c)}${overrideNote(c)}`
     );
 
     switch (section) {
@@ -135,6 +334,7 @@ function showText(data: ShowResult, section: string | undefined): string[] {
         default:
             return [
                 ...head,
+                ...waits,
                 ...(fieldLines.length > 0 ? ["fields:", ...fieldLines] : []),
                 ...(refs.length > 0 ? ["refs:", ...refs] : []),
                 ...(data.members && data.members.length > 0
@@ -218,6 +418,24 @@ function roleText(value: "anyone" | readonly string[]): string {
     return value === "anyone" ? "anyone" : value.length === 0 ? "nobody" : value.join(", ");
 }
 
+function liveWord(live: boolean | null): string {
+    return live === null ? "?" : live ? "live" : "gone";
+}
+
+/** "live  nabidky-2.0  Claude Code a1523c66  atlas-web  2026-12-15 17:40  3 items"; no title shows as such. */
+function sessionLine(row: SessionRow): string {
+    return [
+        liveWord(row.live).padEnd(4),
+        row.title !== null ? clipOneLine(escapeTerminalControls(row.title), 60) : "(no title)",
+        `${row.harnessLabel ?? row.harness} ${row.sessionId.slice(0, 8)}`,
+        row.project ?? "",
+        minuteOf(row.lastAt),
+        row.items > 0 ? `${row.items} ${row.items === 1 ? "item" : "items"}` : "",
+    ]
+        .filter((part) => part.length > 0)
+        .join("  ");
+}
+
 /** Options a door passes to a formatter that has views (`show --section`, `context --explain`, `config --explain`). */
 export interface ViewOptions {
     section?: string;
@@ -273,15 +491,18 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 rows.length === 0
                     ? ["(no items)"]
                     : rows.flatMap((row) =>
-                          isItemRow(row) ? [rowLine(row), ...pairingLines(row)] : [SafeJSON.stringify(row)]
+                          isItemRow(row) ? [rowLine(row), ...pairingLines(row)] : [SafeJSON.stringify(pickedRow(row))]
                       ),
             table: (rows) => ({
                 columns:
                     rows.length > 0 && !isItemRow(rows[0])
                         ? Object.keys(rows[0]).map((key) => ({ key, title: key }))
                         : ROW_COLUMNS,
-                rows: rows.map((row) => ({ ...row })),
+                rows: rows.map((row) => pickedRow({ ...row })),
             }),
+        }),
+        count: defineFormatter<WorkResults["count"]>({
+            text: (d) => [`${d.count} ${d.count === 1 ? "item" : "items"}`],
         }),
         projects: defineFormatter<string[]>({ text: (projects) => projects }),
         changes: defineFormatter<ChangesResult>({
@@ -289,7 +510,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 d.changes.length === 0
                     ? [`(no changes; head ${d.head})`]
                     : d.changes.map(
-                          (c) => `${c.seq}  ${c.ts.slice(0, 16)}  ${c.project}  ${c.item}  ${c.actor}  ${c.summary}`
+                          (c) => `${c.seq}  ${minuteOf(c.ts)}  ${c.project}  ${c.item}  ${c.actor}  ${c.summary}`
                       ),
             table: (d) => ({
                 columns: [
@@ -336,7 +557,38 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 `severities: ${countsLine(data.severities)}`,
                 `tags: ${data.tags.map((row) => `${row.tag} ${row.count}`).join(", ") || "-"}`,
                 `workers: ${data.workers.map((row) => `${row.worker} ${row.count}`).join(", ") || "-"}`,
+                `assignees: ${countsLine(data.assignees)}`,
+                `mentioned: ${countsLine(data.mentioned)}`,
             ],
+        }),
+        sessions: defineFormatter<SessionsResult>({
+            text: (data) =>
+                data.sessions.length === 0
+                    ? ["(no sessions)"]
+                    : [
+                          ...data.sessions.map(sessionLine),
+                          ...(data.truncated ? ["(more sessions; raise --limit)"] : []),
+                      ],
+            table: (data) => ({
+                columns: [
+                    { key: "live", title: "Live" },
+                    { key: "title", title: "Title", max: 60 },
+                    { key: "harness", title: "Harness" },
+                    { key: "session", title: "Session" },
+                    { key: "project", title: "Project" },
+                    { key: "lastAt", title: "Last active" },
+                    { key: "items", title: "Items" },
+                ],
+                rows: data.sessions.map((row) => ({
+                    live: liveWord(row.live),
+                    title: row.title ?? "",
+                    harness: row.harnessLabel ?? row.harness,
+                    session: row.sessionId,
+                    project: row.project ?? "",
+                    lastAt: minuteOf(row.lastAt),
+                    items: row.items,
+                })),
+            }),
         }),
         triage: defineFormatter<TriageRow[]>({
             text: triageText,
@@ -420,8 +672,8 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             ],
         }),
         spot: writeFormatter,
-        add: writeFormatter,
-        edit: writeFormatter,
+        add: assignFormatter,
+        edit: assignFormatter,
         move: writeFormatter,
         link: writeFormatter,
         unlink: writeFormatter,
@@ -435,6 +687,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         comment: writeFormatter,
         commentEdit: writeFormatter,
         commentDelete: writeFormatter,
+        proofEdit: writeFormatter,
         point: writeFormatter,
         unpoint: writeFormatter,
         watch: defineFormatter<WorkResults["watch"]>({
@@ -521,5 +774,52 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         batch: defineFormatter<Reply<unknown>[]>({
             text: (replies) => replies.map((r, i) => `${i + 1}. ${r.verb}: ${r.ok ? "ok" : "failed"}`),
         }),
+        trigger: writeFormatter,
+        untrigger: writeFormatter,
+        // Snooze (w_5ijkz4x5).
+        snooze: writeFormatter,
+        unsnooze: writeFormatter,
+        // Outside blockers (w_v164gb6b).
+        block: writeFormatter,
+        unblock: writeFormatter,
+        // Sprints (w_jdvvcrif).
+        sprints: defineFormatter<WorkResults["sprints"]>({
+            text: (d) => (d.sprints.length === 0 ? ["(no sprints)"] : d.sprints.map(sprintLine)),
+        }),
+        sprintSet: defineFormatter<WorkResults["sprintSet"]>({ text: (d) => [sprintLine(d.sprint)] }),
+        sprintDelete: defineFormatter<WorkResults["sprintDelete"]>({
+            text: (d) => [`deleted ${d.sprint.name} (${d.sprint.id}) of ${d.sprint.project}`],
+        }),
+        machineSet: defineFormatter<WorkResults["machineSet"]>({
+            text: (d) => [
+                `set machine.${d.path} to ${d.to === null ? "its default" : String(d.to)} (was ${d.from === null ? "the default" : String(d.from)}) in ${d.file}`,
+            ],
+        }),
+        triggersInstall: triggersTaskFormatter,
+        triggersUninstall: triggersUninstallFormatter,
+        triggers: defineFormatter<TriggersResult>({
+            text: triggersText,
+            table: (d) => ({
+                columns: [
+                    { key: "item", title: "Item" },
+                    { key: "trigger", title: "Trigger" },
+                    { key: "label", title: "Watches", max: 60 },
+                    { key: "effect", title: "Then" },
+                    { key: "last", title: "Last check" },
+                    { key: "error", title: "Last error", max: 60 },
+                    { key: "title", title: "Title", max: 60 },
+                ],
+                rows: d.rows.map((row) => ({
+                    item: row.item,
+                    trigger: row.def.id,
+                    label: row.label,
+                    effect: row.def.effect,
+                    last: row.state.lastCheckTs === null ? "never" : minuteOf(row.state.lastCheckTs),
+                    error: row.state.lastError ?? "",
+                    title: row.title,
+                })),
+            }),
+        }),
+        triggersRun: defineFormatter<TriggerRunReport>({ text: triggerRunText }),
     };
 }

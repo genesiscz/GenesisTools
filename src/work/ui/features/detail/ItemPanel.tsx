@@ -5,8 +5,11 @@
  * and pairings, one feed of activity, and the internals under "Details". The modal is wide, so it puts the
  * properties in a second column beside the text.
  */
+import { InlineError, ReadFailureScope } from "@app/work/ui/components/Failure";
 import { isPlainClick, itemHref } from "@app/work/ui/components/ItemLink";
-import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
+import { LoadingRows } from "@app/work/ui/components/notes";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { Attachments } from "@app/work/ui/features/comments/Attachments";
 import { checklistLabel, checklistOf } from "@app/work/ui/features/comments/checklist";
 import { WatchButton } from "@app/work/ui/features/comments/WatchButton";
@@ -18,7 +21,8 @@ import { formatDate } from "@app/work/ui/lib/dates";
 import { Term } from "@app/work/ui/lib/glossary";
 import { useItem, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { typesText } from "@app/work/ui/lib/layers";
-import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
+import { typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { ShowResult } from "@genesiscz/utils/work/read";
@@ -28,18 +32,33 @@ import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { EmptyState } from "@ui/vitrinka/layout/empty-state";
 import { RecordFlow, RecordHost, RecordHostClose, RecordTitle } from "@ui/vitrinka/layout/record-host";
 import { Section } from "@ui/vitrinka/layout/section";
-import { FileQuestion, SquareArrowOutUpRight, X } from "lucide-react";
-import { type MouseEvent, useDeferredValue, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { FileQuestion, MessageSquareDashed, SquareArrowOutUpRight, X } from "lucide-react";
+import {
+    type MouseEvent,
+    type ReactNode,
+    type RefObject,
+    useCallback,
+    useDeferredValue,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from "react";
 import { Activity } from "./Activity";
-import { Children } from "./Children";
+import { ChildActions, Children } from "./Children";
 import { revConflictOf } from "./conflict";
-import { maxSeq, type RemoteNotice, remoteNotice } from "./model";
-import { Pairings, Pointers, ProofBlock } from "./Outside";
+import { useDraft } from "./drafts";
+import { EditPlacesProvider } from "./edit-place";
+import { drawerBounds, drawerWidth, maxSeq, type RemoteNotice, remoteNotice } from "./model";
+import { outsidePointers, Pairings, Pointers, ProofBlock } from "./Outside";
 import { Properties } from "./Properties";
 import { InlineText } from "./parts";
 import { References } from "./References";
 import { StateControl } from "./StateControl";
+import { asideStyle, DialogReadingColumn, type SavedWidth, SplitGrip, useAsideWidth, useReadingWidth } from "./sizing";
 import { TextBlock } from "./TextBlock";
+import { Waits } from "./Waits";
 
 const CRUMB_CHARS = 40;
 /** A Page Down moves the panel by this share of what it shows, so a line of the last screen stays in view. */
@@ -135,6 +154,121 @@ function usePageKeys(active: boolean): void {
     }, [active]);
 }
 
+/** The item dialog: the record host's card with the dialog role. */
+const ITEM_DIALOG = '[data-e2e="work-item-panel"][role="dialog"]';
+/** What Tab can stop on inside the dialog. */
+const TABBABLE =
+    'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+/** A popover, a menu or a list the dialog opened: portalled outside it, with Tab of its own. */
+const OWN_LAYER = "[data-radix-popper-content-wrapper], [role='dialog'], [role='menu'], [role='listbox']";
+
+/**
+ * The dialog host takes the focus when it opens and keeps Tab inside, as a dialog does: Escape and the keys reach it,
+ * a reader hears its name, and the view under the scrim takes no stray key. Closing gives the focus back to the row
+ * or the button that opened it.
+ */
+function useDialogFocus(active: boolean): void {
+    useEffect(() => {
+        if (!active) {
+            return;
+        }
+
+        const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const frame = requestAnimationFrame(() => {
+            document.querySelector<HTMLElement>(ITEM_DIALOG)?.focus({ preventScroll: true });
+        });
+        const onKeyDown = (event: KeyboardEvent): void => {
+            const box = document.querySelector<HTMLElement>(ITEM_DIALOG);
+            const focused = document.activeElement;
+
+            if (event.key !== "Tab" || event.defaultPrevented || box === null) {
+                return;
+            }
+
+            if (focused instanceof HTMLElement && !box.contains(focused) && focused.closest(OWN_LAYER) !== null) {
+                return;
+            }
+
+            const stops = [...box.querySelectorAll<HTMLElement>(TABBABLE)].filter((stop) => stop.offsetParent !== null);
+            const first = stops[0];
+            const last = stops.at(-1);
+
+            if (first === undefined || last === undefined) {
+                return;
+            }
+
+            const leaving = event.shiftKey ? focused === first || focused === box : focused === last;
+
+            if (leaving || !(focused instanceof Node) || !box.contains(focused)) {
+                event.preventDefault();
+                (event.shiftKey ? last : first).focus();
+            }
+        };
+
+        document.addEventListener("keydown", onKeyDown);
+        return () => {
+            cancelAnimationFrame(frame);
+            document.removeEventListener("keydown", onKeyDown);
+
+            if (opener?.isConnected) {
+                opener.focus({ preventScroll: true });
+            }
+        };
+    }, [active]);
+}
+
+interface DrawerSizing {
+    width?: number;
+    widthBounds?: { min: number; max: number };
+    onResize?: (width: number, done: boolean) => void;
+    measure?: (card: HTMLElement | null) => void;
+}
+
+const subscribeViewport = (changed: () => void): (() => void) => {
+    window.addEventListener("resize", changed);
+    return () => window.removeEventListener("resize", changed);
+};
+
+/**
+ * The side panel's width: the one its grip saved in the settings, or, before the first drag, the width CSS gives it
+ * (measured once), held inside the bounds of the window. A page or a dialog takes nothing from here.
+ */
+function useDrawerWidth(on: boolean): DrawerSizing {
+    const [settings, setSettings] = useWorkSettings();
+    const viewport = useSyncExternalStore(
+        subscribeViewport,
+        () => window.innerWidth,
+        () => 0
+    );
+    const [live, setLive] = useState<number>();
+    const [measured, setMeasured] = useState<number>();
+    const measure = useCallback((card: HTMLElement | null) => {
+        if (card !== null) {
+            setMeasured((now) => now ?? card.offsetWidth);
+        }
+    }, []);
+
+    if (!on || viewport === 0) {
+        return {};
+    }
+
+    const raw = live ?? settings.detailWidth.drawer ?? measured;
+
+    return {
+        width: raw === undefined ? undefined : drawerWidth(raw, viewport),
+        widthBounds: drawerBounds(viewport),
+        onResize: (next, done) => {
+            const width = drawerWidth(next, viewport);
+            setLive(width);
+
+            if (done) {
+                setSettings({ detailWidth: { ...settings.detailWidth, drawer: width } });
+            }
+        },
+        measure,
+    };
+}
+
 export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps) {
     const shown = useItem(itemRef);
     const inBrowser = useInBrowser();
@@ -146,6 +280,26 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
     const body = useDeferredValue<ShowResult | null | undefined>(data, null);
     const label = data === undefined ? `Item ${itemRef}` : `${typeFace(data.item.type).label} · ${data.item.title}`;
     usePageKeys(host === "drawer");
+    useDialogFocus(host === "modal");
+    const sizing = useDrawerWidth(host === "drawer");
+    const dialogWidth = useReadingWidth("modal");
+    // The card: the side panel measures it once, and the dialog's reading column sizes it while a grip drags.
+    const card = useRef<HTMLElement | null>(null);
+    const measure = sizing.measure;
+    const cardRef = useCallback(
+        (element: HTMLElement | null) => {
+            card.current = element;
+            measure?.(element);
+        },
+        [measure]
+    );
+    // The head under the bar holds the title while it is in sight; the bar takes it over once it scrolls away.
+    const [headInView, setHeadInView] = useState(false);
+    // A read that fails while the item is on screen keeps the item as it was last read (W-05): the detail, what was typed
+    // in it, and the failure in words with Retry above it. Only an item the store no longer has, or one never read, is
+    // replaced.
+    const missing = shown.isError && isMissing(shown.error);
+    const detailShown = !shown.isPending && body !== null && body !== undefined && !missing;
 
     if (!inBrowser) {
         return <LoadingRows />;
@@ -156,40 +310,109 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
             mode={host}
             label={label}
             push={host === "drawer"}
-            className={cn(host === "drawer" && "h-full")}
+            ref={cardRef}
+            width={host === "modal" ? (dialogWidth.saved ?? undefined) : sizing.width}
+            widthBounds={sizing.widthBounds}
+            onResize={sizing.onResize}
+            className={cn("work-item-record", host === "drawer" && "h-full")}
             stepKey={itemRef}
             onPop={close}
             onClose={close}
-            bar={<PanelBar itemRef={itemRef} data={data} host={host} closable={onClose !== undefined} />}
+            bar={
+                <PanelBar
+                    itemRef={itemRef}
+                    data={data}
+                    host={host}
+                    closable={onClose !== undefined}
+                    titled={!(detailShown && headInView)}
+                />
+            }
             data-e2e="work-item-panel"
         >
-            {shown.isPending || body === null ? (
-                <LoadingRows />
-            ) : shown.isError ? (
-                isMissing(shown.error) ? (
-                    <EmptyState
-                        glyph={<FileQuestion className="size-6" />}
-                        title={`No item ${itemRef}`}
-                        hint="It was removed, or the link names an item of another store."
-                        action={
-                            onClose !== undefined ? (
-                                <Button size="sm" variant="secondary" onClick={onClose}>
-                                    Close
-                                </Button>
-                            ) : (
-                                <Link to="/" className="work-link">
-                                    Go to the overview
-                                </Link>
-                            )
-                        }
-                    />
-                ) : (
-                    <ErrorNote error={shown.error} />
-                )
-            ) : (
-                body !== undefined && <ItemDetail data={body} host={host} onOpenItem={onOpenItem} />
-            )}
+            <HostColumn host={host} card={card} width={dialogWidth}>
+                <ReadFailureScope>
+                    {shown.isPending || body === null ? (
+                        <LoadingRows />
+                    ) : missing || (shown.isError && body === undefined) ? (
+                        missing ? (
+                            <EmptyState
+                                glyph={<FileQuestion className="size-6" />}
+                                title={`No item ${itemRef}`}
+                                hint="It was removed, or the link names an item of another store."
+                                action={
+                                    onClose !== undefined ? (
+                                        <Button size="sm" variant="secondary" onClick={onClose}>
+                                            Close
+                                        </Button>
+                                    ) : (
+                                        <Link to="/" className="work-link">
+                                            Go to the overview
+                                        </Link>
+                                    )
+                                }
+                            />
+                        ) : (
+                            <div className="px-4 py-4">
+                                <InlineError
+                                    error={shown.error}
+                                    verb="read"
+                                    onRetry={shown.isFetching ? undefined : () => void shown.refetch()}
+                                />
+                            </div>
+                        )
+                    ) : (
+                        body !== undefined && (
+                            <>
+                                {shown.isError && (
+                                    <div
+                                        className="mx-4 mt-3 rounded-md border border-[var(--work-hairline)] px-2 pb-1"
+                                        data-e2e="work-item-stale"
+                                    >
+                                        <InlineError
+                                            error={shown.error}
+                                            verb="read"
+                                            onRetry={shown.isFetching ? undefined : () => void shown.refetch()}
+                                        />
+                                    </div>
+                                )}
+                                <ItemDetail
+                                    data={body}
+                                    host={host}
+                                    onOpenItem={onOpenItem}
+                                    onHeadInView={setHeadInView}
+                                />
+                            </>
+                        )
+                    )}
+                </ReadFailureScope>
+            </HostColumn>
         </RecordHost>
+    );
+}
+
+/**
+ * The dialog holds the detail in a reading column with a grip on each edge; the side panel keeps its own grip, and the
+ * page's column is the route's (PageReadingColumn).
+ */
+function HostColumn({
+    host,
+    card,
+    width,
+    children,
+}: {
+    host: ItemPanelProps["host"];
+    card: RefObject<HTMLElement | null>;
+    width: SavedWidth;
+    children: ReactNode;
+}) {
+    if (host !== "modal") {
+        return children;
+    }
+
+    return (
+        <DialogReadingColumn card={card} width={width}>
+            {children}
+        </DialogReadingColumn>
     );
 }
 
@@ -198,47 +421,60 @@ function PanelBar({
     data,
     host,
     closable,
+    titled,
 }: {
     itemRef: string;
     data: ShowResult | undefined;
     host: ItemPanelProps["host"];
     closable: boolean;
+    /** The bar shows the type and the title: while the item loads, and once the head's title has scrolled away. */
+    titled: boolean;
 }) {
     const face = data === undefined ? undefined : typeFace(data.item.type);
-    const Icon = face?.icon;
     const routeProject = useRouteProject();
     const project = data?.item.project;
     const elsewhere = project !== undefined && routeProject !== undefined && project !== routeProject;
 
     return (
         <div className="work-bar min-w-0 flex-nowrap">
-            {Icon !== undefined && face !== undefined && (
-                <span className={cn("work-glyph flex-none", toneClass(face.tone))} title={face.label}>
-                    <Icon className="size-3.5" />
+            {/* The title comes into the bar once the head's title scrolls away, so a comment is never written to an unseen
+                item and the page never reads the title twice. A fade only, so it holds under reduced motion. */}
+            <span
+                className={cn(
+                    "flex min-w-0 flex-1 items-center gap-2 transition-opacity duration-150 motion-reduce:transition-none",
+                    !titled && "opacity-0"
+                )}
+                aria-hidden={titled ? undefined : true}
+                data-bar-title={titled ? "shown" : "hidden"}
+            >
+                {data !== undefined && face !== undefined && (
+                    <span className="work-glyph flex-none" title={face.label}>
+                        <LabelIcon kind="type" value={data.item.type} />
+                    </span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium" title={data?.item.title}>
+                    {data?.item.title ?? itemRef}
                 </span>
-            )}
-            {/* The title stays in the bar while the panel scrolls, so a comment is never written to an unseen item. */}
-            <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium" title={data?.item.title}>
-                {data?.item.title ?? itemRef}
             </span>
             <span className="work-ref flex-none">{itemRef}</span>
             {data !== undefined && (
-                <WatchButton itemRef={itemRef} project={data.item.project} watching={data.watching} />
+                <WatchButton itemRef={itemRef} project={data.item.project} watching={data.watching} compact />
             )}
             <PinButton kind="item" pinRef={itemRef} label={data?.item.title ?? itemRef} />
             <ItemCopyMenu itemRef={itemRef} title={data?.item.title} project={project} />
-            {project !== undefined && (
+            {/* The project's own workspace names it in the header already; the bar keeps the room for the title. */}
+            {project !== undefined && (elsewhere || routeProject === undefined) && (
                 <Link
                     to="/p/$project"
                     params={{ project }}
                     className={cn(
-                        "max-w-28 flex-none truncate rounded px-1.5 text-xs",
+                        "inline-flex max-w-36 flex-none items-center rounded px-1 text-xs",
                         elsewhere ? "bg-[var(--work-wash-strong)] text-foreground" : "text-muted-foreground"
                     )}
                     title={elsewhere ? `This item belongs to ${project}, not to ${routeProject}` : `Project ${project}`}
                     data-e2e="work-item-project"
                 >
-                    {project}
+                    <LabelChip kind="project" value={project} />
                 </Link>
             )}
             {host !== "page" && (
@@ -255,6 +491,46 @@ function PanelBar({
             {closable && <RecordHostClose />}
         </div>
     );
+}
+
+/**
+ * Whether the head's title is still in sight under the bar: the bar shows the title only once it is not, so a page
+ * never reads the title twice and a deep scroll still says which item a comment goes to. It follows every scroll of
+ * the page or of the panel and every resize.
+ */
+function useHeadInView(head: { current: HTMLElement | null }, onChange: ((inView: boolean) => void) | undefined): void {
+    // Measured before the first paint, so an open never fades the title out of the bar it should not have shown.
+    useLayoutEffect(() => {
+        const root = head.current;
+
+        if (onChange === undefined || root === null) {
+            return;
+        }
+
+        const title = root.querySelector<HTMLElement>('[data-e2e="work-item-title"]') ?? root;
+        const bar = root.closest('[data-e2e="work-item-panel"]')?.querySelector<HTMLElement>(".work-bar") ?? null;
+        let frame = 0;
+        const measure = (): void => {
+            frame = 0;
+            const below = bar?.getBoundingClientRect().bottom ?? 0;
+            onChange(title.getBoundingClientRect().bottom > below);
+        };
+        const schedule = (): void => {
+            if (frame === 0) {
+                frame = requestAnimationFrame(measure);
+            }
+        };
+        measure();
+        // A capture listener on the window hears the scroll of any scroller: the page, the drawer, the dialog.
+        window.addEventListener("scroll", schedule, { capture: true, passive: true });
+        window.addEventListener("resize", schedule, { passive: true });
+
+        return () => {
+            cancelAnimationFrame(frame);
+            window.removeEventListener("scroll", schedule, { capture: true });
+            window.removeEventListener("resize", schedule);
+        };
+    }, [head, onChange]);
 }
 
 /**
@@ -298,12 +574,12 @@ function NoticeBar({ notice, onDismiss }: { notice: RemoteNotice; onDismiss: () 
             <p className="m-0 min-w-0 flex-1">
                 {notice.dropped !== undefined ? (
                     <>
-                        Dropped elsewhere by {notice.actor}
+                        Dropped elsewhere by <WorkerName who={notice.actor} />
                         {notice.dropped.why !== undefined ? `: ${notice.dropped.why}` : "."}
                     </>
                 ) : (
                     <>
-                        Changed elsewhere by {notice.actor}: {notice.what.join(", ")}.
+                        Changed elsewhere by <WorkerName who={notice.actor} />: {notice.what.join(", ")}.
                     </>
                 )}{" "}
                 <span className="text-muted-foreground">{formatDate(notice.ts, "dayTime")}</span>
@@ -313,18 +589,66 @@ function NoticeBar({ notice, onDismiss }: { notice: RemoteNotice; onDismiss: () 
     );
 }
 
+/**
+ * The mark of a comment that was typed on this item and not sent (W-01): it waits in the comment box, and a click goes
+ * there with the caret in it.
+ */
+function UnsentComment({ itemRef, head }: { itemRef: string; head: RefObject<HTMLElement | null> }) {
+    const draft = useDraft(itemRef, "comment");
+
+    if (draft === undefined) {
+        return null;
+    }
+
+    return (
+        <button
+            type="button"
+            className="work-link inline-flex items-center gap-1 text-xs"
+            title={`You wrote a comment here on ${formatDate(draft.ts, "dayTime")} and did not send it. It waits in the comment box.`}
+            data-e2e="work-unsent-comment"
+            onClick={() => {
+                const box = head.current
+                    ?.closest("[data-item]")
+                    ?.querySelector<HTMLElement>('[data-section="activity"] [data-e2e="work-comment-composer"]');
+                box?.scrollIntoView({ block: "center" });
+                box?.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus({ preventScroll: true });
+            }}
+        >
+            <MessageSquareDashed className="size-3.5" aria-hidden="true" />
+            Unsent comment
+        </button>
+    );
+}
+
+/**
+ * Two columns of the detail, from the panel's own width of 56rem (a page or a dialog only); the side column is as wide
+ * as the grip between them left it (`--work-aside`, styles.css).
+ */
+const SPLIT_GRID =
+    "@min-[56rem]:grid @min-[56rem]:grid-cols-[minmax(0,1fr)_var(--work-aside)] @min-[56rem]:items-start @min-[56rem]:gap-x-10";
+const SPLIT_COLUMN = "@min-[56rem]:flex @min-[56rem]:min-w-0 @min-[56rem]:flex-col @min-[56rem]:gap-5";
+
+/**
+ * One part of the detail at its place. In one column the parts stand in the spec's order (`order`); in two columns
+ * each keeps its column, in the same order. A part with nothing to show takes no room.
+ */
+function Slot({ order, children }: { order: string; children: ReactNode }) {
+    return <div className={cn("work-slot min-w-0 empty:hidden", order)}>{children}</div>;
+}
+
 function ItemDetail({
     data,
     host,
     onOpenItem,
+    onHeadInView,
 }: {
     data: ShowResult;
     host: ItemPanelProps["host"];
     onOpenItem: (ref: string) => void;
+    /** Told whether the head's title is in sight under the bar, on every scroll and resize. */
+    onHeadInView?: (inView: boolean) => void;
 }) {
     const item = data.item;
-    const face = typeFace(item.type);
-    const Icon = face.icon;
     const edit = useWorkWrite("edit");
     const [notice, dismiss] = useRemoteNotice(data);
     // The revision and the title the title edit started from: a save names it, and a change since shows here.
@@ -351,20 +675,28 @@ function ItemDetail({
     }));
     const crumbs = [...above, { label: item.id }];
     const titleMoved = item.title !== titleBase.current.title;
+    const headRef = useRef<HTMLDivElement>(null);
+    useHeadInView(headRef, onHeadInView);
 
     const head = (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2" ref={headRef}>
             {data.ancestors.length > 0 && (
                 <div data-field="ancestors" className="min-w-0 text-xs">
                     <Breadcrumb items={crumbs} ariaLabel="Path above this item" />
                 </div>
             )}
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span className={cn("inline-flex items-center gap-1", toneClass(face.tone))} data-field="type-head">
-                    <Icon className="size-3.5" />
-                    {face.label}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                {/* The type and the severity as their labels, in the look the settings give them (w_iuxbgqtw). */}
+                <span className="inline-flex items-center" data-field="type-head">
+                    <LabelChip kind="type" value={item.type} />
                 </span>
+                {item.severity !== undefined && (
+                    <span className="inline-flex items-center" data-field="severity-head">
+                        <LabelChip kind="severity" value={item.severity} />
+                    </span>
+                )}
                 <span className="work-ref">{item.id}</span>
+                <UnsentComment itemRef={item.id} head={headRef} />
             </div>
             <RecordTitle data-e2e="work-item-title">
                 <InlineText
@@ -400,48 +732,60 @@ function ItemDetail({
                     }}
                 />
             </RecordTitle>
-            <StateControl itemRef={item.id} title={item.title} state={item.state} project={item.project} />
+            <StateControl
+                itemRef={item.id}
+                title={item.title}
+                state={item.state}
+                project={item.project}
+                outside={item.fields.blockers?.length ?? 0}
+            />
             {notice !== null && <NoticeBar notice={notice} onDismiss={dismiss} />}
             <ProofBlock data={data} />
         </div>
     );
 
-    const texts = (
-        <>
-            <Section title="Text" count={checklistLabel(checklistOf(item.body))}>
-                <TextBlock
-                    key={`${item.id}:body`}
-                    itemRef={item.id}
-                    rev={item.rev}
-                    label="Text"
-                    field="body"
-                    value={item.body}
-                    empty="No text yet. Edit to write what this item is about."
-                    onSave={(body, ifRev) => save({ body }, ifRev)}
-                />
-            </Section>
+    const text = (
+        <TextBlock
+            key={`${item.id}:body`}
+            itemRef={item.id}
+            rev={item.rev}
+            label="Text"
+            count={checklistLabel(checklistOf(item.body))}
+            field="body"
+            value={item.body}
+            empty="No text yet."
+            onSave={(body, ifRev) => save({ body }, ifRev)}
+        />
+    );
 
-            <Section title="Acceptance" count={checklistLabel(checklistOf(item.acceptance))}>
-                <TextBlock
-                    key={`${item.id}:acceptance`}
-                    itemRef={item.id}
-                    rev={item.rev}
-                    label="Acceptance"
-                    field="acceptance"
-                    value={item.acceptance}
-                    empty="No acceptance yet. Edit to write what done means."
-                    onSave={(acceptance, ifRev) => save({ acceptance }, ifRev)}
-                />
-            </Section>
+    const acceptance = (
+        <TextBlock
+            key={`${item.id}:acceptance`}
+            itemRef={item.id}
+            rev={item.rev}
+            label="Acceptance"
+            count={checklistLabel(checklistOf(item.acceptance))}
+            field="acceptance"
+            value={item.acceptance}
+            empty="No acceptance yet."
+            onSave={(acceptance, ifRev) => save({ acceptance }, ifRev)}
+        />
+    );
 
-            <Section title="Children" count={data.children.length > 0 ? data.children.length : undefined}>
-                <Children data={data} onOpenItem={onOpenItem} />
-            </Section>
+    const children = (
+        <Section
+            title="Children"
+            count={data.children.length > 0 ? data.children.length : undefined}
+            action={<ChildActions data={data} />}
+        >
+            <Children data={data} onOpenItem={onOpenItem} />
+        </Section>
+    );
 
-            <Section title="References">
-                <References data={data} onOpenItem={onOpenItem} />
-            </Section>
-        </>
+    const references = (
+        <Section title="References">
+            <References data={data} onOpenItem={onOpenItem} />
+        </Section>
     );
 
     const propertiesSection = (
@@ -450,20 +794,29 @@ function ItemDetail({
         </Section>
     );
 
+    // Links and files are attachments; the Pointers count counts the rows under it (a section of attachments only
+    // read "Pointers 2" over "No pointers").
+    const pointerCount = outsidePointers(data).length;
     const outside = (
         <>
-            <Section title="Attachments">
-                <Attachments data={data} />
-            </Section>
-            {data.pointers.length > 0 && (
-                <Section title={<Term word="pointers" />} count={data.pointers.length}>
-                    <Pointers data={data} />
+            <Slot order="order-7">
+                <Section title="Attachments">
+                    <Attachments data={data} />
                 </Section>
+            </Slot>
+            {pointerCount > 0 && (
+                <Slot order="order-8">
+                    <Section title={<Term word="pointers" />} count={pointerCount}>
+                        <Pointers data={data} />
+                    </Section>
+                </Slot>
             )}
             {(data.pairings ?? []).length > 0 && (
-                <Section title={<Term word="pairings" />}>
-                    <Pairings data={data} />
-                </Section>
+                <Slot order="order-9">
+                    <Section title={<Term word="pairings" />}>
+                        <Pairings data={data} />
+                    </Section>
+                </Slot>
             )}
         </>
     );
@@ -498,34 +851,44 @@ function ItemDetail({
         </Section>
     );
 
-    // The room at the bottom keeps the last activity rows clear of a note that slides in over the corner.
-    if (host === "modal") {
-        return (
-            <RecordFlow className="flex flex-col gap-6 px-4 py-4 pb-16" data-item={item.id}>
-                {head}
-                <div className="grid grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)] items-start gap-6">
-                    <div className="flex min-w-0 flex-col gap-6">
-                        {texts}
-                        {activity}
-                    </div>
-                    <div className="flex min-w-0 flex-col gap-6">
-                        {propertiesSection}
-                        {outside}
-                        {details}
-                    </div>
-                </div>
-            </RecordFlow>
-        );
-    }
+    // One layout for every host, laid out by the panel's own width (a container query), never the window's: one column
+    // in the order of the spec, and from 56rem on, in a page or a dialog, the document, the children and the activity on
+    // the left with the fields and the links on the right. The side panel stays one column at any width. The room at
+    // the bottom keeps the last activity rows clear of a note that slides in over the corner.
+    const split = host !== "drawer";
+    const aside = useAsideWidth(host);
+    // The element, not a ref object: the grip measures it once it exists (SplitGrip).
+    const [splitBox, setSplitBox] = useState<HTMLDivElement | null>(null);
 
     return (
         <RecordFlow className="flex flex-col gap-6 px-4 py-4 pb-16" data-item={item.id}>
-            {head}
-            {propertiesSection}
-            {texts}
-            {outside}
-            {activity}
-            {details}
+            <EditPlacesProvider>
+                <div className="work-item-detail @container flex min-w-0 flex-col gap-5" data-variant={host}>
+                    {head}
+                    <div
+                        ref={setSplitBox}
+                        className={cn("flex min-w-0 flex-col gap-5", split && SPLIT_GRID, split && "work-item-split")}
+                        style={split ? asideStyle(aside.saved) : undefined}
+                    >
+                        {split && <SplitGrip container={splitBox} width={aside} />}
+                        <div className={cn("contents", split && SPLIT_COLUMN)} data-column="main">
+                            <Slot order="order-3">{text}</Slot>
+                            <Slot order="order-4">{acceptance}</Slot>
+                            <Slot order="order-5">{children}</Slot>
+                            <Slot order="order-10">{activity}</Slot>
+                        </div>
+                        <div className={cn("contents", split && SPLIT_COLUMN)} data-column="aside">
+                            <Slot order="order-1">{propertiesSection}</Slot>
+                            <Slot order="order-2">
+                                <Waits data={data} />
+                            </Slot>
+                            <Slot order="order-6">{references}</Slot>
+                            {outside}
+                            <Slot order="order-11">{details}</Slot>
+                        </div>
+                    </div>
+                </div>
+            </EditPlacesProvider>
         </RecordFlow>
     );
 }

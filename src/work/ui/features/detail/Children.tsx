@@ -3,6 +3,7 @@
  * moves by drag, or by Alt and an arrow key on its handle; a new child is added below. The tasks of a handoff keep
  * their slot order, so they are listed without moves.
  */
+import { InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { ItemPicker as FindItem } from "@app/work/ui/components/pickers";
 import { openPower } from "@app/work/ui/features/power/open";
 import { LinkGraph } from "@app/work/ui/features/views/LinkGraph";
@@ -13,13 +14,20 @@ import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { Button } from "@ui/vitrinka/atoms/button";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@ui/vitrinka/atoms/dropdown-menu";
 import { Input } from "@ui/vitrinka/atoms/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
-import { GripVertical } from "lucide-react";
+import { Ellipsis, GripVertical, ListPlus } from "lucide-react";
 import { type DragEvent, useEffect, useState } from "react";
+import { useKeptText } from "./drafts";
 import { childMove, childTypes, type Progress, progressOf } from "./model";
-import { Hint, InlineError, ItemLine } from "./parts";
+import { ItemLine } from "./parts";
 
 const DRAG_TYPE = "application/x-work-ref";
 
@@ -39,8 +47,10 @@ export function ProgressBar({ progress }: { progress: Progress }) {
                     style={{ width: `${Math.round(progress.share * 100)}%` }}
                 />
             </div>
+            {/* The heading counts the direct children; this line counts every item below, and says so (W-14). */}
             <span className="work-count">
-                {progress.closed} of {progress.total} closed · {progress.done} done
+                {progress.total} {progress.total === 1 ? "item" : "items"} below it, {progress.closed} closed ·{" "}
+                {progress.done} done
             </span>
         </div>
     );
@@ -86,9 +96,7 @@ export function Children({ data, onOpenItem }: { data: ShowResult; onOpenItem: (
     return (
         <div className="flex flex-col gap-2" data-section="children">
             {progress !== null && <ProgressBar progress={progress} />}
-            {rows.length === 0 ? (
-                <Hint>No children yet. Add one below, or set this item as the parent of another one.</Hint>
-            ) : (
+            {rows.length === 0 ? null : (
                 <ul className="flex flex-col" aria-label="Children">
                     {rows.map((child, index) => (
                         <li
@@ -159,7 +167,7 @@ export function Children({ data, onOpenItem }: { data: ShowResult; onOpenItem: (
                     ))}
                 </ul>
             )}
-            <InlineError error={move.error} />
+            <InlineError error={move.error} onRetry={retryOf(move)} typed={false} />
             {members.length > 0 && (
                 <div className="flex flex-col" data-field="members">
                     <p className="text-xs text-muted-foreground">
@@ -188,60 +196,72 @@ export function Children({ data, onOpenItem }: { data: ShowResult; onOpenItem: (
                 </details>
             )}
             <AddChild parent={item.id} parentType={item.type} project={item.project} />
-            {item.type !== "handoff" && (
-                <div className="flex flex-wrap gap-2" data-power-children="">
-                    {/* The full create dialog, for a mouse: every field, not only a title (M1-27). */}
-                    <button
-                        type="button"
-                        className="work-link h-7 px-1 text-xs"
-                        onClick={() => openCreate({ project: item.project, parent: item.id })}
-                    >
-                        Add a child…
-                    </button>
-                    <button
-                        type="button"
-                        className="work-link h-7 px-1 text-xs"
-                        onClick={() => {
-                            const above = data.ancestors.at(-1);
-                            openCreate({
-                                project: item.project,
-                                after: item.id,
-                                ...(above !== undefined && above.type !== "handoff" ? { parent: above.ref } : {}),
-                            });
-                        }}
-                    >
-                        Add after it…
-                    </button>
-                    <button
-                        type="button"
-                        className="work-link h-7 px-1 text-xs"
-                        onClick={() => openPower({ kind: "paste", project: item.project, parent: item.id })}
-                    >
-                        Add many from a list
-                    </button>
-                    {(item.acceptance !== undefined || item.body !== undefined) && (
-                        <button
-                            type="button"
-                            className="work-link h-7 px-1 text-xs"
-                            onClick={() => openPower({ kind: "split", ref: item.id })}
-                        >
-                            Split its lines into parts
-                        </button>
-                    )}
-                </div>
-            )}
-            {item.type !== "handoff" && (
-                <AdoptChildren
-                    parent={item.id}
-                    project={item.project}
-                    taken={[item.id, ...stored, ...data.ancestors.map((row) => row.ref)]}
-                />
-            )}
         </div>
     );
 }
 
 /** Existing items become children from the parent's side: each pick puts one under this item. */
+/**
+ * The child verbs on the right of the Children heading: items that exist already, and a More menu with the forms that
+ * make one child with every field, one after this item, many from a list, or parts from its lines. The title field
+ * under the list stays the one quick way to add a child.
+ */
+export function ChildActions({ data }: { data: ShowResult }) {
+    const item = data.item;
+
+    if (item.type === "handoff") {
+        return null;
+    }
+
+    const stored = data.children.map((child) => child.ref);
+    const above = data.ancestors.at(-1);
+
+    return (
+        <span className="flex items-center gap-1" data-power-children="">
+            <AdoptChildren
+                parent={item.id}
+                project={item.project}
+                taken={[item.id, ...stored, ...data.ancestors.map((row) => row.ref)]}
+            />
+            <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                    <Button size="sm" variant="ghost" aria-label="More ways to add children">
+                        <Ellipsis className="size-3.5" aria-hidden="true" />
+                        More
+                    </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                    {/* The full create dialog, for a mouse: every field, not only a title (M1-27). */}
+                    <DropdownMenuItem onSelect={() => openCreate({ project: item.project, parent: item.id })}>
+                        Add a child with every field…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                        onSelect={() =>
+                            openCreate({
+                                project: item.project,
+                                after: item.id,
+                                ...(above !== undefined && above.type !== "handoff" ? { parent: above.ref } : {}),
+                            })
+                        }
+                    >
+                        Add after it…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                        onSelect={() => openPower({ kind: "paste", project: item.project, parent: item.id })}
+                    >
+                        Add many from a list…
+                    </DropdownMenuItem>
+                    {(item.acceptance !== undefined || item.body !== undefined) && (
+                        <DropdownMenuItem onSelect={() => openPower({ kind: "split", ref: item.id })}>
+                            Split its lines into parts…
+                        </DropdownMenuItem>
+                    )}
+                </DropdownMenuContent>
+            </DropdownMenu>
+        </span>
+    );
+}
+
 function AdoptChildren({ parent, project, taken }: { parent: string; project: string; taken: string[] }) {
     const edit = useWorkWrite("edit");
     const [open, setOpen] = useState(false);
@@ -256,8 +276,9 @@ function AdoptChildren({ parent, project, taken }: { parent: string; project: st
             }}
         >
             <PopoverTrigger asChild>
-                <Button size="sm" variant="ghost" className="self-start" aria-expanded={open}>
-                    Add existing items
+                <Button size="sm" variant="ghost" aria-expanded={open}>
+                    <ListPlus className="size-3.5" aria-hidden="true" />
+                    Add existing
                 </Button>
             </PopoverTrigger>
             <PopoverContent className="flex w-96 flex-col gap-2 p-2" aria-label="Add existing items as children">
@@ -294,7 +315,8 @@ function AdoptChildren({ parent, project, taken }: { parent: string; project: st
 function AddChild({ parent, parentType, project }: { parent: string; parentType: string; project: string }) {
     const add = useWorkWrite("add");
     const options = childTypes(parentType).map((type) => ({ value: type, label: typeFace(type).label }));
-    const [title, setTitle] = useState("");
+    // The typed title stays when the detail closes or reloads, until the child is added.
+    const [title, setTitle, clearTitle] = useKeptText(parent, "child-title");
     const [type, setType] = useState<string>(options[0]?.value ?? "task");
 
     return (
@@ -316,7 +338,7 @@ function AddChild({ parent, parentType, project }: { parent: string; parentType:
                         },
                         call: { project },
                     },
-                    { onSuccess: () => setTitle("") }
+                    { onSuccess: clearTitle }
                 );
             }}
         >
@@ -341,12 +363,18 @@ function AddChild({ parent, parentType, project }: { parent: string; parentType:
                     type="submit"
                     size="sm"
                     variant="secondary"
-                    disabled={add.isPending || title.trim().length === 0}
+                    reason={
+                        add.isPending
+                            ? "Adding…"
+                            : title.trim().length === 0
+                              ? "Type the child's title first"
+                              : undefined
+                    }
                 >
                     Add
                 </Button>
             </div>
-            <InlineError error={add.error} />
+            <InlineError error={add.error} onRetry={retryOf(add)} />
         </form>
     );
 }

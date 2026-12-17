@@ -15,6 +15,12 @@
         outline: var(--arc-focus-outline-width) solid var(--arc-focus-outline);
         outline-offset: var(--arc-focus-outline-offset);
     }
+
+    /* The shared theme gives a paragraph the 28 px line of 16 px article text. The dashboard writes its hints at 12 and
+       13 px, where that line reads double spaced once a hint wraps, so a paragraph here takes 1.5 times its own size. */
+    p {
+        line-height: 1.5;
+    }
 }
 
 /* The work dashboard's own look: quiet and dense. Hairlines between rows, one accent, a 4% wash for hover, mono
@@ -33,14 +39,44 @@
     --work-tone-progress: var(--primary);
     --work-tone-success: var(--chart-3);
     --work-tone-warn: color-mix(in oklch, var(--chart-1) 55%, var(--destructive));
-    --work-tone-danger: var(--destructive);
 }
 
-/* Gold-bento orders its chart slots another way and keeps `--accent` for a hover surface, so it names its hues. */
+/* Text a person reads keeps 4.5:1 on its real ground: the page, a hovered or a selected row, a calendar card (V-10).
+   Declared on every element a theme sets its tokens on, so a themed subtree mixes its own tokens. */
+:root,
+.light {
+    /* The late tone is text: the theme's red, lifted toward the text colour (native 4.2:1 on a selected row before). */
+    --work-tone-danger: color-mix(in oklch, var(--destructive) 85%, var(--foreground));
+}
+
+:root,
+.light,
+.cyberpunk,
+.gold-bento {
+    /* An unselected segment of a switch (Tree, Board, Week) is a label: the muted text colour, not a dimmer mix of it
+       (2.9:1 before in native and cyberpunk). Arc's controls take it in both looks. */
+    --arc-text-muted: var(--muted-foreground);
+}
+
+/* The kit's faintest text (the grid's column heads, refs and dates): nearly the muted text colour (4.0:1 on the page
+   in native before). The kit palette (data-look="vitrinka") keeps its own. */
+:where(:root, .light, .cyberpunk, .gold-bento):not([data-look="vitrinka"]) {
+    --text-3: color-mix(in oklab, var(--muted-foreground) 95%, var(--background));
+}
+
+/* Cyberpunk's red and grey sat under 4.5:1 on its blue-black (late 3.8:1, muted text 4.5:1 on a selected row). */
+.cyberpunk {
+    --work-tone-danger: color-mix(in oklch, var(--destructive) 75%, var(--foreground));
+    --muted-foreground: color-mix(in oklab, var(--foreground) 64%, var(--background));
+}
+
+/* Gold-bento orders its chart slots another way and keeps `--accent` for a hover surface, so it names its hues. Its
+   coral already reads 6.3:1 as text. */
 .gold-bento {
     --work-tone-info: var(--teal);
     --work-tone-success: var(--sage);
     --work-tone-warn: var(--apricot);
+    --work-tone-danger: var(--destructive);
 }
 
 [data-density="comfortable"] {
@@ -147,7 +183,6 @@
 
 .work-ref,
 .work-count {
-    flex: none;
     font-family: var(--font-mono, ui-monospace, monospace);
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
@@ -210,9 +245,11 @@
 }
 
 /* The same face as the label of a sidebar group ("Projects"), so the two heads read as one list of sections. */
+/* One line height for every label of the sidebar, an h2 or a p: the base rules of the two differ. */
 .work-side-label {
     padding: 0.5rem 0.5rem 0.25rem;
     font-size: 10px;
+    line-height: 1.75rem;
     font-weight: 600;
     color: color-mix(in oklch, var(--sidebar-primary) 70%, transparent);
 }
@@ -339,22 +376,139 @@ li[data-anchored] {
     --sidebar: var(--card);
 }
 
-/* Narrow windows (W1-7, W2-1, W2-2, M2-28). Under 1000 px the sidebar is an icon rail (the shell folds it), the
-   toolbar keeps one line and scrolls sideways, and the detail lies over the view instead of squeezing it. */
-@media (max-width: 999px) {
-    .work-bar {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        scrollbar-width: none;
-    }
+/* A ref or a count keeps its width by default. The rule sits in a layer, so a utility on one (shrink, flex-1) still lets
+   it give up room: a long path or a long worker name truncates instead of pushing the row's buttons out. */
+/* The item detail (one ItemPanel in every host). Each part's heading is the strongest line inside the panel after the
+   title: the text's own size and up, never a small grey kicker, with a hairline above it. The text and the acceptance
+   sit on a quiet document surface whose headings stay at body size, so the document never reads as the structure. */
+.work-item-detail {
+    --work-doc-bg: color-mix(in oklch, var(--background), var(--foreground) 3%);
+}
 
-    .work-bar > * {
+.work-item-detail .work-slot > .kit-section > .kit-section-head {
+    height: auto;
+    min-height: 2rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--work-hairline);
+}
+
+.work-item-detail .work-slot > .kit-section > .kit-section-head :is(h2, h3, h4) {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+    letter-spacing: normal;
+    color: var(--foreground);
+}
+
+.work-item-detail .work-slot > .kit-section > .kit-section-head .kit-section-action {
+    height: auto;
+}
+
+.work-item-detail .work-doc {
+    border: 1px solid var(--work-hairline);
+    border-radius: var(--radius-lg, 0.5rem);
+    background: var(--work-doc-bg);
+    padding: 0.75rem 1rem;
+}
+
+/* The text's own rhythm inside the document, and a quiet line elsewhere in the detail: the record's body line height
+   is for single lines. */
+.work-item-detail .work-doc :is(p, li) {
+    line-height: 1.6;
+}
+
+.work-item-detail .work-slot p {
+    line-height: 1.5;
+}
+
+/* An item on its own page: room for the two columns the panel switches to at its own 56rem. */
+/* The side panel is as wide as its record: the width its grip saved, or 30rem or 42% of the window before the first
+   drag. */
+.work-detail:has(.work-item-record) {
+    width: auto;
+}
+
+.work-detail .work-item-record[data-mode="drawer"] {
+    width: var(--kit-record-w, min(30rem, 42vw));
+}
+
+/* An item on its own page is as wide as its reading column (PageReadingColumn), so the page and the record take every
+   width the column's grips give. */
+.work-scroll.work-scroll-item {
+    max-width: none;
+}
+
+.work-item-record[data-mode="page"] {
+    --w-read: 100%;
+}
+
+/* The detail's reading column (on its own page and in the dialog) and the grip between its two columns: a quiet line,
+   the accent while held. */
+.work-reading {
+    --reading-grip-line: color-mix(in oklch, var(--foreground) 22%, transparent);
+    --reading-grip-accent: var(--primary);
+}
+
+/* The dialog is as wide as its reading column (the width its grips left, --kit-record-w) with its padding and its
+   border, and 1120 px before the first drag, as the kit's dialog. It follows a grip without easing. */
+.work-item-record[data-mode="modal"] {
+    --work-dialog-chrome: calc(2 * var(--sp-6) + 2px);
+    --kit-record-x: max(
+        var(--sp-6),
+        calc((100% - var(--kit-record-w, calc(1120px - var(--work-dialog-chrome))) - var(--work-dialog-chrome)) / 2)
+    );
+}
+
+body[data-grip-resizing] .work-item-record {
+    transition: none;
+}
+
+/* The two columns of a page or a dialog: the side column at the width its grip left (20rem at first), never so wide
+   that the main column falls under 24rem; the grip sits in the middle of the 2.5rem gap. */
+.work-item-split {
+    --work-aside: min(var(--work-aside-w, 20rem), calc(100% - 26.5rem));
+    position: relative;
+}
+
+.work-item-split > .work-split-grip {
+    right: calc(var(--work-aside) + 1.25rem - 6px);
+}
+
+/* Its line shows while the pointer is over the two columns, as the reading column's grips show over the column; held
+   or under the pointer it takes the accent (reading-column.module.css). */
+.work-item-split:hover > .work-split-grip {
+    opacity: 1;
+}
+
+@layer components {
+    .work-ref,
+    .work-count {
         flex: none;
     }
+}
 
-    /* With a filter set, the chips take the second row (M2-28). */
-    .work-bar:has([data-chip-remove]) {
-        flex-wrap: wrap;
+/* A checkbox and a switch read as controls in every theme: an empty box keeps a border the eye finds on a popover
+   (the theme's input colour is one step off the popover), and both take a hover ring like the buttons beside them. */
+[data-slot="checkbox"]:not([data-state="checked"]):not(:disabled) {
+    border-color: color-mix(in oklch, var(--foreground) 40%, transparent);
+}
+
+@media (hover: hover) {
+    :is([data-slot="checkbox"], [data-slot="switch"]):not(:disabled):hover {
+        box-shadow: 0 0 0 3px var(--work-wash-strong);
+    }
+}
+
+/* Narrow windows (W1-7, W2-1, W2-2, M2-28, W-11). Under 1000 px the sidebar is an icon rail (the shell folds it), a
+   toolbar wraps onto more lines, and the detail lies over the view instead of squeezing it. A toolbar never scrolls
+   sideways: with its scrollbar hidden, "Views", "Triage" and "Save tag" were cut at 720 px with no sign of more. */
+@media (max-width: 999px) {
+    /* The second selector outweighs a control's own module rule (Arc's segmented control shrinks by default), so the
+       view switch and the timeline zoom keep their tabs whole and move to the next line instead. The item's own bar
+       (flex-nowrap) keeps its shrinking title. */
+    .work-bar:not(.flex-nowrap) > *,
+    .work-bar:not(.flex-nowrap) > [class] {
+        flex: none;
     }
 
     .work-body {
@@ -369,11 +523,110 @@ li[data-anchored] {
         width: min(30rem, 92%);
         box-shadow: -12px 0 32px -12px color-mix(in oklch, var(--background) 30%, black 70%);
     }
+
+    /* Over the list the panel keeps one width, so its grip has nothing to do. */
+    .work-detail:has(.work-item-record) {
+        width: min(30rem, 92%);
+    }
+
+    .work-detail .work-item-record[data-mode="drawer"] {
+        width: 100%;
+    }
+
+    .work-detail .kit-record-grip {
+        display: none;
+    }
 }
 
 /* A phone: the detail takes the whole width. */
 @media (max-width: 719px) {
-    .work-detail {
+    .work-detail,
+    .work-detail:has(.work-item-record) {
         width: 100%;
     }
+}
+
+/* Settings search (the settings page): while a search runs, a group with no matching row hides. */
+[data-settings-searching] [data-settings-group]:not([data-settings-group-match]):not(:has([data-setting], [data-label-row])) {
+    display: none;
+}
+
+/* Settings anchors (V-04): a row or a group a link lands on (`#label-…`, `#setting-…`, `#settings-…`) stays below the sticky top bar. */
+[data-settings-group],
+[data-setting],
+[data-label-row] {
+    scroll-margin-top: calc(var(--work-header-h) + 0.75rem);
+}
+
+/* Room follows content (UX fix round 5): what a person reads first keeps its room, and a secondary piece gives way
+   whole, never cut to a fragment that reads as nothing. */
+
+/* A path after a title (ItemPath "line", X-03, X-07): a reversed row of whole parts with the nearest parent first in
+   the markup, so it reads from the top down and a part that does not fit wraps onto the clipped second line, the
+   farthest first. The zero-width strut holds the first line, so even the nearest parent drops whole, never "Chec…". */
+.work-path-line {
+    display: flex;
+    flex-direction: row-reverse;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    column-gap: 0.25rem;
+    min-width: 0;
+    height: 1rem;
+    overflow: clip;
+    line-height: 1rem;
+    color: var(--muted-foreground);
+}
+.work-path-line::before {
+    content: "";
+    height: 1rem;
+    margin-inline-start: -0.25rem;
+}
+.work-path-part {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.25rem;
+    white-space: nowrap;
+}
+
+/* A board card's foot (X-07): the path and the tags keep a line of their own when the worker does not fit beside
+   them, and the worker wraps under them, whole. Only on that line of its own does a long session title shorten. */
+.work-board-card .kit-card-foot {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+}
+.work-board-card .kit-card-tags {
+    flex: 1 1 auto;
+}
+.work-board-card .kit-card-foot > span:has(> [data-card-who]) {
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+/* Project labels (Y-13): two calm hues mixed from each look's chart slots, beside the third slot, so three projects get
+   three colours that no generated type or severity takes (info, the danger's calm fourth slot, the progress primary)
+   and that are no alarm. Native and cyberpunk: magenta between the purple and the red, lime between the green and
+   the amber. Gold bento has its own two below. */
+:root,
+.light,
+.cyberpunk {
+    --work-label-mix-1: color-mix(in oklch, var(--chart-4) 60%, var(--chart-5));
+    --work-label-mix-2: color-mix(in oklch, var(--chart-3) 45%, var(--chart-1));
+}
+
+/* Gold bento: lilac between its periwinkle and its pink, and peach between its pink and its sand. Each is a mix, so
+   neither equals a chart slot that a person can give a type or a severity (Z-03). */
+.gold-bento {
+    --work-label-mix-1: color-mix(in oklch, var(--chart-5) 55%, var(--chart-3));
+    --work-label-mix-2: color-mix(in oklch, var(--chart-3) 50%, var(--chart-1));
+}
+
+/* The sidebar's pinned rows (Y-02): the link shares its row with the Unpin cross. `.work-row` gives a row the whole
+   width and no shrink, which pushed the cross past the row's end and under the sidebar's rail, so a click on the
+   cross hid the sidebar. The link takes the room the cross leaves. */
+.work-side-pin > .work-row {
+    width: auto;
+    flex: 1 1 0%;
+    min-width: 0;
 }

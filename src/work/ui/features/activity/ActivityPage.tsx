@@ -1,6 +1,14 @@
-import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { EventTime } from "@app/work/ui/components/EventTime";
+import { ReadError } from "@app/work/ui/components/Failure";
+import { type FilterChip, FilterChips } from "@app/work/ui/components/FilterChips";
+import { LabelChip } from "@app/work/ui/components/LabelChip";
+import { LoadingRows } from "@app/work/ui/components/notes";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
+import { CreateAction } from "@app/work/ui/features/create";
+import { describeChange } from "@app/work/ui/features/detail/model";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { workQuery } from "@app/work/ui/lib/hooks";
+import { toneClass } from "@app/work/ui/lib/vocab";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
 import { EmptyState } from "@genesiscz/utils/ui/vitrinka/layout/empty-state";
@@ -17,7 +25,8 @@ import {
     type ChangeRow,
     changeActorLabel,
     changeBucket,
-    changeText,
+    changeWho,
+    pointedTitles,
 } from "./activity-model";
 
 /** The filters of the activity page, as the URL holds them. */
@@ -79,7 +88,7 @@ export function ActivityPage({ search, onSearchChange }: ActivityPageProps) {
         const seen = new Map<string, string>();
 
         for (const change of changes.data?.changes ?? []) {
-            seen.set(change.actor, changeActorLabel(change));
+            seen.set(change.session ?? change.actor, changeActorLabel(change));
         }
 
         if (search.actor !== undefined && !seen.has(search.actor)) {
@@ -100,6 +109,71 @@ export function ActivityPage({ search, onSearchChange }: ActivityPageProps) {
         setPages([]);
         onSearchChange(patch);
     };
+    const itemTitle = rows.find((row) => row.item === search.item)?.title;
+    const chips: FilterChip[] = [
+        ...(search.project !== undefined
+            ? [
+                  {
+                      key: "project",
+                      label: "Project",
+                      value: <LabelChip kind="project" value={search.project} />,
+                      words: search.project,
+                      onClear: () => change({ project: undefined }),
+                  },
+              ]
+            : []),
+        ...(search.actor !== undefined
+            ? [
+                  {
+                      key: "actor",
+                      label: "Who",
+                      value: <WorkerName who={search.actor} />,
+                      words: actors.find(([actor]) => actor === search.actor)?.[1] ?? search.actor,
+                      onClear: () => change({ actor: undefined }),
+                  },
+              ]
+            : []),
+        ...(search.what !== undefined
+            ? [
+                  {
+                      key: "what",
+                      label: "What",
+                      value: bucketTitle(search.what),
+                      words: bucketTitle(search.what),
+                      onClear: () => change({ what: undefined }),
+                  },
+              ]
+            : []),
+        ...(search.item !== undefined
+            ? [
+                  {
+                      key: "item",
+                      label: "Item",
+                      value: (
+                          <span className="inline-flex min-w-0 items-baseline gap-1.5" title={itemTitle}>
+                              {itemTitle !== undefined && <span className="min-w-0 truncate">{itemTitle}</span>}
+                              <span className="work-ref flex-none">{search.item}</span>
+                          </span>
+                      ),
+                      words: itemTitle ?? search.item,
+                      onClear: () => change({ item: undefined }),
+                  },
+              ]
+            : []),
+        ...(search.since !== undefined
+            ? [
+                  {
+                      key: "since",
+                      label: "Since",
+                      value: /^\d+$/.test(search.since) ? "your last look" : formatDate(search.since, "dayTime"),
+                      words: /^\d+$/.test(search.since)
+                          ? `change ${search.since}`
+                          : formatDate(search.since, "dayTime"),
+                      onClear: () => change({ since: undefined }),
+                  },
+              ]
+            : []),
+    ];
 
     return (
         <div className="flex flex-col" data-activity>
@@ -147,7 +221,7 @@ export function ActivityPage({ search, onSearchChange }: ActivityPageProps) {
                 />
                 <Input
                     label="Item"
-                    placeholder="w_…"
+                    placeholder="Its ref, such as w_1a2b3c4d"
                     value={search.item ?? ""}
                     onChange={(event) => {
                         const value = event.target.value.trim();
@@ -155,45 +229,46 @@ export function ActivityPage({ search, onSearchChange }: ActivityPageProps) {
                     }}
                 />
             </div>
-            {(search.since !== undefined || filtered) && (
-                <div className="flex flex-wrap items-center gap-3 px-[var(--work-pad-x)] py-2 text-[0.75rem] text-muted-foreground">
-                    {search.since !== undefined && (
-                        <span data-activity-since>
-                            Since{" "}
-                            {/^\d+$/.test(search.since)
-                                ? `change ${search.since}`
-                                : formatDate(search.since, "dayTime")}
-                        </span>
-                    )}
-                    {filtered && (
-                        <button
-                            type="button"
-                            className="work-link py-0"
-                            onClick={() =>
-                                change({
-                                    project: undefined,
-                                    actor: undefined,
-                                    what: undefined,
-                                    item: undefined,
-                                    since: undefined,
-                                })
-                            }
-                        >
-                            Clear the filters
-                        </button>
-                    )}
-                </div>
-            )}
+            <FilterChips
+                chips={chips}
+                onClearAll={() =>
+                    change({ project: undefined, actor: undefined, what: undefined, item: undefined, since: undefined })
+                }
+            />
+            {changes.isError && <ReadError error={changes.error} onRetry={() => void changes.refetch()} />}
             {changes.isPending ? (
                 <LoadingRows />
-            ) : changes.isError ? (
-                <ErrorNote error={changes.error} />
-            ) : rows.length === 0 ? (
+            ) : changes.data === undefined ? null : rows.length === 0 ? (
                 <EmptyState
                     className="py-12"
                     glyph={<History />}
                     title={filtered ? "No change matches the filters" : "No changes yet"}
-                    hint={filtered ? "Clear a filter to see more." : "A change shows here as soon as it lands."}
+                    hint={
+                        filtered
+                            ? "Clear a filter above to see more."
+                            : "A change shows here as soon as it lands: an item made, claimed, finished or commented."
+                    }
+                    action={
+                        filtered ? (
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() =>
+                                    change({
+                                        project: undefined,
+                                        actor: undefined,
+                                        what: undefined,
+                                        item: undefined,
+                                        since: undefined,
+                                    })
+                                }
+                            >
+                                Clear the filters
+                            </Button>
+                        ) : (
+                            <CreateAction label="New item" prefill={{}} />
+                        )
+                    }
                 />
             ) : (
                 <ol className="work-rows" aria-busy={changes.isFetching || undefined}>
@@ -230,43 +305,58 @@ function bucketTitle(bucket: ChangeBucket): string {
     return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
+/**
+ * One change: when, who, the item by its title (its ref quiet beside it), and what was done in the words the item's
+ * own activity uses (`describeChange`), with the note it carried. Each part opens or filters what it names.
+ */
 function ActivityLine({ change, onActor }: { change: ChangeRow; onActor: (actor: string) => void }) {
     const bucket = changeBucket(change);
     const who = changeActorLabel(change);
+    const words = describeChange({ kind: change.kind, payload: change.data }, { titles: pointedTitles(change) });
+    const tone = words.tone ?? (bucket === "fixed" || bucket === "reopened" ? "warn" : undefined);
+    const note = words.meta !== undefined && words.meta.length > 0 ? words.meta : undefined;
 
     return (
         <li className="work-row" data-change={change.seq} data-bucket={bucket}>
-            <span className="work-count w-20 flex-none whitespace-nowrap" title={formatDate(change.ts, "dayTime")}>
-                {formatDate(change.ts, "relative")}
-            </span>
+            {/* The same setting as an item's activity ("Times in the activity"), the exact time on hover (w_nig6fpfp). */}
+            <EventTime
+                at={change.ts}
+                label="Changed"
+                setting="activity"
+                className="work-count w-24 flex-none whitespace-nowrap"
+            />
             <button
                 type="button"
-                className="work-count w-36 flex-none truncate text-start hover:underline"
-                title={`Only the changes of ${who}`}
-                onClick={() => onActor(change.actor)}
+                className="flex w-40 min-w-0 flex-none text-start text-[0.75rem] hover:underline"
+                aria-label={`Only the changes of ${who}`}
+                onClick={() => onActor(change.session ?? change.actor)}
             >
-                {who}
+                <WorkerName who={changeWho(change)} />
             </button>
-            <span
-                className={cn(
-                    "w-20 flex-none truncate text-[0.75rem]",
-                    bucket === "fixed" || bucket === "reopened" ? "work-tone-warn" : "text-muted-foreground"
-                )}
-            >
-                {change.kind}
-            </span>
             <Link
                 to="/p/$project"
                 params={{ project: change.project }}
                 search={{ item: change.item }}
-                className="flex min-w-0 flex-1 items-baseline gap-2 hover:underline"
+                className="flex min-w-0 max-w-[45%] shrink items-baseline gap-2 hover:underline"
+                title={change.title ?? change.item}
             >
-                <span className="work-ref">{change.item}</span>
-                <span className="min-w-0 truncate" title={change.summary}>
-                    {changeText(change)}
-                </span>
+                <span className="min-w-0 truncate">{change.title ?? change.item}</span>
+                <span className="work-ref flex-none">{change.item}</span>
             </Link>
-            <span className="work-count hidden w-24 truncate text-end md:inline">{change.project}</span>
+            <span
+                className={cn(
+                    "min-w-0 flex-1 truncate text-[0.75rem]",
+                    tone !== undefined ? toneClass(tone) : "text-muted-foreground"
+                )}
+                title={note !== undefined ? `${words.title}\n${note}` : words.title}
+                data-change-words
+            >
+                {words.title}
+                {note !== undefined && <span className="text-muted-foreground"> · {note}</span>}
+            </span>
+            <span className="hidden w-28 flex-none justify-end md:flex">
+                <LabelChip kind="project" value={change.project} />
+            </span>
         </li>
     );
 }

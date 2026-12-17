@@ -12,6 +12,8 @@ export type ChangeKind =
     | "comment-edited"
     /** A comment was taken back; the payload keeps the text it had, and `show` no longer shows it. */
     | "comment-deleted"
+    /** The proof of a finish changed (ProofEditedPayload); the payload keeps the text it had. */
+    | "proof-edited"
     | "linked"
     | "unlinked"
     | "pointed"
@@ -21,7 +23,11 @@ export type ChangeKind =
     | "delivered"
     | "paired"
     | "unpaired"
-    | "ranked";
+    | "ranked"
+    /** A trigger fired: the payload names it and carries the patch it applied (TriggeredPayload). */
+    | "triggered"
+    /** The triggers run told a reminder (RemindedPayload): it changes nothing on the item and keeps its revision. */
+    | "reminded";
 
 export type ChangeOrigin = { via: "local" } | { via: "legacy"; uid: string } | { via: "connector"; id: string };
 

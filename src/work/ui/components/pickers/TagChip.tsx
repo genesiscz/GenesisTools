@@ -1,4 +1,5 @@
 /** The small marks the views share: a tag and a blocked count. */
+import { blockedSentence } from "@app/work/ui/lib/outline";
 import { cn } from "@ui/vitrinka/core/cn";
 import { Ban } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
@@ -59,16 +60,27 @@ const BADGE =
  * "Blocked by 2": open items that block this one. Nothing at 0. With the item's ref the badge is a button that lists
  * the blockers with their state (M3-4).
  */
-export function BlockedBadge({ blockedBy, itemRef }: { blockedBy: number; itemRef?: string }): ReactElement | null {
-    if (blockedBy <= 0) {
+export function BlockedBadge({
+    blockedBy,
+    outside = 0,
+    itemRef,
+}: {
+    blockedBy: number;
+    /** Its outside blockers: MRs, PRs and ADO work items that have to merge or close first (w_v164gb6b). */
+    outside?: number;
+    itemRef?: string;
+}): ReactElement | null {
+    const total = blockedBy + outside;
+
+    if (total <= 0) {
         return null;
     }
 
-    const title = blockedBy === 1 ? "One open item blocks this one" : `${blockedBy} open items block this one`;
+    const title = blockedSentence(blockedBy, outside);
     const face = (
         <>
             <Ban aria-hidden="true" className="size-3" />
-            Blocked{blockedBy > 1 ? ` by ${blockedBy}` : ""}
+            Blocked{total > 1 ? ` by ${total}` : ""}
         </>
     );
 

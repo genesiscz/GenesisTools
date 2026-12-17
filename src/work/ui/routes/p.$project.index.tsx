@@ -1,3 +1,4 @@
+import { ProjectGlance } from "@app/work/ui/features/blocks";
 import { BoardView } from "@app/work/ui/features/board/BoardView";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
 import { FilterBar } from "@app/work/ui/features/filters/FilterBar";
@@ -13,6 +14,8 @@ import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import type { ReactNode } from "react";
 
 export const Route = createFileRoute("/p/$project/")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: parseWorkSearch,
     component: Workspace,
 });
@@ -83,6 +86,7 @@ function Workspace() {
                 </Link>
             </div>
             <QuickViews {...viewProps} />
+            <ProjectGlance project={project} onOpenItem={onOpenItem} />
             <div className="work-body">
                 <div className="work-main" id="work-items" tabIndex={-1}>
                     {VIEW_BODY[view](viewProps)}

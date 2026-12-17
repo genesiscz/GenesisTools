@@ -4,6 +4,7 @@
  * rows. The trigger shows a check and "Copied" for a moment after a copy (W2-30).
  */
 import {
+    csvSummary,
     DEFAULT_EXPORT_COLUMNS,
     exportedRows,
     exportName,
@@ -18,6 +19,7 @@ import {
     viewLink,
 } from "@app/work/ui/features/share/share";
 import { useSelection } from "@app/work/ui/lib/selection";
+import { Button } from "@ui/arc/button/button";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -25,9 +27,9 @@ import {
     DropdownMenuLabel,
     DropdownMenuSeparator,
     DropdownMenuTrigger,
-} from "@genesiscz/utils/ui/components/dropdown-menu";
-import { Button } from "@ui/arc/button/button";
+} from "@ui/vitrinka/atoms/dropdown-menu";
 import { Check, Copy, Share2 } from "lucide-react";
+import { toast } from "sonner";
 import { copyText, downloadText, useCopied } from "./clipboard";
 
 function here(): string {
@@ -78,14 +80,16 @@ export function ItemCopyMenu({ itemRef, title, project }: { itemRef: string; tit
 export interface ViewShareMenuProps {
     /** The rows on screen, in their order. */
     nodes: readonly ShareNode[];
-    /** The visible column ids, for the CSV; absent writes the default set. */
+    /** The visible column ids, in their order, for the CSV; absent writes the default set. */
     columns?: readonly string[];
+    /** The titles of the rows on screen by ref, so the CSV's Parent column names the parent. */
+    titles?: ReadonlyMap<string, string>;
     /** The project, or "all", for the file name. */
     scope: string;
 }
 
 /** Copy and export of what the view shows (M2-25, M3-16); a selection narrows it to the selected rows. */
-export function ViewShareMenu({ nodes, columns, scope }: ViewShareMenuProps) {
+export function ViewShareMenu({ nodes, columns, titles, scope }: ViewShareMenuProps) {
     const selected = useSelection();
     const [copied, copy] = useCopied();
     const picked = selected.size > 0 ? nodes.filter((node) => selected.has(node.ref)) : nodes;
@@ -93,6 +97,10 @@ export function ViewShareMenu({ nodes, columns, scope }: ViewShareMenuProps) {
     const what = selected.size > 0 ? `the ${rows.length} selected` : `the ${rows.length} shown`;
     const linkOf = (node: ShareNode) => itemLink(here(), node.ref, node.project);
     const say = (count: number) => `Copied ${count} ${count === 1 ? "item" : "items"}`;
+    // The CSV holds the columns the view shows, in its order (w_h1ccwkuh); its note says how many it wrote.
+    const csvShown = columns ?? DEFAULT_EXPORT_COLUMNS;
+    const csv = () => rowsAsCsv(rows, csvShown, { titles });
+    const csvWrote = csvSummary(rows.length, csvShown);
 
     return (
         <DropdownMenu>
@@ -130,20 +138,18 @@ export function ViewShareMenu({ nodes, columns, scope }: ViewShareMenuProps) {
                 </DropdownMenuItem>
                 <DropdownMenuItem
                     disabled={rows.length === 0}
-                    onSelect={() => void copyText(rowsAsCsv(rows, columns ?? DEFAULT_EXPORT_COLUMNS), say(rows.length))}
+                    onSelect={() => void copyText(csv(), `Copied ${csvWrote} as CSV`)}
                 >
                     Copy as CSV
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                     disabled={rows.length === 0}
-                    onSelect={() =>
-                        downloadText(
-                            exportName(scope, "csv"),
-                            "text/csv;charset=utf-8",
-                            rowsAsCsv(rows, columns ?? DEFAULT_EXPORT_COLUMNS)
-                        )
-                    }
+                    onSelect={() => {
+                        const name = exportName(scope, "csv");
+                        downloadText(name, "text/csv;charset=utf-8", csv());
+                        toast(`Saved ${name}: ${csvWrote}`);
+                    }}
                 >
                     Download CSV
                 </DropdownMenuItem>

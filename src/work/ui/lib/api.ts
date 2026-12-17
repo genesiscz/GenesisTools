@@ -36,6 +36,38 @@ export class WorkCallError extends Error {
     }
 }
 
+/** What a call that never reached the server was: a write, a dry-run check or a read. */
+export type OfflineKind = "write" | "check" | "read";
+
+/** Why a call never reached the server, as a sentence of its own: a line that already says what stayed puts it after. */
+export const OFFLINE_REASON = "The dashboard server cannot be reached.";
+
+const OFFLINE_WORDS: Record<OfflineKind, string> = {
+    // What happens to the typed words is the caller's to say (failureWords): a drag or a button typed nothing (Y-04).
+    write: "Not saved: the dashboard server cannot be reached.",
+    check: "Not checked: the dashboard server cannot be reached, so the store could not check this yet.",
+    // Only the screen knows whether it keeps an earlier read, so a read's own words never claim it (Y-01, ReadError).
+    read: "Not read: the dashboard server cannot be reached.",
+};
+
+/**
+ * The request never reached the dashboard server (no network, the server stopped). A read says "Not read" and a
+ * write "Not saved" (W-05): a write carries a request id (writeWork gives each one), a check is a dry run.
+ */
+export class WorkOfflineError extends Error {
+    readonly method: string;
+    readonly kind: OfflineKind;
+    /** The cause alone, without what was lost: "The dashboard server cannot be reached." */
+    readonly reason = OFFLINE_REASON;
+
+    constructor(method: string, kind: OfflineKind, cause: unknown) {
+        super(OFFLINE_WORDS[kind], { cause });
+        this.name = "WorkOfflineError";
+        this.method = method;
+        this.kind = kind;
+    }
+}
+
 const OWN_REQUESTS_KEPT = 256;
 const ownRequests = new Set<string>();
 
@@ -113,9 +145,8 @@ async function postWork(method: string, params: unknown, call: WorkCallOptions):
         });
     } catch (error) {
         // The request never reached the dashboard server (no network, the server stopped): say so in words (W3-11).
-        throw new Error("Not saved: the dashboard server cannot be reached. Check the connection and try again.", {
-            cause: error,
-        });
+        const kind: OfflineKind = call.dryRun === true ? "check" : call.request !== undefined ? "write" : "read";
+        throw new WorkOfflineError(method, kind, error);
     }
 
     const text = await response.text();

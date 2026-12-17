@@ -27,7 +27,11 @@ private final class FakeWorkSource: WorkSource {
     init(_ snapshot: WorkSnapshotValue) { snapshotValue = snapshot }
 
     func projects() async throws -> [String] { projectNames }
-    func detail(ref: String) async throws -> WorkItemDetail { throw WorkSourceError("No fixture item \(ref)") }
+    var detailValue: WorkItemDetail?
+    func detail(ref: String) async throws -> WorkItemDetail {
+        if let detailValue, detailValue.item.id == ref { return detailValue }
+        throw WorkSourceError("No fixture item \(ref)")
+    }
     func snapshot(project: String) async throws -> WorkSnapshotValue {
         reads += 1
         if readsToFail > 0 {
@@ -1015,6 +1019,29 @@ final class WorkScreenTests: XCTestCase {
         await settle { model.notice?.message == "Moved “Keyboard folding” back below “Plan the outline”" }
     }
 
+    /// A removed wait, check or trigger comes back with the Undo of its notice, which runs the write that takes it back.
+    func testAWriteWithItsInverseOffersAnUndoThatRunsTheInverse() async throws {
+        let source = FakeWorkSource(fixture())
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        let stop = WorkScreenAction.edit(ref: "w_spot0002", edit: WorkItemEdit(waitingFor: .clear))
+        let back = WorkScreenAction.edit(ref: "w_spot0002", edit: WorkItemEdit(waitingFor: .set("Design"), waitingWhat: "review"))
+        let saved = await model.write(stop, undo: back)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(source.performed, [stop])
+        let notice = try XCTUnwrap(model.noticeStack.notices.last { $0.actions.contains { $0.label == "Undo" } })
+        notice.actions.first { $0.label == "Undo" }?.perform(notice.id)
+        await settle { source.performed.count == 2 }
+        XCTAssertEqual(source.performed.last, back)
+
+        // A refused write has nothing to take back.
+        source.writeResult = WorkActionOutcome(ok: false, message: "Refused")
+        let before = model.noticeStack.notices.filter { $0.actions.contains { $0.label == "Undo" } }.count
+        _ = await model.write(stop, undo: back)
+        XCTAssertEqual(model.noticeStack.notices.filter { $0.actions.contains { $0.label == "Undo" } }.count, before)
+    }
+
     private func fixedFixture() -> WorkSnapshotValue {
         var snapshot = fixture()
         snapshot.triage += [
@@ -1168,8 +1195,12 @@ final class WorkScreenTests: XCTestCase {
             XCTAssertTrue(text.contains(expected), "missing \(expected) in:\n\(text)")
         }
         XCTAssertFalse(text.contains("A loose task"), text)
-        XCTAssertEqual(text.components(separatedBy: "Finish").count - 1, 3,
-                       "only the leaves of the plan tree and the reopened task carry actions: \(text)")
+        XCTAssertEqual(text.components(separatedBy: "Finish").count - 1, 0,
+                       "beside an inspector a row is one line, its verbs are in the inspector: \(text)")
+        preferences.actionsOnRows = true
+        let withActions = try render(view, name: "work-plan-tree-actions")
+        XCTAssertEqual(withActions.components(separatedBy: "Finish").count - 1, 3,
+                       "only the leaves of the plan tree and the reopened task carry actions: \(withActions)")
     }
 
     private func render<V: View>(_ view: V, name: String) throws -> String {
@@ -1185,5 +1216,65 @@ final class WorkScreenTests: XCTestCase {
         let request = GenesisKitFixtureTextRequest()
         try recognizeText(in: image, with: request)
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+    }
+}
+
+
+extension WorkScreenTests {
+    /// A snooze from a row's menu offers the same Undo as the inspector's: back to no snooze, or to the day it had.
+    func testARowMenuSnoozeOffersAnUndoToNoSnoozeOrToTheDayBefore() async throws {
+        let source = FakeWorkSource(fixture())
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        func undoLast() throws {
+            let notice = try XCTUnwrap(model.noticeStack.notices.last { $0.actions.contains { $0.label == "Undo" } })
+            notice.actions.first { $0.label == "Undo" }?.perform(notice.id)
+        }
+        let snooze = WorkScreenAction.snooze(ref: "w_spot0001", until: "2026-12-15")
+        let snoozed = await model.write(snooze)
+        XCTAssertTrue(snoozed)
+        try undoLast()
+        await settle { source.performed.count == 2 }
+        XCTAssertEqual(source.performed, [snooze, .unsnooze(ref: "w_spot0001")])
+
+        source.snapshotValue.snoozed = ["w_spot0001": "2026-12-15"]
+        model.reload()
+        await settle { model.snapshot?.snoozed["w_spot0001"] != nil }
+        let later = WorkScreenAction.snooze(ref: "w_spot0001", until: "2026-12-20")
+        let moved = await model.write(later)
+        XCTAssertTrue(moved)
+        try undoLast()
+        await settle { source.performed.count == 4 }
+        XCTAssertEqual(source.performed.last, snooze, "Undo moves the snooze back to its day")
+        let unsnoozed = await model.write(.unsnooze(ref: "w_spot0001"))
+        XCTAssertTrue(unsnoozed)
+        try undoLast()
+        await settle { source.performed.count == 6 }
+        XCTAssertEqual(source.performed.last, snooze, "Undo of an unsnooze snoozes it to the same day again")
+    }
+}
+
+
+extension WorkScreenTests {
+    /// An item opened by its ref while it is snoozed shows in the list: the snoozed items show, and the filter stays.
+    func testOpeningASnoozedItemShowsTheSnoozedItemsAndKeepsTheFilter() async throws {
+        var snapshot = fixture()
+        snapshot.snoozed = ["w_spot0001": "2026-12-15"]
+        let source = FakeWorkSource(snapshot)
+        source.detailValue = try JSONDecoder().decode(WorkItemDetail.self, from: Data(#"""
+        {"item": {"id": "w_spot0001", "title": "Snoozed fixture", "type": "bug", "state": "spotted", "project": "App"},
+         "refs": {"out": [], "in": []}, "pointers": [], "log": []}
+        """#.utf8))
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        XCTAssertFalse(model.visibleRefs.contains("w_spot0001"))
+        model.openItem("w_spot0001")
+        await settle { model.filter.showsSnoozed }
+        XCTAssertTrue(model.visibleRefs.contains("w_spot0001"))
+        var expected = WorkFilter.default
+        expected.showsSnoozed = true
+        XCTAssertEqual(model.filter, expected, "only the snoozed items are added; nothing else of the filter changes")
     }
 }

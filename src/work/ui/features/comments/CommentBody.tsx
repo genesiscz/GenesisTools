@@ -3,13 +3,17 @@
  * Edit and Delete on your own comments. The store keeps every earlier text in its journal; an edit can be undone.
  */
 
+import { DraftLine } from "@app/work/ui/components/DraftLine";
+import { InlineError } from "@app/work/ui/components/Failure";
+import { clearDraft, useDraft } from "@app/work/ui/features/detail/drafts";
 import { CopyLineLink } from "@app/work/ui/features/detail/LineLink";
-import { InlineError, MARKDOWN_CLASS } from "@app/work/ui/features/detail/parts";
+import { MARKDOWN_CLASS } from "@app/work/ui/features/detail/parts";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { writeWork } from "@app/work/ui/lib/hooks";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
+import { Pencil, Reply, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { CommentComposer } from "./CommentComposer";
 import { MentionMarkdown } from "./MentionMarkdown";
@@ -36,6 +40,7 @@ export function CommentBody({
     onReply,
     onOpenItem,
     link,
+    links,
 }: {
     comment: ShownCommentLine;
     itemRef: string;
@@ -48,11 +53,16 @@ export function CommentBody({
     onOpenItem?: (ref: string) => void;
     /** The address of this comment's line (`/item/<ref>#log-<seq>`); Copy link copies it (M3-15). */
     link?: string;
+    /** The pages of the bare references the item's notes name (`show` gives them); undefined draws them as text. */
+    links?: Readonly<Record<string, string>>;
 }) {
     const client = useQueryClient();
     const [asking, setAsking] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<unknown>(null);
+    // An edit left by Escape, a close or a reload waits here until it is saved or thrown away (W-01).
+    const draftField = `comment:${comment.id}` as const;
+    const editDraft = useDraft(itemRef, draftField);
 
     if (comment.deleted === true) {
         return (
@@ -78,6 +88,7 @@ export function CommentBody({
                 label="Edit the comment"
                 submitLabel="Save"
                 autoFocus
+                keep={{ itemRef, field: draftField }}
                 onCancel={onDoneEditing}
                 onSubmit={async (text) => {
                     if (text !== comment.text.trim()) {
@@ -120,7 +131,17 @@ export function CommentBody({
 
     return (
         <div className="group/comment flex flex-col gap-1" data-comment={comment.id}>
-            <MentionMarkdown md={comment.text} className={MARKDOWN_CLASS} onOpenItem={onOpenItem} />
+            <MentionMarkdown md={comment.text} className={MARKDOWN_CLASS} onOpenItem={onOpenItem} links={links} />
+            {editDraft !== undefined && comment.own && (
+                <DraftLine
+                    words="Not saved yet: your edit of this comment from"
+                    ts={editDraft.ts}
+                    onRestore={onEdit}
+                    onDiscard={() => clearDraft(itemRef, draftField)}
+                    discardTitle="Throw the edit away; the comment stays as it is"
+                    e2e="work-comment-edit-draft"
+                />
+            )}
             <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
                 {comment.edited !== undefined && (
                     <span title={`Edited ${formatDate(comment.edited, "dayTime")}`} data-comment-edited>
@@ -130,22 +151,34 @@ export function CommentBody({
                 {asking ? (
                     <span className="flex items-center gap-1" role="group" aria-label="Delete the comment?">
                         <span className="work-tone-warn">Delete this comment? The journal keeps its text.</span>
-                        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void remove()}>
+                        <Button
+                            size="sm"
+                            variant="secondary"
+                            reason={busy ? "Deleting…" : undefined}
+                            onClick={() => void remove()}
+                        >
                             Delete
                         </Button>
-                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAsking(false)}>
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            reason={busy ? "Deleting…" : undefined}
+                            onClick={() => setAsking(false)}
+                        >
                             Keep
                         </Button>
                     </span>
                 ) : (
                     <span className="flex items-center gap-1">
                         <Button size="sm" variant="ghost" onClick={onReply} aria-label={`Reply to ${comment.writer}`}>
+                            <Reply className="size-3.5" aria-hidden="true" />
                             Reply
                         </Button>
                         {link !== undefined && <CopyLineLink link={link} />}
                         {comment.own && (
                             <>
                                 <Button size="sm" variant="ghost" onClick={onEdit} aria-label="Edit your comment">
+                                    <Pencil className="size-3.5" aria-hidden="true" />
                                     Edit
                                 </Button>
                                 <Button
@@ -154,6 +187,7 @@ export function CommentBody({
                                     onClick={() => setAsking(true)}
                                     aria-label="Delete your comment"
                                 >
+                                    <Trash2 className="size-3.5" aria-hidden="true" />
                                     Delete
                                 </Button>
                             </>
@@ -161,7 +195,7 @@ export function CommentBody({
                     </span>
                 )}
             </div>
-            <InlineError error={error} />
+            <InlineError error={error} onRetry={busy ? undefined : () => void remove()} typed={false} />
         </div>
     );
 }

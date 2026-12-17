@@ -3,21 +3,24 @@
  * area. A handler returns a `Reply`; it never prints.
  */
 
-import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
+import { errorMessage } from "@genesiscz/utils/error-message";
+import { workTemplatesCommand, workTriggersInstallCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import {
     type Diagnostic,
     errorDiagnostic,
     failReply,
     infoDiagnostic,
+    type NextAction,
     okReply,
     type Reply,
     type ReplyReceipt,
     warningDiagnostic,
 } from "@genesiscz/utils/output/reply";
+import { t3ThreadTitles } from "@genesiscz/utils/t3code/session-thread";
 import { type WorkMethodName, type WorkParams, workMethods } from "./api";
 import { dropAttachment, isStoredAttachment } from "./attachments";
 import { type ChangesResult, changesFeed } from "./changes";
-import { commentAndTell } from "./comment";
+import { type AssignData, commentAndTell, tellAssignee } from "./comment";
 import {
     noteStandingDrift,
     type PullReport,
@@ -36,12 +39,23 @@ import {
 import { originFor, type Pairing } from "./connectors/types";
 import { type ContextReport, stampOf } from "./context";
 import { legacySessionTodoItem, SESSION_TODO_POINTER, type SessionTodoRow } from "./legacy/session-todos";
-import type { Actor, Item } from "./model/item";
-import { ITEM_TYPES, type ItemType, isDerivedTag, isOpenState, OPEN_STATES, type Severity } from "./model/vocab";
+import { OWNER_NAMES } from "./mentions";
+import { type Actor, type Item, type ItemPlan, waitingRowOf } from "./model/item";
+import {
+    ITEM_TYPES,
+    type ItemType,
+    isDerivedTag,
+    isOpenState,
+    OPEN_STATES,
+    type Severity,
+    type WaitKind,
+} from "./model/vocab";
 import { defaultNotify, type ResolvedNotify, resolveNotify } from "./notify";
 import { pairingsForRows, type RowPairings } from "./pairing-rows";
 import {
+    countListItems,
     type ItemRow,
+    type ListQuery,
     type Liveness,
     listItems,
     membersByContainer,
@@ -65,15 +79,35 @@ import {
     type LoadProjectRules,
     loadWorkRules,
     type NotifyConfigChange,
+    readWorkConfig,
     setWorkNotifyConfig,
 } from "./rules/load";
+import { setMachineSetting } from "./rules/machine";
 import type { Resolved } from "./rules/resolve";
 import type { RoleAsk } from "./rules/roles";
 import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from "./service";
-import type { WorkCommand } from "./store/decide";
+import { historySessionIndex, namedSessions, type SessionIndex, type SessionsResult, sessionHarness } from "./sessions";
+import { isCalendarDay, isSnoozeUntil, localMinute } from "./snooze";
+import {
+    findSprint,
+    listSprints,
+    overlappingSprint,
+    deleteSprint as removeSprint,
+    type SprintRow,
+    saveSprint,
+    sprintNamed,
+} from "./sprints";
+import type { CloseCheckPatch, ReviewTarget, WaitPatch, WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
-import { type CreatorMatch, type ListFilter, selectItems, sqlView } from "./store/view";
+import {
+    type AssigneeMatch,
+    type CreatorMatch,
+    type ListFilter,
+    selectItems,
+    sqlView,
+    type WaitMatch,
+} from "./store/view";
 import {
     canonicalTags,
     deleteFromRegistry,
@@ -86,7 +120,30 @@ import {
     tagKey,
 } from "./tags";
 import { findTemplate, parseTemplates, templatedAdd, WORK_TEMPLATES_KEY } from "./templates";
+import { textLinksOf } from "./text-links";
 import { type Facets, facets, familyOf, type OutlineResult, outline } from "./tree";
+import { reminderSubjectCount, resolveReminderSettings, runRemindersOnce } from "./triggers/reminders";
+import {
+    armedItems,
+    checkStateOf,
+    resolveTriggerSettings,
+    runTriggersOnce,
+    TRIGGER_ACTOR,
+    triggerStates,
+} from "./triggers/run";
+import type {
+    MachineSettingPath,
+    MachineSettingValue,
+    ReminderSettings,
+    TriggerDef,
+    TriggerKind,
+    TriggerPort,
+    TriggerRunReport,
+    TriggerSettings,
+    TriggersResult,
+    TriggerTask,
+    TriggerTaskRemoval,
+} from "./triggers/types";
 import { type UiStateEntry, uiGet, uiSet } from "./ui-state";
 import { setWatch, watchedItems, watcherOf } from "./watch";
 
@@ -106,6 +163,10 @@ export interface WorkSession {
     loadRules?: LoadProjectRules;
     /** The machine file this session edits; tests supply a temporary file. */
     configPath?: string;
+    /** The machine's agent sessions for the `sessions` read; tests supply their own. Default: the history index. */
+    sessionIndex?: SessionIndex;
+    /** The titles of the T3 Code threads that run sessions; tests supply their own. Default: T3 Code's local state. */
+    threadTitles?: (sessionIds: readonly string[]) => Promise<ReadonlyMap<string, string>>;
     /** Compatibility lookup for a ledger row that has yet to be imported. */
     legacySessionTodo?(ref: string): SessionTodoRow | undefined;
     /** The preflight context; the door builds it (git, the forge, T3 state). */
@@ -164,19 +225,21 @@ export type ListResult = ((ItemRow & RowPairings) | Record<string, unknown>)[];
 
 export interface WorkResults {
     list: ListResult;
+    count: { count: number };
     projects: string[];
     changes: ChangesResult;
     show: ShowResult;
     tree: TreeResult;
     outline: OutlineResult;
     facets: Facets;
+    sessions: SessionsResult;
     triage: (TriageRow & RowPairings)[];
     context: ContextResult;
     config: ConfigResult;
     configSet: { changed: NotifyConfigChange[]; file: string };
     spot: WriteData;
-    add: WriteData;
-    edit: WriteData;
+    add: AssignData;
+    edit: AssignData;
     move: WriteData;
     link: WriteData;
     unlink: WriteData;
@@ -190,6 +253,7 @@ export interface WorkResults {
     comment: WriteData;
     commentEdit: WriteData;
     commentDelete: WriteData;
+    proofEdit: WriteData;
     point: WriteData;
     unpoint: WriteData;
     watch: { item: string; watching: boolean };
@@ -208,6 +272,28 @@ export interface WorkResults {
     tagDelete: { items: number };
     uiGet: { values: Record<string, UiStateEntry | null> };
     uiSet: { rev: number };
+    trigger: WriteData;
+    untrigger: WriteData;
+    // Snooze (w_5ijkz4x5).
+    snooze: WriteData;
+    unsnooze: WriteData;
+    // Outside blockers (w_v164gb6b).
+    block: WriteData;
+    unblock: WriteData;
+    // Sprints (w_jdvvcrif).
+    sprints: { today: string; sprints: SprintRow[] };
+    sprintSet: { sprint: SprintRow };
+    sprintDelete: { sprint: SprintRow };
+    triggers: TriggersResult;
+    triggersRun: TriggerRunReport;
+    triggersInstall: TriggerTask & { installed: boolean };
+    triggersUninstall: TriggerTaskRemoval & { installed: boolean };
+    machineSet: {
+        path: MachineSettingPath;
+        from: MachineSettingValue | null;
+        to: MachineSettingValue | null;
+        file: string;
+    };
     batch: Reply<unknown>[];
 }
 
@@ -240,13 +326,233 @@ function fieldsOf<V extends string | null, B extends boolean | null>(p: {
     };
 }
 
+/** The six wait params of add and edit as the store's wait patch: null clears the whole wait. */
+function waitPatchOf(p: {
+    waitingFor?: string | null;
+    waitingWhat?: WaitKind | null;
+    waitingNote?: string | null;
+    waitingLink?: string | null;
+}): WaitPatch | null | undefined {
+    if (p.waitingFor === null) {
+        return null;
+    }
+
+    const patch = strip({ who: p.waitingFor, what: p.waitingWhat, note: p.waitingNote, link: p.waitingLink });
+    return Object.keys(patch).length > 0 ? patch : undefined;
+}
+
+function closeCheckPatchOf(p: {
+    closeCheck?: string | null;
+    closeCheckCommand?: string | null;
+}): CloseCheckPatch | null | undefined {
+    if (p.closeCheck === null) {
+        return null;
+    }
+
+    const patch = strip({ text: p.closeCheck, command: p.closeCheckCommand });
+    return Object.keys(patch).length > 0 ? patch : undefined;
+}
+
+/**
+ * The time by which the last observe of a triggersRun call must end (each may take OBSERVE_TIMEOUT_MS), leaving 30 s
+ * of the daemon task's 120 s for the firings, the reminders and the notify pass.
+ */
+const TRIGGERS_RUN_DEADLINE_MS = 90_000;
+
+function triggersMissing(verb: string): Reply<never> {
+    return failReply(verb, [
+        errorDiagnostic(
+            "TRIGGERS_MISSING",
+            "This door has no trigger kinds; the work CLI and the work_write MCP tool have them."
+        ),
+    ]);
+}
+
+function triggerSettingsOf(session: WorkSession): TriggerSettings {
+    return resolveTriggerSettings(readWorkConfig(session.configPath).value.machine?.triggers);
+}
+
+/** The machine's reminder settings (w_q6oyrv10, w_uaw57n2p). */
+function reminderSettingsOf(session: WorkSession): ReminderSettings {
+    return resolveReminderSettings(readWorkConfig(session.configPath).value.machine?.reminders);
+}
+
+/** "GitLab merge request · approved alice", or "Date 2026-12-15 · reached" for a target that is no link. */
+function triggerLabel(kind: TriggerKind | undefined, def: TriggerDef): string {
+    const event = kind?.events.find((spec) => spec.id === def.on)?.label ?? def.on;
+    const target = /^https?:\/\//.test(def.target) ? "" : ` ${def.target}`;
+    return `${kind?.label ?? def.kind}${target} · ${event}${def.arg !== undefined ? ` ${def.arg}` : ""}`;
+}
+
+/**
+ * The forge item a review wait's link names, read by the kind that accepts it (P3 decision 8). A link no kind reads
+ * keeps the wait and warns NO_TRIGGER_KIND: nothing will clear that wait by itself.
+ */
+async function reviewTargetOf(
+    session: WorkSession,
+    wait: { what?: string; link?: string },
+    warnings: Diagnostic[]
+): Promise<ReviewTarget | undefined> {
+    const link = wait.link?.trim();
+
+    if (wait.what !== "review" || link === undefined || link.length === 0) {
+        return undefined;
+    }
+
+    const port = session.ctx.ports.triggers;
+
+    if (port === undefined) {
+        warnings.push(
+            infoDiagnostic("TRIGGERS_MISSING", "This door has no trigger kinds; no trigger watches the review link.")
+        );
+        return undefined;
+    }
+
+    const kinds = port.kinds();
+    const kind = kinds.find((candidate) => candidate.accepts(link));
+    const normalized = kind === undefined ? undefined : await kind.normalize(link);
+
+    if (kind === undefined || normalized === undefined || !normalized.ok) {
+        const why = normalized !== undefined && !normalized.ok ? ` (${normalized.error})` : "";
+        warnings.push(
+            warningDiagnostic(
+                "NO_TRIGGER_KIND",
+                `No trigger kind reads ${link}${why}; the wait stays and nothing clears it by itself. Kinds: ${kinds.map((k) => k.id).join(", ")}.`,
+                "waitingLink"
+            )
+        );
+        return undefined;
+    }
+
+    return { kind: kind.id, target: normalized.target };
+}
+
+/** A trigger that no daemon task runs never fires by itself: while the task is missing, the reply names its install. */
+async function scheduleHint(port: TriggerPort): Promise<NextAction[]> {
+    return (await port.scheduled()) === false
+        ? [{ do: `no daemon task runs the triggers yet; install it with ${workTriggersInstallCommand()}` }]
+        : [];
+}
+
+/** The waiting-for filter of list and outline: `any` and `none` are reserved words, as `me` and `none` are for the worker. */
+function waitingFilter(values: string | string[] | undefined): WaitMatch[] | undefined {
+    return listOf(values)?.map((value): WaitMatch => {
+        const lower = value.toLowerCase();
+        return lower === "any" ? { any: true } : lower === "none" ? { none: true } : { who: value };
+    });
+}
+
+// Assignee (w_vzmvwho2).
+/** The caller as an assignee: the owner is "owner", an agent its session id; null when the caller has neither. */
+function selfAssignee(actor: Actor): string | null {
+    return actor.kind === "owner" ? "owner" : actor.sessionId;
+}
+
+/** The assignee filter of list and outline: `me`, `any` and `none` are reserved words, as they are for the worker. */
+function assigneeFilter(values: string | string[] | undefined, actor: Actor): AssigneeMatch[] | undefined {
+    return listOf(values)?.map((value): AssigneeMatch => {
+        const lower = value.toLowerCase();
+
+        if (lower === "me") {
+            return { who: selfAssignee(actor) ?? "-" };
+        }
+
+        return lower === "any" ? { any: true } : lower === "none" ? { none: true } : { who: value };
+    });
+}
+
+/** The about filter (w_o3zg6wel): names as typed; `me` is the caller, the owner by the words a mention names it with. */
+function aboutFilter(values: string | string[] | undefined, actor: Actor): string[] | undefined {
+    return listOf(values)?.flatMap((value) => {
+        if (value.toLowerCase() !== "me") {
+            return [value];
+        }
+
+        return actor.kind === "owner" ? [...OWNER_NAMES] : [selfAssignee(actor) ?? "-"];
+    });
+}
+
+/**
+ * The assignee an add or an edit stores: "me" is the caller (the owner, or this session), `null` clears it. `any` and
+ * `none` are words of the filter, so they are refused as a name.
+ */
+function assigneeOf(
+    verb: string,
+    value: string | null | undefined,
+    actor: Actor
+): { value: string | null | undefined } | { refused: Reply<never> } {
+    if (value === undefined || value === null) {
+        return { value };
+    }
+
+    const typed = value.trim();
+    const lower = typed.toLowerCase();
+
+    if (typed.length === 0) {
+        return { value: undefined };
+    }
+
+    if (lower === "any" || lower === "none") {
+        return {
+            refused: failReply(verb, [
+                errorDiagnostic(
+                    "BAD_ASSIGNEE",
+                    `"${typed}" is a word of the --assignee filter, not a name; give a person, a role, a team or me (--no-assignee clears it).`,
+                    "assignee"
+                ),
+            ]),
+        };
+    }
+
+    if (lower !== "me") {
+        return { value: typed };
+    }
+
+    const self = selfAssignee(actor);
+    return self !== null
+        ? { value: self }
+        : {
+              refused: failReply(verb, [
+                  errorDiagnostic(
+                      "BAD_ASSIGNEE",
+                      "This caller has no session, so me names nobody; give a name.",
+                      "assignee"
+                  ),
+              ]),
+          };
+}
+
+// Snooze (w_5ijkz4x5).
+/** The note of a default list that left snoozed items out: how many, and how to list them; none when it left none. */
+function snoozedHidden(db: WorkContext["db"], query: ListQuery): Diagnostic[] {
+    const hidden = countListItems(db, { ...query, snoozed: "only" });
+    const count = hidden.ok ? hidden.count : 0;
+    return count > 0
+        ? [
+              infoDiagnostic(
+                  "SNOOZED_HIDDEN",
+                  `${count} snoozed item${count === 1 ? " is" : "s are"} left out until the day; --snoozed show lists ${count === 1 ? "it" : "them"}.`
+              ),
+          ]
+        : [];
+}
+
+// Outside blockers (w_v164gb6b).
+/** The events that clear an outside blocker when none is given: it merged, or it was closed without a merge. */
+const BLOCKER_EVENTS: readonly string[] = ["merged", "closed"];
+
+/** Today as a local day YYYY-MM-DD, by the session's clock. */
+function localDay(session: WorkSession): string {
+    return localMinute(new Date(nowOf(session))).slice(0, 10);
+}
+
 function strip<T extends Record<string, unknown>>(value: T): T {
     return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 }
 
 /** The columns of `list --fields` that a plain row does not carry; each kind is read only when a caller asks for it. */
 const FAMILY_COLUMNS = ["parent", "children"];
-const ITEM_COLUMNS = ["rank", "due", "tags", "updated", "created"];
+const ITEM_COLUMNS = ["rank", "due", "tags", "updated", "created", "waiting"];
 /** The row of `list --order updated` without `--fields`: the plain row and when the item changed last. */
 const UPDATED_LIST_COLUMNS = ["ref", "state", "type", "severity", "worker", "title", "project", "slot", "updated"];
 
@@ -301,8 +607,15 @@ function readFilterOf(
         createdAfter?: string;
         createdBefore?: string;
         createdBy?: string | string[];
+        waitingFor?: string | string[];
+        waitingWhat?: WaitKind[];
+        assignee?: string | string[];
+        about?: string | string[];
+        snoozed?: "hide" | "show" | "only";
+        waitingDays?: number;
     },
-    actor: Actor
+    actor: Actor,
+    now: string
 ): Partial<ListFilter> {
     return strip({
         projects: p.projects,
@@ -314,6 +627,17 @@ function readFilterOf(
         blocked: p.blocked,
         createdAfter: p.createdAfter,
         createdBefore: p.createdBefore,
+        waiting: waitingFilter(p.waitingFor),
+        waitingWhat: p.waitingWhat,
+        assignees: assigneeFilter(p.assignee, actor),
+        about: aboutFilter(p.about, actor),
+        // Snooze (w_5ijkz4x5): list and outline leave out a snoozed item unless asked.
+        snoozed: p.snoozed ?? "hide",
+        // Old waits (w_uaw57n2p): the cutoff is the caller's clock less the days.
+        waitingSinceBefore:
+            p.waitingDays === undefined
+                ? undefined
+                : new Date(Date.parse(now) - p.waitingDays * 86_400_000).toISOString(),
         creators: listOf(p.createdBy)?.map((value): CreatorMatch => {
             if (value === "owner" || value === "agent") {
                 return { kind: value };
@@ -329,6 +653,26 @@ function readFilterOf(
 }
 
 const LIST_ORDER = { created: undefined, updated: "updated", rank: "manual", due: "due" } as const;
+
+/** The store query of the filters list and count share (w_5spr2xrb), so a count counts the rows a list gives. */
+function listQueryOf(p: WorkParams<"count">, session: WorkSession): ListQuery {
+    return strip({
+        project: p.project,
+        under: p.under,
+        spottedIn: p.spottedIn,
+        states: p.state,
+        types: p.type,
+        severities: p.severity,
+        ...readFilterOf(p, session.ctx.actor, nowOf(session)),
+        pairingStates: p.pairing,
+        due: p.due,
+        start: p.start,
+        deep: p.deep,
+        top: p.top,
+        q: p.q,
+        localNow: localMinute(new Date(nowOf(session))),
+    });
+}
 
 function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly string[]): Record<string, unknown>[] {
     const refs = rows.map((row) => row.ref);
@@ -349,6 +693,7 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
                       tags: item.tags,
                       updated: item.updatedTs,
                       created: item.createdTs,
+                      waiting: waitingRowOf(item.fields.waitingFor),
                   }
                 : {}),
         };
@@ -357,7 +702,54 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
 }
 
 function isDay(value: string): boolean {
-    return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+    // Strict since the followups round (2026-12-09): Date.parse took 2027-02-30 as a day.
+    return isCalendarDay(value);
+}
+
+/**
+ * After an add or an edit that gave the item to an agent session, that session is told once (w_avqbr4be), unless the
+ * call says tell false or it is a dry run. A name no session of this machine carries (a person, a team) tells nobody.
+ */
+async function toldAssignee(
+    session: WorkSession,
+    reply: Reply<WriteData>,
+    given: { assignee: string | null | undefined; before: string | undefined; tell: boolean | undefined }
+): Promise<Reply<AssignData>> {
+    if (!reply.ok || given.tell === false || session.call.dryRun === true) {
+        return reply;
+    }
+
+    const { assignee } = given;
+    const item = reply.data.items[0];
+    const seq = reply.data.changes.at(-1);
+
+    if (typeof assignee !== "string" || assignee === given.before || item === undefined || seq === undefined) {
+        return reply;
+    }
+
+    const harness = sessionHarness(session.ctx.db, session.sessionIndex ?? historySessionIndex(), assignee);
+
+    if (harness === null) {
+        return reply;
+    }
+
+    const told = await tellAssignee(callContext(session), { item, seq, sessionId: assignee, harness });
+
+    if (told === null) {
+        return reply;
+    }
+
+    return {
+        ...reply,
+        data: { ...reply.data, told: told.told },
+        diagnostics: [...reply.diagnostics, ...told.diagnostics],
+    };
+}
+
+/** The start, due day and estimate a call gives, or undefined when it gives none. */
+function planOf(p: { start?: string; due?: string; estimate?: number }): ItemPlan | undefined {
+    const plan = strip({ start: p.start, due: p.due, estimate: p.estimate });
+    return Object.keys(plan).length > 0 ? plan : undefined;
 }
 
 /** A planning date must be a real day. The check is here and not in the schema, so the reply names the flag. */
@@ -652,6 +1044,44 @@ function planWarnings(p: { title?: string; start?: string | null; due?: string |
     return out;
 }
 
+/**
+ * A finish without a proof: the refusal names the item's close check (in `data.closeCheck`), so every door shows how
+ * to verify it before the caller finishes it. The next action is the finish call, which each door prints in its own
+ * form (the CLI as `tools work finish <ref> --proof …`).
+ */
+function proofRequired(session: WorkSession, ref: string): Reply<never> {
+    const item = sqlView(session.ctx.db).resolve(ref)?.item;
+
+    if (item === undefined) {
+        return failReply("finish", [errorDiagnostic("NOT_FOUND", `No item ${ref}.`)]);
+    }
+
+    const check = item.fields.closeCheck;
+    const how =
+        check === undefined
+            ? ""
+            : ` How to verify it: ${check.text}${check.command !== undefined ? ` (run: ${check.command})` : ""}.`;
+    return failReply(
+        "finish",
+        [
+            {
+                ...errorDiagnostic(
+                    "PROOF_REQUIRED",
+                    `--proof is required: the command, where it ran, the commit.${how}`,
+                    "proof"
+                ),
+                data: { closeCheck: check ?? null },
+            },
+        ],
+        [
+            {
+                do: "finish it with its proof",
+                call: { method: "finish", params: { ref: item.id, proof: "<the command, where it ran, the commit>" } },
+            },
+        ]
+    );
+}
+
 const TITLE_SOFT_LIMIT = 200;
 
 function withWarnings<T>(reply: Reply<T>, warnings: readonly Diagnostic[]): Reply<T> {
@@ -678,25 +1108,15 @@ export const workHandlers: WorkHandlers = {
             ]);
         }
 
-        const result = listItems(
-            session.ctx.db,
-            strip({
-                project: p.project,
-                under: p.under,
-                spottedIn: p.spottedIn,
-                states: p.state,
-                types: p.type,
-                severities: p.severity,
-                ...readFilterOf(p, session.ctx.actor),
-                pairingStates: p.pairing,
+        const query = {
+            ...listQueryOf(p, session),
+            ...strip({
                 limit: p.limit,
                 after: p.after,
                 order: p.order === undefined ? undefined : LIST_ORDER[p.order],
-                deep: p.deep,
-                top: p.top,
-                q: p.q,
-            })
-        );
+            }),
+        };
+        const result = listItems(session.ctx.db, query);
 
         if (!result.ok) {
             return failReply("list", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)]);
@@ -705,8 +1125,11 @@ export const workHandlers: WorkHandlers = {
         const fields = p.fields ?? (p.order === "updated" ? UPDATED_LIST_COLUMNS : undefined);
         const rows: ListResult = fields ? pickColumns(session.ctx.db, result.rows, fields) : result.rows;
 
+        // Snooze (w_5ijkz4x5): the default list leaves snoozed items out and says how many.
+        const notes = p.snoozed === undefined ? snoozedHidden(session.ctx.db, query) : [];
+
         if (p.pairing === undefined) {
-            return okReply("list", rows);
+            return okReply("list", rows, { diagnostics: notes });
         }
 
         // A row carries only the pairings in the asked states, the ones the filter matched it by.
@@ -722,8 +1145,22 @@ export const workHandlers: WorkHandlers = {
                     asked.has(pairing.state)
                 );
                 return pairings !== undefined && pairings.length > 0 ? { ...row, pairings } : row;
-            })
+            }),
+            { diagnostics: notes }
         );
+    },
+
+    async count(p, session) {
+        const query = listQueryOf(p, session);
+        const result = countListItems(session.ctx.db, query);
+
+        if (!result.ok) {
+            return failReply("count", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)]);
+        }
+
+        // The same note as list: the default leaves snoozed items out and says how many.
+        const notes = p.snoozed === undefined ? snoozedHidden(session.ctx.db, query) : [];
+        return okReply("count", { count: result.count }, { diagnostics: notes });
     },
 
     async projects(_p, session) {
@@ -770,7 +1207,13 @@ export const workHandlers: WorkHandlers = {
 
         // The pairings ride the read, so a detail view shows each outside copy with its state.
         const { pairings } = (await pairingsForRows(session.ctx, [shown.item.id]))({ ref: shown.item.id });
-        return okReply("show", pairings === undefined ? shown : { ...shown, pairings });
+        // So do the pages of the bare references its proofs and comments name, so a reader can link them.
+        const links = await textLinksOf(db, shown);
+        return okReply("show", {
+            ...shown,
+            ...(pairings === undefined ? {} : { pairings }),
+            ...(links === undefined ? {} : { links }),
+        });
     },
 
     async tree(p, session) {
@@ -821,7 +1264,8 @@ export const workHandlers: WorkHandlers = {
                 states: p.state,
                 types: p.type,
                 severities: p.severity,
-                ...readFilterOf(p, session.ctx.actor),
+                ...readFilterOf(p, session.ctx.actor, nowOf(session)),
+                localNow: localMinute(new Date(nowOf(session))),
                 q: p.q,
                 closed: p.closed,
                 order: p.order,
@@ -846,6 +1290,20 @@ export const workHandlers: WorkHandlers = {
         return "missing" in result
             ? failReply("facets", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)])
             : okReply("facets", result);
+    },
+
+    async sessions(p, session) {
+        return okReply(
+            "sessions",
+            await namedSessions({
+                db: session.ctx.db,
+                alive: session.alive,
+                index: session.sessionIndex ?? historySessionIndex(),
+                threadTitles: session.threadTitles ?? t3ThreadTitles,
+                now: Date.parse(nowOf(session)),
+                ...strip({ project: p.project, q: p.q, live: p.live, hours: p.hours, limit: p.limit }),
+            })
+        );
     },
 
     async changes(p, session) {
@@ -936,6 +1394,12 @@ export const workHandlers: WorkHandlers = {
     },
 
     async spot(p, session) {
+        const refused = planRefusal("spot", p);
+
+        if (refused !== null) {
+            return refused;
+        }
+
         let ctx = session.ctx;
 
         if (p.during === undefined) {
@@ -951,17 +1415,18 @@ export const workHandlers: WorkHandlers = {
             };
         }
 
-        return run(
+        const reply = await run(
             { ...session, ctx },
             strip({
                 verb: "spot" as const,
                 title: p.title,
                 type: p.type,
-                fields: fieldsOf(p),
+                fields: { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) },
                 severity: p.severity,
                 during: p.during,
             })
         );
+        return withWarnings(reply, planWarnings(p));
     },
 
     async add(given, session) {
@@ -983,8 +1448,18 @@ export const workHandlers: WorkHandlers = {
             ]);
         }
 
-        const plan = { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) };
+        const assignee = assigneeOf("add", p.assignee, session.ctx.actor);
+
+        if ("refused" in assignee) {
+            return assignee.refused;
+        }
+
+        const plan = {
+            ...fieldsOf(p),
+            ...strip({ start: p.start, due: p.due, estimate: p.estimate, assignee: assignee.value ?? undefined }),
+        };
         const warnings = planWarnings(p);
+        const reviewTarget = await reviewTargetOf(session, { what: p.waitingWhat, link: p.waitingLink }, warnings);
         const reply = await run(
             inParentProject(session, p.parent),
             strip({
@@ -999,9 +1474,13 @@ export const workHandlers: WorkHandlers = {
                 acceptance: p.acceptance,
                 tags: tagsOf(session, p.tags),
                 fields: Object.keys(plan).length > 0 ? plan : undefined,
+                wait: waitPatchOf(p) ?? undefined,
+                closeCheck: closeCheckPatchOf(p) ?? undefined,
+                reviewTarget,
             })
         );
-        return withWarnings(reply, warnings);
+        const told = await toldAssignee(session, reply, { assignee: assignee.value, before: undefined, tell: p.tell });
+        return withWarnings(told, warnings);
     },
 
     async edit(p, session) {
@@ -1011,7 +1490,28 @@ export const workHandlers: WorkHandlers = {
             return refused;
         }
 
-        const warnings = planWarnings(p, sqlView(session.ctx.db).resolve(p.ref)?.item);
+        const assignee = assigneeOf("edit", p.assignee, session.ctx.actor);
+
+        if ("refused" in assignee) {
+            return assignee.refused;
+        }
+
+        const current = sqlView(session.ctx.db).resolve(p.ref)?.item;
+        const warnings = planWarnings(p, current);
+        const held = current?.fields.waitingFor;
+        const touchesWait =
+            p.waitingFor !== null &&
+            (p.waitingFor !== undefined || p.waitingWhat !== undefined || p.waitingLink !== undefined);
+        const reviewTarget = touchesWait
+            ? await reviewTargetOf(
+                  session,
+                  {
+                      what: p.waitingWhat === null ? "answer" : (p.waitingWhat ?? held?.what),
+                      link: p.waitingLink === null ? undefined : (p.waitingLink ?? held?.link),
+                  },
+                  warnings
+              )
+            : undefined;
         const reply = await run(
             session,
             strip({
@@ -1026,11 +1526,22 @@ export const workHandlers: WorkHandlers = {
                 acceptance: p.acceptance,
                 tags: tagsOf(session, p.tags, p.ref),
                 during: p.during,
-                fields: { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) },
+                fields: {
+                    ...fieldsOf(p),
+                    ...strip({ start: p.start, due: p.due, estimate: p.estimate, assignee: assignee.value }),
+                },
+                wait: waitPatchOf(p),
+                closeCheck: closeCheckPatchOf(p),
+                reviewTarget,
                 ifRev: p.ifRev,
             })
         );
-        return withWarnings(reply, warnings);
+        const told = await toldAssignee(session, reply, {
+            assignee: assignee.value,
+            before: current?.fields.assignee,
+            tell: p.tell,
+        });
+        return withWarnings(told, warnings);
     },
 
     async move(p, session) {
@@ -1076,14 +1587,21 @@ export const workHandlers: WorkHandlers = {
     },
 
     async finish(p, session) {
+        const proof = p.proof?.trim();
+
+        if (proof === undefined || proof.length === 0) {
+            return proofRequired(session, p.ref);
+        }
+
         return run(
             session,
-            strip({ verb: "finish" as const, ref: p.ref, proof: p.proof, commits: p.commits, ifRev: p.ifRev })
+            strip({ verb: "finish" as const, ref: p.ref, proof: p.proof ?? proof, commits: p.commits, ifRev: p.ifRev })
         );
     },
 
     async confirm(p, session) {
-        return run(session, strip({ verb: "confirm" as const, refs: p.refs, ifRev: p.ifRev }));
+        const note = p.note !== undefined && p.note.trim().length > 0 ? p.note : undefined;
+        return run(session, strip({ verb: "confirm" as const, refs: p.refs, note, ifRev: p.ifRev }));
     },
 
     async drop(p, session) {
@@ -1109,6 +1627,10 @@ export const workHandlers: WorkHandlers = {
 
     async commentDelete(p, session) {
         return run(session, { verb: "comment-delete", ref: p.ref, comment: p.comment });
+    },
+
+    async proofEdit(p, session) {
+        return run(session, strip({ verb: "proof-edit" as const, ref: p.ref, text: p.text, ifRev: p.ifRev }));
     },
 
     async point(p, session) {
@@ -1190,7 +1712,14 @@ export const workHandlers: WorkHandlers = {
     async handoff(p, session) {
         return run(
             session,
-            strip({ verb: "handoff" as const, title: p.title, from: p.from, target: p.target, body: p.body })
+            strip({
+                verb: "handoff" as const,
+                title: p.title,
+                from: p.from,
+                target: p.target,
+                body: p.body,
+                plan: planOf(p),
+            })
         );
     },
 
@@ -1381,9 +1910,9 @@ export const workHandlers: WorkHandlers = {
                             item,
                             connector: pairing.connector,
                             state: "failed",
-                            note: String(error),
+                            note: errorMessage(error),
                         });
-                        total.notes.push(`${item}: ${String(error)}`);
+                        total.notes.push(`${item}: ${errorMessage(error)}`);
                     }
                 }
 
@@ -1414,7 +1943,7 @@ export const workHandlers: WorkHandlers = {
                 };
                 return okReply("sync", noteStandingDrift(sync.deps.db, await resolveDrift(sync.deps, options)));
             } catch (error) {
-                return failReply("sync", [errorDiagnostic("RESOLVE_FAILED", String(error), "resolve")]);
+                return failReply("sync", [errorDiagnostic("RESOLVE_FAILED", errorMessage(error), "resolve")]);
             }
         }
 
@@ -1572,6 +2101,564 @@ export const workHandlers: WorkHandlers = {
                 },
             },
         ]);
+    },
+
+    async trigger(p, session) {
+        const port = session.ctx.ports.triggers;
+
+        if (port === undefined) {
+            return triggersMissing("trigger");
+        }
+
+        const kinds = port.kinds();
+        const names = kinds.map((kind) => kind.id).join(", ");
+        const kind =
+            p.kind !== undefined
+                ? kinds.find((candidate) => candidate.id === p.kind)
+                : kinds.find((candidate) => candidate.accepts(p.target));
+
+        if (kind === undefined) {
+            return failReply("trigger", [
+                p.kind !== undefined
+                    ? errorDiagnostic("NO_TRIGGER_KIND", `No trigger kind ${p.kind}. Kinds: ${names}.`, "kind")
+                    : errorDiagnostic(
+                          "NO_TRIGGER_KIND",
+                          `No trigger kind reads ${p.target}: give a GitLab MR or GitHub PR URL, an ADO work item, or a day YYYY-MM-DD. Kinds: ${names}.`,
+                          "target"
+                      ),
+            ]);
+        }
+
+        const normalized = await kind.normalize(p.target);
+
+        if (!normalized.ok) {
+            return failReply("trigger", [errorDiagnostic("BAD_TARGET", normalized.error, "target")]);
+        }
+
+        const event = kind.events.find((spec) => spec.id === (p.on ?? kind.events[0]?.id));
+        const events = kind.events.map((spec) => spec.id).join(", ");
+
+        if (event === undefined) {
+            return failReply("trigger", [
+                errorDiagnostic("BAD_EVENT", `${kind.id} has no event ${p.on}; its events: ${events}.`, "on"),
+            ]);
+        }
+
+        if (event.arg === "state" && p.arg === undefined) {
+            return failReply("trigger", [
+                errorDiagnostic("ARG_REQUIRED", `${event.id} needs --arg <state>, the state it waits for.`, "arg"),
+            ]);
+        }
+
+        if (event.arg === undefined && p.arg !== undefined) {
+            return failReply("trigger", [errorDiagnostic("BAD_ARG", `${event.id} takes no --arg.`, "arg")]);
+        }
+
+        const reply = await run(
+            session,
+            strip({
+                verb: "trigger" as const,
+                ref: p.ref,
+                def: strip({
+                    kind: kind.id,
+                    target: normalized.target,
+                    on: event.id,
+                    arg: p.arg,
+                    effect: p.effect ?? "ready",
+                }),
+                ifRev: p.ifRev,
+            })
+        );
+        return reply.ok ? { ...reply, next: [...reply.next, ...(await scheduleHint(port))] } : reply;
+    },
+
+    async untrigger(p, session) {
+        if (session.ctx.ports.triggers === undefined) {
+            return triggersMissing("untrigger");
+        }
+
+        return run(session, strip({ verb: "untrigger" as const, ref: p.ref, id: p.id, ifRev: p.ifRev }));
+    },
+
+    async triggers(p, session) {
+        const port = session.ctx.ports.triggers;
+
+        if (port === undefined) {
+            return triggersMissing("triggers");
+        }
+
+        const db = session.ctx.db;
+        const item = p.item === undefined ? undefined : sqlView(db).resolve(p.item)?.item.id;
+
+        if (p.item !== undefined && item === undefined) {
+            return failReply("triggers", [errorDiagnostic("NOT_FOUND", `No item ${p.item}.`, "item")]);
+        }
+
+        const kinds = port.kinds();
+        const byId = new Map(kinds.map((kind) => [kind.id, kind]));
+        const states = triggerStates(db);
+        const rows = armedItems(db, item)
+            .filter((armed) => p.project === undefined || armed.project === p.project)
+            .flatMap((armed) =>
+                armed.defs.map((def) => ({
+                    item: armed.id,
+                    project: armed.project,
+                    title: armed.title,
+                    def,
+                    label: triggerLabel(byId.get(def.kind), def),
+                    ...(/^https?:\/\//.test(def.target) ? { url: def.target } : {}),
+                    state: checkStateOf(states.get(`${armed.id} ${def.id}`)),
+                }))
+            )
+            .filter((row) => p.failing !== true || row.state.failures > 0);
+        const scheduled = await port.scheduled();
+        // Reminders (w_q6oyrv10, w_uaw57n2p) run in the same daemon task, so an open item with a due day or a wait needs it.
+        const reminders = reminderSettingsOf(session);
+        const needsTask = rows.length > 0 || reminderSubjectCount(db, reminders) > 0;
+        return okReply(
+            "triggers",
+            {
+                rows,
+                kinds: kinds.map((kind) => ({ id: kind.id, label: kind.label, events: [...kind.events] })),
+                scheduled,
+                settings: triggerSettingsOf(session),
+                reminders,
+            },
+            { next: needsTask ? await scheduleHint(port) : [] }
+        );
+    },
+
+    async machineSet(p, session) {
+        const dryRun = session.call.dryRun === true;
+        const result = await setMachineSetting({
+            path: p.path,
+            value: p.value,
+            dryRun,
+            ...(session.configPath !== undefined ? { configPath: session.configPath } : {}),
+        });
+
+        return result.ok
+            ? okReply(
+                  "machineSet",
+                  { path: result.path, from: result.from, to: result.to, file: result.file },
+                  dryRun ? { dryRun } : {}
+              )
+            : failReply("machineSet", [errorDiagnostic("CONFIG_REFUSED", result.problem, "value")]);
+    },
+
+    async triggersInstall(_p, session) {
+        const port = session.ctx.ports.triggers;
+
+        if (port === undefined) {
+            return triggersMissing("triggersInstall");
+        }
+
+        const dryRun = session.call.dryRun === true;
+
+        try {
+            const task = await port.install({ dryRun });
+            const installed = dryRun ? (await port.scheduled()) === true : true;
+            return okReply("triggersInstall", { ...task, installed }, dryRun ? { dryRun } : {});
+        } catch (err) {
+            const reason = err instanceof Error ? err.message : String(err);
+            return failReply("triggersInstall", [
+                errorDiagnostic("TRIGGERS_INSTALL_FAILED", `The daemon config could not be written: ${reason}`),
+            ]);
+        }
+    },
+
+    async triggersUninstall(_p, session) {
+        const port = session.ctx.ports.triggers;
+
+        if (port === undefined) {
+            return triggersMissing("triggersUninstall");
+        }
+
+        const dryRun = session.call.dryRun === true;
+
+        try {
+            const removal = await port.uninstall({ dryRun });
+            const installed = dryRun ? (await port.scheduled()) === true : false;
+            return okReply("triggersUninstall", { ...removal, installed }, dryRun ? { dryRun } : {});
+        } catch (err) {
+            const reason = err instanceof Error ? err.message : String(err);
+            return failReply("triggersUninstall", [
+                errorDiagnostic("TRIGGERS_UNINSTALL_FAILED", `The daemon config could not be written: ${reason}`),
+            ]);
+        }
+    },
+
+    async triggersRun(p, session) {
+        const port = session.ctx.ports.triggers;
+
+        if (port === undefined) {
+            return triggersMissing("triggersRun");
+        }
+
+        const db = session.ctx.db;
+        const item = p.item === undefined ? undefined : sqlView(db).resolve(p.item)?.item.id;
+
+        if (p.item !== undefined && item === undefined) {
+            return failReply("triggersRun", [errorDiagnostic("NOT_FOUND", `No item ${p.item}.`, "item")]);
+        }
+
+        const dryRun = session.call.dryRun === true;
+        // A firing is the trigger's write, not the caller's: the journal names "Connector work-triggers".
+        const firing: WorkContext = { ...callContext(session), actor: TRIGGER_ACTOR };
+        const report = await runTriggersOnce({
+            db,
+            port,
+            settings: triggerSettingsOf(session),
+            now: new Date(nowOf(session)),
+            dryRun,
+            force: p.force === true,
+            ...(item !== undefined ? { item } : {}),
+            deadlineMs: TRIGGERS_RUN_DEADLINE_MS,
+            fire: async (f) => {
+                const reply = await write(
+                    firing,
+                    strip({
+                        verb: "trigger-fired" as const,
+                        ref: f.item,
+                        trigger: f.trigger,
+                        event: f.event,
+                        text: f.text,
+                        url: f.url,
+                    })
+                );
+                // A refused write is no firing: the run keeps the trigger's snapshot and tries again later.
+                if (!reply.ok) {
+                    return "failed";
+                }
+
+                return reply.data.noop !== true ? "fired" : "gone";
+            },
+        });
+        // Reminders (w_q6oyrv10, w_uaw57n2p): the same pass tells due days and old waits, each once, as the trigger actor.
+        const reminded = await runRemindersOnce({
+            db,
+            now: new Date(nowOf(session)),
+            settings: reminderSettingsOf(session),
+            dryRun,
+            ...(item !== undefined ? { item } : {}),
+            remind: async (owed) => {
+                const reply = await write(firing, {
+                    verb: "remind" as const,
+                    ref: owed.item,
+                    reminder: owed.reminder,
+                    key: owed.key,
+                    text: owed.text,
+                });
+                return reply.ok && reply.data.noop !== true ? "sent" : "gone";
+            },
+        });
+        return okReply("triggersRun", { ...report, reminded }, { dryRun });
+    },
+
+    // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger of the kind that reads the day.
+    async snooze(p, session) {
+        const port = session.ctx.ports.triggers;
+
+        if (port === undefined) {
+            return triggersMissing("snooze");
+        }
+
+        const until = p.until.trim();
+
+        if (!isSnoozeUntil(until)) {
+            return failReply("snooze", [
+                errorDiagnostic(
+                    "INVALID_DATE",
+                    `--until takes a local day YYYY-MM-DD or YYYY-MM-DDTHH:mm, not "${p.until}".`,
+                    "until"
+                ),
+            ]);
+        }
+
+        const now = localMinute(new Date(nowOf(session)));
+
+        if (until <= now) {
+            return failReply("snooze", [
+                errorDiagnostic(
+                    "SNOOZE_PAST",
+                    `${until.replace("T", " ")} has passed (it is ${now.replace("T", " ")}); give a later day.`,
+                    "until"
+                ),
+            ]);
+        }
+
+        const kind = port.kinds().find((candidate) => candidate.accepts(until));
+        const on = kind?.events[0]?.id;
+
+        if (kind === undefined || on === undefined) {
+            return failReply("snooze", [
+                errorDiagnostic(
+                    "NO_TRIGGER_KIND",
+                    `No trigger kind reads the day ${until}; kinds: ${port
+                        .kinds()
+                        .map((k) => k.id)
+                        .join(", ")}.`,
+                    "until"
+                ),
+            ]);
+        }
+
+        const normalized = await kind.normalize(until);
+
+        if (!normalized.ok) {
+            return failReply("snooze", [errorDiagnostic("INVALID_DATE", normalized.error, "until")]);
+        }
+
+        const reply = await run(
+            session,
+            strip({
+                verb: "snooze" as const,
+                ref: p.ref,
+                until,
+                def: { kind: kind.id, target: normalized.target, on },
+                note: p.note,
+                ifRev: p.ifRev,
+            })
+        );
+        return reply.ok && reply.data.noop !== true
+            ? { ...reply, next: [...reply.next, ...(await scheduleHint(port))] }
+            : reply;
+    },
+
+    async unsnooze(p, session) {
+        return run(session, strip({ verb: "unsnooze" as const, ref: p.ref, ifRev: p.ifRev }));
+    },
+
+    // Outside blockers (w_v164gb6b): the kind that reads the target arms one note trigger per event that clears it.
+    async block(p, session) {
+        const port = session.ctx.ports.triggers;
+        const kinds = port?.kinds() ?? [];
+        const target = p.target.trim();
+        const kind =
+            p.kind !== undefined
+                ? kinds.find((candidate) => candidate.id === p.kind)
+                : kinds.find((candidate) => candidate.accepts(target));
+
+        if (p.kind !== undefined && kind === undefined) {
+            return port === undefined
+                ? triggersMissing("block")
+                : failReply("block", [
+                      errorDiagnostic(
+                          "NO_TRIGGER_KIND",
+                          `No trigger kind ${p.kind}. Kinds: ${kinds.map((k) => k.id).join(", ")}.`,
+                          "kind"
+                      ),
+                  ]);
+        }
+
+        if (kind?.network === false) {
+            return failReply("block", [
+                errorDiagnostic(
+                    "NOT_OUTSIDE",
+                    `${target} is a ${kind.label.toLowerCase()}, not an MR, a PR or a work item; snooze ${p.ref} --until ${target} puts the item away until then.`,
+                    "target"
+                ),
+            ]);
+        }
+
+        if (kind === undefined) {
+            if (p.on !== undefined || p.arg !== undefined) {
+                return failReply("block", [
+                    errorDiagnostic(
+                        "BAD_EVENT",
+                        `No trigger kind reads ${target}, so --on and --arg mean nothing.`,
+                        "on"
+                    ),
+                ]);
+            }
+
+            const reply = await run(
+                session,
+                strip({
+                    verb: "block" as const,
+                    ref: p.ref,
+                    blocker: strip({ target, label: target, note: p.note }),
+                    clears: [],
+                    ifRev: p.ifRev,
+                })
+            );
+            return reply.ok && reply.data.noop !== true
+                ? withWarnings(reply, [
+                      warningDiagnostic(
+                          "NO_TRIGGER_KIND",
+                          `No trigger kind ${port === undefined ? "is at this door" : "reads it"}, so nothing clears ${target} by itself; unblock ${p.ref} "${target}" does. An MR or PR URL, or an ADO work item, clears itself.`,
+                          "target"
+                      ),
+                  ])
+                : reply;
+        }
+
+        const normalized = await kind.normalize(target);
+
+        if (!normalized.ok) {
+            return failReply("block", [errorDiagnostic("BAD_TARGET", normalized.error, "target")]);
+        }
+
+        const events = kind.events.map((spec) => spec.id).join(", ");
+        const chosen =
+            p.on !== undefined
+                ? kind.events.filter((spec) => spec.id === p.on)
+                : kind.events.filter((spec) => BLOCKER_EVENTS.includes(spec.id));
+
+        if (chosen.length === 0) {
+            return failReply("block", [
+                p.on !== undefined
+                    ? errorDiagnostic("BAD_EVENT", `${kind.id} has no event ${p.on}; its events: ${events}.`, "on")
+                    : errorDiagnostic(
+                          "EVENT_REQUIRED",
+                          `${kind.id} has no merged or closed event; name the one that clears it with --on (${events}), for example --on state-is --arg Closed.`,
+                          "on"
+                      ),
+            ]);
+        }
+
+        const [first] = chosen;
+
+        if (p.on !== undefined && first.arg === "state" && p.arg === undefined) {
+            return failReply("block", [
+                errorDiagnostic("ARG_REQUIRED", `${first.id} needs --arg <state>, the state that clears it.`, "arg"),
+            ]);
+        }
+
+        if (p.arg !== undefined && (p.on === undefined || first.arg === undefined)) {
+            return failReply("block", [
+                errorDiagnostic("BAD_ARG", `${p.on ?? "merged and closed"} take no --arg.`, "arg"),
+            ]);
+        }
+
+        const reply = await run(
+            session,
+            strip({
+                verb: "block" as const,
+                ref: p.ref,
+                blocker: strip({ kind: kind.id, target: normalized.target, label: normalized.label, note: p.note }),
+                clears: chosen.map((spec) => strip({ on: spec.id, arg: p.arg })),
+                ifRev: p.ifRev,
+            })
+        );
+        return reply.ok && reply.data.noop !== true && port !== undefined
+            ? { ...reply, next: [...reply.next, ...(await scheduleHint(port))] }
+            : reply;
+    },
+
+    async unblock(p, session) {
+        return run(session, strip({ verb: "unblock" as const, ref: p.ref, blocker: p.blocker, ifRev: p.ifRev }));
+    },
+
+    // Sprints (w_jdvvcrif): a named span of local days per project; the current one is the band the UI draws.
+    async sprints(p, session) {
+        const today = localDay(session);
+        const projects = listOf(p.projects) ?? (p.project !== undefined ? [p.project] : undefined);
+        return okReply("sprints", {
+            today,
+            sprints: listSprints(session.ctx.db, strip({ projects, today, current: p.current })),
+        });
+    },
+
+    async sprintSet(p, session) {
+        const db = session.ctx.db;
+        const today = localDay(session);
+        const byId = p.id !== undefined ? findSprint(db, p.id, today) : null;
+
+        if (p.id !== undefined && byId === null) {
+            return failReply("sprintSet", [errorDiagnostic("NOT_FOUND", `No sprint ${p.id}.`, "id")]);
+        }
+
+        const project = p.project?.trim() || byId?.project || session.ctx.project;
+        const held = byId ?? (p.name !== undefined ? sprintNamed(db, project, p.name, today) : null);
+        // Found by its name, the sprint keeps its spelling; --id renames it.
+        const name = byId !== null ? p.name?.trim() || byId.name : (held?.name ?? p.name?.trim());
+        const start = p.start?.trim() || held?.start;
+        const end = p.end?.trim() || held?.end;
+
+        if (name === undefined) {
+            return failReply("sprintSet", [errorDiagnostic("NAME_REQUIRED", "A new sprint needs a name.", "name")]);
+        }
+
+        if (start === undefined || end === undefined) {
+            return failReply("sprintSet", [
+                errorDiagnostic(
+                    "DATES_REQUIRED",
+                    `The new sprint ${name} needs --start and --end, each a day YYYY-MM-DD.`,
+                    start === undefined ? "start" : "end"
+                ),
+            ]);
+        }
+
+        for (const [field, day] of [
+            ["start", start],
+            ["end", end],
+        ] as const) {
+            if (!isDay(day)) {
+                return failReply("sprintSet", [
+                    errorDiagnostic("INVALID_DATE", `--${field} takes a day YYYY-MM-DD, not "${day}".`, field),
+                ]);
+            }
+        }
+
+        if (end < start) {
+            return failReply("sprintSet", [
+                errorDiagnostic("SPRINT_DATES", `${name} would end on ${end}, before it starts on ${start}.`, "end"),
+            ]);
+        }
+
+        const id = held?.id ?? `s_${(session.ctx.random ?? randomItemSuffix)()}`;
+        const dryRun = session.call.dryRun === true;
+        // The checks run under the write lock, so two writers cannot both take the same days.
+        const outcome = inTransaction(db, dryRun, (): Reply<{ sprint: SprintRow }> => {
+            const named = sprintNamed(db, project, name, today);
+
+            if (named !== null && named.id !== id) {
+                return failReply("sprintSet", [
+                    errorDiagnostic(
+                        "SPRINT_NAME_TAKEN",
+                        `${project} has a sprint ${named.name} already (${named.id}); give another name, or change that one.`,
+                        "name"
+                    ),
+                ]);
+            }
+
+            const other = overlappingSprint(db, { id, project, start, end }, today);
+
+            if (other !== null) {
+                return failReply("sprintSet", [
+                    errorDiagnostic(
+                        "SPRINT_OVERLAP",
+                        `${name} (${start} to ${end}) shares days with ${other.name} (${other.start} to ${other.end}, ${other.id}) in ${project}; a project has one sprint a day.`,
+                        "start"
+                    ),
+                ]);
+            }
+
+            saveSprint(db, { id, project, name, start, end }, nowOf(session));
+            const sprint = findSprint(db, id, today);
+            return sprint === null
+                ? failReply("sprintSet", [errorDiagnostic("NOT_FOUND", `No sprint ${id}.`, "id")])
+                : okReply("sprintSet", { sprint }, dryRun ? { dryRun } : {});
+        });
+        return outcome;
+    },
+
+    async sprintDelete(p, session) {
+        const db = session.ctx.db;
+        const today = localDay(session);
+        const project = p.project?.trim() || session.ctx.project;
+        const sprint = findSprint(db, p.sprint.trim(), today) ?? sprintNamed(db, project, p.sprint, today);
+
+        if (sprint === null) {
+            return failReply("sprintDelete", [
+                errorDiagnostic("NOT_FOUND", `No sprint ${p.sprint} in ${project}.`, "sprint"),
+            ]);
+        }
+
+        const dryRun = session.call.dryRun === true;
+        inTransaction(db, dryRun, () => removeSprint(db, sprint.id));
+        return okReply("sprintDelete", { sprint }, dryRun ? { dryRun } : {});
     },
 
     async batch(p, session) {

@@ -3,14 +3,21 @@
  * due presets, the saved views and the rows of the key sheet. Every function is pure, so the bar, the palette and
  * their tests read one set of rules.
  */
+import { workerText } from "@app/work/ui/components/worker-face";
 import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
+import { dayKey as dayString, formatDate } from "@app/work/ui/lib/dates";
 import { WORK_KEYS, type WorkKeySpec } from "@app/work/ui/lib/keys";
+import type { LabelKind } from "@app/work/ui/lib/labels";
+import { assignedTo, assigneeText, blockersOf, waitsFor } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, SEVERITY_FILTERS, type SeverityFilter, type WorkSearch } from "@app/work/ui/lib/search";
 import type { SavedView } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { ITEM_STATES, ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
+
+const DAY_MS = 86_400_000;
+
 import { z } from "zod/mini";
 
 /** The keys of the search that narrow the rows. */
@@ -24,6 +31,11 @@ export const FILTER_KEYS = [
     "worker",
     "createdBy",
     "for",
+    "waiting",
+    "assignee",
+    "about",
+    "snoozed",
+    "waitingDays",
     "under",
     "q",
     "closed",
@@ -45,16 +57,27 @@ export type FilterChipId =
     | "worker"
     | "createdBy"
     | "for"
+    | "waiting"
+    | "assignee"
+    | "about"
+    | "snoozed"
+    | "waitingDays"
     | "under"
     | "due"
     | "closed"
     | "ready"
     | "blocked";
 
+/** One value of a chip as it is drawn: a type, a severity or a project as its label; any other value as words. */
+export type FilterValueFace = { kind: LabelKind; value: string } | { words: string };
+
 export interface FilterChipData {
     id: FilterChipId;
     label: string;
+    /** The value in words: the chip's accessible name, a tooltip, a saved view's summary. */
     value: string;
+    /** The values as labels (w_r87d4sl5), drawn by `FilterValue`. */
+    faces?: FilterValueFace[];
 }
 
 const CHIP_KEYS: Record<FilterChipId, readonly (keyof WorkSearch)[]> = {
@@ -66,6 +89,11 @@ const CHIP_KEYS: Record<FilterChipId, readonly (keyof WorkSearch)[]> = {
     worker: ["worker"],
     createdBy: ["createdBy"],
     for: ["for"],
+    waiting: ["waiting"],
+    assignee: ["assignee"],
+    about: ["about"],
+    snoozed: ["snoozed"],
+    waitingDays: ["waitingDays"],
     under: ["under"],
     due: ["dueFrom", "dueTo"],
     closed: ["closed"],
@@ -88,7 +116,7 @@ export function workerLabel(worker: string): string {
         return "Me";
     }
 
-    return worker === "none" ? "Nobody" : worker;
+    return worker === "none" ? "Nobody" : workerText(worker);
 }
 
 /** A severity of the filter in words; "none" is the items nobody judged. */
@@ -102,17 +130,12 @@ export function dayDate(day: string): Date {
     return new Date(year, month - 1, date);
 }
 
-/** The local day of a date, as the URL writes it. */
-export function dayString(date: Date): string {
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-    return `${date.getFullYear()}-${month}-${day}`;
-}
-
-const SHORT_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+/** The local day of a date, as the URL writes it: the dashboard's one day key (lib/dates.ts). */
+export { dayString };
 
 export function dueLabel(from: string | undefined, to: string | undefined): string {
-    const show = (day: string) => SHORT_DAY.format(dayDate(day));
+    // The app's one day format ("Dec 18", with the year when it is another year).
+    const show = (day: string) => formatDate(day, "day");
 
     if (from !== undefined && to !== undefined) {
         return from === to ? show(from) : `${show(from)} to ${show(to)}`;
@@ -138,11 +161,24 @@ export function filterChips(search: WorkSearch, names: { under?: string } = {}):
     }
 
     if (search.type !== undefined) {
-        chips.push({ id: "type", label: "Type", value: search.type.map((type) => typeFace(type).label).join(", ") });
+        chips.push({
+            id: "type",
+            label: "Type",
+            value: search.type.map((type) => typeFace(type).label).join(", "),
+            faces: search.type.map((type) => ({ kind: "type", value: type })),
+        });
     }
 
     if (search.severity !== undefined) {
-        chips.push({ id: "severity", label: "Severity", value: search.severity.map(severityLabel).join(", ") });
+        chips.push({
+            id: "severity",
+            label: "Severity",
+            value: search.severity.map(severityLabel).join(", "),
+            // "Not judged" is no severity, so it has no label.
+            faces: search.severity.map((value) =>
+                value === "none" ? { words: severityLabel(value) } : { kind: "severity", value }
+            ),
+        });
     }
 
     if (search.tag !== undefined) {
@@ -166,6 +202,22 @@ export function filterChips(search: WorkSearch, names: { under?: string } = {}):
         chips.push({ id: "for", label: "For", value: search.for });
     }
 
+    if (search.waiting !== undefined) {
+        chips.push({ id: "waiting", label: "Waiting for", value: search.waiting.map(waitingLabel).join(", ") });
+    }
+
+    if (search.waitingDays !== undefined) {
+        chips.push({ id: "waitingDays", label: "Waiting at least", value: waitDaysLabel(search.waitingDays) });
+    }
+
+    if (search.assignee !== undefined) {
+        chips.push({ id: "assignee", label: "Assigned to", value: search.assignee.map(assigneeLabel).join(", ") });
+    }
+
+    if (search.about !== undefined) {
+        chips.push({ id: "about", label: "About", value: search.about.join(", ") });
+    }
+
     if (search.under !== undefined) {
         chips.push({ id: "under", label: "Parent", value: names.under ?? search.under });
     }
@@ -186,12 +238,40 @@ export function filterChips(search: WorkSearch, names: { under?: string } = {}):
         chips.push({ id: "blocked", label: "Blocked", value: search.blocked ? "Yes" : "No" });
     }
 
+    if (search.snoozed !== undefined) {
+        chips.push({
+            id: "snoozed",
+            label: "Snoozed items",
+            value: search.snoozed === "only" ? "Only these" : "Shown",
+        });
+    }
+
     return chips;
 }
 
 /** The words of a creator value: me, an owner, an agent, or a session id as it is. */
 export function creatorLabel(value: string): string {
     return value === "me" ? "Me" : value === "owner" ? "An owner" : value === "agent" ? "An agent" : value;
+}
+
+/** The words of a waiting filter value: anyone, not waiting, or the who as it was typed. */
+export function waitingLabel(value: string): string {
+    const word = value.toLowerCase();
+    return word === "any" ? "Anyone" : word === "none" ? "Not waiting" : value;
+}
+
+/** An assignee value of the filter in words: me, anyone, nobody, or the name as it is. */
+export function assigneeLabel(value: string): string {
+    const word = value.toLowerCase();
+    return word === "me" ? "Me" : word === "any" ? "Anyone" : word === "none" ? "Nobody" : assigneeText(value);
+}
+
+/** The ages a wait filter offers, in days. */
+export const WAIT_DAY_OPTIONS = [3, 7, 14, 30] as const;
+
+/** How old a wait is at least, in words: "A week" for 7. */
+export function waitDaysLabel(days: number): string {
+    return days === 7 ? "A week" : days === 14 ? "Two weeks" : days === 1 ? "A day" : `${days} days`;
 }
 
 export function isFilterChipId(id: string): id is FilterChipId {
@@ -258,7 +338,9 @@ export interface BuiltinView {
 
 export const BUILTIN_VIEWS: readonly BuiltinView[] = [
     { id: "my-active", name: "My active", search: () => ({ state: ["active"], worker: ["me"] }) },
-    { id: "waits-for-me", name: "Waits for me", search: () => ({ state: ["fixed"] }) },
+    { id: "assigned-to-me", name: "Assigned to me", search: () => ({ assignee: ["me"] }) },
+    // The id stays for saved tab lists; the words say what it lists, so "waits for me" stays free for the waits.
+    { id: "waits-for-me", name: "To confirm", search: () => ({ state: ["fixed"] }) },
     { id: "spotted", name: "Spotted", search: () => ({ state: ["spotted"] }) },
     {
         id: "open-epics",
@@ -269,13 +351,19 @@ export const BUILTIN_VIEWS: readonly BuiltinView[] = [
     { id: "overdue", name: "Overdue", search: (today) => dueRange("overdue", today) },
     {
         id: "unassigned",
-        name: "Unassigned",
+        // The id stays for saved tab lists; "unassigned" now reads as no assignee, and this view lists the unclaimed.
+        name: "Not claimed",
         search: () => ({ state: ["open", "reopened"], worker: ["none"] }),
     },
     { id: "no-severity", name: "No severity", search: () => ({ severity: ["none"] }) },
     // What can be handed out now (M3-5, M2-11): open, unclaimed, no open blocker, no open item below it.
     { id: "ready", name: "Ready", search: () => ({ ready: true }) },
     { id: "blocked", name: "Blocked", search: () => ({ blocked: true }) },
+    // Every item that waits for somebody: a person, a role or a team (spec WorkWaitsTriggers P6), the owner too, so
+    // the name says "someone"; My work lists what waits for the owner.
+    { id: "waiting", name: "Waiting for someone", search: () => ({ waiting: ["any"] }) },
+    // The waits a nudge is about (machine.reminders.wait): open a week or longer.
+    { id: "waiting-week", name: "Waiting longer than a week", search: () => ({ waitingDays: 7 }) },
     {
         id: "recently-changed",
         name: "Recently changed",
@@ -627,10 +715,15 @@ function passesFacets(node: OutlineNode, search: WorkSearch, skip: FacetField | 
 
 /**
  * Whether a node shows under a view's search, for the count on a quick view tab; undefined when only the store can
- * say (the worker "me", a text query).
+ * say (the worker "me", a text query, a person the text or a comment names).
  */
 export function nodeMatchesView(node: OutlineNode, search: Partial<WorkSearch>): boolean | undefined {
-    if (search.q !== undefined || search.worker?.includes("me") === true) {
+    if (
+        search.q !== undefined ||
+        search.about !== undefined ||
+        search.worker?.includes("me") === true ||
+        search.assignee?.some((value) => value.toLowerCase() === "me") === true
+    ) {
         return undefined;
     }
 
@@ -647,7 +740,12 @@ export function nodeMatchesView(node: OutlineNode, search: Partial<WorkSearch>):
         (search.dueFrom === undefined || (due !== undefined && due >= search.dueFrom)) &&
         (search.dueTo === undefined || (due !== undefined && due <= search.dueTo)) &&
         (search.ready === undefined || node.ready === search.ready) &&
-        (search.blocked === undefined || node.blockedBy > 0 === search.blocked)
+        (search.blocked === undefined || blockersOf(node) > 0 === search.blocked) &&
+        (search.waiting === undefined || waitsFor(node, search.waiting)) &&
+        (search.assignee === undefined || assignedTo(node, search.assignee)) &&
+        (search.snoozed !== "only" || node.waiting?.until !== undefined) &&
+        (search.waitingDays === undefined ||
+            (node.waiting !== undefined && Date.parse(node.waiting.since) <= Date.now() - search.waitingDays * DAY_MS))
     );
 }
 

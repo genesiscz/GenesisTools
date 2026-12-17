@@ -116,6 +116,18 @@ describe("outline", () => {
         expect(out[0].rollup).toEqual({ total: 3, open: 3, states: { open: 3 } });
     });
 
+    test("a closed node carries when it was closed, an open one does not, and a reopen clears it", () => {
+        make("t");
+        make("u");
+        change("t", "moved", { from: "open", to: "done" });
+        const closed = new Date(Date.UTC(2026, 11, 7, 10, 0, 2)).toISOString();
+        const byRef = (ref: string) => nodes({ closed: true }).find((node) => node.ref === ref);
+        expect(byRef("t")?.closedTs).toBe(closed);
+        expect(byRef("u")?.closedTs).toBeUndefined();
+        change("t", "moved", { from: "done", to: "reopened" });
+        expect(byRef("t")?.closedTs).toBeUndefined();
+    });
+
     test("an epic hangs under an epic, and siblings follow the manual order", () => {
         make("top", { type: "epic" });
         make("sub", { type: "epic", parent: "top" });
@@ -283,6 +295,18 @@ describe("reads across projects (UX round P3)", () => {
         expect(feed.head).toBe(head + 2);
         expect(changesFeed(db, { kinds: ["commented"] }).changes).toHaveLength(1);
     });
+
+    test("a feed line names its item, the item it points to, and the session that wrote it", () => {
+        make("e", { type: "epic", title: "Checkout redesign" });
+        make("a", { title: "Fix the login redirect" });
+        const head = changesFeed(db, { limit: 1 }).head;
+        change("a", "linked", { kind: "parent", to: "e" });
+        change("a", "moved", { from: "open", to: "done" });
+        const [moved, linked] = changesFeed(db, { since: head }).changes;
+        expect(linked).toMatchObject({ title: "Fix the login redirect", toTitle: "Checkout redesign", session: "s1" });
+        expect(moved?.title).toBe("Fix the login redirect");
+        expect(moved?.toTitle).toBeUndefined();
+    });
 });
 
 describe("the reads around one item", () => {
@@ -318,6 +342,23 @@ describe("the reads around one item", () => {
         });
         expect(facets(db, { root: "a" })).toMatchObject({ types: { task: 1, bug: 1 } });
         expect(facets(db, { root: "nope" })).toEqual({ missing: "nope" });
+    });
+
+    test("facets count the names comments mention now, and an edit that takes a name out takes it away (W-10)", () => {
+        make("a");
+        make("b");
+        make("c", { project: "Api" });
+        change("a", "commented", { id: "k1", text: "@dana look", mentions: ["dana"] });
+        change("b", "commented", { id: "k2", text: "@dana and @erin", mentions: ["dana", "erin"] });
+        change("c", "commented", { id: "k3", text: "@zoe", mentions: ["zoe"] });
+        const said = db
+            .query<{ seq: number }, []>("SELECT seq FROM changes WHERE item = 'b' AND kind = 'commented'")
+            .get();
+        change("b", "comment-edited", { comment: said?.seq, text: "@dana only", mentions: ["dana"] });
+        const counted = facets(db, { project: "App" });
+        expect("missing" in counted ? null : counted.mentioned).toEqual({ dana: 2 });
+        const every = facets(db, {});
+        expect("missing" in every ? null : every.mentioned).toEqual({ dana: 2, zoe: 1 });
     });
 
     test("list reads every level under an item, the tops and a text; show gives the path, the children and the rollup", () => {

@@ -1,20 +1,23 @@
 /**
  * "Duplicate", "New follow-up" and "New recheck" (M1-13): the title first, then what comes along, then one batch.
  */
+
+import { KeptLine } from "@app/work/ui/components/DraftLine";
+import { InlineError } from "@app/work/ui/components/Failure";
+import { LabelSelect, TYPES_TO_MAKE } from "@app/work/ui/components/LabelSelect";
+import { useKeptFields } from "@app/work/ui/lib/drafts";
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
-import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
-import { ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Checkbox } from "@ui/arc/checkbox/checkbox";
 import { Input } from "@ui/arc/input/input";
-import { Select } from "@ui/arc/select/select";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
 import { useState } from "react";
 import { type DuplicateChild, duplicateCalls, duplicateTitle } from "./duplicate";
 import type { DuplicateMode } from "./open";
 import { madeNote, reasonsOf, runBatch, useOpenItem } from "./run";
+import { WhyOff } from "./WhyOff";
 
 const TITLE: Record<DuplicateMode, string> = {
     duplicate: "Duplicate",
@@ -50,7 +53,8 @@ function DuplicateForm({ data, mode, onClose }: { data: ShowResult; mode: Duplic
     const client = useQueryClient();
     const openItem = useOpenItem();
     const source = data.item;
-    const [title, setTitle] = useState(duplicateTitle(mode, source.title));
+    const kept = useKeptFields(`duplicate:${mode}:${source.id}`, { title: duplicateTitle(mode, source.title) });
+    const { title } = kept.values;
     const [type, setType] = useState<string>(mode === "recheck" ? "check" : source.type);
     const [withChildren, setWithChildren] = useState(false);
     const [copyText, setCopyText] = useState(mode === "duplicate");
@@ -77,6 +81,13 @@ function DuplicateForm({ data, mode, onClose }: { data: ShowResult; mode: Duplic
         }));
     const waiting = mode === "duplicate" && withChildren && below.isPending;
     const blocked = busy || title.trim() === "" || waiting;
+    const whyOff = busy
+        ? undefined
+        : title.trim() === ""
+          ? "Write a title first."
+          : waiting
+            ? "Reading the items below it…"
+            : undefined;
 
     const create = async (): Promise<void> => {
         if (blocked) {
@@ -120,6 +131,7 @@ function DuplicateForm({ data, mode, onClose }: { data: ShowResult; mode: Duplic
                     : `Created "${title.trim()}", linked to "${source.title}"`,
                 first === undefined ? undefined : () => openItem(first, source.project)
             );
+            kept.clear();
             onClose();
         } catch (error) {
             setFailure(reasonsOf(error));
@@ -149,23 +161,20 @@ function DuplicateForm({ data, mode, onClose }: { data: ShowResult; mode: Duplic
                 }}
             >
                 <ModalBody>
+                    <KeptLine
+                        field={kept}
+                        words="Not made yet: your title of the copy from"
+                        discardTitle="Take the suggested title back"
+                    />
                     <Input
                         label="Title"
                         value={title}
                         autoFocus
                         disabled={busy}
                         onFocus={(event) => event.currentTarget.select()}
-                        onChange={(event) => setTitle(event.target.value)}
+                        onChange={(event) => kept.set({ title: event.target.value })}
                     />
-                    <Select
-                        label="Type"
-                        value={type}
-                        options={ITEM_TYPES.filter((entry) => entry !== "handoff").map((entry) => ({
-                            value: entry,
-                            label: typeFace(entry).label,
-                        }))}
-                        onValueChange={setType}
-                    />
+                    <LabelSelect kind="type" label="Type" value={type} values={TYPES_TO_MAKE} onChange={setType} />
                     {mode === "duplicate" ? (
                         childCount > 0 && (
                             <Checkbox
@@ -188,13 +197,9 @@ function DuplicateForm({ data, mode, onClose }: { data: ShowResult; mode: Duplic
                             : `It goes under "${data.ancestors.at(-1)?.title ?? parent}", beside the source.`}
                         {withChildren && children.length > 0 ? ` ${children.length} items below it come along.` : ""}
                     </p>
-                    {failure !== undefined && (
-                        <p role="alert" className={`m-0 text-xs ${toneClass("danger")}`}>
-                            {failure}
-                        </p>
-                    )}
+                    {failure !== undefined && <InlineError error={failure} className="m-0" />}
                 </ModalBody>
-                <ModalFooter>
+                <ModalFooter hint={<WhyOff why={whyOff} />}>
                     <Button variant="ghost" onClick={onClose} disabled={busy}>
                         Cancel
                     </Button>

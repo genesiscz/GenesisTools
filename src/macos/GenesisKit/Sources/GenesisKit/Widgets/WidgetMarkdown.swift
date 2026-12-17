@@ -194,6 +194,8 @@ enum KitMarkdown {
 
 struct KitMarkdownBlocksView: View {
     let blocks: [KitMarkdown.Block]
+    /// h1, h2 and h3 and below, in points.
+    var headingSizes: [CGFloat] = [15, 13.5, 12.5]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -209,7 +211,7 @@ struct KitMarkdownBlocksView: View {
             Text(KitMarkdown.inline(text)).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let text):
             Text(KitMarkdown.inline(text))
-                .font(.system(size: level == 1 ? 15 : level == 2 ? 13.5 : 12.5, weight: .semibold))
+                .font(.system(size: headingSizes[min(max(level, 1), headingSizes.count) - 1], weight: .semibold))
                 .padding(.top, level <= 2 ? 3 : 1)
                 .fixedSize(horizontal: false, vertical: true)
         case .item(let marker, let depth, let text):

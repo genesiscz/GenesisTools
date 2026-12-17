@@ -6,10 +6,20 @@ private struct CompactWorkRowsKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+/// A row draws its Finish, Drop and other verbs on a line of their own under its title.
+private struct WorkRowActionsKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
 private extension EnvironmentValues {
     var compactWorkRows: Bool {
         get { self[CompactWorkRowsKey.self] }
         set { self[CompactWorkRowsKey.self] = newValue }
+    }
+
+    var workRowActions: Bool {
+        get { self[WorkRowActionsKey.self] }
+        set { self[WorkRowActionsKey.self] = newValue }
     }
 }
 
@@ -174,8 +184,11 @@ public struct WorkItemsView: View, Equatable {
                 }
             } else { sections(items) }
         }
+        .overlay(alignment: .topTrailing) { listOptions(hasOutline: items.hasOutline) }
         .accessibilityIdentifier("work-items")
         .environment(\.compactWorkRows, compact)
+        // A list with an inspector beside it keeps the verbs there; a list without one (a preview) keeps them on rows.
+        .environment(\.workRowActions, projection == nil || outlinePreferences.actionsOnRows)
         .onGeometryChange(for: Bool.self) { $0.size.width < 510 } action: { compact = $0 }
     }
 
@@ -197,7 +210,7 @@ public struct WorkItemsView: View, Equatable {
                     // A container redraws for its own rows only: its own ref, and its tasks while they are shown.
                     let shown = Set(container.isExpanded ? container.members.map(\.ref) : []).union([container.ref])
                     ContainerRow(container: container, filtered: filter.isActive, showsRef: showsRef,
-                                 handoffs: handoffs, pending: pending.intersection(shown),
+                                 handoffs: handoffs, marks: items.marks(for: shown), pending: pending.intersection(shown),
                                  selection: selection.flatMap { shown.contains($0) ? $0 : nil },
                                  chosen: chosen.intersection(shown),
                                  selectable: projection != nil, drafts: drafts ?? localDrafts, select: select,
@@ -283,7 +296,15 @@ public struct WorkItemsView: View, Equatable {
         ItemRow(value: value, detail: nil, summary: nil, accept: value.state == "spotted", archive: archive,
                 showActions: true, showsRef: showsRef, choices: choices, pending: pending.contains(value.ref),
                 selected: isSelected(value.ref), selectable: projection != nil, drafts: drafts ?? localDrafts,
-                select: select, perform: perform).equatable()
+                select: select, perform: perform, marks: marks(for: value)).equatable()
+    }
+
+    /// A row's marks from the projection; a list without one (a preview) has the row's own outside blockers.
+    private func marks(for value: WorkRowValue) -> WorkRowMarks {
+        if let projection { return projection.marks(for: value.ref) }
+        let outside = value.outsideBlockers ?? 0
+        return WorkRowMarks(blocks: outside > 0 ? WorkRowBlocks(inside: 0, outside: outside) : nil,
+                            snoozedUntil: snapshot.snoozed[value.ref])
     }
 
     private func triage(_ value: WorkTriageValue, accept: Bool, handoffs: HandoffChoices) -> some View {
@@ -295,7 +316,7 @@ public struct WorkItemsView: View, Equatable {
                 accept: accept, archive: false, showActions: true, showsRef: showsRef, choices: handoffs.forRow(row),
                 pending: pending.contains(value.ref),
                 selected: isSelected(value.ref), selectable: projection != nil, drafts: drafts ?? localDrafts,
-                select: select, perform: perform, origin: value.origin).equatable()
+                select: select, perform: perform, origin: value.origin, marks: marks(for: row)).equatable()
     }
 
     @ViewBuilder
@@ -328,6 +349,7 @@ public struct WorkItemsView: View, Equatable {
                 }
                 ForEach(items.outline) { row in
                     OutlineRowView(row: row, showsRef: showsRef, choices: handoffs.forRow(row.node.row),
+                                   marks: items.marks(for: row.ref),
                                    pending: pending.contains(row.ref), selected: isSelected(row.ref),
                                    selectable: projection != nil,
                                    dragToMove: outlinePreferences.dragToMove && projection != nil,
@@ -344,26 +366,36 @@ public struct WorkItemsView: View, Equatable {
             }
             .modifier(WorkOutlineRestingDropTarget(active: outlinePreferences.dragToMove && projection != nil))
         }
-        .overlay(alignment: .topTrailing) { outlineOptions }
     }
 
-    /// The plan tree's settings, beside the tree they change.
-    private var outlineOptions: some View {
+    /// The list's settings, at the top of the list they change: the verbs on every row, and the plan tree's when the
+    /// project has one.
+    private func listOptions(hasOutline: Bool) -> some View {
         let preferences = outlinePreferences
         return MenuButton(items: {
-            [.submenu("Levels open at first", [1, 2, 3, 0].map { levels in
-                MenuButtonItem.action(levels == 0 ? "Every level" : Plural.count(levels, "level"),
-                                      checked: preferences.openLevels == levels,
-                                      identifier: "work-outline-open-\(levels)") { preferences.openLevels = levels }
-            }),
-             .action("Drag a row onto another row to move it", checked: preferences.dragToMove,
-                     identifier: "work-outline-drag") { preferences.dragToMove.toggle() }]
+            var items: [MenuButtonItem] = []
+            if projection != nil {
+                items.append(.action("Show Finish and Drop under every row", checked: preferences.actionsOnRows,
+                                     identifier: "work-row-actions") { preferences.actionsOnRows.toggle() })
+            }
+            if hasOutline {
+                items.append(.submenu("Plan tree levels open at first", [1, 2, 3, 0].map { levels in
+                    MenuButtonItem.action(levels == 0 ? "Every level" : Plural.count(levels, "level"),
+                                          checked: preferences.openLevels == levels,
+                                          identifier: "work-outline-open-\(levels)") { preferences.openLevels = levels }
+                }))
+                items.append(.action("Drag a plan-tree row onto another row to move it", checked: preferences.dragToMove,
+                                     identifier: "work-outline-drag") { preferences.dragToMove.toggle() })
+            }
+            return items
         }) {
             Image(systemName: "ellipsis.circle").font(.system(size: 12)).foregroundStyle(KitPalette.dim)
         }
-        .instantTooltip("Plan tree options")
-        .accessibilityLabel("Plan tree options")
+        .instantTooltip("List options")
+        .accessibilityLabel("List options")
         .accessibilityIdentifier("work-outline-options")
+        .opacity(projection != nil || hasOutline ? 1 : 0)
+        .disabled(projection == nil && !hasOutline)
     }
 
     /// Every section folds, and its header carries the scroll ID a count elsewhere jumps to.
@@ -413,6 +445,8 @@ public struct WorkItemsView: View, Equatable {
         let filtered: Bool
         let showsRef: Bool
         let handoffs: HandoffChoices
+        /// The marks of this container's rows that have one.
+        let marks: [String: WorkRowMarks]
         let pending: Set<String>
         let selection: String?
         /// The rows of a multi-row selection among this container's.
@@ -427,7 +461,8 @@ public struct WorkItemsView: View, Equatable {
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.container == rhs.container && lhs.filtered == rhs.filtered && lhs.showsRef == rhs.showsRef
-                && lhs.handoffs == rhs.handoffs && lhs.pending == rhs.pending && lhs.selection == rhs.selection
+                && lhs.handoffs == rhs.handoffs && lhs.marks == rhs.marks && lhs.pending == rhs.pending
+                && lhs.selection == rhs.selection
                 && lhs.chosen == rhs.chosen && lhs.selectable == rhs.selectable && lhs.drafts === rhs.drafts
         }
 
@@ -449,7 +484,8 @@ public struct WorkItemsView: View, Equatable {
                             detail: nil, summary: summary, accept: false, archive: false, showActions: false,
                             showsRef: showsRef, choices: [], pending: pending.contains(value.ref),
                             selected: isSelected(value.ref),
-                            selectable: selectable, drafts: drafts, select: select, perform: perform).equatable()
+                            selectable: selectable, drafts: drafts, select: select, perform: perform,
+                            marks: marks[value.ref] ?? .init()).equatable()
                 }
                 if container.isExpanded {
                     VStack(alignment: .leading, spacing: 2) {
@@ -462,7 +498,8 @@ public struct WorkItemsView: View, Equatable {
                                     archive: false, showActions: true, showsRef: showsRef,
                                     choices: handoffs.forRow(member), pending: pending.contains(member.ref),
                                     selected: isSelected(member.ref), selectable: selectable,
-                                    drafts: drafts, select: select, perform: perform).equatable()
+                                    drafts: drafts, select: select, perform: perform,
+                                    marks: marks[member.ref] ?? .init()).equatable()
                         }
                     }
                     .padding(.leading, 24)
@@ -480,6 +517,7 @@ public struct WorkItemsView: View, Equatable {
         let row: WorkItemsProjection.OutlineRow
         let showsRef: Bool
         let choices: [HandoffChoice]
+        let marks: WorkRowMarks
         let pending: Bool
         let selected: Bool
         let selectable: Bool
@@ -495,7 +533,7 @@ public struct WorkItemsView: View, Equatable {
         @State private var targeted = false
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.row == rhs.row && lhs.showsRef == rhs.showsRef && lhs.choices == rhs.choices
+            lhs.row == rhs.row && lhs.showsRef == rhs.showsRef && lhs.choices == rhs.choices && lhs.marks == rhs.marks
                 && lhs.pending == rhs.pending && lhs.selected == rhs.selected && lhs.selectable == rhs.selectable
                 && lhs.dragToMove == rhs.dragToMove && lhs.dropping == rhs.dropping && lhs.drafts === rhs.drafts
         }
@@ -523,7 +561,7 @@ public struct WorkItemsView: View, Equatable {
                         accept: node.state == "spotted", archive: false,
                         showActions: node.children == 0 && !["epic", "handoff"].contains(node.type), showsRef: showsRef,
                         choices: choices, pending: pending, selected: selected, selectable: selectable,
-                        drafts: drafts, select: select, perform: perform).equatable()
+                        drafts: drafts, select: select, perform: perform, marks: marks).equatable()
             }
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(Color.accentColor, lineWidth: targeted ? 2 : 0))
@@ -553,6 +591,7 @@ public struct WorkItemsView: View, Equatable {
 
     private struct ItemRow: View, Equatable {
         @Environment(\.compactWorkRows) private var compact
+        @Environment(\.workRowActions) private var rowActions
         @Environment(\.workSelectionReveal) private var reveal
         let value: WorkRowValue
         let detail: String?
@@ -570,9 +609,12 @@ public struct WorkItemsView: View, Equatable {
         let perform: @MainActor (WorkScreenAction) -> Task<Bool, Never>
         /// A triage row's maker and age, at the row's end.
         var origin: WorkRowOrigin?
+        /// What blocks it and until when it is snoozed.
+        var marks = WorkRowMarks()
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.value == rhs.value && lhs.detail == rhs.detail && lhs.summary == rhs.summary && lhs.origin == rhs.origin
+                && lhs.marks == rhs.marks
                 && lhs.accept == rhs.accept && lhs.archive == rhs.archive && lhs.showActions == rhs.showActions
                 && lhs.showsRef == rhs.showsRef && lhs.choices == rhs.choices && lhs.pending == rhs.pending
                 && lhs.selected == rhs.selected && lhs.selectable == rhs.selectable && lhs.drafts === rhs.drafts
@@ -589,7 +631,19 @@ public struct WorkItemsView: View, Equatable {
                             .accessibilityIdentifier("work-select-\(value.ref)")
                     } else { label }
                 }
-                .contextMenu { Button("Copy item ID") { Clipboard.copy(value.ref, what: "Item ID") } }
+                .contextMenu {
+                    Button("Copy item ID") { Clipboard.copy(value.ref, what: "Item ID") }
+                    if !archive, value.isOpen, summary == nil {
+                        Menu(marks.snoozedUntil == nil ? "Snooze until" : "Move the snooze to") {
+                            ForEach(WorkSnooze.choices()) { choice in
+                                Button(choice.label) { _ = perform(.snooze(ref: value.ref, until: choice.day)) }
+                            }
+                        }
+                        if marks.snoozedUntil != nil {
+                            Button("Unsnooze now") { _ = perform(.unsnooze(ref: value.ref)) }
+                        }
+                    }
+                }
                 if !archive, let pairings = value.pairings, !pairings.isEmpty {
                     WorkPairingActions(ref: value.ref, pairings: pairings, project: value.project,
                                        pending: pending ? [value.ref] : []) { _ = perform($0) }.padding(.leading, 24)
@@ -598,8 +652,9 @@ public struct WorkItemsView: View, Equatable {
                     Text(detail).font(.system(size: 11)).foregroundStyle(KitPalette.dim).lineLimit(2)
                         .padding(.leading, 24)
                 }
-                // The actions have their own line under the row: labelled buttons need the room, and they wrap.
-                if showActions {
+                // The actions have their own line under the row: labelled buttons need the room, and they wrap. Beside
+                // an inspector they stay there by default, so a row is one line and the list shows twice the items.
+                if showActions, rowActions {
                     actions(ref: value.ref, title: value.title, state: value.state, accept: accept)
                         .padding(.leading, 24)
                 }
@@ -647,11 +702,26 @@ public struct WorkItemsView: View, Equatable {
                       color: severity == "critical" || severity == "high" ? KitPalette.removed : KitPalette.dim,
                       look: .tone)
             }
+            if let blocks = marks.blocks, blocks.total > 0 {
+                Badge("Blocked", color: KitPalette.removed, look: .tone)
+                    .instantTooltip(blocks.words)
+                    .accessibilityLabel(blocks.words)
+                    .accessibilityIdentifier("work-blocked-\(value.ref)")
+            }
             if showsRef {
                 Text(verbatim: value.slot ?? value.ref).font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(KitPalette.faint).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 4)
+            if let until = marks.snoozedUntil {
+                Label { Text(verbatim: "Snoozed until \(WorkWaitWords.day(until))") } icon: { Image(systemName: "moon.zzz") }
+                    .font(.system(size: 11))
+                    .foregroundStyle(KitPalette.dim)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .instantTooltip("It comes back to the list on \(WorkWaitWords.day(until, time: true)). Its menu ends the snooze.")
+                    .accessibilityIdentifier("work-snoozed-\(value.ref)")
+            }
             if let summary {
                 Text(verbatim: summary).font(.system(size: 11)).foregroundStyle(KitPalette.dim)
                     .fixedSize(horizontal: true, vertical: false)

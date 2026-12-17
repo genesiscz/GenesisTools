@@ -118,7 +118,8 @@ export function BulkBar({ count, total, children, verbs, onClear, clearLabel = "
       ref={bar}
       role="toolbar"
       aria-label={label}
-      aria-hidden={leaving || undefined}
+      // inert alone takes the sinking bar out of the focus order and the accessibility tree; an aria-hidden here
+      // warned while the verb button the closed dialog handed the focus back to still held it.
       inert={leaving || undefined}
       data-e2e={leaving ? undefined : e2e}
       data-leaving={leaving || undefined}

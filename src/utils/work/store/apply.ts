@@ -5,12 +5,14 @@ import { mergeFields, stampOf } from "../model/item";
 import type {
     CreatedPayload,
     EditedPayload,
+    ItemPatch,
     LinkPayload,
     MovedPayload,
     PairedPayload,
     PointedPayload,
     RankedPayload,
     ReleasedPayload,
+    TriggeredPayload,
     UnpairedPayload,
     UnpointedPayload,
 } from "../model/payloads";
@@ -80,8 +82,8 @@ const PATCH_COLUMNS: Record<string, string> = {
     project: "project",
 };
 
-function applyEdited(db: Database, change: NewChange): void {
-    const { set } = change.payload as EditedPayload;
+/** The patch of an `edited` change, and the one a `triggered` change carries. */
+function applyPatch(db: Database, change: NewChange, set: ItemPatch): void {
     const item = selectItem(db, change.item);
 
     if (item === null) {
@@ -225,7 +227,10 @@ export function applyChange(db: Database, change: NewChange): Change {
             applyCreated(db, change);
             break;
         case "edited":
-            applyEdited(db, change);
+            applyPatch(db, change, (change.payload as EditedPayload).set);
+            break;
+        case "triggered":
+            applyPatch(db, change, (change.payload as TriggeredPayload).set);
             break;
         case "moved":
             applyMoved(db, change);
@@ -269,8 +274,11 @@ export function applyChange(db: Database, change: NewChange): Change {
         case "commented":
         case "comment-edited":
         case "comment-deleted":
+        case "proof-edited":
         case "logged":
         case "delivered":
+        // A reminder (w_q6oyrv10) changes nothing on the item.
+        case "reminded":
             break;
         default: {
             const unknown: never = change.kind;
@@ -278,8 +286,9 @@ export function applyChange(db: Database, change: NewChange): Change {
         }
     }
 
-    // A new place in the order is no edit: the revision and the update time stay.
-    if (change.kind !== "created" && change.kind !== "ranked") {
+    // A new place in the order is no edit: the revision and the update time stay. Nor is a reminder, so an editor's
+    // --if-rev still holds after one.
+    if (change.kind !== "created" && change.kind !== "ranked" && change.kind !== "reminded") {
         bump(db, change);
     }
 

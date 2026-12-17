@@ -5,18 +5,39 @@
  * layout (M2-28).
  */
 .grid {
-    --grid-col-title: minmax(15rem, 1fr);
+    /* GridView sets the title's width in px; this is its value before it does. */
+    --grid-col-title: 15rem;
     --grid-col-created: 4rem;
     --grid-col-start: 4rem;
-    --grid-col-estimate: 3.5rem;
+    --grid-col-estimate: 4.5rem;
     --grid-col-hours: 3.5rem;
     --grid-col-stateSince: 4.5rem;
     --grid-col-parent: 11.25rem;
     --grid-col-project: 6.5rem;
+    --grid-col-waiting: 10.5rem;
+    --grid-col-assignee: 9.25rem;
+    --grid-col-closed: 5rem;
+    --grid-col-waitingSince: 4.5rem;
+    --grid-col-snoozedUntil: 4.5rem;
 }
 
+/* The title never narrows past 10 rem, also when its head is dragged that far: below it a title reads as one word
+   and its badges as nothing (X-03). The cells scroll sideways instead. */
 .grid :global(.kit-task) {
-    grid-template-columns: var(--row-col-type) var(--row-col-key) var(--grid-col-title) auto;
+    grid-template-columns: var(--row-col-type) var(--row-col-key) max(10rem, var(--grid-col-title)) auto;
+}
+
+/* The title cell (X-03): the title keeps its room first. The path after it takes only the room left (ItemPath drops
+   its far parents whole), the badges shorten to their glyph in a narrow cell (the words stay in their tooltip and are
+   read to a screen reader), and the row's verbs float over the cell's end instead of holding room at rest. */
+.grid :global(.work-title-cell) {
+    position: relative;
+    container-type: inline-size;
+}
+@container (max-width: 22rem) {
+    .grid :global(.work-row-badges > :not([data-checks])) {
+        font-size: 0;
+    }
 }
 
 .grid :global(.kit-cell[data-cell="created"]) { width: var(--grid-col-created); }
@@ -26,12 +47,20 @@
 .grid :global(.kit-cell[data-cell="field:stateSince"]) { width: var(--grid-col-stateSince); font: var(--t-id); color: var(--text-3); }
 .grid :global(.kit-cell[data-cell="field:parent"]) { width: var(--grid-col-parent); }
 .grid :global(.kit-cell[data-cell="field:project"]) { width: var(--grid-col-project); }
+.grid :global(.kit-cell[data-cell="field:waiting"]) { width: var(--grid-col-waiting); }
+.grid :global(.kit-cell[data-cell="field:assignee"]) { width: var(--grid-col-assignee); }
+.grid :global(.kit-cell[data-cell="field:closed"]) { width: var(--grid-col-closed); font: var(--t-id); color: var(--text-3); }
+.grid :global(.kit-cell[data-cell="field:waitingSince"]) { width: var(--grid-col-waitingSince); font: var(--t-id); color: var(--text-3); }
+.grid :global(.kit-cell[data-cell="field:snoozedUntil"]) { width: var(--grid-col-snoozedUntil); font: var(--t-id); color: var(--text-3); }
 
 /* Only the title holds while the cells pass under it; the glyph and the ref scroll with the cells. They stay
    relative, not static: the row's pick box is absolute inside the glyph cell, and with a static cell it covered the
    whole row and took every click on a chip or a cell (W1-18). */
 .grid :global(.kit-tasks[data-pin] .kit-task > :is(.kit-task-type, .kit-task-key)) {
     position: relative;
+    /* The kit's sticky offsets would push a relative cell sideways: the ref slid under the held title and lost its
+       last letters. */
+    inset-inline-start: 0;
     box-shadow: none;
 }
 .grid :global(.kit-tasks[data-pin] .kit-task > .kit-task-title) {
@@ -107,19 +136,25 @@
 }
 .grid :global(.work-row-grip:active) { cursor: grabbing; }
 
-/* The row's verbs: add under it and the menu (M1-27), on hover and focus only. */
+/* The row's verbs: add under it and the menu (M1-27), on hover and focus only. They float over the end of the title
+   cell on the row's own ground, so at rest they take no room from the title (X-03) and take no click. */
 .grid :global(.work-row-verbs) {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
     display: inline-flex;
-    flex: none;
     align-items: center;
     gap: 0.125rem;
+    background: var(--kit-row-bg, var(--background));
     opacity: 0;
+    pointer-events: none;
     transition: opacity 0.12s ease;
 }
 .grid :global(.kit-task:hover .work-row-verbs),
 .grid :global(.kit-task:focus-within .work-row-verbs),
 .grid :global(.work-row-verbs[data-open]) {
     opacity: 1;
+    pointer-events: auto;
 }
 
 /* A scrollbar that shows, so a column past the edge is never a secret (W3-51). Only the -webkit- parts draw it: a
@@ -136,6 +171,8 @@
     background-clip: content-box;
 }
 .scroller::-webkit-scrollbar-track { background: transparent; }
+/* Where the two bars meet: the browser paints a white square there otherwise. */
+.scroller::-webkit-scrollbar-corner { background: transparent; }
 
 /* A phone: the type, the title and the state only, and the title takes the width (M2-28). */
 @media (max-width: 720px) {

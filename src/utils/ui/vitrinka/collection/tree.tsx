@@ -36,7 +36,7 @@ export interface TreeNode {
   children?: readonly TreeNode[];
   /** It may hold children even before they are read. */
   branch?: boolean;
-  /** Words a reader hears after the label (" — restricted"). */
+  /** Words a reader hears after the label, after a comma (", restricted"). */
   said?: string;
   /** A quiet mark after the label (a restricted folder's lock). */
   end?: ReactNode;
@@ -181,10 +181,17 @@ export function Tree({ nodes, "aria-label": label, open, onOpen, current, onSele
             {branch ? (
               // The pointer's fold; the keyboard folds with ← → and a reader
               // hears aria-expanded, so the button stays out of the row's name.
+              // Hidden from readers, it never takes focus: a press hands the
+              // focus to its row, which owns the arrows (a focused aria-hidden
+              // button is what the browser blocks and warns about).
               <button
                 type="button"
                 tabIndex={-1}
                 aria-hidden="true"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.currentTarget.closest<HTMLElement>('[role="treeitem"]')?.focus();
+                }}
                 onClick={(e) => { e.stopPropagation(); onOpen(node.id, !expanded); }}
                 className="-ml-1 flex size-4 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-faint hover:text-vk-foreground"
               >
@@ -192,9 +199,9 @@ export function Tree({ nodes, "aria-label": label, open, onOpen, current, onSele
               </button>
             ) : <span aria-hidden="true" className="-ml-1 size-4 shrink-0" />}
             <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">{node.lead}</span>
-            <span className="min-w-0 flex-1 truncate">{node.label}</span>
+            <span className="min-w-0 flex-1 truncate" title={node.label}>{node.label}</span>
             {busy ? <Spinner size={12} aria-hidden="true" /> : node.end}
-            {node.said ? <span className="sr-only"> — {node.said}</span> : null}
+            {node.said ? <span className="sr-only">, {node.said}</span> : null}
           </div>
           {branch ? (
             <FoldBody open={expanded}>

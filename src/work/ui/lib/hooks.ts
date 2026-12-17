@@ -3,6 +3,8 @@
  * stale. A write shows its effect in the cached outlines at once, and a refused write puts the old rows back and
  * throws the store's own diagnostics.
  */
+import { parentOf } from "@app/work/ui/components/item-path";
+import { workerWords } from "@app/work/ui/components/worker-words";
 import {
     callWork,
     callWorkLoose,
@@ -12,6 +14,7 @@ import {
     type WorkCallOptions,
     type WorkInput,
 } from "@app/work/ui/lib/api";
+import { formatDate } from "@app/work/ui/lib/dates";
 import { moveInOutline, type OutlineMove, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { pushUndo, type UndoEntry } from "@app/work/ui/lib/undo";
@@ -19,10 +22,12 @@ import { type StateVerb, VERB_STATE } from "@app/work/ui/lib/verbs";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { WorkMethodName } from "@genesiscz/utils/work/api";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
+import type { CloseCheck, WaitingFor } from "@genesiscz/utils/work/model/item";
+import type { SessionRow } from "@genesiscz/utils/work/sessions";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import {
     keepPreviousData,
-    type QueryClient,
+    QueryClient,
     type QueryKey,
     queryOptions,
     useMutation,
@@ -37,6 +42,29 @@ export const workKeys = {
     of: (method: WorkMethodName) => ["work", method] as const,
     method: <M extends WorkMethodName>(method: M, params: WorkInput<M>) => ["work", method, params] as const,
 };
+
+/**
+ * The query client of a tab, with the dashboard's defaults. A read that fails keeps the data of its last good read
+ * (nothing here removes, resets or empties a query), so a list keeps its rows under the line of its ReadError (Y-01).
+ */
+export function workQueryClient(): QueryClient {
+    return new QueryClient({
+        defaultOptions: {
+            queries: {
+                // The events stream marks a query stale when its items change, so a read can stay fresh for a while.
+                staleTime: 30_000,
+                retry: 1,
+                refetchOnWindowFocus: false,
+                // A hidden tab reads nothing when the network comes back: the events stream says what it missed, and
+                // the tab reads that once when it shows again (lib/live.ts). A visible one reads its stale queries.
+                refetchOnReconnect: () => typeof document === "undefined" || document.visibilityState !== "hidden",
+            },
+            // A write while the network is gone fails at once with its error under the field, instead of waiting
+            // paused and being sent later without a word (W3-11).
+            mutations: { networkMode: "always" },
+        },
+    });
+}
 
 /** The query of one read method. Its key starts with "work" and the method, so an event can mark it stale. */
 export function workQuery<M extends WorkMethodName>(method: M, params: WorkInput<M>, call?: WorkCallOptions) {
@@ -136,6 +164,7 @@ const FIELD_LABEL: Record<string, string> = {
     type: "Type",
     severity: "Severity",
     for: "For",
+    assignee: "Assignee",
     body: "Text",
     acceptance: "Acceptance",
     tags: "Tags",
@@ -148,6 +177,33 @@ const FIELD_LABEL: Record<string, string> = {
     userSees: "What a user sees",
     cost: "Cost",
 };
+
+/** The keys of an edit that change the wait; any of them can start, change or end the whole wait. */
+const WAIT_KEYS: ReadonlySet<string> = new Set(["waitingFor", "waitingWhat", "waitingNote", "waitingLink"]);
+/** The keys of an edit that change the close check. */
+const CLOSE_CHECK_KEYS: ReadonlySet<string> = new Set(["closeCheck", "closeCheckCommand"]);
+
+/**
+ * The edit that puts the whole wait back: who, what, note and link, or no wait. The store starts `since` again when a
+ * wait comes back, so an undone "Stop waiting" counts its age from the undo.
+ */
+function waitBefore(wait: WaitingFor | undefined): Record<string, unknown> {
+    return wait === undefined
+        ? { waitingFor: null }
+        : {
+              waitingFor: wait.who,
+              waitingWhat: wait.what,
+              waitingNote: wait.note ?? null,
+              waitingLink: wait.link ?? null,
+          };
+}
+
+/** The edit that puts the close check back: its text and its command, or no close check. */
+function closeCheckBefore(check: CloseCheck | undefined): Record<string, unknown> {
+    return check === undefined
+        ? { closeCheck: null }
+        : { closeCheck: check.text, closeCheckCommand: check.command ?? null };
+}
 
 /** The value each edited key had before, or undefined when one of them cannot be put back. */
 export function editInverse(
@@ -169,7 +225,7 @@ export function editInverse(
             before.tags = [...item.tags];
         } else if (key === "body" || key === "acceptance") {
             before[key] = item[key] ?? null;
-        } else if (key === "start" || key === "due" || key === "estimate") {
+        } else if (key === "start" || key === "due" || key === "estimate" || key === "assignee") {
             before[key] = fields[key] ?? null;
         } else if (key === "parent") {
             before.parent = shown.ancestors.at(-1)?.ref ?? null;
@@ -186,6 +242,10 @@ export function editInverse(
             }
 
             before[key] = fields[key];
+        } else if (WAIT_KEYS.has(key)) {
+            Object.assign(before, waitBefore(item.fields.waitingFor));
+        } else if (CLOSE_CHECK_KEYS.has(key)) {
+            Object.assign(before, closeCheckBefore(item.fields.closeCheck));
         } else {
             return undefined;
         }
@@ -194,14 +254,76 @@ export function editInverse(
     return before;
 }
 
-function editLabel(title: string, params: Record<string, unknown>): string {
+/** The sessions any face of this tab has read, for the words of a notice; empty before the first read. */
+function sessionsInCache(client: QueryClient): SessionRow[] {
+    for (const [, rows] of client.getQueriesData<SessionRow[] | null>({ queryKey: ["work-sessions"] })) {
+        if (rows !== undefined && rows !== null && rows.length > 0) {
+            return rows;
+        }
+    }
+
+    return [];
+}
+
+/** An item's title from what this tab holds (its read, the outlines), else its ref. */
+function titleInCache(client: QueryClient, ref: string): string {
+    const shown = client.getQueryData<WorkResults["show"]>(workKeys.method("show", { ref }));
+    return shown?.item.title ?? placeInCache(client, ref)?.title ?? ref;
+}
+
+/**
+ * One value of an edit in the words of the screen: a person or a session by name, a day in the app's day format, the
+ * parent by its title. Never a session's whole id or an ISO date (V-05).
+ */
+function valueWords(client: QueryClient, key: string, value: unknown): string {
+    if (value === null || value === undefined || value === "") {
+        return "none";
+    }
+
+    if ((key === "assignee" || key === "for") && typeof value === "string") {
+        return workerWords(value, sessionsInCache(client));
+    }
+
+    if ((key === "start" || key === "due") && typeof value === "string") {
+        return formatDate(value, "day");
+    }
+
+    if (key === "estimate" && typeof value === "number") {
+        return `${value} h`;
+    }
+
+    if (key === "parent" && typeof value === "string") {
+        return `"${titleInCache(client, value)}"`;
+    }
+
+    return String(value);
+}
+
+function editLabel(
+    title: string,
+    params: Record<string, unknown>,
+    words: (key: string, value: unknown) => string
+): string {
     const keys = Object.keys(params).filter((key) => key !== "ref");
     const only = keys.length === 1 ? keys[0] : undefined;
 
+    if (keys.some((key) => WAIT_KEYS.has(key))) {
+        return params.waitingFor === null ? `Wait of "${title}" cleared` : `Wait of "${title}" changed`;
+    }
+
+    if (keys.some((key) => CLOSE_CHECK_KEYS.has(key))) {
+        return `Close check of "${title}" changed`;
+    }
+
+    if (only === "assignee") {
+        const value = params.assignee;
+        return value === null || value === undefined || value === ""
+            ? `Assignee of "${title}" cleared`
+            : `Gave "${title}" to ${words(only, value)}`;
+    }
+
     if (only !== undefined && only !== "body" && only !== "acceptance" && only !== "tags") {
-        const value = params[only];
-        const shown = value === null || value === undefined ? "none" : String(value);
-        return `${FIELD_LABEL[only] ?? only} of "${title}" set to ${shown}`;
+        return `${FIELD_LABEL[only] ?? only} of "${title}" set to ${words(only, params[only])}`;
     }
 
     return only !== undefined ? `${FIELD_LABEL[only] ?? only} of "${title}" changed` : `"${title}" edited`;
@@ -221,8 +343,10 @@ function placeInCache(
             continue;
         }
 
-        const parent = node.parent ?? null;
-        const siblings = nodes.filter((other) => (other.parent ?? null) === parent && other.depth === node.depth);
+        // The outline names a row's parent by where it places it (above and via), not by a parent field: a read of
+        // `node.parent` found nothing, and the undo of a reorder moved the item to the project's top (X-01).
+        const parent = parentOf(node) ?? null;
+        const siblings = nodes.filter((other) => (parentOf(other) ?? null) === parent && other.depth === node.depth);
         const index = siblings.findIndex((other) => other.ref === ref);
         return { title: node.title, parent, above: siblings[index - 1]?.ref, below: siblings[index + 1]?.ref };
     }
@@ -231,6 +355,54 @@ function placeInCache(
 }
 
 const UNDO_WHY = "Undone in the dashboard.";
+
+/** The notify actions of the settings page in the words of an undo line. */
+const NOTICE_ACTION_WORDS: Record<string, string> = { due: "due-day", "wait-nudge": "old-wait", triggered: "trigger" };
+
+/** The machine settings in the words of an undo line. */
+const MACHINE_SETTING_WORDS: Record<string, string> = {
+    "triggers.everyMinutes": "how often the triggers run",
+    "triggers.onBattery": "the triggers on battery",
+    "triggers.batteryEveryMinutes": "how often the triggers run on battery",
+    "reminders.due.enabled": "the due-day reminder",
+    "reminders.due.hour": "the hour of the due-day reminder",
+    "reminders.wait.enabled": "the old-wait nudge",
+    "reminders.wait.afterDays": "the days before a wait nudge",
+};
+
+/** The id of the trigger a write added: the one on the replied item that was not there before. */
+function addedTriggerId(data: unknown, known: ReadonlySet<string>): string | undefined {
+    const items = recordOf(data).items;
+    const fields = recordOf(Array.isArray(items) ? recordOf(items[0]).fields : undefined);
+    const defs = Array.isArray(fields.triggers) ? fields.triggers : [];
+
+    for (const def of defs) {
+        const id = recordOf(def).id;
+
+        if (typeof id === "string" && !known.has(id)) {
+            return id;
+        }
+    }
+
+    return undefined;
+}
+
+/** The id of the outside blocker a block added: the one on the replied item that was not there before. */
+function addedBlockerId(data: unknown, known: ReadonlySet<string>): string | undefined {
+    const items = recordOf(data).items;
+    const fields = recordOf(Array.isArray(items) ? recordOf(items[0]).fields : undefined);
+    const blockers = Array.isArray(fields.blockers) ? fields.blockers : [];
+
+    for (const blocker of blockers) {
+        const id = recordOf(blocker).id;
+
+        if (typeof id === "string" && !known.has(id)) {
+            return id;
+        }
+    }
+
+    return undefined;
+}
 
 function refsParam(params: Record<string, unknown>): string[] {
     if (Array.isArray(params.refs)) {
@@ -248,6 +420,31 @@ function countLabel(verb: string, refs: string[], title: string | undefined): st
  * What takes a write back, read before the write: the old values of an edit, the old place of a move, the inverse
  * verb of a state change. Undefined for a write the store has no inverse for (a comment, an accept, a reopen).
  */
+/**
+ * The call that undoes a notify write (configSet): the same scope, project and surface, with the reply's changes as
+ * restore, which puts each cell back only while it still holds what this write left. Undefined when nothing changed.
+ */
+export function notifyRestoreParams(
+    params: Record<string, unknown>,
+    data: unknown
+): Record<string, unknown> | undefined {
+    const changed = recordOf(data).changed;
+
+    if (!Array.isArray(changed) || changed.length === 0) {
+        return undefined;
+    }
+
+    return {
+        scope: params.scope,
+        ...(params.project !== undefined ? { project: params.project } : {}),
+        ...(params.surface !== undefined ? { surface: params.surface } : {}),
+        restore: changed.map((change) => {
+            const { type, action, from, to } = recordOf(change);
+            return { type, action, from, to };
+        }),
+    };
+}
+
 export async function planUndo(
     client: QueryClient,
     method: string,
@@ -264,7 +461,11 @@ export async function planUndo(
         const before = editInverse(shown, params);
         return before === undefined
             ? undefined
-            : () => ({ label: editLabel(shown.item.title, params), undo: write("edit", { ref, ...before }), redo });
+            : () => ({
+                  label: editLabel(shown.item.title, params, (key, value) => valueWords(client, key, value)),
+                  undo: write("edit", { ref, ...before }),
+                  redo,
+              });
     }
 
     if (method === "move" && ref !== undefined) {
@@ -289,7 +490,159 @@ export async function planUndo(
     if ((method === "link" || method === "unlink") && ref !== undefined) {
         const other = method === "link" ? "unlink" : "link";
         const word = method === "link" ? "Linked" : "Unlinked";
-        return () => ({ label: `${word} ${ref} and ${String(params.to)}`, undo: write(other, params), redo });
+        // The two items by their titles, never their refs (V-05).
+        const named = `"${titleInCache(client, ref)}" and "${titleInCache(client, String(params.to))}"`;
+        return () => ({ label: `${word} ${named}`, undo: write(other, params), redo });
+    }
+
+    if ((method === "trigger" || method === "untrigger") && ref !== undefined) {
+        const shown = unwrapWork("show", await callWork("show", { ref }, call));
+        const held = shown.item.fields.triggers ?? [];
+        const named = shown.item.title;
+
+        if (method === "untrigger") {
+            const def = held.find((one) => one.id === params.id);
+
+            if (def === undefined) {
+                return undefined;
+            }
+
+            // The trigger comes back under a new id, so the removal has no redo: the id it names is gone.
+            const again = {
+                ref,
+                target: def.target,
+                kind: def.kind,
+                on: def.on,
+                ...(def.arg !== undefined ? { arg: def.arg } : {}),
+                effect: def.effect,
+            };
+            return () => ({ label: `Trigger of "${named}" removed`, undo: write("trigger", again) });
+        }
+
+        const known = new Set(held.map((one) => one.id));
+        return (reply) => {
+            const id = addedTriggerId(reply.data, known);
+            return id === undefined
+                ? undefined
+                : { label: `Trigger of "${named}" added`, undo: write("untrigger", { ref, id }) };
+        };
+    }
+
+    // A snooze comes back to the day it had, or ends; an unsnooze snoozes to the same day again (w_5ijkz4x5).
+    if ((method === "snooze" || method === "unsnooze") && ref !== undefined) {
+        const shown = unwrapWork("show", await callWork("show", { ref }, call));
+        const wait = shown.item.fields.waitingFor;
+        const named = shown.item.title;
+        const before =
+            wait?.until === undefined
+                ? write("unsnooze", { ref })
+                : write("snooze", { ref, until: wait.until, ...(wait.note !== undefined ? { note: wait.note } : {}) });
+
+        if (method === "unsnooze") {
+            return wait?.until === undefined
+                ? undefined
+                : () => ({ label: `Unsnoozed "${named}"`, undo: before, redo });
+        }
+
+        const until = typeof params.until === "string" ? formatDate(params.until, "day") : "a day";
+        return () => ({ label: `Snoozed "${named}" until ${until}`, undo: before, redo });
+    }
+
+    // An outside blocker comes back with its target, kind and note; its triggers are armed again (w_v164gb6b).
+    if ((method === "block" || method === "unblock") && ref !== undefined) {
+        const shown = unwrapWork("show", await callWork("show", { ref }, call));
+        const held = shown.item.fields.blockers ?? [];
+        const named = shown.item.title;
+
+        if (method === "unblock") {
+            const key = String(params.blocker);
+            const gone = held.find((one) => one.id === key || one.target === key || one.label === key);
+
+            if (gone === undefined) {
+                return undefined;
+            }
+
+            const again = {
+                ref,
+                target: gone.target,
+                ...(gone.kind !== undefined ? { kind: gone.kind } : {}),
+                ...(gone.note !== undefined ? { note: gone.note } : {}),
+            };
+            // The blocker comes back under a new id, so the removal has no redo.
+            return () => ({ label: `Blocker ${gone.label} of "${named}" removed`, undo: write("block", again) });
+        }
+
+        const known = new Set(held.map((one) => one.id));
+        return (reply) => {
+            const id = addedBlockerId(reply.data, known);
+            return id === undefined
+                ? undefined
+                : { label: `Blocker of "${named}" added`, undo: write("unblock", { ref, blocker: id }) };
+        };
+    }
+
+    // A sprint comes back with its name and days; a new one is deleted again (w_jdvvcrif).
+    if (method === "sprintSet" || method === "sprintDelete") {
+        const project = typeof params.project === "string" ? params.project : call.project;
+        const listed = unwrapWork("sprints", await callWork("sprints", project !== undefined ? { project } : {}, call));
+        const key = method === "sprintSet" ? (params.id ?? params.name) : params.sprint;
+        const word = typeof key === "string" ? key.toLowerCase() : undefined;
+        const before = listed.sprints.find(
+            (one) => one.id === key || (word !== undefined && one.name.toLowerCase() === word)
+        );
+        const again = (sprint: { name: string; project: string; start: string; end: string }) => ({
+            name: sprint.name,
+            project: sprint.project,
+            start: sprint.start,
+            end: sprint.end,
+        });
+
+        if (method === "sprintDelete") {
+            return before === undefined
+                ? undefined
+                : () => ({ label: `Deleted the sprint "${before.name}"`, undo: write("sprintSet", again(before)) });
+        }
+
+        if (before !== undefined) {
+            return () => ({
+                label: `Changed the sprint "${before.name}"`,
+                undo: write("sprintSet", { id: before.id, ...again(before) }),
+                redo,
+            });
+        }
+
+        return (reply) => {
+            const id = recordOf(recordOf(reply.data).sprint).id;
+            return typeof id === "string"
+                ? { label: `Added the sprint "${String(params.name)}"`, undo: write("sprintDelete", { sprint: id }) }
+                : undefined;
+        };
+    }
+
+    // A notify rule goes back cell by cell; restore refuses a cell another writer changed since (RULE_CHANGED).
+    if (method === "configSet" && params.notify !== undefined) {
+        const action = String(recordOf(params.notify).action);
+        const words = NOTICE_ACTION_WORDS[action] ?? action;
+        return (reply) => {
+            const back = notifyRestoreParams(params, reply.data);
+            return back === undefined
+                ? undefined
+                : { label: `Changed where the ${words} notice goes`, undo: write("configSet", back), redo };
+        };
+    }
+
+    // A machine setting goes back to the value the reply says it had; null removes the key, so the default applies.
+    if (method === "machineSet") {
+        const path = String(params.path);
+        const words = MACHINE_SETTING_WORDS[path] ?? path;
+        return (reply) => {
+            const from = recordOf(reply.data).from;
+            return {
+                label: `Changed ${words}`,
+                undo: write("machineSet", { path, value: from === undefined ? null : from }),
+                redo,
+            };
+        };
     }
 
     const refs = refsParam(params);

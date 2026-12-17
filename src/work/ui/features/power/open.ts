@@ -17,7 +17,9 @@ export type PowerRequest =
     | { kind: "convert"; ref: string; to?: string }
     | { kind: "handoff"; refs: string[]; mode: "new" | "add" }
     | { kind: "merge"; refs: string[] }
-    | { kind: "spot"; project?: string; title?: string };
+    | { kind: "spot"; project?: string; title?: string }
+    /** Snooze an item until a day, or move or end its snooze (w_5ijkz4x5). */
+    | { kind: "snooze"; ref: string };
 
 let current: PowerRequest | null = null;
 const listeners = new Set<() => void>();

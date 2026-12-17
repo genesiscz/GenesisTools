@@ -8,6 +8,7 @@ public final class WorkOutlinePreferences: ObservableObject {
     public static let shared = WorkOutlinePreferences()
     static let openLevelsKey = "genesiskit.work.outline.openLevels"
     static let dragKey = "genesiskit.work.outline.dragToMove"
+    static let rowActionsKey = "genesiskit.work.rowActions"
     /// The plan-tree rows a reader opened or closed against the open-levels setting, per project (`WorkFoldStore`).
     static let foldKey = "genesiskit.work.outline.fold"
     private let store: UserDefaults
@@ -20,11 +21,17 @@ public final class WorkOutlinePreferences: ObservableObject {
     @Published public var dragToMove: Bool {
         didSet { store.set(dragToMove, forKey: Self.dragKey) }
     }
+    /// Every row of a list with an inspector draws its Finish and Drop under its title. Off: the selected item's
+    /// inspector holds them, and a row is one line.
+    @Published public var actionsOnRows: Bool {
+        didSet { store.set(actionsOnRows, forKey: Self.rowActionsKey) }
+    }
 
     public init(store: UserDefaults = .standard) {
         self.store = store
         openLevels = store.object(forKey: Self.openLevelsKey) as? Int ?? WorkOutlineFolds.defaultOpenLevels
         dragToMove = store.object(forKey: Self.dragKey) as? Bool ?? true
+        actionsOnRows = store.object(forKey: Self.rowActionsKey) as? Bool ?? false
     }
 
     /// The depth above which rows start open.
@@ -157,6 +164,15 @@ public final class WorkScreenModel: ObservableObject {
     public private(set) var rowAnimation: Bool?
     @Published public private(set) var notifyRows: [WorkNotifyRow] = []
     @Published public private(set) var notifyLoaded = false
+    /// The trigger checks and reminders of this Mac, read with the notify rules; nil until read or when the service has
+    /// none.
+    @Published public private(set) var machine: WorkMachineSettings?
+    /// The machine settings whose write is on its way.
+    @Published public private(set) var machinePending: Set<WorkMachineSetting> = []
+    /// The install of the daemon task that runs the trigger checks: idle, on its way, or failed with its report.
+    @Published public private(set) var triggersInstall: WorkTriggersTaskState = .idle
+    /// The uninstall of that daemon task: idle, on its way, or failed with its report.
+    @Published public private(set) var triggersUninstall: WorkTriggersTaskState = .idle
     @Published public private(set) var isLoading = false
     @Published public private(set) var isFirstLoad = true
     @Published public private(set) var live: WorkLiveState = .live
@@ -808,8 +824,15 @@ public final class WorkScreenModel: ObservableObject {
     private func revealRouteIfReady() {
         guard let ref = routeToReveal, ref == itemRef, let detail = itemDetail,
               let snapshot, snapshot.project == detail.item.project else { return }
-        guard let results else { return }
+        guard var results else { return }
         if results.visibleRefs.contains(ref) { routeToReveal = nil; return }
+        // A snoozed item is out of the list until its day: opening it shows the snoozed items and keeps the filter.
+        if snapshot.snoozed[ref] != nil, !filter.showsSnoozed {
+            filter.showsSnoozed = true
+            guard let shown = self.results else { return }
+            results = shown
+            if results.visibleRefs.contains(ref) { routeToReveal = nil; return }
+        }
         if let parent = results.containers.first(where: { !$0.isExpanded && $0.members.contains(where: { $0.ref == ref }) }) {
             routeToReveal = nil
             toggleContainer(parent.ref)
@@ -821,7 +844,7 @@ public final class WorkScreenModel: ObservableObject {
         let wasFiltered = routeHadFilter
         let onTree = snapshot.containers.contains { $0.ref == ref || $0.members.contains { $0.ref == ref } }
             || snapshot.spotted.contains { $0.ref == ref } || snapshot.reopened.contains { $0.ref == ref }
-        let next: WorkFilter
+        var next: WorkFilter
         if onTree {
             next = .default
         } else if detail.item.state == "done" {
@@ -831,6 +854,7 @@ public final class WorkScreenModel: ObservableObject {
         } else {
             next = WorkFilter(states: [])
         }
+        next.showsSnoozed = filter.showsSnoozed
         if let container = snapshot.containers.first(where: { $0.members.contains { $0.ref == ref } }) {
             expanded.insert(container.ref)
             collapsedMatches.remove(container.ref)
@@ -943,9 +967,13 @@ public final class WorkScreenModel: ObservableObject {
                     self.adopt(confirmed)
                     if treeChanged { self.updateResults() }
                 } else if let project {
+                    async let machineRead = self.fetchMachine()
                     let rows = try await self.source.notify(project: project)
+                    let machine = await machineRead
                     guard !Task.isCancelled, self.project == project else { return }
                     if self.notifyRows != rows { self.notifyRows = rows }
+                    // A write on its way keeps the value it shows until its own read.
+                    if let machine, self.machinePending.isEmpty, self.machine != machine { self.machine = machine }
                     if !self.notifyLoaded { self.notifyLoaded = true }
                 }
                 if self.isFirstLoad { self.isFirstLoad = false }
@@ -1035,12 +1063,30 @@ public final class WorkScreenModel: ObservableObject {
     /// The one write of the screen. It acts on the item's own project and previews the new state at once. It answers
     /// true only when the service acknowledged this specific write, so a reason editor keeps its draft until then.
     @discardableResult
-    public func write(_ action: WorkScreenAction) async -> Bool { await write(action, history: nil) }
+    public func write(_ action: WorkScreenAction) async -> Bool {
+        await write(action, history: nil, inverse: snoozeInverse(action))
+    }
+
+    /// A snooze from a row's menu is taken back like one from the inspector: to the day it had before, or to no snooze.
+    private func snoozeInverse(_ action: WorkScreenAction) -> WorkScreenAction? {
+        let before = snapshot?.snoozed[action.ref]
+        switch action {
+        case let .snooze(ref, _): return before.map { .snooze(ref: ref, until: $0) } ?? .unsnooze(ref: ref)
+        case let .unsnooze(ref): return before.map { .snooze(ref: ref, until: $0) }
+        default: return nil
+        }
+    }
+
+    /// A write whose notice offers Undo, which runs `inverse` as a write of its own.
+    @discardableResult
+    public func write(_ action: WorkScreenAction, undo inverse: WorkScreenAction?) async -> Bool {
+        await write(action, history: nil, inverse: inverse)
+    }
 
     /// A move that Undo takes back or Redo does again; neither is a new step on the undo list.
     private enum MoveHistory { case undo, redo }
 
-    private func write(_ action: WorkScreenAction, history: MoveHistory?) async -> Bool {
+    private func write(_ action: WorkScreenAction, history: MoveHistory?, inverse: WorkScreenAction? = nil) async -> Bool {
         let project: String?
         if case let .create(newItem) = action { project = newItem.project }
         else { project = itemRef == action.ref ? (itemDetail?.item.project ?? self.project) : self.project }
@@ -1099,8 +1145,8 @@ public final class WorkScreenModel: ObservableObject {
                 shown.message = action.refs.count > 1 ? "Confirmed \(itemTitle)" : "Confirmed: \(itemTitle)"
             case let .addChild(_, childTitle, _):
                 shown.message = "Added “\(childTitle)” below “\(itemTitle)”"
-            case .setTags:
-                shown.message = "Tags saved: \(itemTitle)"
+            case .setTags, .edit, .trigger, .untrigger, .snooze, .unsnooze, .block, .unblock:
+                shown.message = "\(action.done): \(itemTitle)"
             case .acceptMany, .dropMany:
                 shown.message = action.refs.count > 1 ? "\(action.done) \(itemTitle)" : "\(action.done): \(itemTitle)"
             case let .create(newItem):
@@ -1129,6 +1175,8 @@ public final class WorkScreenModel: ObservableObject {
            let step = recordMove(ref: ref, title: itemTitle, from: origin,
                                  to: WorkMovePlace(parent: parent, before: before, after: after)) {
             undo = [.undo { [weak self] _ in self?.undoFromNotice(step) }]
+        } else if result.ok, let inverse {
+            undo = [.undo { [weak self] _ in Task { @MainActor in await self?.write(inverse) } }]
         }
         stackedNotices[notice.id] = result.ok
             ? noticeStack.push(.init(text: shown.message, actions: undo), replacing: replacing)
@@ -1190,6 +1238,12 @@ public final class WorkScreenModel: ObservableObject {
     }
 
     /// The parents a new item can take: the open items read on screen.
+    /// The triggers read of one item: each trigger's words and last check, and the kinds a new trigger may have.
+    public func triggers(for ref: String) async throws -> WorkTriggers {
+        let project = itemDetail?.item.id == ref ? itemDetail?.item.project : nil
+        return try await source.triggers(item: ref, project: project ?? self.project)
+    }
+
     public func parentTargets() -> [WorkMoveTarget] { moveTargets(for: "") }
 
     /// The open items of every project whose words match `query`, as parents of a new item.
@@ -1410,6 +1464,107 @@ public final class WorkScreenModel: ObservableObject {
         } catch {
             showNotifyFailure(error, outcome: "The notification rules could not be saved")
         }
+    }
+
+    private func fetchMachine() async -> WorkMachineSettings? {
+        try? await source.machine()
+    }
+
+    /// Writes one setting of this Mac. The control shows the new value at once; a refused write puts the old one back,
+    /// and a saved one leaves a notice with an Undo that writes the value before.
+    public func setMachine(_ setting: WorkMachineSetting, to value: WorkMachineValue) async {
+        if case .stopped = live { return }
+        guard let before = machine, !machinePending.contains(setting), before.value(setting) != value else { return }
+        machinePending.insert(setting)
+        let shown = before.setting(setting, to: value)
+        machine = shown
+        do {
+            let change = try await source.setMachine(setting, to: value)
+            await readMachineAfterWrite(setting)
+            let undo: [StackedNotice.Action] = change.from == change.to ? [] : [
+                .undo { [weak self] id in Task { await self?.undoMachine(change, noticeID: id) } }
+            ]
+            noticeStack.push(.init(text: WorkMachineWords.saved(change), actions: undo))
+        } catch {
+            machinePending.remove(setting)
+            if machine == shown { machine = before }
+            let outcome = "\(setting.words.prefix(1).uppercased() + setting.words.dropFirst()) could not be saved"
+            let report = FailureReport.unexpected(error.localizedDescription, outcome: outcome,
+                                                  action: "Change a setting of this Mac")
+            noticeStack.push(.init(text: outcome, tone: .error, actions: [.details(report)]))
+        }
+    }
+
+    private func undoMachine(_ change: WorkMachineChange, noticeID: StackedNotice.ID) async {
+        if case .stopped = live { return }
+        machinePending.insert(change.setting)
+        do {
+            _ = try await source.setMachine(change.setting, to: change.from)
+            await readMachineAfterWrite(change.setting)
+            noticeStack.push(.init(text: "Put back \(change.setting.words)"), replacing: noticeID)
+        } catch {
+            machinePending.remove(change.setting)
+            let report = FailureReport.unexpected(error.localizedDescription, outcome: "The previous value could not be put back",
+                                                  action: "Change a setting of this Mac")
+            noticeStack.push(.init(text: "The previous value could not be put back", tone: .error, actions: [.details(report)]),
+                             replacing: noticeID)
+        }
+    }
+
+    /// Installs the daemon task that runs the trigger checks. The button shows progress while the service works and a
+    /// second press starts nothing; a failure stays in place under it, and a success reads the settings again, so the
+    /// section shows the task installed.
+    public func installTriggers() async {
+        if case .stopped = live { return }
+        guard triggersInstall != .running else { return }
+        triggersInstall = .running
+        do {
+            let task = try await source.installTriggers()
+            if let read = await fetchMachine() {
+                machine = read
+            } else if var shown = machine {
+                shown.scheduled = true
+                machine = shown
+            }
+            triggersInstall = .idle
+            triggersUninstall = .idle
+            noticeStack.push(.init(text: WorkMachineWords.installed(task)))
+        } catch {
+            triggersInstall = .failed(.unexpected(error.localizedDescription, outcome: "The trigger checks could not be installed",
+                                                  action: "Install the trigger checks"))
+        }
+    }
+
+    /// Removes the daemon task that runs the trigger checks, after the pane's confirm. The button shows progress while the
+    /// service works and a second press starts nothing; a failure stays in place under it, and a success reads the
+    /// settings again, so the section shows the Install button.
+    public func uninstallTriggers() async {
+        if case .stopped = live { return }
+        guard triggersUninstall != .running else { return }
+        triggersUninstall = .running
+        do {
+            let result = try await source.uninstallTriggers()
+            if let read = await fetchMachine() {
+                machine = read
+            } else if var shown = machine {
+                shown.scheduled = false
+                machine = shown
+            }
+            triggersUninstall = .idle
+            triggersInstall = .idle
+            noticeStack.push(.init(text: WorkMachineWords.uninstalled(result)))
+        } catch {
+            triggersUninstall = .failed(.unexpected(error.localizedDescription,
+                                                    outcome: "The trigger checks could not be uninstalled",
+                                                    action: "Uninstall the trigger checks"))
+        }
+    }
+
+    /// The read after a machine write: the service's values, a built-in value after a reset included.
+    private func readMachineAfterWrite(_ setting: WorkMachineSetting) async {
+        let read = await fetchMachine()
+        machinePending.remove(setting)
+        if let read, machine != read { machine = read }
     }
 
     private func undoNotify(project: String, scope: WorkNotifyScope, changes: [WorkNotifyChange],

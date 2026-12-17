@@ -1,5 +1,6 @@
 import type { Pairing } from "../connectors/types";
 import type { DeliveryReceipt } from "../ports";
+import type { ReminderId, TriggerDef } from "../triggers/types";
 import type { ItemFields, ItemFieldsPatch, Pointer } from "./item";
 import type { ItemState, ItemType, LogResult, RefKind, Severity } from "./vocab";
 
@@ -40,6 +41,8 @@ export interface MovedPayload {
     from: ItemState;
     to: ItemState;
     why?: string;
+    /** What the owner checked at a confirm (w_fqri4tt1). */
+    note?: string;
     proof?: { text: string; commits?: string[] };
     reconcile?: boolean;
 }
@@ -66,6 +69,13 @@ export interface CommentEditedPayload {
 
 export interface CommentDeletedPayload {
     comment: number;
+    previous: string;
+}
+
+/** `finish` is the seq of the `moved` change whose proof changed: the item's newest finish. */
+export interface ProofEditedPayload {
+    finish: number;
+    text: string;
     previous: string;
 }
 
@@ -110,4 +120,20 @@ export interface PairedPayload {
 
 export interface UnpairedPayload {
     connector: string;
+}
+
+/** A trigger fired. `set` is the patch it applied, as an `edited` change carries it; it removes the trigger itself. */
+export interface TriggeredPayload {
+    trigger: TriggerDef;
+    event: string;
+    text: string;
+    url?: string;
+    set: ItemPatch;
+}
+
+/** A reminder was told (w_q6oyrv10): the journal row is the only "told" fact of its reminder and key. */
+export interface RemindedPayload {
+    reminder: ReminderId;
+    key: string;
+    text: string;
 }

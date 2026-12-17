@@ -4,15 +4,21 @@
  * links and paths that the text, acceptance and comments only name are listed below them.
  */
 
+import { InlineError, retryOf } from "@app/work/ui/components/Failure";
+import { useKeptText } from "@app/work/ui/features/detail/drafts";
+import { useEditPlaces } from "@app/work/ui/features/detail/edit-place";
 import { actorLabel } from "@app/work/ui/features/detail/model";
 import { CopyButton } from "@app/work/ui/features/detail/Outside";
-import { Hint, InlineError } from "@app/work/ui/features/detail/parts";
+import { DETAIL_LIST, DETAIL_ROW, Hint, MiddleText } from "@app/work/ui/features/detail/parts";
 import { useWorkWrite, workKeys } from "@app/work/ui/lib/hooks";
+import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { Pointer } from "@genesiscz/utils/work/model/item";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button } from "@ui/vitrinka/atoms/button";
-import { type ClipboardEvent, type DragEvent, useMemo, useState } from "react";
+import { Button, IconButton } from "@ui/vitrinka/atoms/button";
+import { Tooltip } from "@ui/vitrinka/atoms/tooltip";
+import { MessageSquare, Pencil, X } from "lucide-react";
+import { type ClipboardEvent, type DragEvent, type ReactNode, useMemo, useState } from "react";
 import {
     ATTACHMENT_KINDS,
     type Attachment,
@@ -39,6 +45,17 @@ export function useAttachments(data: ShowResult) {
     );
 }
 
+/** A row's link: its words cut to the row, the whole address in the shared tooltip on hover and keyboard focus. */
+function RowLink({ href, target, children }: { href: string; target: string; children: ReactNode }) {
+    return (
+        <Tooltip label={<span className="block max-w-[min(36rem,80vw)] break-all">{target}</span>}>
+            <a href={href} target="_blank" rel="noreferrer noopener" className="work-link min-w-0 truncate">
+                {children}
+            </a>
+        </Tooltip>
+    );
+}
+
 function AttachedRow({ item, pointer, onRemove }: { item: string; pointer: Pointer; onRemove: () => void }) {
     const meta = pointer.meta ?? {};
     const stored = storedFileUrl(item, pointer.target);
@@ -47,7 +64,7 @@ function AttachedRow({ item, pointer, onRemove }: { item: string; pointer: Point
 
     return (
         <li
-            className="flex min-w-0 items-center gap-2"
+            className={cn(DETAIL_ROW, "items-center")}
             data-attachment={pointer.kind}
             data-stored={stored !== undefined}
         >
@@ -62,74 +79,101 @@ function AttachedRow({ item, pointer, onRemove }: { item: string; pointer: Point
                 </a>
             ) : null}
             {link ? (
-                <a
-                    href={pointer.target}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="work-link min-w-0 truncate"
-                    title={pointer.target}
-                >
+                <RowLink href={pointer.target} target={pointer.target}>
                     {meta.label ?? pointer.target.replace(/^https?:\/\//, "")}
-                </a>
+                </RowLink>
             ) : stored !== undefined ? (
-                <a
-                    href={stored}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="work-link min-w-0 truncate"
-                    title={pointer.target}
-                >
+                <RowLink href={stored} target={pointer.target}>
                     {name}
-                </a>
+                </RowLink>
             ) : (
-                <span className="min-w-0 truncate font-mono text-xs" title={pointer.target}>
-                    {pointer.target}
-                </span>
+                <MiddleText text={pointer.target} className="font-mono text-xs" />
             )}
-            {!link && <CopyButton text={pointer.target} label="Copy the path" />}
-            <Button size="sm" variant="ghost" className="ml-auto flex-none" onClick={onRemove}>
-                Remove
-            </Button>
+            <CopyButton text={pointer.target} label={link ? "Copy the link" : "Copy the path"} />
+            <IconButton
+                size="sm"
+                className="ml-auto flex-none"
+                aria-label={`Remove the attachment ${name}`}
+                icon={<X className="size-3.5" />}
+                onClick={onRemove}
+            />
         </li>
     );
 }
 
-function NamedRow({ attachment }: { attachment: Attachment }) {
+/**
+ * A link or a path that the item only names. Its end says where ("In the text"), and a pen opens that place's editor
+ * with it in view; a comment of someone else, which this person cannot edit, is shown instead.
+ */
+function NamedRow({
+    attachment,
+    action,
+}: {
+    attachment: Attachment;
+    /** Absent outside an item detail, where no editor is at hand. */
+    action?: { edits: boolean; onPress: () => void };
+}) {
+    const link = attachment.kind === "link";
+
     return (
-        <li className="flex min-w-0 items-center gap-2" data-attachment={attachment.kind} data-named="">
-            <span className="w-10 flex-none text-xs text-muted-foreground">
-                {attachment.kind === "link" ? "Link" : "Path"}
-            </span>
-            {attachment.kind === "link" ? (
-                <a
-                    href={attachment.target}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="work-link min-w-0 truncate"
-                    title={attachment.target}
-                >
+        <li
+            className={cn(DETAIL_ROW, "items-center")}
+            data-attachment={attachment.kind}
+            data-named=""
+            data-place={attachment.place.kind}
+        >
+            <span className="w-10 flex-none text-xs text-muted-foreground">{link ? "Link" : "Path"}</span>
+            {link ? (
+                <RowLink href={attachment.target} target={attachment.target}>
                     {attachment.target.replace(/^https?:\/\//, "")}
-                </a>
+                </RowLink>
             ) : (
-                <span className="min-w-0 truncate font-mono text-xs" title={attachment.target}>
-                    {attachment.target}
-                </span>
+                <MiddleText text={attachment.target} className="font-mono text-xs" />
             )}
-            {attachment.kind === "path" && <CopyButton text={attachment.target} label="Copy the path" />}
-            <span className="ml-auto flex-none truncate text-[0.6875rem] text-muted-foreground">{attachment.from}</span>
+            <CopyButton text={attachment.target} label={link ? "Copy the link" : "Copy the path"} />
+            <span className="ml-auto flex flex-none items-center gap-0.5">
+                <span className="max-w-40 truncate text-[0.6875rem] text-muted-foreground" title={attachment.from}>
+                    {attachment.from}
+                </span>
+                {action !== undefined && (
+                    <IconButton
+                        size="sm"
+                        aria-label={
+                            action.edits ? `Edit it ${attachment.from.toLowerCase()}` : "Show the comment that names it"
+                        }
+                        icon={action.edits ? <Pencil className="size-3.5" /> : <MessageSquare className="size-3.5" />}
+                        onClick={action.onPress}
+                    />
+                )}
+            </span>
         </li>
     );
 }
 
 export function Attachments({ data }: { data: ShowResult }) {
     const named = useAttachments(data);
+    const places = useEditPlaces();
+    // The comments this person may edit: their own, not deleted. Another's comment is shown instead of edited.
+    const ownLines = useMemo(
+        () =>
+            new Set(
+                data.log
+                    .filter((change) => change.kind === "commented" && change.actor.kind === "owner")
+                    .filter((change) => Reflect.get(Object(change.payload), "deleted") !== true)
+                    .map((change) => String(change.seq))
+            ),
+        [data.log]
+    );
     const point = useWorkWrite("point");
     const unpoint = useWorkWrite("unpoint");
     const client = useQueryClient();
-    const [typed, setTyped] = useState("");
-    const [said, setSaid] = useState("");
+    // A link or a path typed before a close or a reload is still in the field.
+    const [typed, setTyped, clearTyped] = useKeptText(data.item.id, "attach");
+    const [said, setSaid, clearSaid] = useKeptText(data.item.id, "attach-note");
     const [problem, setProblem] = useState<string | null>(null);
     const [copying, setCopying] = useState(0);
+    // Files whose copy failed, kept so Retry sends them again; the line says what failed in the app's words.
+    const [unsent, setUnsent] = useState<{ files: File[]; error: unknown } | null>(null);
     const item = data.item.id;
     const project = data.item.project;
     const attached = data.pointers.filter((pointer) => ATTACHMENT_KINDS.includes(pointer.kind));
@@ -152,8 +196,8 @@ export function Attachments({ data }: { data: ShowResult }) {
             },
             {
                 onSuccess: () => {
-                    setTyped("");
-                    setSaid("");
+                    clearTyped();
+                    clearSaid();
                 },
             }
         );
@@ -161,14 +205,17 @@ export function Attachments({ data }: { data: ShowResult }) {
 
     const upload = async (files: File[]): Promise<void> => {
         setProblem(null);
+        setUnsent(null);
         setCopying((count) => count + files.length);
+        const kept: File[] = [];
 
         try {
             for (const one of files) {
                 await uploadAttachment(item, one);
+                kept.push(one);
             }
         } catch (error) {
-            setProblem(error instanceof Error ? error.message : String(error));
+            setUnsent({ files: files.filter((one) => !kept.includes(one)), error });
         } finally {
             setCopying((count) => count - files.length);
             await client.invalidateQueries({ queryKey: workKeys.all });
@@ -195,13 +242,8 @@ export function Attachments({ data }: { data: ShowResult }) {
             }}
             onDrop={(event) => take(event, event.dataTransfer)}
         >
-            {attached.length === 0 && mentioned.length === 0 ? (
-                <Hint>
-                    No attachments yet. Add a link or a path below, or paste or drop a screenshot or a file here.
-                </Hint>
-            ) : null}
             {attached.length > 0 && (
-                <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[0.8125rem]" data-attached="">
+                <ul className={DETAIL_LIST} data-attached="">
                     {attached.map((pointer) => (
                         <AttachedRow
                             key={`${pointer.kind}:${pointer.target}`}
@@ -220,9 +262,24 @@ export function Attachments({ data }: { data: ShowResult }) {
             {mentioned.length > 0 && (
                 <>
                     <p className="m-0 text-xs text-muted-foreground">Named in the text and comments</p>
-                    <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[0.8125rem]">
+                    <ul className={DETAIL_LIST}>
                         {mentioned.map((attachment) => (
-                            <NamedRow key={attachment.target} attachment={attachment} />
+                            <NamedRow
+                                key={attachment.target}
+                                attachment={attachment}
+                                action={
+                                    places === null
+                                        ? undefined
+                                        : {
+                                              edits:
+                                                  attachment.place.kind !== "comment" ||
+                                                  ownLines.has(attachment.place.line),
+                                              onPress: () => {
+                                                  places.ask({ place: attachment.place, target: attachment.target });
+                                              },
+                                          }
+                                }
+                            />
                         ))}
                     </ul>
                 </>
@@ -234,10 +291,14 @@ export function Attachments({ data }: { data: ShowResult }) {
                     add();
                 }}
             >
+                {attached.length === 0 && mentioned.length === 0 && (
+                    <span className="text-[0.8125rem] text-muted-foreground">Nothing attached yet.</span>
+                )}
                 <input
                     value={typed}
                     aria-label="A link or a file path, or paste a screenshot"
-                    placeholder="https://…, /path/to/file.ts:12, or paste a screenshot"
+                    placeholder="A link, a path, or drop a file"
+                    title="A link, a path like /src/app.ts:12, or paste or drop a file"
                     className="h-7 min-w-0 flex-[2_1_12rem] rounded-md border border-input bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
                     onChange={(event) => {
                         setTyped(event.target.value);
@@ -252,7 +313,14 @@ export function Attachments({ data }: { data: ShowResult }) {
                     className="h-7 min-w-0 flex-[1_1_8rem] rounded-md border border-input bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
                     onChange={(event) => setSaid(event.target.value)}
                 />
-                <Button type="submit" size="sm" variant="secondary" disabled={point.isPending || typed.trim() === ""}>
+                <Button
+                    type="submit"
+                    size="sm"
+                    variant="secondary"
+                    reason={
+                        point.isPending ? "Adding…" : typed.trim() === "" ? "Type a link or a path first" : undefined
+                    }
+                >
                     Add
                 </Button>
             </form>
@@ -262,7 +330,20 @@ export function Attachments({ data }: { data: ShowResult }) {
                     {problem}
                 </p>
             )}
-            <InlineError error={point.error ?? unpoint.error} />
+            {unsent !== null && (
+                <InlineError
+                    typed={false}
+                    error={unsent.error}
+                    onRetry={() => {
+                        void upload(unsent.files);
+                    }}
+                />
+            )}
+            <InlineError
+                typed={false}
+                error={point.error ?? unpoint.error}
+                onRetry={point.error !== null ? retryOf(point) : retryOf(unpoint)}
+            />
         </div>
     );
 }

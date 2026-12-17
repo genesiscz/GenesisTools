@@ -13,7 +13,8 @@
  * - each following command word is registered under that tool: `.command("<word>")`,
  *   `.alias(…)`, `.aliases([…])`, `new Command("<word>")`, `buildGroup("<word>")`, a
  *   `commandName: "<word>"` registry entry, a lazy registrar key (`clones: async () => import(…)`),
- *   or an entry of a hand-routed tool's `SUBCOMMANDS` list,
+ *   an entry of a hand-routed tool's `SUBCOMMANDS` list, or a `defineMethod({ name: "<word>" })` entry
+ *   in a tool that turns its method table into commands with `toCliCommands`,
  *   in `src/<tool>/**` or in a module the tool imports (`@app/<other>/…`, `@genesiscz/utils/…`).
  *
  * Command words are checked per tool, not per parent command: a registrar gets its parent `Command` as a
@@ -23,8 +24,9 @@
  *
  * It stops at the first word that is not a command word (`--flag`, `<value>`) and after a command
  * that takes positional arguments (`.command("add <name>")`, or a chained `.argument(…)`), because
- * what follows is a value. A path built at runtime is skipped. Exit codes: 0 clean, 1 a stale
- * reference or a broken scan, never anything else.
+ * what follows is a value. A registered word may come through a local binding: a `const`, a choice of two
+ * literals, a `for (const x of [ … ])` loop over literals (or tuples of them), and a template of those. A path
+ * built at runtime is skipped. Exit codes: 0 clean, 1 a stale reference or a broken scan, never anything else.
  *
  * Run: bun scripts/ci/check-tool-commands.ts
  */
@@ -305,6 +307,9 @@ export function checkRef(ref: ToolCommandRef, index: CommandIndex): string | nul
 interface Registrations {
     words: Set<string>;
     takesArguments: Set<string>;
+    /** The names of `defineMethod({ name })` entries: commands only in a tool that calls `toCliCommands`. */
+    methods: Set<string>;
+    makesMethodCommands: boolean;
 }
 
 const REGISTERING_CALLS = new Set(["command", "alias", "buildGroup"]);
@@ -366,6 +371,76 @@ function literalValues(node: ts.Expression | undefined): string[] {
     return [];
 }
 
+/**
+ * The literal values each name a `for (const … of [ … ])` loop declares takes, one per array element: an identifier
+ * gets the elements' literals, a `[a, b]` pattern the literal at its index in each tuple element. A name with a
+ * non-literal element, a spread or a default gets [] (unknown).
+ */
+function forOfBindings(declaration: ts.VariableDeclaration): Map<ts.Identifier, string[]> {
+    const names = new Map<ts.Identifier, string[]>();
+    const list = declaration.parent;
+    const loop = list.parent;
+
+    if (!ts.isForOfStatement(loop) || loop.initializer !== list) {
+        return names;
+    }
+
+    const iterated = unwrap(loop.expression);
+    const elements = ts.isArrayLiteralExpression(iterated) ? [...iterated.elements] : undefined;
+    const valuesAt = (pick: (element: ts.Expression) => string[]): string[] => {
+        const values = (elements ?? []).map(pick);
+
+        return elements?.length && values.every((value) => value.length) ? values.flat() : [];
+    };
+
+    if (ts.isIdentifier(declaration.name)) {
+        names.set(
+            declaration.name,
+            valuesAt((element) => literalValues(element))
+        );
+    } else if (ts.isArrayBindingPattern(declaration.name)) {
+        declaration.name.elements.forEach((binding, index) => {
+            if (ts.isOmittedExpression(binding) || !ts.isIdentifier(binding.name)) {
+                return;
+            }
+
+            const known = !binding.dotDotDotToken && !binding.initializer;
+            names.set(
+                binding.name,
+                known
+                    ? valuesAt((element) => {
+                          const tuple = unwrap(element);
+
+                          return ts.isArrayLiteralExpression(tuple) ? literalValues(tuple.elements[index]) : [];
+                      })
+                    : []
+            );
+        });
+    }
+
+    return names;
+}
+
+/** The strings a template can be: every combination of the values its parts resolve to, or [] when one is unknown. */
+function templateValues(
+    template: ts.TemplateExpression,
+    valuesOf: (node: ts.Expression | undefined) => string[]
+): string[] {
+    let results = [template.head.text];
+
+    for (const span of template.templateSpans) {
+        const values = valuesOf(span.expression);
+
+        if (!values.length) {
+            return [];
+        }
+
+        results = results.flatMap((prefix) => values.map((value) => `${prefix}${value}${span.literal.text}`));
+    }
+
+    return results;
+}
+
 /** Resolve local bindings without reading imports, libraries, tsconfig, or checking diagnostics. */
 function registrationValues(source: ts.SourceFile): (node: ts.Expression | undefined) => string[] {
     const host: ts.CompilerHost = {
@@ -385,7 +460,15 @@ function registrationValues(source: ts.SourceFile): (node: ts.Expression | undef
     const bindings = new Map<ts.Symbol, string[]>();
 
     walk(source, (node) => {
-        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+        if (ts.isVariableDeclaration(node) && ts.isForOfStatement(node.parent.parent)) {
+            for (const [name, values] of forOfBindings(node)) {
+                const symbol = checker.getSymbolAtLocation(name);
+
+                if (symbol) {
+                    bindings.set(symbol, values);
+                }
+            }
+        } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
             const symbol = checker.getSymbolAtLocation(node.name);
 
             if (symbol) {
@@ -475,7 +558,13 @@ function scanSourceFile(path: string, into: Registrations): string[] {
     const modules: string[] = [];
     let resolveBinding: ReturnType<typeof registrationValues> | undefined;
     const valuesOf = (node: ts.Expression | undefined): string[] => {
-        if (node && ts.isIdentifier(unwrap(node))) {
+        const inner = node && unwrap(node);
+
+        if (inner && ts.isTemplateExpression(inner)) {
+            return templateValues(inner, valuesOf);
+        }
+
+        if (node && inner && ts.isIdentifier(inner)) {
             resolveBinding ??= registrationValues(source);
             return resolveBinding(node);
         }
@@ -519,8 +608,22 @@ function scanSourceFile(path: string, into: Registrations): string[] {
 
             const name = calleeName(node);
             const [first] = node.arguments;
+            const descriptor = first && unwrap(first);
 
-            if (name && REGISTERING_CALLS.has(name)) {
+            if (name === "toCliCommands") {
+                into.makesMethodCommands = true;
+            } else if (name === "defineMethod" && descriptor && ts.isObjectLiteralExpression(descriptor)) {
+                for (const property of descriptor.properties) {
+                    const word =
+                        ts.isPropertyAssignment(property) && propertyKey(property.name) === "name"
+                            ? stringValue(unwrap(property.initializer))
+                            : undefined;
+
+                    if (word && COMMAND_WORD.test(word)) {
+                        into.methods.add(word);
+                    }
+                }
+            } else if (name && REGISTERING_CALLS.has(name)) {
                 for (const value of valuesOf(first)) {
                     add(value);
                 }
@@ -639,7 +742,13 @@ export function buildCommandIndex(root: string): CommandIndex {
     const collect = (file: string, into: Registrations): string[] => {
         let entry = byFile.get(file);
         if (!entry) {
-            entry = { words: new Set(), takesArguments: new Set(), imports: [] };
+            entry = {
+                words: new Set(),
+                takesArguments: new Set(),
+                methods: new Set(),
+                makesMethodCommands: false,
+                imports: [],
+            };
             entry.imports = scanSourceFile(file, entry);
             byFile.set(file, entry);
         }
@@ -649,6 +758,10 @@ export function buildCommandIndex(root: string): CommandIndex {
         for (const word of entry.takesArguments) {
             into.takesArguments.add(word);
         }
+        for (const word of entry.methods) {
+            into.methods.add(word);
+        }
+        into.makesMethodCommands ||= entry.makesMethodCommands;
         return entry.imports;
     };
 
@@ -660,7 +773,12 @@ export function buildCommandIndex(root: string): CommandIndex {
         }
 
         const folder = tools.get(tool.toLowerCase()) ?? tool;
-        const found: Registrations = { words: new Set(), takesArguments: new Set() };
+        const found: Registrations = {
+            words: new Set(),
+            takesArguments: new Set(),
+            methods: new Set(),
+            makesMethodCommands: false,
+        };
         const extraFiles = new Set<string>();
         const utilsFiles = new Set<string>();
 
@@ -698,6 +816,13 @@ export function buildCommandIndex(root: string): CommandIndex {
                 if (resolved && !utilsFiles.has(resolved)) {
                     collect(resolved, found);
                 }
+            }
+        }
+
+        // `toCliCommands` adds one command per method of a table (`tools work spot`); elsewhere a table is a toolset.
+        if (found.makesMethodCommands) {
+            for (const method of found.methods) {
+                found.words.add(method);
             }
         }
 

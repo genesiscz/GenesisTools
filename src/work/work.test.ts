@@ -1,10 +1,14 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { executeHandoffActions, getHandoff, type HandoffDeps, postHandoff } from "@app/handoff/executor";
 import { byFor, freshEnv, type TestEnv } from "@app/handoff/test-utils";
+import { getConfigPath, getTask } from "@genesiscz/utils/daemon/config";
+import { unregisterTask } from "@genesiscz/utils/daemon/register";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
+import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { workMethods } from "@genesiscz/utils/work/api";
 import { changeSummary } from "@genesiscz/utils/work/changes";
 import { originFor } from "@genesiscz/utils/work/connectors/types";
@@ -15,7 +19,7 @@ import { notifyActionOf } from "@genesiscz/utils/work/notify";
 import type { SessionDelivery } from "@genesiscz/utils/work/ports";
 import { listItems, type ShowResult, showItem } from "@genesiscz/utils/work/read";
 import { reopen } from "@genesiscz/utils/work/reopen";
-import { projectRuleLoader, setWorkConfigValue } from "@genesiscz/utils/work/rules/load";
+import { projectRuleLoader, readWorkConfig, setWorkConfigValue } from "@genesiscz/utils/work/rules/load";
 import { type WorkContext, write } from "@genesiscz/utils/work/service";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
 import { journalHead } from "@genesiscz/utils/work/store/rows";
@@ -25,7 +29,14 @@ import { legacyHandoffs } from "./adapters";
 import { ownerAtSurface } from "./adapters/actor";
 import { openLegacySource } from "./adapters/legacy-source";
 import { BATCH_CALLS, BATCH_EXAMPLE, batchVerbs } from "./commands/batch-help";
-import { registerWorkCommands } from "./commands/register";
+import {
+    closeCheckFacts,
+    closeCheckRunPolicy,
+    configSetReply,
+    type FinishIo,
+    prepareFinish,
+    registerWorkCommands,
+} from "./commands/register";
 import { connectorPort, syncNeededAfter } from "./connectors";
 import {
     factsOfPatch,
@@ -45,6 +56,7 @@ import {
     trackerSettings,
     typeLabels,
 } from "./connectors/tracker";
+import { TRIGGER_TASK_NAME, triggerPort } from "./triggers";
 
 const actor: Actor = {
     kind: "agent",
@@ -206,6 +218,51 @@ describe("one store (P6)", () => {
         expect(parity()).toEqual([]);
     });
 
+    test("a posted or added task keeps its plan on its item; a wrong day or hours is refused (w_otrhv5dg)", () => {
+        const posted = postHandoff(
+            { title: "planned", tasks: [{ text: "one", due: "2026-12-20", estimate: 2 }, { text: "two" }] },
+            deps
+        );
+        const id = posted.handoff.id;
+        expect(showItem(db, `${id}:t1`)?.item.fields).toMatchObject({ due: "2026-12-20", estimate: 2 });
+        expect(showItem(db, `${id}:t2`)?.item.fields.due).toBeUndefined();
+
+        executeHandoffActions(
+            { id, actions: [{ action: "add_tasks", tasks: [{ text: "three", start: "2026-12-18" }] }] },
+            deps
+        );
+        expect(showItem(db, `${id}:t3`)?.item.fields.start).toBe("2026-12-18");
+
+        const refused = executeHandoffActions(
+            { id, actions: [{ action: "add_tasks", tasks: [{ text: "four", due: "2026-02-30" }] }] },
+            deps
+        );
+        expect(refused.results[0]).toMatchObject({ ok: false });
+        expect(refused.results[0].error).toContain("due takes a day as YYYY-MM-DD");
+        expect(() => postHandoff({ title: "bad", tasks: [{ text: "x", estimate: -1 }] }, deps)).toThrow(
+            /estimate takes hours/
+        );
+        expect(parity()).toEqual([]);
+    });
+
+    test("handoff --from gives each task the plan it lacks and says which kept their own (w_otrhv5dg)", async () => {
+        const a = await spot("first");
+        const b = await spot("second");
+        await write(ctx(), { verb: "edit", ref: b, fields: { due: "2026-12-18" } });
+        const reply = await write(ctx(), {
+            verb: "handoff",
+            title: "planned follow-up",
+            from: [a, b],
+            plan: { due: "2026-12-20", estimate: 3 },
+        });
+        expect(reply.ok).toBe(true);
+        expect(showItem(db, a)?.item.fields).toMatchObject({ due: "2026-12-20", estimate: 3 });
+        expect(showItem(db, b)?.item.fields).toMatchObject({ due: "2026-12-18", estimate: 3 });
+        expect(reply.diagnostics.map((d) => `${d.code} ${d.message}`)).toEqual([
+            `PLAN_KEPT ${b} keeps its own due day 2026-12-18.`,
+        ]);
+    });
+
     test("finish and reopen of a member go through the old log and come back through the hook", async () => {
         const a = await spot("member");
         const made = await write(ctx(), { verb: "handoff", title: "h", from: [a] });
@@ -240,16 +297,23 @@ describe("doors", () => {
             "work_changes",
             "work_config",
             "work_context",
+            // w_5spr2xrb: how many items match the filters of list, a read and so its own tool.
+            "work_count",
             "work_facets",
             "work_list",
             "work_outline",
             "work_projects",
             "work_reopen",
+            // Round 4 (point 12): the sessions by name, a read and so its own tool.
+            "work_sessions",
             "work_show",
             "work_spot",
+            // Sprints (w_jdvvcrif): a read method is its own tool.
+            "work_sprints",
             "work_tags",
             "work_tree",
             "work_triage",
+            "work_triggers",
             "work_uiGet",
             "work_watching",
             "work_write",
@@ -434,6 +498,26 @@ describe("write params and guards (UX round P2)", () => {
         return (await call<{ items: Item[] }>("add", { type: "task", ...params })).items[0];
     }
 
+    test("spot takes a start, a due day and an estimate as add does, and refuses a day that is not one (w_otrhv5dg)", async () => {
+        // A spot with --during reads no session context, which this test has none of.
+        const seenIn = await add({ title: "the task it was seen in" });
+        const made = (
+            await call<{ items: Item[] }>("spot", {
+                title: "planned spot",
+                type: "bug",
+                start: "2026-12-16",
+                due: "2026-12-20",
+                estimate: 1.5,
+                during: seenIn.id,
+            })
+        ).items[0];
+        expect(made.fields).toMatchObject({ start: "2026-12-16", due: "2026-12-20", estimate: 1.5 });
+
+        const refused = await callWork("spot", { title: "bad day", type: "bug", due: "2026-02-30" }, session());
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostics[0]?.code).toBe("INVALID_DATE");
+    });
+
     test("add takes the severity, the tags and the spotted fields; edit clears one with null", async () => {
         const made = await add({
             title: "spotted fields",
@@ -576,7 +660,7 @@ describe("comments and watches (UX round P5)", () => {
         const comments = shown.log.filter((change) => change.kind.startsWith("comment"));
         expect(comments).toHaveLength(1);
         // Before toMatchObject: bun's asymmetric matcher writes itself into the object it checks.
-        expect(changeSummary(comments[0])).toMatch(/^ {2}better words {2}\(edited \d{4}-\d\d-\d\dT\d\d:\d\d\)$/);
+        expect(changeSummary(comments[0])).toMatch(/^ {2}better words {2}\(edited \d{4}-\d\d-\d\d \d\d:\d\d\)$/);
         expect(comments[0].payload).toMatchObject({ id: comment, text: "better words", edited: expect.any(String) });
         const kept = db
             .query<{ payload: string }, []>("SELECT payload FROM changes WHERE kind = 'comment-edited'")
@@ -606,6 +690,53 @@ describe("comments and watches (UX round P5)", () => {
         expect(await callWork("commentEdit", { ref, comment, text: "again" }, session())).toMatchObject({
             ok: false,
             diagnostics: [{ code: "COMMENT_DELETED" }],
+        });
+    });
+
+    test("the finisher edits its proof: show gives the new text, the journal keeps the old, another session is refused", async () => {
+        const made = (await call<{ items: Item[] }>("add", { type: "task", title: "proved" })).items[0];
+        await call("finish", { ref: made.id, proof: "bun run test, Mac, abc1234" });
+
+        const refused = await callWork("proofEdit", { ref: made.id, text: "not mine" }, session(other));
+        expect(refused).toMatchObject({ ok: false, diagnostics: [{ code: "NOT_YOUR_PROOF" }] });
+
+        await call("proofEdit", { ref: made.id, text: "bun run test, the Mac checkout, **abc1234**" });
+        const shown = await call<ShowResult>("show", { ref: made.id });
+        // The correction is a row of the history with who, when, and the text before and after (V-09).
+        const corrected = shown.log.find((change) => change.kind === "proof-edited");
+        expect(corrected?.payload).toMatchObject({
+            text: "bun run test, the Mac checkout, **abc1234**",
+            previous: "bun run test, Mac, abc1234",
+        });
+        expect(corrected === undefined ? "" : changeSummary(corrected)).toBe(
+            "  corrected the proof: bun run test, the Mac checkout, **abc1234** (was: bun run test, Mac, abc1234)"
+        );
+        // A row written before the change kept the old text still reads.
+        if (corrected !== undefined) {
+            const old = { ...corrected, payload: { finish: 1, text: "the new words" } };
+            expect(changeSummary(old)).toBe("  corrected the proof: the new words");
+        }
+        const kept = db.query<{ payload: string }, []>("SELECT payload FROM changes WHERE kind = 'proof-edited'").get();
+        expect(SafeJSON.parse(kept?.payload ?? "null")).toMatchObject({
+            text: "bun run test, the Mac checkout, **abc1234**",
+            previous: "bun run test, Mac, abc1234",
+        });
+        expect(shown.log.findLast((change) => change.kind === "moved")?.payload).toMatchObject({
+            proof: { text: "bun run test, the Mac checkout, **abc1234**", edited: expect.any(String) },
+        });
+
+        await call("proofEdit", { ref: made.id, text: "the owner's words" }, owner);
+        const again = await call<ShowResult>("show", { ref: made.id });
+        expect(again.log.findLast((change) => change.kind === "moved")?.payload).toMatchObject({
+            proof: { text: "the owner's words" },
+        });
+    });
+
+    test("an item nobody finished has no proof to edit", async () => {
+        const made = (await call<{ items: Item[] }>("add", { type: "task", title: "unproved" })).items[0];
+        expect(await callWork("proofEdit", { ref: made.id, text: "words" }, session())).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "NO_PROOF" }],
         });
     });
 
@@ -1323,5 +1454,257 @@ describe("unaccept and logged hours (UX round F1)", () => {
         const other: Actor = { ...actor, sessionId: "sess-other" };
         await callWork("release", { ref: id }, { ...session(), ctx: { ...ctx(), actor: other } });
         expect(showItem(db, id)?.item.state).toBe("active");
+    });
+});
+
+describe("the close check on the CLI (waits P5)", () => {
+    function session(): WorkSession {
+        return {
+            ctx: ctx(),
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("these calls need no context report");
+            },
+        };
+    }
+
+    function io(over: Partial<FinishIo> = {}): FinishIo & { said: string[]; ran: string[] } {
+        const said: string[] = [];
+        const ran: string[] = [];
+        return {
+            stdinTTY: false,
+            stdoutTTY: false,
+            cwd: "/work/repo",
+            closeCheckOf: (ref) => closeCheckFacts(showItem(db, ref)),
+            say: (line) => void said.push(line),
+            confirm: async () => true,
+            askProof: async () => "typed proof",
+            runShell: async (command) => {
+                ran.push(command);
+                return 0;
+            },
+            ...over,
+            said,
+            ran,
+        };
+    }
+
+    async function withCheck(command?: string): Promise<string> {
+        const reply = await callWork(
+            "add",
+            { title: "banner text", type: "task", closeCheck: "the banner shows", closeCheckCommand: command },
+            session()
+        );
+        return reply.ok ? String((reply.data as { items: Item[] }).items[0].id) : "";
+    }
+
+    test("the policy runs a stored command only with a command and both ends on a terminal", () => {
+        expect(closeCheckRunPolicy({ stdinTTY: true, stdoutTTY: true, hasCommand: true })).toBe("run");
+        expect(closeCheckRunPolicy({ stdinTTY: true, stdoutTTY: false, hasCommand: true })).toBe("needs-tty");
+        expect(closeCheckRunPolicy({ stdinTTY: false, stdoutTTY: true, hasCommand: true })).toBe("needs-tty");
+        expect(closeCheckRunPolicy({ stdinTTY: false, stdoutTTY: false, hasCommand: true })).toBe("needs-tty");
+        expect(closeCheckRunPolicy({ stdinTTY: true, stdoutTTY: true, hasCommand: false })).toBe("no-command");
+    });
+
+    test("--run-check without a terminal refuses, names the command, runs nothing and writes nothing", async () => {
+        const ref = await withCheck("bun test banner");
+        const head = journalHead(db);
+        const fake = io();
+        const prepared = await prepareFinish({ ref, proof: "x" }, true, fake);
+
+        expect("refused" in prepared && prepared.refused.diagnostics[0]).toMatchObject({
+            code: "CLOSE_CHECK_NEEDS_TTY",
+            data: { command: "bun test banner" },
+        });
+        expect("refused" in prepared ? prepared.refused.diagnostics[0].message : "").toContain("$ bun test banner");
+        expect(fake.ran).toEqual([]);
+        expect(journalHead(db)).toBe(head);
+        expect(sqlView(db).resolve(ref)?.item.state).toBe("open");
+
+        const bare = await withCheck();
+        const none = await prepareFinish({ ref: bare, proof: "x" }, true, io({ stdinTTY: true, stdoutTTY: true }));
+        expect("refused" in none && none.refused.diagnostics[0].code).toBe("NO_CLOSE_CHECK_COMMAND");
+    });
+
+    test("on a terminal it shows who set the check, asks, runs it, and adds the exit to the proof", async () => {
+        const ref = await withCheck("bun test banner");
+        const terminal = io({ stdinTTY: true, stdoutTTY: true });
+        const prepared = await prepareFinish({ ref, proof: "merged in owner/repo#42" }, true, terminal);
+
+        expect(prepared).toEqual({
+            params: { ref, proof: "merged in owner/repo#42. Close check `bun test banner` exited 0 in /work/repo" },
+        });
+        expect(terminal.ran).toEqual(["bun test banner"]);
+        expect(terminal.said[0]).toBe(`How to verify ${ref} can be closed: the banner shows`);
+        expect(terminal.said[1]).toBe("  $ bun test banner");
+        expect(terminal.said[2]).toStartWith("  set by ");
+
+        const failed = await prepareFinish(
+            { ref, proof: "x" },
+            true,
+            io({ stdinTTY: true, stdoutTTY: true, runShell: async () => 3 })
+        );
+        expect("refused" in failed && failed.refused.diagnostics[0]).toMatchObject({
+            code: "CLOSE_CHECK_FAILED",
+            data: { exit: 3 },
+        });
+        const declined = await prepareFinish(
+            { ref, proof: "x" },
+            true,
+            io({ stdinTTY: true, stdoutTTY: true, confirm: async () => false })
+        );
+        expect("refused" in declined && declined.refused.diagnostics[0].code).toBe("CLOSE_CHECK_DECLINED");
+
+        const asked = await prepareFinish({ ref }, false, io({ stdinTTY: true, stdoutTTY: true }));
+        expect(asked).toEqual({ params: { ref, proof: "typed proof" } });
+        expect(await prepareFinish({ ref }, false, io())).toEqual({ params: { ref } });
+    });
+});
+
+describe("store follow-ups on the CLI (followups round 2026-12-09)", () => {
+    async function commandOf(name: string): Promise<{ args: string[]; flags: string[]; aliases: string[] }> {
+        const { Command } = await import("commander");
+        const program = new Command();
+        registerWorkCommands(program);
+        const command = program.commands.find((candidate) => candidate.name() === name);
+
+        if (command === undefined) {
+            throw new Error(`no command ${name}`);
+        }
+
+        return {
+            args: command.registeredArguments.map((arg) => arg.name()),
+            flags: command.options.map((option) => option.long ?? ""),
+            aliases: command.aliases(),
+        };
+    }
+
+    test("assignee: add, edit, list and outline take --assignee, and edit clears it with --no-assignee", async () => {
+        expect((await commandOf("add")).flags).toContain("--assignee");
+        expect((await commandOf("edit")).flags).toEqual(expect.arrayContaining(["--assignee", "--no-assignee"]));
+        expect((await commandOf("list")).flags).toContain("--assignee");
+        expect((await commandOf("outline")).flags).toContain("--assignee");
+    });
+
+    test("config set: a machine setting goes through the machineSet writer, any other path as before, with the same reply", async () => {
+        const configPath = join(makeTempDir("work-config-set-"), "config.json");
+        const codes = async (path: string, raw: string) =>
+            (await configSetReply(path, raw, configPath)).diagnostics.map((d) => d.code);
+
+        expect(await configSetReply("machine.reminders.due.hour", "8", configPath)).toMatchObject({
+            ok: true,
+            data: { path: "machine.reminders.due.hour", file: configPath },
+        });
+        expect((await configSetReply("machine.triggers.onBattery", '"skip"', configPath)).ok).toBe(true);
+        expect((await configSetReply("machine.reminders.wait.afterDays", "14", configPath)).ok).toBe(true);
+        expect((await configSetReply("machine.reminders.wait.afterDays", "null", configPath)).ok).toBe(true);
+        expect(await codes("machine.reminders.due.hour", "24")).toEqual(["CONFIG_REFUSED"]);
+        expect(await codes("machine.triggers.everyMinutes", "4")).toEqual(["CONFIG_REFUSED"]);
+        expect(await codes("machine.reminders.due.hour", "eight")).toEqual(["BAD_JSON"]);
+        expect(await codes("machine.reminders.due", '{"hour":30}')).toEqual(["CONFIG_REFUSED"]);
+        expect((await configSetReply("projects.App.rules.connectors.reminders.enabled", "true", configPath)).ok).toBe(
+            true
+        );
+
+        const machine = readWorkConfig(configPath).value.machine;
+        expect(machine?.reminders?.due?.hour).toBe(8);
+        expect(machine?.reminders?.wait?.afterDays).toBeUndefined();
+        expect(machine?.triggers?.onBattery).toBe("skip");
+        const machineSet = await commandOf("machineSet");
+        expect(machineSet.args).toEqual(["path", "value"]);
+        expect(machineSet.aliases).toContain("machine-set");
+    });
+
+    test("snooze: snooze and unsnooze take the ref as an argument, snooze takes --until and --note, list takes --snoozed", async () => {
+        const snooze = await commandOf("snooze");
+        expect(snooze.args).toEqual(["ref"]);
+        expect(snooze.flags).toEqual(expect.arrayContaining(["--until", "--note", "--if-rev", "--dry-run"]));
+        expect((await commandOf("unsnooze")).args).toEqual(["ref"]);
+        expect((await commandOf("list")).flags).toContain("--snoozed");
+        expect((await commandOf("outline")).flags).toContain("--snoozed");
+    });
+
+    test("outside blockers: block takes the ref and the target, unblock the ref and the blocker", async () => {
+        const block = await commandOf("block");
+        expect(block.args).toEqual(["ref", "target"]);
+        expect(block.flags).toEqual(expect.arrayContaining(["--kind", "--on", "--arg", "--note", "--if-rev"]));
+        expect((await commandOf("unblock")).args).toEqual(["ref", "blocker"]);
+    });
+
+    test("sprints: sprint-set takes the name as an argument and --start, --end, --project, --id; sprint-delete the sprint", async () => {
+        const set = await commandOf("sprintSet");
+        expect(set.aliases).toContain("sprint-set");
+        expect(set.args).toEqual(["name"]);
+        expect(set.flags).toEqual(expect.arrayContaining(["--start", "--end", "--project", "--id", "--dry-run"]));
+        const remove = await commandOf("sprintDelete");
+        expect(remove.aliases).toContain("sprint-delete");
+        expect(remove.args).toEqual(["sprint"]);
+        expect((await commandOf("sprints")).flags).toEqual(
+            expect.arrayContaining(["--project", "--projects", "--current"])
+        );
+    });
+
+    test("triggers-install is the triggersInstall method, so it takes --dry-run and --json like every write", async () => {
+        const install = await commandOf("triggersInstall");
+        expect(install.aliases).toContain("triggers-install");
+        expect(install.args).toEqual([]);
+        expect(install.flags).toEqual(expect.arrayContaining(["--json", "--dry-run"]));
+    });
+
+    test("triggers-uninstall is the triggersUninstall method, so it takes --dry-run and --json like every write", async () => {
+        const uninstall = await commandOf("triggersUninstall");
+        expect(uninstall.aliases).toContain("triggers-uninstall");
+        expect(uninstall.args).toEqual([]);
+        expect(uninstall.flags).toEqual(expect.arrayContaining(["--json", "--dry-run"]));
+    });
+});
+
+describe("the trigger port's daemon task (w_zm8kipdk)", () => {
+    test("install registers work-triggers in the sandbox's daemon config, and its dry run writes nothing", async () => {
+        // The test preload points GENESIS_TOOLS_HOME at a temp folder, so the install never reaches the real config.
+        expect(genesisToolsDir()).not.toBe(join(homedir(), ".genesis-tools"));
+        expect(getConfigPath().startsWith(genesisToolsDir())).toBe(true);
+        const port = triggerPort([]);
+        const named = await port.install({ dryRun: true });
+        expect(named).toMatchObject({ task: TRIGGER_TASK_NAME, every: "every 5 minutes" });
+        expect(named.command).toContain(join("work", "triggers", "daemon.ts"));
+        expect(await port.scheduled()).toBe(false);
+
+        try {
+            expect(await port.install({ dryRun: false })).toEqual(named);
+            expect(await port.scheduled()).toBe(true);
+            expect(await getTask(TRIGGER_TASK_NAME)).toMatchObject({
+                every: "every 5 minutes",
+                command: named.command,
+                notify: false,
+            });
+        } finally {
+            await unregisterTask(TRIGGER_TASK_NAME);
+        }
+    });
+
+    test("uninstall removes work-triggers from the sandbox's daemon config, its dry run writes nothing, and a Mac without the task keeps its config", async () => {
+        expect(genesisToolsDir()).not.toBe(join(homedir(), ".genesis-tools"));
+        const port = triggerPort([]);
+        const config = () => Bun.file(getConfigPath()).text();
+
+        try {
+            await port.install({ dryRun: false });
+            const installed = await config();
+            expect(await port.uninstall({ dryRun: true })).toEqual({ task: TRIGGER_TASK_NAME, removed: false });
+            expect(await config()).toBe(installed);
+            expect(await port.scheduled()).toBe(true);
+
+            expect(await port.uninstall({ dryRun: false })).toEqual({ task: TRIGGER_TASK_NAME, removed: true });
+            expect(await port.scheduled()).toBe(false);
+            expect(await getTask(TRIGGER_TASK_NAME)).toBeUndefined();
+
+            const removed = await config();
+            expect(await port.uninstall({ dryRun: false })).toEqual({ task: TRIGGER_TASK_NAME, removed: false });
+            expect(await config()).toBe(removed);
+        } finally {
+            await unregisterTask(TRIGGER_TASK_NAME);
+        }
     });
 });

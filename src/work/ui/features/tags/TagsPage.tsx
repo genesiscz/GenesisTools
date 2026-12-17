@@ -3,6 +3,7 @@
  * usages, open items, other spellings and projects. A tag is saved or ad hoc, takes a colour, renames or merges into
  * another with a count first, and is deleted from every item; each change has one undo.
  */
+import { failureWords, ReadError } from "@app/work/ui/components/Failure";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { TagChip } from "@app/work/ui/components/pickers";
 import { useProjectNames } from "@app/work/ui/features/grid/data";
@@ -18,8 +19,10 @@ import { Link } from "@tanstack/react-router";
 import { Input } from "@ui/arc/input/input";
 import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import { Button } from "@ui/vitrinka/atoms/button";
+import { EmptyState } from "@ui/vitrinka/layout/empty-state";
 import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { Tags } from "lucide-react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
     deletePreview,
@@ -43,8 +46,9 @@ function callOf(project: string): WorkCallOptions {
     return project === EVERY ? {} : { project };
 }
 
+/** A failed write in the app's words ("Not saved: …"), never the bare error. */
 function messageOf(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
+    return failureWords(error);
 }
 
 /** The items that carry the tag now, read before a rename, a merge or a delete, so the undo can put them back. */
@@ -67,6 +71,64 @@ async function setRow(client: QueryClient, row: TagRow): Promise<void> {
     await writeWork(client, "tagSet", { params: registryParams(row) });
 }
 
+/**
+ * No tag to list: why, and the next step as a control. A search or the Show switch hid them: show every tag, or save
+ * the searched name as a tag. No tag at all: the field that saves one.
+ */
+function TagsEmpty({
+    query,
+    show,
+    onShowAll,
+    onSave,
+    onNew,
+}: {
+    query: string;
+    show: TagShow;
+    onShowAll: () => void;
+    onSave: (name: string) => void;
+    onNew: () => void;
+}) {
+    const hidden = query.length > 0 || show !== "all";
+    const title =
+        query.length > 0
+            ? `No tag matches "${query}"`
+            : show === "saved"
+              ? "No saved tag"
+              : show === "adhoc"
+                ? "No ad hoc tag"
+                : "No tags yet";
+    const hint = hidden
+        ? "The search or the Show switch hides the other tags."
+        : "Save one here, or give an item a tag: it shows here with how many items carry it.";
+
+    return (
+        <EmptyState
+            className="py-10"
+            glyph={<Tags />}
+            title={title}
+            hint={hint}
+            action={
+                hidden ? (
+                    <Button variant="secondary" size="sm" onClick={onShowAll}>
+                        Show every tag
+                    </Button>
+                ) : (
+                    <Button variant="secondary" size="sm" onClick={onNew}>
+                        Save a tag
+                    </Button>
+                )
+            }
+            secondary={
+                query.length > 0 ? (
+                    <Button variant="ghost" size="sm" onClick={() => onSave(query)}>
+                        Save "{query}" as a tag
+                    </Button>
+                ) : undefined
+            }
+        />
+    );
+}
+
 export function TagsPage() {
     const client = useQueryClient();
     const projects = useProjectNames();
@@ -76,6 +138,7 @@ export function TagsPage() {
     const [renaming, setRenaming] = useState<TagRow | null>(null);
     const [deleting, setDeleting] = useState<TagRow | null>(null);
     const [adding, setAdding] = useState("");
+    const newTag = useRef<HTMLInputElement>(null);
     const tags = useQuery(
         workQuery("tags", project === EVERY ? { all: true } : { all: true, project }, callOf(project))
     );
@@ -105,20 +168,26 @@ export function TagsPage() {
         }
     };
 
-    const addTag = async (event: FormEvent): Promise<void> => {
-        event.preventDefault();
-        const name = adding.trim();
-
+    const saveTag = async (name: string): Promise<boolean> => {
         if (name.length === 0) {
-            return;
+            return false;
         }
 
         try {
             await writeWork(client, "tagSet", { params: { name, scope: project, saved: true } });
-            setAdding("");
             toast(`Saved the tag "${name}"`);
+            return true;
         } catch (error) {
             toast.error(messageOf(error));
+            return false;
+        }
+    };
+
+    const addTag = async (event: FormEvent): Promise<void> => {
+        event.preventDefault();
+
+        if (await saveTag(adding.trim())) {
+            setAdding("");
         }
     };
 
@@ -155,6 +224,7 @@ export function TagsPage() {
                 />
                 <form className="ml-auto flex items-center gap-1" onSubmit={(event) => void addTag(event)}>
                     <input
+                        ref={newTag}
                         aria-label="A new saved tag"
                         placeholder="New saved tag"
                         className="h-7 w-36 rounded-md border border-input bg-background px-2 text-xs"
@@ -175,9 +245,25 @@ export function TagsPage() {
                 {tags.isPending ? (
                     <LoadingRows />
                 ) : tags.isError ? (
-                    <p className="text-sm work-tone-danger">{messageOf(tags.error)}</p>
+                    <ReadError what="The tags" error={tags.error} onRetry={() => void tags.refetch()} />
                 ) : rows.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No tag matches.</p>
+                    <TagsEmpty
+                        query={query.trim()}
+                        show={show}
+                        onShowAll={() => {
+                            setQuery("");
+                            setShow("all");
+                        }}
+                        onSave={(name) => {
+                            void saveTag(name).then((saved) => {
+                                if (saved) {
+                                    setQuery("");
+                                    setShow("all");
+                                }
+                            });
+                        }}
+                        onNew={() => newTag.current?.focus()}
+                    />
                 ) : (
                     <table className="w-full max-w-5xl border-collapse text-[0.8125rem]" data-e2e="work-tags">
                         <thead className="text-left text-xs text-muted-foreground">

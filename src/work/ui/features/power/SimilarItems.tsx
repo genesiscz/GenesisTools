@@ -3,8 +3,9 @@
  * that share most of its words, so a second report of one thing is caught before it is filed.
  */
 import { ItemLink } from "@app/work/ui/components/ItemLink";
+import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { workQuery } from "@app/work/ui/lib/hooks";
-import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
+import { stateFace } from "@app/work/ui/lib/vocab";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { type ListedRow, listedRows } from "./replies";
@@ -65,10 +66,9 @@ export function SimilarItems({
             </p>
             <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
                 {similar.map((row) => {
-                    const Icon = typeFace(row.type).icon;
                     return (
                         <li key={row.ref} className="flex items-center gap-2 text-xs">
-                            <Icon aria-hidden="true" className="size-3.5 flex-none text-muted-foreground" />
+                            <LabelIcon kind="type" value={row.type} className="size-3.5 flex-none" />
                             <ItemLink
                                 itemRef={row.ref}
                                 onOpen={(ref) => openItem(ref, row.project)}

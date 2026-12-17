@@ -12,6 +12,8 @@ interface AppShellProps {
     title?: string;
     description?: string;
     statusLabel?: string;
+    /** Draws the status in place of the default pill: a dashboard that knows its connection gives its own mark. */
+    status?: React.ReactNode;
     /** Extra controls on the right of the top bar (before the status pill). */
     headerEnd?: React.ReactNode;
     /** Ambient bloom. Default "subtle" (dashboard / DashboardLayout-safe, no
@@ -41,6 +43,7 @@ export function AppShell({
     title,
     description,
     statusLabel = "System Online",
+    status,
     headerEnd,
     glowVariant = "subtle",
     themeClass,
@@ -88,10 +91,12 @@ export function AppShell({
                         <div className="ml-auto flex items-center gap-2">
                             {headerEnd}
                             {themeKey && <ThemeSwitch themeKey={themeKey} />}
-                            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                <span className="first-letter:uppercase">{statusLabel}</span>
-                            </div>
+                            {status ?? (
+                                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    <span className="first-letter:uppercase">{statusLabel}</span>
+                                </div>
+                            )}
                         </div>
                     </header>
 

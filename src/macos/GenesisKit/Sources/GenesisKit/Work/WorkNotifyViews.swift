@@ -3,7 +3,7 @@ import SwiftUI
 
 enum WorkNotifyWords {
     static let actions = ["spotted", "accepted", "claimed", "finished", "fixed", "reopened", "reopen-undelivered",
-                          "dropped", "commented", "sync-held", "sync-failed"]
+                          "dropped", "commented", "sync-held", "sync-failed", "triggered", "due", "wait-nudge"]
     private struct Level {
         let token: String
         let name: String
@@ -33,6 +33,9 @@ enum WorkNotifyWords {
         case "commented": return "Commented"
         case "sync-held": return "Sync held"
         case "sync-failed": return "Sync failed"
+        case "triggered": return "Trigger fired"
+        case "due": return "Due"
+        case "wait-nudge": return "Old wait"
         default: return "Change"
         }
     }
@@ -175,6 +178,17 @@ public struct WorkNotifyPane: View {
                                        pending: screen.notifyPending, command: screen.notifyCommand,
                                        serviceAvailable: serviceAvailable) { scope, type, action, level in
                         Task { await screen.setNotify(scope: scope, type: type, action: action, level: level) }
+                    }
+                    if let machine = screen.machine {
+                        WorkMachineSection(machine: machine, enabled: serviceAvailable, set: { setting, value in
+                            Task { await screen.setMachine(setting, to: value) }
+                        }, install: screen.triggersInstall, onInstall: {
+                            Task { await screen.installTriggers() }
+                        }, uninstall: screen.triggersUninstall, onUninstall: {
+                            Task { await screen.uninstallTriggers() }
+                        })
+                        // The grid's footer (its legend and "Command line") starts 16 pt in; this section lines up with it.
+                        .padding(.horizontal, 16).padding(.bottom, 12)
                     }
                     if let failure = screen.failure { retry(failure, form: .compact) }
                 }

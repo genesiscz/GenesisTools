@@ -252,4 +252,37 @@ export const WORK_MIGRATIONS: Migration[] = [
             db.run("CREATE INDEX watches_who ON watches (who, ts)");
         },
     },
+    {
+        id: "2026-12-work-trigger-state",
+        description: "the run state of each trigger (snapshot, last and next check, failures); not journaled",
+        apply(db) {
+            db.run(`CREATE TABLE trigger_state (
+                item TEXT NOT NULL,
+                trigger TEXT NOT NULL,
+                snapshot TEXT,
+                last_check_ts TEXT,
+                next_check_ts TEXT,
+                failures INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT,
+                PRIMARY KEY (item, trigger)
+            )`);
+        },
+    },
+    // Sprints (w_jdvvcrif).
+    {
+        id: "2026-12-work-sprints",
+        description: "sprints: a named span of local days per project, no two sharing a day; not journaled",
+        apply(db) {
+            db.run(`CREATE TABLE sprints (
+                id TEXT PRIMARY KEY,
+                project TEXT NOT NULL,
+                name TEXT NOT NULL,
+                start_day TEXT NOT NULL,
+                end_day TEXT NOT NULL,
+                created_ts TEXT NOT NULL,
+                updated_ts TEXT NOT NULL
+            )`);
+            db.run("CREATE INDEX sprints_project ON sprints (project, start_day)");
+        },
+    },
 ];

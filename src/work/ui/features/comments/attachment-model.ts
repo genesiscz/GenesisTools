@@ -5,24 +5,42 @@
  */
 import type { Change } from "@genesiscz/utils/work/model/change";
 
+/** Where an item names a link or a path: its text, its acceptance, or one comment (by its journal line). */
+export type AttachmentPlace =
+    | { kind: "body" }
+    | { kind: "acceptance" }
+    | { kind: "comment"; line: string; writer?: string };
+
 export interface Attachment {
     kind: "link" | "path";
     target: string;
-    /** Where the item names it: "Text", "Acceptance", or "Comment by …". */
+    /** Where the item names it, in words: "In the text", "In the acceptance", or "In a comment by …". */
     from: string;
+    /** The place itself, so a control can open the editor that holds it. */
+    place: AttachmentPlace;
+}
+
+/** The words for a place: "In the text", "In the acceptance", "In a comment by …". */
+export function placeWords(place: AttachmentPlace): string {
+    if (place.kind === "comment") {
+        return place.writer !== undefined ? `In a comment by ${place.writer}` : "In a comment";
+    }
+
+    return place.kind === "body" ? "In the text" : "In the acceptance";
 }
 
 const LINK = /\bhttps?:\/\/[^\s<>()\]]+[^\s<>()\].,;:!?'"]/g;
 const PATH = /(?:^|[\s(`"'])((?:~|\.{1,2})?\/(?:[\w.@+-]+\/)*[\w.@+-]+\.[\w]+(?::\d+(?::\d+)?)?)/g;
 
 /** The links and the file paths of one text, in order, each once. */
-export function attachmentsIn(text: string, from: string): Attachment[] {
+export function attachmentsIn(text: string, place: AttachmentPlace): Attachment[] {
+    const from = placeWords(place);
     const out: Attachment[] = [];
     const seen = new Set<string>();
     const add = (kind: Attachment["kind"], target: string): void => {
         if (!seen.has(target)) {
             seen.add(target);
-            out.push({ kind, target, from });
+            out.push({ kind, target, from, place });
         }
     };
 
@@ -43,7 +61,7 @@ export function attachmentsIn(text: string, from: string): Attachment[] {
 export function attachmentsOf(input: {
     body?: string;
     acceptance?: string;
-    log: readonly Pick<Change, "kind" | "payload">[];
+    log: readonly (Pick<Change, "kind" | "payload"> & Partial<Pick<Change, "seq">>)[];
     writerOf?: (index: number) => string;
 }): Attachment[] {
     const out: Attachment[] = [];
@@ -57,8 +75,8 @@ export function attachmentsOf(input: {
         }
     };
 
-    take(attachmentsIn(input.body ?? "", "Text"));
-    take(attachmentsIn(input.acceptance ?? "", "Acceptance"));
+    take(attachmentsIn(input.body ?? "", { kind: "body" }));
+    take(attachmentsIn(input.acceptance ?? "", { kind: "acceptance" }));
     input.log.forEach((change, index) => {
         const payload: unknown = change.payload;
         const text =
@@ -68,7 +86,8 @@ export function attachmentsOf(input: {
 
         if (typeof text === "string") {
             const writer = input.writerOf?.(index);
-            take(attachmentsIn(text, writer !== undefined ? `Comment by ${writer}` : "Comment"));
+            const line = String(change.seq ?? index);
+            take(attachmentsIn(text, { kind: "comment", line, ...(writer !== undefined ? { writer } : {}) }));
         }
     });
 

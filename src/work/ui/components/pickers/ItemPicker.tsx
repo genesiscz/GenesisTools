@@ -4,6 +4,8 @@
  * picked (the item itself and everything below it, for a parent), so the picker refuses them before the server does.
  * `ItemPicker` is the panel; `ItemPickerPopover` puts it under a trigger button.
  */
+import { InlineError, ReadError } from "@app/work/ui/components/Failure";
+import { LabelChip } from "@app/work/ui/components/LabelChip";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { workQuery } from "@app/work/ui/lib/hooks";
@@ -58,10 +60,6 @@ function matchesOf(data: WorkResults["list"] | undefined): Match[] {
               ]
             : []
     );
-}
-
-function messageOf(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
 }
 
 export function ItemPicker({
@@ -119,16 +117,20 @@ export function ItemPicker({
                 <p className="px-1 text-xs text-muted-foreground">Reading what is below this item.</p>
             ) : found.isPending ? (
                 <LoadingRows />
-            ) : found.isError ? (
-                <p className="px-1 text-xs work-tone-danger" role="alert">
-                    {messageOf(found.error)}
-                </p>
+            ) : found.data === undefined ? (
+                <ReadError read={found} className="m-0 px-1" />
             ) : rows.length === 0 ? (
                 <p className="px-1 text-xs text-muted-foreground">
                     {q === "" ? "No items yet." : "No item matches. Try fewer words or a ref."}
                 </p>
             ) : (
                 <ul className="flex max-h-72 flex-col overflow-auto" aria-label={q === "" ? "Recent items" : "Matches"}>
+                    {/* A search that fails again keeps the rows it found last, under a line that says so (Y-01). */}
+                    {found.isError && (
+                        <li>
+                            <ReadError read={found} className="m-0 px-1" />
+                        </li>
+                    )}
                     {rows.map((row) => {
                         const refused = blocked.has(row.ref);
                         const elsewhere = row.project !== undefined && row.project !== project;
@@ -139,16 +141,17 @@ export function ItemPicker({
                                     className="work-row gap-2 rounded disabled:cursor-not-allowed disabled:opacity-60"
                                     disabled={refused}
                                     aria-pressed={multi ? picked.includes(row.ref) : undefined}
-                                    title={refused ? blockedNote : undefined}
+                                    title={refused ? blockedNote : `${row.title}\n${row.ref}`}
                                     onClick={() => void pick(row.ref)}
                                 >
                                     <StateGlyph state={row.state} />
-                                    <span className="work-ref">{row.ref}</span>
-                                    <span className="work-row-title">{row.title}</span>
-                                    {elsewhere && (
-                                        <span className="max-w-28 flex-none truncate rounded bg-muted px-1.5 text-xs text-muted-foreground">
-                                            {row.project}
-                                        </span>
+                                    {/* The title first; the ref after it gives way first, whole (principle 14). */}
+                                    <span className="inline-flex h-[1lh] min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-clip text-start">
+                                        <span className="min-w-0 max-w-full truncate">{row.title}</span>
+                                        <span className="work-ref flex-none">{row.ref}</span>
+                                    </span>
+                                    {elsewhere && row.project !== undefined && (
+                                        <LabelChip kind="project" value={row.project} className="max-w-28 flex-none" />
                                     )}
                                     {refused && <span className="text-xs text-muted-foreground">{blockedNote}</span>}
                                     {multi && picked.includes(row.ref) && (
@@ -163,11 +166,7 @@ export function ItemPicker({
                     })}
                 </ul>
             )}
-            {error !== null && (
-                <p className="px-1 text-xs work-tone-danger" role="alert">
-                    {messageOf(error)}
-                </p>
-            )}
+            {error !== null && <InlineError error={error} typed={false} className="m-0 px-1" />}
         </div>
     );
 }

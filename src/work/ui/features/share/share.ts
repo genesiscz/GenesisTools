@@ -3,7 +3,13 @@
  * a markdown list, a standup text, refs, CSV and JSON of the rows on screen. Every function is pure, so the menus and
  * their tests read one set of rules.
  */
-import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
+import { workerText } from "@app/work/ui/components/worker-face";
+import { WAIT_KIND_LABEL } from "@app/work/ui/features/detail/waits-model";
+import { COLUMN_LABEL } from "@app/work/ui/features/grid/column-words";
+import { parentOf } from "@app/work/ui/features/grid/rows";
+import { dayKey } from "@app/work/ui/lib/dates";
+import { blockersOf } from "@app/work/ui/lib/outline";
+import { severityFace, stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 
@@ -18,12 +24,31 @@ export type ShareNode = Pick<
     | "tags"
     | "match"
     | "blockedBy"
+    | "outsideBlockers"
     | "ready"
     | "createdTs"
     | "updatedTs"
     | "stateSinceTs"
 > &
-    Partial<Pick<OutlineNode, "severity" | "worker" | "for" | "start" | "due" | "estimate">>;
+    Partial<
+        Pick<
+            OutlineNode,
+            | "severity"
+            | "worker"
+            | "for"
+            | "start"
+            | "due"
+            | "estimate"
+            | "assignee"
+            | "waiting"
+            | "hours"
+            | "closedTs"
+            | "parent"
+            | "above"
+            | "via"
+            | "rollup"
+        >
+    >;
 
 /** The address of the view without the open item and without an anchor. */
 export function viewLink(href: string): string {
@@ -76,8 +101,10 @@ function facts(node: ShareNode): string {
         parts.push(node.severity);
     }
 
-    if (node.blockedBy > 0) {
-        parts.push(node.blockedBy === 1 ? "blocked" : `blocked by ${node.blockedBy}`);
+    const blocked = blockersOf(node);
+
+    if (blocked > 0) {
+        parts.push(blocked === 1 ? "blocked" : `blocked by ${blocked}`);
     }
 
     if (node.due !== undefined) {
@@ -100,12 +127,6 @@ export function refsText(nodes: readonly ShareNode[]): string {
         .join("\n");
 }
 
-/** The local day of a time, YYYY-MM-DD. */
-function localDay(date: Date): string {
-    const pad = (value: number) => String(value).padStart(2, "0");
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
 /**
  * The text a person pastes into a chat every morning (M3-16): what was finished since the start of the last working
  * day, what is active, what waits for the owner, what is blocked and what is ready to start.
@@ -116,15 +137,15 @@ export function standupText(nodes: readonly ShareNode[], now: Date = new Date())
     const open = (node: ShareNode) => node.state !== "done" && node.state !== "dropped";
     const sections: [string, ShareNode[]][] = [
         [
-            `Done since ${localDay(since)}`,
+            `Done since ${dayKey(since)}`,
             rows.filter((node) => node.state === "done" && new Date(node.stateSinceTs) >= since),
         ],
         ["Active", rows.filter((node) => node.state === "active")],
         ["Waits for the owner", rows.filter((node) => node.state === "fixed")],
-        ["Blocked", rows.filter((node) => open(node) && node.blockedBy > 0)],
+        ["Blocked", rows.filter((node) => open(node) && blockersOf(node) > 0)],
         ["Ready to start", rows.filter((node) => node.ready)],
     ];
-    const lines = [`Standup ${localDay(now)}`];
+    const lines = [`Standup ${dayKey(now)}`];
 
     for (const [heading, list] of sections) {
         lines.push("", `${heading}:`);
@@ -134,37 +155,136 @@ export function standupText(nodes: readonly ShareNode[], now: Date = new Date())
     return lines.join("\n");
 }
 
-/** The columns an export knows, by the grid's column id; a column it does not know is left out. */
-const CELL: Record<string, { head: string; text: (node: ShareNode) => string }> = {
-    type: { head: "Type", text: (node) => (node.type === "project" ? "Project" : typeFace(node.type).label) },
-    state: { head: "State", text: (node) => stateFace(node.state).label },
-    severity: { head: "Severity", text: (node) => node.severity ?? "" },
-    worker: { head: "Worker", text: (node) => node.worker ?? "" },
-    tags: { head: "Tags", text: (node) => node.tags.join(", ") },
-    for: { head: "For", text: (node) => node.for ?? "" },
-    start: { head: "Start", text: (node) => node.start ?? "" },
-    due: { head: "Due", text: (node) => node.due ?? "" },
-    estimate: { head: "Estimate (h)", text: (node) => (node.estimate === undefined ? "" : String(node.estimate)) },
-    created: { head: "Created", text: (node) => node.createdTs },
-    updated: { head: "Updated", text: (node) => node.updatedTs },
-    stateSince: { head: "In state since", text: (node) => node.stateSinceTs },
-    project: { head: "Project", text: (node) => node.project },
-    blocked: { head: "Blocked by", text: (node) => String(node.blockedBy) },
+/** What a cell of the export may read besides its row: the titles of the rows on screen, for the Parent column. */
+export interface CsvContext {
+    titles?: ReadonlyMap<string, string>;
+}
+
+interface CsvCell {
+    head: string;
+    text: (node: ShareNode, context: CsvContext) => string;
+}
+
+function hoursCell(node: ShareNode): string {
+    const hours = node.hours;
+
+    if (hours === undefined || (hours.estimate === 0 && hours.spent === undefined)) {
+        return "";
+    }
+
+    return hours.spent === undefined ? String(hours.estimate) : `${hours.spent}/${hours.estimate}`;
+}
+
+function waitCell(node: ShareNode): string {
+    const wait = node.waiting;
+
+    if (wait === undefined) {
+        return "";
+    }
+
+    return wait.until !== undefined
+        ? `Snoozed until ${wait.until}`
+        : `${workerText(wait.who)}: ${WAIT_KIND_LABEL[wait.what].toLowerCase()}`;
+}
+
+function parentCell(node: ShareNode, { titles }: CsvContext): string {
+    const parent = parentOf({ via: node.via ?? "root", above: node.above ?? null, parent: node.parent });
+    return parent === undefined || parent.startsWith("project:") ? "" : (titles?.get(parent) ?? parent);
+}
+
+function progressCell(node: ShareNode): string {
+    const rollup = node.rollup;
+    return rollup === undefined || rollup.total === 0 ? "" : `${rollup.total - rollup.open}/${rollup.total}`;
+}
+
+/**
+ * The columns an export knows, by the grid's column id, headed with the grid's words for them (w_h1ccwkuh); a number
+ * of hours says its unit. A column it does not know is left out.
+ */
+const CELL: Record<string, CsvCell> = {
+    ref: { head: COLUMN_LABEL.ref, text: (node) => node.ref },
+    title: { head: COLUMN_LABEL.title, text: (node) => node.title },
+    type: {
+        head: COLUMN_LABEL.type,
+        text: (node) => (node.type === "project" ? "Project" : typeFace(node.type).label),
+    },
+    state: { head: COLUMN_LABEL.state, text: (node) => stateFace(node.state).label },
+    severity: { head: COLUMN_LABEL.severity, text: (node) => severityFace(node.severity)?.label ?? "" },
+    worker: { head: COLUMN_LABEL.worker, text: (node) => (node.worker === undefined ? "" : workerText(node.worker)) },
+    for: { head: COLUMN_LABEL.for, text: (node) => node.for ?? "" },
+    assignee: { head: COLUMN_LABEL.assignee, text: (node) => node.assignee ?? "" },
+    waiting: { head: COLUMN_LABEL.waiting, text: waitCell },
+    tags: { head: COLUMN_LABEL.tags, text: (node) => node.tags.join(", ") },
+    progress: { head: COLUMN_LABEL.progress, text: progressCell },
+    due: { head: COLUMN_LABEL.due, text: (node) => node.due ?? "" },
+    updated: { head: COLUMN_LABEL.updated, text: (node) => node.updatedTs },
+    created: { head: COLUMN_LABEL.created, text: (node) => node.createdTs },
+    start: { head: COLUMN_LABEL.start, text: (node) => node.start ?? "" },
+    estimate: {
+        head: `${COLUMN_LABEL.estimate} (h)`,
+        text: (node) => (node.estimate === undefined ? "" : String(node.estimate)),
+    },
+    hours: { head: `${COLUMN_LABEL.hours} (h)`, text: hoursCell },
+    stateSince: { head: `${COLUMN_LABEL.stateSince} since`, text: (node) => node.stateSinceTs },
+    parent: { head: COLUMN_LABEL.parent, text: parentCell },
+    project: { head: COLUMN_LABEL.project, text: (node) => node.project },
+    closed: { head: COLUMN_LABEL.closed, text: (node) => node.closedTs ?? "" },
+    waitingSince: {
+        head: COLUMN_LABEL.waitingSince,
+        text: (node) => (node.waiting === undefined || node.waiting.until !== undefined ? "" : node.waiting.since),
+    },
+    snoozedUntil: { head: COLUMN_LABEL.snoozedUntil, text: (node) => node.waiting?.until ?? "" },
+    blocked: { head: "Blocked by", text: (node) => String(blockersOf(node)) },
 };
 
-/** The column ids an export writes by default: what a person reads first. */
-export const DEFAULT_EXPORT_COLUMNS = ["type", "state", "severity", "worker", "tags", "due", "project"] as const;
+/** The column ids an export writes when the view names none: what a person reads first. */
+export const DEFAULT_EXPORT_COLUMNS = [
+    "ref",
+    "title",
+    "type",
+    "state",
+    "severity",
+    "worker",
+    "tags",
+    "due",
+    "project",
+] as const;
+
+/**
+ * The columns a CSV writes: the given ones it knows, in their order, so a column the view hides stays out. The title
+ * is the row's name and never hides, so a list without it gets it after the ref.
+ */
+export function csvColumns(columns: readonly string[]): string[] {
+    const known = columns.filter((id) => Object.hasOwn(CELL, id));
+
+    if (known.includes("title")) {
+        return known;
+    }
+
+    const at = known.indexOf("ref") + 1;
+    return [...known.slice(0, at), "title", ...known.slice(at)];
+}
 
 function csvCell(value: string): string {
     return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
-/** CSV of the rows with the ref and the title first, then the given columns that an export knows. */
-export function rowsAsCsv(nodes: readonly ShareNode[], columns: readonly string[] = DEFAULT_EXPORT_COLUMNS): string {
-    const known = columns.filter((id) => Object.hasOwn(CELL, id));
-    const head = ["Ref", "Title", ...known.map((id) => CELL[id].head)];
-    const body = exportedRows(nodes).map((node) => [node.ref, node.title, ...known.map((id) => CELL[id].text(node))]);
+/** CSV of the rows: the given columns an export knows, in their order and with the grid's words, one line per row. */
+export function rowsAsCsv(
+    nodes: readonly ShareNode[],
+    columns: readonly string[] = DEFAULT_EXPORT_COLUMNS,
+    context: CsvContext = {}
+): string {
+    const known = csvColumns(columns);
+    const head = known.map((id) => CELL[id].head);
+    const body = exportedRows(nodes).map((node) => known.map((id) => CELL[id].text(node, context)));
     return [head, ...body].map((row) => row.map(csvCell).join(",")).join("\r\n");
+}
+
+/** What a CSV of these rows holds, for the note after a copy or a download: "12 rows and 8 columns". */
+export function csvSummary(rows: number, columns: readonly string[]): string {
+    const count = csvColumns(columns).length;
+    return `${rows} ${rows === 1 ? "row" : "rows"} and ${count} ${count === 1 ? "column" : "columns"}`;
 }
 
 /** JSON of the rows with the fields a reader needs, without the outline's own bookkeeping. */
@@ -183,6 +303,7 @@ export function rowsAsJson(nodes: readonly ShareNode[]): string {
         due: node.due,
         estimate: node.estimate,
         blockedBy: node.blockedBy,
+        outsideBlockers: node.outsideBlockers ?? 0,
         ready: node.ready,
         createdTs: node.createdTs,
         updatedTs: node.updatedTs,
@@ -193,5 +314,5 @@ export function rowsAsJson(nodes: readonly ShareNode[]): string {
 /** A file name for an export: "atlas-web-2026-12-09.csv". */
 export function exportName(scope: string, extension: "csv" | "json", now: Date = new Date()): string {
     const safe = scope.replace(/[^a-z0-9._-]+/gi, "-").replace(/^-+|-+$/g, "") || "work";
-    return `${safe}-${localDay(now)}.${extension}`;
+    return `${safe}-${dayKey(now)}.${extension}`;
 }

@@ -1,8 +1,10 @@
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { mentionName } from "../mentions";
 import type { Change } from "../model/change";
 import type { Claim, Item, ItemId, Pointer, Reference } from "../model/item";
 import { OPEN_STATES } from "../model/vocab";
+import { localMinute } from "../snooze";
 import {
     type ItemRow,
     rowToItem,
@@ -146,6 +148,20 @@ export interface WorkerMatch {
     none?: boolean;
 }
 
+/** One way an item's wait matches: any wait, no wait, or a who (without case). */
+export interface WaitMatch {
+    any?: true;
+    none?: true;
+    who?: string;
+}
+
+/** One way an item's assignee matches (w_vzmvwho2): any assignee, no assignee, or a who (without case). */
+export interface AssigneeMatch {
+    any?: true;
+    none?: true;
+    who?: string;
+}
+
 /** One way an item's creator matches: a session, or any actor of a kind (an owner, an agent). */
 export interface CreatorMatch {
     session?: string;
@@ -170,7 +186,7 @@ export interface ListFilter {
     workers?: WorkerMatch[];
     /** Open or reopened, unclaimed, not blocked by an open item, and no open item below it; false: the others. */
     ready?: boolean;
-    /** An open item blocks it (a "blocks" link from it); false: none does. */
+    /** An open item blocks it (a "blocks" link from it), or an outside blocker (fields.blockers); false: neither. */
     blocked?: boolean;
     /** Created at or after this time or day (ISO). */
     createdAfter?: string;
@@ -178,12 +194,37 @@ export interface ListFilter {
     createdBefore?: string;
     /** Any of these creators. */
     creators?: CreatorMatch[];
+    /** Any of these waits. */
+    waiting?: WaitMatch[];
+    /** The wait is for one of these (WAIT_KINDS). */
+    waitingWhat?: string[];
+    /** Any of these assignees (fields.assignee). */
+    assignees?: AssigneeMatch[];
+    /**
+     * About any of these people (w_o3zg6wel), each a name as a mention holds it, without case: given to them (the
+     * assignee), for them, waiting for them, or named by `@name` in the title, the text, the acceptance or the current
+     * text of a comment. What a person mention of the dashboard opens.
+     */
+    about?: string[];
+    /**
+     * Snooze (w_5ijkz4x5): "hide" leaves out an item whose wait has an `until` still ahead, "only" keeps only those,
+     * "show" (or absent) does not look. The list and outline handlers pass "hide" unless asked.
+     */
+    snoozed?: "hide" | "show" | "only";
+    /** The local minute (YYYY-MM-DDTHH:mm) a snooze compares with; the real clock when absent. */
+    localNow?: string;
+    /** Old waits (w_uaw57n2p): the wait started at or before this time (ISO). */
+    waitingSinceBefore?: string;
     ids?: string[];
     workerSession?: string;
     /** "owner": the last worker was an owner, at any surface. It is what "me" means for an owner, who has no session. */
     workerKind?: "owner";
     /** Only items with a connector pairing in one of these states. */
     pairingStates?: string[];
+    /** "none": only items without a due day; "any": only items with one. */
+    due?: "none" | "any";
+    /** "none": only items without a start day; "any": only items with one. */
+    start?: "none" | "any";
     limit?: number;
     after?: string;
     /** Words of the title or the body (each one a prefix), or a part of a ref. */
@@ -199,14 +240,70 @@ const OPEN_SQL = OPEN_STATES.map((state) => `'${state}'`).join(", ");
 /** An open item blocks it. */
 const BLOCKED_SQL = `EXISTS (SELECT 1 FROM refs b JOIN items s ON s.id = b.from_id
     WHERE b.kind = 'blocks' AND b.to_id = items.id AND s.state IN (${OPEN_SQL}))`;
-/** Open or reopened, unclaimed, not blocked, and no open child or member. */
+/** Something outside the store blocks it (fields.blockers, w_v164gb6b). */
+const OUTSIDE_BLOCKED_SQL = "COALESCE(json_array_length(items.fields, '$.blockers'), 0) > 0";
+/** The item waits for someone (fields.waitingFor). */
+const WAITING_SQL = "json_extract(items.fields, '$.waitingFor') IS NOT NULL";
+/** Open or reopened, waits for nobody, unclaimed, not blocked (by an item or from outside), and no open child or member. */
 const READY_SQL = `(items.state IN ('open', 'reopened')
+    AND NOT ${WAITING_SQL}
     AND NOT ${BLOCKED_SQL}
+    AND NOT ${OUTSIDE_BLOCKED_SQL}
     AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.item = items.id AND c.active = 1)
     AND NOT EXISTS (SELECT 1 FROM refs k JOIN items d ON d.id = k.from_id
         WHERE k.kind = 'parent' AND k.to_id = items.id AND d.state IN (${OPEN_SQL}))
     AND NOT EXISTS (SELECT 1 FROM refs m JOIN items d ON d.id = m.to_id
         WHERE m.kind = 'member' AND m.from_id = items.id AND d.state IN (${OPEN_SQL})))`;
+
+/** The local day or minute a snooze ends (fields.waitingFor.until, w_5ijkz4x5). */
+const SNOOZE_UNTIL_SQL = "json_extract(items.fields, '$.waitingFor.until')";
+
+/** Who should do the item (fields.assignee, w_vzmvwho2). */
+const ASSIGNEE_SQL = "json_extract(items.fields, '$.assignee')";
+
+/** A person field equals a mention name: lower case, a space read as the dash a mention writes for it. */
+const personIs = (column: string) => `replace(lower(${column}), ' ', '-') = ?`;
+
+/** The item's own words as a mention reads them: title, text and acceptance, lower case, a space at each end. */
+const MENTION_TEXT_SQL =
+    "(' ' || lower(items.title || char(10) || coalesce(items.body, '') || char(10) || coalesce(items.acceptance, '')) || ' ')";
+
+/** What may stand before a mention (the PERSON rule of mentions.ts): a space, a line break or an opening bracket. */
+const MENTION_LEAD = " \t\n\r(";
+
+/**
+ * A comment names the person in its current text: the comment or its last edit holds the name in `mentions` (kept
+ * lower case when it was written), and no later edit or delete of that comment followed.
+ */
+/** A comment change `c` (a comment or an edit of one) still holds its words: no later edit or delete of that comment. */
+export const COMMENT_CURRENT_SQL = `NOT EXISTS (SELECT 1 FROM changes later WHERE later.item = c.item AND later.seq > c.seq
+        AND later.kind IN ('comment-edited', 'comment-deleted')
+        AND json_extract(later.payload, '$.comment') =
+            CASE WHEN c.kind = 'commented' THEN c.seq ELSE json_extract(c.payload, '$.comment') END)`;
+
+const COMMENT_NAMES_SQL = `EXISTS (SELECT 1 FROM changes c, json_each(c.payload, '$.mentions') m
+    WHERE c.item = items.id AND c.kind IN ('commented', 'comment-edited') AND m.value = ?
+    AND ${COMMENT_CURRENT_SQL})`;
+
+/**
+ * About a person (w_o3zg6wel): the assignee, the "for", the wait's who, a comment, or a mention in its own words. The
+ * text match is ASCII lower case and also counts a mention inside code, which the comment's kept names leave out.
+ */
+const ABOUT_SQL = `(${personIs(ASSIGNEE_SQL)} OR ${personIs("items.for_who")}
+    OR ${personIs("json_extract(items.fields, '$.waitingFor.who')")} OR ${COMMENT_NAMES_SQL}
+    OR ${MENTION_TEXT_SQL} GLOB ? OR ${MENTION_TEXT_SQL} GLOB ?)`;
+
+/** The params of ABOUT_SQL for one name: a name ends at a sign a name cannot hold, or at a full stop or dash before one. */
+function aboutParams(name: string): string[] {
+    return [
+        name,
+        name,
+        name,
+        name,
+        `*[${MENTION_LEAD}]@${name}[^a-z0-9_.-]*`,
+        `*[${MENTION_LEAD}]@${name}[.-][^a-z0-9_]*`,
+    ];
+}
 
 /** The WHERE parts of a filter: everything but the page (`after`, `limit`) and the order. */
 export function filterClauses(filter: ListFilter): { clauses: string[]; params: (string | number)[] } {
@@ -276,7 +373,9 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
     }
 
     if (filter.blocked !== undefined) {
-        clauses.push(filter.blocked ? BLOCKED_SQL : `NOT ${BLOCKED_SQL}`);
+        // An open item or something outside the store (w_v164gb6b) blocks it.
+        const blocked = `(${BLOCKED_SQL} OR ${OUTSIDE_BLOCKED_SQL})`;
+        clauses.push(filter.blocked ? blocked : `NOT ${blocked}`);
     }
 
     if (filter.ready !== undefined) {
@@ -311,6 +410,77 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
         }
     }
 
+    if (filter.waiting !== undefined && filter.waiting.length > 0) {
+        const any: string[] = [];
+
+        for (const wait of filter.waiting) {
+            if (wait.any === true) {
+                any.push(WAITING_SQL);
+            } else if (wait.none === true) {
+                any.push(`NOT ${WAITING_SQL}`);
+            } else if (wait.who !== undefined) {
+                any.push("lower(json_extract(items.fields, '$.waitingFor.who')) = ?");
+                params.push(wait.who.trim().toLowerCase());
+            }
+        }
+
+        if (any.length > 0) {
+            clauses.push(`(${any.join(" OR ")})`);
+        }
+    }
+
+    if (filter.waitingWhat !== undefined && filter.waitingWhat.length > 0) {
+        clauses.push(
+            `json_extract(items.fields, '$.waitingFor.what') IN (${filter.waitingWhat.map(() => "?").join(", ")})`
+        );
+        params.push(...filter.waitingWhat);
+    }
+
+    if (filter.assignees !== undefined && filter.assignees.length > 0) {
+        const any: string[] = [];
+
+        for (const match of filter.assignees) {
+            if (match.any === true) {
+                any.push(`${ASSIGNEE_SQL} IS NOT NULL`);
+            } else if (match.none === true) {
+                any.push(`${ASSIGNEE_SQL} IS NULL`);
+            } else if (match.who !== undefined) {
+                any.push(`lower(${ASSIGNEE_SQL}) = ?`);
+                params.push(match.who.trim().toLowerCase());
+            }
+        }
+
+        if (any.length > 0) {
+            clauses.push(`(${any.join(" OR ")})`);
+        }
+    }
+
+    if (filter.about !== undefined && filter.about.length > 0) {
+        const names = [...new Set(filter.about.map((raw) => mentionName(raw.replace(/^@/, "")).toLowerCase()))].filter(
+            (name) => name.length > 0
+        );
+
+        if (names.length > 0) {
+            clauses.push(`(${names.map(() => ABOUT_SQL).join(" OR ")})`);
+            params.push(...names.flatMap(aboutParams));
+        }
+    }
+
+    if (filter.snoozed === "hide" || filter.snoozed === "only") {
+        clauses.push(
+            filter.snoozed === "only"
+                ? `${SNOOZE_UNTIL_SQL} > ?`
+                : `(${SNOOZE_UNTIL_SQL} IS NULL OR ${SNOOZE_UNTIL_SQL} <= ?)`
+        );
+        params.push(filter.localNow ?? localMinute(new Date()));
+    }
+
+    // Old waits (w_uaw57n2p).
+    if (filter.waitingSinceBefore !== undefined) {
+        clauses.push("json_extract(items.fields, '$.waitingFor.since') <= ?");
+        params.push(filter.waitingSinceBefore);
+    }
+
     if (filter.workerSession !== undefined) {
         clauses.push("json_extract(worker, '$.sessionId') = ?");
         params.push(filter.workerSession);
@@ -325,6 +495,15 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
         const marks = filter.pairingStates.map(() => "?").join(", ");
         clauses.push(`EXISTS (SELECT 1 FROM pairings p WHERE p.item = items.id AND p.state IN (${marks}))`);
         params.push(...filter.pairingStates);
+    }
+
+    // A planned day is there or it is not (the calendar's list of items without one).
+    for (const day of ["due", "start"] as const) {
+        const wanted = filter[day];
+
+        if (wanted !== undefined) {
+            clauses.push(`json_extract(items.fields, '$.${day}') IS ${wanted === "none" ? "" : "NOT "}NULL`);
+        }
     }
 
     const text = filter.q?.trim() ?? "";
@@ -356,6 +535,15 @@ const ORDER_BY = {
 } as const;
 
 /** One indexed query; rows carry no relations. */
+/** How many items match the filter: the clauses of `selectItems`, with no cursor, order or cap. */
+export function countItems(db: Database, filter: ListFilter): number {
+    const { clauses, params } = filterClauses(filter);
+    const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
+    return (
+        db.query<{ n: number }, (string | number)[]>(`SELECT COUNT(*) AS n FROM items${where}`).get(...params)?.n ?? 0
+    );
+}
+
 export function selectItems(db: Database, filter: ListFilter): Item[] {
     const { clauses, params } = filterClauses(filter);
 

@@ -6,21 +6,33 @@ import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { z } from "zod";
 import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
-import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES } from "./model/vocab";
+import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES, WAIT_KINDS } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, NOTIFY_SURFACES, notifyRuleSchema } from "./rules/config";
+import { MACHINE_SETTING_PATHS, TRIGGER_EFFECTS } from "./triggers/types";
 import {
     changesResultSchema,
     configResultSchema,
     configSetResultSchema,
+    countResultSchema,
     facetsSchema,
     listRowSchema,
+    machineSetResultSchema,
+    machineSettingValueSchema,
     outlineResultSchema,
+    sessionsResultSchema,
+    sprintDeleteResultSchema,
+    sprintSetResultSchema,
+    sprintsResultSchema,
     tagDeleteResultSchema,
     tagRenameResultSchema,
     tagSetResultSchema,
     tagsResultSchema,
     treeResultSchema,
     triageRowSchema,
+    triggerRunReportSchema,
+    triggersInstallResultSchema,
+    triggersResultSchema,
+    triggersUninstallResultSchema,
     uiGetResultSchema,
     uiSetResultSchema,
     watchingResultSchema,
@@ -32,11 +44,24 @@ const refs = z.array(z.string().min(1)).min(1).describe("ids or <handoff>:<slot>
 const type = z.enum(ITEM_TYPES);
 const severity = z.enum(SEVERITIES);
 const reply = "Reply<T>: { v, verb, ok, data, diagnostics, next, receipt?, dryRun? }";
+/** The words of a proof, for `finish --proof` and `proof-edit`: an agent reads them as the help of the field. */
+const proofHelp =
+    "markdown: the command, where it ran, the commit. Name MRs, commits and files as links ([!12](url), [abc1234](url), [File.ts:12](url)); a bare !12, #12, commit SHA or File.ts:12 is linked by the web only when it resolves";
 
 const planParams = {
     start: z.string().optional().describe("the day the work starts, YYYY-MM-DD"),
     due: z.string().optional().describe("the day it is due, YYYY-MM-DD"),
     estimate: z.number().nonnegative().optional().describe("hours"),
+};
+
+/**
+ * The plan of the tasks a handoff takes (w_otrhv5dg): each task without a value of its own gets this one, so the doors
+ * that make a handoff give its tasks hours and days as add does.
+ */
+const taskPlanParams = {
+    start: planParams.start.describe("the day each task starts, YYYY-MM-DD; a task with its own start keeps it"),
+    due: planParams.due.describe("the day each task is due, YYYY-MM-DD; a task with its own due day keeps it"),
+    estimate: planParams.estimate.describe("hours of each task; a task with its own estimate keeps it"),
 };
 
 const fieldParams = {
@@ -71,6 +96,67 @@ const spottedPatch = {
     production: z.boolean().nullable().optional().describe("a live user can hit it"),
 };
 
+/** The wait and the close check of an add (spec WorkWaitsTriggers P2): six flat params, one CLI flag each. */
+const waitParams = {
+    waitingFor: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("whom it waits for: a person, a role or a team (UX, alice), matched without case"),
+    waitingWhat: z
+        .enum(WAIT_KINDS)
+        .optional()
+        .describe("what it waits for: answer (default), review, decision, merge, deploy, other"),
+    waitingNote: z.string().optional().describe("what exactly it waits for"),
+    waitingLink: z.string().optional().describe("what it waits on, as a URL: the MR or PR of a review"),
+    closeCheck: z.string().optional().describe("how to verify it can be closed, markdown"),
+    closeCheckCommand: z
+        .string()
+        .optional()
+        .describe("shell text that verifies it; only the CLI runs it (finish --run-check, on a terminal)"),
+};
+
+/** The same six of an edit; null clears one (--no-waiting-for clears the whole wait). */
+const waitPatch = {
+    waitingFor: waitParams.waitingFor
+        .unwrap()
+        .nullable()
+        .optional()
+        .describe("whom it waits for; --no-waiting-for clears the wait"),
+    waitingWhat: waitParams.waitingWhat
+        .unwrap()
+        .nullable()
+        .optional()
+        .describe("what it waits for: answer, review, decision, merge, deploy, other"),
+    waitingNote: z.string().nullable().optional().describe("what exactly it waits for; --no-waiting-note clears it"),
+    waitingLink: z.string().nullable().optional().describe("what it waits on, as a URL; --no-waiting-link clears it"),
+    closeCheck: z.string().nullable().optional().describe("how to verify it can be closed; --no-close-check clears it"),
+    closeCheckCommand: z
+        .string()
+        .nullable()
+        .optional()
+        .describe("shell text that verifies it; --no-close-check-command clears only the command"),
+};
+
+// Assignee (w_vzmvwho2): who should do it, distinct from the worker who claimed it.
+const assigneeParam = z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+        "who should do it: a person, a role, a team, or me (the owner, or this session); the worker is who claims it"
+    );
+const assigneePatch = z.string().nullable().optional().describe("who should do it, or me; --no-assignee clears it");
+/**
+ * Tell a session given the item (w_avqbr4be): on by default, so a session that becomes the assignee hears of it once.
+ */
+const tellParam = z
+    .boolean()
+    .optional()
+    .describe(
+        "tell a session that becomes the assignee, once, with the item's title and ref (default true); false sets it without a message"
+    );
+
 const ifRev = z
     .number()
     .int()
@@ -92,33 +178,74 @@ const readFilters = {
             "the last worker: me (for an owner: every item an owner worked last), none, or a session id; several: any"
         ),
     ready: z.boolean().optional().describe("open or reopened, unclaimed, not blocked, no open item below it"),
-    blocked: z.boolean().optional().describe("an open item blocks it (a blocks link from it)"),
+    blocked: z
+        .boolean()
+        .optional()
+        .describe("an open item blocks it (a blocks link from it), or an MR, PR or ADO item does (block)"),
     createdAfter: z.string().optional().describe("created at or after this day or time (ISO)"),
     createdBefore: z.string().optional().describe("created before this day or time (ISO)"),
     createdBy: oneOrMany
         .optional()
         .describe("who created it: me, owner (any owner), agent (any agent) or a session id; several: any"),
+    waitingFor: oneOrMany
+        .optional()
+        .describe("whom it waits for, without case: any (every waiting item), none (no wait) or a who; several: any"),
+    waitingWhat: z.array(z.enum(WAIT_KINDS)).optional().describe("what it waits for: answer, review, decision, …"),
+    assignee: oneOrMany
+        .optional()
+        .describe(
+            "who should do it, without case: me, any (every assigned item), none (no assignee) or a name; several: any"
+        ),
+    // About a person (w_o3zg6wel): what a person mention opens.
+    about: oneOrMany
+        .optional()
+        .describe(
+            "a person, without case: given to them, for them, waiting for them, or named by @name in its text or a comment; me; several: any"
+        ),
+    // Snooze (w_5ijkz4x5).
+    snoozed: z
+        .enum(["hide", "show", "only"])
+        .optional()
+        .describe("hide (default): leave out items snoozed until a later day; show: list them too; only: only those"),
+    // Old waits (w_uaw57n2p): the list of the waits a nudge is about.
+    waitingDays: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe("only waits open at least this many days, e.g. 7 for the waits older than a week"),
 };
+
+/**
+ * What list matches (w_5spr2xrb): count takes the same filters, so a count counts the rows a list with them gives.
+ */
+const listMatch = {
+    project: z.string().optional().describe("the main checkout folder name"),
+    under: z.string().optional().describe("members of a handoff, or children of an item"),
+    deep: z.boolean().optional().describe("with under: every level below it"),
+    top: z.boolean().optional().describe("only the tops of the tree: no parent, in no handoff"),
+    q: z.string().optional().describe("words of the title or the body, or a part of a ref"),
+    spottedIn: z.string().optional().describe("items spotted during this handoff or one of its tasks"),
+    state: z.array(z.enum(ITEM_STATES)).optional(),
+    type: z.array(type).optional(),
+    severity: z.array(severity).optional(),
+    due: z.enum(["none", "any"]).optional().describe("none: only items with no due day; any: only items with one"),
+    start: z.enum(["none", "any"]).optional().describe("none: only items with no start day; any: only items with one"),
+    ...readFilters,
+};
+
+const pairingFilter = z.array(z.enum(PAIRING_STATES)).optional();
 
 export const workMethods = {
     list: defineMethod({
         name: "list",
         params: z.object({
-            project: z.string().optional().describe("the main checkout folder name"),
-            under: z.string().optional().describe("members of a handoff, or children of an item"),
-            deep: z.boolean().optional().describe("with under: every level below it"),
-            top: z.boolean().optional().describe("only the tops of the tree: no parent, in no handoff"),
-            q: z.string().optional().describe("words of the title or the body, or a part of a ref"),
-            spottedIn: z.string().optional().describe("items spotted during this handoff or one of its tasks"),
-            state: z.array(z.enum(ITEM_STATES)).optional(),
-            type: z.array(type).optional(),
-            severity: z.array(severity).optional(),
-            ...readFilters,
+            ...listMatch,
             fields: z
                 .array(z.string())
                 .optional()
                 .describe(
-                    "columns: ref,state,type,severity,worker,title,project,slot,parent,children,rank,due,tags,updated,created"
+                    "columns: ref,state,type,severity,worker,assignee,title,project,slot,parent,children,rank,due,tags,updated,created,waiting"
                 ),
             limit: z.number().int().positive().max(5000).optional(),
             after: z
@@ -134,17 +261,25 @@ export const workMethods = {
                 .describe(
                     "created (default): oldest first, paged by after; updated: the last change first, each row with updated; rank: the manual order; due: the nearest due day first"
                 ),
-            pairing: z
-                .array(z.enum(PAIRING_STATES))
-                .optional()
-                .describe(
-                    "only items with a connector pairing in one of these states; each row carries those pairings"
-                ),
+            pairing: pairingFilter.describe(
+                "only items with a connector pairing in one of these states; each row carries those pairings"
+            ),
         }),
         result: z.array(listRowSchema),
         resultName: `${reply}, data: { ref, state, type, severity?, worker?, title, project, slot?, updated?, pairings? }[]`,
         effect: "read",
-        doc: "List items, one short row each, no bodies.",
+        doc: "List items, one short row each, no bodies. count answers how many match the same filters.",
+    }),
+    count: defineMethod({
+        name: "count",
+        params: z.object({
+            ...listMatch,
+            pairing: pairingFilter.describe("only items with a connector pairing in one of these states"),
+        }),
+        result: countResultSchema,
+        resultName: `${reply}, data: { count }`,
+        effect: "read",
+        doc: "How many items list gives for the same filters, without reading the rows and without the 5000 rows a list page holds at most.",
     }),
     projects: defineMethod({
         name: "projects",
@@ -196,7 +331,7 @@ export const workMethods = {
             limit: z.number().int().positive().max(20000).optional(),
         }),
         result: outlineResultSchema,
-        resultName: `${reply}, data: { project?, nodes: { ref, state, type, title, project, key, above, via, depth, children, rollup: { total, open, states }, match, rank?, tags, for?, start?, due?, estimate?, updatedTs, createdTs, stateSinceTs, blockedBy, blocks, ready, hours? }[], truncated }`,
+        resultName: `${reply}, data: { project?, nodes: { ref, state, type, title, project, assignee?, key, above, via, depth, children, rollup: { total, open, states }, match, rank?, tags, for?, start?, due?, estimate?, updatedTs, createdTs, stateSinceTs, blockedBy, blocks, outsideBlockers?, ready, hours? }[], truncated }`,
         effect: "read",
         doc: "The whole tree of a project, of every project (one node of type project above each), or of one item: every level in order, each node with its depth, the counts below it, blockers and readiness.",
     }),
@@ -209,9 +344,34 @@ export const workMethods = {
             root: z.string().optional().describe("count this item and what is below it"),
         }),
         result: facetsSchema,
-        resultName: `${reply}, data: { projects, states, types, severities, tags: { tag, count }[], workers: { worker, count }[] }`,
+        resultName: `${reply}, data: { projects, states, types, severities, tags: { tag, count }[], workers: { worker, count }[], waiting, assignees }`,
         effect: "read",
         doc: "What the items of a project, or of one subtree, count per state, type, severity, tag and worker.",
+    }),
+    sessions: defineMethod({
+        name: "sessions",
+        params: z.object({
+            project: z
+                .string()
+                .optional()
+                .describe("only the sessions of this project: its items name them, or they ran in it"),
+            q: z.string().optional().describe("a part of the title, the session id, the harness or the project"),
+            live: z.boolean().optional().describe("only the sessions a live place answers for"),
+            hours: z
+                .number()
+                .int()
+                .positive()
+                .max(720)
+                .optional()
+                .describe(
+                    "how recent a session of the machine counts, and which ones are asked whether they live; default 24"
+                ),
+            limit: z.number().int().positive().max(500).optional().describe("default 100"),
+        }),
+        result: sessionsResultSchema,
+        resultName: `${reply}, data: { sessions: { sessionId, harness, harnessLabel, title, project, model, lastAt, live, items, projects }[], truncated }`,
+        effect: "read",
+        doc: "The agent sessions by name, live ones first: the ones the store names (worker, maker, assignee) and the machine's recent ones, each with its title (for a session T3 Code runs, the title of its T3 thread), project, model, last activity and whether a live place answers for it. Bounded: never the whole history.",
     }),
     changes: defineMethod({
         name: "changes",
@@ -229,7 +389,7 @@ export const workMethods = {
             limit: z.number().int().positive().max(500).optional().describe("default 100"),
         }),
         result: changesResultSchema,
-        resultName: `${reply}, data: { changes: { seq, ts, item, project, kind, actor, surface?, request?, summary, data? }[], head }`,
+        resultName: `${reply}, data: { changes: { seq, ts, item, project, kind, actor, surface?, request?, summary, data?, title?, toTitle?, session? }[], head }`,
         effect: "read",
         doc: "The journal across projects, newest first, with one summary line per change; head is the cursor for the next since.",
     }),
@@ -299,6 +459,7 @@ export const workMethods = {
             existedBefore: z.boolean().optional(),
             production: z.boolean().optional().describe("a live user can hit it"),
             during: z.string().optional().describe("the task or handoff you worked on; default: your live claim"),
+            ...planParams,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
@@ -329,6 +490,9 @@ export const workMethods = {
             severity: severity.optional(),
             ...spottedParams,
             ...planParams,
+            ...waitParams,
+            assignee: assigneeParam,
+            tell: tellParam,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
@@ -355,13 +519,16 @@ export const workMethods = {
             start: planParams.start.nullable().describe("the day the work starts, YYYY-MM-DD; --no-start clears it"),
             due: planParams.due.nullable().describe("the day it is due, YYYY-MM-DD; --no-due clears it"),
             estimate: planParams.estimate.nullable().describe("hours; --no-estimate clears it"),
+            ...waitPatch,
+            assignee: assigneePatch,
+            tell: tellParam,
             during: z.string().optional().describe("pair a spotted item with the task it was seen in"),
             ifRev,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
-        doc: "Change the type, severity, parent, owner, title, text, acceptance, tags, dates or fields of an item.",
+        doc: "Change the type, severity, parent, owner, title, text, acceptance, tags, dates, fields, wait or close check of an item.",
     }),
     move: defineMethod({
         name: "move",
@@ -430,22 +597,31 @@ export const workMethods = {
         name: "finish",
         params: z.object({
             ref,
-            proof: z.string().min(1).describe("the command, where it ran, the commit"),
+            proof: z.string().min(1).optional().describe(`${proofHelp}. Without it the finish refuses PROOF_REQUIRED`),
             commits: z.array(z.string()).optional(),
             ifRev,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
-        doc: "Finish an item with its proof; a task of a handoff is ticked there too. When the role rule refuses the finish and no override is given, the item waits for the owner as fixed.",
+        doc: "Finish an item with its proof (markdown, with MRs, commits and files as links); a task of a handoff is ticked there too. Without a proof it refuses PROOF_REQUIRED and names the item's close check. When the role rule refuses the finish and no override is given, the item waits for the owner as fixed.",
     }),
     confirm: defineMethod({
         name: "confirm",
-        params: z.object({ refs, ifRev }),
+        params: z.object({
+            refs,
+            note: z
+                .string()
+                .optional()
+                .describe(
+                    "what you checked before you confirmed, markdown; the journal keeps it with the confirm, and show and the web give it as the note of that close"
+                ),
+            ifRev,
+        }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
-        doc: "Confirm items that wait for the owner (state fixed): each becomes done and keeps the agent's proof. Reject one with reopen and the reason.",
+        doc: "Confirm items that wait for the owner (state fixed): each becomes done and keeps the agent's proof; --note says what you checked. Reject one with reopen and the reason.",
     }),
     drop: defineMethod({
         name: "drop",
@@ -490,6 +666,18 @@ export const workMethods = {
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
         doc: "Take back a comment: show marks it deleted with no text. Only its writer or the owner may; the journal keeps the text.",
+    }),
+    proofEdit: defineMethod({
+        name: "proofEdit",
+        params: z.object({
+            ref,
+            text: z.string().min(1).describe(`the new proof, ${proofHelp}`),
+            ifRev,
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Change the text of the proof of an item's newest finish. Only the session that finished it or the owner may; the journal keeps the old text.",
     }),
     point: defineMethod({
         name: "point",
@@ -637,11 +825,12 @@ export const workMethods = {
             from: refs,
             target: z.string().optional().describe("claude|codex|grok|copilot"),
             body: z.string().optional(),
+            ...taskPlanParams,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[], handoff }`,
         effect: "reversible",
-        doc: "Make a handoff from items: one write accepts them and adds them as its tasks.",
+        doc: "Make a handoff from items: one write accepts them and adds them as its tasks. --start, --due and --estimate go to each task that has none of its own.",
     }),
     tags: defineMethod({
         name: "tags",
@@ -701,7 +890,7 @@ export const workMethods = {
         result: uiGetResultSchema,
         resultName: `${reply}, data: { values: Record<key, { value, rev } | null> }`,
         effect: "read",
-        doc: "Durable UI state by key (web.settings, web.views, web.favorites, web.recents, work.templates), each value read up to its newest shape; null for a key nobody wrote.",
+        doc: "Durable UI state by key (web.settings, web.views, web.favorites, web.recents, web.searches, web.labels, work.templates), each value read up to its newest shape; null for a key nobody wrote.",
     }),
     uiSet: defineMethod({
         name: "uiSet",
@@ -721,6 +910,235 @@ export const workMethods = {
         resultName: `${reply}, data: { rev }`,
         effect: "reversible",
         doc: "Write one key of durable UI state. It makes no journal entry and starts no sync.",
+    }),
+    trigger: defineMethod({
+        name: "trigger",
+        params: z.object({
+            ref,
+            target: z
+                .string()
+                .min(1)
+                .describe(
+                    "what to watch: an MR or PR URL (or group/project!17, owner/repo#42), an ADO work item (URL or id), or a day YYYY-MM-DD[THH:mm]"
+                ),
+            kind: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    "the trigger kind (gitlab-mr, github-pr, ado-item, date); default: the kind that accepts the target"
+                ),
+            on: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    "the event: merged, approved, new-commit, closed, pipeline-passed, pipeline-failed, state-changed, state-is, reached; default the kind's first"
+                ),
+            arg: z
+                .string()
+                .min(1)
+                .optional()
+                .describe("the event's argument: the user of approved, the state of state-is"),
+            effect: z
+                .enum(TRIGGER_EFFECTS)
+                .optional()
+                .describe("ready (default): the firing clears the wait; note: it only tells the inbox"),
+            ifRev,
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Arm a one-shot trigger on an item: when the MR, PR, ADO item or day says so, it fires once, clears the item's wait (effect ready) and tells the inbox. The daemon task of triggers-install runs the checks.",
+    }),
+    untrigger: defineMethod({
+        name: "untrigger",
+        params: z.object({
+            ref,
+            id: z.string().min(1).describe("the trigger's id (r<n>), as show and triggers list it"),
+            ifRev,
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Remove a trigger from an item before it fires; the journal keeps it.",
+    }),
+    triggers: defineMethod({
+        name: "triggers",
+        params: z.object({
+            project: z.string().optional().describe("only the items of this project"),
+            item: z.string().optional().describe("only this item's triggers"),
+            failing: z.boolean().optional().describe("only triggers whose last check failed"),
+        }),
+        result: triggersResultSchema,
+        resultName: `${reply}, data: { rows: { item, project, title, def, label, url?, state: { lastCheckTs, nextCheckTs, failures, lastError } }[], kinds, scheduled, settings }`,
+        effect: "read",
+        doc: "The armed triggers with their last check, next check and last error, the trigger kinds with their events, whether the daemon task runs them, the machine's cadence, and its reminder settings.",
+    }),
+    triggersRun: defineMethod({
+        name: "triggersRun",
+        params: z.object({
+            item: z.string().optional().describe("only this item's triggers"),
+            force: z
+                .boolean()
+                .optional()
+                .describe("check now, also a trigger that is not due (never one that battery skips)"),
+        }),
+        result: triggerRunReportSchema,
+        resultName: `${reply}, data: { at, power, dryRun, checked, fired: { item, trigger, text }[], failed: { item, trigger, error }[], skipped: { reason, count }[] }`,
+        effect: "reversible",
+        reaches: ["user"],
+        doc: "One pass over the due triggers: each fires at most once, clears the wait and tells the inbox. The same pass tells the reminders of due days and old waits, each once (machine.reminders). --dry-run reads the forge and the clock and writes nothing, not even the run state.",
+    }),
+    triggersInstall: defineMethod({
+        name: "triggersInstall",
+        params: z.object({}),
+        result: triggersInstallResultSchema,
+        resultName: `${reply}, data: { task, installed, every, command }`,
+        effect: "reversible",
+        doc: "Install the daemon task work-triggers on this Mac: it runs triggersRun every 5 minutes, and until then a trigger fires only on a manual run. It writes the daemon config and replaces an older task of that name; triggersUninstall removes it. --dry-run names the task and writes nothing.",
+    }),
+    triggersUninstall: defineMethod({
+        name: "triggersUninstall",
+        params: z.object({}),
+        result: triggersUninstallResultSchema,
+        resultName: `${reply}, data: { task, installed, removed }`,
+        effect: "reversible",
+        doc: "Remove the daemon task work-triggers from this Mac: the trigger checks and the reminders stop here until triggersInstall puts it back, and the saved triggers stay. It writes the daemon config; a Mac without the task is left as it is. --dry-run says whether the task is installed and writes nothing.",
+    }),
+    machineSet: defineMethod({
+        name: "machineSet",
+        params: z.object({
+            path: z.enum(MACHINE_SETTING_PATHS).describe("the setting, under machine. in the machine file"),
+            value: machineSettingValueSchema
+                .nullable()
+                .describe("the new value; null removes the key, so the built-in default applies"),
+        }),
+        result: machineSetResultSchema,
+        resultName: `${reply}, data: { path, from, to, file }`,
+        effect: "reversible",
+        doc: "Set one setting of this Mac in the machine file (~/.genesis-tools/work/config.json): triggers.everyMinutes and triggers.batteryEveryMinutes (5 to 1440 minutes), triggers.onBattery (normal, slow or skip), reminders.due.enabled, reminders.due.hour (0 to 23), reminders.wait.enabled, reminders.wait.afterDays (1 to 365). The same writer and bounds as the CLI's config set of machine.<path>; a value out of bounds is refused with CONFIG_REFUSED and nothing is written. machineSet with the reply's from undoes it.",
+    }),
+    // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger that clears it then.
+    snooze: defineMethod({
+        name: "snooze",
+        params: z.object({
+            ref,
+            until: z
+                .string()
+                .min(1)
+                .describe("the local day it comes back, YYYY-MM-DD (or a local time YYYY-MM-DDTHH:mm)"),
+            note: z.string().optional().describe("why it waits until then"),
+            ifRev,
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: 'Put an item away until a day: a wait on "me" with that day (waitingFor.until) and a date trigger that clears the wait then. list and outline leave it out until the day (--snoozed show lists it); READY leaves it out until the trigger fires. An item that waits for somebody refuses it; a second snooze moves the day.',
+    }),
+    unsnooze: defineMethod({
+        name: "unsnooze",
+        params: z.object({ ref, ifRev }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "End a snooze now: its wait and its date trigger go. A real wait stays (NOT_SNOOZED).",
+    }),
+    // Outside blockers (w_v164gb6b): an MR, a PR or an ADO item that blocks an item until it merges or closes.
+    block: defineMethod({
+        name: "block",
+        params: z.object({
+            ref,
+            target: z
+                .string()
+                .min(1)
+                .describe(
+                    "what blocks it: an MR or PR URL (or group/project!17, owner/repo#42), an ADO work item (URL or id), or any text that only unblock clears"
+                ),
+            kind: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    "the trigger kind (gitlab-mr, github-pr, ado-item); default: the kind that accepts the target"
+                ),
+            on: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    "the one event that clears it; default merged and closed (ADO needs --on state-is --arg Closed)"
+                ),
+            arg: z.string().min(1).optional().describe("the event's argument: the state of state-is"),
+            note: z.string().optional().describe("why it blocks the item"),
+            ifRev,
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Record an MR, a PR or an ADO work item that blocks an item (fields.blockers). READY and --blocked count it, and outline nodes carry outsideBlockers. A trigger (effect note) per event clears it when the MR or PR merges or closes; a target no kind reads stays until unblock.",
+    }),
+    unblock: defineMethod({
+        name: "unblock",
+        params: z.object({
+            ref,
+            blocker: z.string().min(1).describe("the outside blocker: its id (b12), its target or its label"),
+            ifRev,
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Remove an outside blocker now, with the triggers it armed.",
+    }),
+    // Sprints (w_jdvvcrif): a named span of local days per project; the current one is the band the UI draws.
+    sprints: defineMethod({
+        name: "sprints",
+        params: z.object({
+            project: z.string().min(1).optional().describe("only this project's sprints; default every project"),
+            projects: oneOrMany.optional().describe("any of these projects"),
+            current: z.boolean().optional().describe("only the sprint that holds today: at most one per project"),
+        }),
+        result: sprintsResultSchema,
+        resultName: `${reply}, data: { today, sprints: { id, project, name, start, end, current, createdTs, updatedTs }[] }`,
+        effect: "read",
+        doc: "The sprints by project and first day; current marks the one that holds today (local). Within a project no two sprints share a day, so --current gives one per project or none.",
+    }),
+    sprintSet: defineMethod({
+        name: "sprintSet",
+        params: z.object({
+            name: z
+                .string()
+                .min(1)
+                .optional()
+                .describe("the sprint's name; a sprint of the project with this name (without case) is changed"),
+            id: z
+                .string()
+                .min(1)
+                .optional()
+                .describe("the sprint to change (s_…): rename it, move its days or its project"),
+            project: z.string().min(1).optional().describe("its project; default the project of this folder"),
+            start: z.string().optional().describe("the first day, YYYY-MM-DD"),
+            end: z.string().optional().describe("the last day, YYYY-MM-DD; the sprint holds it"),
+        }),
+        result: sprintSetResultSchema,
+        resultName: `${reply}, data: { sprint: { id, project, name, start, end, current, createdTs, updatedTs } }`,
+        effect: "reversible",
+        doc: "Create a sprint (a name, --start and --end), or change one by its name or --id. A sprint that shares a day with another sprint of the project is refused (SPRINT_OVERLAP). Items are not changed.",
+    }),
+    sprintDelete: defineMethod({
+        name: "sprintDelete",
+        params: z.object({
+            sprint: z.string().min(1).describe("the sprint: its id (s_…), or its name in the project"),
+            project: z
+                .string()
+                .min(1)
+                .optional()
+                .describe("the project of a sprint named by name; default this folder's"),
+        }),
+        result: sprintDeleteResultSchema,
+        resultName: `${reply}, data: { sprint: { id, project, name, start, end, current, createdTs, updatedTs } }`,
+        effect: "reversible",
+        doc: "Delete a sprint; sprintSet makes it again. Items are not changed.",
     }),
     batch: defineMethod({
         name: "batch",
@@ -785,9 +1203,22 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     uiSet: ["key", "value"],
     commentEdit: ["ref", "comment", "text"],
     commentDelete: ["ref", "comment"],
+    proofEdit: ["ref", "text"],
     point: ["ref", "kind", "target"],
     unpoint: ["ref", "kind", "target"],
     watch: ["ref"],
     tagRename: ["from", "to"],
     tagDelete: ["name"],
+    trigger: ["ref", "target"],
+    untrigger: ["ref", "id"],
+    // Snooze (w_5ijkz4x5).
+    snooze: ["ref"],
+    unsnooze: ["ref"],
+    // Outside blockers (w_v164gb6b).
+    block: ["ref", "target"],
+    unblock: ["ref", "blocker"],
+    // Sprints (w_jdvvcrif).
+    sprintSet: ["name"],
+    sprintDelete: ["sprint"],
+    machineSet: ["path", "value"],
 };

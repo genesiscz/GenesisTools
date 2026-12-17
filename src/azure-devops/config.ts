@@ -2,23 +2,20 @@
  * Azure DevOps CLI - Configuration loading and management
  */
 
-import { readFileSync } from "node:fs";
 import {
     azureDataDir,
     CONFIG_ENV_VAR,
     CONFIG_FLAG,
     ConfigPathError,
     type ConfigPathInput,
-    configPathSourceLabel,
     explicitConfigPath,
     resolveConfigPath,
 } from "@app/azure-devops/lib/config-path";
 import type { AzureConfig, AzureConfigWithTimeLog, TimeLogUser } from "@app/azure-devops/types";
+import { azureConfigInput, readAzureConfigFile } from "@genesiscz/utils/azure-devops/config-file";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { env } from "@genesiscz/utils/env";
 import { formatRelativeTime } from "@genesiscz/utils/format";
-import { SafeJSON } from "@genesiscz/utils/json";
-import { logger, out } from "@genesiscz/utils/logger";
+import { out } from "@genesiscz/utils/logger";
 
 export function getRelativeTime(date: Date): string {
     return formatRelativeTime(date, { rounding: "round" });
@@ -32,12 +29,7 @@ export function setConfigFlag(value: string | undefined): void {
 }
 
 function activeConfigInput(): ConfigPathInput {
-    return {
-        flag: configFlag,
-        envValue: env.paths.getAzureDevopsConfig(),
-        searchFrom: env.paths.getClarityProjectCwd(),
-        cwd: process.cwd(),
-    };
+    return azureConfigInput(configFlag);
 }
 
 /**
@@ -85,27 +77,7 @@ export function extractOrgName(orgUrl: string): string | null {
  * Load config from file or return null if not found.
  */
 export function loadConfig(): AzureConfig | null {
-    const found = resolveConfigPath(activeConfigInput());
-
-    if (!found) {
-        return null;
-    }
-
-    try {
-        return SafeJSON.parse(readFileSync(found.path, "utf-8"));
-    } catch (error) {
-        if (found.source === "search") {
-            // A searched file is optional, so it falls through to "no configuration", but the reason must not vanish.
-            logger.warn({ err: error, path: found.path }, "azure-devops: found config cannot be parsed, ignoring it");
-            return null;
-        }
-
-        const reason = error instanceof Error ? error.message : String(error);
-
-        throw new ConfigPathError(
-            `Azure DevOps config cannot be parsed: ${found.path} (from ${configPathSourceLabel(found.source)}): ${reason}`
-        );
-    }
+    return readAzureConfigFile<AzureConfig>(activeConfigInput());
 }
 
 function loadConfigOrExit(): AzureConfig | null {

@@ -1,11 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { isOwnRequest, WorkCallError } from "@app/work/ui/lib/api";
-import { workKeys, writeWork } from "@app/work/ui/lib/hooks";
-import { applyWorkChange } from "@app/work/ui/lib/live";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { failureWords, readErrorWords, refusalWords } from "@app/work/ui/components/Failure";
+import { globalNotices, type NoticeConfig, noticeSummary, overrideWords } from "@app/work/ui/features/settings/notice";
+import { isOwnRequest, WorkCallError, WorkOfflineError } from "@app/work/ui/lib/api";
+import { formatDate } from "@app/work/ui/lib/dates";
+import { notifyRestoreParams, planUndo, workKeys, workQuery, workQueryClient, writeWork } from "@app/work/ui/lib/hooks";
+import { applyWorkChange, pacedCall } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { retag, typedTags } from "@app/work/ui/lib/tags";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { makeTempDir } from "@genesiscz/utils/paths";
+import { workMethods } from "@genesiscz/utils/work/api";
 import type { ItemState } from "@genesiscz/utils/work/model/vocab";
+import { setWorkNotifyConfig } from "@genesiscz/utils/work/rules/load";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import { QueryClient } from "@tanstack/react-query";
 
@@ -169,6 +177,23 @@ describe("a write through the web door", () => {
         expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     });
 
+    test("the undo of a reorder puts the item back under its parent, read the way the outline names it (X-01)", async () => {
+        const { client, key } = seeded();
+        // A real outline names a row's parent by `above` and `via`; its rows carry no `parent` field.
+        const outline = client.getQueryData(key) as OutlineResult;
+        client.setQueryData(key, { ...outline, nodes: outline.nodes.map(({ parent: _parent, ...rest }) => rest) });
+        const plan = await planUndo(
+            client,
+            "move",
+            { ref: "w_a2", parent: "w_a", before: "w_a1" },
+            { project: "demo" }
+        );
+        const entry = plan?.({ data: {} });
+        answer({ v: 1, verb: "move", ok: true, data: { items: [] }, diagnostics: [], next: [] });
+        await entry?.undo();
+        expect(sent.at(-1)?.body.params).toEqual({ ref: "w_a2", parent: "w_a", after: "w_a1" });
+    });
+
     test("a refused move puts the old rows back and throws the store's diagnostic", async () => {
         const { client, key } = seeded();
         const before = client.getQueryData(key) as OutlineResult;
@@ -216,6 +241,25 @@ describe("a write through the web door", () => {
         expect(sent.at(-1)?.body.call.request).toBeUndefined();
     });
 
+    test("a paced call runs at once, keeps one call made inside its time and runs it when the time is over", async () => {
+        let runs = 0;
+        const paced = pacedCall(() => {
+            runs += 1;
+        }, 20);
+
+        paced.call();
+        paced.call();
+        paced.call();
+        expect(runs).toBe(1);
+        await Bun.sleep(150);
+        expect(runs).toBe(2);
+        paced.call();
+        paced.call();
+        paced.cancel();
+        await Bun.sleep(150);
+        expect(runs).toBe(3);
+    });
+
     test("the live link drops the echo of this tab's write and marks the rest stale by item", async () => {
         const { client, key } = seeded();
         const shown = workKeys.method("show", { ref: "w_a2" });
@@ -240,6 +284,85 @@ describe("a write through the web door", () => {
     });
 });
 
+describe("a read that fails again (Y-01)", () => {
+    const realFetch = globalThis.fetch;
+
+    afterEach(() => {
+        globalThis.fetch = realFetch;
+    });
+
+    test("keeps the rows of its last read, and its line says from when without claiming more", async () => {
+        const client = workQueryClient();
+        const query = workQuery("outline", { project: "demo" });
+        const key = workKeys.method("outline", { project: "demo" });
+        client.setQueryData(key, sample());
+        const readAt = client.getQueryState(key)?.dataUpdatedAt ?? 0;
+        globalThis.fetch = Object.assign(
+            async () => {
+                throw new TypeError("Failed to fetch");
+            },
+            { preconnect: realFetch.preconnect }
+        );
+
+        await expect(client.fetchQuery({ ...query, staleTime: 0, retry: false })).rejects.toBeInstanceOf(
+            WorkOfflineError
+        );
+
+        const state = client.getQueryState(key);
+        expect(state?.status).toBe("error");
+        expect(client.getQueryData<OutlineResult>(key)).toEqual(sample());
+        expect(state?.dataUpdatedAt).toBe(readAt);
+        expect(readErrorWords({ what: "The items", error: state?.error, kept: true, keptAt: readAt })).toEqual({
+            lead: `The items could not be read again; this is from ${formatDate(new Date(readAt).toISOString(), "dayTime")}.`,
+            detail: "The dashboard server cannot be reached.",
+        });
+        // With nothing read yet, no line says that the screen kept anything.
+        expect(readErrorWords({ what: "The items", error: state?.error })).toEqual({
+            lead: "The items could not be read.",
+            detail: "The dashboard server cannot be reached.",
+        });
+        expect(readErrorWords({ error: state?.error }).lead).toBe("Not read: the dashboard server cannot be reached.");
+        expect(readErrorWords({ error: state?.error, kept: true })).toEqual({
+            lead: "Not read again; this is from the last read.",
+            detail: "The dashboard server cannot be reached.",
+        });
+    });
+});
+
+describe("the words of a failed write (Y-04)", () => {
+    test("say Not saved once, and promise kept words only where something was typed", () => {
+        const offline = new WorkOfflineError("edit", "write", new TypeError("Failed to fetch"));
+        const dropped = `Not saved: "Backup restore drill" keeps its due day. ${refusalWords(offline)}`;
+
+        expect(dropped).toBe(
+            'Not saved: "Backup restore drill" keeps its due day. The dashboard server cannot be reached.'
+        );
+        expect(failureWords(offline)).toBe(
+            "Not saved: the dashboard server cannot be reached. What you typed stays here; try again when it is back."
+        );
+        expect(failureWords(offline, "saved", false)).toBe(
+            "Not saved: the dashboard server cannot be reached. Try again when it is back."
+        );
+        expect(
+            refusalWords(new WorkCallError("edit", [{ code: "x", severity: "error", message: "It is closed." }]))
+        ).toBe("It is closed.");
+    });
+});
+
+describe("pages and the shell (Y-03)", () => {
+    test("no page is split into a chunk that the first click fetches from the server", () => {
+        const routes = join(import.meta.dir, "..", "routes");
+        const split = readdirSync(routes)
+            .filter((name) => name.endsWith(".tsx"))
+            .filter((name) => {
+                const text = readFileSync(join(routes, name), "utf8");
+                return text.includes("createFileRoute(") && !text.includes("codeSplitGroupings: []");
+            });
+
+        expect(split).toEqual([]);
+    });
+});
+
 describe("bulk tags", () => {
     test("reads typed tags once each and names a change only when the list changes", () => {
         expect(typedTags(" ui, release ,ui,, ")).toEqual(["ui", "release"]);
@@ -247,5 +370,100 @@ describe("bulk tags", () => {
         expect(retag(["ui", "release"], ["ui"], "add")).toBeUndefined();
         expect(retag(["ui", "release"], ["ui", "docs"], "remove")).toEqual(["release"]);
         expect(retag(["release"], ["ui"], "remove")).toBeUndefined();
+    });
+});
+
+describe("notice levels on the settings page (w_5lsrxr8m)", () => {
+    const config: NoticeConfig = {
+        project: "demo",
+        rows: [
+            {
+                type: "bug",
+                notify: [
+                    {
+                        action: "due",
+                        resolved: { level: "banner", from: "config.project" },
+                        editor: {
+                            builtInLevel: "inbox",
+                            layers: [
+                                { layer: "default", value: "inbox" },
+                                { layer: "config.global", value: "inbox" },
+                                { layer: "config.project", value: "banner" },
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                type: "task",
+                notify: [
+                    {
+                        action: "due",
+                        resolved: { level: "off", from: "config.global" },
+                        editor: {
+                            builtInLevel: "inbox",
+                            layers: [
+                                { layer: "default", value: "inbox" },
+                                { layer: "config.global", value: "off" },
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                type: "idea",
+                notify: [
+                    {
+                        action: "due",
+                        resolved: { level: "inbox", from: "default" },
+                        editor: {
+                            builtInLevel: "inbox",
+                            layers: [{ layer: "default", value: "inbox" }, { layer: "config.global" }],
+                        },
+                    },
+                ],
+            },
+        ],
+    };
+
+    test("a level that differs by type shows as mixed, and a project rule that wins is named", () => {
+        const notices = globalNotices(config, "due");
+        expect(notices.map((notice) => [notice.type, notice.level])).toEqual([
+            ["bug", "inbox"],
+            ["task", "off"],
+            ["idea", "inbox"],
+        ]);
+        expect(noticeSummary(notices)).toEqual({
+            level: undefined,
+            words: "Mixed: off for task; inbox for every other type.",
+        });
+        expect(overrideWords(config.project, notices)).toBe("In demo, bug gets banner from its own rules.");
+        expect(noticeSummary(notices.filter((notice) => notice.type !== "task")).level).toBe("inbox");
+        expect(globalNotices(config, "triggered")).toEqual([]);
+    });
+
+    test("undo of a global notice write sends a restore the method table takes, and the file is as before", async () => {
+        const configPath = join(makeTempDir("work-notice-undo-"), "config.json");
+        writeFileSync(
+            configPath,
+            SafeJSON.stringify({ version: 2, global: { rules: { notify: { bug: { due: "off" } } } } })
+        );
+        const stored = () => SafeJSON.parse(readFileSync(configPath, "utf8"), { strict: true });
+        const before = stored();
+        const params = { scope: "global", notify: { type: "*", action: "due", level: "banner" } } as const;
+        const written = await setWorkNotifyConfig({ configPath, ...params });
+
+        if (!written.ok) {
+            throw new Error(written.problem);
+        }
+
+        expect(written.changed.length).toBeGreaterThan(1);
+        const back = workMethods.configSet.params.parse(notifyRestoreParams(params, written));
+        expect(back.restore?.every((cell) => cell.action === "due")).toBe(true);
+        expect(await setWorkNotifyConfig({ configPath, ...back })).toMatchObject({ ok: true });
+        // The restore removes each cell the write added and each type object it leaves empty, so the file is exact.
+        expect(stored()).toStrictEqual(before);
+        // A write that changed nothing has no undo.
+        expect(notifyRestoreParams(params, { changed: [], file: configPath })).toBeUndefined();
     });
 });

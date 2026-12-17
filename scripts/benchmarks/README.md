@@ -44,6 +44,11 @@ re-deriving how it was produced.
   it; `--dump` writes the snapshot for a parity diff between two commits) and `roster-read.ts` (one widget roster read,
   CPU per read over reads spaced so a live session appends between them). Both, and `prefix-mark.ts`, take
   `--record-run "<the change>"`, which appends the run to the baseline's history ([`baselines/`](baselines/README.md)).
+- [`pre-push/`](pre-push/) — `pushed-tip.ts`: what the pre-push hook pays to check the pushed commit in a kept clone
+  instead of the files on disk (`--arms setup`: the clean-checkout test, a worktree, a new clone and a moved clone;
+  `--arms typecheck`: the typecheck in the clone against the same in a checkout).
+- [`placeholder-check/`](placeholder-check/) — `scan.ts`: one `scripts/ci/placeholder-check.sh` run on this checkout with the
+  developer's needle list, the folded scan against one pattern per needle. It fails when the two reports differ.
 - [`hub/`](hub/) — `big-session.ts`: what one very large session costs the hub. It answers the calls a selection
   sends (the transcript's last page, sub-agents, the Changes pane, decisions, the agents list, usage rows) through the
   resident server's doors, each in a fresh process (`big-session-child.ts`). `*.stallMs` and `together.maxStallMs`

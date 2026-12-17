@@ -37,7 +37,9 @@
     color: var(--muted-foreground);
 }
 
+/* Drawn at 16 px; its hit area takes the row's 32 px height and 4 px on each side. */
 .toggle {
+    position: relative;
     display: inline-grid;
     flex: none;
     place-items: center;
@@ -45,6 +47,12 @@
     height: 1rem;
     border-radius: 0.25rem;
     color: var(--muted-foreground);
+}
+
+.toggle::after {
+    content: "";
+    position: absolute;
+    inset: -0.5rem -0.25rem;
 }
 
 .toggle:hover {
@@ -180,10 +188,6 @@
 
 .tip.tip {
     z-index: 7;
-}
-
-.date[data-late] {
-    color: var(--work-tone-danger);
 }
 
 .date[data-conflict] {
@@ -369,4 +373,29 @@
     .toggle svg {
         transition: none;
     }
+}
+
+/* The sprint that holds today (w_jdvvcrif): a quiet wash over its days behind the bars, and a strip under its days in
+   the scale, so the present sprint reads at a glance without covering a tick or the Today pill. */
+.sprintBand {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: calc(var(--len) * var(--gt-scale) * 1px);
+    transform: translateX(calc(var(--d) * var(--gt-scale) * 1px));
+    border-inline: 1px dashed color-mix(in oklab, var(--arc-accent) 45%, transparent);
+    background: color-mix(in oklab, var(--arc-accent) 6%, transparent);
+    pointer-events: none;
+}
+
+.sprintStrip {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+    width: calc(var(--len) * var(--gt-scale) * 1px);
+    transform: translateX(calc(var(--d) * var(--gt-scale) * 1px));
+    border-radius: 2px 2px 0 0;
+    background: color-mix(in oklab, var(--arc-accent) 70%, transparent);
 }

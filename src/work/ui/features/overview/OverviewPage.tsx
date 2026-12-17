@@ -1,28 +1,31 @@
-import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { EventTime } from "@app/work/ui/components/EventTime";
+import { failedReads, ReadError } from "@app/work/ui/components/Failure";
+import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
+import { LoadingRows } from "@app/work/ui/components/notes";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
-import { CHANGE_BUCKET_FACE, type Digest, digestOf } from "@app/work/ui/features/activity/activity-model";
-import { useSeenCursor } from "@app/work/ui/features/activity/seen";
+import { TimeCell } from "@app/work/ui/components/TimeCell";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
+import { BlockGrid } from "@app/work/ui/features/blocks";
 import { WatchedBlock } from "@app/work/ui/features/comments/WatchedBlock";
 import { CreateAction } from "@app/work/ui/features/create";
-import { RecentPlaces } from "@app/work/ui/features/views/ViewsSidebar";
-import { dayKey, formatDate } from "@app/work/ui/lib/dates";
+import { dayKey } from "@app/work/ui/lib/dates";
 import { workQuery } from "@app/work/ui/lib/hooks";
+import { labelWords } from "@app/work/ui/lib/labels";
 import type { WorkSearch } from "@app/work/ui/lib/search";
-import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
-import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
+import { toneClass } from "@app/work/ui/lib/vocab";
+import { formatCount } from "@genesiscz/utils/format";
 import { Progress } from "@genesiscz/utils/ui/arc/progress/progress";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
-import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/vitrinka/atoms/popover";
 import { EmptyState } from "@genesiscz/utils/ui/vitrinka/layout/empty-state";
+import { ITEM_STATES, isOneOf } from "@genesiscz/utils/work/model/vocab";
 import type { TriageGroup } from "@genesiscz/utils/work/read";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { FolderKanban, Link2Off } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { ChevronDown, FolderKanban, Link2Off } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import {
-    ATTENTION_LABEL,
-    ATTENTION_ORDER,
-    type AttentionKind,
     type AttentionLine,
     addDaysToKey,
     attentionCounts,
@@ -52,10 +55,8 @@ import {
 const EPICS_SHOWN = 4;
 const ACTIVE_SHOWN = 3;
 const ISSUES_SHOWN = 3;
-const ATTENTION_SHOWN = 10;
 const ACTIVE_LIMIT = 2000;
 const OUTLINE_LIMIT = 20000;
-const DIGEST_LIMIT = 500;
 const NO_LINES: ItemLine[] = [];
 
 /** Every active item, one short row each: the overview shows them per project and counts them in its head. */
@@ -82,15 +83,15 @@ function triageQuery(project: string) {
     return workQuery("triage", { project }, { project });
 }
 
-/** "now", "5 min ago", "yesterday", then the day: the dashboard's one relative date (W1-37). */
-function age(iso: string | undefined): string {
-    return iso === undefined ? "" : formatDate(iso, "relative");
-}
-
-/** What needs the owner: what is late or blocked across projects, what changed since the last look, the projects
-    with their numbers, then per project its triage, open epics, active work and broken pairings. */
+/**
+ * What needs the owner: the counts, then the blocks the setting names (by default what is late or blocked, what changed
+ * since the last look, what waits for the owner, what was opened last), what the owner watches, the projects with
+ * their numbers, then per project its triage, open epics, active work and broken pairings.
+ */
 export function OverviewPage() {
     const projects = useQuery(workQuery("projects", {}));
+    const { settings } = useWorkSettings();
+    const navigate = useNavigate();
     const items = useQuery(activeQuery());
     const broken = useQuery(brokenPairingsQuery());
     const outline = useQuery(openOutlineQuery());
@@ -110,8 +111,8 @@ export function OverviewPage() {
         return <LoadingRows />;
     }
 
-    if (projects.isError) {
-        return <ErrorNote error={projects.error} />;
+    if (projects.isError && projects.data === undefined) {
+        return <ReadError error={projects.error} onRetry={() => void projects.refetch()} />;
     }
 
     if (projects.data.length === 0) {
@@ -127,17 +128,29 @@ export function OverviewPage() {
         );
     }
 
+    // One line for the page's own reads (Z-01): which of the three failed is no help to a person; from when is.
+    const pageRead = failedReads([items, broken, outline]);
+
     return (
         <div className="flex flex-col" data-overview>
             <OverviewHead projects={projects.data} active={active} attention={attention} today={today} />
-            {items.isError && <ErrorNote error={items.error} />}
-            {broken.isError && <ErrorNote error={broken.error} />}
-            {outline.isError && <ErrorNote error={outline.error} />}
-            <AttentionBlock lines={attention} truncated={outline.data?.truncated === true} />
-            <DigestBlock />
-            <Section id="recent-places" title="Recent">
-                <RecentPlaces />
-            </Section>
+            {pageRead !== undefined && <ReadError what="The overview" read={pageRead} />}
+            {settings.blocks.overview.length > 0 && (
+                <div className="border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] pt-2 pb-4">
+                    <BlockGrid
+                        ids={settings.blocks.overview}
+                        onOpenItem={(ref) => void navigate({ to: "/item/$ref", params: { ref } })}
+                    />
+                    <Link
+                        to="/settings"
+                        hash="setting-blocks-overview"
+                        className="work-link mt-2 inline-flex px-0 py-0 text-xs"
+                        title="Choose the lists of the overview and their order in the settings"
+                    >
+                        Choose the lists of this page
+                    </Link>
+                </div>
+            )}
             <WatchedBlock />
             <ProjectsIndex rows={stats} />
             {projects.data.map((project) => (
@@ -167,14 +180,14 @@ function OverviewHead({ projects, active: byProject, attention, today }: Overvie
         combine: (results) => ({
             pending: results.some((result) => result.isPending),
             total: results.reduce((sum, result) => sum + (result.data?.length ?? 0), 0),
-            projects: projects.filter((_, index) => (results[index]?.data?.length ?? 0) > 0),
+            projects: projects
+                .map((project, index) => ({ project, count: results[index]?.data?.length ?? 0 }))
+                .filter((entry) => entry.count > 0),
         }),
     });
     const active =
         byProject === undefined ? undefined : [...byProject.values()].reduce((n, list) => n + list.length, 0);
     const counts = attention === undefined ? undefined : attentionCounts(attention);
-    const onlyTriage = triage.projects.length === 1 ? triage.projects[0] : undefined;
-
     return (
         <header className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] pb-3">
             <h1 className="text-base font-medium">What needs you</h1>
@@ -184,16 +197,8 @@ function OverviewHead({ projects, active: byProject, attention, today }: Overvie
             >
                 {triage.pending ? (
                     "Counting what waits for triage"
-                ) : onlyTriage !== undefined ? (
-                    <Link to="/p/$project/triage" params={{ project: onlyTriage }} className="work-link inline py-0">
-                        <span className="work-count text-foreground">{triage.total}</span> to triage in {onlyTriage}
-                    </Link>
                 ) : (
-                    <a href="#projects-index" className="work-link inline py-0">
-                        <span className="work-count text-foreground">{triage.total}</span> to triage in{" "}
-                        <span className="work-count text-foreground">{triage.projects.length}</span>{" "}
-                        {triage.projects.length === 1 ? "project" : "projects"}
-                    </a>
+                    <TriageCount total={triage.total} projects={triage.projects} />
                 )}
                 {active !== undefined && (
                     <Link to="/all" search={{ state: ["active"] }} className="work-link inline py-0">
@@ -220,16 +225,67 @@ function OverviewHead({ projects, active: byProject, attention, today }: Overvie
                 )}
                 {counts !== undefined && counts.critical > 0 && (
                     <Link to="/all" search={{ severity: ["critical"] }} className="work-link inline py-0">
+                        <LabelIcon kind="severity" value="critical" className="me-1 inline size-3 align-[-0.125em]" />
                         <span className="work-count text-foreground">{counts.critical}</span> critical
                     </Link>
                 )}
                 {counts !== undefined && counts.blocked > 0 && (
-                    <a href="#needs" className="work-link inline py-0">
+                    <Link to="/all" search={{ blocked: true }} className="work-link inline py-0">
                         <span className="work-count text-foreground">{counts.blocked}</span> blocked
-                    </a>
+                    </Link>
                 )}
             </p>
         </header>
+    );
+}
+
+/**
+ * "N to triage in M projects" opens what it counts (principle 17): the triage of the one project, or the list of the
+ * projects that have something to triage, each a link to its triage page.
+ */
+function TriageCount({ total, projects }: { total: number; projects: readonly { project: string; count: number }[] }) {
+    const only = projects.length === 1 ? projects[0] : undefined;
+
+    if (projects.length === 0) {
+        return <span>Nothing to triage</span>;
+    }
+
+    if (only !== undefined) {
+        return (
+            <Link to="/p/$project/triage" params={{ project: only.project }} className="work-link inline py-0">
+                <span className="work-count text-foreground">{total}</span> to triage in {only.project}
+            </Link>
+        );
+    }
+
+    return (
+        <Popover>
+            <PopoverTrigger asChild>
+                <button type="button" className="work-link inline-flex items-baseline gap-1 py-0" data-triage-projects>
+                    <span className="work-count text-foreground">{total}</span> to triage in
+                    <span className="work-count text-foreground">{projects.length}</span> projects
+                    <ChevronDown aria-hidden="true" className="size-3 self-center" />
+                </button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-72 p-1">
+                <ul className="m-0 flex list-none flex-col p-0" aria-label="Projects with items to triage">
+                    {projects.map(({ project, count }) => (
+                        <li key={project}>
+                            <Link
+                                to="/p/$project/triage"
+                                params={{ project }}
+                                className="work-row work-side-link rounded-md border-0"
+                                title={`Triage ${project}`}
+                            >
+                                <LabelIcon kind="project" value={project} />
+                                <span className="work-row-title">{project}</span>
+                                <span className="work-count ms-auto">{count} to triage</span>
+                            </Link>
+                        </li>
+                    ))}
+                </ul>
+            </PopoverContent>
+        </Popover>
     );
 }
 
@@ -257,234 +313,12 @@ function Section({
     );
 }
 
-/** Late, due this week, Critical or blocked work across projects, most urgent first (W3-38). */
-function AttentionBlock({ lines, truncated }: { lines?: AttentionLine[]; truncated: boolean }) {
-    const [only, setOnly] = useState<AttentionKind | undefined>(undefined);
-    const [all, setAll] = useState(false);
-
-    if (lines === undefined) {
-        return (
-            <Section id="needs" title="Late, due soon, critical or blocked">
-                <ProjectLoading />
-            </Section>
-        );
-    }
-
-    const counts = attentionCounts(lines);
-    const shown = only === undefined ? lines : lines.filter((line) => line.kinds.includes(only));
-    const visible = all ? shown : shown.slice(0, ATTENTION_SHOWN);
-
-    return (
-        <Section
-            id="needs"
-            title="Late, due soon, critical or blocked"
-            aside={
-                lines.length > 0 && (
-                    <span
-                        className="flex flex-wrap items-center gap-1 text-[0.75rem]"
-                        role="group"
-                        aria-label="Show only"
-                    >
-                        {ATTENTION_ORDER.filter((kind) => counts[kind] > 0).map((kind) => (
-                            <button
-                                key={kind}
-                                type="button"
-                                aria-pressed={only === kind}
-                                className={cn(
-                                    "rounded-sm px-1.5 py-0.5 text-muted-foreground hover:text-foreground",
-                                    only === kind && "bg-[var(--accent)] text-foreground"
-                                )}
-                                onClick={() => setOnly(only === kind ? undefined : kind)}
-                                data-attention-filter={kind}
-                            >
-                                <span className="work-count">{counts[kind]}</span> {ATTENTION_LABEL[kind].toLowerCase()}
-                            </button>
-                        ))}
-                    </span>
-                )
-            }
-        >
-            {truncated && (
-                <p className="px-[var(--work-pad-x)] text-[0.75rem] work-tone-warn">
-                    The store holds more open items than one read returns, so this list may miss some.
-                </p>
-            )}
-            {lines.length === 0 ? (
-                <p className="px-[var(--work-pad-x)] text-[0.8125rem] text-muted-foreground">
-                    Nothing is late, due this week, critical or blocked.
-                </p>
-            ) : (
-                <div className="work-rows">
-                    {visible.map((line) => (
-                        <AttentionRow key={line.ref} line={line} />
-                    ))}
-                    {shown.length > ATTENTION_SHOWN && (
-                        <button type="button" className="work-link px-[var(--work-pad-x)]" onClick={() => setAll(!all)}>
-                            {all ? "Show fewer" : `Show all ${shown.length}`}
-                        </button>
-                    )}
-                </div>
-            )}
-        </Section>
-    );
-}
-
-function TypeGlyph({ type }: { type: string }) {
-    const face = typeFace(type);
-    const Icon = face.icon;
-    return (
-        <span className="work-glyph" title={face.label}>
-            <Icon className={cn("size-3.5", toneClass(face.tone))} />
-        </span>
-    );
-}
-
-function reasonText(line: AttentionLine, kind: AttentionKind): string {
-    if ((kind === "overdue" || kind === "due-soon") && line.due !== undefined) {
-        return `${kind === "overdue" ? "Was due" : "Due"} ${formatDate(line.due, "relative")}`;
-    }
-
-    if (kind === "blocked") {
-        return `Blocked by ${line.blockedBy}`;
-    }
-
-    return ATTENTION_LABEL[kind];
-}
-
-function AttentionRow({ line }: { line: AttentionLine }) {
-    const severity = severityFace(line.severity);
-
-    return (
-        <Link
-            to="/p/$project"
-            params={{ project: line.project }}
-            search={{ item: line.ref }}
-            className="work-row"
-            data-attention={line.kinds.join(" ")}
-        >
-            <TypeGlyph type={line.type} />
-            <span className="work-ref">{line.ref}</span>
-            <span className="work-row-title" title={line.title}>
-                {line.title}
-            </span>
-            <span className="flex flex-none items-center gap-2 text-[0.75rem]">
-                {line.kinds.map((kind) => (
-                    <span
-                        key={kind}
-                        className={cn(
-                            "whitespace-nowrap",
-                            kind === "overdue" || kind === "critical"
-                                ? "work-tone-danger"
-                                : kind === "blocked"
-                                  ? "work-tone-warn"
-                                  : "text-muted-foreground"
-                        )}
-                        title={kind === "critical" ? severity?.label : undefined}
-                    >
-                        {reasonText(line, kind)}
-                    </span>
-                ))}
-            </span>
-            <span className="work-count hidden w-24 truncate text-end md:inline">{line.project}</span>
-        </Link>
-    );
-}
-
-/** What changed since this browser last looked (M2-10, M3-8): counts per kind, each a link to the activity page. */
-function DigestBlock() {
-    const { cursor, since, markSeen } = useSeenCursor();
-    const changes = useQuery({
-        ...workQuery("changes", { since: since ?? 0, limit: DIGEST_LIMIT }),
-        enabled: since !== undefined,
-    });
-    const digest: Digest | undefined = useMemo(
-        () => (changes.data ? digestOf(changes.data.changes) : undefined),
-        [changes.data]
-    );
-    const sinceLabel = cursor !== undefined ? formatDate(cursor.ts, "dayTime") : "the last day";
-    const sinceParam = typeof since === "number" ? String(since) : since;
-
-    return (
-        <Section
-            id="since"
-            title="Since you last looked"
-            aside={
-                <>
-                    <span className="text-[0.75rem] text-muted-foreground" data-digest-since>
-                        {digest === undefined
-                            ? `Reading the changes since ${sinceLabel}`
-                            : digest.total === 0
-                              ? `Nothing changed since ${sinceLabel}`
-                              : `${digest.items} ${digest.items === 1 ? "item" : "items"} changed since ${sinceLabel}`}
-                        {digest !== undefined && digest.own > 0 && ` · ${digest.own} of your own not counted`}
-                        {changes.data !== undefined &&
-                            changes.data.changes.length >= DIGEST_LIMIT &&
-                            " · the first 500 lines"}
-                    </span>
-                    {changes.data !== undefined && (
-                        <Button
-                            variant="quiet"
-                            size="sm"
-                            className="ml-auto"
-                            onClick={() => markSeen(changes.data.head)}
-                            data-mark-seen
-                        >
-                            Mark all as seen
-                        </Button>
-                    )}
-                </>
-            }
-        >
-            {changes.isError && <ErrorNote error={changes.error} />}
-            {digest !== undefined && digest.lines.length > 0 && (
-                <ul className="flex flex-wrap gap-x-4 gap-y-1 px-[var(--work-pad-x)] text-[0.8125rem]" data-digest>
-                    {digest.lines.map((line) => (
-                        <li key={line.bucket}>
-                            <Link
-                                to="/activity"
-                                search={{
-                                    what: line.bucket,
-                                    ...(sinceParam !== undefined ? { since: sinceParam } : {}),
-                                }}
-                                className="work-link inline py-0"
-                                data-digest-bucket={line.bucket}
-                            >
-                                <span className="work-count text-foreground">{line.count}</span>{" "}
-                                {line.count === 1
-                                    ? (CHANGE_BUCKET_FACE[line.bucket].one ?? CHANGE_BUCKET_FACE[line.bucket].label)
-                                    : CHANGE_BUCKET_FACE[line.bucket].label}
-                            </Link>
-                        </li>
-                    ))}
-                    <li>
-                        <Link
-                            to="/activity"
-                            search={sinceParam !== undefined ? { since: sinceParam } : {}}
-                            className="work-link inline py-0"
-                        >
-                            All changes
-                        </Link>
-                    </li>
-                </ul>
-            )}
-            {digest !== undefined && Object.keys(digest.projects).length > 1 && (
-                <p className="px-[var(--work-pad-x)] pt-1 text-[0.75rem] text-muted-foreground">
-                    {Object.entries(digest.projects)
-                        .sort(([, a], [, b]) => b - a)
-                        .map(([project, n]) => `${project} ${n}`)
-                        .join(" · ")}
-                </p>
-            )}
-        </Section>
-    );
-}
-
 const INDEX_COLUMNS: { key: ProjectStatsKey | "project"; label: string; numeric: boolean }[] = [
     { key: "project", label: "Project", numeric: false },
     { key: "open", label: "Open", numeric: true },
     { key: "active", label: "Active", numeric: true },
     { key: "spotted", label: "Spotted", numeric: true },
-    { key: "waits", label: "Waits for you", numeric: true },
+    { key: "waits", label: "To confirm", numeric: true },
     { key: "overdue", label: "Overdue", numeric: true },
     { key: "dueSoon", label: "Due this week", numeric: true },
     { key: "closedShare", label: "Closed", numeric: true },
@@ -552,9 +386,9 @@ function ProjectsIndex({ rows }: { rows?: ProjectStats[] }) {
                                     <Link
                                         to="/p/$project"
                                         params={{ project: row.project }}
-                                        className="hover:underline"
+                                        className="inline-flex max-w-full hover:underline"
                                     >
-                                        {row.project}
+                                        <LabelChip kind="project" value={row.project} />
                                     </Link>
                                 </th>
                                 <NumberCell value={row.open} />
@@ -565,13 +399,13 @@ function ProjectsIndex({ rows }: { rows?: ProjectStats[] }) {
                                 <NumberCell value={row.dueSoon} />
                                 <td
                                     className="work-count whitespace-nowrap py-1 ps-3 text-end tabular-nums"
-                                    title={`${row.total - row.open} of ${row.total} items are done or dropped`}
+                                    title={`Closed: ${row.total - row.open} of ${formatCount(row.total, "item")} ${row.total - row.open === 1 ? "is" : "are"} done or dropped`}
                                     data-closed-share={row.closedShare}
                                 >
-                                    {row.total === 0 ? "" : `${row.closedShare}%`}
+                                    {row.total === 0 ? "" : `${row.closedShare}% closed`}
                                 </td>
-                                <td className="work-count whitespace-nowrap py-1 ps-3 text-end" title={row.lastChange}>
-                                    {age(row.lastChange)}
+                                <td className="work-count whitespace-nowrap py-1 ps-3 text-end">
+                                    <EventTime at={row.lastChange} label="Last change" />
                                 </td>
                             </tr>
                         ))}
@@ -597,7 +431,11 @@ function NumberCell({ value, tone, to }: { value: number; tone?: "danger"; to?: 
     return (
         <td className="py-1 ps-3 text-end">
             {to !== undefined && value > 0 ? (
-                <Link to="/p/$project/triage" params={{ project: to.project }} className="hover:underline">
+                <Link
+                    to="/p/$project/triage"
+                    params={{ project: to.project }}
+                    className="relative hover:underline after:absolute after:-inset-x-2 after:-inset-y-1 after:content-['']"
+                >
                     {text}
                 </Link>
             ) : (
@@ -626,7 +464,8 @@ function ProjectBlock({ project, active = NO_LINES, issues, pending: sharedPendi
     const lastChange = changes.data ? itemLines(changes.data)[0]?.updated : undefined;
     const pending = triage.isPending || epics.isPending || changes.isPending || sharedPending;
     const quiet = !pending && triageTotal === 0 && epicRows.length === 0 && active.length === 0 && issues.length === 0;
-    const errors = [triage.error, epics.error, changes.error].filter((error) => error !== null);
+    const failed = [triage, epics, changes].filter((read) => read.isError);
+    const [allIssues, setAllIssues] = useState(false);
 
     return (
         <section className="border-b border-[var(--work-hairline)] py-1.5" data-project={project}>
@@ -634,9 +473,9 @@ function ProjectBlock({ project, active = NO_LINES, issues, pending: sharedPendi
                 <Link
                     to="/p/$project"
                     params={{ project }}
-                    className="truncate font-medium hover:underline focus-visible:underline"
+                    className="inline-flex min-w-0 font-medium hover:underline focus-visible:underline"
                 >
-                    {project}
+                    <LabelChip kind="project" value={project} />
                 </Link>
                 {counts !== undefined && <TriageCounts project={project} counts={counts} />}
                 {active.length > 0 && (
@@ -651,18 +490,20 @@ function ProjectBlock({ project, active = NO_LINES, issues, pending: sharedPendi
                     </span>
                 )}
                 {quiet && <span className="text-muted-foreground">Nothing needs you</span>}
-                <span className="work-count ml-auto whitespace-nowrap" title={lastChange}>
-                    {lastChange !== undefined ? `changed ${age(lastChange)}` : ""}
-                </span>
+                <EventTime
+                    at={lastChange}
+                    label="Last change"
+                    prefix="changed"
+                    className="work-count ml-auto whitespace-nowrap"
+                />
             </div>
-            {errors.map((error) => (
-                <p
-                    key={String(error)}
-                    className="px-[var(--work-pad-x)] py-1 text-[0.8125rem] work-tone-danger"
-                    role="alert"
-                >
-                    {error instanceof Error ? error.message : String(error)}
-                </p>
+            {failed.map((read) => (
+                <ReadError
+                    key={String(read.error)}
+                    error={read.error}
+                    onRetry={() => void read.refetch()}
+                    kept={read.data !== undefined}
+                />
             ))}
             {pending && !quiet && <ProjectLoading />}
             {!pending && (epicRows.length > 0 || active.length > 0) && (
@@ -692,7 +533,7 @@ function ProjectBlock({ project, active = NO_LINES, issues, pending: sharedPendi
             )}
             {issues.length > 0 && (
                 <Column label="Pairings that need a look" more={null}>
-                    {issues.slice(0, ISSUES_SHOWN).map((issue) => (
+                    {(allIssues ? issues : issues.slice(0, ISSUES_SHOWN)).map((issue) => (
                         <IssueRow
                             key={`${issue.ref}${issue.connector}${issue.remoteKey}`}
                             project={project}
@@ -700,10 +541,14 @@ function ProjectBlock({ project, active = NO_LINES, issues, pending: sharedPendi
                         />
                     ))}
                     {issues.length > ISSUES_SHOWN && (
-                        <p className="work-row text-muted-foreground">
-                            {issues.length - ISSUES_SHOWN} more:{" "}
-                            <code className="work-ref">{toolCommand("work sync")}</code> lists them
-                        </p>
+                        <button
+                            type="button"
+                            className="work-link px-[var(--work-pad-x)] text-xs"
+                            aria-expanded={allIssues}
+                            onClick={() => setAllIssues((open) => !open)}
+                        >
+                            {allIssues ? "Show fewer" : `Show all ${issues.length}`}
+                        </button>
                     )}
                 </Column>
             )}
@@ -800,13 +645,15 @@ function EpicRow({ project, epic }: { project: string; epic: EpicLine }) {
 
 /** One active item: type, ref and title first; the worker gives up its room before the title does (W1-54). */
 function ItemRowLink({ project, line }: { project: string; line: ItemLine }) {
+    const { settings } = useWorkSettings();
+
     return (
         <Link
             to="/p/$project"
             params={{ project }}
             search={{ item: line.ref }}
             className="work-row"
-            title={line.worker !== undefined ? `${line.title} · ${line.worker}` : line.title}
+            title={line.title}
             data-item={line.ref}
         >
             <StateGlyph state={line.state} />
@@ -818,13 +665,17 @@ function ItemRowLink({ project, line }: { project: string; line: ItemLine }) {
             {/* At a half-width column the worker label would cut the title; it shows only on a wide window and stays
                 in the row's tooltip. */}
             {line.worker !== undefined && (
-                <span className="work-count hidden max-w-28 truncate 2xl:inline-block" title={line.worker}>
-                    {line.worker}
+                <span className="hidden max-w-40 min-w-0 text-[0.75rem] text-muted-foreground 2xl:inline-flex">
+                    <WorkerName who={line.worker} />
                 </span>
             )}
-            <span className="work-count w-16 flex-none whitespace-nowrap text-end" title={line.updated}>
-                {age(line.updated)}
-            </span>
+            <TimeCell
+                at={line.updated}
+                kind="updated"
+                state={isOneOf(ITEM_STATES, line.state) ? line.state : "active"}
+                options={settings.time}
+                className="work-count w-16 flex-none whitespace-nowrap text-end"
+            />
         </Link>
     );
 }
@@ -854,5 +705,14 @@ function IssueRow({ project, issue }: { project: string; issue: PairingIssue }) 
                 {issue.state === "failed" ? "Failed" : "Drift"}
             </span>
         </Link>
+    );
+}
+
+/** A type as the label's icon in its colour, with the type's word in the tooltip. */
+function TypeGlyph({ type }: { type: string }) {
+    return (
+        <span className="work-glyph" title={labelWords("type", type)}>
+            <LabelIcon kind="type" value={type} />
+        </span>
     );
 }

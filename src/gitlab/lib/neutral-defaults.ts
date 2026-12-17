@@ -5,21 +5,13 @@
  */
 
 import type { GitLabToolConfig } from "@app/gitlab/lib/config";
+import { type GitLabTokenDefaults, NEUTRAL_CLIENT_DEFAULTS } from "@genesiscz/utils/gitlab/client";
+
+export type { GitLabTokenDefaults };
 
 export type DeepPartial<T> = {
     [K in keyof T]?: T[K] extends readonly unknown[] ? T[K] : T[K] extends object ? DeepPartial<T[K]> : T[K];
 };
-
-export interface GitLabTokenDefaults {
-    /** Name suggested on the token creation page. */
-    name: string;
-    /** Replaces the built-in creation URL when set (the page moved between GitLab releases). */
-    newTokenUrl: ((host: string) => string) | null;
-    /** Extra token sources tried after the built-in glab commands, as argv arrays. */
-    extraCommands: (hostname: string) => string[][];
-    /** Extra "store it" lines in the setup help: [command, note]. */
-    extraStoreHints: ReadonlyArray<readonly [command: string, note: string]>;
-}
 
 export interface GitLabDefaults {
     /** Host used after --host and GITLAB_HOST, before glab's default host. Null: no default. */
@@ -42,7 +34,7 @@ export const NEUTRAL_DEFAULTS: GitLabDefaults = {
     host: null,
     project: null,
     storageName: "gitlab",
-    token: { name: "genesis-tools", newTokenUrl: null, extraCommands: () => [], extraStoreHints: [] },
+    token: NEUTRAL_CLIENT_DEFAULTS.token,
     legacyLedgerProject: null,
     config: {},
 };

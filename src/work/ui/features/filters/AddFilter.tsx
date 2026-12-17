@@ -65,7 +65,26 @@ export function AddFilter({ specs, open, onOpenChange, onSearchChange }: AddFilt
                         }}
                     />
                     <CommandList className="max-h-80">
-                        <CommandEmpty>Nothing matches.</CommandEmpty>
+                        <CommandEmpty>
+                            <span className="flex flex-col items-center gap-2 px-2">
+                                {field === undefined
+                                    ? "No filter has these words."
+                                    : `No ${field.label.toLowerCase()} has these words.`}
+                                {query.trim() !== "" && (
+                                    <button
+                                        type="button"
+                                        className="work-link"
+                                        onClick={() => {
+                                            onSearchChange({ q: query.trim() });
+                                            onOpenChange(false);
+                                            choose(undefined);
+                                        }}
+                                    >
+                                        Search the items for “{query.trim()}”
+                                    </button>
+                                )}
+                            </span>
+                        </CommandEmpty>
                         {field === undefined ? (
                             <CommandGroup>
                                 {specs.map((entry) => {
@@ -156,7 +175,7 @@ export function AddFilter({ specs, open, onOpenChange, onSearchChange }: AddFilt
                                             </span>
                                             {option.icon}
                                             <span className={cn("work-row-title", option.not && "line-through")}>
-                                                {option.label}
+                                                {option.face ?? option.label}
                                             </span>
                                             {option.count !== undefined && (
                                                 <span className="work-count ms-auto">{option.count}</span>

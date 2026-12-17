@@ -116,7 +116,9 @@ export function AppSidebar({
                       )}
             </SidebarHeader>
 
-            <SidebarContent className="px-2">
+            {/* The rail lies over the sidebar's last 8 px; the list's scrollbar stays left of it, so a grab on the
+                scrollbar never hides the sidebar. The icon rail keeps its own padding. */}
+            <SidebarContent className="mr-2 pr-0 pl-2 group-data-[collapsible=icon]:mr-0 group-data-[collapsible=icon]:pr-2">
                 {navGroups.map((group, index) => (
                     <SidebarGroup key={group.label || `group-${index}`}>
                         {group.label && (
@@ -156,7 +158,7 @@ export function AppSidebar({
                                                         {item.title}
                                                     </span>
                                                     {item.accessoryLabel && (
-                                                        <span className="ml-auto shrink-0 text-[10px] font-mono text-amber-500/70">
+                                                        <span className="ml-auto shrink-0 text-[10px] font-mono text-sidebar-foreground/70">
                                                             {item.accessoryLabel}
                                                         </span>
                                                     )}

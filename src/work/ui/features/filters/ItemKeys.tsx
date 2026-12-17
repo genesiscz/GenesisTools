@@ -5,10 +5,15 @@
  * it back on the cursor row when the detail closes (W1-60).
  */
 
+import { KeptLine } from "@app/work/ui/components/DraftLine";
+import { InlineError } from "@app/work/ui/components/Failure";
 import { TagPicker } from "@app/work/ui/components/pickers";
+import { verbKept, verbMissing } from "@app/work/ui/components/verb-words";
+import { useGridOutline } from "@app/work/ui/features/grid/data";
 import { registerCommands, type WorkCommand } from "@app/work/ui/lib/commands";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
-import { useItem, useOutline, useWorkWrite } from "@app/work/ui/lib/hooks";
+import { clearDraft, useKeptField, verbField } from "@app/work/ui/lib/drafts";
+import { useItem, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { useWorkKeys } from "@app/work/ui/lib/keys";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { allowedVerbs, type StateVerb, verbLabel } from "@app/work/ui/lib/verbs";
@@ -91,7 +96,8 @@ export function ItemKeys({ project, search, onSearchChange, onOpenItem }: WorkVi
     const { settings } = useWorkSettings(project);
     const view = search.view ?? settings.defaultView;
     const onGrid = view === "tree" || view === "list";
-    const outline = useOutline(project, search);
+    // The page across projects names no project: it steps through every project's rows.
+    const outline = useGridOutline(project, search, project === "");
     const [asking, setAsking] = useState<{ property: ItemProperty; ref: string } | undefined>();
     const claim = useWorkWrite("claim");
     const openRef = useRef(search.item);
@@ -110,7 +116,9 @@ export function ItemKeys({ project, search, onSearchChange, onOpenItem }: WorkVi
 
     const runClaim = (ref: string | undefined) => {
         if (ref !== undefined) {
-            claim.mutate({ params: { ref }, call: { project } });
+            // On the page across projects the claim goes to the item's own project.
+            const own = outline.data?.nodes.find((node) => node.ref === ref)?.project;
+            claim.mutate({ params: { ref }, call: { project: own ?? project } });
         }
     };
 
@@ -238,6 +246,64 @@ const NEEDS_WORDS: Partial<Record<StateVerb, { label: string; placeholder: strin
     reopen: { label: "What is still wrong", placeholder: "The fix does not cover the narrow screen" },
 };
 
+/**
+ * The words a state move asks for, kept as the item's draft for that verb: the same draft as its dialog and the grid's
+ * state menu, so Escape, Back and a reload lose nothing.
+ */
+function KeyWords({
+    itemRef,
+    verb,
+    run,
+    onBack,
+    onRun,
+}: {
+    itemRef: string;
+    verb: StateVerb;
+    /** The verb's button, "Finish". */
+    run: string;
+    onBack: () => void;
+    onRun: (text: string) => void;
+}) {
+    const kept = useKeptField(itemRef, verbField(verb));
+    const need = NEEDS_WORDS[verb];
+    const text = kept.text.trim();
+
+    return (
+        <form
+            className="flex flex-col gap-3 p-4"
+            onSubmit={(event) => {
+                event.preventDefault();
+
+                if (text.length > 0) {
+                    onRun(text);
+                }
+            }}
+        >
+            <KeptLine field={kept} words={verbKept(verb)} e2e="work-verb-draft" />
+            <Textarea
+                label={need?.label ?? "Why"}
+                placeholder={need?.placeholder}
+                value={kept.text}
+                autoFocus
+                description={text.length === 0 ? verbMissing(verb) : undefined}
+                onChange={(event) => kept.set(event.target.value)}
+            />
+            <div className="flex justify-end gap-2">
+                <Button type="button" variant="ghost" onClick={onBack}>
+                    Back
+                </Button>
+                <Button
+                    type="submit"
+                    disabled={text.length === 0}
+                    title={text.length === 0 ? verbMissing(verb) : undefined}
+                >
+                    {run}
+                </Button>
+            </div>
+        </form>
+    );
+}
+
 /** One small dialog per key: a list to pick from (state, severity) or the tag picker. Escape closes only it. */
 function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProps) {
     const item = useItem(asking?.ref);
@@ -251,16 +317,19 @@ function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProp
         drop: useWorkWrite("drop"),
         reopen: useWorkWrite("reopen"),
     };
-    const [words, setWords] = useState<{ verb: StateVerb; text: string } | undefined>();
+    // The verb whose words are asked; the words themselves are the item's draft for it (lib/drafts).
+    const [asked, setAsked] = useState<StateVerb | undefined>();
     const [tags, setTags] = useState<string[] | undefined>();
     const [error, setError] = useState<string | undefined>();
+    const [typed, setTyped] = useState("");
     const shown = item.data?.item;
     const itemProject = shown?.project ?? project;
 
     useEffect(() => {
-        setWords(undefined);
+        setAsked(undefined);
         setTags(undefined);
         setError(undefined);
+        setTyped("");
     }, [asking]);
 
     if (asking === undefined) {
@@ -274,6 +343,9 @@ function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProp
             setError(failure instanceof Error ? failure.message : String(failure))
         );
 
+    // A move that went through throws its kept words away; a refusal leaves them in the field.
+    const sent = (verb: StateVerb, promise: Promise<unknown>) => promise.then(() => clearDraft(ref, verbField(verb)));
+
     const runVerb = (verb: StateVerb, text?: string) => {
         switch (verb) {
             case "accept":
@@ -285,11 +357,11 @@ function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProp
             case "release":
                 return done(writes.release.mutateAsync({ params: { ref }, call }));
             case "finish":
-                return done(writes.finish.mutateAsync({ params: { ref, proof: text ?? "" }, call }));
+                return done(sent(verb, writes.finish.mutateAsync({ params: { ref, proof: text ?? "" }, call })));
             case "drop":
-                return done(writes.drop.mutateAsync({ params: { refs: [ref], why: text ?? "" }, call }));
+                return done(sent(verb, writes.drop.mutateAsync({ params: { refs: [ref], why: text ?? "" }, call })));
             case "reopen":
-                return done(writes.reopen.mutateAsync({ params: { ref, why: text ?? "" }, call }));
+                return done(sent(verb, writes.reopen.mutateAsync({ params: { ref, why: text ?? "" }, call })));
         }
     };
 
@@ -320,36 +392,16 @@ function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProp
             );
         }
 
-        if (words !== undefined) {
-            const need = NEEDS_WORDS[words.verb];
-
+        if (asked !== undefined) {
             return (
-                <form
-                    className="flex flex-col gap-3 p-4"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-
-                        if (words.text.trim().length > 0) {
-                            void runVerb(words.verb, words.text.trim());
-                        }
-                    }}
-                >
-                    <Textarea
-                        label={need?.label ?? "Why"}
-                        placeholder={need?.placeholder}
-                        value={words.text}
-                        autoFocus
-                        onChange={(event) => setWords({ ...words, text: event.target.value })}
-                    />
-                    <div className="flex justify-end gap-2">
-                        <Button type="button" variant="ghost" onClick={() => setWords(undefined)}>
-                            Back
-                        </Button>
-                        <Button type="submit" disabled={words.text.trim().length === 0}>
-                            {verbLabel(words.verb, shown.state)}
-                        </Button>
-                    </div>
-                </form>
+                <KeyWords
+                    key={`${ref}:${asked}`}
+                    itemRef={ref}
+                    verb={asked}
+                    run={verbLabel(asked, shown.state)}
+                    onBack={() => setAsked(undefined)}
+                    onRun={(text) => void runVerb(asked, text)}
+                />
             );
         }
 
@@ -358,7 +410,7 @@ function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProp
                 ? allowedVerbs(shown.state).map((verb) => ({
                       value: verb,
                       label: verbLabel(verb, shown.state),
-                      run: () => (NEEDS_WORDS[verb] === undefined ? void runVerb(verb) : setWords({ verb, text: "" })),
+                      run: () => (NEEDS_WORDS[verb] === undefined ? void runVerb(verb) : setAsked(verb)),
                   }))
                 : [...SEVERITIES, "none" as const].map((severity) => ({
                       value: severity,
@@ -378,6 +430,8 @@ function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProp
                 <CommandInput
                     placeholder={asking.property === "state" ? "State" : "Severity"}
                     autoFocus
+                    value={typed}
+                    onValueChange={setTyped}
                     onKeyDown={(event) => {
                         // A digit picks the value with that number, as the list shows it.
                         const option = /^[1-9]$/.test(event.key) ? options[Number(event.key) - 1] : undefined;
@@ -389,7 +443,14 @@ function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProp
                     }}
                 />
                 <CommandList>
-                    <CommandEmpty>Nothing matches.</CommandEmpty>
+                    <CommandEmpty>
+                        <span className="flex flex-col items-center gap-2">
+                            No choice has these words.
+                            <button type="button" className="work-link" onClick={() => setTyped("")}>
+                                Show every choice
+                            </button>
+                        </span>
+                    </CommandEmpty>
                     <CommandGroup heading={`Now: ${current}`}>
                         {options.map((option, index) => (
                             <CommandItem
@@ -427,11 +488,7 @@ function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProp
                     Pick a value with the arrows and Enter. Escape closes this without a change.
                 </DialogDescription>
                 {body()}
-                {error !== undefined && (
-                    <p role="alert" className="work-tone-danger px-4 pb-3 text-xs">
-                        {error}
-                    </p>
-                )}
+                {error !== undefined && <InlineError error={error} className="m-0 px-4 pb-3" />}
             </DialogContent>
         </Dialog>
     );

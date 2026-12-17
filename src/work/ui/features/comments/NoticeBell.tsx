@@ -3,6 +3,10 @@
  * looked, and one quiet note when a new one arrives. Settings → Notices turns either kind off; the server's widget
  * and banner rules are not part of it.
  */
+
+import { useSessions } from "@app/work/ui/components/pickers/data";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
+import { workerWords } from "@app/work/ui/components/worker-words";
 import { parseSeen, type SeenCursor } from "@app/work/ui/features/activity/activity-model";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { workQuery } from "@app/work/ui/lib/hooks";
@@ -58,6 +62,7 @@ export function NoticeBell() {
     const rules = settings.notify;
     const on = rules.watched || rules.mentions;
     const navigate = useNavigate();
+    const sessions = useSessions();
     const [open, setOpen] = useState(false);
     const { since, markSeen } = useNoticeCursor();
     const watch = useWatchScope(rules.watched);
@@ -101,11 +106,13 @@ export function NoticeBell() {
 
         toasted.current = newest;
         const first = fresh[0];
+        // The note names who by name, as the rows of the bell do.
+        const who = workerWords(first.who, sessions.data);
         toast(
             fresh.length === 1
                 ? first.reason === "mention"
-                    ? `${first.who} mentioned you`
-                    : `${first.who}: ${first.what}`
+                    ? `${who} mentioned you`
+                    : `${who}: ${first.what}`
                 : `${fresh.length} new notices`,
             {
                 id: "work-notice",
@@ -117,7 +124,7 @@ export function NoticeBell() {
                 },
             }
         );
-    }, [notices, changes.data]);
+    }, [notices, changes.data, sessions.data]);
 
     const count = notices.length;
     const head = changes.data?.head;
@@ -167,34 +174,57 @@ export function NoticeBell() {
                             : "Nothing new. Watch an item with the eye in its bar, or wait for an @owner mention."}
                     </p>
                 ) : (
-                    <ul className="m-0 flex max-h-96 list-none flex-col overflow-y-auto p-1" aria-label="New notices">
-                        {notices.slice(0, SHOWN).map((notice) => (
-                            <li key={notice.seq}>
-                                <Link
-                                    to="/item/$ref"
-                                    params={{ ref: notice.item }}
-                                    className="flex flex-col gap-0.5 rounded px-2 py-1.5 text-start hover:bg-muted"
-                                    onClick={() => setOpen(false)}
-                                    data-notice={notice.reason}
-                                >
-                                    <span className="flex min-w-0 items-center gap-2 text-[0.8125rem]">
-                                        <span className="min-w-0 truncate">{titleOf(notice.item) ?? notice.item}</span>
-                                        <span className="ml-auto flex-none text-[0.6875rem] text-muted-foreground">
-                                            {notice.reason === "mention" ? "mentions you" : "watched"}
+                    <>
+                        <ul
+                            className="m-0 flex max-h-96 list-none flex-col overflow-y-auto p-1"
+                            aria-label="New notices"
+                        >
+                            {notices.slice(0, SHOWN).map((notice) => (
+                                <li key={notice.seq}>
+                                    <Link
+                                        to="/item/$ref"
+                                        params={{ ref: notice.item }}
+                                        className="flex flex-col gap-0.5 rounded px-2 py-1.5 text-start hover:bg-muted"
+                                        onClick={() => setOpen(false)}
+                                        data-notice={notice.reason}
+                                    >
+                                        <span className="flex min-w-0 items-center gap-2 text-[0.8125rem]">
+                                            <span className="min-w-0 truncate">
+                                                {titleOf(notice.item) ?? notice.item}
+                                            </span>
+                                            <span className="ml-auto flex-none text-[0.6875rem] text-muted-foreground">
+                                                {notice.reason === "mention" ? "mentions you" : "watched"}
+                                            </span>
                                         </span>
-                                    </span>
-                                    <span className="flex min-w-0 gap-2 text-[0.75rem] text-muted-foreground">
-                                        <span className="min-w-0 truncate">
-                                            {notice.who}: {notice.what}
+                                        <span className="flex min-w-0 gap-2 text-[0.75rem] text-muted-foreground">
+                                            {/* No gap: the colon sits right after the name (Y-12). */}
+                                            <span className="flex min-w-0 items-baseline">
+                                                <WorkerName who={notice.who} className="flex-none" />
+                                                <span className="min-w-0 truncate">: {notice.what}</span>
+                                            </span>
+                                            <span
+                                                className="ml-auto flex-none"
+                                                title={formatDate(notice.ts, "dayTime")}
+                                            >
+                                                {formatDate(notice.ts, "relative")}
+                                            </span>
                                         </span>
-                                        <span className="ml-auto flex-none" title={formatDate(notice.ts, "dayTime")}>
-                                            {formatDate(notice.ts, "relative")}
-                                        </span>
-                                    </span>
-                                </Link>
-                            </li>
-                        ))}
-                    </ul>
+                                    </Link>
+                                </li>
+                            ))}
+                        </ul>
+                        {/* The list shows the newest few; the rest is on the activity page, from the same last look. */}
+                        {notices.length > SHOWN && since !== undefined && (
+                            <Link
+                                to="/activity"
+                                search={{ since: String(since) }}
+                                className="work-link block border-t border-[var(--work-hairline)] px-3 py-2 text-xs"
+                                onClick={() => setOpen(false)}
+                            >
+                                {notices.length - SHOWN} more: every change since your last look, on the activity page
+                            </Link>
+                        )}
+                    </>
                 )}
             </PopoverContent>
         </Popover>

@@ -8,8 +8,14 @@
  * kept. A project may override any setting; `useWorkSettings(project)` reads the global ones with that project's
  * overrides on top.
  */
+import { BLOCK_IDS, BLOCKS_DEFAULT } from "@app/work/ui/features/blocks/ids";
+import { WORKLOAD_VIEWS } from "@app/work/ui/features/views/workload-model";
 import { callWorkLoose, isMissingMethod, unwrapWork } from "@app/work/ui/lib/api";
+import { CALENDAR_DAY_KINDS, CALENDAR_LIST_SORTS, calendarDayKind } from "@app/work/ui/lib/calendar";
+import { LABEL_FILLS } from "@app/work/ui/lib/labels";
+import { followOtherTabs } from "@app/work/ui/lib/other-tabs";
 import { WORK_VIEWS } from "@app/work/ui/lib/search";
+import { TIME_DEFAULTS, TIME_TEXTS } from "@app/work/ui/lib/time-tone";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { type ReactNode, useEffect, useMemo, useSyncExternalStore } from "react";
@@ -27,6 +33,8 @@ export const GRID_COLUMNS = [
     "severity",
     "worker",
     "for",
+    "assignee",
+    "waiting",
     "tags",
     "progress",
     "due",
@@ -38,6 +46,9 @@ export const GRID_COLUMNS = [
     "stateSince",
     "parent",
     "project",
+    "closed",
+    "waitingSince",
+    "snoozedUntil",
 ] as const;
 
 // Severity and due are a click away under Columns: few items have one, and the title needs the width.
@@ -75,6 +86,18 @@ const settingsShape = {
     defaultView: z.catch(z.enum(WORK_VIEWS), "tree"),
     /** Where an item's detail opens. */
     detailPlacement: z.catch(z.enum(DETAIL_PLACEMENTS), "drawer"),
+    /** The detail's width per host as its grip left it (px). A host with none takes its own default. */
+    detailWidth: z.catch(
+        z.object({
+            drawer: z.optional(z.int().check(z.minimum(240), z.maximum(4000))),
+            /** The whole detail on its own page and in the dialog, as their edge grips left it. */
+            page: z.catch(z.optional(z.int().check(z.minimum(320), z.maximum(8000))), undefined),
+            modal: z.catch(z.optional(z.int().check(z.minimum(320), z.maximum(8000))), undefined),
+        }),
+        {}
+    ),
+    /** Escape or a click outside a New item dialog with typed words: close and keep them for the next New, or ask. */
+    createClose: z.catch(z.enum(["keep", "ask"]), "keep"),
     /** Show done and dropped items when the URL does not say. */
     showClosed: z.catch(z.boolean(), false),
     /** How many levels of the tree are open at first. */
@@ -130,6 +153,8 @@ const settingsShape = {
     projects: z.catch(z.array(z.string()), []),
     /** Hide an epic or a parent row whose children are on screen anyway. */
     hideContainers: z.catch(z.boolean(), false),
+    /** The list shows each row's parents after its title, so rows with the same title differ (W-13). */
+    listPath: z.catch(z.boolean(), true),
     /** An epic's start and due follow its children when it has none of its own. */
     deriveEpicDates: z.catch(z.boolean(), false),
     /** The board's own choices: epics and features in the state lanes, empty columns, a limit of items per column. */
@@ -184,6 +209,88 @@ const settingsShape = {
         }),
         { count: "waits", filterHistory: "replace" }
     ),
+    /** How a time reads and whether it takes a tone (round 4, point 13; lib/time-tone.ts). */
+    time: z.catch(
+        z.object({
+            text: z.catch(z.enum(TIME_TEXTS), TIME_DEFAULTS.text),
+            tones: z.catch(z.boolean(), TIME_DEFAULTS.tones),
+            soonDays: z.catch(z.int().check(z.minimum(1), z.maximum(60)), TIME_DEFAULTS.soonDays),
+            staleDays: z.catch(z.int().check(z.minimum(1), z.maximum(365)), TIME_DEFAULTS.staleDays),
+        }),
+        { ...TIME_DEFAULTS }
+    ),
+    /** The labels of types, severities and projects (point 11): the fill a label takes until it has its own. */
+    labels: z.catch(z.object({ fill: z.catch(z.enum(LABEL_FILLS), "soft") }), { fill: "soft" }),
+    /** The calendar (round 4): the day a cell shows items by when the address names none, and the list's order. */
+    calendar: z.catch(
+        z.object({
+            // A saved "updated" (the word before round 4) reads as "changed", so the choice survives the rename.
+            showBy: z.catch(
+                z.pipe(
+                    z.transform((value) => calendarDayKind(value) ?? value),
+                    z.enum(CALENDAR_DAY_KINDS)
+                ),
+                "due"
+            ),
+            listSort: z.catch(z.enum(CALENDAR_LIST_SORTS), "updated"),
+        }),
+        { showBy: "due", listSort: "updated" }
+    ),
+    /**
+     * The notes of an item's activity (proofs, reasons of a close, comments): links for their bare references, and the
+     * note of a close also under the Comments filter, where it counts.
+     */
+    texts: z.catch(
+        z.object({
+            linkRefs: z.catch(z.boolean(), true),
+            closeNotesInComments: z.catch(z.boolean(), true),
+        }),
+        { linkRefs: true, closeNotesInComments: true }
+    ),
+    /**
+     * The building blocks (round 4): the ones each screen shows, in order (the overview, a project page's band above
+     * its list, the search page before a query), whether the project band is open, and the rows of each before "Show all".
+     */
+    blocks: z.catch(
+        z.object({
+            overview: z.catch(z.array(z.enum(BLOCK_IDS)), [...BLOCKS_DEFAULT.overview]),
+            project: z.catch(z.array(z.enum(BLOCK_IDS)), [...BLOCKS_DEFAULT.project]),
+            projectOpen: z.catch(z.boolean(), false),
+            search: z.catch(z.array(z.enum(BLOCK_IDS)), [...BLOCKS_DEFAULT.search]),
+            rows: z.catch(z.int().check(z.minimum(3), z.maximum(20)), 5),
+        }),
+        {
+            overview: [...BLOCKS_DEFAULT.overview],
+            project: [...BLOCKS_DEFAULT.project],
+            projectOpen: false,
+            search: [...BLOCKS_DEFAULT.search],
+            rows: 5,
+        }
+    ),
+    /** The workload page (round 4): the view it opens with when its address names none. */
+    workload: z.catch(z.object({ view: z.catch(z.enum(WORKLOAD_VIEWS), "hours") }), { view: "hours" }),
+    /**
+     * A row's time in an item's activity and on the Activity page: its day and time, the time alone under the day's
+     * heading, or for today's rows how long ago (the other rows their day and time).
+     */
+    activityTime: z.catch(z.enum(["dayTime", "time", "relative"]), "dayTime"),
+    /** Where the two columns of an item on its page and in the dialog meet: the side column's width as its grip left it. */
+    detailAside: z.catch(
+        z.object({
+            page: z.catch(z.optional(z.int().check(z.minimum(160), z.maximum(4000))), undefined),
+            modal: z.catch(z.optional(z.int().check(z.minimum(160), z.maximum(4000))), undefined),
+        }),
+        {}
+    ),
+    /** People and workers (work UX round 4): how recent an agent session must be for the pickers to offer it. */
+    people: z.catch(
+        z.object({
+            sessionHours: z.catch(z.int().check(z.minimum(1), z.maximum(720)), 24),
+            /** What the Workers page shows when its address names no filter: every worker, or the live ones. */
+            workersShow: z.catch(z.enum(["all", "live"]), "all"),
+        }),
+        { sessionHours: 24, workersShow: "all" }
+    ),
 };
 
 const settingsSchema = z.object(settingsShape);
@@ -201,6 +308,10 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     density: "Row height in the lists: compact (32 px) or comfortable (40 px).",
     defaultView: "The view a project opens in when its address names none.",
     detailPlacement: "Where an item opens: beside the list, on its own page, or over the list.",
+    detailWidth:
+        "The width of the side panel, as its grip on the left edge left it (30rem or 42% of the window before the first drag), and of an item on its own page and in the dialog, as their edge grips left it.",
+    createClose:
+        "What Escape or a click outside does to a New item dialog with typed words: close it and keep the words for the next New, or ask first. Cancel always throws them away.",
     showClosed: "Show done and dropped items when the address does not say.",
     treeOpenLevels: "How many levels of the tree are open when a project opens.",
     toastOnRemoteChange: "A short note when another session or the CLI changes an item on screen.",
@@ -217,6 +328,8 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     groupBy: "Up to two levels of grouping in the grid.",
     projects: "The projects the all-projects views show; none picked shows every project.",
     hideContainers: "Hide parent rows whose children are on screen anyway.",
+    listPath:
+        "The list shows where each row hangs (its parents' titles) after its title, so rows with the same title differ.",
     deriveEpicDates: "An epic without its own dates takes the earliest start and latest due of its children.",
     board: "The board: epics and features in the lanes (hidden at first), empty columns, a limit per column.",
     notify: "Notes for changes to items you watch, and for mentions of you.",
@@ -227,6 +340,18 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     hiddenTags: "Tags of every project that this project hides from its tag pickers.",
     sidebar: "The order of the projects in the sidebar, the hidden ones, and their open counts.",
     tab: "The count at the start of the tab title, and whether a filter change adds a Back step.",
+    time: "How a time reads (as fits, relative, or a date), and its colour: a due day overdue, today or soon, a late start, a stale change or wait.",
+    labels: "The background a type, severity or project label takes until you give it its own below: none, an outline, a tint or a solid fill.",
+    calendar:
+        "The calendar: the day a cell shows items by when the address names none, and the order of the list of items without a due or start day beside it.",
+    texts: "Links for the bare references in proofs and comments (!12, #12, a commit, File.ts:12) that the server resolves, and the note of a close under the Comments filter of an item's activity.",
+    blocks: "The lists the overview, a project page's band and the search page show, in their order, and how many rows each list shows before Show all. Hiding Recent searches also stops keeping them.",
+    workload: "The view the workload page opens with: hours per week, items per person, not estimated or not planned.",
+    activityTime:
+        "A row of an item's activity and of the Activity page shows its day and time (9. 12. 17:48), the time alone under a day's heading, or for today's rows how long ago (54 min ago). The exact time is on hover in each.",
+    detailAside:
+        "Where the two columns of an item on its own page and in the dialog meet, as the grip between them left it; the side column is 20rem before the first drag.",
+    people: "Which agent sessions the person pickers offer (the ones active in the last hours, live ones first), and what the Workers page opens with.",
 };
 
 export function parseSettings(raw: unknown): WebSettings {
@@ -444,6 +569,10 @@ export function createWorkSettingsStore(options: {
             return started;
         },
         adopt(doc) {
+            if (SafeJSON.stringify(doc) === SafeJSON.stringify(state.doc)) {
+                return;
+            }
+
             set({ ...state, doc });
         },
         update(patch, scope, project) {
@@ -484,34 +613,52 @@ function applyDocument(doc: WebSettingsDoc, project?: string): void {
     document.documentElement.dataset.density = settings.density;
 }
 
+/** What a storage event of the tab says: the key another tab wrote, and its new text. */
+export interface StoredChange {
+    key: string | null;
+    newValue: string | null;
+}
+
+/**
+ * Another tab saved its settings: this one shows them at once. Its next write finds the newer revision on the server
+ * and puts its change on top of it. Another key, a removed key and unreadable text change nothing.
+ */
+export function adoptStoredChange(store: Pick<WorkSettingsStore, "adopt">, change: StoredChange): void {
+    if (change.key !== LOCAL_DOC_KEY || change.newValue === null) {
+        return;
+    }
+
+    try {
+        store.adopt(parseSettingsDoc(SafeJSON.parse(change.newValue, { strict: true })));
+    } catch (error) {
+        console.debug("[work] settings from another tab could not be read", error);
+    }
+}
+
 let shared: WorkSettingsStore | undefined;
 
-/** The tab's one settings store. */
+/**
+ * The tab's one settings store. Its storage listener is added with the store, once: every component that reads a
+ * setting asks for the store on each render, and a listener per ask made one saved setting redraw the page once per
+ * listener, each redraw adding more (a column width saved in one tab hung every other open tab).
+ */
 export function workSettingsStore(): WorkSettingsStore {
-    shared ??= createWorkSettingsStore({
+    if (shared !== undefined) {
+        return shared;
+    }
+
+    const store = createWorkSettingsStore({
         call: (method, params) => callWorkLoose(method, params),
         storage: browserStorage,
         onChange: (doc) => applyDocument(doc),
     });
+    shared = store;
 
-    // Another tab saved its settings: this one shows them at once. Its next write finds the newer revision on the
-    // server and puts its change on top of it.
-    if (typeof window !== "undefined") {
-        const store = shared;
-        window.addEventListener("storage", (event) => {
-            if (event.key !== LOCAL_DOC_KEY || event.newValue === null) {
-                return;
-            }
+    // The tab's one storage listener (`lib/other-tabs`) hands this store what another tab saves; a hidden tab gets it
+    // when it shows again.
+    followOtherTabs(LOCAL_DOC_KEY, (newValue) => adoptStoredChange(store, { key: LOCAL_DOC_KEY, newValue }));
 
-            try {
-                store.adopt(parseSettingsDoc(SafeJSON.parse(event.newValue, { strict: true })));
-            } catch (error) {
-                console.debug("[work] settings from another tab could not be read", error);
-            }
-        });
-    }
-
-    return shared;
+    return store;
 }
 
 export type SettingsWriter = (patch: Partial<WebSettings>, scope?: SettingsScope) => void;

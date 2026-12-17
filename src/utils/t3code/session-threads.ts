@@ -129,6 +129,35 @@ function addLastRuns(db: Database, threads: Map<string, T3SessionThread>): void 
 }
 
 /**
+ * The T3 Code thread of each asked session, by session id: the thread that holds it now (`t3ThreadHolding`), else the
+ * T3 thread its newest pin names, because T3 Code's state may be missing, locked or too old to list the thread. A
+ * session no T3 thread runs is absent. Pure: the caller reads the threads and the pins once for all sessions.
+ */
+export function t3ThreadsOfSessions({
+    sessionIds,
+    threads,
+    pins,
+}: {
+    sessionIds: readonly string[];
+    threads: ReadonlyMap<string, T3SessionThread>;
+    pins: ReadonlyMap<string, { host?: PinHost; at?: number }>;
+}): Map<string, string> {
+    const holding = new Map<string, string>();
+
+    for (const sessionId of sessionIds) {
+        const pin = pins.get(sessionId);
+        const thread = t3ThreadHolding({ thread: threads.get(sessionId), pin });
+        const threadId = thread?.threadId ?? (pin?.host?.kind === "t3" ? pin.host.id : undefined);
+
+        if (threadId) {
+            holding.set(sessionId, threadId);
+        }
+    }
+
+    return holding;
+}
+
+/**
  * The T3 Code thread that holds a session now, by T3 Code's record and the session's newest pin. The newer of the
  * two decides. A pin written after T3 Code's last run of the session wins: with no host the session was resumed in a
  * terminal and no longer runs in T3, and a pin that names another host or another thread wins too. A run that T3 Code

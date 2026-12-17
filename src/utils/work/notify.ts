@@ -12,7 +12,13 @@ import { randomUUID } from "node:crypto";
 import { actorLabel, changeSummary } from "./changes";
 import { MENTION_KEY_PREFIX, mentionsOf, OWNER_NAMES } from "./mentions";
 import type { Change } from "./model/change";
-import type { DeliveredPayload, MovedPayload, PairedPayload } from "./model/payloads";
+import type {
+    DeliveredPayload,
+    MovedPayload,
+    PairedPayload,
+    RemindedPayload,
+    TriggeredPayload,
+} from "./model/payloads";
 import { type ItemType, SEVERITIES, type Severity } from "./model/vocab";
 import { NOTICES_KEY, type NoticeSwitches, type OwnerNotice, parseNotices } from "./notices";
 import type { NotifyAction, NotifyLevel, NotifyRule, NotifySurface, ProjectRules } from "./rules/config";
@@ -20,6 +26,7 @@ import { type LoadProjectRules, loadRulesForItems } from "./rules/load";
 import type { NotifyLayer, NotifyLayerInput } from "./rules/resolve";
 import { selectChangesAfter, selectItem } from "./store/rows";
 import { ancestorsOf } from "./tree";
+import { reminderRuleOf } from "./triggers/reminders";
 import { uiGet } from "./ui-state";
 import { OWNER_WATCHER } from "./watch";
 
@@ -49,7 +56,7 @@ function rank(severity: Severity | undefined): number {
  * that waits for the owner's confirm is an inbox line too, because nothing else closes it.
  */
 export function defaultNotify(q: NotifyQuestion): NotifyLevel {
-    if (q.action === "fixed") {
+    if (q.action === "fixed" || q.action === "triggered" || q.action === "due" || q.action === "wait-nudge") {
         return "inbox";
     }
 
@@ -145,6 +152,10 @@ export function notifyActionOf(change: Change): NotifyAction | null {
         }
         case "commented":
             return "commented";
+        case "triggered":
+            return "triggered";
+        case "reminded":
+            return reminderRuleOf((change.payload as RemindedPayload).reminder)?.action ?? null;
         case "paired": {
             const state = (change.payload as PairedPayload).pairing.state;
             return state === "held" ? "sync-held" : state === "failed" ? "sync-failed" : null;
@@ -195,6 +206,10 @@ const ACTION_WORDS: Record<NotifyAction, string> = {
     commented: "has a new comment",
     "sync-held": "has a change held for a lead or the owner",
     "sync-failed": "could not be pushed",
+    // A note effect moves nothing, so the word says only that a trigger fired; the text says what it did.
+    triggered: "had a trigger fire",
+    due: "is due",
+    "wait-nudge": "still waits",
 };
 
 const NOTICE_WORDS: Record<OwnerNotice, string> = {
@@ -311,7 +326,12 @@ export async function runNotifyOnce(deps: NotifyDeps): Promise<NotifyReport> {
                         action,
                         level: resolved.level,
                         title: `${item.type} ${item.id} ${ACTION_WORDS[action]}`,
-                        text: `${item.title}\n\n${item.project} · decided by ${resolved.from}`,
+                        // A firing or a reminder says what happened: "Banner text: MR !17 was approved; the wait … is
+                        // cleared", "Banner text: due today, 2026-12-15".
+                        text:
+                            change.kind === "triggered" || change.kind === "reminded"
+                                ? `${item.title}: ${(change.payload as TriggeredPayload | RemindedPayload).text}`
+                                : `${item.title}\n\n${item.project} · decided by ${resolved.from}`,
                         sessionId: change.actor.sessionId,
                     });
                     sent++;

@@ -1,10 +1,16 @@
 /**
- * What the pickers offer: tags from the tag registry (the `tags` method), people from the facets. A store without
- * the `tags` method yet answers from the facets, where every tag counts as ad hoc.
+ * What the pickers offer: tags from the tag registry (the `tags` method), people from the facets, and the agent
+ * sessions by name (the `sessions` method). A store without the `tags` method yet answers from the facets, where every
+ * tag counts as ad hoc; one without `sessions` answers null, and the faces fall back to the store's labels.
  */
+import { pickerNames } from "@app/work/ui/components/worker-face";
 import { callWork, callWorkLoose, isMissingMethod, unwrapWork } from "@app/work/ui/lib/api";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
+import type { SessionRow } from "@genesiscz/utils/work/sessions";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod/mini";
+
+export type { SessionRow };
 
 export interface TagOption {
     name: string;
@@ -77,5 +83,55 @@ export function usePeople(project: string | undefined) {
             return [...facets.workers].sort((a, b) => b.count - a.count).map((row) => row.worker);
         },
         staleTime: 30_000,
+    });
+}
+
+/**
+ * The people of a project for a picker: its workers, most active first, then the names its items are assigned to or
+ * wait for, then the names only its comments mention (W-10), each once.
+ */
+export function usePickerPeople(project: string | undefined) {
+    return useQuery({
+        queryKey: ["work", "facets", "picker-people", { project }],
+        enabled: project !== undefined,
+        queryFn: async () => {
+            const facets = unwrapWork("facets", await callWork("facets", { project: project ?? "" }, { project }));
+            const workers = [...facets.workers].sort((a, b) => b.count - a.count).map((row) => row.worker);
+            const names = pickerNames({
+                workers,
+                named: { ...facets.waiting, ...facets.assignees },
+                ...(facets.mentioned !== undefined ? { mentioned: facets.mentioned } : {}),
+            });
+            return { workers, names };
+        },
+        staleTime: 30_000,
+    });
+}
+
+/** The named sessions; null when the store's door is older than the `sessions` read. */
+export async function readSessions(hours: number): Promise<SessionRow[] | null> {
+    try {
+        return unwrapWork("sessions", await callWork("sessions", { hours, limit: 500 })).sessions;
+    } catch (error) {
+        if (isMissingMethod(error)) {
+            return null;
+        }
+
+        throw error;
+    }
+}
+
+/**
+ * The agent sessions by name, shared by every worker face, the person picker and the Workers page. The read asks each
+ * recent session for a live place, so its key is not one of the "work" queries that every change refetches: it is fresh
+ * for a minute and reads again on the next look after that.
+ */
+export function useSessions() {
+    const { settings } = useWorkSettings();
+    const hours = settings.people.sessionHours;
+    return useQuery({
+        queryKey: ["work-sessions", { hours }],
+        queryFn: () => readSessions(hours),
+        staleTime: 60_000,
     });
 }

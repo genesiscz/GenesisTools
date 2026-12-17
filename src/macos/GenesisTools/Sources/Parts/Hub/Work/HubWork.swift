@@ -175,7 +175,15 @@ struct WorkMain: View {
     @State private var jump: SectionJump?
     /// Where the selected row is, for a key step that scrolls only when the row is not wholly on screen.
     @State private var reveal = WorkSelectionReveal()
-    @State private var foldedSections: Set<String> = []
+    /// The folded sections, with the project they were set for. Until a reset or the reader sets them for the shown
+    /// project, the body draws that project's starting folds, so its first frame already has a long Handoffs section
+    /// folded. Folded one frame later, the section built its rows and then faded them out: about 100 ms of the main
+    /// thread on every switch to Work (w_3nod2504).
+    @State private var folds = SectionFolds()
+    private struct SectionFolds: Equatable {
+        var project: String?
+        var sections: Set<String> = []
+    }
     @AppStorage(HubWorkSections.foldLongListsKey, store: HubDefaults.store) private var foldLongLists = true
 
     @ObservedObject var preferences: HubPreferences
@@ -227,9 +235,27 @@ struct WorkMain: View {
     }
 
     private func resetSectionFolds() {
-        guard let snapshot = screen.snapshot else { return }
-        foldedSections = HubWorkSections.startsFolded(snapshot, preference: foldLongLists) && !screen.filter.isActive
-            ? [WorkItemsView.containersTitle] : []
+        guard screen.snapshot != nil else { return }
+        foldedSections = startingFolds
+    }
+
+    private var foldedSections: Set<String> {
+        get {
+            guard let project = screen.snapshot?.project, folds.project == project else { return startingFolds }
+            return folds.sections
+        }
+        nonmutating set { folds = SectionFolds(project: screen.snapshot?.project, sections: newValue) }
+    }
+
+    private var foldedSectionsBinding: Binding<Set<String>> {
+        Binding(get: { foldedSections }, set: { foldedSections = $0 })
+    }
+
+    /// A project's folds before anything set them: a long Handoffs section starts folded, unless a filter is on.
+    private var startingFolds: Set<String> {
+        guard let snapshot = screen.snapshot, !screen.filter.isActive,
+              HubWorkSections.startsFolded(snapshot, preference: foldLongLists) else { return [] }
+        return [WorkItemsView.containersTitle]
     }
 
     private var header: some View {
@@ -376,6 +402,7 @@ struct WorkMain: View {
                         matchedCount: screen.results?.matchedCount ?? 0,
                         totalCount: screen.results?.totalCount ?? 0,
                         focusRequest: findRequest, clearRequest: findClearRequest, filterNotice: screen.filterNotice,
+                        snoozedCount: screen.snapshot?.snoozed.count ?? 0, sprint: screen.snapshot?.sprint,
                         onClear: { screen.filter = .default },
                         onSubmit: { if let ref = screen.filter.fullRef { screen.select(ref) } })
                 .id(screen.project)
@@ -388,7 +415,7 @@ struct WorkMain: View {
                                       selection: screen.isMultiSelection ? nil : screen.selection,
                                       chosen: Set(screen.selectedRefs), pending: screen.pending,
                                       indexLoading: screen.indexLoading, indexFailure: screen.indexFailure,
-                                      foldedSections: $foldedSections, drafts: drafts,
+                                      foldedSections: foldedSectionsBinding, drafts: drafts,
                                       outlinePreferences: screen.outlinePreferences,
                                       foundElsewhere: screen.foundElsewhere, openElsewhere: screen.openItem,
                                       select: { ref in
@@ -427,8 +454,11 @@ struct WorkMain: View {
                                 reader.scrollTo(ref, anchor: nil)
                             }
                         case .route:
-                            if reduceMotion { reader.scrollTo(ref, anchor: nil) }
-                            else { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(ref, anchor: nil) } }
+                            // A routed row the reader has not seen yet lands mid-list with its neighbours around it,
+                            // never on the bottom edge; a row already wholly shown does not move.
+                            guard reveal.isFullyVisible(ref) != true else { return }
+                            if reduceMotion { reader.scrollTo(ref, anchor: .center) }
+                            else { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(ref, anchor: .center) } }
                         }
                     }
                     .onChange(of: screen.selection.map { screen.visibleRefs.contains($0) } ?? false, initial: true) { old, nowVisible in
@@ -440,9 +470,11 @@ struct WorkMain: View {
                         // below the fold). On that first value the rows are not laid out yet, so the scroll waits one
                         // turn. A row already on screen does not move.
                         if old == nowVisible {
-                            DispatchQueue.main.async { reader.scrollTo(ref, anchor: nil) }
-                        } else {
-                            reader.scrollTo(ref, anchor: nil)
+                            DispatchQueue.main.async {
+                                if reveal.isFullyVisible(ref) != true { reader.scrollTo(ref, anchor: .center) }
+                            }
+                        } else if reveal.isFullyVisible(ref) != true {
+                            reader.scrollTo(ref, anchor: .center)
                         }
                     }
                     // initial: a count clicked on the Notify pane switches to this list and sets the jump in one step.

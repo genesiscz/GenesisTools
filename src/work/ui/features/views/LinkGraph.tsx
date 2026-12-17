@@ -2,7 +2,9 @@
  * The drawn link graph of an epic (M3-34): its items as boxes in columns, what follows up, rechecks, duplicates or
  * blocks what as arrows, "related" as a dotted line. Each box opens its item (and peeks on hover like any ref).
  */
+
 import { workQuery } from "@app/work/ui/lib/hooks";
+import { formatCount } from "@genesiscz/utils/format";
 import { useQueries } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
@@ -94,7 +96,7 @@ export function LinkGraph({ members, titles }: { members: readonly string[]; tit
                     height={height}
                     viewBox={`0 0 ${width} ${height}`}
                     role="img"
-                    aria-label={`Link graph: ${layout.nodes.length} items, ${layout.edges.length} links`}
+                    aria-label={`Link graph: ${formatCount(layout.nodes.length, "item")}, ${formatCount(layout.edges.length, "link")}`}
                 >
                     <defs>
                         {kinds.map((kind) => (
@@ -187,6 +189,12 @@ export function LinkGraph({ members, titles }: { members: readonly string[]; tit
                     </span>
                 ))}
                 <span>Arrows point at the item a link names. A dashed box is outside this epic.</span>
+                {members.length > MAX_MEMBERS && (
+                    <span data-link-graph-cut="">
+                        The graph reads the links of the first {MAX_MEMBERS} of {members.length} items; the list of
+                        children has all of them.
+                    </span>
+                )}
             </figcaption>
         </figure>
     );

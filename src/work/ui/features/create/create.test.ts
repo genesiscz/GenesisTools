@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { convertNotes, defaultConvertTarget } from "../power/convert";
 import { duplicateCalls, duplicateTitle } from "../power/duplicate";
 import { handoffsNavGroup, SIDEBAR_HANDOFFS } from "../power/handoffs-nav";
@@ -8,7 +9,17 @@ import { madeIds } from "../power/replies";
 import { rankSimilar, titleWords } from "../power/similar";
 import { linesInSelection, splitCalls, splitLines } from "../power/split";
 import { applyTemplate, newTemplateId, parseTemplates, templatesFor } from "../power/templates";
-import { addParams, initialDraft, mergeQuick, parseLastUsed, rememberCreate, shapeOf, softWarnings } from "./draft";
+import {
+    addParams,
+    hasTypedWords,
+    initialDraft,
+    mergeQuick,
+    parseKeptCreate,
+    parseLastUsed,
+    rememberCreate,
+    shapeOf,
+    softWarnings,
+} from "./draft";
 import { parseEstimate, parseQuickAdd, withoutToken } from "./quick-add";
 
 describe("linesInSelection", () => {
@@ -37,6 +48,8 @@ describe("handoffsNavGroup", () => {
             state: index === 0 ? "active" : "open",
         }));
         const group = handoffsNavGroup(rows);
+        expect(group?.content).toBeUndefined();
+        expect(handoffsNavGroup(rows, "All 10 open handoffs")?.content).toBe("All 10 open handoffs");
         expect(group?.label).toBe("Handoffs");
         expect(group?.items).toHaveLength(SIDEBAR_HANDOFFS);
         expect(group?.items[0]).toMatchObject({ title: "Hand off 0", url: "/item/h_abc0", accessoryLabel: "active" });
@@ -156,6 +169,43 @@ describe("the draft", () => {
 });
 
 // ---- P17 power create: paste, split, convert, duplicate, similar, templates ----
+
+describe("the kept dialog", () => {
+    const base = initialDraft({ project: "atlas-web" }, parseLastUsed(null), undefined);
+
+    it("keeps a dialog only while it holds typed words", () => {
+        expect(hasTypedWords(base)).toBe(false);
+        expect(hasTypedWords({ ...base, text: "Rate limit the coupon endpoint" })).toBe(true);
+        expect(hasTypedWords({ ...base, why: "  " })).toBe(false);
+        expect(hasTypedWords({ ...base, estimate: "3h" })).toBe(true);
+    });
+
+    it("reads a kept dialog back on top of the request's draft, and nothing from another shape", () => {
+        const typed = {
+            ...base,
+            text: "Rate limit the coupon endpoint #payments",
+            type: "bug" as const,
+            tags: ["payments"],
+        };
+        const raw = SafeJSON.stringify({ v: 1, ts: "2026-12-15T17:48:00.000Z", draft: typed });
+        const kept = parseKeptCreate(raw, base);
+        expect(kept?.ts).toBe("2026-12-15T17:48:00.000Z");
+        expect(kept?.draft.text).toBe("Rate limit the coupon endpoint #payments");
+        expect(kept?.draft.type).toBe("bug");
+        expect(kept?.draft.tags).toEqual(["payments"]);
+        expect(parseKeptCreate(null, base)).toBeNull();
+        expect(parseKeptCreate("not json", base)).toBeNull();
+        expect(parseKeptCreate(SafeJSON.stringify({ v: 2, ts: "x", draft: typed }), base)).toBeNull();
+        expect(parseKeptCreate(SafeJSON.stringify({ v: 1, ts: "x", draft: { ...base, text: "" } }), base)).toBeNull();
+        const odd = parseKeptCreate(
+            SafeJSON.stringify({ v: 1, ts: "x", draft: { text: "Keep me", type: "nope", tags: 3 } }),
+            base
+        );
+        expect(odd?.draft.type).toBe(base.type);
+        expect(odd?.draft.tags).toEqual(base.tags);
+        expect(odd?.draft.project).toBe("atlas-web");
+    });
+});
 
 describe("parsePaste and pasteCalls", () => {
     it("makes a three-level tree from indentation, strips bullets and reads tokens per line", () => {

@@ -662,7 +662,9 @@ extension HubWorkTests {
             WorkProjectsList(screen: screen, filter: "", openProject: { screen.project = $0 }).frame(width: 200)
             WorkMain(screen: screen, preferences: preferences)
         }
-        .frame(width: width, height: 1000)
+        // 1200 pt: the inspector also holds the assignee, the snooze and the outside blockers, and History stays in
+        // the picture below them.
+        .frame(width: width, height: 1200)
         .background(Color.black)
         .environment(\.colorScheme, .dark)
         return try HubInboxUXTests.render(view: AnyView(view), name: name, folderKey: "HUB_WORK_SHOTS")
@@ -774,12 +776,13 @@ extension HubWorkTests {
                 XCTAssertTrue(selectedText.contains("Tasks"), selectedText)
                 XCTAssertTrue(selectedText.contains("Verify the release"), selectedText)
             } else if name == "done" {
-                XCTAssertTrue(selectedText.contains("History"), selectedText)
+                // The recognizer reads the 13 pt section title as "History" or "Historv".
+                XCTAssertTrue(selectedText.contains("Histor"), selectedText)
                 XCTAssertTrue(selectedText.contains("finished it"), selectedText)
                 XCTAssertTrue(selectedText.contains("Reopened fixture store contains the receipt"), selectedText)
             } else {
                 XCTAssertTrue(selectedText.contains("Where"), selectedText)
-                XCTAssertTrue(selectedText.contains("History"), selectedText)
+                XCTAssertTrue(selectedText.contains("Histor"), selectedText)
             }
             if name == "narrow" {
                 XCTAssertTrue(selectedText.contains("All items"), selectedText)

@@ -3,25 +3,68 @@ import type { Diagnostic, NextAction } from "@genesiscz/utils/output/reply";
 import { errorDiagnostic, infoDiagnostic, warningDiagnostic } from "@genesiscz/utils/output/reply";
 import { mentionsOf } from "../mentions";
 import type { Change, ContextStamp, ContextStampFact, NewChange } from "../model/change";
-import type { Actor, Item, ItemFields, ItemFieldsPatch, ItemId, Pointer } from "../model/item";
-import { asItemId, mergeFields } from "../model/item";
-import type { CreatedPayload, ItemPatch, MovedPayload, ReleasedPayload } from "../model/payloads";
+import type {
+    Actor,
+    CloseCheck,
+    Item,
+    ItemFields,
+    ItemFieldsPatch,
+    ItemId,
+    ItemPlan,
+    OutsideBlocker,
+    PlainFields,
+    PlainFieldsPatch,
+    Pointer,
+    WaitingFor,
+} from "../model/item";
+import { asItemId, mergeFields, plainFields } from "../model/item";
+import type {
+    CreatedPayload,
+    ItemPatch,
+    MovedPayload,
+    ReleasedPayload,
+    RemindedPayload,
+    TriggeredPayload,
+} from "../model/payloads";
 import { RANK_CROWDED, RANK_ROOMY, rankBetween, ranksBetween } from "../model/rank";
-import type { ItemState, ItemType, LinkKind, LogResult, Role, Severity } from "../model/vocab";
+import type { ItemState, ItemType, LinkKind, LogResult, Role, Severity, WaitKind } from "../model/vocab";
 import { isDerivedTag, isOpenState, tagsForState } from "../model/vocab";
 import type { DeliveryReceipt, LegacyAction } from "../ports";
 import { RULE_FIELDS, type RuleField, type WriteVerb } from "../rules/config";
 import { allows, DEFAULT_RULES, type ResolvedRules } from "../rules/resolve";
 import { rolesOf } from "../rules/roles";
+import { SNOOZE_WHO } from "../snooze";
 import { retagged } from "../tags";
+import type { ReminderId, TriggerDef } from "../triggers/types";
 import type { Membership, Resolved, StoreView } from "./view";
+
+/** The wait params of add and edit. The store builds WaitingFor from them and stamps `since`; null clears a part. */
+export interface WaitPatch {
+    who?: string;
+    /** null: back to the default, answer. */
+    what?: WaitKind | null;
+    note?: string | null;
+    link?: string | null;
+}
+
+/** The close-check params of add and edit; a null command clears only the command. */
+export interface CloseCheckPatch {
+    text?: string;
+    command?: string | null;
+}
+
+/** The forge item a review wait's link names, as a kind accepted and normalized it (P3 decision 8). */
+export interface ReviewTarget {
+    kind: string;
+    target: string;
+}
 
 export type WorkCommand =
     | {
           verb: "spot";
           title: string;
           type: ItemType;
-          fields: ItemFields;
+          fields: PlainFields;
           severity?: Severity;
           during?: string;
           project?: string;
@@ -37,7 +80,11 @@ export type WorkCommand =
           under?: string;
           for?: string;
           tags?: string[];
-          fields?: ItemFields;
+          fields?: PlainFields;
+          wait?: WaitPatch;
+          closeCheck?: CloseCheckPatch;
+          /** The handler's reading of a review wait's link; the store arms its approved trigger. */
+          reviewTarget?: ReviewTarget;
           project?: string;
       }
     | {
@@ -55,8 +102,14 @@ export type WorkCommand =
           acceptance?: string | null;
           /** The whole new list of tags. */
           tags?: string[];
-          /** A `null` value clears that field. */
-          fields?: ItemFieldsPatch;
+          /** A `null` value clears that field. The wait, the close check and triggers have their own params. */
+          fields?: PlainFieldsPatch;
+          /** `null` clears the wait. */
+          wait?: WaitPatch | null;
+          /** `null` clears the close check. */
+          closeCheck?: CloseCheckPatch | null;
+          /** The handler's reading of a review wait's link; the store arms its approved trigger. */
+          reviewTarget?: ReviewTarget;
           /** Pair a spotted item with the task or handoff it was seen in (replaces an earlier pairing). */
           during?: string;
           ifRev?: number;
@@ -77,21 +130,52 @@ export type WorkCommand =
     | { verb: "unaccept"; refs: string[]; ifRev?: number }
     | { verb: "drop"; refs: string[]; why: string; ifRev?: number }
     | { verb: "finish"; ref: string; proof: string; commits?: string[]; ifRev?: number }
-    | { verb: "confirm"; refs: string[]; ifRev?: number }
+    /** `note`: what the confirmer checked, kept on the move to done (w_fqri4tt1). */
+    | { verb: "confirm"; refs: string[]; note?: string; ifRev?: number }
     | { verb: "log"; ref: string; result: LogResult; note?: string; measured?: string; hours?: number }
     | { verb: "comment"; ref: string; text: string; mentions?: string[] }
     /** `comment` is the comment's id (the seq of its change). */
     | { verb: "comment-edit"; ref: string; comment: string; text: string }
     | { verb: "comment-delete"; ref: string; comment: string }
+    /** A new text for the proof of the item's newest finish. */
+    | { verb: "proof-edit"; ref: string; text: string; ifRev?: number }
     | { verb: "point"; ref: string; pointer: Pointer }
     | { verb: "unpoint"; ref: string; kind: string; target: string }
     | { verb: "claim" | "release"; ref: string; ifRev?: number }
     | { verb: "add-member"; refs: string[]; to: string }
     | { verb: "reopen"; ref: string; why: string; ifRev?: number }
     | { verb: "delivered"; ref: string; key: string; receipt: DeliveryReceipt }
-    | { verb: "handoff"; title: string; from: string[]; target?: string; body?: string }
+    /** `plan` goes to each task that has no value of its own (w_otrhv5dg). */
+    | { verb: "handoff"; title: string; from: string[]; target?: string; body?: string; plan?: ItemPlan }
     /** A rename (`to`) or a delete (`null`) of one tag on these items, in any spelling: one edit per item. */
-    | { verb: "retag"; refs: string[]; from: string; to: string | null };
+    | { verb: "retag"; refs: string[]; from: string; to: string | null }
+    /** Arm a one-shot trigger; the kind's code normalized the target and checked the event before this. */
+    | { verb: "trigger"; ref: string; def: Omit<TriggerDef, "id" | "addedTs">; ifRev?: number }
+    | { verb: "untrigger"; ref: string; id: string; ifRev?: number }
+    /** A trigger fired: one guarded write; a def that is gone writes nothing. */
+    | { verb: "trigger-fired"; ref: string; trigger: string; event: string; text: string; url?: string }
+    // Snooze (w_5ijkz4x5): a wait on "me" until a day, and the date trigger (read by the handler's kind) that ends it.
+    | {
+          verb: "snooze";
+          ref: string;
+          until: string;
+          def: Pick<TriggerDef, "kind" | "target" | "on">;
+          note?: string;
+          ifRev?: number;
+      }
+    | { verb: "unsnooze"; ref: string; ifRev?: number }
+    // Outside blockers (w_v164gb6b): the handler's kind read the target and chose the events that clear it.
+    | {
+          verb: "block";
+          ref: string;
+          blocker: Pick<OutsideBlocker, "kind" | "target" | "label" | "note">;
+          clears: Pick<TriggerDef, "on" | "arg">[];
+          ifRev?: number;
+      }
+    /** `blocker` is the blocker's id, its target or its label. */
+    | { verb: "unblock"; ref: string; blocker: string; ifRev?: number }
+    /** A reminder of the triggers run (w_q6oyrv10): one guarded write; a key told already writes nothing. */
+    | { verb: "remind"; ref: string; reminder: ReminderId; key: string; text: string };
 
 export type WorkVerb = WorkCommand["verb"];
 
@@ -226,7 +310,7 @@ function move(
     env: WriteEnv,
     item: Item,
     to: ItemState,
-    extra: { why?: string; proof?: { text: string; commits?: string[] } } = {}
+    extra: { why?: string; note?: string; proof?: { text: string; commits?: string[] } } = {}
 ): NewChange {
     return { ...base(env, item.id), kind: "moved", payload: { from: item.state, to, ...extra } };
 }
@@ -332,7 +416,122 @@ function pairSpot(
 const FLAG_OF: Partial<Record<RuleField, string>> = {
     userSees: "--user-sees",
     existedBefore: "--existed-before",
+    waitingFor: "--waiting-for",
+    closeCheck: "--close-check",
 };
+
+/** A text param: absent stays absent, null or blank clears, anything else is kept as given. */
+function textPart(given: string | null | undefined, current: string | undefined): string | undefined {
+    if (given === undefined) {
+        return current;
+    }
+
+    return given === null || given.trim().length === 0 ? undefined : given;
+}
+
+/**
+ * The wait an add or an edit leaves: `undefined` keeps the item's own, `null` clears it. `since` moves when the
+ * wait starts or its who or what changes; a new note or link keeps it.
+ */
+function nextWait(
+    current: WaitingFor | undefined,
+    patch: WaitPatch | null | undefined,
+    now: string
+): { value: WaitingFor | null | undefined } | { refused: Decision } {
+    if (patch === undefined) {
+        return { value: undefined };
+    }
+
+    if (patch === null) {
+        return { value: current === undefined ? undefined : null };
+    }
+
+    const typed = patch.who?.trim();
+    const who = typed !== undefined && typed.length > 0 ? typed : current?.who;
+
+    if (who === undefined) {
+        return {
+            refused: fail(
+                "WAIT_NEEDS_WHO",
+                "--waiting-what, --waiting-note and --waiting-link need --waiting-for <who> on an item that waits for nobody.",
+                "waitingFor"
+            ),
+        };
+    }
+
+    const what: WaitKind = patch.what === null ? "answer" : (patch.what ?? current?.what ?? "answer");
+    const note = textPart(patch.note, current?.note);
+    const link = textPart(patch.link, current?.link);
+    const moved = current === undefined || who !== current.who || what !== current.what;
+    const value: WaitingFor = {
+        who,
+        what,
+        ...(note !== undefined ? { note } : {}),
+        ...(link !== undefined ? { link } : {}),
+        since: moved ? now : current.since,
+        // Snooze (w_5ijkz4x5): a new note keeps the snooze; a new who or what ends it.
+        ...(!moved && current.until !== undefined ? { until: current.until } : {}),
+    };
+    const same = current !== undefined && !moved && value.note === current.note && value.link === current.link;
+    return { value: same ? undefined : value };
+}
+
+function sameDefs(a: readonly TriggerDef[], b: readonly TriggerDef[]): boolean {
+    return a.length === b.length && a.every((def, index) => def.id === b[index].id);
+}
+
+/** The approved trigger a review wait arms (P3 decision 8); `rev` is the item's revision once it holds the def. */
+function reviewTrigger(wait: WaitingFor, target: ReviewTarget | undefined, rev: number, now: string): TriggerDef[] {
+    if (wait.what !== "review" || wait.link === undefined || target === undefined) {
+        return [];
+    }
+
+    return [
+        {
+            id: `r${rev}`,
+            kind: target.kind,
+            target: target.target,
+            on: "approved",
+            effect: "ready",
+            fromWait: true,
+            addedTs: now,
+        },
+    ];
+}
+
+/** The close check an add or an edit leaves: `undefined` keeps the item's own, `null` clears it. */
+function nextCloseCheck(
+    current: CloseCheck | undefined,
+    patch: CloseCheckPatch | null | undefined
+): { value: CloseCheck | null | undefined } | { refused: Decision } {
+    if (patch === undefined) {
+        return { value: undefined };
+    }
+
+    if (patch === null) {
+        return { value: current === undefined ? undefined : null };
+    }
+
+    const typed = patch.text?.trim();
+    const text = typed !== undefined && typed.length > 0 ? patch.text : current?.text;
+    const command = textPart(patch.command, current?.command);
+
+    if (text === undefined) {
+        return command === undefined
+            ? { value: undefined }
+            : {
+                  refused: fail(
+                      "CLOSE_CHECK_NEEDS_TEXT",
+                      "--close-check-command needs --close-check <text>: the text is what a person reads.",
+                      "closeCheck"
+                  ),
+              };
+    }
+
+    const value: CloseCheck = { text, ...(command !== undefined ? { command } : {}) };
+    const same = current !== undefined && value.text === current.text && value.command === current.command;
+    return { value: same ? undefined : value };
+}
 
 function flagOf(field: RuleField): string {
     return FLAG_OF[field] ?? `--${field}`;
@@ -402,7 +601,7 @@ function decideSpot(cmd: Extract<WorkCommand, { verb: "spot" }>, view: StoreView
     }
 
     const id = env.newId();
-    const fields = cleanFields(cmd.fields);
+    const fields = cleanFields(plainFields(cmd.fields));
     const rules = rulesFor(env, cmd.project ?? env.project);
     const route = rules.routeSpotted({
         type: cmd.type,
@@ -482,6 +681,18 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
         return fail("FIELD_REQUIRED", "A title is required.", "title");
     }
 
+    const wait = nextWait(undefined, cmd.wait, env.now);
+
+    if ("refused" in wait) {
+        return wait.refused;
+    }
+
+    const closeCheck = nextCloseCheck(undefined, cmd.closeCheck);
+
+    if ("refused" in closeCheck) {
+        return closeCheck.refused;
+    }
+
     const id = env.newId();
     const payload: CreatedPayload = {
         type: cmd.type,
@@ -489,7 +700,14 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
         project: cmd.project ?? env.project,
         title,
         tags: tagsForState(cmd.tags ?? [], "open"),
-        fields: cleanFields(cmd.fields ?? {}),
+        fields: cleanFields({
+            ...plainFields(cmd.fields),
+            ...(wait.value ? { waitingFor: wait.value } : {}),
+            ...(closeCheck.value ? { closeCheck: closeCheck.value } : {}),
+            ...(wait.value && reviewTrigger(wait.value, cmd.reviewTarget, 1, env.now).length > 0
+                ? { triggers: reviewTrigger(wait.value, cmd.reviewTarget, 1, env.now) }
+                : {}),
+        }),
         ...(cmd.severity !== undefined ? { severity: cmd.severity } : {}),
         ...(cmd.body !== undefined ? { body: cmd.body } : {}),
         ...(cmd.acceptance !== undefined ? { acceptance: cmd.acceptance } : {}),
@@ -609,12 +827,43 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
         set.for = cmd.for;
     }
 
-    if (cmd.fields !== undefined) {
-        const fields = cleanFields(cmd.fields);
+    const wait = nextWait(item.fields.waitingFor, cmd.wait, env.now);
 
-        if (Object.keys(fields).length > 0) {
-            set.fields = fields;
-        }
+    if ("refused" in wait) {
+        return wait.refused;
+    }
+
+    const closeCheck = nextCloseCheck(item.fields.closeCheck, cmd.closeCheck);
+
+    if ("refused" in closeCheck) {
+        return closeCheck.refused;
+    }
+
+    // Clearing or replacing a wait takes the triggers it made; a review wait with a known link arms a new one.
+    const before = item.fields.waitingFor;
+    const replaced =
+        wait.value === null ||
+        (wait.value !== undefined &&
+            (before === undefined ||
+                wait.value.who !== before.who ||
+                wait.value.what !== before.what ||
+                wait.value.link !== before.link));
+    const held = item.fields.triggers ?? [];
+    const triggers = replaced
+        ? [
+              ...held.filter((def) => def.fromWait !== true),
+              ...(wait.value ? reviewTrigger(wait.value, cmd.reviewTarget, item.rev + 1, env.now) : []),
+          ]
+        : held;
+    const fields = cleanFields({
+        ...plainFields(cmd.fields),
+        ...(wait.value !== undefined ? { waitingFor: wait.value } : {}),
+        ...(closeCheck.value !== undefined ? { closeCheck: closeCheck.value } : {}),
+        ...(sameDefs(triggers, held) ? {} : { triggers: triggers.length > 0 ? triggers : null }),
+    });
+
+    if (Object.keys(fields).length > 0) {
+        set.fields = fields;
     }
 
     if (cmd.title !== undefined && cmd.title.trim() !== item.title) {
@@ -1319,7 +1568,7 @@ function decideConfirm(cmd: Extract<WorkCommand, { verb: "confirm" }>, view: Sto
             continue;
         }
 
-        changes.push(move(env, item, "done"));
+        changes.push(move(env, item, "done", cmd.note !== undefined ? { note: cmd.note } : {}));
     }
 
     return {
@@ -1462,6 +1711,66 @@ function commentText(payload: unknown): string {
 function commentOf(payload: unknown): number | undefined {
     const comment = payload !== null && typeof payload === "object" ? Reflect.get(payload, "comment") : undefined;
     return typeof comment === "number" ? comment : undefined;
+}
+
+/** The proof text of a finish's `moved` change, when it carries one. */
+function proofText(payload: unknown): string | undefined {
+    const proof = payload !== null && typeof payload === "object" ? Reflect.get(payload, "proof") : undefined;
+    const text = proof !== null && typeof proof === "object" ? Reflect.get(proof, "text") : undefined;
+    return typeof text === "string" ? text : undefined;
+}
+
+/**
+ * A new text for the proof of the item's newest finish. Only the session that finished it or the owner may change it.
+ * The finish stays in the journal as it was; the new change keeps the text it replaces, and `show` folds it in.
+ */
+function decideProofEdit(cmd: Extract<WorkCommand, { verb: "proof-edit" }>, view: StoreView, env: WriteEnv): Decision {
+    if (cmd.text.trim().length === 0) {
+        return fail("FIELD_REQUIRED", "The proof needs a text: the command, where it ran, the commit.", "text");
+    }
+
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const id = resolved.item.id;
+    const log = view.changes(id);
+    const finish = log.findLast((change) => change.kind === "moved" && proofText(change.payload) !== undefined);
+
+    if (finish === undefined) {
+        return fail("NO_PROOF", `${id} has no proof to edit: nobody finished it in the store yet.`, "ref");
+    }
+
+    if (env.actor.kind !== "owner" && !sameAuthor(finish.actor, env.actor)) {
+        return fail(
+            "NOT_YOUR_PROOF",
+            `The proof of ${id} is another writer's; only the session that finished it or the owner may change it.`,
+            "ref"
+        );
+    }
+
+    let current = proofText(finish.payload) ?? "";
+
+    for (const change of log) {
+        const edited = change.payload !== null && typeof change.payload === "object" ? change.payload : {};
+
+        if (change.kind === "proof-edited" && Reflect.get(edited, "finish") === finish.seq) {
+            current = commentText(change.payload);
+        }
+    }
+
+    if (cmd.text === current) {
+        return noopDecision([id], "NOOP", `The proof of ${id} has this text already.`);
+    }
+
+    const change: NewChange = {
+        ...base(env, id),
+        kind: "proof-edited",
+        payload: { finish: finish.seq, text: cmd.text, previous: current },
+    };
+    return { ok: true, changes: [change], legacy: [], items: [id], diagnostics: [], next: [] };
 }
 
 function decideComment(cmd: Extract<WorkCommand, { verb: "comment" }>, view: StoreView, env: WriteEnv): Decision {
@@ -1840,6 +2149,7 @@ function decideHandoff(cmd: Extract<WorkCommand, { verb: "handoff" }>, view: Sto
     const tasks: { text: string; acceptanceCriteria?: string; item: string }[] = [];
     const items: ItemId[] = [];
     const projects = new Set<string>();
+    const diagnostics: Diagnostic[] = [];
 
     for (const ref of cmd.from) {
         const resolved = view.resolve(ref);
@@ -1876,6 +2186,14 @@ function decideHandoff(cmd: Extract<WorkCommand, { verb: "handoff" }>, view: Sto
             ...(item.acceptance !== undefined ? { acceptanceCriteria: item.acceptance } : {}),
             item: item.id,
         });
+
+        const fill = fillPlanFields(item, cmd.plan);
+
+        if (Object.keys(fill.set).length > 0) {
+            changes.push({ ...base(env, item.id), kind: "edited", payload: { set: { fields: fill.set } } });
+        }
+
+        diagnostics.push(...fill.kept);
     }
 
     const project = projects.size === 1 ? [...projects][0] : env.project;
@@ -1889,7 +2207,32 @@ function decideHandoff(cmd: Extract<WorkCommand, { verb: "handoff" }>, view: Sto
             ...(cmd.target !== undefined ? { target: { agent: cmd.target } } : {}),
         },
     ];
-    return { ok: true, changes, legacy, items, diagnostics: [], next: [] };
+    return { ok: true, changes, legacy, items, diagnostics, next: [] };
+}
+
+const PLAN_WORDS: Record<keyof ItemPlan, string> = { start: "start", due: "due day", estimate: "estimate" };
+
+/** The plan values a task takes from its handoff: only the ones it has none of; the ones it keeps are said. */
+function fillPlanFields(item: Item, plan: ItemPlan | undefined): { set: ItemPlan; kept: Diagnostic[] } {
+    const set: ItemPlan = {};
+    const kept: Diagnostic[] = [];
+
+    for (const key of ["start", "due", "estimate"] as const) {
+        const given = plan?.[key];
+        const own = item.fields[key];
+
+        if (given === undefined) {
+            continue;
+        }
+
+        if (own === undefined) {
+            Object.assign(set, { [key]: given });
+        } else if (own !== given) {
+            kept.push(infoDiagnostic("PLAN_KEPT", `${item.id} keeps its own ${PLAN_WORDS[key]} ${own}.`));
+        }
+    }
+
+    return { set, kept };
 }
 
 type GuardResult = { refused: Decision } | { uses: OverrideUse[]; waits: OwnerWait[] };
@@ -2076,7 +2419,20 @@ function guardRoles(input: {
         }
         case "add":
         case "delivered":
+        // A firing is the trigger's own write, as a delivery receipt is: the edit that armed it passed the rule.
+        case "trigger-fired":
+        // A reminder is the triggers run's own notice (w_q6oyrv10): it changes nothing on the item.
+        case "remind":
             return null;
+        case "trigger":
+        case "untrigger":
+        // Snooze (w_5ijkz4x5): a wait and a trigger, so the edit rule judges it.
+        case "snooze":
+        case "unsnooze":
+        // Outside blockers (w_v164gb6b): a field and its triggers, so the edit rule judges it.
+        case "block":
+        case "unblock":
+            return check(command.ref, "edit");
         case "edit": {
             const stored = view.resolve(command.ref)?.item;
             const titleChanges = command.title !== undefined && command.title.trim() !== stored?.title;
@@ -2090,6 +2446,8 @@ function guardRoles(input: {
                 command.acceptance === undefined &&
                 command.tags === undefined &&
                 command.during === undefined &&
+                command.wait === undefined &&
+                command.closeCheck === undefined &&
                 Object.keys(command.fields ?? {}).length === 0;
 
             // A move under another parent changes nothing in the item, so it is judged as a reference.
@@ -2107,6 +2465,8 @@ function guardRoles(input: {
                 command.acceptance === undefined &&
                 command.tags === undefined &&
                 command.during === undefined &&
+                command.wait === undefined &&
+                command.closeCheck === undefined &&
                 Object.keys(command.fields ?? {}).every((key) => key === "why" || key === "userSees" || key === "cost");
             return check(command.ref, "edit", { workerMay: onlyDeferral });
         }
@@ -2168,6 +2528,8 @@ function guardRoles(input: {
             return first(command.refs.map((ref) => check(ref, "edit")));
         case "comment-edit":
         case "comment-delete":
+        // A proof edit is judged as a comment edit: the role rule of a comment, then the writer rule of the decision.
+        case "proof-edit":
             return check(command.ref, "comment");
     }
 }
@@ -2202,6 +2564,8 @@ function fieldsOfChange(change: Change): string[] {
         case "comment-edited":
         case "comment-deleted":
             return ["comments"];
+        case "proof-edited":
+            return ["proof"];
         case "logged":
             return ["log"];
         default:
@@ -2348,11 +2712,432 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
         case "comment-edit":
         case "comment-delete":
             return decideCommentEdit(command, view, env);
+        case "proof-edit":
+            return decideProofEdit(command, view, env);
         case "point":
             return decidePoint(command, view, env);
         case "unpoint":
             return decideUnpoint(command, view, env);
+        case "trigger":
+            return decideTrigger(command, view, env);
+        case "untrigger":
+            return decideUntrigger(command, view, env);
+        case "trigger-fired":
+            return decideTriggerFired(command, view, env);
+        case "snooze":
+            return decideSnooze(command, view, env);
+        case "unsnooze":
+            return decideUnsnooze(command, view, env);
+        case "block":
+            return decideBlock(command, view, env);
+        case "unblock":
+            return decideUnblock(command, view, env);
+        case "remind":
+            return decideRemind(command, view, env);
     }
+}
+
+function noopDecision(items: ItemId[], code: string, message: string): Decision {
+    return {
+        ok: true,
+        changes: [],
+        legacy: [],
+        items,
+        diagnostics: [infoDiagnostic(code, message)],
+        next: [],
+        noop: true,
+    };
+}
+
+function decideTrigger(cmd: Extract<WorkCommand, { verb: "trigger" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+    const held = item.fields.triggers ?? [];
+    const same = held.find(
+        (def) =>
+            def.kind === cmd.def.kind &&
+            def.target === cmd.def.target &&
+            def.on === cmd.def.on &&
+            def.arg === cmd.def.arg &&
+            def.effect === cmd.def.effect
+    );
+
+    if (same !== undefined) {
+        return noopDecision([item.id], "TRIGGER_EXISTS", `${item.id} holds this trigger already as ${same.id}.`);
+    }
+
+    // The id is the revision the item has once it holds the def, so an id is never reused.
+    const def: TriggerDef = {
+        id: `r${item.rev + 1}`,
+        kind: cmd.def.kind,
+        target: cmd.def.target,
+        on: cmd.def.on,
+        ...(cmd.def.arg !== undefined ? { arg: cmd.def.arg } : {}),
+        effect: cmd.def.effect,
+        ...(cmd.def.fromWait === true ? { fromWait: true as const } : {}),
+        addedTs: env.now,
+    };
+    return {
+        ok: true,
+        changes: [
+            { ...base(env, item.id), kind: "edited", payload: { set: { fields: { triggers: [...held, def] } } } },
+        ],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+function decideUntrigger(cmd: Extract<WorkCommand, { verb: "untrigger" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+    const held = item.fields.triggers ?? [];
+    const rest = held.filter((def) => def.id !== cmd.id);
+
+    if (rest.length === held.length) {
+        return fail(
+            "NO_TRIGGER",
+            `${item.id} has no trigger ${cmd.id}; its triggers: ${held.map((def) => def.id).join(", ") || "none"}.`,
+            "id"
+        );
+    }
+
+    // Outside blockers (w_v164gb6b): a blocker forgets a trigger removed by hand; then only unblock clears it.
+    const blockers = item.fields.blockers ?? [];
+    const forgets = blockers.some((blocker) => blocker.triggers.includes(cmd.id));
+    const kept = blockers.map((blocker) => ({
+        ...blocker,
+        triggers: blocker.triggers.filter((id) => id !== cmd.id),
+    }));
+
+    return {
+        ok: true,
+        changes: [
+            {
+                ...base(env, item.id),
+                kind: "edited",
+                payload: {
+                    set: {
+                        fields: { triggers: rest.length > 0 ? rest : null, ...(forgets ? { blockers: kept } : {}) },
+                    },
+                },
+            },
+        ],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+/**
+ * A firing reads the item inside the write's transaction: a def that is gone (fired by another run, removed) writes
+ * nothing, so two runs at once fire once. Effect `ready` clears the wait and the triggers that wait made.
+ */
+function decideTriggerFired(
+    cmd: Extract<WorkCommand, { verb: "trigger-fired" }>,
+    view: StoreView,
+    env: WriteEnv
+): Decision {
+    const item = view.resolve(cmd.ref)?.item;
+    const def = item?.fields.triggers?.find((held) => held.id === cmd.trigger);
+
+    if (item === undefined || def === undefined) {
+        return noopDecision([], "TRIGGER_GONE", `${cmd.ref} holds no trigger ${cmd.trigger} any more.`);
+    }
+
+    const wait = item.fields.waitingFor;
+    const clears = def.effect === "ready" && wait !== undefined;
+    // Outside blockers (w_v164gb6b): a firing of a blocker's trigger clears that blocker and its other triggers.
+    const blockers = item.fields.blockers ?? [];
+    const cleared = blockers.filter((blocker) => blocker.triggers.includes(def.id));
+    const clearedTriggers = new Set(cleared.flatMap((blocker) => blocker.triggers));
+    const rest = (item.fields.triggers ?? []).filter(
+        (held) => held.id !== def.id && !(clears && held.fromWait === true) && !clearedTriggers.has(held.id)
+    );
+    const left = blockers.filter((blocker) => !cleared.includes(blocker));
+    const fields: ItemFieldsPatch = {
+        triggers: rest.length > 0 ? rest : null,
+        ...(clears ? { waitingFor: null } : {}),
+        ...(cleared.length > 0 ? { blockers: left.length > 0 ? left : null } : {}),
+    };
+    const said = clears
+        ? `${cmd.text}; ${wait.until !== undefined ? "the snooze ends" : `the wait for ${wait.who} (${wait.what}) is cleared`}`
+        : cmd.text;
+    const payload: TriggeredPayload = {
+        trigger: def,
+        event: cmd.event,
+        text:
+            cleared.length > 0
+                ? `${said}; the outside blocker ${cleared.map((blocker) => blocker.label).join(", ")} is cleared`
+                : said,
+        ...(cmd.url !== undefined ? { url: cmd.url } : {}),
+        set: { fields },
+    };
+    return {
+        ok: true,
+        changes: [{ ...base(env, item.id), kind: "triggered", payload }],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+// Snooze (w_5ijkz4x5).
+/**
+ * A snooze is a wait on "me" with an `until`, and a date trigger (fromWait, effect ready) that clears it on the day. It
+ * never replaces a real wait: an item that waits for somebody refuses it. A second snooze moves the day.
+ */
+function decideSnooze(cmd: Extract<WorkCommand, { verb: "snooze" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+
+    if (!isOpenState(item.state)) {
+        return fail("ITEM_CLOSED", `${item.id} is ${item.state}; only an open item can be snoozed.`, "ref");
+    }
+
+    const current = item.fields.waitingFor;
+
+    if (current !== undefined && current.until === undefined) {
+        return fail(
+            "WAIT_EXISTS",
+            `${item.id} waits for ${current.who} (${current.what}); a snooze would replace that wait. Clear it with edit --no-waiting-for first.`,
+            "ref"
+        );
+    }
+
+    const note = cmd.note?.trim() || current?.note;
+    const held = item.fields.triggers ?? [];
+
+    if (
+        current?.until === cmd.until &&
+        note === current.note &&
+        held.some((def) => def.fromWait === true && def.target === cmd.def.target)
+    ) {
+        return noopDecision([item.id], "SNOOZED_ALREADY", `${item.id} is snoozed until ${cmd.until} already.`);
+    }
+
+    const wait: WaitingFor = {
+        who: SNOOZE_WHO,
+        what: "other",
+        ...(note !== undefined ? { note } : {}),
+        since: current?.since ?? env.now,
+        until: cmd.until,
+    };
+    // The id is the revision the item has once it holds the def, as `trigger` makes it.
+    const def: TriggerDef = { id: `r${item.rev + 1}`, ...cmd.def, effect: "ready", fromWait: true, addedTs: env.now };
+    const triggers = [...held.filter((armed) => armed.fromWait !== true), def];
+    return {
+        ok: true,
+        changes: [
+            { ...base(env, item.id), kind: "edited", payload: { set: { fields: { waitingFor: wait, triggers } } } },
+        ],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [
+            infoDiagnostic(
+                "SNOOZED",
+                `${item.id} is left out of list and outline until ${cmd.until.replace("T", " ")}; unsnooze brings it back now.`
+            ),
+        ],
+        next: [],
+    };
+}
+
+/** Ends a snooze now: the wait and the trigger it made go. A real wait stays; it is no snooze. */
+function decideUnsnooze(cmd: Extract<WorkCommand, { verb: "unsnooze" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+    const wait = item.fields.waitingFor;
+
+    if (wait?.until === undefined) {
+        return noopDecision(
+            [item.id],
+            "NOT_SNOOZED",
+            wait === undefined
+                ? `${item.id} is not snoozed.`
+                : `${item.id} is not snoozed; it waits for ${wait.who} (${wait.what}), which edit --no-waiting-for clears.`
+        );
+    }
+
+    const rest = (item.fields.triggers ?? []).filter((def) => def.fromWait !== true);
+    return {
+        ok: true,
+        changes: [
+            {
+                ...base(env, item.id),
+                kind: "edited",
+                payload: { set: { fields: { waitingFor: null, triggers: rest.length > 0 ? rest : null } } },
+            },
+        ],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+// Outside blockers (w_v164gb6b).
+/**
+ * An outside blocker and one trigger (effect note) per event that clears it. A target no kind read gets no trigger,
+ * so only unblock clears it. The same target twice answers a noop.
+ */
+function decideBlock(cmd: Extract<WorkCommand, { verb: "block" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+
+    if (!isOpenState(item.state)) {
+        return fail("ITEM_CLOSED", `${item.id} is ${item.state}; a closed item needs no blocker.`, "ref");
+    }
+
+    const held = item.fields.blockers ?? [];
+    const same = held.find((blocker) => blocker.target === cmd.blocker.target);
+
+    if (same !== undefined) {
+        return noopDecision(
+            [item.id],
+            "BLOCKER_EXISTS",
+            `${item.id} is blocked by ${same.label} already, as ${same.id}.`
+        );
+    }
+
+    // Every id names the revision the item has once it holds them, as `trigger` makes its ids.
+    const rev = item.rev + 1;
+    const kind = cmd.blocker.kind;
+    const defs: TriggerDef[] =
+        kind === undefined
+            ? []
+            : cmd.clears.map((clear, index) => ({
+                  id: index === 0 ? `r${rev}` : `r${rev}.${index + 1}`,
+                  kind,
+                  target: cmd.blocker.target,
+                  on: clear.on,
+                  ...(clear.arg !== undefined ? { arg: clear.arg } : {}),
+                  effect: "note",
+                  addedTs: env.now,
+              }));
+    const note = cmd.blocker.note?.trim();
+    const blocker: OutsideBlocker = {
+        id: `b${rev}`,
+        ...(kind !== undefined ? { kind } : {}),
+        target: cmd.blocker.target,
+        label: cmd.blocker.label,
+        ...(note !== undefined && note.length > 0 ? { note } : {}),
+        triggers: defs.map((def) => def.id),
+        addedTs: env.now,
+    };
+    const fields: ItemFieldsPatch = {
+        blockers: [...held, blocker],
+        ...(defs.length > 0 ? { triggers: [...(item.fields.triggers ?? []), ...defs] } : {}),
+    };
+    return {
+        ok: true,
+        changes: [{ ...base(env, item.id), kind: "edited", payload: { set: { fields } } }],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+/** Removes an outside blocker now, with the triggers it armed. */
+function decideUnblock(cmd: Extract<WorkCommand, { verb: "unblock" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+    const held = item.fields.blockers ?? [];
+    const named = cmd.blocker.trim();
+    const gone = held.find((blocker) => blocker.id === named || blocker.target === named || blocker.label === named);
+
+    if (gone === undefined) {
+        return fail(
+            "NO_BLOCKER",
+            `${item.id} has no outside blocker ${named}; its blockers: ${held.map((blocker) => `${blocker.id} ${blocker.label}`).join(", ") || "none"}.`,
+            "blocker"
+        );
+    }
+
+    const left = held.filter((blocker) => blocker !== gone);
+    const triggers = item.fields.triggers ?? [];
+    const rest = triggers.filter((def) => !gone.triggers.includes(def.id));
+    const fields: ItemFieldsPatch = {
+        blockers: left.length > 0 ? left : null,
+        ...(rest.length !== triggers.length ? { triggers: rest.length > 0 ? rest : null } : {}),
+    };
+    return {
+        ok: true,
+        changes: [{ ...base(env, item.id), kind: "edited", payload: { set: { fields } } }],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+/**
+ * A reminder of the triggers run (w_q6oyrv10): one `reminded` change per item, reminder and key. The journal is the only
+ * "told" fact, read inside the write's transaction, so two runs at once tell it once.
+ */
+function decideRemind(cmd: Extract<WorkCommand, { verb: "remind" }>, view: StoreView, env: WriteEnv): Decision {
+    const item = view.resolve(cmd.ref)?.item;
+
+    if (item === undefined) {
+        return noopDecision([], "REMINDER_GONE", `No item ${cmd.ref}.`);
+    }
+
+    const told = view.changes(item.id).some((change) => {
+        const held = change.kind === "reminded" ? (change.payload as RemindedPayload) : null;
+        return held !== null && held.reminder === cmd.reminder && held.key === cmd.key;
+    });
+
+    if (told) {
+        return noopDecision(
+            [item.id],
+            "REMINDER_TOLD",
+            `${item.id} was told its ${cmd.reminder} reminder ${cmd.key} already.`
+        );
+    }
+
+    const payload: RemindedPayload = { reminder: cmd.reminder, key: cmd.key, text: cmd.text };
+    return {
+        ok: true,
+        changes: [{ ...base(env, item.id), kind: "reminded", payload }],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
 }
 
 export function newItemId(random: () => string): ItemId {

@@ -4,6 +4,7 @@
  * limit of items per column. Each choice is a setting of the project (`board` and `boardCardFields` in the web
  * settings), so it holds after a reload and on another screen.
  */
+import { DisplayRow } from "@app/work/ui/components/DisplayRow";
 import { BOARD_LANES, type BoardLane } from "@app/work/ui/lib/search";
 import { BOARD_CARD_FIELDS } from "@app/work/ui/lib/settings";
 import { Switch } from "@genesiscz/utils/ui/components/switch";
@@ -75,6 +76,9 @@ export function toggleCardField(
 
 export function BoardBar(props: BoardBarProps) {
     const { choices, hiddenContainers, columns, lanes, share } = props;
+    const [open, setOpen] = useState(false);
+    /** The line about hidden epics opened the menu: its switch takes the focus and is marked. */
+    const [focus, setFocus] = useState<"containers" | undefined>();
     const limits = Object.keys(choices.wip).filter((id) => columns.some((column) => column.id === id)).length;
     const changed = [
         lanes !== undefined && lanes !== "none" ? LANE_LABEL[lanes].toLowerCase() : undefined,
@@ -88,7 +92,16 @@ export function BoardBar(props: BoardBarProps) {
             className="flex flex-none flex-wrap items-center gap-x-4 gap-y-1 px-[var(--work-pad-x)] pt-2 text-[0.8125rem]"
             data-board-bar=""
         >
-            <Popover>
+            <Popover
+                open={open}
+                onOpenChange={(next) => {
+                    setOpen(next);
+
+                    if (!next) {
+                        setFocus(undefined);
+                    }
+                }}
+            >
                 <PopoverTrigger asChild>
                     <Button variant="ghost" size="sm" aria-label="Display" data-e2e="board-display">
                         <SlidersHorizontal className="size-3.5" />
@@ -96,15 +109,25 @@ export function BoardBar(props: BoardBarProps) {
                     </Button>
                 </PopoverTrigger>
                 <PopoverContent align="start" className="w-80 p-3">
-                    <BoardDisplay {...props} />
+                    <BoardDisplay {...props} focus={focus} />
                 </PopoverContent>
             </Popover>
             {changed.length > 0 && <span className="work-count">{changed.join(", ")}</span>}
             {!choices.showContainers && hiddenContainers !== null && hiddenContainers > 0 && (
-                <span className="work-count">
+                // The line names a switch, so it opens it (W-04).
+                <button
+                    type="button"
+                    className="work-count rounded-sm px-1 hover:bg-[var(--work-wash)] hover:text-foreground"
+                    title="Open the Display menu at the switch that shows them"
+                    data-e2e="board-hidden-containers"
+                    onClick={() => {
+                        setFocus("containers");
+                        setOpen(true);
+                    }}
+                >
                     {hiddenContainers === 1 ? "1 epic or feature" : `${hiddenContainers} epics and features`} not in the
                     lanes
-                </span>
+                </button>
             )}
             {share !== undefined && <span className="ml-auto">{share}</span>}
         </div>
@@ -121,7 +144,8 @@ export function BoardDisplay({
     onLanesChange,
     cardFields,
     onCardFieldsChange,
-}: BoardBarProps) {
+    focus,
+}: BoardBarProps & { focus?: "containers" }) {
     return (
         <div className="grid gap-3">
             {lanes === undefined || onLanesChange === undefined ? null : (
@@ -154,9 +178,10 @@ export function BoardDisplay({
                             ? "Epics and features in the lanes"
                             : `Epics and features in the lanes (${hiddenContainers} hidden)`
                     }
-                    detail="They group work rather than being work, so the state lanes leave them out at first."
+                    detail="One that holds other work groups it, so the state lanes leave it out at first. One with nothing under it is work and always stands in its lane."
                     checked={choices.showContainers}
                     onChange={(on) => onChange({ ...choices, showContainers: on })}
+                    focused={focus === "containers"}
                 />
             )}
             <DisplaySwitch
@@ -194,36 +219,33 @@ export function BoardDisplay({
     );
 }
 
-function DisplayRow({ label, detail, children }: { label: string; detail: string; children: ReactNode }) {
-    return (
-        <div className="grid gap-1.5 text-sm">
-            <span>
-                <span className="block font-medium">{label}</span>
-                <span className="block text-xs text-muted-foreground">{detail}</span>
-            </span>
-            <span className="flex items-center gap-2">{children}</span>
-        </div>
-    );
-}
-
 function DisplaySwitch({
     label,
     detail,
     checked,
     onChange,
+    focused = false,
 }: {
     label: string;
     detail: string;
     checked: boolean;
     onChange: (on: boolean) => void;
+    /** A line elsewhere opened the menu for this switch: it takes the focus and its row is marked. */
+    focused?: boolean;
 }) {
     return (
-        <label className="flex items-start gap-3 text-sm">
+        <label
+            className={
+                focused
+                    ? "-m-1.5 flex items-start gap-3 rounded-md bg-[var(--work-wash-strong)] p-1.5 text-sm"
+                    : "flex items-start gap-3 text-sm"
+            }
+        >
             <span className="flex-1">
                 <span className="block font-medium">{label}</span>
                 <span className="block text-xs text-muted-foreground">{detail}</span>
             </span>
-            <Switch aria-label={label} checked={checked} onCheckedChange={onChange} />
+            <Switch aria-label={label} checked={checked} onCheckedChange={onChange} autoFocus={focused} />
         </label>
     );
 }

@@ -5,13 +5,13 @@
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { type ChecklistCount, checklistCount } from "./checklist";
-import type { ItemId, WorkerStamp } from "./model/item";
-import { asItemId } from "./model/item";
+import type { ItemId, WaitingRow, WorkerStamp } from "./model/item";
+import { asItemId, waitingRowOf } from "./model/item";
 import type { ItemState, ItemType } from "./model/vocab";
 import { isOpenState, OPEN_STATES } from "./model/vocab";
 import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
 import { rowToItem, type ItemRow as StoredItemRow } from "./store/rows";
-import { filterClauses, type ListFilter, sqlView } from "./store/view";
+import { COMMENT_CURRENT_SQL, filterClauses, type ListFilter, sqlView } from "./store/view";
 
 export interface Rollup {
     total: number;
@@ -54,12 +54,20 @@ export interface OutlineNode extends Omit<ItemRow, "type"> {
     createdTs: string;
     /** When it entered its state: its newest state change, else its creation. */
     stateSinceTs: string;
+    /** When it was done or dropped; absent while it is open. */
+    closedTs?: string;
     /** Open items that block it (a "blocks" link from them). */
     blockedBy: number;
     /** Open items it blocks. */
     blocks: number;
-    /** Open or reopened, unclaimed, not blocked, and no open item below it. */
+    /** Open or reopened, waits for nobody, unclaimed, not blocked, and no open item below it. */
     ready: boolean;
+    /** Whom it waits for (fields.waitingFor), without the note. */
+    waiting?: WaitingRow;
+    /** How many triggers it holds. */
+    triggers?: number;
+    /** How many MRs, PRs or ADO items block it (fields.blockers, w_v164gb6b); ready is false while any does. */
+    outsideBlockers?: number;
     hours?: OutlineHours;
     /** The ticked and all task lines of its acceptance text; absent when it has none. */
     checks?: ChecklistCount;
@@ -95,6 +103,15 @@ export interface Facets {
     severities: Record<string, number>;
     tags: { tag: string; count: number }[];
     workers: { worker: string; count: number }[];
+    /** Items per whom they wait for, counted without case and spelled as most items spell it. */
+    waiting: Record<string, number>;
+    /** Items per assignee (w_vzmvwho2), counted and spelled the same way. */
+    assignees: Record<string, number>;
+    /**
+     * Items per name their comments mention now ("@dana" is "dana": lower case, as a mention holds it), so a picker can
+     * offer a person who was only ever named (W-10).
+     */
+    mentioned: Record<string, number>;
 }
 
 const DEFAULT_DEPTH = 8;
@@ -604,6 +621,7 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
         const item = rowToItem(row);
         const below = descendants(node.id);
         const blockedBy = facts.blockedBy.get(node.id) ?? 0;
+        const outside = item.fields.blockers?.length ?? 0;
         const openBelow = (graph.below.get(node.id) ?? []).some((edge) => {
             const state = graph.items.get(edge.below)?.state;
             return state !== undefined && isOpenState(state);
@@ -628,15 +646,23 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
             updatedTs: item.updatedTs,
             createdTs: item.createdTs,
             stateSinceTs: facts.stateSince.get(node.id) ?? item.createdTs,
+            ...(item.closedTs !== undefined ? { closedTs: item.closedTs } : {}),
             blockedBy,
             blocks: facts.blocks.get(node.id) ?? 0,
             ready:
                 (item.state === "open" || item.state === "reopened") &&
+                item.fields.waitingFor === undefined &&
                 !facts.claimed.has(node.id) &&
                 blockedBy === 0 &&
+                outside === 0 &&
                 !openBelow,
             ...(hours !== undefined ? { hours } : {}),
             ...(checks !== undefined ? { checks } : {}),
+            ...(outside > 0 ? { outsideBlockers: outside } : {}),
+            ...(item.fields.waitingFor !== undefined ? { waiting: waitingRowOf(item.fields.waitingFor) } : {}),
+            ...(item.fields.triggers !== undefined && item.fields.triggers.length > 0
+                ? { triggers: item.fields.triggers.length }
+                : {}),
         });
     }
 
@@ -773,6 +799,31 @@ export function familyOf(db: Database, ids: readonly string[]): Map<string, { pa
     return family;
 }
 
+/** One more item for a name typed by hand (a wait's who, an assignee): counted without case, per spelling. */
+function addSpelling(into: Map<string, Map<string, number>>, value: string | null): void {
+    if (typeof value !== "string" || value.trim().length === 0) {
+        return;
+    }
+
+    const spelled = value.trim();
+    const key = spelled.toLowerCase();
+    const forms = into.get(key) ?? new Map<string, number>();
+    forms.set(spelled, (forms.get(spelled) ?? 0) + 1);
+    into.set(key, forms);
+}
+
+/** The count of each name under the spelling most items use; a tie takes the first in order. */
+function bySpelling(counted: Map<string, Map<string, number>>): Record<string, number> {
+    const out: Record<string, number> = {};
+
+    for (const forms of counted.values()) {
+        const [name] = [...forms].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
+        out[name] = [...forms.values()].reduce((sum, n) => sum + n, 0);
+    }
+
+    return out;
+}
+
 /** What the items of a project, or the items from one item down, count per state, type, severity, tag and worker. */
 export function facets(
     db: Database,
@@ -807,11 +858,27 @@ export function facets(
                 severity: string | null;
                 tags: string;
                 worker: string | null;
+                who: string | null;
+                assignee: string | null;
             },
             string[]
-        >(`SELECT project, state, type, severity, tags, worker FROM items${where}`)
+        >(
+            `SELECT project, state, type, severity, tags, worker, json_extract(fields, '$.waitingFor.who') AS who, json_extract(fields, '$.assignee') AS assignee FROM items${where}`
+        )
         .all(...params);
-    const result: Facets = { projects: {}, states: {}, types: {}, severities: {}, tags: [], workers: [] };
+    const result: Facets = {
+        projects: {},
+        states: {},
+        types: {},
+        severities: {},
+        tags: [],
+        workers: [],
+        waiting: {},
+        assignees: {},
+        mentioned: {},
+    };
+    const waits = new Map<string, Map<string, number>>();
+    const assignees = new Map<string, Map<string, number>>();
     // Tags count without case: one entry per name, spelled as most items spell it.
     const tags = new Map<string, number>();
     const spellings = new Map<string, Map<string, number>>();
@@ -850,7 +917,13 @@ export function facets(
         if (worker !== undefined) {
             workers.set(worker, (workers.get(worker) ?? 0) + 1);
         }
+
+        addSpelling(waits, row.who);
+        addSpelling(assignees, row.assignee);
     }
+
+    result.waiting = bySpelling(waits);
+    result.assignees = bySpelling(assignees);
 
     const ranked = (counts: Map<string, number>) =>
         [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([name, n]) => ({ name, count: n }));
@@ -872,5 +945,19 @@ export function facets(
 
     result.tags = ranked(tags).map(({ name, count: n }) => ({ tag: name, count: n }));
     result.workers = ranked(workers).map(({ name, count: n }) => ({ worker: name, count: n }));
+    // The names the comments of these items mention in their words now: an edit that took a name out takes it away.
+    const mentioned = db
+        .query<{ name: string; n: number }, string[]>(
+            `SELECT m.value AS name, COUNT(DISTINCT c.item) AS n FROM changes c, json_each(c.payload, '$.mentions') m
+            WHERE c.kind IN ('commented', 'comment-edited') AND typeof(m.value) = 'text'
+            AND c.item IN (SELECT id FROM items${where}) AND ${COMMENT_CURRENT_SQL}
+            GROUP BY m.value ORDER BY n DESC, m.value`
+        )
+        .all(...params);
+
+    for (const row of mentioned) {
+        result.mentioned[row.name] = row.n;
+    }
+
     return result;
 }
