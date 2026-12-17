@@ -261,6 +261,42 @@ describe("optional review policy", () => {
         expect(meeting.items).toEqual(original);
     });
 
+    test("every blind term target plays its own occurrence, even late in a grouped question", async () => {
+        const { meeting } = await fixture([
+            term("i1", 10, { heard: "sorb", proposed: "Sorbet" }),
+            term("i2", 40, { heard: "sorb", proposed: "Sorbet", evidence: { transcriptLine: 2 } }),
+            question("i3", {
+                about: "term",
+                group: "words",
+                heard: "sorb",
+                fromSec: 10,
+                toSec: 14,
+                clip: { fromSec: 10, toSec: 14 },
+                decides: ["i1", "i2"],
+            }),
+        ]);
+        const entries = [
+            { speaker: "A", startSec: 10, endSec: 16, text: "sorb by Friday" },
+            { speaker: "A", startSec: 40, endSec: 42, text: "sorb" },
+            {
+                speaker: "B",
+                startSec: 40,
+                endSec: 68,
+                text: "The rest of the team already knows how to handle the request for sorb",
+            },
+        ];
+        const { packet } = prepareMeetingReview({ record: meeting, sourceRevision: "one", entries });
+        expect(packet.targets).toHaveLength(2);
+        const later = packet.targets[1]!;
+        expect(later.fromSec).toBeGreaterThan(55);
+        expect(later.toSec).toBeGreaterThan(later.fromSec);
+        expect(later.toSec).toBeLessThanOrEqual(68);
+        expect(later.representative).toEqual({ fromSec: later.fromSec, toSec: later.toSec });
+        expect(later.context).toMatchObject({ fromSec: 38, toSec: 68 });
+        expect(Bun.inspect(packet)).not.toContain("sorb");
+        expect(Bun.inspect(packet)).not.toContain("Sorbet");
+    });
+
     test("sealed review reveals preferences only after independent, complete, current observations", async () => {
         const { meeting } = await fixture([
             speaker("i1", 10, "Alice Example"),
