@@ -96,6 +96,8 @@ export async function observeSpeakers({
     const pending = saved.items.filter((item) => item.status === "suggested");
     const open = pending.filter((item) => item.kind === "question");
     const hearingAt = new Map(hearings?.map((row) => [row.index, row]));
+    const reviews = open.map(reviewEvidenceOf);
+    const related = new Set(reviews.flatMap((review) => review?.voice?.related.map((row) => row.targetId) ?? []));
     const owners = Map.groupBy(
         open.flatMap((q, i) =>
             q.decides.map((id) => ({ id, i, material: reviewEvidenceOf(q)?.consequential === true }))
@@ -125,6 +127,16 @@ export async function observeSpeakers({
             assigned: row.disposition === "supported" ? slot(row.name) : null,
             requested: requests.length > 0,
             trace: {
+                represented: active.some((r) => related.has(r.id)),
+                playedByRequest: requests.some(({ i }) => {
+                    const span = open[i]!.clip ?? open[i]!;
+                    return (
+                        row.from !== undefined &&
+                        row.from !== null &&
+                        span.fromSec < (row.to ?? lines.end(index) ?? row.from) &&
+                        row.from < span.toSec
+                    );
+                }),
                 ...(hearing
                     ? {
                           hearing: {
@@ -185,6 +197,10 @@ export async function observeSpeakers({
             suggestedRanges: pending.filter((item) => item.kind === "speaker-range").length,
             reviewOnlyRanges: ranges.filter((r) => r.evidence?.reviewOnly === true).length,
             requestedLines: observations.filter((r) => r.requested).length,
+            directClipOverlaps: observations.filter((r) => r.trace.playedByRequest).length,
+            scopeQuestions: reviews.filter((review) => review?.voice).length,
+            consequential: reviews.filter((review) => review?.consequential).length,
+            relatedOnly: unresolved.filter((r) => r.trace.represented && !r.requested).length,
             unaskedDoubts: unresolved.filter((r) => !r.requested).length,
             unmappedSource: observations.filter((r) => r.band === "source" && r.trace.provider === null).length,
             unmappedSupported: observations.filter((r) => r.band === "supported" && r.assigned === null).length,

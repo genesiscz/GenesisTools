@@ -189,7 +189,7 @@ describe("optional review policy", () => {
         ];
         const { meeting } = await fixture(
             statements.map((_, i) =>
-                speaker("i" + (i + 1), i * 5, "Alice Example", {
+                speaker(`i${i + 1}`, i * 5, "Alice Example", {
                     evidence: { transcriptLine: i, endSec: i * 5 + 4, ...(i === 6 ? { labelConflict: true } : {}) },
                 })
             )
@@ -203,11 +203,132 @@ describe("optional review policy", () => {
         entries.push({ speaker: "Other", text: "I will send it.", startSec: 1, endSec: 2 });
         entries.push({ speaker: "Host channel", text: "I will deliver the order.", startSec: 20, endSec: 21 });
         const context = { listenBelow: 0.6, transcript: entries, points: [], materialReview: true };
-        const requests = statements.map((_, i) => candidate("i" + (i + 1), i * 5, { evidence: { reviewOnly: true } }));
+        const requests = statements.map((_, i) => candidate(`i${i + 1}`, i * 5, { evidence: { reviewOnly: true } }));
         const result = selectReviewQuestions(requests, meeting.items, { budget: 0, context });
         expect(result.questions.map((q) => q.decides[0]).sort()).toEqual(["i2", "i3", "i4", "i6", "i7"]);
         expect(result.deferred.flatMap((d) => d.targetIds).sort()).toEqual(["i1", "i5"]);
         expect(selectReviewQuestions(requests, meeting.items, { budget: 7, context }).questions).toHaveLength(7);
+    });
+
+    test("three voices at 300 different times have three representatives and only the answered clip can be confirmed", async () => {
+        const { MeetingEngine } = await import("./engine/MeetingEngine");
+        const { applySuggestionChanges } = await import("./suggest");
+        const { correctTranscript } = await import("./transcript-corrections");
+        const { reviewEvidenceOf } = await import("./questions");
+        const names = ["Alice Example", "Bob Example", "Jules Example"];
+        const text = "This section discusses the next page of the design.";
+        const rows = Array.from({ length: 300 }, (_, index) => ({
+            index,
+            startSec: index * 5,
+            endSec: index * 5 + 4,
+            text,
+            label: "Host channel",
+            speaking: {},
+            energyMic: 0.99,
+            energyMicRaw: 0.99,
+            micShare: 1,
+            echoOfCall: 0,
+        }));
+        const fx = await fixture(
+            rows.map((row) =>
+                speaker(`i${row.index + 1}`, row.startSec, names[row.index % 3]!, {
+                    confidence: 0.4,
+                    rules: [MeetingRule.Channel],
+                    candidates: names,
+                    evidence: { endSec: row.endSec, transcriptLine: row.index, reviewOnly: true, listen: true },
+                })
+            )
+        );
+        const entries = rows.map(({ startSec, endSec, text }) => ({ speaker: "Host channel", startSec, endSec, text }));
+        await fx.store.update(fx.meeting.id, { command: "test", change: "room members" }, (record) => {
+            record.seats = { room: [...names], remote: [] };
+            record.participants = names.map((name) => ({ name, from: ["user"] }));
+        });
+        const source = fx.read();
+        const hearing = rows.map((r) => ({
+            index: r.index,
+            fromSec: r.startSec,
+            toSec: r.endSec,
+            side: "mic" as const,
+            kind: "single" as const,
+            verified: true,
+            group: String(r.index % 3).repeat(64),
+            samples: 48000,
+            share: 1 / 3,
+            seconds: 300,
+            digest: String(r.index).padStart(64, "0"),
+        }));
+        const plan = (
+            record: MeetingRecord,
+            observed: import("./engine/input/RecordingObservations").Hearing[] = hearing
+        ) =>
+            MeetingEngine.named("automatic").plan({
+                record,
+                meeting: {
+                    sourceMeetingId: "local",
+                    title: "Routine",
+                    start: now,
+                    participants: record.participants,
+                    transcript: entries,
+                    speakers: [],
+                    folders: [],
+                },
+                now,
+                measuredLines: rows,
+                hearings: observed,
+                rules: ["speakers"],
+                questionBudget: 350,
+                dictionary: { abbrExpansion: "every", entries: [] },
+                sourceWords: [],
+            });
+        await fx.store.update(fx.meeting.id, { command: "test", change: "review" }, (record) =>
+            applySuggestionChanges(record, plan(source))
+        );
+        const saved = fx.read();
+        const questions = openQuestions(saved);
+        expect(questions).toHaveLength(3);
+        const first = questions[0]!;
+        const group = reviewEvidenceOf(first)?.voice;
+        expect(group?.related).toHaveLength(99);
+        expect(first.decides).toHaveLength(1);
+        expect(reviewEvidenceOf(first)?.counterexample?.fromSec).not.toBe(first.fromSec);
+        expect(prepareMeetingReview({ record: saved, sourceRevision: "one", entries }).packet.targets).toHaveLength(3);
+        expect(plan(saved).fresh.filter((i) => i.kind === "question")).toHaveLength(0);
+        const degraded = hearing.map((h, i) => (i === 299 ? { ...h, kind: "overlap" as const, group: undefined } : h));
+        expect(plan(source, degraded).fresh.filter((i) => i.kind === "question")).toHaveLength(4);
+        const journal = new DecisionJournal({ store: fx.store, ledger: () => {} });
+        const read = (record: MeetingRecord, withSuggested = true) =>
+            correctTranscript({
+                record,
+                transcript: entries,
+                config: meetingsConfigSchema.parse({}),
+                format: "json",
+                withSuggested,
+            }).entries;
+        const before = read(saved);
+        const answer = first.choices[1]!;
+        const peer = group!.related[0]!;
+        const changed = await journal.apply({
+            meeting: saved.id,
+            actor: { kind: "listen" },
+            action: { kind: "answer", question: first.id, answer },
+        });
+        const decided = fx.read();
+        expect(decided.items.filter((i) => i.kind === "speaker-range" && i.status === "confirmed")).toHaveLength(1);
+        expect(read(decided)[peer.index]).toMatchObject({ band: "guess" });
+        expect(read(decided)[peer.index]?.speaker).toContain(answer);
+        expect(read(decided, false)[peer.index]?.speaker).not.toContain(answer);
+        const stale = structuredClone(decided);
+        stale.seats = { room: [names[0]!], remote: [] };
+        expect(read(stale)[peer.index]).toEqual(before[peer.index]);
+        await journal.revert({ meeting: saved.id, actor: { kind: "listen" }, token: changed.entry!.token });
+        expect(read(fx.read())).toEqual(before);
+        await journal.apply({
+            meeting: saved.id,
+            actor: { kind: "window" },
+            action: { kind: "answer", question: first.id, answer, lookAlikes: "leave" },
+        });
+        expect(read(fx.read())[peer.index]).toEqual(before[peer.index]);
     });
 
     test("a second question plays a remaining target when a higher-priority question consumed its clip", async () => {

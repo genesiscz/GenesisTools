@@ -1,3 +1,4 @@
+import { sha256Json } from "@genesiscz/utils/hash";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
@@ -79,8 +80,30 @@ export class CorroboratedAttribution extends GuardedAttribution {
         ) {
             return item;
         }
-        const { speakers, labels } = context;
+        const { speakers, heard } = context;
         const lines = this.lines(item, speakers);
+        const row = lines.length === 1 && item.fromSec === item.toSec ? lines[0] : undefined;
+        const clip = row && heard?.get(row.index);
+        const { recordingClip: previous, ...facts } = item.evidence ?? {};
+        if (
+            row &&
+            clip?.verified &&
+            clip.kind === "single" &&
+            clip.fromSec === row.startSec &&
+            clip.toSec === row.endSec
+        ) {
+            item = {
+                ...item,
+                evidence: { ...facts, recordingClip: sha256Json([clip.group, clip.digest, speakers.key(row.index)]) },
+            };
+        } else if (previous !== undefined) {
+            item = { ...item, evidence: facts };
+        }
+        return this.check(item, context, lines);
+    }
+
+    private check(item: SpeakerProposal, context: AttributionContext, lines: LineEvidence[]) {
+        const { speakers, labels } = context;
         const { indicatorSupport, recordingSupport: priorGroup, ...evidence } = item.evidence ?? {};
         // A previous positive is neither independent nor current. Rebuild it on every plan.
         const candidate = indicatorSupport

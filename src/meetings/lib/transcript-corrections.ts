@@ -30,6 +30,7 @@ import { formatClock, type TranscriptFormat } from "@genesiscz/utils/transcribe/
 import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { guardedSpeakerReview } from "./engine/evidence/attribution";
+import { relatedReadings } from "./engine/review/RecurringReview";
 import { openQuestions } from "./questions";
 import { needsSpeakerReview } from "./speaker-scores";
 import { diagnoseTermAddress } from "./term-address";
@@ -92,6 +93,7 @@ function unclearPassages(
     );
     // A held name still doubts the source when review deliberately chose a different question.
     // Leave independent provider names alone for ordinary low scores.
+    const related = opts.guesses && opts.applied ? relatedReadings(record) : undefined;
     const unaskedRanges = [
         ...strongestFirst(ranges.filter((item) => item.speaker)),
         ...ranges.filter((item) => !item.speaker),
@@ -103,13 +105,15 @@ function unclearPassages(
         if (!held && (!opts.applied || (item.speaker && !unaskedLow(item)))) {
             return [];
         }
-        const guess =
-            opts.guesses && item.speaker
-                ? {
-                      name: opts.name(item.speaker),
-                      confidence: held && (item.confidence ?? 1) >= opts.below ? undefined : item.confidence,
-                  }
-                : undefined;
+        const lead = related?.get(item.id);
+        const guess = lead
+            ? { name: opts.name(lead), confidence: undefined }
+            : opts.guesses && item.speaker
+              ? {
+                    name: opts.name(item.speaker),
+                    confidence: held && (item.confidence ?? 1) >= opts.below ? undefined : item.confidence,
+                }
+              : undefined;
         return [
             {
                 fromSec: item.fromSec,
@@ -120,9 +124,11 @@ function unclearPassages(
                 ...(guess ? { guess } : {}),
                 readings: !opts.guesses
                     ? []
-                    : item.speaker
-                      ? withConfidence([opts.name(item.speaker)], guess?.confidence)
-                      : people(item.candidates ?? []),
+                    : lead
+                      ? [opts.name(lead)]
+                      : item.speaker
+                        ? withConfidence([opts.name(item.speaker)], guess?.confidence)
+                        : people(item.candidates ?? []),
             },
         ];
     });
