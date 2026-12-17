@@ -696,7 +696,8 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             );
         }
         seen.add(abs);
-        const stat = fs.statSync(abs, { throwIfNoEntry: false });
+        // BigInt: a device or inode number past 2^53 (NTFS, some network file systems) would round into another's.
+        const stat = fs.statSync(abs, { throwIfNoEntry: false, bigint: true });
         if (stat !== undefined) {
             const key = `${stat.dev}:${stat.ino}`;
             const other = inodes.get(key);
@@ -749,6 +750,25 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
                 refuseFile(edit.file, `renames to ${edit.renameTo}, which ${claimedBy} also claims`);
             }
             renameTargets.set(target, edit.file);
+            // An existing destination that is another path of a file this batch edits (a hard link) would be written
+            // twice. A destination that is the source itself (a case-only rename) is not.
+            const targetStat =
+                target === abs ? undefined : fs.statSync(target, { throwIfNoEntry: false, bigint: true });
+            if (
+                targetStat !== undefined &&
+                !(stat !== undefined && stat.dev === targetStat.dev && stat.ino === targetStat.ino)
+            ) {
+                const key = `${targetStat.dev}:${targetStat.ino}`;
+                const other = inodes.get(key);
+                if (other !== undefined) {
+                    refuseFile(
+                        edit.file,
+                        `renames onto ${edit.renameTo}, which is the same file as ${other.file} (a hard link or a symlink); edit it through one path`
+                    );
+                }
+
+                inodes.set(key, { abs: target, file: edit.renameTo });
+            }
             // The destination is a write to a protected path as much as the source is.
             if (!opts.allowNodeModules && target.includes(`${path.sep}node_modules${path.sep}`)) {
                 refuseFile(
