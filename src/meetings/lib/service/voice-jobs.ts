@@ -82,6 +82,24 @@ export class MeetingVoiceJobs {
         }
     }
 
+    /** A failed private draft must never turn a committed sample into a failed learning job. */
+    async refreshDrafts(tokens: ReadonlySet<string>): Promise<void> {
+        if (this.closed || !tokens.size) {
+            return;
+        }
+        try {
+            const { prepareAffectedDrafts } = await import("../engine/learning/correction-draft");
+            await prepareAffectedDrafts({
+                store: this.options.store,
+                config: this.options.config,
+                tokens,
+                stopped: () => this.closed,
+            });
+        } catch (error) {
+            log.warn({ error }, "private correction drafts unavailable after a voice change");
+        }
+    }
+
     discover(
         record: MeetingRecord,
         kind: VoiceJob["kind"] = "backfill",
@@ -108,6 +126,7 @@ export class MeetingVoiceJobs {
                         store: this.options.store,
                         meeting: record.id,
                         config: this.options.config,
+                        stopped: () => this.closed,
                     });
                 } catch (error) {
                     log.warn({ error, meeting: record.id }, "private correction draft unavailable");
@@ -221,6 +240,11 @@ export class MeetingVoiceJobs {
                     dryRun: false,
                     job,
                 });
+                if (rows.some((row) => row.added)) {
+                    await this.refreshDrafts(
+                        tokens ?? new Set(current.items.flatMap((item) => (item.decision ? [item.decision.token] : [])))
+                    );
+                }
                 const reasons = new Map<string, number>();
                 for (const row of rows) {
                     for (const [reason, count] of Object.entries(row.skipped)) {

@@ -146,23 +146,37 @@ export async function revertDecision(
 
 function scheduleLearning(deps: MeetingsHandlerDeps, store: MeetingStore, entry: JournalEntry): void {
     const jobs = deps.voiceJobs;
-    if (
-        !jobs ||
-        !(
-            entry.action.kind === "answer" ||
-            entry.action.kind === "confirm" ||
-            entry.action.kind === "revert" ||
-            entry.action.kind === "reopen" ||
-            entry.fields?.some((field) => field.field === "project")
-        )
-    ) {
+    if (!jobs) {
         return;
     }
     const live = entry.action.kind === "answer" || entry.action.kind === "confirm";
+    const discover =
+        live ||
+        entry.action.kind === "revert" ||
+        entry.action.kind === "reopen" ||
+        entry.fields?.some((field) => field.field === "project");
+    // A rejection can withdraw an existing confirmation without authorizing any new learning.
+    const changed = new Set<string>();
+    for (const { before, after } of entry.changes) {
+        const prior = before?.status === "confirmed" ? before.decision?.token : undefined;
+        const next = after?.status === "confirmed" ? after.decision?.token : undefined;
+        if (prior && prior !== next) {
+            changed.add(prior);
+        }
+        if (next && next !== prior && next !== entry.token) {
+            changed.add(next);
+        }
+    }
+
+    if (!discover && !changed.size) {
+        return;
+    }
+
     setImmediate(() => {
         void Promise.resolve()
-            .then(() => {
-                const record = store.read(entry.meeting);
+            .then(async () => {
+                await jobs.refreshDrafts(changed);
+                const record = discover && store.read(entry.meeting);
                 return (
                     record &&
                     jobs.discover(record, live ? "answer-samples" : "backfill", live ? entry.token : undefined)
