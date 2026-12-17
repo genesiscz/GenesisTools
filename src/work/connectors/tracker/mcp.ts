@@ -42,9 +42,11 @@ export function mcpDoor(call: Kit["call"], server: string): TrackerCall {
 export const mcpTransport: TrackerTransport<McpSettings> = {
     settings: mcpSettings,
     describe: ({ server }) => `the MCP server ${server}`,
-    open: ({ server }, { pacing, timeoutMs }, pass) =>
+    // A read-only open (the connector's check) writes no registry cache and mints no gateway token; a pass does.
+    open: ({ server }, { pacing, timeoutMs, readOnly = false }, pass) =>
         withKit((kit) => pass(mcpDoor(pacedCall(kit.call.bind(kit), pacing), server)), {
             servers: [server],
             timeoutMs,
+            persist: !readOnly,
         }),
 };
