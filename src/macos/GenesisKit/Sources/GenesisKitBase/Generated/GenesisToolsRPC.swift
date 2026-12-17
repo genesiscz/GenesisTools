@@ -17511,18 +17511,20 @@ public struct WorkMoveParams: Codable, Sendable {
     public var `before`: String?
     public var `after`: String?
     public var `project`: String?
+    public var `ifParent`: GenesisToolsNullable<String>?
     public var `ifRev`: Int?
     public var `call`: WorkMoveParamsCall?
-    public init(`ref`: String, `parent`: GenesisToolsNullable<String>? = nil, `before`: String? = nil, `after`: String? = nil, `project`: String? = nil, `ifRev`: Int? = nil, `call`: WorkMoveParamsCall? = nil) {
+    public init(`ref`: String, `parent`: GenesisToolsNullable<String>? = nil, `before`: String? = nil, `after`: String? = nil, `project`: String? = nil, `ifParent`: GenesisToolsNullable<String>? = nil, `ifRev`: Int? = nil, `call`: WorkMoveParamsCall? = nil) {
         self.`ref` = `ref`
         self.`parent` = `parent`
         self.`before` = `before`
         self.`after` = `after`
         self.`project` = `project`
+        self.`ifParent` = `ifParent`
         self.`ifRev` = `ifRev`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `ref`; case `parent`; case `before`; case `after`; case `project`; case `ifRev`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `ref`; case `parent`; case `before`; case `after`; case `project`; case `ifParent`; case `ifRev`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`ref` = try box.decode(String.self, forKey: .`ref`)
@@ -17530,6 +17532,7 @@ public struct WorkMoveParams: Codable, Sendable {
         self.`before` = try box.decodeIfPresent(String.self, forKey: .`before`)
         self.`after` = try box.decodeIfPresent(String.self, forKey: .`after`)
         self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
+        if box.contains(.`ifParent`) { self.`ifParent` = try box.decodeNil(forKey: .`ifParent`) ? .null : .value(box.decode(String.self, forKey: .`ifParent`)) } else { self.`ifParent` = nil }
         self.`ifRev` = try box.decodeIfPresent(Int.self, forKey: .`ifRev`)
         self.`call` = try box.decodeIfPresent(WorkMoveParamsCall.self, forKey: .`call`)
     }
@@ -17540,6 +17543,7 @@ public struct WorkMoveParams: Codable, Sendable {
         try box.encodeIfPresent(`before`, forKey: .`before`)
         try box.encodeIfPresent(`after`, forKey: .`after`)
         try box.encodeIfPresent(`project`, forKey: .`project`)
+        try box.encodeIfPresent(`ifParent`, forKey: .`ifParent`)
         try box.encodeIfPresent(`ifRev`, forKey: .`ifRev`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
     }
