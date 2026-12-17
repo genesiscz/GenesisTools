@@ -44,12 +44,14 @@ export function mcpTransportWith(open: typeof withKit): TrackerTransport<McpSett
     return {
         settings: mcpSettings,
         describe: ({ server }) => `the MCP server ${server}`,
-        // A read-only open (the connector's check) writes no registry cache and mints no gateway token; a pass does.
+        // A read-only open (the connector's check) writes no registry cache and mints no gateway token; a pass does. It
+        // also marks its gateway calls as a diagnostic, so the gateway never refreshes (and so spends) a stored login.
         open: ({ server }, { pacing, timeoutMs, readOnly = false }, pass) =>
             open((kit) => pass(mcpDoor(pacedCall(kit.call.bind(kit), pacing), server)), {
                 servers: [server],
                 timeoutMs,
                 persist: !readOnly,
+                diagnostic: readOnly,
             }),
     };
 }

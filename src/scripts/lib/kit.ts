@@ -43,6 +43,11 @@ export interface KitOptions {
     refresh?: boolean;
     /** Write the registry cache and mint the gateway token. Default false; a script that dials gateway servers sets it. */
     persist?: boolean;
+    /**
+     * A look, not an act (a health check): calls to gateway servers carry the gateway's diagnostic header, so the
+     * gateway answers an expired login with "login needed" and never spends its refresh token. Default false.
+     */
+    diagnostic?: boolean;
     /** Never start an interactive OAuth flow. Default true: scripts are headless. */
     disableOAuth?: boolean;
     /** Per-call timeout in ms. Default 120s, since browser and search tools are slow. */
@@ -99,6 +104,7 @@ async function openKit(options: KitOptions): Promise<Kit> {
     const registry = options.registry ?? (await loadRegistry({ refresh: options.refresh, persist: options.persist }));
     const { definitions, authProblems } = await toServerDefinitions(registry, options.servers, {
         refreshAuth: options.refresh,
+        diagnostic: options.diagnostic,
     });
 
     // Match the CONFIGURED listener, not the literal 127.0.0.1. A gateway.listen.host of
