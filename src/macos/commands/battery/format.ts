@@ -1,6 +1,6 @@
 import { formatDuration } from "@genesiscz/utils/format";
 import type { PowerSnapshot, SignalRead } from "@genesiscz/utils/macos/power";
-import { conditionText, type PauseState, type PresetDef } from "@genesiscz/utils/power";
+import { conditionText, type PauseState, type PresetDef, wholeReadFailure } from "@genesiscz/utils/power";
 import type { PowerGateView, PowerView } from "@genesiscz/utils/power/api";
 
 /** `20:15`, local time. */
@@ -183,6 +183,16 @@ export function ruleText(gate: PowerGateView): string {
 /** The gates the rules hold under this view's reading. */
 export function heldGates(view: PowerView): PowerGateView[] {
     return view.gates.filter((gate) => !gate.verdict.run);
+}
+
+/** The words after "Saved." for a change: the gates held now, or that the reading failed (the change still stands). */
+export function savedStatus(view: PowerView): string {
+    const failure = wholeReadFailure(view.read);
+    if (failure !== null) {
+        return `Current power status unavailable (${failure}).`;
+    }
+
+    return `${heldGates(view).length} gates held right now.`;
 }
 
 /** The gates whose id is the given one, or that a `<prefix>.*` pattern or a bare family name covers. */

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
+import { createPowerStore } from "@genesiscz/utils/power";
 import { parseDurationFlag, presetOp, ruleSetOp } from "./args";
 import {
     daemonEvery,
@@ -11,6 +12,7 @@ import {
     presetText,
     statusLine,
 } from "./format";
+import { runMonitor } from "./monitor";
 
 const onBattery: PowerSnapshot = {
     at: new Date(2026, 11, 8, 20, 15, 3).getTime(),
@@ -159,5 +161,22 @@ describe("args", () => {
         expect(parseDurationFlag({ flag: "--every", text: "5s", minMs: 1000 })).toEqual({ ok: true, value: 5000 });
         expect(parseDurationFlag({ flag: "--every", text: "abc", minMs: 1000 }).ok).toBe(false);
         expect(parseDurationFlag({ flag: "--every", text: "30s", minMs: 60_000 }).ok).toBe(false);
+    });
+});
+
+describe("tools macos battery monitor", () => {
+    test("a read still running when the duration ends ends the monitor without a late tick", async () => {
+        const started = Date.now();
+        const result = await runMonitor({
+            store: createPowerStore(),
+            everyMs: 1_000,
+            forMs: 50,
+            record: false,
+            json: true,
+            readSignals: () => new Promise(() => {}),
+        });
+
+        expect(result).toEqual({ ticks: 0, events: 0 });
+        expect(Date.now() - started).toBeLessThan(2_000);
     });
 });
