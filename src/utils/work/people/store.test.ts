@@ -11,6 +11,7 @@ import {
     PeopleError,
     saveLink,
     setPerson,
+    touchLink,
 } from "./store";
 import type { Person } from "./types";
 
@@ -115,6 +116,15 @@ describe("identity links", () => {
 
         expect(linksOf(db, dana.id)).toHaveLength(1);
         expect(linksOf(db, alice.id)).toEqual([]);
+
+        // A sign-in saves the passkey's new counter and the time of use; an unknown link changes nothing.
+        expect(
+            touchLink(db, { provider: "passkey", subject: "cred-1" }, { data: { counter: 7 }, now: LATER })
+        ).toMatchObject({
+            data: { counter: 7 },
+            lastUsedTs: LATER,
+        });
+        expect(touchLink(db, { provider: "passkey", subject: "nope" }, { now: LATER })).toBeNull();
         expect(dropLink(db, { provider: "passkey", subject: "cred-1", person: alice.id })).toBe(false);
         expect(dropLink(db, { provider: "passkey", subject: "cred-1", person: dana.id })).toBe(true);
         expect(findLink(db, { provider: "passkey", subject: "cred-1" })).toBeNull();

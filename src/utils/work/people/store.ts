@@ -276,6 +276,27 @@ export function saveLink(
         .immediate();
 }
 
+/**
+ * Marks a link as used now, and replaces its data when a proof brings new data (a passkey's new counter). A sign-in
+ * that does not save the counter would accept a replayed assertion. null: no such link.
+ */
+export function touchLink(
+    db: Database,
+    key: { provider: string; subject: string },
+    update: { data?: unknown; now: string }
+): IdentityLink | null {
+    const changed =
+        update.data === undefined
+            ? db
+                  .query("UPDATE person_identities SET last_used_ts = ? WHERE provider = ? AND subject = ?")
+                  .run(update.now, key.provider, key.subject)
+            : db
+                  .query("UPDATE person_identities SET last_used_ts = ?, data = ? WHERE provider = ? AND subject = ?")
+                  .run(update.now, SafeJSON.stringify(update.data, { strict: true }), key.provider, key.subject);
+
+    return changed.changes === 0 ? null : findLink(db, key);
+}
+
 /** Every identity of a person, oldest first. */
 export function linksOf(db: Database, person: PersonId): IdentityLink[] {
     return db
