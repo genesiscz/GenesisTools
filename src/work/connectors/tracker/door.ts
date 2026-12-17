@@ -22,6 +22,8 @@ export type TrackerCall = (
 
 export interface DoorOptions {
     pacing?: PacingOptions;
+    /** A diagnostic opens the door: it writes no cache and mints no credential on the way in. */
+    readOnly?: boolean;
     /** The longest one call may take. */
     timeoutMs: number;
 }
@@ -64,23 +66,28 @@ export interface PacingOptions {
 
 /**
  * A call that waits out a rate limit and paces the calls after it: each try after a refusal waits the server's
- * Retry-After (else a doubling pause from `baseMs` to `maxMs`), the next calls start with that pause, and each call
- * that passes halves it. A thrown error and an answer that `refusalOf` reads as a refusal count alike; any other
- * error goes back at once.
+ * Retry-After (else a doubling pause from `baseMs` to `maxMs`). The end of that wait is kept as a time, so a later
+ * call waits only what is left of it. The calls after a refusal also keep a pace (at most `maxMs`) that each call
+ * that passes halves. A thrown error and an answer that `refusalOf` reads as a refusal count alike; any other error
+ * goes back at once.
  */
 export function paced<A extends unknown[], R>(
     call: (...args: A) => Promise<R>,
     { keepAlive, baseMs = 1000, maxMs = 30_000, maxAttempts = 8, deadlineMs = 55_000 }: PacingOptions = {},
     refusalOf: (answer: R) => string | undefined = () => undefined
 ): (...args: A) => Promise<R> {
-    let pause = 0;
+    // The pause between calls after a rate limit, and the time when the server's last named wait ends.
+    let pace = 0;
+    let coolUntil = 0;
     return async (...args) => {
         const deadline = Date.now() + deadlineMs;
-        if (pause > 0) {
-            if (Date.now() + pause >= deadline) {
+        const wait = Math.max(coolUntil - Date.now(), pace);
+
+        if (wait > 0) {
+            if (Date.now() + wait >= deadline) {
                 throw new Error("rate_limited: Retry-After exceeds this operation deadline; retry later");
             }
-            await Bun.sleep(pause);
+            await Bun.sleep(wait);
         }
 
         const result = await retry(
@@ -106,13 +113,15 @@ export function paced<A extends unknown[], R>(
                     if (!RATE_LIMITED.test(messageOf(error)) || keepAlive?.() === false) {
                         return false;
                     }
-                    pause = rateLimitPause(messageOf(error), pause, { baseMs, maxMs });
-                    return Date.now() + pause < deadline;
+                    const next = rateLimitPause(messageOf(error), pace, { baseMs, maxMs });
+                    pace = Math.min(next, maxMs);
+                    coolUntil = Date.now() + next;
+                    return coolUntil < deadline;
                 },
-                getDelay: () => pause,
+                getDelay: () => Math.max(coolUntil - Date.now(), 0),
             }
         );
-        pause = pause >= 2 * baseMs ? Math.floor(pause / 2) : 0;
+        pace = pace >= 2 * baseMs ? Math.floor(pace / 2) : 0;
         return result;
     };
 }

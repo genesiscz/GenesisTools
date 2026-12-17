@@ -6,6 +6,7 @@
 import { ApiClient, ApiClientError } from "@genesiscz/utils/api/ApiClient";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { isLoopbackUrl } from "@genesiscz/utils/notifications/channels/webhook";
 import { isSecureRef, resolveSecret, type SecureRef } from "@genesiscz/utils/security";
 import { withVaultPurpose } from "@genesiscz/utils/security/vault-purpose";
 import { z } from "zod";
@@ -13,7 +14,7 @@ import { type PacingOptions, paced, type TrackerCall, type TrackerTool, type Tra
 
 export const apiSettings = z.object({
     /** The tracker's address, for example https://tracker.example. */
-    baseUrl: z.url(),
+    baseUrl: z.url().refine(carriesTokenSafely, { message: "baseUrl must be https, or http to this machine only" }),
     /** The token, as a pointer into the vault: a config never holds the token itself. */
     token: z.custom<SecureRef>(isSecureRef, { message: "token must be a vault reference" }),
 });
@@ -32,6 +33,11 @@ const WORKSPACE_HEADER = "X-Vitrinka-Workspace";
 const USER_AGENT = "genesis-tools-work";
 const VAULT_PURPOSE = "call the tracker's HTTP API for a work sync; its token is kept in the vault";
 
+/** True when a bearer token may go to this address: over https, or over plain http to this machine only. */
+export function carriesTokenSafely(baseUrl: string): boolean {
+    return URL.canParse(baseUrl) && (new URL(baseUrl).protocol === "https:" || isLoopbackUrl(baseUrl));
+}
+
 function scopeHeaders({ workspace }: Scope): Record<string, string> {
     return workspace !== undefined ? { [WORKSPACE_HEADER]: workspace } : {};
 }
@@ -39,6 +45,11 @@ function scopeHeaders({ workspace }: Scope): Record<string, string> {
 /** The tasks, task links and labels of Vitrinka's HTTP API that the tracker connector reads and writes. */
 export class VitrinkaApiClient extends ApiClient {
     constructor({ baseUrl, token, timeoutMs }: { baseUrl: string; token: string; timeoutMs?: number }) {
+        // Checked here, not only where the address is saved: every caller attaches the token through this client.
+        if (!carriesTokenSafely(baseUrl)) {
+            throw new Error(`the tracker's API token goes only over https or to this machine, not to ${baseUrl}`);
+        }
+
         super({
             baseUrl,
             ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -120,6 +131,25 @@ function scopeOf(args: Args): Scope {
     return workspace !== undefined ? { workspace } : {};
 }
 
+/**
+ * The seconds a Retry-After header asks for: a delay in seconds, or an HTTP date (RFC 9110), read as the time left
+ * until it. Undefined when the header says neither.
+ */
+export function retryAfterSeconds(header: string | undefined, now = Date.now()): number | undefined {
+    const value = header?.trim();
+
+    if (value === undefined || value === "") {
+        return undefined;
+    }
+
+    if (/^\d+(\.\d+)?$/.test(value)) {
+        return Number(value);
+    }
+
+    const at = Date.parse(value);
+    return Number.isNaN(at) ? undefined : Math.max(0, Math.ceil((at - now) / 1000));
+}
+
 /** The arguments that address the call (`kind`, `workspace`, `id`) are not fields of the task. */
 const ADDRESS_KEYS = new Set(["kind", "workspace", "id"]);
 
@@ -194,8 +224,9 @@ function callNameOf(tool: TrackerTool, args: Args): string {
 }
 
 /**
- * A refused request as the connector reads a refusal: what the call was for, then the tracker's own answer. A rate
- * limit names its Retry-After in the text, because the pacing reads the pause from there.
+ * A refused request as the connector reads a refusal: what the call was for, then the tracker's own answer. Every 429
+ * is marked rate_limited, whatever its text says, and names its Retry-After in seconds, because the pacing reads both
+ * from the text.
  */
 function refusalOf(error: unknown, what: string): Error {
     if (!(error instanceof ApiClientError)) {
@@ -205,9 +236,9 @@ function refusalOf(error: unknown, what: string): Error {
     const { responseData: answer, status, statusText } = error;
     const said = typeof answer === "string" ? answer.trim() : answer != null ? SafeJSON.stringify(answer) : "";
     const state = status !== undefined ? `${status}${statusText ? ` ${statusText}` : ""}` : error.message;
-    const wait = error.headers?.get("retry-after")?.trim();
-    const pause = wait !== undefined && /^\d+(\.\d+)?$/.test(wait) ? `Retry-After ${wait}; ` : "";
-    const limited = status === 429 && !/rate.?limit/i.test(said) ? "rate_limited; " : "";
+    const wait = retryAfterSeconds(error.headers?.get("retry-after") ?? undefined);
+    const pause = wait !== undefined ? `Retry-After ${wait}; ` : "";
+    const limited = status === 429 ? "rate_limited; " : "";
 
     return new Error(`${what}: ${limited}${pause}${(said || state).slice(0, 300)}`);
 }
