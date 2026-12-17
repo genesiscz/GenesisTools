@@ -24,6 +24,26 @@ const trace = z.strictObject({
     shown: z.array(ordinal.nullable()),
     ignored: z.boolean(),
     indicatorUnknown: z.boolean(),
+    hearing: z
+        .strictObject({
+            side: z.enum(["mic", "call"]),
+            verified: z.boolean(),
+            kind: z.enum(["single", "multiple", "overlap", "echo", "uncertain"]),
+            group: digest.optional(),
+            seconds: z.number().nonnegative(),
+            samples: ordinal,
+            share: z.number().min(0).max(1),
+        })
+        .optional(),
+    review: z
+        .strictObject({
+            asks: z.array(ordinal),
+            material: z.boolean(),
+            conflicting: z.boolean(),
+            proposals: ordinal,
+            address: digest.optional(),
+        })
+        .optional(),
 });
 const address = z.object({
     index: ordinal,
