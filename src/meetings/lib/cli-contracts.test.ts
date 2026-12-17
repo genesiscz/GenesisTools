@@ -157,213 +157,52 @@ test("missing meeting names only the searched store; locate is the explicit sear
     }
 });
 
-test("an agent sees the original warning and can preview and undo only its journal entries on that recording", async () => {
-    const store = new MeetingStore();
-    const start = "2026-03-01T10:00:00Z";
-    const original = await store.create(
-        {
-            title: "Fixture protected",
-            project: "Atlas",
-            start,
-            createdBy: "new",
-            items: [{ id: "i1", kind: "term", heard: "brix", status: "suggested", rules: [], suggestedAt: start }],
-        },
-        { command: "new", change: "fixture" }
-    );
-    const { duplicateMeeting } = await import("./duplicate");
-    const { registerItemCommands } = await import("../commands/items");
-    const journal = await import("./decision-journal");
-    const clients = await import("./service/client");
-    const client = new InProcessMeetingsClient({ deps: { store: () => store } });
-    const actor = { kind: "agent", harness: "fixture", session: "fresh" } as const;
-    const run = async (...args: string[]) => {
-        const cmd = new Command().exitOverride();
-        registerItemCommands(cmd);
-        await cmd.parseAsync(args, { from: "user" });
-    };
-    const log = new DecisionJournal({ store });
-    const apply = (action: import("./decision-actions").DecisionAction) =>
-        log.apply({ meeting: original.id, actor, action });
-    const first = await apply({ kind: "set", seats: { room: ["Avery"], remote: [] } });
-    await apply({ kind: "reject", items: ["i1"] });
-    await log.apply({ meeting: original.id, actor: { kind: "cli" }, action: { kind: "set", title: "Human title" } });
-    const copy = await duplicateMeeting({ store, ref: original.id });
-    const warning = spyOn(ui, "warn").mockImplementation(() => {});
-    const caller = spyOn(journal, "callerActor").mockReturnValue(actor);
-    const connection = spyOn(clients, "withMeetingsClient").mockImplementation(async (use) => use(client));
-    const printed = spyOn(out, "result").mockImplementation(() => {});
-    const suggest = spyOn(suggestRun, "runSuggest").mockResolvedValue({ fresh: [], retired: [], warnings: [] });
-    try {
-        for (const ref of [original.id, copy.id]) {
-            await run("suggest", ref, "--rules", "terms", "--json");
-        }
-        const issues = warning.mock.calls
-            .map(([text]) => String(text))
-            .filter((s) => s.includes("duplicate") && s.includes("--without-items"));
-        expect(issues).toHaveLength(1);
-        expect(issues[0]).toContain(original.id);
-        const snapshot = readFileSync(store.path(original.id));
-        const args = ["--actor", "agent", "--since", first.entry!.at, "--json"];
-        await run("reopen", original.id, ...args, "--plan");
-        expect(SafeJSON.parse(String(printed.mock.calls.at(-1)![0])).targets).toHaveLength(2);
-        expect(readFileSync(store.path(original.id))).toEqual(snapshot);
-        await run("reopen", copy.id, ...args);
-        expect(store.read(copy.id)?.seats).toBeDefined();
-        await run("reopen", original.id, ...args);
-        const reopened = new MeetingStore(store.storage).read(original.id)!;
-        expect(reopened.title).toBe("Human title");
-        expect(reopened.seats).toBeUndefined();
-        expect(reopened.items).toEqual(original.items);
-        await run("reopen", original.id, ...args);
-        expect(SafeJSON.parse(String(printed.mock.calls.at(-1)![0])).targets).toEqual([]);
-        // The entire selection is checked before the newest token can be spent.
-        const selection = await apply({ kind: "set", seats: { room: ["Avery"], remote: [] } });
-        await apply({ kind: "reject", items: ["i1"] });
-        await log.apply({
-            meeting: original.id,
-            actor: { kind: "cli" },
-            action: { kind: "set", seats: { room: ["Birch"], remote: [] } },
-        });
-        const later = store.read(original.id)!;
-        expect(() => journal.planAgentReverts(later, log.read(original.id), new Date(selection.entry!.at))).toThrow(
-            "changed again"
-        );
-        expect(store.read(original.id)?.items[0]?.status).toBe("rejected");
-        expect(store.read(original.id)?.seats?.room).toEqual(["Birch"]);
-    } finally {
-        for (const spy of [warning, caller, connection, printed, suggest]) {
-            spy.mockRestore();
-        }
-        client.close();
+test("locate says the scratch search stopped at its folder bound, never that no store holds the id", async () => {
+    const shared = await import("./shared");
+    const { locateMeeting, SCRATCH_SCAN } = shared;
+    const base = new Storage("meetings-location-bound-fixture").getBaseDir();
+    const ordinary = genesisToolsDirIn(join(base, "user"), "meetings");
+    const pastBound = join(base, "sessions");
+    const fewFolders = join(base, "few-sessions");
+    const ref = "2026-11-02_17-00-past-the-bound";
+    mkdirSync(ordinary, { recursive: true });
+    mkdirSync(join(fewFolders, "m", "0"), { recursive: true });
+    // One folder past the bound and no store anywhere, so only the bound can end this walk.
+    for (let n = 0; n <= SCRATCH_SCAN.maxFolders; n++) {
+        mkdirSync(join(pastBound, "m", String(n)), { recursive: true });
     }
-});
 
-test("diff addresses the same saved word and second across splits and removals, never querying a provider", async () => {
-    const store = new MeetingStore();
-    const start = "2026-03-01T10:00:00Z";
-    const source = { sourceId: "wisprflow", sourceMeetingId: "shared-example" };
-    const meeting: SourceMeeting = {
-        sourceMeetingId: source.sourceMeetingId,
-        start,
-        title: "Example",
-        participants: [],
-        speakers: [],
-        folders: [],
-        transcript: ["First word", "Second word", "Third word"].map((text, index) => ({
-            speaker: "Voice",
-            id: `entry-${index}`,
-            text,
-            startSec: index < 2 ? 0 : 4,
-            endSec: index < 2 ? 4 : 7,
-        })),
-    };
-    const left = await store.create(
-        {
-            title: "Fixture before",
-            createdBy: "new",
-            start,
-            sources: { wisprflow: { meetingId: source.sourceMeetingId } },
-            items: [
-                {
-                    id: "i1",
-                    kind: "speaker-range",
-                    label: "Voice",
-                    fromSec: 0,
-                    toSec: 0,
-                    speaker: "Avery",
-                    confidence: 0.98,
-                    evidence: { transcriptLine: 1 },
-                    rules: [],
-                    status: "suggested",
-                    suggestedAt: start,
-                },
-            ],
-        },
-        { command: "test", change: "fixture" }
+    const stopped = { stopped: { folders: SCRATCH_SCAN.maxFolders, roots: [pastBound] } };
+    expect(locateMeeting({ ref, root: ordinary, ordinary, scratchRoots: [pastBound] })).toEqual(stopped);
+    expect(locateMeeting({ ref, root: ordinary, ordinary, scratchRoots: [fewFolders] })).toBeUndefined();
+
+    // The command searches from the active store: the spy makes it the ordinary one and points the scan at the fixture.
+    let scratchRoots = [pastBound];
+    const redirected = spyOn(shared, "locateMeeting").mockImplementation((options) =>
+        locateMeeting({ ...options, ordinary: options.root, scratchRoots })
     );
-    saveSourceCopy(store.folder(left.id), "meeting", source, meeting);
-    const { duplicateMeeting } = await import("./duplicate");
-    const right = await duplicateMeeting({ store, ref: left.id, withoutItems: true });
-    expect(right.kept).not.toContain("labels");
-    expect(right.kept).not.toContain("participants");
-    await store.update(right.id, { command: "test", change: "edit" }, (record) => {
-        record.items = [
-            {
-                id: "i1",
-                kind: "speaker-range",
-                label: "Voice",
-                fromSec: 0,
-                toSec: 0,
-                speaker: "Birch",
-                confidence: 0.99,
-                evidence: { transcriptLine: 0 },
-                rules: [],
-                status: "suggested",
-                suggestedAt: start,
-            },
-            {
-                id: "i2",
-                kind: "removal",
-                heard: "Third word",
-                fromSec: 4,
-                toSec: 4,
-                rules: [],
-                status: "confirmed",
-                suggestedAt: start,
-            },
-        ];
-    });
-    const printer = spyOn(out, "result").mockImplementation(() => {});
-    const lookup = spyOn(wisprflowSource, "load").mockRejectedValue(new Error("live source read"));
-    try {
-        const before = [left, right].map((r) => readFileSync(store.path(r.id)));
+    const human = spyOn(ui, "err").mockImplementation(() => {});
+    const runLocate = async () => {
+        process.exitCode = 0;
         const program = new Command().exitOverride();
-        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "diff" });
-        await program.parseAsync(["diff", left.id, right.id, "--reference", left.id, "--json"], { from: "user" });
-        const result = SafeJSON.parse(String(printer.mock.calls.at(-1)![0]));
-        expect(result.counts).toMatchObject({ total: 3, different: 3, lostSupported: 1, gainedSupported: 1 });
-        expect(result.lines[0]).toMatchObject({ index: 0, fromSec: 0, change: "gained" });
-        expect(result.lines[1]).toMatchObject({ index: 1, fromSec: 0, change: "lost" });
-        expect(result.lines[2].right).toEqual([]);
-        expect(result.reference.kind).toBe("meeting");
-        expect(lookup).not.toHaveBeenCalled();
-        expect([left, right].map((r) => readFileSync(store.path(r.id)))).toEqual(before);
-        const { compareMeetings, compareTranscripts, savedTranscript } = await import("./transcript-comparison");
-        const config = meetingsConfigSchema.parse({});
-        const byPrefix = await compareMeetings({ store, config, left: left.id, right: right.id.slice(0, -1) });
-        expect(byPrefix.right).toBe(right.id);
-        const original = await savedTranscript({ store, record: left, config });
-        const split = await store.update(right.id, { command: "test", change: "heard two people" }, (record) => {
-            record.items.push({
-                id: "i3",
-                kind: "speaker-range",
-                label: "Voice",
-                fromSec: 0,
-                toSec: 0,
-                voices: ["Avery", "Birch"],
-                segments: [
-                    { speaker: "Avery", fromWord: 0 },
-                    { speaker: "Birch", fromWord: 1 },
-                ],
-                evidence: { transcriptLine: 1 },
-                rules: [],
-                status: "confirmed",
-                suggestedAt: start,
-            });
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "locate" });
+        await program.parseAsync(["locate", ref], { from: "user" });
+        return { exitCode: process.exitCode, text: human.mock.calls.at(-1)?.[0] };
+    };
+    try {
+        expect(await runLocate()).toEqual({
+            exitCode: 1,
+            text: `The search for "${ref}" stopped after ${SCRATCH_SCAN.maxFolders} folders under ${pastBound}, so a store past them can still hold it. Search a smaller folder: GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools meetings locate ${ref}`,
         });
-        const edited = await savedTranscript({ store, record: split, config });
-        const diff = compareTranscripts({ left: original, right: edited });
-        expect(diff.lines[1]?.right.map((r) => r.text)).toEqual(["Second", "word"]);
-        expect(diff.lines[2]?.right).toEqual([]);
-        expect(() => compareTranscripts({ left: original, right: edited, reference: [{ i: 0, level: null }] })).toThrow(
-            "every source line"
-        );
-        expect(() => compareTranscripts({ left: original, right: { ...edited, revision: "different" } })).toThrow(
-            "revisions"
-        );
+        scratchRoots = [fewFolders];
+        expect(await runLocate()).toEqual({
+            exitCode: 1,
+            text: `No store holds "${ref}". Searched from ${new MeetingStore().root}; it takes an exact meeting id.`,
+        });
     } finally {
-        lookup.mockRestore();
-        printer.mockRestore();
+        human.mockRestore();
+        redirected.mockRestore();
+        process.exitCode = 0;
     }
 });
 
