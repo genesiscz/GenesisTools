@@ -43,6 +43,24 @@ final class TextMergeTests: XCTestCase {
                        new.enumerated().filter { !script.inserted.contains($0.offset) }.map(\.element))
     }
 
+    /// Each split of this change shows only the next anchor, and every piece to its right still needs more than
+    /// `directEditLimit` edits: one failed search per piece took 105 million steps for 200 groups. The searches share
+    /// one budget, and what is left past it is marked whole, still a script that turns the old lines into the new.
+    func testAChangeThatSplitsIntoManyFailedSearchesStopsAtTheSharedBudget() {
+        var old: [String] = [], new: [String] = []
+        for index in 0..<200 {
+            old += ["x \(index + 1)", "a \(index)", "x \(index)"]
+            new += ["b \(index)", "x \(index)"]
+        }
+        old += (0..<512).map { "old only \($0)" }
+        new += (0..<512).map { "new only \($0)" }
+        let script = TextMerge.editScript(from: old, to: new)
+        XCTAssertLessThanOrEqual(script.work, TextMerge.workLimit + old.count + new.count)
+        XCTAssertTrue(script.isCoarse, "the pieces left past the budget are marked whole")
+        XCTAssertEqual(old.enumerated().filter { !script.removed.contains($0.offset) }.map(\.element),
+                       new.enumerated().filter { !script.inserted.contains($0.offset) }.map(\.element))
+    }
+
     func testSmallEditScriptsAreMinimalAndReconstructTarget() {
         let cases = [[String](), ["a"], ["b"], ["a", "b"], ["b", "a"], ["a", "", "a"]]
         for a in cases {
