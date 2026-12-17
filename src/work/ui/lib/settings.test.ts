@@ -174,4 +174,33 @@ describe("the settings store reads the person's document", () => {
         expect(store.get().mine).toBeNull();
         expect(settingsFor({ store: store.get().doc, mine: store.get().mine }).density).toBe("comfortable");
     });
+
+    test("a person's change goes to their own document, and an admin can still write the store's", async () => {
+        const sent: { method: string; params: Record<string, unknown> }[] = [];
+        const store = createWorkSettingsStore({
+            storage: memoryStorage(),
+            hasPeople: async () => true,
+            call: async (method, params) => {
+                sent.push({ method, params });
+
+                if (method === "mySet" || method === "uiSet") {
+                    return okReply<unknown>(method, { rev: 2 });
+                }
+
+                return okReply<unknown>(method, {
+                    values: { [WEB_SETTINGS_KEY]: { value: method === "myGet" ? mineDoc : storeDoc, rev: 1 } },
+                });
+            },
+        });
+
+        await store.start();
+        await store.update({ showClosed: true }, "global");
+        const mySet = sent.find((call) => call.method === "mySet");
+        expect(mySet?.params).toMatchObject({ ifRev: 1, value: { global: { density: "compact", showClosed: true } } });
+        expect(sent.some((call) => call.method === "uiSet")).toBe(false);
+        expect(store.get().doc.global.showClosed).toBe(false);
+
+        await store.update({ density: "compact" }, "global", undefined, "store");
+        expect(sent.find((call) => call.method === "uiSet")?.params).toMatchObject({ ifRev: 1 });
+    });
 });

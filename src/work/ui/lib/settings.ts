@@ -504,6 +504,21 @@ export function settingsFor(docs: SettingsDocs | WebSettingsDoc, project?: strin
 }
 
 export type SettingsScope = "global" | "project";
+export type SettingsLayer = "mine" | "store";
+
+/** The person's document with one change: only the keys the person set, so the store's values still show through. */
+export function patchMine(
+    mine: MineSettingsDoc,
+    patch: Partial<WebSettings>,
+    scope: SettingsScope,
+    project?: string
+): MineSettingsDoc {
+    if (scope === "project" && project !== undefined) {
+        return { ...mine, projects: { ...mine.projects, [project]: { ...mine.projects[project], ...patch } } };
+    }
+
+    return { ...mine, global: { ...mine.global, ...patch } };
+}
 
 export function patchDoc(
     doc: WebSettingsDoc,
@@ -538,7 +553,12 @@ export interface WorkSettingsStore {
     subscribe(listener: () => void): () => void;
     /** Reads the server once; later calls return the same promise. */
     start(): Promise<void>;
-    update(patch: Partial<WebSettings>, scope: SettingsScope, project?: string): Promise<void>;
+    /**
+     * Writes a change. `layer` "mine" writes the signed-in person's own document (`mySet`), "store" the shared one
+     * (`uiSet`). Default: "mine" in a store with people (a member never changes the others' settings by accident),
+     * else "store".
+     */
+    update(patch: Partial<WebSettings>, scope: SettingsScope, project?: string, layer?: SettingsLayer): Promise<void>;
     /** Takes a document another tab of this browser wrote (W3-8). Nothing is written back. */
     adopt(doc: WebSettingsDoc): void;
 }
@@ -578,6 +598,8 @@ export function createWorkSettingsStore(options: {
     let state: WorkSettingsState = { doc: readLocal(options.storage), mine: null, source: "local" };
     /** The server's revision of "web.settings"; undefined while the server has none. */
     let rev: number | undefined;
+    /** The server's revision of the person's "web.settings"; undefined while the person has none. */
+    let mineRev: number | undefined;
     let started: Promise<void> | undefined;
     let writes: Promise<void> = Promise.resolve();
     const listeners = new Set<() => void>();
@@ -631,7 +653,33 @@ export function createWorkSettingsStore(options: {
         }
 
         const found = uiGetReply.parse(reply.data).values[WEB_SETTINGS_KEY];
+        mineRev = found?.rev;
         return parseMineDoc(found?.value);
+    };
+
+    const writeMine = async (
+        mine: MineSettingsDoc,
+        patch: Partial<WebSettings>,
+        scope: SettingsScope,
+        project?: string
+    ) => {
+        const send = (value: MineSettingsDoc) =>
+            options.call("mySet", {
+                key: WEB_SETTINGS_KEY,
+                value,
+                ...(mineRev === undefined ? {} : { ifRev: mineRev }),
+            });
+        let reply = await send(mine);
+
+        if (isRevConflict(reply)) {
+            // Another tab of this person wrote first: put this change on top of what the server holds now, once.
+            const fresh = (await readMine()) ?? mine;
+            const merged = patchMine(fresh, patch, scope, project);
+            set({ ...state, mine: merged });
+            reply = await send(merged);
+        }
+
+        mineRev = uiSetReply.parse(unwrapWork("mySet", reply)).rev;
     };
 
     const writeServer = async (
@@ -701,7 +749,18 @@ export function createWorkSettingsStore(options: {
 
             set({ ...state, doc });
         },
-        update(patch, scope, project) {
+        update(patch, scope, project, layer) {
+            if ((layer ?? (state.mine !== null ? "mine" : "store")) === "mine" && state.mine !== null) {
+                const mine = patchMine(state.mine, patch, scope, project);
+                set({ ...state, mine });
+                writes = writes
+                    .then(() => writeMine(mine, patch, scope, project))
+                    .catch((error: unknown) => {
+                        console.debug("[work] the person's settings were not saved", error);
+                    });
+                return writes;
+            }
+
             const doc = patchDoc(state.doc, patch, scope, project);
             set({ ...state, doc });
             keepLocal(doc);
