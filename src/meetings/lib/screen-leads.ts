@@ -48,19 +48,8 @@ const WORD_END_MIN_SCORE = 85;
 
 const CONTEXT_OCR_CONFIDENCE = 0.85;
 
-const FILE_EXTENSION = /\.(?:[cm]?[jt]sx?|jsonc?|swift|py|php|rs|go|java|kt|sql|md|ya?ml|toml|s?css|html|vue|sh)$/i;
-
-/** A dotted name is one spelling. A file name also spells its stem, and a called member chain each of its names. */
-function screenTokens(text: string): string[] {
-    return Array.from(text.normalize("NFC").matchAll(/[\p{L}\p{N}\p{M}_-]+(?:\.[\p{L}\p{N}\p{M}_-]+)*(\()?/gu)).flatMap(
-        ([match, call]) => {
-            if (call) {
-                return match.slice(0, -1).split(".");
-            }
-
-            return FILE_EXTENSION.test(match) ? [match, match.replace(FILE_EXTENSION, "")] : [match];
-        }
-    );
+function screenTokens(text: string) {
+    return text.normalize("NFC").match(/[\p{L}\p{N}\p{M}_-]+(?:\.[\p{L}\p{N}\p{M}_-]+)*/gu) ?? [];
 }
 
 /** Code spellings can seed a review lead. This deliberately excludes plain acronyms, prose and partial words. */

@@ -694,6 +694,13 @@ describe("polish final document evidence", () => {
 
         expect(checkDocumentFacts(markdown, expected)).toEqual([]);
         expect(checkOutput(markdown)).toEqual([]);
+        expect(checkOutput(`## Transcript\n- ${question}`)).toContainEqual({
+            kind: "hidden-consequential-question",
+            value: "i1",
+        });
+        expect(checkDocumentFacts(markdown.replace("| --- | --- |", "| bad | --- |"), expected).length).toBeGreaterThan(
+            0
+        );
         expect(checkDocumentFacts(markdown.replace("The review at", "The discussion at"), expected)).toEqual([]);
         expect(markdown).toContain("`00:09`");
         expect(markdown).toContain("Do [unclear] retry the production queue.");
