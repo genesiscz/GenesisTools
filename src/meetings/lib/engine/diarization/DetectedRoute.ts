@@ -1,5 +1,5 @@
 import type { VoiceSamplingInput } from "../sampling/VoiceSampler";
-import { acousticDigest, type VerifiedPcm } from "../signal/VerifiedPcm";
+import { acousticDigest, containsSamples, type PhysicalSpan, type VerifiedPcm } from "../signal/VerifiedPcm";
 import type { Diarizer, TurnRequest } from "./Diarizer";
 import type { TurnResult } from "./turns";
 
@@ -10,7 +10,8 @@ export class DetectedRoute {
     private constructor(
         readonly backend: string,
         private readonly pcm: VerifiedPcm,
-        readonly result: Extract<TurnResult, { kind: "ok" }>
+        readonly result: Extract<TurnResult, { kind: "ok" }>,
+        readonly overlapWarnings: readonly PhysicalSpan[]
     ) {
         this.digest = acousticDigest(["detected-route/1", backend, pcm.address, result.turns]);
     }
@@ -28,7 +29,16 @@ export class DetectedRoute {
             throw new Error("Turn detection does not match the selected signal or backend");
         }
 
-        return new DetectedRoute(diarizer.id, request.pcm, Object.freeze(result));
+        let end = request.pcm.address.fromSample;
+        const warnings = (result.overlapWarnings ?? []).map((span) => {
+            if (!containsSamples(request.pcm.address, span) || span.fromSample < end) {
+                throw new Error("Unordered or out-of-route overlap warning");
+            }
+
+            end = span.toSample;
+            return Object.freeze({ fromSample: span.fromSample, toSample: span.toSample });
+        });
+        return new DetectedRoute(diarizer.id, request.pcm, Object.freeze(result), Object.freeze(warnings));
     }
 
     bind(input: VoiceSamplingInput): VoiceSamplingInput {
@@ -39,12 +49,17 @@ export class DetectedRoute {
             throw new Error("Cannot transfer a target group between independent detections");
         }
 
+        const extra = this.overlapWarnings.map((span) => ({ ...span, kind: "overlap" as const }));
+        const masks = extra.length
+            ? acousticDigest(["overlap-warnings/1", this.digest, input.upstream.masks, extra])
+            : input.upstream.masks;
         // Anonymous activity has no independently verified overlap mask or mapping to a person.
         return {
             ...input,
             anonymousOnly: true,
             turns: this.result.turns,
-            upstream: { ...input.upstream, turns: this.digest },
+            masks: extra.length ? [...input.masks, ...extra] : input.masks,
+            upstream: { ...input.upstream, turns: this.digest, masks },
         };
     }
 }

@@ -804,6 +804,52 @@ test("all sampling selectors share one upstream artifact and withhold echo and o
     expect(sampleVoiceWindows("bounded-window", { ...input, turns: [] }).windows).toHaveLength(0);
 });
 
+test("a frame warning excludes only its own interval without creating speech, a group or teaching permission", async () => {
+    const { DetectedRoute } = await import("./engine/diarization/DetectedRoute");
+    const { pcm, span } = voiceSamplingFixture();
+    const turns = [{ ...span, group: "7" }];
+    const input: VoiceSamplingInput = {
+        ...voiceSamplingFixture(),
+        pcm,
+        targetGroup: undefined,
+        turns,
+        masks: [
+            { ...span, kind: "speech" },
+            { fromSample: 0, toSample: 2000, kind: "echo" },
+        ],
+    };
+    const request = { pcm, lines: turns, models: { segmentation: "missing", embedding: "missing" }, timeoutMs: 1000 };
+    const detect = (overlapWarnings: readonly { fromSample: number; toSample: number }[]) =>
+        DetectedRoute.detect(
+            {
+                id: "test-frames",
+                needsProjection: true,
+                async detect() {
+                    return { kind: "ok", turns, pcmDigest: pcm.address.pcmDigest, overlap: "unknown", overlapWarnings };
+                },
+            },
+            request
+        );
+    const warning = { fromSample: 6000, toSample: 9000 };
+    const control = (await detect([])).bind(input);
+    const selected = await detect([warning]);
+    const revised = selected.bind(input);
+    expect(revised.masks).toEqual([...input.masks, { ...warning, kind: "overlap" }]);
+    expect(revised.upstream.masks).not.toBe(control.upstream.masks);
+    expect(revised.turns).toEqual(control.turns);
+    expect(input.masks).toHaveLength(2);
+    expect(sampleVoiceWindows("exclusive-turn", revised).windows).toEqual([
+        { fromSample: 9160, toSample: 19840, turnGroup: "7", canTeach: false },
+        { fromSample: 2160, toSample: 5840, turnGroup: "7", canTeach: false },
+    ]);
+    expect(sampleVoiceWindows("exclusive-turn", selected.bind({ ...input, masks: [] })).windows).toEqual([]);
+    expect(sampleVoiceWindows("exclusive-turn", control).windows).toMatchObject([
+        { fromSample: 2160, toSample: 19840, canTeach: false },
+    ]);
+    await expect(detect([{ ...warning, toSample: span.toSample + 1 }])).rejects.toThrow("overlap");
+    await expect(detect([warning, warning])).rejects.toThrow("overlap");
+});
+
 test("exclusive turns recover usable interiors without joining adjacent groups or crossing overlap", () => {
     const source = voiceSamplingFixture();
     const span = { fromSample: 0, toSample: 10000 };

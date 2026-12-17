@@ -1,4 +1,4 @@
-import type { VerifiedPcm } from "../signal/VerifiedPcm";
+import type { PhysicalSpan, VerifiedPcm } from "../signal/VerifiedPcm";
 import type { AnonymousTurn, TurnResult } from "./turns";
 
 export interface TurnModels {
@@ -17,6 +17,8 @@ export interface TurnRequest {
 }
 
 export type Detection = TurnResult & {
+    /** Additional exclusions on the physical sample clock. An absent observation does not establish clean speech. */
+    readonly overlapWarnings?: readonly PhysicalSpan[];
     readonly runtime?: {
         readonly backend: string;
         readonly version: string;
