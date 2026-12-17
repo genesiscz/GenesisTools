@@ -185,7 +185,7 @@ export function groupMatches(request: IdentityRequest, measured: Match[]): Match
     });
     const output = new Map<string, Match>();
     for (const members of grouped.values()) {
-        const support = distinct(members.filter((row) => row.match.kind === "supported"));
+        const support = members.filter((row) => row.match.kind === "supported");
         const owners = new Set(members.flatMap(({ match }) => (match.person ? [nameKey(match.person)] : [])));
         for (const { target, match } of members) {
             if (
@@ -210,14 +210,16 @@ export function groupMatches(request: IdentityRequest, measured: Match[]): Match
             }
 
             // Give the target half of the weight even in a long group. Extra turns cannot drown out a poor match.
-            const peers = support.filter(
-                (row) =>
-                    !related(target.feature, row.feature) &&
-                    compatible(target.feature, row.feature) &&
-                    row.match.ranked.length === match.ranked.length &&
-                    match.ranked.every((local) =>
-                        row.match.ranked.some((peer) => nameKey(peer.person) === nameKey(local.person))
-                    )
+            const peers = distinct(
+                support.filter(
+                    (row) =>
+                        !related(target.feature, row.feature) &&
+                        compatible(target.feature, row.feature) &&
+                        row.match.ranked.length === match.ranked.length &&
+                        match.ranked.every((local) =>
+                            row.match.ranked.some((peer) => nameKey(peer.person) === nameKey(local.person))
+                        )
+                )
             );
             const total = peers.reduce((sum, row) => sum + row.match.ranked[0]!.score, 0);
             if (peers.length >= 2 && (winner.score + total / peers.length) / 2 >= request.gate.score) {

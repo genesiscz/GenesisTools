@@ -11,7 +11,8 @@ export class DetectedRoute {
         readonly backend: string,
         private readonly pcm: VerifiedPcm,
         readonly result: Extract<TurnResult, { kind: "ok" }>,
-        readonly overlapWarnings: readonly PhysicalSpan[]
+        readonly overlapWarnings: readonly PhysicalSpan[],
+        readonly embeddingDigest?: string
     ) {
         this.digest = acousticDigest(["detected-route/1", backend, pcm.address, result.turns]);
     }
@@ -42,7 +43,13 @@ export class DetectedRoute {
         if (sealed.kind !== "ok") {
             throw new Error("Missing or out-of-route turns");
         }
-        return new DetectedRoute(diarizer.id, request.pcm, Object.freeze(sealed), Object.freeze(warnings));
+        return new DetectedRoute(
+            diarizer.id,
+            request.pcm,
+            Object.freeze(sealed),
+            Object.freeze(warnings),
+            result.runtime?.embeddingDigest
+        );
     }
 
     /** Cropping a display range never reruns clustering or invents new speaker IDs. */
@@ -73,7 +80,8 @@ export class DetectedRoute {
             this.backend,
             pcm,
             Object.freeze(result),
-            Object.freeze(this.overlapWarnings.flatMap(clip))
+            Object.freeze(this.overlapWarnings.flatMap(clip)),
+            this.embeddingDigest
         );
     }
 
