@@ -435,7 +435,7 @@ test("the operations factory binds metadata, scan, and selected reads", async ()
     }
     const selected = await operations.readRecords(source, { locators: ["jsonl:1"] });
 
-    expect(operations.parserVersion).toBe("6");
+    expect(operations.parserVersion).toBe("7");
     expect(metadata.metadata?.firstPrompt).toBe("factory query");
     expect(metadata.metadata?.boundedFields).toEqual(["firstTimestamp", "lastTimestamp"]);
     expect(scanned.map((record) => record.locator)).toEqual(["jsonl:1"]);
