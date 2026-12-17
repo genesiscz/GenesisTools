@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -208,6 +208,124 @@ test("T6 a human correction retires the dependent rival suggestion and leaves di
     expect(readVoiceLibrary().library.receipts.filter((entry) => entry.kind === "correct")).toMatchObject([
         { token: action.token, before: [{ id: suspect }], after: [], impact: { affected } },
     ]);
+});
+
+test("X6 stale profile flags, private preparation, and an explicit current withdrawal through Undo", async () => {
+    const { readLearningSnapshot } = await import("./engine/learning/profile-view");
+    const { applyCorrectionDraft, compareCorrections, prepareCorrectionDraft } = await import(
+        "./engine/learning/correction-draft"
+    );
+    const { MeetingsConfigStore } = await import("@genesiscz/utils/meetings/config");
+    const { setConfigValue } = await import("./config-edit");
+    const { MeetingVoiceJobs } = await import("./service/voice-jobs");
+    const config = new MeetingsConfigStore();
+    const setting = "global.speakerLabels.voice.prepareCorrectionDrafts";
+    const store = new MeetingStore();
+    const project = "orchard";
+    const owner = "Orchid Example";
+    const rival = "Fern Example";
+    const start = "2026-10-02T08:00:00Z";
+    add(owner, "before", [1, 0]);
+    const record = await store.create(
+        { title: "Field notes", start, createdBy: "new", project },
+        { command: "fixture", change: "meeting" }
+    );
+    const meeting = record.id;
+    const support = readLearningSnapshot({
+        store,
+        project,
+        meeting,
+        model: "fixture",
+        policy: "current",
+        owners: [{ name: owner }, { name: rival }],
+        proofs: [],
+    }).support;
+    const inputs = { store, meeting };
+    await store.update(meeting, { command: "fixture", change: "suggest" }, (current) => {
+        current.items = ["i1", "i2"].map((id, index) =>
+            meetingItemSchema.parse({
+                id,
+                kind: "speaker-range",
+                label: "Voice",
+                fromSec: 1 + 4 * index,
+                toSec: 3 + 4 * index,
+                status: "suggested",
+                speaker: owner,
+                suggestedAt: start,
+                rules: [MeetingRule.VoiceEmbedding],
+                evidence: { learning: support },
+            })
+        );
+    });
+    const journal = new DecisionJournal({ store });
+    await journal.apply({ meeting, actor: { kind: "window" }, action: { kind: "confirm", items: ["i2"] } });
+    const file = join(store.folder(meeting), "voice-correction-draft.json");
+    const published = join(store.folder(meeting), "published.md");
+    writeFileSync(published, "Preserve this line.");
+    const before = readFileSync(store.path(meeting));
+    expect(compareCorrections(inputs).changes).toEqual([]);
+    add("Another Example", "unrelated", [0, 1]);
+    expect(compareCorrections(inputs).changes).toEqual([]);
+    add(rival, "new-rival", [0, 1]);
+    expect(await prepareCorrectionDraft(inputs)).toBeUndefined();
+    expect(existsSync(file)).toBe(false);
+    const preview = compareCorrections(inputs);
+    expect(preview.changes).toEqual([{ item: "i1", before: owner, after: null, reason: "Voice support changed" }]);
+    await setConfigValue(config, setting, true);
+    const jobs = new MeetingVoiceJobs({ store, notify: () => {} });
+    try {
+        await jobs.discover(store.read(meeting)!, "answer-samples", "unrelated");
+    } finally {
+        jobs.stop();
+    }
+    const saved = readFileSync(file, "utf8");
+    expect(saved).not.toContain("embedding");
+    expect((await prepareCorrectionDraft(inputs))?.key).toBe(preview.key);
+    expect(readFileSync(file, "utf8")).toEqual(saved);
+    expect(readFileSync(store.path(meeting))).toEqual(before);
+    const { Command } = await import("commander");
+    const { registerVoicesCommand } = await import("../commands/voices");
+    const { out } = await import("@genesiscz/utils/logger");
+    const { spyOn } = await import("bun:test");
+    const printed = spyOn(out, "result").mockImplementation(() => {});
+    try {
+        const program = new Command().exitOverride();
+        registerVoicesCommand(program);
+        await program.parseAsync(["voices", "corrections", meeting, "--json"], { from: "user" });
+        expect(printed.mock.calls[0]?.[0]).toContain(preview.key);
+    } finally {
+        printed.mockRestore();
+    }
+    await expect(
+        applyCorrectionDraft({
+            ...inputs,
+            key: preview.key,
+            item: "i1",
+            actor: { kind: "agent", harness: "fixture", session: null },
+        })
+    ).rejects.toThrow("person");
+    const actor = { kind: "cli" as const };
+    const apply = (key: string) => applyCorrectionDraft({ ...inputs, key, item: "i1", actor });
+    add(rival, "another-rival", [1, 0]);
+    await expect(apply(preview.key)).rejects.toThrow("Stale");
+    const second = compareCorrections(inputs);
+    expect(second.prepared).toBe(false);
+    await store.update(meeting, { command: "fixture", change: "hand edit" }, (current) => {
+        current.title = "Updated";
+    });
+    await expect(apply(second.key)).rejects.toThrow("Stale");
+    await setConfigValue(config, setting, false);
+    expect(await prepareCorrectionDraft(inputs)).toBeUndefined();
+    expect(readFileSync(file, "utf8")).toEqual(saved);
+    const current = compareCorrections(inputs);
+    const library = readVoiceLibrary();
+    const items = store.read(meeting)!.items;
+    const applied = await apply(current.key);
+    expect(store.read(meeting)!.items.map((i) => i.status)).toEqual(["rejected", "confirmed"]);
+    await new DecisionJournal({ store: new MeetingStore() }).revert({ meeting, actor, token: applied.entry!.token });
+    expect(store.read(meeting)!.items).toEqual(items);
+    expect(readVoiceLibrary()).toEqual(library);
+    expect(readFileSync(published, "utf8")).toBe("Preserve this line.");
 });
 
 // These are candidate observations. The current matcher exposes neither historical cutoffs nor an exact dependency graph.
