@@ -147,7 +147,12 @@ class DelegatedCompute implements Compute {
             } catch {
                 confirmed = false;
             }
-            this.options.onCleanup?.(confirmed ? "confirmed" : "unconfirmed");
+            try {
+                this.options.onCleanup?.(confirmed ? "confirmed" : "unconfirmed");
+            } catch {
+                // A local observer cannot revoke a verified response. Its error can contain private job data.
+                return;
+            }
         };
         const check = () => {
             signal.throwIfAborted();
@@ -304,7 +309,17 @@ class DelegatedCompute implements Compute {
                         }
                         const snapshot = parse(new TextEncoder().encode(part.slice(6)));
                         const next = statusSchema.safeParse(snapshot);
-                        if (next.success && last && next.data.seq > last.seq + 1) {
+                        if (
+                            !next.success ||
+                            next.data.intent !== submission.intent ||
+                            next.data.requestHash !== requestHash
+                        ) {
+                            throw new Refusal(fail("invalid"));
+                        }
+                        if (next.data.expiresMs <= Date.now()) {
+                            throw new Refusal(fail("expired"));
+                        }
+                        if (last && next.data.seq > last.seq + 1) {
                             // Coalescing is normal for slow readers. Fetch one authoritative snapshot.
                             row = readStatus(await send("GET", ""));
                             break;
@@ -343,6 +358,9 @@ class DelegatedCompute implements Compute {
             await cleanup(row);
             if (scope.caller.aborted || this.options.revoked?.aborted || authorize() !== credential) {
                 return fail("cancelled");
+            }
+            if (signal.aborted || Date.now() >= scope.deadlineMs) {
+                return fail("timeout");
             }
             return isCurrent() ? result : fail("conflict");
         } finally {

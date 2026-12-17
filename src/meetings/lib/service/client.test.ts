@@ -499,7 +499,7 @@ test("a private acoustic adapter accepts only the pinned route and falls back on
     const { PendingStore } = await import("../compute/pending");
     const pcm = fixturePcm();
     const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
-    const pending = new PendingStore(mkdtempSync(join(tmpdir(), "local-only-")));
+    const pending = new PendingStore(scratchDir());
     let sent = 0;
     const options = {
         profile: fixtureProfile,
@@ -547,8 +547,8 @@ test.skipIf(process.platform !== "darwin")(
         const { audioJob } = await import("../compute/contract");
         const { PendingStore } = await import("../compute/pending");
         await using pipe = openPipe();
-        const folder = mkdtempSync(join(tmpdir(), "pipe-resume-"));
-        for (const drop of ["create", "result", "delete", "corrupt", "none"]) {
+        const folder = scratchDir();
+        for (const drop of ["create", "result", "delete", "corrupt", "observer", "none"]) {
             const job = audioJob(fixturePcm(), fixtureProfile.id);
             const context = {
                 finishIntent: crypto.randomUUID(),
@@ -564,7 +564,12 @@ test.skipIf(process.platform !== "darwin")(
                     pending: new PendingStore(folder),
                     authorize: () => "owner",
                     isCurrent: () => true,
-                    onCleanup: (state) => cleanup.push(state),
+                    onCleanup: (state) => {
+                        cleanup.push(state);
+                        if (drop === "observer") {
+                            throw new Error("local diagnostic failed");
+                        }
+                    },
                     async exchange(request) {
                         const operation = request.url.endsWith("/input")
                             ? "input"
@@ -609,7 +614,7 @@ test("revoking a device grant interrupts an outstanding reply and fences the ori
     const { PendingStore } = await import("../compute/pending");
     const job = audioJob(fixturePcm(), fixtureProfile.id);
     const revoked = new AbortController();
-    const pending = new PendingStore(mkdtempSync(join(tmpdir(), "revoked-")));
+    const pending = new PendingStore(scratchDir());
     const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
     const requests: string[] = [];
     const cleanup: string[] = [];
@@ -641,7 +646,7 @@ test("reopening a pending creation checks the original attempt before sending mo
     const { audioJob } = await import("../compute/contract");
     const { PendingStore } = await import("../compute/pending");
     const job = audioJob(fixturePcm(), fixtureProfile.id);
-    const folder = mkdtempSync(join(tmpdir(), "uncertain-"));
+    const folder = scratchDir();
     const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
     const requests: string[] = [];
     let reachable = false;
@@ -747,7 +752,7 @@ test.skipIf(process.platform !== "darwin")(
         const { digest, encode, submissionSchema } = await import("../compute/contract");
         const { PendingStore } = await import("../compute/pending");
         await using pipe = openPipe();
-        const folder = mkdtempSync(join(tmpdir(), "selection-resume-"));
+        const folder = scratchDir();
         const context = {
             finishIntent: crypto.randomUUID(),
             revisionHash: "2".repeat(64),
@@ -796,13 +801,65 @@ test.skipIf(process.platform !== "darwin")(
     15000
 );
 
+test("a gap cannot hide a status sent for another intent", async () => {
+    const { fixturePcm, fixtureProfile, fixtureScope } = await import("../testing/compute");
+    const { delegatedCompute } = await import("../compute/client");
+    const { audioJob } = await import("../compute/contract");
+    const { sha256Json } = await import("@genesiscz/utils/hash");
+    const { PendingStore } = await import("../compute/pending");
+    const job = audioJob(fixturePcm(), fixtureProfile.id);
+    const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
+    const base = {
+        v: 1,
+        intent: job.submission.intent,
+        requestHash: sha256Json(job.submission),
+        expiresMs: Date.now() + 10000,
+    };
+    let recovered = false;
+    let events = 0;
+    const client = delegatedCompute({
+        context,
+        profile: fixtureProfile,
+        pending: new PendingStore(scratchDir()),
+        isCurrent: () => true,
+        authorize: () => "owner",
+        async exchange(request) {
+            if (request.method === "PUT") {
+                const input = request.url.endsWith("/input");
+                return Response.json(
+                    { ...base, status: { state: input ? "queued" : "awaiting" }, seq: Number(input) },
+                    { status: input ? 202 : 201, headers: { "content-type": "application/json" } }
+                );
+            }
+            if (request.url.endsWith("/events")) {
+                events++;
+                const event = {
+                    ...base,
+                    intent: crypto.randomUUID(),
+                    status: { state: "done", resultHash: "f".repeat(64) },
+                    seq: 3,
+                };
+                return new Response(`data: ${SafeJSON.stringify(event)}\n\n`, {
+                    headers: { "content-type": "text/event-stream" },
+                });
+            }
+            recovered = true;
+            return Response.json({ ...base, seq: 2, status: { state: "stopped", fault: "failed" } });
+        },
+    });
+    const result = await client.run(job, fixtureScope());
+    expect(events).toBe(1);
+    expect(recovered).toBeFalse();
+    expect(result).toMatchObject({ fault: "invalid" });
+});
+
 test("a contradictory or expired status never authorizes an upload", async () => {
     const { fixturePcm, fixtureProfile, fixtureScope } = await import("../testing/compute");
     const { delegatedCompute } = await import("../compute/client");
     const { audioJob, encode } = await import("../compute/contract");
     const { sha256Json } = await import("@genesiscz/utils/hash");
     const { PendingStore } = await import("../compute/pending");
-    const folder = mkdtempSync(join(tmpdir(), "malformed-status-"));
+    const folder = scratchDir();
     const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
     for (const variation of ["sequence", "expired", "media", "code"]) {
         const job = audioJob(fixturePcm(), fixtureProfile.id);
@@ -845,7 +902,7 @@ test.skipIf(process.platform !== "darwin")(
         const { delegatedCompute } = await import("../compute/client");
         const { audioJob } = await import("../compute/contract");
         const { PendingStore } = await import("../compute/pending");
-        const folder = mkdtempSync(join(tmpdir(), "lost-worker-"));
+        const folder = scratchDir();
         const context = {
             finishIntent: crypto.randomUUID(),
             revisionHash: "2".repeat(64),

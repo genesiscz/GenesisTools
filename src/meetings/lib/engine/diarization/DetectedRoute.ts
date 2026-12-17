@@ -19,7 +19,10 @@ export class DetectedRoute {
 
     static async detect(diarizer: Diarizer, request: TurnRequest, signal?: AbortSignal) {
         const signals = [signal, request.signal].filter((s): s is AbortSignal => s !== undefined);
-        const result = await diarizer.detect({ ...request, signal: AbortSignal.any(signals) });
+        const active = AbortSignal.any(signals);
+        active.throwIfAborted();
+        const result = await diarizer.detect({ ...request, signal: active });
+        active.throwIfAborted();
         if (result.kind !== "ok") {
             throw new Error(`Turn comparison unavailable: ${result.reason}`);
         }

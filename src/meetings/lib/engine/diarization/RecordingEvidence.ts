@@ -53,20 +53,35 @@ export class RecordingEvidence {
         const view = route.view(pcm);
         const spans: TranscriptSpan[] = [];
         let addressed = 0;
+        const first = clock.zeroSec + pcm.address.fromSample * clock.secPerSample;
+        const last = clock.zeroSec + pcm.address.toSample * clock.secPerSample;
         for (const { startSec, endSec } of meeting.transcript) {
             if (startSec === undefined || endSec === undefined) {
                 continue;
             }
             const line = { fromSec: startSec, toSec: endSec };
             const span = transcriptToSamples(clock, line);
-            if (!span || !containsSamples(pcm.address, span)) {
+            const complete = span && containsSamples(pcm.address, span);
+            if (complete) {
+                addressed++;
+            }
+            // Partial coverage cannot establish a speaker. A measured overlap in
+            // the visible portion can still rule out an inferred owner.
+            const visible = complete
+                ? span
+                : transcriptToSamples(clock, {
+                      fromSec: Math.max(first, startSec),
+                      toSec: Math.min(last, endSec),
+                  });
+            if (!visible || !containsSamples(pcm.address, visible)) {
                 continue;
             }
-            addressed++;
-            const aligned = alignTurns({ line: { ...span, words: [] }, turns: view.result.turns, masks: [] });
+            const warning = view.overlapWarnings.some(
+                (w) => w.fromSample < visible.toSample && visible.fromSample < w.toSample
+            );
             if (
-                aligned.mixed ||
-                view.overlapWarnings.some((w) => w.fromSample < span.toSample && span.fromSample < w.toSample)
+                warning ||
+                (complete && alignTurns({ line: { ...span, words: [] }, turns: view.result.turns, masks: [] }).mixed)
             ) {
                 spans.push(Object.freeze(line));
             }

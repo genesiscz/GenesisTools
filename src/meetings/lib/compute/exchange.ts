@@ -167,6 +167,9 @@ export class ComputeExchange {
                 if (!authorized(job.spec.kind)) {
                     return error("missing");
                 }
+                if (signal.aborted) {
+                    return error("cancelled");
+                }
                 const prior = host.read(owner, id);
                 return respond(
                     host.submit(owner, job, () => authorized(job.spec.kind), principal.revoked),
@@ -193,6 +196,9 @@ export class ComputeExchange {
                     body = await boundedBody(request, upload.bytes, deadline);
                     if (!authorized(row.operation)) {
                         return error("missing");
+                    }
+                    if (deadline.aborted) {
+                        return error("cancelled");
                     }
                     return respond(upload.accept(body), 202);
                 } finally {
