@@ -616,9 +616,11 @@ test("the sealed acoustic comparison varies one implementation at a time", async
         "D2+S0",
         "D3+S0",
         "D4+S0",
+        "D5+S0",
     ]);
     expect(new Set(result.arms.map((a) => a.pcmDigest)).size).toBe(1);
     expect(result.arms.slice(4).map((a) => a.kind)).toEqual([
+        "unavailable",
         "unavailable",
         "unavailable",
         "unavailable",
@@ -629,11 +631,13 @@ test("the sealed acoustic comparison varies one implementation at a time", async
         "sherpa-wespeaker",
         "constrained",
         "frame-aware",
+        "windowed",
     ]);
     expect(result.arms.slice(0, 4).map((a) => a.contaminatedSamples)).toEqual([8000, 0, 0, 0]);
     expect(result.arms.slice(0, 4).map((a) => a.keptSamples)).toEqual([96000, 85440, 88000, 85440]);
     expect(result.repeatable).toBe(true);
     expect(result.detectionChecks.map((r) => r.status)).toEqual([
+        "unavailable",
         "unavailable",
         "unavailable",
         "unavailable",

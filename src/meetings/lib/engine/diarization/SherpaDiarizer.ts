@@ -9,11 +9,13 @@ import type { VerifiedPcm } from "../signal/VerifiedPcm";
 import type { Detection, Diarizer, TurnModels, TurnRequest } from "./Diarizer";
 import { frameModelDigest, groupingMethod, segments, settings } from "./native-protocol";
 import { capturedTurns, type TurnResult } from "./turns";
+import { windowGeometry } from "./WindowedTurns";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const receipt = z.object({
     segments,
     grouping: groupingMethod,
+    origin: z.number().int().nonnegative(),
     nativeDigest: digest,
     clipped: z.number().int().nonnegative().max(10000),
     frames: z
@@ -150,6 +152,7 @@ export class SherpaDiarizer implements Diarizer {
                     segmentation,
                     embedding,
                     this.grouping,
+                    String(pcm.address.fromSample),
                 ],
                 {
                     cwd: import.meta.dir,
@@ -191,6 +194,7 @@ export class SherpaDiarizer implements Diarizer {
                     !result.success ||
                     result.data.pcmDigest !== pcm.address.pcmDigest ||
                     result.data.grouping !== this.grouping ||
+                    result.data.origin !== pcm.address.fromSample ||
                     Boolean(result.data.frames) !== frameCheck ||
                     result.data.embeddingDigest !== expectedEmbedding ||
                     result.data.segmentationDigest !== expectedSegmentation
@@ -222,7 +226,11 @@ export class SherpaDiarizer implements Diarizer {
                         version,
                         embeddingDigest,
                         segmentationDigest,
-                        settings: frames ? { ...settings, frameRuntime: frames.runtime } : settings,
+                        settings: {
+                            ...settings,
+                            ...(frames ? { frameRuntime: frames.runtime } : {}),
+                            ...(this.grouping === "windowed" ? { windowGeometry, origin } : {}),
+                        },
                     },
                     child,
                 };

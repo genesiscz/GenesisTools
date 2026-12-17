@@ -6,7 +6,7 @@ export const settings = Object.freeze({ clustering, minDurationOn: 0.3, minDurat
 // The interpretation of the seven scores, frame stride and receptive field are model-specific.
 export const frameModelDigest = "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079";
 export const frameGeometry = Object.freeze({ stride: 270, receptiveField: 991 });
-export const groupingMethod = z.enum(["native", "constrained", "frame-aware"]);
+export const groupingMethod = z.enum(["native", "constrained", "frame-aware", "windowed"]);
 export const segments = z
     .array(
         z.object({

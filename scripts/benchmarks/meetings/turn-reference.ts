@@ -10,7 +10,7 @@ import {
     validPhysicalSpan,
 } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
 
-const backends = ["sherpa", "sherpa-wespeaker", "constrained", "frame-aware"] as const;
+const backends = ["sherpa", "sherpa-wespeaker", "constrained", "frame-aware", "windowed"] as const;
 
 /** A single request fixes the physical route. No references or captured labels enter inference. */
 export async function probeTurnBackends(
@@ -43,9 +43,10 @@ export async function probeTurnBackends(
         const sameEncoder = control.embeddingDigest === runtime.embeddingDigest;
         if (
             control.segmentationDigest !== runtime.segmentationDigest ||
-            (adapter === "sherpa-wespeaker"
-                ? sameEncoder
-                : !sameEncoder || control.nativeDigest !== runtime.nativeDigest) ||
+            (adapter === "sherpa-wespeaker") === sameEncoder ||
+            (adapter === "windowed" && runtime.settings.origin !== request.pcm.address.fromSample) ||
+            ((adapter === "frame-aware" || adapter === "constrained") &&
+                control.nativeDigest !== runtime.nativeDigest) ||
             (adapter === "frame-aware") !== (result.overlapWarnings !== undefined)
         ) {
             throw new Error("Unexpected acoustic comparison inputs");

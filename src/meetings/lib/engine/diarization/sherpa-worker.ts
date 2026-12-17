@@ -14,6 +14,8 @@ import {
     settings,
 } from "./native-protocol";
 
+import { WindowedTurns } from "./WindowedTurns";
+
 interface NativeModule {
     OfflineSpeakerDiarization: new (
         config: typeof settings & {
@@ -34,12 +36,15 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     setInterval(check, 250);
     parentPort.postMessage("ready");
 } else if (import.meta.main) {
-    const [parent, deadline, segmentation, embedding, method] = process.argv.slice(2);
+    const [parent, deadline, segmentation, embedding, method, from] = process.argv.slice(2);
+    const origin = Number(from);
     const grouping = groupingMethod.parse(method);
     const parentPid = Number(parent);
     if (
         process.ppid !== parentPid ||
         parentPid <= 1 ||
+        !Number.isSafeInteger(origin) ||
+        origin < 0 ||
         !segmentation ||
         !embedding ||
         !Number.isSafeInteger(Number(deadline))
@@ -78,11 +83,22 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     }
 
     const digest = pcmDigest(samples);
-    const { bounded: segments, clipped } = boundNativeTail(
-        segmentSchema.parse(diarizer.process(samples)),
-        samples.length,
-        segmentationDigest
-    );
+    let clipped = 0;
+    const detect = (audio: Float32Array) => {
+        const bounded = boundNativeTail(segmentSchema.parse(diarizer.process(audio)), audio.length, segmentationDigest);
+        clipped += bounded.clipped;
+        return bounded.bounded;
+    };
+    const segments =
+        grouping === "windowed"
+            ? new WindowedTurns()
+                  .detect(samples, origin, (block) => localTurns(detect(block)))
+                  .map((turn) => ({
+                      start: turn.fromSample / 16000,
+                      end: turn.toSample / 16000,
+                      speaker: Number(turn.group),
+                  }))
+            : detect(samples);
     const turns = localTurns(segments);
     const nativeDigest = acousticDigest(turns);
     if (grouping === "constrained" && turns.length) {
@@ -121,6 +137,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     const wire = SafeJSON.stringify({
         segments,
         grouping,
+        origin,
         nativeDigest,
         frames,
         clipped,

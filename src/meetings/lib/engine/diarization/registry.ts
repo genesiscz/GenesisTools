@@ -5,6 +5,7 @@ import type { Diarizer, TurnRequest } from "./Diarizer";
 import { FrameAwareDiarizer } from "./FrameAwareDiarizer";
 import { SherpaDiarizer } from "./SherpaDiarizer";
 import { WeSpeakerDiarizer } from "./WeSpeakerDiarizer";
+import { WindowedDiarizer } from "./WindowedDiarizer";
 
 export const diarizers = defineMeetingPart<Diarizer>()({
     captured: () => new CapturedDiarizer(),
@@ -12,6 +13,7 @@ export const diarizers = defineMeetingPart<Diarizer>()({
     "sherpa-wespeaker": () => new WeSpeakerDiarizer(),
     constrained: () => new ConstrainedDiarizer(),
     "frame-aware": () => new FrameAwareDiarizer(),
+    windowed: () => new WindowedDiarizer(),
 });
 
 export function detectTurns(binding: (typeof diarizers.ids)[number], request: TurnRequest) {
