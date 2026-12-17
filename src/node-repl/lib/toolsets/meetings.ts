@@ -320,6 +320,8 @@ export class MeetingsToolset extends ReplToolset {
                             return slice;
                         },
                         apply: serviceCall("voices.apply"),
+                        corrections: serviceCall("voices.corrections"),
+                        withdraw: serviceCall("voices.withdraw"),
                         preview: serviceCall("voices.preview"),
                         move: serviceCall("voices.move"),
                         quality: serviceCall("voices.quality"),

@@ -206,13 +206,13 @@ export function actorOfCall(context: Pick<MeetingsCallContext, "caller" | "local
         return { kind: hello.role };
     }
 
-    if (context.local || !hello) {
-        return callerActor();
+    const local = context.local || !hello ? callerActor() : undefined;
+    if (hello?.role === "agent" && local?.kind !== "agent") {
+        // An explicitly declared agent stays an agent even when the in-process adapter lacks a harness.
+        return { kind: "agent", harness: "unknown", session: hello.session ?? null };
     }
 
-    return hello.role === "agent"
-        ? { kind: "agent", harness: "unknown", session: hello.session ?? null }
-        : { kind: "cli" };
+    return local ?? { kind: "cli" };
 }
 
 /**

@@ -758,6 +758,10 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
             (await people()).voicesHandlers(storeOf(), deps)["voices.sample"](params, context),
         "voices.apply": async (params, context) =>
             (await people()).voicesHandlers(storeOf(), deps)["voices.apply"](params, context),
+        "voices.corrections": async (params, context) =>
+            (await people()).voicesHandlers(storeOf(), deps)["voices.corrections"](params, context),
+        "voices.withdraw": async (params, context) =>
+            (await people()).voicesHandlers(storeOf(), deps)["voices.withdraw"](params, context),
         "voices.remove": async (params, context) =>
             (await people()).voicesHandlers(storeOf(), deps)["voices.remove"](params, context),
         "voices.move": async (params, context) =>

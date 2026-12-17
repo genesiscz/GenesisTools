@@ -152,6 +152,23 @@ export function voicesHandlers(
             return result;
         },
         "voices.quality": (p) => voiceQuality({ ...access, ...p }),
+        "voices.corrections": async ({ meeting }) => {
+            const { compareCorrections } = await import("../engine/learning/correction-draft");
+            return compareCorrections({ store, meeting: recordOf(store, meeting).id });
+        },
+        "voices.withdraw": async (params, context) => {
+            const actor = actorOfCall(context);
+            if (actor.kind === "agent") {
+                throw refusal("wrong-actor", "A person must select the correction directly.");
+            }
+            const { applyCorrectionDraft } = await import("../engine/learning/correction-draft");
+            const meeting = recordOf(store, params.meeting).id;
+            const result = await applyCorrectionDraft({ store, ...params, meeting, actor });
+            if (result.entry) {
+                context.emit?.("decision.applied", { meeting, entry: result.entry });
+            }
+            return result;
+        },
         "voices.list": (params) => listProjectVoices({ ...access, ...params }),
         "voice.backfill": async (params, context) => {
             knownMeetings(params.meetings);

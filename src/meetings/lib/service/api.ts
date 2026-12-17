@@ -1756,6 +1756,36 @@ export const voicesApply = defineMethod({
     doc: "Run the meeting's existing suggestion pass for speaker rules. Names stay suggested and keep the voice score; confirms no speaker. One pass per meeting runs at a time in every process: this waits for one already running. A pass that a newer write overtook plans again; one that changes nothing writes nothing.",
     effect: "reversible",
 });
+const comparisonKey = z.string().regex(/^[0-9a-f]{64}$/);
+export const voicesCorrections = defineMethod({
+    name: "voices.corrections",
+    params: z.object({ meeting: meetingRef }).strict(),
+    result: z.object({
+        meeting: z.string(),
+        key: comparisonKey,
+        changes: z.array(
+            z.object({
+                item: z.string(),
+                before: z.string(),
+                after: z.null(),
+                reason: z.literal("Voice support changed"),
+            })
+        ),
+        unavailable: z.array(z.string()),
+        prepared: z.boolean(),
+        preparedAt: z.string().datetime().optional(),
+    }),
+    doc: "Compare tentative speakers with their recorded support. Return possible withdrawals, unavailable items, the comparison key and any current private draft date. Writes nothing.",
+    effect: "read",
+});
+export const voicesWithdraw = defineMethod({
+    name: "voices.withdraw",
+    params: z.object({ meeting: meetingRef, item: z.string().min(1), key: comparisonKey }).strict(),
+    result: decidedSchema,
+    resultName: "{ entry?, skipped, warnings? }",
+    doc: "Withdraw one stale speaker suggestion selected directly by a person. Rechecks the comparison key under the meeting lock. Undo with decision.revert and entry.token.",
+    effect: "reversible",
+});
 export const voicesRemove = defineMethod({
     name: "voices.remove",
     params: voiceSelectionSchema.extend({ preview: z.boolean().optional(), planToken: z.string().optional() }).strict(),
@@ -1990,6 +2020,8 @@ export const VOICES_METHODS = [
     voicesList,
     voicesPreview,
     voicesApply,
+    voicesCorrections,
+    voicesWithdraw,
     voicesRemove,
     voicesSample,
     voicesWorkers,

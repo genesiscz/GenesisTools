@@ -324,29 +324,27 @@ export function registerVoicesCommand(program: Command): void {
         .option("--json", "print the comparison or the decision receipt")
         .action((meeting: string, opts: VoiceOptions & { item?: string; apply?: string }) =>
             guarded(async () => {
-                const { compareCorrections, applyCorrectionDraft } = await import(
-                    "../lib/engine/learning/correction-draft"
-                );
-                const target = { store: new MeetingStore(), meeting };
-                if (opts.item !== undefined || opts.apply !== undefined) {
-                    if (!opts.item || !opts.apply) {
+                const { item, apply: key } = opts;
+                if (item !== undefined || key !== undefined) {
+                    if (!item || !key) {
                         throw new Error("Provide both --item and --apply from a current comparison.");
                     }
-                    const result = await applyCorrectionDraft({
-                        ...target,
-                        item: opts.item,
-                        key: opts.apply,
-                        actor: callerActor(),
-                    });
+                    const result = await withMeetingsClient((client) =>
+                        client.call("voices.withdraw", { meeting, item, key })
+                    );
                     if (flags(opts).json) {
                         out.result(SafeJSON.stringify(result));
+                    } else if (result.entry) {
+                        out.println(
+                            `Withdrawal recorded. Undo with ${toolCommand("meetings reopen", result.entry.meeting, "--token", result.entry.token)}`
+                        );
                     } else {
-                        out.println(`Withdrawal recorded. Undo token: ${result.entry?.token}`);
+                        ui.warn("No suggestion was withdrawn.");
                     }
                     return;
                 }
 
-                const preview = compareCorrections(target);
+                const preview = await withMeetingsClient((client) => client.call("voices.corrections", { meeting }));
                 if (flags(opts).json) {
                     out.result(SafeJSON.stringify(preview));
                     return;
@@ -358,7 +356,11 @@ export function registerVoicesCommand(program: Command): void {
                     out.println("No supported withdrawals.");
                     return;
                 }
-                out.println(preview.prepared ? "Private correction draft" : "On-demand comparison");
+                out.println(
+                    preview.preparedAt
+                        ? `Private correction draft prepared ${preview.preparedAt}`
+                        : "On-demand comparison"
+                );
                 for (const change of preview.changes) {
                     out.println(`${change.item}  ${change.before} → withdraw this suggestion (${change.reason})`);
                 }
