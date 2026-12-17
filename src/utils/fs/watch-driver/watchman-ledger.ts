@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 
 const log = logger.child({ component: "watchman-ledger" });
@@ -56,7 +57,12 @@ export function fileLedger(path: string = watchmanLedgerPath()): WatchmanLedger 
 
         try {
             text = readFileSync(path, "utf8");
-        } catch {
+        } catch (error) {
+            // No file yet is the normal first run; anything else (a folder in its place, no permission) is logged.
+            if (!isMissingFileError(error)) {
+                log.warn({ error, path }, "The Watchman ledger could not be read; it counts as empty");
+            }
+
             return {};
         }
 
