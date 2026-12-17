@@ -92,13 +92,23 @@ async function startService(dir: string, subscribe?: NonNullable<WatcherOptions[
     return { service: start.service, store };
 }
 
+/**
+ * How long a test waits for an event or a closed socket. A loaded Mac delivered a socket event after more than 2 s; a
+ * passing run never waits this out, and a lost event still fails, with its own message.
+ */
+const EVENT_WAIT_MS = 10_000;
+/** A test that starts a service and waits for its events: its bound is above EVENT_WAIT_MS, so a lost event fails with the wait's own message. */
+function serviceTest(name: string, body: () => Promise<void>): void {
+    test(name, body, 3 * EVENT_WAIT_MS);
+}
+
 // Stopping the server does not order the client's socket event. These tests invoke
 // calls after disconnection, never in the middle of delivering an earlier request.
 async function disconnect(service: Awaited<ReturnType<typeof startService>>["service"], client: SocketMeetingsClient) {
     const closed = new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(
-            () => reject(new Error("Client did not observe the closed socket within 2 s")),
-            2000
+            () => reject(new Error(`Client did not observe the closed socket within ${EVENT_WAIT_MS / 1000} s`)),
+            EVENT_WAIT_MS
         );
         // biome-ignore lint/complexity/useLiteralKeys: the transport is private and only this fixture needs its close event.
         client["client"].onClose(() => {
@@ -110,7 +120,7 @@ async function disconnect(service: Awaited<ReturnType<typeof startService>>["ser
     await Promise.all([service.stopped, closed]);
 }
 
-/** The events a listener hears: `next` waits for the next one (2 s at most). */
+/** The events a listener hears: `next` waits for the next one (EVENT_WAIT_MS at most). */
 function eventQueue() {
     const unread: MeetingsEventMessage[] = [];
     const waiting: Array<(event: MeetingsEventMessage) => void> = [];
@@ -132,7 +142,10 @@ function eventQueue() {
             }
 
             return new Promise((resolve, reject) => {
-                const timer = setTimeout(() => reject(new Error("no meetings event within 2 s")), 2000);
+                const timer = setTimeout(
+                    () => reject(new Error(`no meetings event within ${EVENT_WAIT_MS / 1000} s`)),
+                    EVENT_WAIT_MS
+                );
                 waiting.push((event) => {
                     clearTimeout(timer);
                     resolve(event);
@@ -142,9 +155,9 @@ function eventQueue() {
     };
 }
 
-/** True once `check` holds; false when it still does not after 2 s. */
+/** True once `check` holds; false when it still does not after EVENT_WAIT_MS. */
 async function eventually(check: () => boolean): Promise<boolean> {
-    const deadline = Date.now() + 2000;
+    const deadline = Date.now() + EVENT_WAIT_MS;
 
     while (!check()) {
         if (Date.now() >= deadline) {
@@ -168,7 +181,7 @@ async function failure(promise: Promise<unknown>): Promise<Error> {
 }
 
 describe("meetings clients", () => {
-    test("P6 reconnect lists current voice jobs and restores project and meeting subscriptions", async () => {
+    serviceTest("P6 reconnect lists current voice jobs and restores project and meeting subscriptions", async () => {
         const dir = scratchDir();
         const first = await startService(dir);
         const client = await SocketMeetingsClient.connect(first.service.entry, hello);
@@ -235,26 +248,29 @@ describe("meetings clients", () => {
         expect(store.read(RETRO.id)).toEqual(before);
     });
 
-    test("after the service went, a call reaches a new service of the same code and the listeners hear it", async () => {
-        const dir = scratchDir();
-        const first = await startService(dir);
-        const client = await SocketMeetingsClient.connect(first.service.entry, hello);
-        closing.push(() => client.close());
-        const heard = eventQueue();
-        await client.subscribe({ events: ["comment.changed"] }, heard.push);
-        await disconnect(first.service, client);
+    serviceTest(
+        "after the service went, a call reaches a new service of the same code and the listeners hear it",
+        async () => {
+            const dir = scratchDir();
+            const first = await startService(dir);
+            const client = await SocketMeetingsClient.connect(first.service.entry, hello);
+            closing.push(() => client.close());
+            const heard = eventQueue();
+            await client.subscribe({ events: ["comment.changed"] }, heard.push);
+            await disconnect(first.service, client);
 
-        const folder = fakeFolderEvents();
-        const second = await startService(dir, folder.subscribe);
-        // The new service answers from its store; this process's own store (the sandbox home's) holds no meeting.
-        expect((await client.call("meetings.list", { limit: 1 })).map((row) => row.id)).toEqual([RETRO.id]);
-        expect(second.service.callers().map((caller) => caller.pid)).toEqual([hello.pid]);
+            const folder = fakeFolderEvents();
+            const second = await startService(dir, folder.subscribe);
+            // The new service answers from its store; this process's own store (the sandbox home's) holds no meeting.
+            expect((await client.call("meetings.list", { limit: 1 })).map((row) => row.id)).toEqual([RETRO.id]);
+            expect(second.service.callers().map((caller) => caller.pid)).toEqual([hello.pid]);
 
-        folder.raise(join(second.store.folder(RETRO.id), "comments.ndjson"));
-        expect(await heard.next()).toEqual({ method: "comment.changed", params: { meeting: RETRO.id } });
-    });
+            folder.raise(join(second.store.folder(RETRO.id), "comments.ndjson"));
+            expect(await heard.next()).toEqual({ method: "comment.changed", params: { meeting: RETRO.id } });
+        }
+    );
 
-    test("calls that find the connection closed together share one new connection", async () => {
+    serviceTest("calls that find the connection closed together share one new connection", async () => {
         const dir = scratchDir();
         const first = await startService(dir);
         const client = await SocketMeetingsClient.connect(first.service.entry, hello);
@@ -272,7 +288,7 @@ describe("meetings clients", () => {
         expect(second.service.callers()).toHaveLength(1);
     });
 
-    test("a close while the client connects again leaves no connection to the new service open", async () => {
+    serviceTest("a close while the client connects again leaves no connection to the new service open", async () => {
         const dir = scratchDir();
         const first = await startService(dir);
         const client = await SocketMeetingsClient.connect(first.service.entry, hello);
@@ -287,31 +303,34 @@ describe("meetings clients", () => {
         expect(await eventually(() => second.service.callers().length === 0)).toBe(true);
     });
 
-    test("with no service, a write is refused while the process it spoke to still runs; a read answers in-process", async () => {
-        const dir = scratchDir();
-        const { service } = await startService(dir);
-        // The entry as another process's service would write it: a pid that still runs (this test's parent).
-        const client = await SocketMeetingsClient.connect(
-            { ...service.entry, pid: process.ppid, pidCommand: undefined },
-            hello
-        );
-        closing.push(() => client.close());
-        const heard = eventQueue();
-        await client.subscribe({ events: ["people.changed"] }, heard.push);
-        await disconnect(service, client);
+    serviceTest(
+        "with no service, a write is refused while the process it spoke to still runs; a read answers in-process",
+        async () => {
+            const dir = scratchDir();
+            const { service } = await startService(dir);
+            // The entry as another process's service would write it: a pid that still runs (this test's parent).
+            const client = await SocketMeetingsClient.connect(
+                { ...service.entry, pid: process.ppid, pidCommand: undefined },
+                hello
+            );
+            closing.push(() => client.close());
+            const heard = eventQueue();
+            await client.subscribe({ events: ["people.changed"] }, heard.push);
+            await disconnect(service, client);
 
-        expect(await client.call("meetings.list", { project: "Atlas" })).toEqual([]);
-        const refused = await failure(
-            client.call("decision.apply", { meeting: RETRO.id, action: { kind: "confirm", items: ["i1"] } })
-        );
-        expect(refused.message).toBe(
-            "decision.apply: the meetings service closed this connection but has not exited yet; nothing was changed, try again"
-        );
+            expect(await client.call("meetings.list", { project: "Atlas" })).toEqual([]);
+            const refused = await failure(
+                client.call("decision.apply", { meeting: RETRO.id, action: { kind: "confirm", items: ["i1"] } })
+            );
+            expect(refused.message).toBe(
+                "decision.apply: the meetings service closed this connection but has not exited yet; nothing was changed, try again"
+            );
 
-        // The in-process adapter emits on this process's bus, and the listeners hear it there.
-        localMeetingsEvents.emit("people.changed", {});
-        expect(await heard.next()).toEqual({ method: "people.changed", params: {} });
-    });
+            // The in-process adapter emits on this process's bus, and the listeners hear it there.
+            localMeetingsEvents.emit("people.changed", {});
+            expect(await heard.next()).toEqual({ method: "people.changed", params: {} });
+        }
+    );
 });
 
 test("private inference routes authenticate every operation, enforce byte leases and keep content off the host ledger", async () => {
