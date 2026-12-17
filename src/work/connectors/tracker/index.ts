@@ -736,7 +736,7 @@ export const trackerConnector: Connector<unknown> = {
         const way = wayOf(settings);
 
         try {
-            await way.open({ timeoutMs: CALL_TIMEOUT_MS, pacing: { maxAttempts: 1 } }, (call) =>
+            await way.open({ timeoutMs: CALL_TIMEOUT_MS, pacing: { maxAttempts: 1 }, readOnly: true }, (call) =>
                 call(
                     "list",
                     scoped(settings, { kind: "task", project: settings.project, lens: "all", limit: 1 }),
