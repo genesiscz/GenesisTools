@@ -6,6 +6,7 @@ import { z } from "zod";
 import { callWork, type WorkSession } from "../handlers";
 import type { Actor, ItemId } from "../model/item";
 import { asItemId } from "../model/item";
+import { connectorDetails } from "../pairing-rows";
 import { projectCounts } from "../read";
 import { projectRuleLoader, setWorkConfigValue } from "../rules/load";
 import { type WorkContext, write } from "../service";
@@ -793,6 +794,17 @@ describe("the connector config", () => {
         expect(config?.push("bug")).toEqual(["owner"]);
         expect(config?.push("task")).toBeUndefined();
         expect(connectorConfigOf([], "fake").config).toBeNull();
+    });
+
+    test("a pairing shows the name its section gives, else the MCP server's name in either spelling", () => {
+        const nameOf = (section: Record<string, unknown>) =>
+            connectorDetails([{ layer: "config.global", rules: { connectors: { tracker: section } } }], "tracker")
+                .displayName;
+
+        expect(nameOf({ name: "Issue desk", settings: { server: "desk-mcp", project: "a" } })).toBe("Issue desk");
+        expect(nameOf({ settings: { mcp: { server: "desk-mcp" }, project: "a" } })).toBe("desk-mcp");
+        expect(nameOf({ settings: { server: "desk-mcp", project: "a" } })).toBe("desk-mcp");
+        expect(nameOf({ settings: { api: { baseUrl: "https://tracker.example" }, project: "a" } })).toBeUndefined();
     });
 });
 

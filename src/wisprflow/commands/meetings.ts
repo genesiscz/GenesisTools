@@ -523,7 +523,7 @@ export function registerMeetingsCommand(program: Command): void {
             "a folder written by 'meetings export', with the raw Wispr files beside it or in wispr-raw/"
         )
         .description(
-            "Import a meeting exported on another Mac, so this tool and tools meetings read it as wisprflow:<id>"
+            `Import a meeting exported on another Mac, so this tool and ${toolCommand("meetings")} read it as wisprflow:<id>`
         )
         .option("--force", "replace an earlier import of the same meeting that differs")
         .option("--json", "print the result as JSON")

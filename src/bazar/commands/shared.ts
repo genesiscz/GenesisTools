@@ -7,6 +7,7 @@ import { PROFILES } from "@app/bazar/lib/profiles/index";
 import { type BazarDb, bazarDbPath, openBazarDb } from "@app/bazar/lib/store/db";
 import { isInteractive } from "@genesiscz/utils/cli";
 import { suggestEnumFlag } from "@genesiscz/utils/cli/executor";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { parseSince } from "@genesiscz/utils/date";
 import { requireDuration } from "@genesiscz/utils/format";
 import { logger, out } from "@genesiscz/utils/logger";
@@ -89,7 +90,7 @@ export async function resolveProfile(input: {
     const profileConfig = config.profiles[id];
 
     if (!profile || !profileConfig) {
-        out.log.error(`Profile "${id}" has no config entry. Run: tools bazar config path`);
+        out.log.error(`Profile "${id}" has no config entry. Run: ${toolCommand("bazar config path")}`);
         process.exitCode = 1;
         return null;
     }

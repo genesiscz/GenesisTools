@@ -130,3 +130,4 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0058 | [Keep the dashboard's UI state in work.db, one revisioned row per namespaced key](0058-ui-state-in-work-db.md) | Accepted | 2026-12-08 | UX round P4 |
 | 0059 | [Attachments are pointers, and a pasted file is a copy in the work store's folder](0059-work-attachments-as-pointers.md) | Accepted | 2026-12-09 | UX round F2 |
 | 0060 | [Keep sprints in work.db as a table of day spans per project, with no overlap inside a project](0060-work-sprints.md) | Accepted | 2026-12-09 | Work follow-ups round, w_jdvvcrif |
+| 0069 | [The tracker connector calls one door, and an MCP server or the tracker's HTTP API opens it](0069-work-tracker-door.md) | Accepted | 2026-12-17 | The owner's question why the connector needs MCP |

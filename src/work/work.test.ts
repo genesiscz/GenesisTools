@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { executeHandoffActions, getHandoff, type HandoffDeps, postHandoff } from "@app/handoff/executor";
@@ -8,6 +9,11 @@ import { getConfigPath, getTask } from "@genesiscz/utils/daemon/config";
 import { unregisterTask } from "@genesiscz/utils/daemon/register";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
+import {
+    _resetMasterKeyProviders,
+    _resetSecretsForTest,
+    _setMasterKeyProvidersForTest,
+} from "@genesiscz/utils/security";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { workMethods } from "@genesiscz/utils/work/api";
 import { changeSummary } from "@genesiscz/utils/work/changes";
@@ -39,23 +45,33 @@ import {
 } from "./commands/register";
 import { connectorPort, syncNeededAfter } from "./connectors";
 import {
+    apiDoor,
+    createArgs,
     factsOfPatch,
     hasLink,
     isUntouchedRender,
     linkKeyOf,
     linksOf,
     localTypeOf,
+    mcpDoor,
     outsideFacts,
     outsideType,
     pacedCall,
     patchOf,
     rateLimitPause,
     readTasks,
+    remoteOf,
     syncLinks,
+    trackerConnector,
     trackerFacts,
     trackerSettings,
     typeLabels,
+    updateArgs,
+    VitrinkaApiClient,
 } from "./connectors/tracker";
+import { mcpTransportWith } from "./connectors/tracker/mcp";
+import { retryAfterSeconds } from "./connectors/tracker/vitrinka-api";
+import { apiTokenPath, saveApiDoor } from "./lib/connector-setup";
 import { TRIGGER_TASK_NAME, triggerPort } from "./triggers";
 
 const actor: Actor = {
@@ -1021,7 +1037,7 @@ describe("the tracker connector", () => {
 
     test("a title over the limit is cut there, the full title opens the body, and the parent goes by its id", () => {
         const patch = patchOf({ item, pairing: null, labels: [], parentKey: "3540" }, true, {
-            server: "tracker",
+            mcp: { server: "tracker" },
             project: "app",
         });
         expect(Array.from(String(patch.title))).toHaveLength(500);
@@ -1029,13 +1045,16 @@ describe("the tracker connector", () => {
         expect(patch.body).toBe(`${"x".repeat(510)}\n\nthe text`);
         expect(patch.parentId).toBe(3540);
         expect(
-            patchOf({ item, pairing: null, labels: [], parentKey: "3540" }, false, { server: "t", project: "a" })
+            patchOf({ item, pairing: null, labels: [], parentKey: "3540" }, false, {
+                mcp: { server: "t" },
+                project: "a",
+            })
         ).toEqual({
             status: "todo",
         });
     });
 
-    const settings = { server: "t", project: "a" };
+    const settings = { mcp: { server: "t" }, project: "a" };
 
     test("each local type has an outside type; a lossy one keeps its type in a label, and a pull gives it back", () => {
         expect(outsideType("feature", settings)).toBe("story");
@@ -1078,10 +1097,12 @@ describe("the tracker connector", () => {
         );
         expect(factsOfPatch(patch)).toMatchObject({ title: "short", type: "story", state: "todo", body: render });
         const ours = factsOfPatch(patch);
-        expect(outsideFacts({ body: older, status: "todo", parentId: null }, { base: {}, ours }).body).toBe("");
-        expect(outsideFacts({ body: render }, { base: {}, ours }).body).toBe(render);
-        expect(outsideFacts({ body: older }, { base: { body: older }, ours }).body).toBe(older);
-        expect(outsideFacts({ body: "written by hand", parentId: 3540 }, { base: {}, ours })).toMatchObject({
+        const own = { base: {}, ours, ownRender: true };
+        expect(outsideFacts({ body: older, status: "todo", parentId: null }, own).body).toBe("");
+        expect(outsideFacts({ body: older }, { ...own, ownRender: false }).body).toBe(older);
+        expect(outsideFacts({ body: render }, own).body).toBe(render);
+        expect(outsideFacts({ body: older }, { ...own, base: { body: older } }).body).toBe(older);
+        expect(outsideFacts({ body: "written by hand", parentId: 3540 }, own)).toMatchObject({
             body: "written by hand",
             parent: "3540",
         });
@@ -1123,6 +1144,34 @@ describe("the tracker connector", () => {
         ).toBeUndefined();
     });
 
+    test("a create sends no null parent: a root item leaves parentId out, a child keeps its parent", () => {
+        // 2026-12-16: Vitrinka refused 17 root creates at /parentId ("got null, want number or string"), and a retry of
+        // the empty remote key took the same path.
+        const workspaceSettings = trackerSettings.parse({ server: "tracker", project: "demo", workspace: "team" });
+        const root = patchOf({ item, pairing: null, labels: [], parentKey: null }, true, workspaceSettings);
+        const args = createArgs(workspaceSettings, root, ["gt:w_1"]);
+
+        expect("parentId" in args).toBe(false);
+        expect(args).toMatchObject({ kind: "task", project: "demo", workspace: "team", labels: ["gt:w_1"] });
+        expect(factsOfPatch(root).parent).toBe("");
+        const child = patchOf({ item, pairing: null, labels: [], parentKey: "3540" }, true, workspaceSettings);
+        expect(createArgs(workspaceSettings, child, []).parentId).toBe(3540);
+        // A retry: the failed create left the pairing with an empty remote key, so the push takes the create path again.
+        const failed = {
+            item: item.id,
+            connector: "tracker",
+            remoteKey: "",
+            born: "local" as const,
+            origin: originFor("local"),
+            state: "failed" as const,
+            updatedTs: "2026-12-16T19:44:00.000Z",
+        };
+        const retry = patchOf({ item, pairing: failed, labels: [], parentKey: null }, true, workspaceSettings);
+        expect("parentId" in createArgs(workspaceSettings, retry, [])).toBe(false);
+        // NEGATIVE CONTROL: an update still sends null, which clears the parent outside.
+        expect(root.parentId).toBeNull();
+    });
+
     test("a parent key that a number cannot hold exactly goes as the string it is", () => {
         const parentOf = (parentKey: string) =>
             patchOf({ item, pairing: null, labels: [], parentKey }, true, settings).parentId;
@@ -1142,12 +1191,56 @@ describe("the tracker connector", () => {
 
     test("type round-trip labels participate in the three-way type comparison", () => {
         const mapped = { ...settings, types: { feature: "task", cleanup: "task" } };
-        const ours = trackerFacts({ type: "task", labels: ["type:feature"] }, { base: {}, ours: {}, settings: mapped });
-        const edited = trackerFacts(
-            { type: "task", labels: ["type:cleanup"] },
-            { base: {}, ours: {}, settings: mapped }
-        );
+        const input = { base: {}, ours: {}, settings: mapped, ownRender: false };
+        const ours = trackerFacts({ type: "task", labels: ["type:feature"] }, input);
+        const edited = trackerFacts({ type: "task", labels: ["type:cleanup"] }, input);
         expect(ours.type).not.toBe(edited.type);
+    });
+
+    test("a backlog task reads back as spotted, the state that goes out as backlog", () => {
+        const { body: _body, ...bare } = item;
+        const patch = patchOf({ item: { ...bare, state: "spotted" }, pairing: null, labels: [] }, true, settings);
+        expect(patch.status).toBe("backlog");
+        expect(remoteOf({ id: 3001, status: "backlog" }, "3001", settings).state).toBe("spotted");
+        expect(remoteOf({ id: 3002, status: "todo" }, "3002", settings).state).toBe("open");
+    });
+
+    test("the connector's check opens the MCP way read-only and as a diagnostic, and a pass opens it to persist", async () => {
+        const persisted: (boolean | undefined)[] = [];
+        const diagnostic: (boolean | undefined)[] = [];
+        const transport = mcpTransportWith(async (fn, options) => {
+            persisted.push(options?.persist);
+            diagnostic.push(options?.diagnostic);
+            const kit = { call: async () => ({ content: [{ type: "text", text: "{}" }] }) };
+            return fn(kit as unknown as Parameters<typeof fn>[0]);
+        });
+        const pass = async () => "done";
+
+        await transport.open({ server: "desk" }, { timeoutMs: 1_000, readOnly: true }, pass);
+        await transport.open({ server: "desk" }, { timeoutMs: 1_000 }, pass);
+        expect(persisted).toEqual([false, true]);
+        // The diagnostic header keeps the gateway from refreshing (and so spending) a stored login during the check.
+        expect(diagnostic).toEqual([true, false]);
+    });
+
+    test("a rate limit on the last allowed attempt still makes the next call wait out the server's delay", async () => {
+        const at: number[] = [];
+        const call = pacedCall(
+            async () => {
+                at.push(Date.now());
+
+                if (at.length === 1) {
+                    throw new Error("rate_limited Retry-After: 0.06");
+                }
+
+                return { content: [{ type: "text", text: "{}" }] };
+            },
+            { maxAttempts: 1, deadlineMs: 5_000, baseMs: 1, maxMs: 1 }
+        );
+        // One attempt only: the refusal goes back at once, but its 60 ms wait is kept.
+        await expect(call("tracker", "update", {})).rejects.toThrow("Retry-After: 0.06");
+        expect(await call("tracker", "update", {})).toEqual({ content: [{ type: "text", text: "{}" }] });
+        expect(at[1] - at[0]).toBeGreaterThanOrEqual(50);
     });
 
     test("a paced call defers a server delay beyond its operation deadline", async () => {
@@ -1161,6 +1254,38 @@ describe("the tracker connector", () => {
         );
         await expect(call("tracker", "update", {})).rejects.toThrow("rate_limited Retry-After: 60");
         expect(calls).toBe(1);
+    });
+
+    test("a paced call after a deferred one waits only what is left of the server's delay", async () => {
+        let calls = 0;
+        const call = pacedCall(
+            async () => {
+                calls++;
+
+                if (calls === 1) {
+                    throw new Error("rate_limited Retry-After: 0.06");
+                }
+
+                return { content: [{ type: "text", text: "{}" }] };
+            },
+            { deadlineMs: 40, baseMs: 1, maxMs: 1 }
+        );
+        // 60 ms is past this call's 40 ms deadline, so it goes back at once.
+        await expect(call("tracker", "update", {})).rejects.toThrow("Retry-After: 0.06");
+        await Bun.sleep(40);
+        // About 20 ms of the delay is left, which fits the next call's deadline: it waits and passes.
+        expect(await call("tracker", "update", {})).toEqual({ content: [{ type: "text", text: "{}" }] });
+        expect(calls).toBe(2);
+    });
+
+    test("a Retry-After header reads as seconds, or as the time left until its HTTP date", () => {
+        const now = Date.parse("2026-12-17T10:00:00Z");
+        expect(retryAfterSeconds("7", now)).toBe(7);
+        expect(retryAfterSeconds(" 0.5 ", now)).toBe(0.5);
+        expect(retryAfterSeconds("Thu, 17 Dec 2026 10:00:30 GMT", now)).toBe(30);
+        expect(retryAfterSeconds("Thu, 17 Dec 2026 09:59:00 GMT", now)).toBe(0);
+        expect(retryAfterSeconds("soon", now)).toBeUndefined();
+        expect(retryAfterSeconds(undefined, now)).toBeUndefined();
     });
 
     test("a paced call retries a rate-limited door, answers its result, and stops when the lease is lost", async () => {
@@ -1258,7 +1383,7 @@ describe("the tracker connector", () => {
         };
         const settings = trackerSettings.parse({ server: "tracker", project: "demo" });
 
-        const read = await readTasks(call, settings, { remoteKeys: ["10"], tree: true });
+        const read = await readTasks(mcpDoor(call, "tracker"), settings, { remoteKeys: ["10"], tree: true });
         expect(read.map(({ remoteKey, parentKey }) => [remoteKey, parentKey])).toEqual([
             ["10", null],
             ["11", "10"],
@@ -1271,9 +1396,11 @@ describe("the tracker connector", () => {
         );
 
         calls.length = 0;
-        expect((await readTasks(call, settings, { remoteKeys: ["13"] })).map(({ remoteKey }) => remoteKey)).toEqual([
-            "13",
-        ]);
+        expect(
+            (await readTasks(mcpDoor(call, "tracker"), settings, { remoteKeys: ["13"] })).map(
+                ({ remoteKey }) => remoteKey
+            )
+        ).toEqual(["13"]);
         expect(calls).toEqual([{ kind: "task", id: "13" }]);
     });
 
@@ -1304,7 +1431,7 @@ describe("the tracker connector", () => {
         };
         const settings = trackerSettings.parse({ server: "tracker", project: "demo" });
 
-        const read = await readTasks(call, settings, { remoteKeys: ["10"], tree: true });
+        const read = await readTasks(mcpDoor(call, "tracker"), settings, { remoteKeys: ["10"], tree: true });
 
         expect(read).toHaveLength(203);
         expect(read.at(-1)).toMatchObject({ remoteKey: "212", parentKey: "10" });
@@ -1314,6 +1441,274 @@ describe("the tracker connector", () => {
         ]);
     });
 
+    test("the settings name the way to the tracker: the old flat server is the MCP way, and the way in use needs its own settings", async () => {
+        expect(trackerSettings.parse({ server: "tracker", project: "demo" })).toEqual({
+            mcp: { server: "tracker" },
+            project: "demo",
+        });
+
+        const api = {
+            baseUrl: "https://tracker.example",
+            token: { type: "secure", path: "work/connectors/tracker/tracker.example" },
+        };
+        const both = { server: "tracker", api, project: "demo" };
+        const ctx = { project: "demo", machinePrefix: "" };
+        expect(await trackerConnector.status({ ...ctx, settings: both })).toEqual({
+            ok: true,
+            detail: "the MCP server tracker, project demo",
+        });
+        expect(await trackerConnector.status({ ...ctx, settings: { ...both, transport: "api" } })).toEqual({
+            ok: true,
+            detail: "the API at https://tracker.example, project demo",
+        });
+        expect(await trackerConnector.status({ ...ctx, settings: { api, project: "demo" } })).toMatchObject({
+            detail: "the API at https://tracker.example, project demo",
+        });
+
+        // The way in use has no settings, the token is plain text, and no way is named at all.
+        expect(trackerSettings.safeParse({ transport: "api", server: "tracker", project: "demo" }).success).toBe(false);
+        expect(trackerSettings.safeParse({ api: { ...api, token: "plain" }, project: "demo" }).success).toBe(false);
+        expect(trackerSettings.safeParse({ project: "demo" }).success).toBe(false);
+    });
+
+    test("a removed parent goes to the tracker as 0, because its update reads a missing parent as leave it", () => {
+        const settings = trackerSettings.parse({ server: "tracker", project: "demo", workspace: "team" });
+        expect(updateArgs(settings, "41", { status: "todo", parentId: null })).toEqual({
+            kind: "task",
+            id: "41",
+            status: "todo",
+            parentId: 0,
+            workspace: "team",
+        });
+        expect(updateArgs(settings, "41", { parentId: 40 })).toMatchObject({ parentId: 40 });
+        expect(updateArgs(settings, "41", { title: "t" })).not.toHaveProperty("parentId");
+    });
+
+    test("the API door sends each call of the connector as one request, and its answers read as the MCP door's", async () => {
+        const seen: {
+            route: string;
+            query: Record<string, string>;
+            body?: unknown;
+            auth: string | null;
+            ws: string | null;
+        }[] = [];
+        let limited = 0;
+        const answers: Record<string, () => Response> = {
+            "GET /api/v1/tasks/10": () =>
+                Response.json({
+                    id: 10,
+                    title: "epic",
+                    type: "epic",
+                    status: "todo",
+                    body: "the plan",
+                    children: [{ id: 11 }],
+                }),
+            "GET /api/v1/tasks/11": () =>
+                Response.json({
+                    id: 11,
+                    title: "feature",
+                    type: "story",
+                    status: "in_progress",
+                    parentId: 10,
+                    children: [],
+                }),
+            "GET /api/v1/tasks/50": () =>
+                limited++ === 0
+                    ? new Response("rate limit reached", { status: 429, headers: { "Retry-After": "0.01" } })
+                    : Response.json({ id: 50, title: "late", status: "todo" }),
+            "GET /api/v1/tasks/99": () =>
+                Response.json({ error: "no task 99 in workspace team", code: "not_found" }, { status: 404 }),
+            "GET /api/v1/projects/demo/tasks": () => Response.json({ tasks: [{ id: 11 }] }),
+            "POST /api/v1/tasks": () => Response.json({ id: 12 }, { status: 201 }),
+            "PATCH /api/v1/tasks/12": () => Response.json({ id: 12 }),
+            "PUT /api/v1/tasks/12/labels": () => Response.json({ labels: [] }),
+            "POST /api/v1/tasks/12/links": () => Response.json({ id: 91 }, { status: 201 }),
+            "DELETE /api/v1/task-links/90": () => Response.json({ ok: true }),
+        };
+        const server = Bun.serve({
+            port: 0,
+            hostname: "127.0.0.1",
+            async fetch(request) {
+                const url = new URL(request.url);
+                const route = `${request.method} ${url.pathname}`;
+                const sent = await request.text();
+                seen.push({
+                    route,
+                    query: Object.fromEntries(url.searchParams),
+                    ...(sent !== "" ? { body: SafeJSON.parse(sent, { strict: true }) } : {}),
+                    auth: request.headers.get("authorization"),
+                    ws: request.headers.get("x-vitrinka-workspace"),
+                });
+                return answers[route]?.() ?? Response.json({ error: "not found" }, { status: 404 });
+            },
+        });
+
+        try {
+            const client = new VitrinkaApiClient({ baseUrl: `http://127.0.0.1:${server.port}`, token: "test-token" });
+            const call = apiDoor(client, { baseMs: 1, maxMs: 4 });
+            const settings = trackerSettings.parse({ server: "tracker", project: "demo", workspace: "team" });
+
+            const read = await readTasks(call, settings, { remoteKeys: ["10"], tree: true });
+            expect(read.map(({ remoteKey, parentKey }) => [remoteKey, parentKey])).toEqual([
+                ["10", null],
+                ["11", "10"],
+            ]);
+            expect(read[0]).toMatchObject({ title: "epic", body: "the plan", state: "open" });
+
+            await call(
+                "list",
+                { kind: "task", project: "demo", parent: 10, lens: "all", limit: 200, workspace: "team" },
+                "list"
+            );
+            const made = await call(
+                "create",
+                createArgs(settings, { status: "todo", title: "new", parentId: null }, ["a"]),
+                "create"
+            );
+            expect(made.id).toBe(12);
+            await call("update", updateArgs(settings, "12", { title: "renamed", parentId: null }), "update");
+            await call("label_task", { id: "12", add: ["x"], remove: ["y"], workspace: "team" }, "label_task");
+            const links = new Map([[linkKeyOf({ rel: "blocks", target: "41" }), "90"]]);
+            await syncLinks(call, settings, {
+                key: "12",
+                links: [{ kind: "related", remoteKey: "11" }],
+                made: links,
+                existing: [{ direction: "out", id: 90, rel: "blocks", target: "41" }],
+                complete: true,
+            });
+            expect([...links]).toEqual([[linkKeyOf({ rel: "relates", target: "11" }), "91"]]);
+
+            expect(
+                seen.map(({ route, query, body }) => ({ route, query, ...(body !== undefined ? { body } : {}) }))
+            ).toEqual([
+                { route: "GET /api/v1/tasks/10", query: { include: "children", lens: "all" } },
+                { route: "GET /api/v1/tasks/11", query: { include: "children", lens: "all" } },
+                {
+                    route: "GET /api/v1/projects/demo/tasks",
+                    query: { parent: "10", lens: "all", limit: "200", compact: "1", fields: "summary" },
+                },
+                {
+                    route: "POST /api/v1/tasks",
+                    query: {},
+                    body: { project: "demo", status: "todo", title: "new", labels: ["a"] },
+                },
+                { route: "PATCH /api/v1/tasks/12", query: {}, body: { title: "renamed", parentId: 0 } },
+                { route: "PUT /api/v1/tasks/12/labels", query: {}, body: { add: ["x"], remove: ["y"] } },
+                { route: "POST /api/v1/tasks/12/links", query: {}, body: { toTaskId: 11, rel: "relates" } },
+                { route: "DELETE /api/v1/task-links/90", query: {} },
+            ]);
+            expect(seen.every(({ auth, ws }) => auth === "Bearer test-token" && ws === "team")).toBe(true);
+
+            // A refusal carries the tracker's own answer and never the token; a rate limit waits its Retry-After.
+            const refused = await call("get", { kind: "task", id: "99" }, "get 99").catch((error: unknown) =>
+                String(error)
+            );
+            expect(refused).toContain('get 99: {"error":"no task 99 in workspace team","code":"not_found"}');
+            expect(refused).not.toContain("test-token");
+            expect(await call("get", { kind: "task", id: "50" }, "get 50")).toMatchObject({ id: 50 });
+            expect(seen.filter(({ route }) => route === "GET /api/v1/tasks/50")).toHaveLength(2);
+            await expect(call("get", { kind: "task", id: "team/7" }, "get")).rejects.toThrow("whole number at id");
+            await expect(call("delete", { kind: "task", id: 7 }, "delete")).rejects.toThrow(
+                "no request for delete task"
+            );
+        } finally {
+            await server.stop(true);
+        }
+    });
+
+    test("the API way keeps its token in the vault: connector api saves a pointer, and a pass reads the token through it", async () => {
+        const masterKey = randomBytes(32);
+        _setMasterKeyProvidersForTest([
+            {
+                id: "keychain",
+                available: async () => true,
+                get: async () => masterKey,
+                getSync: () => masterKey,
+                set: async () => {},
+            },
+        ]);
+        _resetSecretsForTest();
+        const sent: (string | null)[] = [];
+        const server = Bun.serve({
+            port: 0,
+            hostname: "127.0.0.1",
+            fetch(request) {
+                sent.push(request.headers.get("authorization"));
+                return Response.json({ tasks: [] });
+            },
+        });
+        const configPath = join(makeTempDir("work-connector-api-"), "config.json");
+        const baseUrl = `http://127.0.0.1:${server.port}`;
+        const door = { connector: "tracker", project: "App", baseUrl, configPath };
+        const codes = async (reply: ReturnType<typeof saveApiDoor>) =>
+            (await reply).diagnostics.map(({ code }) => code);
+
+        try {
+            expect(await codes(saveApiDoor(door))).toEqual(["NO_TOKEN"]);
+            expect(await codes(saveApiDoor({ ...door, connector: "nope", token: "t" }))).toEqual(["NO_CONNECTOR"]);
+            expect(await codes(saveApiDoor({ ...door, baseUrl: "ftp://tracker.example", token: "t" }))).toEqual([
+                "BAD_ADDRESS",
+            ]);
+            // A token never goes over plain http to another machine, from the save or from the client.
+            expect(await codes(saveApiDoor({ ...door, baseUrl: "http://tracker.example", token: "t" }))).toEqual([
+                "BAD_ADDRESS",
+            ]);
+            expect(() => new VitrinkaApiClient({ baseUrl: "http://tracker.example", token: "t" })).toThrow("https");
+
+            // Each host has a path of its own, and a host on the default port keeps its plain name.
+            expect(apiTokenPath("tracker", "https://tracker.example:8443")).toBe(
+                "work/connectors/tracker/tracker.example_3a8443"
+            );
+            expect(apiTokenPath("tracker", "https://tracker.example-8443")).toBe(
+                "work/connectors/tracker/tracker.example-8443"
+            );
+            expect(apiTokenPath("tracker", "https://tracker.example:443")).toBe(
+                "work/connectors/tracker/tracker.example"
+            );
+            expect(apiTokenPath("tracker", "http://[::1]:8080")).toBe("work/connectors/tracker/_5b_3a_3a1_5d_3a8080");
+
+            const secret = `work/connectors/tracker/127.0.0.1_3a${server.port}`;
+            expect(await saveApiDoor({ ...door, token: " vault-token\n", use: true })).toMatchObject({
+                ok: true,
+                data: { secret, tokenSaved: true, inUse: true },
+            });
+            // The machine file holds the address and a pointer; the token itself is only in the vault.
+            const file = await Bun.file(configPath).text();
+            expect(file).not.toContain("vault-token");
+            const api = { baseUrl, token: { type: "secure", path: secret } };
+            expect(SafeJSON.parse(file, { strict: true })).toMatchObject({
+                projects: { App: { rules: { connectors: { tracker: { settings: { transport: "api", api } } } } } },
+            });
+            // A second save without a token keeps the saved one, and the API stays the way in use.
+            expect(await saveApiDoor(door)).toMatchObject({ ok: true, data: { tokenSaved: false, inUse: true } });
+            // A save the machine file refuses leaves the shared token as it was.
+            expect(await codes(saveApiDoor({ ...door, project: "constructor", token: "other-token" }))).toEqual([
+                "CONFIG_REFUSED",
+            ]);
+
+            const ctx = { settings: { transport: "api", api, project: "demo" }, project: "App", machinePrefix: "" };
+            expect(await trackerConnector.reach?.(ctx)).toEqual({
+                ok: true,
+                detail: `the API at ${baseUrl} answers for the project demo`,
+            });
+            expect(sent).toEqual(["Bearer vault-token"]);
+
+            const lost = {
+                ...ctx,
+                settings: {
+                    ...ctx.settings,
+                    api: { baseUrl, token: { type: "secure", path: "work/connectors/tracker/none" } },
+                },
+            };
+            expect(await trackerConnector.reach?.(lost)).toMatchObject({ ok: false });
+            expect(sent).toHaveLength(1);
+        } finally {
+            await server.stop(true);
+            _resetMasterKeyProviders();
+            _resetSecretsForTest();
+        }
+    });
+
     test("the links follow the item: a missing one is made, a dropped one this side made is deleted, a hand-made one stays", async () => {
         const calls: { tool: string; args?: Record<string, unknown> }[] = [];
         const call = async (_server: string, tool: string, args?: Record<string, unknown>) => {
@@ -1321,7 +1716,7 @@ describe("the tracker connector", () => {
             return { content: [{ type: "text", text: '{"id":90}' }] };
         };
         const made = new Map([[linkKeyOf({ rel: "blocks", target: "41" }), "7"]]);
-        await syncLinks(call, trackerSettings.parse({ server: "tracker", project: "demo" }), {
+        await syncLinks(mcpDoor(call, "tracker"), trackerSettings.parse({ server: "tracker", project: "demo" }), {
             key: "40",
             links: [{ kind: "related", remoteKey: "42" }],
             made,
@@ -1352,20 +1747,32 @@ describe("the tracker connector", () => {
         // Someone deleted the link this side made (id 7) and made the same relation again by hand (id 9).
         const replaced = new Map([[blocks, "7"]]);
         const existing = [{ direction: "out", id: 9, rel: "blocks", target: "41" }];
-        await syncLinks(call, settings, { key: "40", links: [], made: replaced, existing, complete: true });
+        await syncLinks(mcpDoor(call, "tracker"), settings, {
+            key: "40",
+            links: [],
+            made: replaced,
+            existing,
+            complete: true,
+        });
         expect(calls).toEqual([]);
         expect([...replaced]).toEqual([]);
 
         // A target with no outside key yet is missing from the links, so its link is not dropped.
         const kept = new Map([[blocks, "7"]]);
         const own = [{ direction: "out", id: 7, rel: "blocks", target: "41" }];
-        await syncLinks(call, settings, { key: "40", links: [], made: kept, existing: own, complete: false });
+        await syncLinks(mcpDoor(call, "tracker"), settings, {
+            key: "40",
+            links: [],
+            made: kept,
+            existing: own,
+            complete: false,
+        });
         expect(calls).toEqual([]);
         expect([...kept]).toEqual([[blocks, "7"]]);
 
         // A create the tracker answers with no id is not owned, so no later push deletes it.
         const unanswered = new Map<string, string>();
-        await syncLinks(call, settings, {
+        await syncLinks(mcpDoor(call, "tracker"), settings, {
             key: "40",
             links: [{ kind: "blocks", remoteKey: "41" }],
             made: unanswered,

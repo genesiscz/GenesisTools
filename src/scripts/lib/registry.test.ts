@@ -2,11 +2,13 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DIAGNOSTIC_HEADER } from "@app/mcp-manager/lib/auth/constants.ts";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/storage";
 import {
     enabledServers,
+    gatewayHeaders,
     loadRegistry,
     REGISTRY_SCHEMA,
     type Registry,
@@ -50,6 +52,17 @@ describe("toServerDefinition", () => {
         expect(
             toServerDefinition(server({ name: "b", connection: { type: "http", url: "not a url" } }))
         ).toBeUndefined();
+    });
+});
+
+describe("gatewayHeaders", () => {
+    it("marks a diagnostic's gateway calls so the gateway refreshes no login, and leaves a normal call as stored", () => {
+        const stored = { "X-Genesis-Mcp-Local": "local" };
+
+        expect(gatewayHeaders(stored, true)).toEqual({ ...stored, [DIAGNOSTIC_HEADER]: "1" });
+        expect(gatewayHeaders(undefined, true)).toEqual({ [DIAGNOSTIC_HEADER]: "1" });
+        expect(gatewayHeaders(stored)).toBe(stored);
+        expect(stored).toEqual({ "X-Genesis-Mcp-Local": "local" });
     });
 });
 

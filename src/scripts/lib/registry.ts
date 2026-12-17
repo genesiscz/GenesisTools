@@ -20,6 +20,7 @@ import {
     type ServerConnection,
     type ServerJsonEntry,
 } from "@app/mcp-manager/commands/list";
+import { DIAGNOSTIC_HEADER } from "@app/mcp-manager/lib/auth/constants.ts";
 import { isGatewayOauth } from "@app/mcp-manager/lib/auth/policy.ts";
 import { readUnifiedConfig } from "@app/mcp-manager/utils/config.utils.js";
 import { defaultProviders } from "@app/mcp-manager/utils/providers/index.js";
@@ -215,6 +216,17 @@ export function toServerDefinition(
     return undefined;
 }
 
+/**
+ * The headers a gateway server is dialled with. A diagnostic adds the gateway's diagnostic header: the gateway then
+ * answers an expired login with "login needed" and never refreshes it, so a check spends no single-use refresh token.
+ */
+export function gatewayHeaders(
+    stored: Record<string, string> | undefined,
+    diagnostic = false
+): Record<string, string> | undefined {
+    return diagnostic ? { ...stored, [DIAGNOSTIC_HEADER]: "1" } : stored;
+}
+
 /** Servers whose stored token has a problem, reported so the CLI can say so once. */
 export interface AuthProblem {
     server: string;
@@ -230,7 +242,7 @@ export interface AuthProblem {
 export async function toServerDefinitions(
     registry: Registry,
     names?: string[],
-    options: { refreshAuth?: boolean } = {}
+    options: { refreshAuth?: boolean; diagnostic?: boolean } = {}
 ): Promise<{ definitions: ServerDefinition[]; authProblems: AuthProblem[] }> {
     const wanted = names && names.length > 0 ? new Set(names) : undefined;
     const selected = enabledServers(registry).filter((s) => !wanted || wanted.has(s.name));
@@ -243,7 +255,7 @@ export async function toServerDefinitions(
         const gateway = isGatewayOauth(unified.mcpServers[server.name]) || Boolean(server.auth?.gateway);
 
         if (gateway) {
-            headers = server.connection.headers;
+            headers = gatewayHeaders(server.connection.headers, options.diagnostic);
         } else if (server.connection.url) {
             const auth = await authFor(server.connection.url, { refresh: options.refreshAuth });
             headers = auth.headers;
