@@ -10,6 +10,7 @@ struct MeetingsVoiceCompute: Equatable {
     static let meetingOnlyKey = "meetings.voices.meetingOnly"
     var sampleScope = "all"
     var outlierBelow = 0.5
+    var prepareCorrectionDrafts = false
     var priority: Priority = .normal
     /// nil is `auto`.
     var workers: Int?
@@ -26,6 +27,7 @@ struct MeetingsVoiceCompute: Equatable {
     init(raw: JSONValue?) {
         let voice = raw?.at(Self.libraryPath) ?? .null
         if case .string("project") = voice.at(["sampleScope"]) { sampleScope = "project" }
+        if case .bool(let on) = voice.at(["prepareCorrectionDrafts"]) { prepareCorrectionDrafts = on }
         if case .number(let score) = voice.at(["outlierBelow"]), (-1...1).contains(score) { outlierBelow = score }
         let block = raw?.at(Self.path) ?? .null
         if case .string(let text) = block.at(["priority"]), let read = Priority(rawValue: text) { priority = read }
@@ -118,6 +120,11 @@ struct MeetingsVoiceLibraryCard: View {
                 chooseThreshold(value)
             })
             Divider()
+            NativeSettingsToggle("Prepare correction drafts",
+                                 detail: "When a voice changes, prepare suggestions for earlier meetings on this Mac. Saved notes stay unchanged.",
+                                 identifier: "meetings.voice.prepareCorrectionDrafts",
+                                 isOn: Binding(get: { config.prepareCorrectionDrafts }, set: chooseCorrectionDrafts))
+            Divider()
             NativeSettingsToggle("Doubtful samples first", detail: "Show people and samples that need a listen first.",
                                  identifier: MeetingsVoiceCompute.doubtfulFirstKey, isOn: $doubtfulFirst)
             Divider()
@@ -127,6 +134,7 @@ struct MeetingsVoiceLibraryCard: View {
     }
 
     func chooseScope(_ choice: String) { set(MeetingsVoiceCompute.libraryPath + ["sampleScope"], choice) }
+    func chooseCorrectionDrafts(_ on: Bool) { set(MeetingsVoiceCompute.libraryPath + ["prepareCorrectionDrafts"], on) }
     func chooseThreshold(_ value: Double) { set(MeetingsVoiceCompute.libraryPath + ["outlierBelow"], value) }
 }
 
