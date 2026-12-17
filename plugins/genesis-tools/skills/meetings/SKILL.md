@@ -47,7 +47,9 @@ Before you read a large output or start a pass-2 agent, read [efficiency.md](ref
 For an isolated store, prefix **every command** with the same `GENESIS_TOOLS_HOME`, including reads, playback and the
 answer subscription. For example, `GENESIS_TOOLS_HOME=/path/to/isolated/home tools meetings show <meeting> --json`.
 A missing meeting names only the store that was searched. To find which store holds an id, run
-`tools meetings locate <id>` (REPL: `meetings.locate(id)`); it names the `GENESIS_TOOLS_HOME` to use.
+`tools meetings locate <id>` (REPL: `meetings.locate(id)`); it names the `GENESIS_TOOLS_HOME` to use. When its scan of the
+scratch folders stops at its folder bound, it says so (REPL: `{ stopped: { folders, roots } }`) instead of "No store holds":
+search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools meetings locate <id>`.
 
 ## Procedure (three-pass)
 
