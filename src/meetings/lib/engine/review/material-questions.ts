@@ -183,14 +183,18 @@ export function selectReviewQuestions(
 
         const { signature: _signature, ...question } = candidate;
         question.decides = targets.map((item) => item.id);
-        // A word question whose first term is already answered must not play or address that occurrence.
-        if (question.about === "term" && candidate.decides[0] !== question.decides[0]) {
-            const ranges = targets.flatMap((item) => reviewTargetBounds(item, question) ?? []);
-            if (ranges.length) {
-                delete question.clip;
-                question.fromSec = Math.min(...ranges.map((range) => range.fromSec));
-                question.toSec = Math.max(...ranges.map((range) => range.toSec));
-                question.question = retimed({ ...question, decides: question.decides });
+        const consequential = consequentialQuestion(question, options.context, targets);
+        if (question.about === "speaker" && !consequential && lines) {
+            const spoken = lines.startingBetween(question.fromSec, question.toSec).filter(({ entry }) => {
+                const start = entry.startSec!;
+                return (
+                    (start < question.toSec || start === question.fromSec) &&
+                    targets.some((target) => target.kind === "speaker-range" && entry.speaker === target.label)
+                );
+            });
+            if (spoken.length > 0 && spoken.every(({ entry }) => importanceOf(entry.text).fillersOnly)) {
+                deferred.push({ reason: "low-consequence", targetIds: question.decides });
+                continue;
             }
         }
         const consequential = consequentialQuestion(question, options.context);

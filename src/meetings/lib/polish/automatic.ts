@@ -4,6 +4,7 @@ import { isPersonActor, type MeetingItem, type MeetingRecord } from "@genesiscz/
 import { importanceOf } from "@genesiscz/utils/transcribe/importance";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { openQuestions, type QuestionItem } from "../questions";
+import { speechClaims, UNCLEAR_TEXT } from "./commitments";
 import { renderAutomaticPolished } from "./render";
 
 export interface AutomaticGlossaryTerm {
@@ -97,44 +98,9 @@ export function automaticCorrectionRecord(record: MeetingRecord): { record: Meet
 
 const SUMMARY_EXCERPTS = 6;
 const ANONYMOUS = /^(?:speaker|unknown|mluvčí|rečník|hovoriaci|neznámý|neznámy)(?:[\s_:-]*\d+)?$/iu;
-const UNCLEAR_TEXT = /\[(?:unclear|inaudible|nesrozumiteln[éý]|nejasn[éý]|nezrozumiteľn[éý])(?!\p{L})[^\]]*\]/iu;
-const NO_DECISION =
-    /^(?:we (?:have )?(?:not|haven['’]t) (?:agreed|decided)|we (?:did not|didn['’]t) (?:agree|decide)|(?:ještě jsme se|ešte sme sa) nedohodli|nedohodli (?:jsme se|sme sa))(?!\p{L})/iu;
-const DECISION =
-    /^(?:we (?:have )?(?:agreed|decided|approved|declined|ruled out)|the decision is|(?:dohodli|domluvili|rozhodli) jsme se|(?:dohodli|rozhodli) sme sa|schválili jsme|schválili sme)(?!\p{L})/iu;
-const I_WILL =
-    /^(?:I (?:will|am going to)|I['’]ll|udělám|pošlu|napíšu|zavolám|připravím|spravím|pošlem|napíšem|zavolám|pripravím)(?!\p{L})/iu;
-const WE_WILL = /^(?:we will|we['’]ll|uděláme|pošleme|napíšeme|zavoláme|připravíme|spravíme|pripravíme)(?!\p{L})/iu;
-const ACTION_AGREEMENT =
-    /^(?:(?:we (?:have )?agreed to|we (?:have )?decided to) (?:check|review|verify|test|send|prepare|update|investigate|follow up))(?!\p{L})/iu;
-const SUGGESTION =
-    /^(?:(?:I|we) (?:suggest|propose|should|could|might)|(?:maybe|perhaps) we|(?:navrhuji|navrhujem|měli bychom|mohli bychom|mali by sme|mohli by sme))(?!\p{L})/iu;
-const HEDGED =
-    /(?<!\p{L})(?:if|unless|maybe|perhaps|probably|possibly|whether|provided that|subject to|pokud|jestli|možná|asi|ak|pokiaľ|možno|pravdepodobne)(?!\p{L})/iu;
-const RETRACTED = /[.!?]\s+(?:no[, .!]|actually[, ]|wait[, ]|ne[, .!]|vlastně[, ]|vlastne[, ])/iu;
-const NEGATIVE_ACTION = /^(?:I (?:will|am going to)|I['’]ll|we will|we['’]ll)\s+(?:not|never)\b/iu;
-const FUTURE_STATE =
-    /^(?:I (?:will|am going to)|I['’]ll|we will|we['’]ll)\s+(?:(?:not|never) )?(?:be|have|need|know)\b/iu;
-/** Words that start a new sentence, so a single capital before one is a label and not a name's initial. */
-const SENTENCE_OPENER =
-    /^(?:I|We|You|He|She|They|It|The|This|That|Then|Thanks|And|But|So|Já|Ja|My|Vy|To|Ten|Ta|Tak|Potom|Pak|Díky|Ďakujem|Ale|A)(?!\p{L})/u;
-/** An abbreviation at the end of a part that is not always the end of its sentence. */
-const ABBREVIATION_END = /(?:\b(?:Inc|Ltd|Corp|Co|LLC|GmbH|s\.r\.o|a\.s|etc|no)|(?<!\p{L})č)\.$/u;
-const ALTERNATIVE_DATE = /(?<!\p{L})(?:or|nebo|alebo)(?!\p{L})/iu;
-const ISO_DEADLINE = /(?<!\p{L})(?:by|do) (\d{4}-\d{2}-\d{2})(?![\p{L}\p{N}-])/giu;
 
 function nonnegative(value: number | undefined): number | null {
     return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-}
-
-function civilDate(value: string): boolean {
-    const time = Date.parse(value);
-    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
-}
-
-function explicitDeadline(quote: string): string | null {
-    const dates = [...new Set([...quote.matchAll(ISO_DEADLINE)].map((match) => match[1]!))];
-    return dates.length === 1 && !ALTERNATIVE_DATE.test(quote) && civilDate(dates[0]!) ? dates[0]! : null;
 }
 
 function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
@@ -211,89 +177,6 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
 
 function within(time: number | null, from: number, to: number): boolean {
     return time !== null && time >= from && time <= to;
-}
-
-// A provider turn can contain a question, a reply and a sign-off. Extract
-// only one complete first-person promise. Keep the original line citation.
-function statements(text: string) {
-    // A title is never a boundary. A full stop followed by a lowercase word or a number is an abbreviation
-    // ("Acme Inc. by", "č. 5"). A single capital is an initial ("J. Smith") unless the next word opens a
-    // sentence ("plan B. The review"). Another abbreviation can end a sentence, so before a capital it continues
-    // only into a parenthesis or a code with a digit ("Inc. (London)", "no. B12").
-    const parts = text.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|Prof|Ing|Mgr|PhDr|MUDr|Bc|Jr|Sr)\.)\s+/u);
-    const sentences: string[] = [];
-    for (const part of parts) {
-        const previous = sentences.at(-1);
-        const continues =
-            previous?.endsWith(".") &&
-            (!/^["„“(]?\p{Lu}/u.test(part) ||
-                (/\s\p{Lu}\.$/u.test(previous) && !SENTENCE_OPENER.test(part)) ||
-                (ABBREVIATION_END.test(previous) && /^(?:\(|\p{Lu}+\d)/u.test(part)));
-        if (continues) {
-            sentences[sentences.length - 1] = `${previous} ${part}`;
-        } else {
-            sentences.push(part);
-        }
-    }
-    return sentences;
-}
-
-function firstPersonPromise(text: string): string | undefined {
-    if (
-        /[„“”"«»…]|\.{2}|[—–]|(?<!\p{L})(?:ne|nie|raději ne|ale|jenže|ledaže|pokiaľ)(?!\p{L})/iu.test(text) ||
-        HEDGED.test(text) ||
-        RETRACTED.test(text) ||
-        UNCLEAR_TEXT.test(text)
-    ) {
-        return;
-    }
-    const matches = statements(text).filter((sentence) => {
-        const subject = /^j[áa]\s+(?:(?:ti|vám|mu|jí|jej|to|ho|ji|ju)\s+){0,3}/iu.exec(sentence);
-        return subject && /[.!]$/u.test(sentence) && I_WILL.test(sentence.slice(subject[0].length));
-    });
-    return matches.length === 1 ? matches[0] : undefined;
-}
-
-function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
-    const { text: quote, citation } = passage;
-    const text = quote.trim();
-    const decision = DECISION.test(text);
-    const individual = I_WILL.test(text);
-    const action = ((individual || WE_WILL.test(text)) && !FUTURE_STATE.test(text)) || ACTION_AGREEMENT.test(text);
-    const suggestion = SUGGESTION.test(text);
-    const nearCommitment = decision || action || importanceOf(text).decision;
-    // The first sentence is the one the anchored patterns matched. Its end and its date are the commitment's.
-    const statement = statements(text)[0]!;
-    const evidence = { quote, citation };
-    if (
-        NO_DECISION.test(text) ||
-        (nearCommitment && (UNCLEAR_TEXT.test(text) || HEDGED.test(text) || RETRACTED.test(text)))
-    ) {
-        return [{ kind: "uncertainty", ...evidence }];
-    }
-    if (suggestion || ((decision || action) && /\?$/.test(statement))) {
-        return [{ kind: "suggestion", ...evidence }];
-    }
-    if (!action && !decision) {
-        const promise = firstPersonPromise(text);
-        if (promise) {
-            return [{ kind: "action", quote: promise, citation, owner: passage.owner, due: explicitDeadline(promise) }];
-        }
-    }
-    const claims: AutomaticClaim[] = [];
-    if (decision || (action && NEGATIVE_ACTION.test(text))) {
-        claims.push({ kind: "decision", ...evidence });
-    }
-    if (action && !NEGATIVE_ACTION.test(text)) {
-        claims.push({
-            kind: "action",
-            ...evidence,
-            ...(individual ? { quote: statement } : {}),
-            owner: individual ? passage.owner : null,
-            due: explicitDeadline(statement),
-        });
-    }
-    return claims;
 }
 
 function containsTerm(text: string, term: string): boolean {

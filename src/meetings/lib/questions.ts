@@ -16,6 +16,7 @@ import { citesPoint, keyWords, type SummaryPoint } from "@genesiscz/utils/transc
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import type { MutedCallLines } from "./call-mutes";
+import { needsCommitmentReview } from "./polish/commitments";
 import type { LineSpeakers } from "./speaker-evidence";
 import { needsSpeakerReview, speakerScoresOf } from "./speaker-scores";
 
@@ -128,12 +129,15 @@ export function itemsNamed(record: MeetingRecord, ids: readonly string[]): Meeti
 }
 
 /** The lines of a label from `fromSec` to `toSec`, each with its end (`TranscriptLines.end`). */
-function rangeLines(context: QuestionContext, label: string, fromSec: number, toSec: number) {
+/** For an exact point range the ordinal distinguishes simultaneous lines with the same label. */
+export function rangeLines(context: QuestionContext, item: RangeItem) {
     const lines = linesOf(context.transcript);
-    return context.transcript.flatMap((entry, index) =>
-        entry.startSec !== undefined && entry.speaker === label && entry.startSec >= fromSec && entry.startSec <= toSec
+    const target = context.materialReview && item.fromSec === item.toSec ? item.evidence?.transcriptLine : undefined;
+    return lines.startingBetween(item.fromSec, item.toSec).flatMap(({ entry, index }) =>
+        entry.startSec !== undefined && entry.speaker === item.label && (typeof target !== "number" || target === index)
             ? [
                   {
+                      index,
                       startSec: entry.startSec,
                       endSec: lines.end(index) ?? entry.startSec + LAST_LINE_SEC,
                       text: entry.text,
@@ -141,6 +145,14 @@ function rangeLines(context: QuestionContext, label: string, fromSec: number, to
               ]
             : []
     );
+}
+
+function commitmentAt(text: string, context: QuestionContext) {
+    if (needsCommitmentReview(text)) {
+        return true;
+    }
+    const words = new Set(keyWords(text));
+    return context.points.some((point) => point.kind === "action" && point.person && citesPoint(words, point));
 }
 
 /** How much the answer changes: the words at stake, decisions, cited summary points, and an action's owner. */
@@ -212,13 +224,29 @@ export function reviewTargetBounds(
     return Number.isFinite(toSec) ? { fromSec, toSec } : undefined;
 }
 
-export function consequentialQuestion(question: NewQuestion, context?: QuestionContext): boolean {
-    if (question.evidence?.consequential === true || question.evidence?.labelConflict === true) {
+export function consequentialQuestion(
+    question: NewQuestion,
+    context?: QuestionContext,
+    targets: readonly MeetingItem[] = []
+): boolean {
+    if (
+        question.evidence?.consequential === true ||
+        question.evidence?.labelConflict === true ||
+        targets.some((item) => item.evidence?.labelConflict === true)
+    ) {
         return true;
     }
 
     if (!context) {
         return false;
+    }
+
+    if (context.materialReview && question.about === "speaker" && targets.length) {
+        return targets.some(
+            (item) =>
+                item.kind === "speaker-range" &&
+                rangeLines(context, item).some((line) => commitmentAt(line.text, context))
+        );
     }
 
     const labels = question.evidence?.labels;
@@ -388,6 +416,7 @@ export function groupSpeakerQuestions(
             rules: first.rules,
             evidence: {
                 reason: first.evidence?.reason,
+                ...(context.materialReview ? { labels: [...new Set(ranges.map((item) => item.label))] } : {}),
                 ...(stranger ? { seatPerson: owner } : { reviewOnly: true, margin: first.evidence?.margin }),
             },
         };
@@ -474,11 +503,13 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
         // A range ends where its last line starts; the clip must hear that line to its end.
         const lineEnd = item.evidence?.endSec;
         const toSec = typeof lineEnd === "number" ? Math.max(item.toSec, lineEnd) : item.toSec;
-        const lines = rangeLines(context, item.label, item.fromSec, item.toSec);
+        const lines = rangeLines(context, item);
         const text = lines.map((line) => line.text).join(" ");
         const importance = importanceOf(text);
         const material = impactOf(text, item.label, context);
-        const consequential = context.materialReview && (material.decision || item.evidence?.labelConflict === true);
+        const commitment = context.materialReview ? lines.find((line) => commitmentAt(line.text, context)) : undefined;
+        const consequential =
+            commitment !== undefined || (context.materialReview && item.evidence?.labelConflict === true);
 
         if (
             !consequential &&
@@ -514,7 +545,7 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
             return undefined;
         }
         const { impact } = material;
-        const longest = [...lines].sort((a, b) => b.endSec - b.startSec - (a.endSec - a.startSec))[0];
+        const longest = commitment ?? [...lines].sort((a, b) => b.endSec - b.startSec - (a.endSec - a.startSec))[0];
         return {
             kind: "question",
             status: "suggested",
