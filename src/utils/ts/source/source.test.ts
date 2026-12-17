@@ -258,6 +258,16 @@ describe("testTitles", () => {
         ]);
     });
 
+    test("a skipped test with a computed title and a callback is kept; a conditional skip with no callback is not", () => {
+        expect(
+            titles([
+                "it.skip(caseName, () => {});",
+                "test.fixme(caseName, async () => {});",
+                'test.skip(isMobile, "not on mobile");',
+            ])
+        ).toEqual(["(computed: caseName) [skipped]", "(computed: caseName) [skipped]"]);
+    });
+
     test("a template title keeps its text, and a title that is no literal is shown as computed", () => {
         expect(
             titles([
