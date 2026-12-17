@@ -335,7 +335,9 @@ export function landedNote(landed: LedgerEntry | null, step: PostStep): string {
     }
 
     if (landed.bodyHash !== stepHash(step)) {
-        return `  (already posted ${landed.at} with the fix link of an older commit, skipped: the draft keeps that link)`;
+        return landed.verified === false
+            ? `  (posted ${landed.at} with the fix link of an older commit, not read back yet: read back against that text, not posted again)`
+            : `  (already posted ${landed.at} with the fix link of an older commit, skipped: the draft keeps that link)`;
     }
 
     return landed.verified === false
@@ -388,9 +390,16 @@ export function draftSitsAt(draft: DraftSummary, anchor: ParsedAnchor): boolean 
     return draft.side === "old" ? draft.line === anchor.line : draft.side === "both" && draft.oldLine === anchor.line;
 }
 
-/** Steps that landed but whose read-back has not passed yet: read back again, not posted again. */
-export function unverifiedSteps(ledger: Ledger, steps: PostStep[]): PostStep[] {
-    return steps.filter((step) => alreadyPosted(ledger, step)?.verified === false);
+/**
+ * Steps that landed but whose read-back has not passed yet: read back again, not posted again. `written` maps a
+ * step id to the step before its fix tokens became links, the same lookup `alreadyPosted` skips a moved link by.
+ */
+export function unverifiedSteps(
+    ledger: Ledger,
+    steps: PostStep[],
+    written: ReadonlyMap<string, PostStep> = new Map()
+): PostStep[] {
+    return steps.filter((step) => alreadyPosted(ledger, step, written.get(step.id))?.verified === false);
 }
 
 /**
@@ -444,4 +453,38 @@ export function readBack(step: PostStep, drafts: DraftSummary[], draftIds: Map<s
                 : `the draft sits at ${created.path}:${created.line}, not ${anchorWhere(step.anchor)}`;
         }
     }
+}
+
+/**
+ * Read back a step the ledger holds. A step whose fix link moved to a newer commit after it landed is checked
+ * against the text that was posted (the entry's hash of it), not against the new link, which the draft never held.
+ */
+export function readBackPosted(input: {
+    step: PostStep;
+    entry: LedgerEntry | undefined;
+    drafts: DraftSummary[];
+    draftIds: Map<string, number>;
+}): string | null {
+    const { step, entry, drafts, draftIds } = input;
+
+    if (!entry || step.kind === "delete" || entry.bodyHash === stepHash(step)) {
+        return readBack(step, drafts, draftIds);
+    }
+
+    const note =
+        step.kind === "reply"
+            ? drafts.find((draft) => draft.discussionId === step.discussionId)?.note
+            : drafts.find((draft) => draft.id === draftIds.get(step.id))?.note;
+    const posted =
+        note === undefined
+            ? undefined
+            : [note, exactText(note)]
+                  .map((body) => ({ ...step, body }))
+                  .find((candidate) => stepHash(candidate) === entry.bodyHash);
+
+    if (!posted) {
+        return `the pending draft does not hold the text posted ${entry.at} with the fix link of an older commit`;
+    }
+
+    return readBack(posted, drafts, draftIds);
 }
