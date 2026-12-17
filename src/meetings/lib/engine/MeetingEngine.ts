@@ -11,13 +11,13 @@ import { defineMeetingsMode, type MeetingsMode } from "./modes/catalog";
 import { planWithExistingRules } from "./modes/legacy";
 import { meetingParts } from "./modes/parts";
 import { fitPieceClock, type PieceClockInput } from "./signal/clock";
+import type { VerifiedPcm } from "./signal/VerifiedPcm";
 
 /** Local evidence capabilities. There is deliberately no implementation selector here. */
 export interface ComparisonInputs {
     sampling?: SamplingEvidence;
     learning?: Omit<Parameters<typeof learningSnapshot>[0], "policy">;
-    turns?: {
-        request: TurnRequest;
+    turns?: ({ request: TurnRequest } | { analysis: DetectedRoute; view: VerifiedPcm }) & {
         /** Omit for anonymous sampling only. A mapping must be calibrated independently. */
         project?(result: Extract<TurnResult, { kind: "ok" }>): TurnProjection;
     };
@@ -141,6 +141,17 @@ export class MeetingEngine {
         }
         const { learningSnapshot } = await import("./learning/profile-view");
         return learningSnapshot({ ...input, policy: this.mode.parts.learn });
+    }
+
+    async resolveRoute(input: NonNullable<ComparisonInputs["turns"]>, signal?: AbortSignal) {
+        signal?.throwIfAborted();
+        if ("request" in input) {
+            return this.detectRoute({ request: input.request, signal });
+        }
+        if (input.analysis.backend !== this.diarizer.id) {
+            throw new Error("Analysis belongs to another diarizer");
+        }
+        return input.analysis.view(input.view);
     }
 
     detectRoute({ request, signal }: { request: TurnRequest; signal?: AbortSignal }) {
