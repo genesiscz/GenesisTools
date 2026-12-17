@@ -15312,6 +15312,15 @@
     }
   },
   {
+    "method": "requests.notice",
+    "params": {
+      "id": "fixture"
+    },
+    "result": {
+      "queued": true
+    }
+  },
+  {
     "method": "worktree.snapshot",
     "params": {
       "root": "fixture",
