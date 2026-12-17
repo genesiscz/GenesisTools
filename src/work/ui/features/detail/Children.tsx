@@ -31,7 +31,7 @@ import { Input } from "@ui/vitrinka/atoms/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
 import { ChevronRight, Ellipsis, GripVertical, ListPlus, X } from "lucide-react";
-import { type DragEvent, useMemo, useState } from "react";
+import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
     belowWords,
     type ChildRow,
@@ -165,18 +165,40 @@ function TreeList({ rows, label, handle }: { rows: readonly ChildRow[]; label: s
                 }
             }}
         >
-            {rows.map((row) => (
-                <Branch key={row.key} row={row} siblings={rows} handle={handle} />
-            ))}
+            {branches(rows, handle)}
         </ul>
     );
 }
 
+/** The rows of one list, each with the rows it moves between; the movable rows are counted once per list. */
+function branches(rows: readonly ChildRow[], handle: TreeHandle) {
+    const movers = rows.filter((row) => !row.member);
+    const at = new Map(movers.map((row, index) => [row.key, index]));
+
+    return rows.map((row) => {
+        const index = at.get(row.key);
+        const neighbours = {
+            any: movers.length > 0,
+            above: index === undefined || index === 0 ? null : movers[index - 1].ref,
+            below: index === undefined || index === movers.length - 1 ? null : movers[index + 1].ref,
+        };
+
+        return <Branch key={row.key} row={row} neighbours={neighbours} handle={handle} />;
+    });
+}
+
 /** A row of the tree with the rows under it. It takes the drop of a sibling: above its own line, or after its rows. */
-function Branch({ row, siblings, handle }: { row: ChildRow; siblings: readonly ChildRow[]; handle: TreeHandle }) {
+function Branch({
+    row,
+    neighbours,
+    handle,
+}: {
+    row: ChildRow;
+    /** Whether the list has a movable row, and the movable rows just above and below this one. */
+    neighbours: { any: boolean; above: string | null; below: string | null };
+    handle: TreeHandle;
+}) {
     const { drag, over } = handle;
-    const movers = siblings.filter((sibling) => !sibling.member);
-    const at = movers.findIndex((sibling) => sibling.key === row.key);
     const takes = drag !== null && !row.member && drag.above === row.above && drag.ref !== row.ref;
     // The row's own line decides the side, so a pointer over the rows under it means "after it".
     const sideOf = (event: DragEvent<HTMLLIElement>): Side => {
@@ -220,7 +242,7 @@ function Branch({ row, siblings, handle }: { row: ChildRow; siblings: readonly C
         >
             <div className="flex items-center gap-1">
                 {row.member ? (
-                    movers.length > 0 && <span className="work-glyph" aria-hidden="true" />
+                    neighbours.any && <span className="work-glyph" aria-hidden="true" />
                 ) : (
                     <button
                         type="button"
@@ -241,14 +263,14 @@ function Branch({ row, siblings, handle }: { row: ChildRow; siblings: readonly C
                                 return;
                             }
 
-                            if (event.key === "ArrowUp" && at > 0) {
+                            if (event.key === "ArrowUp" && neighbours.above !== null) {
                                 event.preventDefault();
-                                handle.place(row, movers[at - 1].ref, "before");
+                                handle.place(row, neighbours.above, "before");
                             }
 
-                            if (event.key === "ArrowDown" && at < movers.length - 1) {
+                            if (event.key === "ArrowDown" && neighbours.below !== null) {
                                 event.preventDefault();
-                                handle.place(row, movers[at + 1].ref, "after");
+                                handle.place(row, neighbours.below, "after");
                             }
                         }}
                     >
@@ -291,13 +313,7 @@ function Branch({ row, siblings, handle }: { row: ChildRow; siblings: readonly C
                     />
                 </div>
             </div>
-            {row.rows.length > 0 && (
-                <ul className="flex flex-col ps-6">
-                    {row.rows.map((under) => (
-                        <Branch key={under.key} row={under} siblings={row.rows} handle={handle} />
-                    ))}
-                </ul>
-            )}
+            {row.rows.length > 0 && <ul className="flex flex-col ps-6">{branches(row.rows, handle)}</ul>}
         </li>
     );
 }
@@ -316,16 +332,35 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
     // reads and writes the global pair.
     const [settings, setSettings] = useWorkSettings();
     const prefs = settings.detailChildren;
-    const outline = useChildOutline(item.id, hangsBelow(data));
-    const read = outline.data?.nodes;
+    const anyBelow = hangsBelow(data);
+    const outline = useChildOutline(item.id, anyBelow);
+    // A disabled query still hands out its cached read: once nothing hangs below, the read of before is not shown.
+    const shape = anyBelow ? outline.data : undefined;
+    const read = shape?.nodes;
     const navigate = useNavigate();
     // The find is kept in the address with the item it belongs to, so Back from an opened row and a reload bring it back.
     const keptFind = useRouterState({ select: (state) => childFindOf(state.location.search, item.id) });
     const [find, setFindNow] = useState(keptFind);
+    // The finds this block wrote that the address has not shown yet: the address catches up a step late while keys
+    // are typed, so only a find it shows that the block never wrote (Back, Forward) replaces the typed one.
+    const sentFinds = useRef<string[]>([]);
     const setFind = (text: string): void => {
         setFindNow(text);
+        sentFinds.current.push(text);
         void navigate({ to: ".", search: (prev) => withChildFind(prev, item.id, text), replace: true });
     };
+
+    useEffect(() => {
+        const at = sentFinds.current.indexOf(keptFind);
+
+        if (at !== -1) {
+            sentFinds.current = sentFinds.current.slice(at + 1);
+            return;
+        }
+
+        sentFinds.current = [];
+        setFindNow(keptFind);
+    }, [keptFind]);
     const [opened, setOpened] = useState<Record<string, boolean>>(() => keptOpen.get(item.id) ?? {});
     const [drag, setDrag] = useState<{ ref: string; above: string } | null>(null);
     const [over, setOver] = useState<{ key: string; side: Side } | null>(null);
@@ -348,7 +383,7 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
     // A find stays while it has words, so a refresh that drops the count under FIND_FROM never hides a filter in place.
     const findShown = below >= FIND_FROM || find !== "";
     // The read stopped at its row limit or its depth: what it shows is part of the tree.
-    const partial = outline.data?.truncated === true || outline.data?.deeper === true;
+    const partial = shape?.truncated === true || shape?.deeper === true;
     // Until every level is read, a find looks through the direct rows only, and its count and its empty line say so.
     const scope = read === undefined ? " in the direct rows" : partial ? " in the part read" : "";
     // A move refused because the rows moved meanwhile cannot succeed again: the tree reads again, and no Retry sends it.
@@ -514,12 +549,12 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
                     )}
                 </p>
             )}
-            {outline.data?.truncated === true && (
+            {shape?.truncated === true && (
                 <p className="m-0 text-xs text-muted-foreground">
                     The tree is cut after {formatCount(below, "item")}. The project's tree view shows the rest.
                 </p>
             )}
-            {outline.data?.deeper === true && (
+            {shape?.deeper === true && (
                 <p className="m-0 text-xs text-muted-foreground">
                     The tree stops {LEVELS_BELOW} levels below the item. The items deeper down are not shown here.
                 </p>
