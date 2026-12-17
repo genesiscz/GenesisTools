@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import type { ActiveSession } from "@genesiscz/utils/agent-sessions/types";
 import { changeLogPath } from "@genesiscz/utils/agents/change-log";
 import { env } from "@genesiscz/utils/env";
 import { isDatalessFile, namesCloudRoot } from "@genesiscz/utils/fs/cloud-placeholder";
@@ -1718,7 +1719,7 @@ export function runDiffPost({
     let scratch = 0;
     let created = 0;
     const suppressed = new Map<DiffCategory, number>();
-    const attribution = attributionContext({ payload, since, dir, changeLogs, roots });
+    const attribution = attributionContext({ payload, since, dir, changeLogs });
     let operation: string | null | undefined;
     const operationOf = (): string | null => {
         operation ??= gitOperation(payload.command);
@@ -2082,8 +2083,7 @@ export function runDiffPost({
               const kind = classifyChange({ path: item.path, patch: "", root: item.root });
               return kind !== "log" && kind !== "generated";
           });
-    const byOthers = othersWorthALine.filter((item) => item.rule !== "unproven");
-    const unproven = othersWorthALine.filter((item) => item.rule === "unproven");
+    const { byOthers, unproven } = splitOthers(othersWorthALine);
     const notes = [
         ...historyNotes,
         ...renameNotes,
@@ -2209,20 +2209,30 @@ export function runDiffPost({
     };
 }
 
+/**
+ * The changes another writer made, and the ones nobody can prove are anyone's. A contested file (an agent this hook
+ * cannot see worked in its root) is no other writer's either: nobody can say whose it is, so it goes with the unproven.
+ */
+export function splitOthers<T extends { rule: string }>(items: readonly T[]): { byOthers: T[]; unproven: T[] } {
+    const unprovenRules = new Set(["unproven", "contested"]);
+
+    return {
+        byOthers: items.filter((item) => !unprovenRules.has(item.rule)),
+        unproven: items.filter((item) => unprovenRules.has(item.rule)),
+    };
+}
+
 /** What `attribute` needs for one post phase. Only what the command names is read eagerly. */
 function attributionContext({
     payload,
     since,
     dir,
     changeLogs,
-    roots,
 }: {
     payload: HookPayload;
     since: number;
     dir: string;
     changeLogs?: string;
-    /** The roots this call captured: an unseen writer in any of them contests the call (`unseenWriterIn`). */
-    roots: readonly string[];
 }): AttributionContext {
     const session = payload.sessionId ?? "";
     const actor = actorOf(payload);
@@ -2246,7 +2256,9 @@ function attributionContext({
     let ownCalls: Set<string> | undefined;
     /** The touches ledger, read once for `others` and `ownCalls`. */
     let touches: Map<string, Touch[]> | undefined;
-    let contested: boolean | undefined;
+    /** The sessions at work and the ones this hook saw, read once for every root `contested` asks about. */
+    let unseen: { active: ActiveSession[]; seen: Set<string> } | undefined;
+    const contestedRoots = new Map<string, boolean>();
     const ownRoots = new Map<string, boolean>();
     const context: AttributionContext = {
         session,
@@ -2302,11 +2314,17 @@ function attributionContext({
             worked ??= folders.map(canonical);
             return worked;
         },
-        contested: () => {
-            if (contested === undefined) {
-                // A test never reads the real session folders under the home folder, as `writes` never reads the real
-                // change logs: the attribution tests pass `contested` themselves.
-                const active = isTestProcess()
+        contested: (root) => {
+            const known = contestedRoots.get(root);
+
+            if (known !== undefined) {
+                return known;
+            }
+
+            // A test never reads the real session folders under the home folder, as `writes` never reads the real
+            // change logs: the attribution tests pass `contested` themselves.
+            unseen ??= {
+                active: isTestProcess()
                     ? []
                     : activeSessionsSince({
                           since: since - ACTIVE_LOOKBACK_MS,
@@ -2315,27 +2333,27 @@ function attributionContext({
                                   const read = facts.activeSince(from);
                                   return read.supported ? read.sessions : [];
                               }),
-                      });
-                const seen = new Set(
-                    activeSessions({ since: since - FOREIGN_WINDOW_MS }).map((other) => other.session)
+                      }),
+                seen: new Set(activeSessions({ since: since - FOREIGN_WINDOW_MS }).map((other) => other.session)),
+            };
+            // Per root: a writer in another root of the call does not contest the files of this one.
+            const writer = unseenWriterIn({ roots: [canonical(root)], session, ...unseen });
+
+            if (writer !== null) {
+                hookDiag(
+                    "An agent this hook cannot see worked in a root of the call, so its inferred files are contested",
+                    {
+                        session,
+                        root,
+                        writer: writer.sessionId,
+                        cwd: writer.cwd,
+                    }
                 );
-                const writer = unseenWriterIn({ roots: roots.map(canonical), session, active, seen });
-
-                if (writer !== null) {
-                    hookDiag(
-                        "An agent this hook cannot see worked in the call's roots, so inferred files are contested",
-                        {
-                            session,
-                            writer: writer.sessionId,
-                            cwd: writer.cwd,
-                        }
-                    );
-                }
-
-                contested = writer !== null;
             }
 
-            return contested;
+            contestedRoots.set(root, writer !== null);
+
+            return writer !== null;
         },
         ownRoot: (root) => {
             let own = ownRoots.get(root);
