@@ -159,9 +159,11 @@ export function createCodeSearchCommand(): Command {
                 // Provide helpful tips on common errors
                 if (errorMessage.includes("at least one search term")) {
                     out.error(chalk.yellow("\n📝 GitHub Code Search Tips:"));
-                    out.error(chalk.dim("  • Provide a search term in your query"));
-                    out.error(chalk.dim(`  • Example: ${toolCommand("github code")} "useState" --repo facebook/react`));
-                    out.error(chalk.dim("  • Qualifiers alone (like path:) are not sufficient"));
+                    out.printlnErr(chalk.dim("  • Provide a search term in your query"));
+                    out.printlnErr(
+                        chalk.dim(`  • Example: ${toolCommand("github code")} "useState" --repo facebook/react`)
+                    );
+                    out.printlnErr(chalk.dim("  • Qualifiers alone (like path:) are not sufficient"));
                     out.error("");
                 }
 

@@ -289,11 +289,11 @@ export function createSearchCommand(): Command {
 
                 if (errorMessage.includes("is:issue") || errorMessage.includes("is:pull-request")) {
                     out.error(chalk.yellow("\n📝 GitHub Search Syntax Tips:"));
-                    out.error(chalk.dim(`  • For issues: ${toolCommand("github search")} "query" --type issue`));
-                    out.error(chalk.dim(`  • For PRs: ${toolCommand("github search")} "query" --type pr`));
-                    out.error(chalk.dim(`  • For code: ${toolCommand("github code")} "query" --repo owner/repo`));
-                    out.error(chalk.dim("  • Add repo filter: --repo owner/repo"));
-                    out.error(chalk.dim("  • Filter by state: --state open|closed"));
+                    out.printlnErr(chalk.dim(`  • For issues: ${toolCommand("github search")} "query" --type issue`));
+                    out.printlnErr(chalk.dim(`  • For PRs: ${toolCommand("github search")} "query" --type pr`));
+                    out.printlnErr(chalk.dim(`  • For code: ${toolCommand("github code")} "query" --repo owner/repo`));
+                    out.printlnErr(chalk.dim("  • Add repo filter: --repo owner/repo"));
+                    out.printlnErr(chalk.dim("  • Filter by state: --state open|closed"));
                     out.error("");
                 }
 

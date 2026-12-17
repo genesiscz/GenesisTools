@@ -72,7 +72,9 @@ export async function reviewCommand(input: string, options: ReviewCommandOptions
 
         if (options.respond && resolveThreadOpt) {
             const result = await batchReplyAndResolve(threadIds, options.respond, {
-                onProgress: showProgress ? (done, total) => out.error(chalk.dim(`  [${done}/${total}]`)) : undefined,
+                onProgress: showProgress
+                    ? (done, total) => out.printlnErr(chalk.dim(`  [${done}/${total}]`))
+                    : undefined,
             });
             if (result.replied === 0 && result.failed.length > 0) {
                 throw new Error(
@@ -85,7 +87,9 @@ export async function reviewCommand(input: string, options: ReviewCommandOptions
             }
         } else if (resolveThreadOpt) {
             const result = await batchResolveThreads(threadIds, {
-                onProgress: showProgress ? (done, total) => out.error(chalk.dim(`  [${done}/${total}]`)) : undefined,
+                onProgress: showProgress
+                    ? (done, total) => out.printlnErr(chalk.dim(`  [${done}/${total}]`))
+                    : undefined,
             });
             if (result.resolved === 0 && result.failed.length > 0) {
                 throw new Error(
@@ -98,7 +102,9 @@ export async function reviewCommand(input: string, options: ReviewCommandOptions
             }
         } else {
             const result = await batchReply(threadIds, options.respond ?? "", {
-                onProgress: showProgress ? (done, total) => out.error(chalk.dim(`  [${done}/${total}]`)) : undefined,
+                onProgress: showProgress
+                    ? (done, total) => out.printlnErr(chalk.dim(`  [${done}/${total}]`))
+                    : undefined,
             });
             if (result.replied === 0 && result.failed.length > 0) {
                 throw new Error(
@@ -116,7 +122,7 @@ export async function reviewCommand(input: string, options: ReviewCommandOptions
 
     // Fetch PR review threads
     if (!options.json) {
-        out.error(chalk.dim(`Fetching PR #${prNumber} from ${owner}/${repo}...`));
+        out.printlnErr(chalk.dim(`Fetching PR #${prNumber} from ${owner}/${repo}...`));
     }
 
     const prInfo = await fetchPRReviewThreads(owner, repo, prNumber);
@@ -360,7 +366,7 @@ async function respondCommand(
 
     if (options.resolve) {
         const result = await batchReplyAndResolve(threadIds, message, {
-            onProgress: showProgress ? (done, total) => out.error(chalk.dim(`  [${done}/${total}]`)) : undefined,
+            onProgress: showProgress ? (done, total) => out.printlnErr(chalk.dim(`  [${done}/${total}]`)) : undefined,
         });
 
         if (result.failed.length) {
@@ -374,7 +380,7 @@ async function respondCommand(
         out.println(chalk.green(`Replied to ${result.replied}, resolved ${result.resolved} thread(s)`));
     } else {
         const result = await batchReply(threadIds, message, {
-            onProgress: showProgress ? (done, total) => out.error(chalk.dim(`  [${done}/${total}]`)) : undefined,
+            onProgress: showProgress ? (done, total) => out.printlnErr(chalk.dim(`  [${done}/${total}]`)) : undefined,
         });
 
         if (result.failed.length) {
@@ -419,7 +425,7 @@ async function resolveCommand(refs: string, options: { session?: string }): Prom
 
     const showProgress = threadIds.length > 1;
     const result = await batchResolveThreads(threadIds, {
-        onProgress: showProgress ? (done, total) => out.error(chalk.dim(`  [${done}/${total}]`)) : undefined,
+        onProgress: showProgress ? (done, total) => out.printlnErr(chalk.dim(`  [${done}/${total}]`)) : undefined,
     });
 
     out.println(chalk.green(`Resolved ${result.resolved} thread(s)`));

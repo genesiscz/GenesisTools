@@ -222,13 +222,13 @@ export async function getCommand(input: string, options: GetOptions): Promise<vo
         }
 
         out.error(chalk.red("Invalid GitHub URL."));
-        out.error(chalk.dim("\nSupported formats:"));
-        out.error(chalk.dim("  https://github.com/owner/repo/blob/branch/path/to/file"));
-        out.error(chalk.dim("  https://github.com/owner/repo/blame/tag/path/to/file"));
-        out.error(chalk.dim("  https://github.com/owner/repo/tree/branch/path/to/dir"));
-        out.error(chalk.dim("  https://raw.githubusercontent.com/owner/repo/ref/path"));
-        out.error(chalk.dim("  https://github.com/owner/repo/commit/SHA"));
-        out.error(chalk.dim("  Any of the above with #L10 or #L10-L20 line references"));
+        out.printlnErr(chalk.dim("\nSupported formats:"));
+        out.printlnErr(chalk.dim("  https://github.com/owner/repo/blob/branch/path/to/file"));
+        out.printlnErr(chalk.dim("  https://github.com/owner/repo/blame/tag/path/to/file"));
+        out.printlnErr(chalk.dim("  https://github.com/owner/repo/tree/branch/path/to/dir"));
+        out.printlnErr(chalk.dim("  https://raw.githubusercontent.com/owner/repo/ref/path"));
+        out.printlnErr(chalk.dim("  https://github.com/owner/repo/commit/SHA"));
+        out.printlnErr(chalk.dim("  Any of the above with #L10 or #L10-L20 line references"));
         process.exit(1);
     }
 
