@@ -3173,6 +3173,32 @@ console.log("review round 6 (PR #371)");
     );
 }
 {
+    // PR #914: a renameTo destination that is a hard link of another edited file. Pre-flight checked source paths
+    // only, and the write-time guard reads each edit's own source, so the rename overwrote the first edit's bytes.
+    const rnA = write("rn-a.ts", "const rn = 1;\n");
+    const rnB = write("rn-b.ts", "const other = 1;\n");
+    const rnLink = f("rn-link.ts");
+    fs.linkSync(rnA, rnLink);
+    let message = "";
+    try {
+        await run({
+            edits: [
+                { file: rnA, ops: [{ find: "= 1", replace: "= 2" }] },
+                { file: rnB, renameTo: rnLink, overwrite: true },
+            ],
+            verbose: false,
+            backupDir: scratchDir("rn"),
+        });
+    } catch (err) {
+        message = err instanceof Error ? err.message : String(err);
+    }
+    check(
+        "a renameTo onto a hard link of another edited file is refused in pre-flight, and nothing is written",
+        message.includes("which is the same file as") && read("rn-a.ts") === "const rn = 1;\n" && fs.existsSync(rnB),
+        message
+    );
+}
+{
     const c = write("wx-c.ts", "const c = 1;\n");
     fs.chmodSync(c, 0o444);
     const b = f("wx-b.ts");
