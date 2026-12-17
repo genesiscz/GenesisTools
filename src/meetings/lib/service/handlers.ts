@@ -368,6 +368,15 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 ...(result.deviceOffers ? { deviceOffers: result.deviceOffers } : {}),
             };
         },
+        "meeting.finish": async (params, context) => {
+            const { finishMeeting } = await import("../finish");
+            return finishMeeting(params, {
+                store: storeOf(),
+                signal: context.signal,
+                onCommit: (meeting) =>
+                    context.emit?.("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] }),
+            });
+        },
         "meeting.listen.prepare": async (params, context) => {
             const store = storeOf();
             const record = recordOf(store, params.meeting);
@@ -749,6 +758,10 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
             (await people()).voicesHandlers(storeOf(), deps)["voices.sample"](params, context),
         "voices.apply": async (params, context) =>
             (await people()).voicesHandlers(storeOf(), deps)["voices.apply"](params, context),
+        "voices.corrections": async (params, context) =>
+            (await people()).voicesHandlers(storeOf(), deps)["voices.corrections"](params, context),
+        "voices.withdraw": async (params, context) =>
+            (await people()).voicesHandlers(storeOf(), deps)["voices.withdraw"](params, context),
         "voices.remove": async (params, context) =>
             (await people()).voicesHandlers(storeOf(), deps)["voices.remove"](params, context),
         "voices.move": async (params, context) =>

@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+import { untilAborted } from "@genesiscz/utils/async";
 import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
 import { classifyPid } from "@genesiscz/utils/process-identity";
@@ -187,10 +188,36 @@ export class InProcessMeetingsClient implements MeetingsClient {
             throw clientError(new RpcError(RPC_CANCELLED, `${method}: cancelled`));
         }
 
+        const { timeoutMs, onProgress } = options;
+        const deadline = timeoutMs === undefined ? undefined : new AbortController();
+        const signal =
+            deadline && options.signal
+                ? AbortSignal.any([deadline.signal, options.signal])
+                : (deadline?.signal ?? options.signal);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        function renew() {
+            if (!deadline || timeoutMs === undefined || signal?.aborted) {
+                return;
+            }
+            clearTimeout(timer);
+            timer = setTimeout(
+                () => deadline.abort(new Error(`${method}: no answer within ${timeoutMs / 1000} s`)),
+                timeoutMs
+            );
+        }
         const context: MeetingsCallContext = {
             ...(this.caller ? { caller: this.caller } : {}),
-            ...(options.signal ? { signal: options.signal } : {}),
-            ...(options.onProgress ? { progress: options.onProgress } : {}),
+            ...(signal ? { signal } : {}),
+            ...(deadline || onProgress
+                ? {
+                      progress: (update) => {
+                          if (!signal?.aborted) {
+                              renew();
+                              onProgress?.(update);
+                          }
+                      },
+                  }
+                : {}),
             hello: (hello) => {
                 this.caller = hello;
                 return helloAnswer();
@@ -201,10 +228,19 @@ export class InProcessMeetingsClient implements MeetingsClient {
 
         try {
             // The socket's answer is this value as JSON, so a command prints the same bytes from either.
-            return (await this.table.call(method, params, context)) as MeetingsResult<M>;
+            renew();
+            return (await untilAborted(
+                this.table.call(method, params, context),
+                deadline?.signal
+            )) as MeetingsResult<M>;
         } catch (error) {
             // As the service answers it (`asRefusal`), then as the socket adapter throws it.
+            if (deadline?.signal.aborted) {
+                throw deadline.signal.reason;
+            }
             throw clientError(asRefusal(error));
+        } finally {
+            clearTimeout(timer);
         }
     }
 

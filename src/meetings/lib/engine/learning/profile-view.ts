@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { sha256Json } from "@genesiscz/utils/hash";
-import type { MeetingStore } from "@genesiscz/utils/meetings/record";
+import type { MeetingItem, MeetingStore } from "@genesiscz/utils/meetings/record";
 import {
     copyVoiceView,
     groupedOwners,
@@ -73,6 +73,8 @@ export function verifyLearningWindow(options: {
     return { ...proof, route: "verified", speech: single ? "single" : mixed ? "mixed" : "unknown" };
 }
 
+const profilesSchema = z.array(z.object({ owner: ownerSchema, ids: z.array(idSchema), digest: z.string().length(64) }));
+
 export const learningSupportSchema = z.object({
     version: z.literal(1),
     meeting: z.string().min(1),
@@ -86,7 +88,9 @@ export const learningSupportSchema = z.object({
     space: z
         .object({ seat: z.enum(["mic", "call"]), track: z.string(), dimension: z.number().int().positive() })
         .optional(),
-    profiles: z.array(z.object({ owner: ownerSchema, ids: z.array(idSchema), digest: z.string().length(64) })),
+    profiles: profilesSchema,
+    /** Only the trial has the excluded candidates. A saved range receives just its own space's profiles. */
+    trialProfiles: z.record(z.string(), profilesSchema).optional(),
     digest: z.string().length(64),
 });
 export type LearningSupport = z.infer<typeof learningSupportSchema>;
@@ -107,6 +111,7 @@ export interface FrozenLearning extends Selection {
     view: VoiceLibrarySnapshot;
     asOf: string;
     journals: readonly JournalEntry[];
+    liveItems?: AuthorityInput["liveItems"];
 }
 
 function selected(input: Pick<FrozenLearning, "view" | "project" | "meeting" | "scope" | "policy" | "owners">) {
@@ -142,6 +147,7 @@ function viewDigest(view: VoiceLibrarySnapshot, support: LearningSupport) {
         support.model,
         support.asOf,
         support.digest,
+        support.trialProfiles,
         view.library.revision,
         view.library.model,
         view.merges,
@@ -163,6 +169,7 @@ export function checkedTrialSupport(input: {
         support.meeting !== input.meeting ||
         support.project !== input.project ||
         support.scope !== input.scope ||
+        support.model !== input.view.library.model ||
         support.digest !== sha256Json(support.profiles) ||
         support.viewDigest !== viewDigest(input.view, support)
     ) {
@@ -172,6 +179,10 @@ export function checkedTrialSupport(input: {
 }
 
 type Space = NonNullable<LearningSupport["space"]>;
+
+function spaceKey({ seat, track, dimension }: Space) {
+    return sha256Json([seat, track, dimension]);
+}
 
 function compatible(sample: VoiceSample, space: Space) {
     return sample.seat === space.seat && sample.track === space.track && sample.embedding.length === space.dimension;
@@ -199,11 +210,15 @@ export function voicePassSupport(input: {
         if (cached) {
             return cached;
         }
-        const group = sha256Json(space);
-        let all = supplied?.profiles ?? spaces.get(group);
+        const group = spaceKey(space);
+        let all = supplied?.trialProfiles?.[group] ?? spaces.get(group);
         if (!all) {
             const pool = samples.filter((row) => compatible(row, space));
-            all = profilesFor(view, { owners, pool, allowed: new Set(pool.map((row) => row.id)) });
+            all = profilesFor(view, {
+                owners: supplied?.profiles.map((row) => row.owner) ?? owners,
+                pool,
+                allowed: new Set(pool.map((row) => row.id)),
+            });
             spaces.set(group, all);
         }
         const profiles = all.filter((row) => eligible.has(ownerKey(row.owner)));
@@ -220,7 +235,7 @@ export function voicePassSupport(input: {
             asOf,
             profiles,
             digest: sha256Json(profiles),
-            ...(!supplied ? { space } : {}),
+            space,
         };
         receipts.set(key, receipt);
         return receipt;
@@ -228,6 +243,9 @@ export function voicePassSupport(input: {
 }
 
 export function currentProfileDigest(view: VoiceLibrarySnapshot, support: LearningSupport) {
+    if (view.library.model !== support.model) {
+        return sha256Json(["model-changed", support.model, view.library.model]);
+    }
     const owners = support.profiles.map((row) => row.owner);
     const pool = selected({ ...support, owners, view }).filter(
         (sample) => !support.space || compatible(sample, support.space)
@@ -312,6 +330,16 @@ export function learningSnapshot(input: FrozenLearning) {
         profiles,
         digest: sha256Json(profiles),
     };
+    // Keep exclusions in the invalidation digest even though the trial scorer never sees their vectors.
+    if (checked) {
+        const groups = Map.groupBy(pool, ({ seat, track, embedding }) =>
+            spaceKey({ seat, track, dimension: embedding.length })
+        );
+        support.trialProfiles = {};
+        for (const [key, group] of groups) {
+            support.trialProfiles[key] = profilesFor(view, { owners, pool: group, allowed });
+        }
+    }
     const frozen = copyVoiceView({
         ...view,
         library: {
@@ -333,6 +361,7 @@ export function learningSnapshot(input: FrozenLearning) {
 export function readLearningSnapshot(input: Selection & { store: MeetingStore }) {
     const view = readVoiceLibrary();
     const journals: JournalEntry[] = [];
+    const liveItems = new Map<string, ReadonlyMap<string, MeetingItem>>();
     if (libraries.create(input.policy).needsJournal) {
         const requested = new Set(input.proofs.map((row) => row.id));
         const journal = new DecisionJournal({ store: input.store });
@@ -346,6 +375,7 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
             }
             const entries = journal.read(meeting);
             const current = new Map(record.items.map((item) => [item.id, item]));
+            liveItems.set(meeting, current);
             for (const entry of entries) {
                 // A missing / hand-edited current item cannot be resurrected by an old journal line.
                 journals.push({
@@ -366,5 +396,5 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
             throw new Error("Voice library changed during capture");
         }
     }
-    return learningSnapshot({ ...input, view, journals, asOf: new Date().toISOString() });
+    return learningSnapshot({ ...input, view, journals, liveItems, asOf: new Date().toISOString() });
 }

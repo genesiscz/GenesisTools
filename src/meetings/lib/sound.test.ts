@@ -782,6 +782,10 @@ describe("MeetingSound.slice", () => {
         const voice = sound.slice({ seat: "mic", fromSec: 40, toSec: 42, purpose: "voice" });
         expect(voice).toMatchObject({ track: "mic-raw", clock: "measured" });
         expect(voice?.fileFromSec).toBeCloseTo(10.14, 6);
+        expect(sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 40, toSec: 42 })?.sourceClockZeroSec).toBeCloseTo(
+            29.86,
+            6
+        );
     });
 
     test("a voice sample over a muted or lost recorder span falls back to the source's microphone", () => {
@@ -1498,3 +1502,163 @@ test.skipIf(missingDecoder)(
     },
     20_000
 );
+
+test("portable inference validates exact bytes, model lineage and the answer before mapping back to local samples", async () => {
+    const { audioJob, validateResult, validateJob, decodedOutput, digest } = await import("./compute/contract");
+    const { localCompute, turnsWorker } = await import("./compute/local");
+    const { fixtureProfile, fixtureWorker, fixturePcm, fixtureScope } = await import("./testing/compute");
+    const pcm = fixturePcm();
+    const job = audioJob(pcm, fixtureProfile.id);
+    const worker = localCompute(fixtureWorker);
+    const run = () => worker.run(job, fixtureScope());
+    const result = await run();
+    expect(await run()).toEqual(result);
+    if ("fault" in result) {
+        throw new Error(result.fault);
+    }
+    expect(decodedOutput(pcm, result)).toMatchObject({
+        kind: "ok",
+        turns: [
+            { fromSample: 1001, toSample: 1003 },
+            { fromSample: 1002, toSample: 1004 },
+        ],
+    });
+    expect(SafeJSON.stringify(job.submission)).not.toContain(pcm.address.pieceId);
+    for (const bad of [
+        { actor: "operator" },
+        { v: 2 },
+        { file: "local" },
+        { callback: () => 0 },
+        { bytes: 13 },
+        { sha256: "f".repeat(64) },
+    ]) {
+        expect(validateJob({ ...job, submission: { ...job.submission, ...bad } })).toBeFalse();
+    }
+    const invalid = new Uint8Array(new Float32Array([NaN, 0, 0, 0]).buffer);
+    expect(validateJob({ submission: { ...job.submission, sha256: digest(invalid) }, body: invalid })).toBeFalse();
+    for (const change of [
+        { intent: crypto.randomUUID() },
+        { profile: "wrong" },
+        { implementationHash: "a".repeat(64) },
+        { modelHashes: [] },
+        { modelHashes: ["b".repeat(64)] },
+        { output: { kind: "turns", overlap: "unknown", turns: [{ first: 0, end: 5, group: 1 }] } },
+        { output: { kind: "select", keys: [1] } },
+    ]) {
+        expect(
+            validateResult({ raw: { ...result, ...change }, submission: job.submission, profile: fixtureProfile })
+        ).toBeUndefined();
+    }
+    expect(await worker.run(audioJob(fixturePcm(true), fixtureProfile.id), fixtureScope())).toMatchObject({
+        output: { kind: "silence" },
+    });
+    const missing = turnsWorker(fixtureProfile, { segmentation: "missing", embedding: "missing" });
+    expect(await localCompute(missing).run(job, fixtureScope())).toMatchObject({ fault: "unavailable" });
+    job.body[0]! ^= 1;
+    expect(await run()).toMatchObject({ fault: "invalid" });
+});
+
+test("a native profile pins the executable and model settings independently of detected speech", async () => {
+    const { nativeProfile } = await import("./compute/local");
+    const run = {
+        backend: "sherpa",
+        version: "fixture",
+        nativeDigest: "a".repeat(64),
+        embeddingDigest: "b".repeat(64),
+        segmentationDigest: "c".repeat(64),
+        settings: { threads: 1 },
+    };
+    const other = { ...run, nativeDigest: "d".repeat(64) };
+    expect(nativeProfile(run)).toEqual(nativeProfile(other));
+    expect(nativeProfile({ ...run, version: "other" })).not.toEqual(nativeProfile(other));
+    expect(nativeProfile({ ...run, settings: { threads: 2 } })).not.toEqual(nativeProfile(other));
+    expect(nativeProfile({ ...run, embeddingDigest: run.segmentationDigest })).not.toEqual(nativeProfile(other));
+});
+
+test("a worker cannot publish after its deadline even if processing delayed the timer", async () => {
+    const { audioJob } = await import("./compute/contract");
+    const { localCompute } = await import("./compute/local");
+    const { fixturePcm, fixtureProfile, fixtureScope } = await import("./testing/compute");
+    const job = audioJob(fixturePcm(), fixtureProfile.id);
+    let now = Date.now();
+    const scope = fixtureScope();
+    const worker = localCompute(
+        {
+            profile: fixtureProfile,
+            async execute() {
+                now = scope.deadlineMs + 1;
+                return { kind: "silence" };
+            },
+        },
+        () => now
+    );
+    expect(await worker.run(job, scope)).toMatchObject({ fault: "timeout" });
+});
+
+test("synthetic excerpt selection releases its binding on error, cancellation and revocation", async () => {
+    const { digest, encode, submissionSchema } = await import("./compute/contract");
+    const { localCompute } = await import("./compute/local");
+    const { selectionWorker } = await import("./compute/selection");
+    const { fixtureScope, fixtureProfile } = await import("./testing/compute");
+    const profile = { ...fixtureProfile, id: "selector", kind: "select" as const };
+    const body = encode({ candidates: [{ key: 0, excerpt: "An invented excerpt" }] });
+    const submission = submissionSchema.parse({
+        v: 1,
+        profile: profile.id,
+        intent: crypto.randomUUID(),
+        createdMs: Date.now(),
+        bytes: body.length,
+        sha256: digest(body),
+        spec: { kind: "select", format: "json", choices: 1 },
+    });
+    for (const stage of ["ok", "bind", "call", "throw", "abort", "dispose", "after"]) {
+        const cancel = new AbortController();
+        let approved = true;
+        let calls = 0;
+        let disposals = 0;
+        let aborted = false;
+        const worker = selectionWorker({
+            profile,
+            approved: () => approved,
+            async open() {
+                if (stage === "bind") {
+                    approved = false;
+                }
+                return {
+                    id: profile.id,
+                    async choose({ signal }) {
+                        calls++;
+                        if (stage === "throw") {
+                            throw new Error("unavailable");
+                        }
+                        if (stage === "abort") {
+                            cancel.abort();
+                            aborted = signal.aborted;
+                        }
+                        if (stage === "call") {
+                            approved = false;
+                        }
+                        return [0];
+                    },
+                    dispose() {
+                        disposals++;
+                        if (stage === "dispose") {
+                            throw new Error("release failed");
+                        }
+                        if (stage === "after") {
+                            approved = false;
+                        }
+                    },
+                };
+            },
+        });
+        const result = await localCompute(worker).run(
+            { submission, body },
+            { ...fixtureScope(), signal: cancel.signal }
+        );
+        expect(disposals).toBe(1);
+        expect(calls).toBe(stage === "bind" ? 0 : 1);
+        expect(aborted).toBe(stage === "abort");
+        expect("fault" in result).toBe(stage !== "ok");
+    }
+});

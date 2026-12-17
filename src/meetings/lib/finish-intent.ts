@@ -1,0 +1,433 @@
+import { lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileIdentity } from "@genesiscz/utils/fs/identity-cache";
+import { sha256Json } from "@genesiscz/utils/hash";
+import { SafeJSON } from "@genesiscz/utils/json";
+import {
+    type MeetingRecord,
+    type MeetingStore,
+    meetingItemSchema,
+    meetingRecordSchema,
+} from "@genesiscz/utils/meetings/record";
+import {
+    AtomicTargetExistsError,
+    atomicWriteFileStreamed,
+    atomicWriteFileSync,
+} from "@genesiscz/utils/storage/atomic-file";
+import { withFileLock } from "@genesiscz/utils/storage/file-lock";
+import { z } from "zod";
+import { loadMeetingContext } from "./engine/context/observations";
+import { captureSuggestionRevision } from "./engine/input/snapshot";
+import { MeetingEngine } from "./engine/MeetingEngine";
+import { prepareMeetingReview, reconcileBlindReview, reviewDeferralsSchema } from "./engine/review/blind";
+import type { FinishContext, FinishParams, FinishResult } from "./finish";
+import { OpenedMeeting } from "./opened-meeting";
+import { automaticCorrectionRecord } from "./polish/automatic";
+import { errorText } from "./shared";
+import { localCompletionSource } from "./sources";
+import { applySuggestionChanges, StaleSuggestionError, SUGGEST_RULES, type SuggestChanges } from "./suggest";
+import { previewForFinish } from "./suggest-run";
+import { correctedTranscriptRead } from "./window-reads";
+
+type Request = FinishParams & Pick<FinishResult, "mode">;
+
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+const stays = meetingRecordSchema.shape.participants.unwrap().element.shape.stays;
+const planSchema = z.strictObject({
+    meeting: z.string(),
+    expected: hash,
+    fresh: z.array(meetingItemSchema),
+    updated: z.array(z.strictObject({ id: z.string(), before: meetingItemSchema, after: meetingItemSchema })),
+    stays: z.array(z.strictObject({ name: z.string(), before: stays, after: stays })),
+    review: reviewDeferralsSchema.optional(),
+});
+const publication = z.strictObject({
+    status: z.enum(["partial", "complete"]),
+    reasons: z.array(z.string()),
+    digest: hash,
+    recordDigest: hash,
+});
+const receiptSchema = z.strictObject({
+    version: z.literal(1),
+    request: hash,
+    meeting: z.string(),
+    state: z.discriminatedUnion("kind", [
+        z.strictObject({ kind: z.literal("claimed") }),
+        z.strictObject({
+            kind: z.literal("review"),
+            revision: hash,
+            salt: z.uuid(),
+            changes: planSchema,
+            warnings: z.array(z.string()),
+        }),
+        publication.extend({ kind: z.literal("prepared"), markdown: z.string(), before: hash }),
+        publication.extend({ kind: z.literal("published") }),
+    ]),
+});
+type Receipt = z.infer<typeof receiptSchema>;
+type Publication = Extract<Receipt["state"], { kind: "prepared" | "published" }>;
+
+class FinishConflict extends Error {}
+
+function digest(data: string | Buffer) {
+    return new Bun.CryptoHasher("sha256").update(data).digest("hex");
+}
+
+function readReceipt(file: string): Receipt | undefined {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) {
+        return undefined;
+    }
+
+    if (!stat.isFile()) {
+        throw new FinishConflict("The finish receipt is not a regular file.");
+    }
+
+    const raw: unknown = SafeJSON.parse(readFileSync(file, "utf8"), { strict: true });
+    const parsed = receiptSchema.safeParse(raw);
+    if (!parsed.success) {
+        throw new FinishConflict("The saved finish receipt has an unsupported version or invalid content.");
+    }
+    return parsed.data;
+}
+
+async function sourceSnapshot(store: MeetingStore, record: MeetingRecord) {
+    const linked = await localCompletionSource(record, store);
+    const { source } = linked;
+    const words = await source.dictionary();
+    const clock = await source.recordingClock(linked.sourceMeetingId);
+    const opened = OpenedMeeting.of(store, record, {
+        ...linked,
+        source: { ...source, dictionary: async () => words, recordingClock: async () => clock },
+    });
+    const meeting = await opened.meeting();
+    const config = await opened.config();
+    const evidence = await opened.evidence();
+    const revision = sha256Json({
+        meeting,
+        evidence,
+        audio: evidence?.audioPath ? fileIdentity(evidence.audioPath) : null,
+        config,
+        words,
+        clock,
+        people: opened.peopleMerges,
+        devices: opened.roomDevices,
+    });
+    return { opened, meeting, config, revision };
+}
+
+function restoredPlan(state: Extract<Receipt["state"], { kind: "review" }>): SuggestChanges {
+    const changes = state.changes;
+    return {
+        ...changes,
+        stays: changes.stays.map(({ name, before, after }) => ({ name, before, after })),
+    };
+}
+
+/**
+ * The intent lock spans planning and publication. Only validation, staging and checked apply hold the record
+ * lock. An ordinary history event ties the commit to its prepared bytes, even if the process dies before it
+ * can mark publication. No record migration and no assumption that two renames are a transaction.
+ */
+export async function runFinishIntent(input: Request, context: FinishContext): Promise<FinishResult> {
+    const { store, signal } = context;
+    const { intent, mode, review } = input;
+    const key = sha256Json(intent);
+    const acoustic = context.speakerEvidence ? { acousticRevision: context.speakerEvidence.revision } : {};
+    const request = sha256Json({ version: 1, ref: input.ref, intent, mode, review: review ?? null, ...acoustic });
+    const directory = join(store.root, ".finish");
+    const file = join(directory, `${key}.json`);
+    let ref = input.ref;
+    let committed = false;
+    const result = (status: FinishResult["status"], reasons: string[]): FinishResult => ({
+        ref,
+        intent,
+        mode,
+        status,
+        reasons,
+        committed,
+    });
+    function save(state: Receipt["state"]) {
+        const receipt: Receipt = { version: 1, request, meeting: ref, state };
+        atomicWriteFileSync(file, SafeJSON.stringify(receipt, { strict: true }), {
+            mode: 0o600,
+            followSymlinks: false,
+        });
+    }
+
+    async function publish(state: Publication, record: MeetingRecord): Promise<FinishResult> {
+        const path = join(store.folder(ref), `finish-v1-${key}.md`);
+        signal?.throwIfAborted();
+        if (state.kind === "prepared" && !lstatSync(path, { throwIfNoEntry: false })) {
+            if (sha256Json(record) !== state.recordDigest || digest(state.markdown) !== state.digest) {
+                throw new FinishConflict("The saved meeting or staged notes changed before publication.");
+            }
+            try {
+                await atomicWriteFileStreamed(path, (write) => write(Buffer.from(state.markdown)), {
+                    mode: 0o600,
+                    exclusive: true,
+                });
+            } catch (error) {
+                if (!(error instanceof AtomicTargetExistsError)) {
+                    throw error;
+                }
+                // The other writer's file must pass the same check as an interrupted publication.
+            }
+        }
+
+        if (!lstatSync(path, { throwIfNoEntry: false })?.isFile() || digest(readFileSync(path)) !== state.digest) {
+            throw new FinishConflict(
+                "The published notes were edited, moved or replaced. The existing file was left alone."
+            );
+        }
+
+        if (state.kind === "prepared") {
+            const { markdown: _body, before: _before, ...receipt } = state;
+            save({ ...receipt, kind: "published" });
+        }
+        return { ...result(state.status, state.reasons), document: { path, digest: state.digest, version: 1 } };
+    }
+
+    async function run() {
+        const receipt = readReceipt(file);
+        if (receipt && receipt.request !== request) {
+            throw new FinishConflict("This intent already belongs to a different request. Use a new intent.");
+        }
+
+        // A retry of "last" or a short prefix must never finish a different meeting.
+        const record = store.resolve(receipt?.meeting ?? input.ref);
+        if (!record || (receipt && record.id !== receipt.meeting)) {
+            return result("partial", ["The meeting is unavailable."]);
+        }
+        ref = record.id;
+        if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(ref) || !lstatSync(store.folder(ref)).isDirectory()) {
+            throw new FinishConflict("The meeting folder is not a local record.");
+        }
+
+        const state = receipt?.state;
+        const label = `Prepared ${mode} notes v1 (${key})`;
+        const marker = record.history.find((event) => event.command === "finish" && event.change.startsWith(label));
+        if (marker) {
+            committed = true;
+            if (
+                (state?.kind !== "prepared" && state?.kind !== "published") ||
+                marker.change !== `${label} ${sha256Json([request, state.digest])}`
+            ) {
+                throw new FinishConflict("The committed finish has no matching publication receipt.");
+            }
+            return publish(state, record);
+        }
+
+        if (state?.kind === "published" || (state?.kind === "prepared" && sha256Json(record) !== state.before)) {
+            throw new FinishConflict("The meeting no longer contains this finish.");
+        }
+
+        if (!receipt) {
+            save({ kind: "claimed" });
+        }
+
+        signal?.throwIfAborted();
+        const engine = MeetingEngine.named(mode);
+        const guard = captureSuggestionRevision({ store, record, screen: engine.observation.screen });
+        const source = await sourceSnapshot(store, record);
+        const mixed = context.speakerEvidence?.forMeeting(record, source.meeting) ?? [];
+        const disputed = [...mixed];
+        const revision = sha256Json({
+            record,
+            source: source.revision,
+            inputs: guard.digest,
+            recipe: engine.mode,
+            ...acoustic,
+        });
+        const parentKey = review?.sourceRevision.split(".")[0] ?? key;
+        if (!hash.safeParse(parentKey).success) {
+            throw new FinishConflict("The review does not match the current meeting inputs.");
+        }
+        const previous = review ? readReceipt(join(directory, `${parentKey}.json`)) : receipt;
+        const pending = previous?.state;
+        let changes: SuggestChanges;
+        let warnings: string[];
+        if (pending?.kind === "review") {
+            if (previous?.meeting !== ref || pending.revision !== revision) {
+                throw new FinishConflict("The blind review is stale. Start a new intent.");
+            }
+            changes = restoredPlan(pending);
+            warnings = pending.warnings;
+        } else {
+            if (review) {
+                throw new FinishConflict("The original review packet is unavailable.");
+            }
+            const preview = await previewForFinish({
+                store,
+                record,
+                opened: source.opened,
+                signal,
+                engine,
+                rules: [...SUGGEST_RULES],
+                wordCheck: "off",
+            });
+            changes = preview.changes;
+            warnings = preview.warnings;
+        }
+
+        const proposed = structuredClone(record);
+        applySuggestionChanges(proposed, changes);
+        signal?.throwIfAborted();
+        const issues: string[] = mixed.length
+            ? [`Multiple speaker groups on ${mixed.length} transcript lines. Check the speaker before assigning work.`]
+            : [];
+        if (engine.mode.review === "blind-expert") {
+            // Bind the reply to the exact private plan. The salt stays local, so a reviewer
+            // cannot test possible machine answers against the public revision.
+            const salt = pending?.kind === "review" ? pending.salt : crypto.randomUUID();
+            const sealedChanges = planSchema.parse(changes);
+            const sourceRevision = `${parentKey}.${sha256Json({ revision, salt, changes: sealedChanges })}`;
+            const { packet, sealed } = prepareMeetingReview({
+                record: proposed,
+                entries: source.meeting.transcript,
+                sourceRevision,
+            });
+            if (!review && packet.targets.length) {
+                guard();
+                if (sha256Json(store.read(ref)) !== sha256Json(record)) {
+                    throw new StaleSuggestionError(ref);
+                }
+                if (pending?.kind !== "review") {
+                    save({ kind: "review", revision, salt, changes: sealedChanges, warnings });
+                }
+                return { ...result("review", []), packet };
+            }
+
+            if (review) {
+                const reconciled = reconcileBlindReview(sealed, review);
+                if (reconciled.status !== "reconciled") {
+                    throw new FinishConflict("The blind review is stale or does not cover the requested targets.");
+                }
+                const affected = new Set(reconciled.dependentTargetIds);
+                for (const target of packet.targets) {
+                    if (target.about === "speaker" && affected.has(target.targetId)) {
+                        disputed.push(target);
+                    }
+                }
+                for (const observation of reconciled.observations) {
+                    if (observation.disposition !== "agrees") {
+                        issues.push(
+                            `Independent review ${observation.disposition} for ${observation.questionIds.join(", ")}.`
+                        );
+                    }
+                }
+            }
+        }
+
+        const deferrals = changes.review;
+        const deferred = Object.entries(deferrals?.deferredCounts ?? {}).flatMap(([reason, count]) =>
+            count ? [`Review deferred ${count} ${count === 1 ? "target" : "targets"} (${reason}).`] : []
+        );
+        const corrections = automaticCorrectionRecord(proposed);
+        const { applied } = await correctedTranscriptRead({
+            store,
+            record: corrections.record,
+            opened: source.opened,
+            format: "json",
+            flags: { withSuggested: false },
+        });
+        const contextResult = await loadMeetingContext({
+            mode: engine.mode.parts.observe,
+            store,
+            record: corrections.record,
+            meeting: source.meeting,
+            config: source.config,
+            transcriptZeroMs: (await source.opened.timeline()).zeroMs,
+        });
+        // Screen text is a lead only. Do not copy it into a claim, user
+        // instruction or the glossary without an addressed human decision.
+        const terms = engine.terms.select(contextResult);
+        const screenTerms = terms.filter((term) => term.authority === "review" && term.evidence.screen);
+        if (screenTerms.length) {
+            const lines = [...new Set(screenTerms.map((term) => term.occurrence.entry + 1))];
+            warnings.push(
+                `Screen spelling evidence available on ${lines.length} transcript lines (first: ${lines.slice(0, 3).join(", ")}). Unconfirmed spellings were left unchanged.`
+            );
+        }
+        const glossary = terms
+            .filter((term) => term.authority === "confirmed")
+            .map((lead) => ({
+                term: lead.replacement,
+                meaning: lead.meaning,
+                itemId: lead.itemId,
+                entry: lead.occurrence.entry,
+                atSec: lead.occurrence.atSec,
+            }));
+        const document = engine.publisher.build({
+            record: corrections.record,
+            disputed,
+            glossary,
+            issues: [...corrections.issues, ...issues],
+            transcript: { state: "available", sourceId: source.meeting.sourceMeetingId, entries: applied.entries },
+        });
+
+        const documentDigest = digest(document.markdown);
+        const change = { command: "finish", change: `${label} ${sha256Json([request, documentDigest])}` };
+        const saved = await store.withRecords({
+            ids: [ref],
+            fn: async (records, update) => {
+                const current = records.get(ref)!;
+                signal?.throwIfAborted();
+                if (
+                    !Bun.deepEquals(current, record) ||
+                    (await sourceSnapshot(store, current)).revision !== source.revision
+                ) {
+                    throw new StaleSuggestionError(ref);
+                }
+                guard();
+                signal?.throwIfAborted();
+                return update(ref, change, (fresh) => applySuggestionChanges(fresh, changes), {
+                    write(validated) {
+                        save({
+                            kind: "prepared",
+                            before: sha256Json(record),
+                            recordDigest: sha256Json(validated),
+                            digest: documentDigest,
+                            markdown: document.markdown,
+                            status: document.status,
+                            reasons: [...document.reasons, ...warnings, ...deferred],
+                        });
+                        signal?.throwIfAborted();
+                    },
+                    undo() {
+                        save({ kind: "claimed" });
+                    },
+                    saved() {
+                        committed = true;
+                        context.onCommit?.(ref);
+                    },
+                });
+            },
+        });
+
+        const staged = readReceipt(file)?.state;
+        if (staged?.kind !== "prepared") {
+            throw new FinishConflict("Publication could not verify the staged notes.");
+        }
+        return publish(staged, saved);
+    }
+
+    try {
+        signal?.throwIfAborted();
+        mkdirSync(directory, { recursive: true, mode: 0o700 });
+        if (!lstatSync(directory).isDirectory()) {
+            throw new FinishConflict("The finish receipt folder is not a local directory.");
+        }
+        return await withFileLock(`${file}.lock`, run, { signal });
+    } catch (error) {
+        if (signal?.aborted) {
+            return result("cancelled", [
+                committed ? "Saved. Retry the same intent to recover publication." : "Cancelled before saving.",
+            ]);
+        }
+        return result(
+            error instanceof FinishConflict || error instanceof StaleSuggestionError ? "conflict" : "partial",
+            [errorText(error)]
+        );
+    }
+}

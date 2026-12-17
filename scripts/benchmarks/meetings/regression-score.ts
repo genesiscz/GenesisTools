@@ -74,7 +74,9 @@ export function scoreSynthetic(result: Observation) {
             id: sha256Json(line.key),
             answer: answers[i]!,
             named: ["confirmed", "supported"].includes(line.disposition) ? line.name : null,
-            choices: line.choices.map((person) => ({ person })),
+            choices: ["confirmed", "supported"].includes(line.disposition)
+                ? []
+                : line.choices.map((person) => ({ person })),
         }))
     );
     return {
@@ -94,7 +96,11 @@ export function scoreSynthetic(result: Observation) {
 
 export async function mutationChecks() {
     const { preview, reopened } = await exercise(legacyDriver, ordinary);
-    const clean = { observation: reopened, markdown: "Due 2026-02-02. Who owns it?", visible: ["q1"] };
+    const clean = {
+        observation: reopened,
+        markdown: "Due 2026-02-02.\n## Uncertainties\n- Who owns it? (question q1, 00:01)",
+        visible: ["q1"],
+    };
     const check = (input: typeof clean) => {
         const issues = compareObservations({ before: reopened, after: input.observation, phase: "reopened" });
         const doc = checkDocumentOutput({
@@ -273,11 +279,11 @@ async function replayAnswers(rows: { id: string; startSec: number; endSec: numbe
 }
 
 export async function archiveComparison(file: string, answers?: string) {
-    const { read, family, reference } = await readArchive(file);
+    const { read, family, referenceFor } = await readArchive(file);
     const alternate = family === "soupis";
-    const ref = transcript.parse(
-        read(alternate ? "transcript-three-pass.json" : "archived-reference-transcript")
-    ).entries;
+    const referenceType = alternate ? "transcript-three-pass.json" : "archived-reference-transcript";
+    const reference = referenceFor(referenceType);
+    const ref = transcript.parse(read(referenceType)).entries;
     const auto = transcript.parse(
         read(alternate ? "transcript-automatic.json" : "archived-auto-transcript-suggested")
     ).entries;

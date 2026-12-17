@@ -215,24 +215,67 @@ export function selectReviewQuestions(
     const questions: NewQuestion[] = [];
     const covered = new Set<string>();
     let remaining = Math.max(0, options.budget ?? Infinity);
-    for (const { question, evidence, cluster, hypothesis } of queue) {
+    const selected = new Map<ReviewQueueEntry, number>();
+    for (const row of queue) {
+        const { question, evidence } = row;
         const targetIds = question.decides.filter((id) => !covered.has(id));
         if (targetIds.length === 0) {
+            question.decides = [];
             continue;
         }
 
+        // A consumed occurrence cannot lend its playback address, reach or priority
+        // to the next question. Word clips can start later than the line timestamp.
+        const ranges = targetIds.flatMap((id) => reviewTargetBounds(byId.get(id)!, question) ?? []);
+        const prior = evidence.representative;
+        const firstOccurrence = targetIds.includes(question.decides[0]!);
+        const stillCovered =
+            prior &&
+            ranges.some((r) => r.fromSec < prior.toSec && (r.toSec > prior.fromSec || r.fromSec === prior.fromSec));
+        if (
+            ranges.length &&
+            (!stillCovered || !firstOccurrence) &&
+            !(question.about === "term" && firstOccurrence && question.clip)
+        ) {
+            const fresh = ranges.find((r) => r.toSec > r.fromSec);
+            delete question.clip;
+            delete evidence.representative;
+            delete evidence.context;
+            question.fromSec = Math.min(...ranges.map((r) => r.fromSec));
+            question.toSec = Math.max(...ranges.map((r) => r.toSec));
+            if (fresh) {
+                evidence.representative = { fromSec: fresh.fromSec, toSec: Math.min(fresh.toSec, fresh.fromSec + 8) };
+            }
+            if (transcriptEnd !== undefined && transcriptEnd >= question.toSec) {
+                evidence.context = {
+                    fromSec: Math.max(0, question.fromSec - 2),
+                    toSec: Math.min(transcriptEnd, question.toSec + 2),
+                };
+            }
+        }
+        question.decides = targetIds;
+        evidence.rank = rankReview(question, evidence.consequential, evidence.representative);
         const priority = Math.min(3, Math.max(1, Math.ceil(evidence.rank * 3)));
-        if (!evidence.consequential && (priority < (options.minPriority ?? 0) || remaining <= 0)) {
+        const outsideBudget = question.group === "words";
+        if (!outsideBudget && !evidence.consequential && (priority < (options.minPriority ?? 0) || remaining <= 0)) {
             deferred.push({ reason: priority < (options.minPriority ?? 0) ? "priority" : "budget", targetIds });
             continue;
         }
-
-        remaining -= 1;
+        if (!outsideBudget) {
+            remaining--;
+        }
         for (const id of targetIds) {
             covered.add(id);
         }
+        selected.set(row, priority);
+    }
+
+    // Finalize every contrary clip before giving any other question a reference to it.
+    for (const [{ question, evidence, cluster, hypothesis }, priority] of selected) {
+        const targetIds = question.decides;
         const contrary = (cluster ? byCluster.get(cluster) : undefined)?.find(
             (entry) =>
+                entry.question.decides.length > 0 &&
                 entry.hypothesis !== hypothesis &&
                 entry.evidence.representative &&
                 !Bun.deepEquals(entry.evidence.representative, evidence.representative)

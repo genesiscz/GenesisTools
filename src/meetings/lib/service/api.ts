@@ -34,6 +34,7 @@ import type { SpeakerHint, SpeakerLeave } from "@genesiscz/utils/transcribe/spea
 import { z } from "zod";
 import { commentListenerSchema, meetingCommentSchema } from "../comment-schema";
 import { decisionActionSchema, journalEntrySchema, skipSchema } from "../decision-actions";
+import { finishParamsSchema, finishResultSchema } from "../finish";
 import {
     configEditSchema,
     dictionaryShowSchema,
@@ -1549,6 +1550,19 @@ const meetingSuggest = defineMethod({
     effect: "reversible",
 });
 
+/** Time to wait for a finish reply or service heartbeat. */
+export const MEETINGS_FINISH_TIMEOUT_MS = 60_000;
+
+export const meetingFinish = defineMethod({
+    name: "meeting.finish",
+    params: finishParamsSchema,
+    result: finishResultSchema,
+    resultName: "FinishResult",
+    doc: "Finish a stored meeting from local evidence. Return the status, reasons, whether changes committed, and the local document or a blind review packet when available. Reuse the intent and payload to recover a lost reply.",
+    effect: "reversible",
+    mcp: { openWorld: false },
+});
+
 export const meetingPeopleEdit = defineMethod({
     name: "meeting.people.edit",
     params: z
@@ -1740,6 +1754,36 @@ export const voicesApply = defineMethod({
     params: z.object({ meeting: meetingRef }).strict(),
     result: z.object({ meeting: z.string(), added: z.number().int().nonnegative(), warnings: z.array(z.string()) }),
     doc: "Run the meeting's existing suggestion pass for speaker rules. Names stay suggested and keep the voice score; confirms no speaker. One pass per meeting runs at a time in every process: this waits for one already running. A pass that a newer write overtook plans again; one that changes nothing writes nothing.",
+    effect: "reversible",
+});
+const comparisonKey = z.string().regex(/^[0-9a-f]{64}$/);
+export const voicesCorrections = defineMethod({
+    name: "voices.corrections",
+    params: z.object({ meeting: meetingRef }).strict(),
+    result: z.object({
+        meeting: z.string(),
+        key: comparisonKey,
+        changes: z.array(
+            z.object({
+                item: z.string(),
+                before: z.string(),
+                after: z.null(),
+                reason: z.literal("Voice support changed"),
+            })
+        ),
+        unavailable: z.array(z.string()),
+        prepared: z.boolean(),
+        preparedAt: z.string().datetime().optional(),
+    }),
+    doc: "Compare tentative speakers with their recorded support. Return possible withdrawals, unavailable items, the comparison key and any current private draft date. Writes nothing.",
+    effect: "read",
+});
+export const voicesWithdraw = defineMethod({
+    name: "voices.withdraw",
+    params: z.object({ meeting: meetingRef, item: z.string().min(1), key: comparisonKey }).strict(),
+    result: decidedSchema,
+    resultName: "{ entry?, skipped, warnings? }",
+    doc: "Withdraw one stale speaker suggestion selected directly by a person. Rechecks the comparison key under the meeting lock. Undo with decision.revert and entry.token.",
     effect: "reversible",
 });
 export const voicesRemove = defineMethod({
@@ -1976,6 +2020,8 @@ export const VOICES_METHODS = [
     voicesList,
     voicesPreview,
     voicesApply,
+    voicesCorrections,
+    voicesWithdraw,
     voicesRemove,
     voicesSample,
     voicesWorkers,
@@ -2011,6 +2057,7 @@ export const meetingsApi = defineApi({
         meetingLink,
         meetingVoice,
         meetingSuggest,
+        meetingFinish,
         meetingSeatsSuggest,
         meetingThresholdsPreview,
         transcript,

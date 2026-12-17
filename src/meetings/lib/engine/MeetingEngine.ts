@@ -1,23 +1,26 @@
 import type { MeetingSound } from "../sound";
 import { readSampledSeatLines, type SamplingEvidence } from "../speaker-labels/voice";
 import type { SuggestInputs } from "../suggest";
+import { DetectedRoute } from "./diarization/DetectedRoute";
 import type { TurnRequest } from "./diarization/Diarizer";
 import type { TurnProjection, TurnResult } from "./diarization/turns";
 import type { IdentityRequest } from "./identity/matching";
+import { type RecordingComparison, RecordingMatcher } from "./identity/RecordingMatcher";
 import type { learningSnapshot } from "./learning/profile-view";
 import { type ModeName, namedMode } from "./modes";
 import { defineMeetingsMode, type MeetingsMode } from "./modes/catalog";
 import { planWithExistingRules } from "./modes/legacy";
 import { meetingParts } from "./modes/parts";
 import { fitPieceClock, type PieceClockInput } from "./signal/clock";
+import type { VerifiedPcm } from "./signal/VerifiedPcm";
 
 /** Local evidence capabilities. There is deliberately no implementation selector here. */
 export interface ComparisonInputs {
     sampling?: SamplingEvidence;
     learning?: Omit<Parameters<typeof learningSnapshot>[0], "policy">;
-    turns?: {
-        request: TurnRequest;
-        project(result: Extract<TurnResult, { kind: "ok" }>): TurnProjection;
+    turns?: ({ request: TurnRequest } | { analysis: DetectedRoute; view: VerifiedPcm }) & {
+        /** Omit for anonymous sampling only. A mapping must be calibrated independently. */
+        project?(result: Extract<TurnResult, { kind: "ok" }>): TurnProjection;
     };
 }
 
@@ -40,6 +43,9 @@ export class MeetingEngine {
         const { parts } = this.mode;
         this.sampler = meetingParts.sample.create(parts.sample);
         this.diarizer = meetingParts.diarize.create(parts.diarize);
+        if (this.diarizer.id !== parts.diarize) {
+            throw new Error("Diarizer factory does not match the selected mode");
+        }
         this.clock = meetingParts.clock.create(parts.clock);
         if (this.sampler.id !== parts.sample) {
             throw new Error("Sampler factory does not match the selected mode");
@@ -60,6 +66,35 @@ export class MeetingEngine {
 
     fitClock(input: PieceClockInput) {
         return fitPieceClock(this.mode.parts.clock, input);
+    }
+
+    /** Private comparison. Resolve once, then carry each physical excerpt through the selected matcher. */
+    async compareRecording(
+        input: RecordingComparison & {
+            turns: NonNullable<ComparisonInputs["turns"]>;
+            signal?: AbortSignal;
+        }
+    ) {
+        if (this.identity.kind !== "comparison" || this.mode.parts.clock !== input.clock.binding) {
+            throw new Error("A comparison matcher and the selected recording clock are required");
+        }
+        const matcher = new RecordingMatcher({
+            sampler: this.sampler,
+            embed: this.embed,
+            matcher: this.identity.matcher,
+        });
+        const frozen = {
+            pcm: input.pcm,
+            encoder: input.encoder,
+            ...structuredClone({
+                clock: input.clock,
+                lines: input.lines,
+                masks: input.masks,
+                evidence: input.evidence,
+            }),
+        };
+        const route = await this.resolveRoute(input.turns, input.signal);
+        return matcher.compare(frozen, route, input.signal);
     }
 
     match(request: IdentityRequest) {
@@ -87,16 +122,31 @@ export class MeetingEngine {
     voiceReader({
         sound,
         evidence,
+        route,
         signal,
     }: {
         sound: MeetingSound;
         evidence: SamplingEvidence;
+        route?: DetectedRoute;
         signal?: AbortSignal;
     }) {
+        if (route ? route.backend !== this.diarizer.id : this.diarizer.needsProjection) {
+            throw new Error("Missing detection for the selected backend");
+        }
         return readSampledSeatLines({
             sound,
             signal,
-            sampling: { ...evidence, sampler: this.sampler, embed: this.embed, clock: this.mode.parts.clock },
+            sampling: {
+                sampler: this.sampler,
+                embed: this.embed,
+                clock: this.mode.parts.clock,
+                encoder: evidence.encoder,
+                onWindows: evidence.onWindows?.bind(evidence),
+                async requestFor(line, slice) {
+                    const row = await evidence.requestFor(line, slice);
+                    return route && row ? { ...row, input: route.bind(row.input) } : row;
+                },
+            },
         });
     }
 
@@ -123,15 +173,18 @@ export class MeetingEngine {
         return learningSnapshot({ ...input, policy: this.mode.parts.learn });
     }
 
-    async projection({ input, signal }: { input: ComparisonInputs["turns"]; signal?: AbortSignal }) {
-        if (!input) {
-            return undefined;
+    async resolveRoute(input: NonNullable<ComparisonInputs["turns"]>, signal?: AbortSignal) {
+        signal?.throwIfAborted();
+        if ("request" in input) {
+            return this.detectRoute({ request: input.request, signal });
         }
-        const signals = [signal, input.request.signal].filter((s): s is AbortSignal => s !== undefined);
-        const result = await this.diarizer.detect({ ...input.request, signal: AbortSignal.any(signals) });
-        if (result.kind !== "ok") {
-            throw new Error(`Turn comparison unavailable: ${result.reason}`);
+        if (input.analysis.backend !== this.diarizer.id) {
+            throw new Error("Analysis belongs to another diarizer");
         }
-        return input.project(result);
+        return input.analysis.view(input.view);
+    }
+
+    detectRoute({ request, signal }: { request: TurnRequest; signal?: AbortSignal }) {
+        return DetectedRoute.detect(this.diarizer, request, signal);
     }
 }

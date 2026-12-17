@@ -296,6 +296,7 @@ type VoiceDoors = {
 
 /** The meetings toolset's global, as the meetings tests call it. */
 interface MeetingsHandle {
+    finish(input: { ref: string; intent: string; signal?: AbortSignal }): Promise<MeetingsResult<"meeting.finish">>;
     dictionary: { test(input: unknown): Promise<unknown> };
     confirmRelayed(input: unknown): Promise<unknown>;
     roomDevices(input?: unknown): Promise<unknown>;
@@ -486,6 +487,8 @@ describe("toolset method names", () => {
             list: { scope },
             samples: { scope, person },
             quality: { person },
+            corrections: { meeting: "fixture" },
+            withdraw: { meeting: "fixture", item: "i1", key: "a".repeat(64) },
             play: { id, person },
             move: { id, person, to: { name: "Wren Example" } },
             reject: { id, person, reason: "wrong-person" },
@@ -499,6 +502,8 @@ describe("toolset method names", () => {
             ["list", "voices.list", () => voices.list(inputs.list)],
             ["samples", "voices.list", () => voices.samples(inputs.samples)],
             ["quality", "voices.quality", () => voices.quality(inputs.quality)],
+            ["corrections", "voices.corrections", () => voices.corrections(inputs.corrections)],
+            ["withdraw", "voices.withdraw", () => voices.withdraw(inputs.withdraw)],
             ["play", "voices.sample", () => voices.play({ ...inputs.play, start: false })],
             ["move", "voices.move", () => voices.move(inputs.move)],
             ["reject", "voices.reject", () => voices.reject(inputs.reject)],
@@ -512,7 +517,8 @@ describe("toolset method names", () => {
         try {
             for (const [name, rpc, invoke] of cases) {
                 const help = describeMethod([api], `meetings.voices.${name}`);
-                expect(help).toContain(name === "list" ? "meetings voices" : `meetings voices ${name}`);
+                const command = name === "withdraw" ? "corrections" : name;
+                expect(help).toContain(name === "list" ? "meetings voices" : `meetings voices ${command}`);
                 call.mockClear();
                 await expect(invoke()).rejects.toThrow("service refusal");
                 expect(call.mock.calls).toEqual([[rpc, inputs[name]]]);
@@ -4215,4 +4221,27 @@ test("real Meetings toolset preview, save, confirm and reopen affect the same ad
     await target.check(true);
     expect((await call.items.reopen({ ids: ["i1"], token: confirmation.token })).reopened).toEqual(["i1"]);
     await target.check();
+});
+
+test("Meetings finish uses the same service result and forwards REPL cancellation", async () => {
+    const meetings = await loadMeetings();
+    using _guard = isolatedRoutes();
+    const store = new MeetingStore();
+    const record = await store.create(
+        { title: "Notes without source", start: "2026-02-02T10:00:00Z", createdBy: "new", project: "orchard" },
+        { command: "new", change: "fixture" }
+    );
+    const before = readFileSync(store.path(record.id));
+    const params = { ref: record.id, intent: "notes-without-source" };
+    const { InProcessMeetingsClient } = await import("@app/meetings/lib/service/client");
+    const direct = new InProcessMeetingsClient({ deps: { store: () => store } });
+    try {
+        await expect(meetings.finish({ ...params, signal: AbortSignal.abort() })).rejects.toThrow(/cancelled/i);
+        const reply = await meetings.finish(params);
+        expect(reply).toMatchObject({ ...params, mode: "automatic", status: "partial", committed: false });
+        expect(await direct.call("meeting.finish", params)).toEqual(reply);
+        expect(readFileSync(store.path(record.id))).toEqual(before);
+    } finally {
+        direct.close();
+    }
 });

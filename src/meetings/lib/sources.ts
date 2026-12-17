@@ -150,6 +150,38 @@ export async function linkedSource(
     };
 }
 
+/** A saved answer always wins during local completion. No provider dictionary or live evidence calls. */
+export async function localCompletionSource(record: MeetingRecord, store: MeetingStore): Promise<LinkedSource> {
+    const folder = store.folder(record.id);
+    const ref = record.join ? ownedJoinedCopy(record, store)?.ref : sourceRefOf(record);
+    if (ref && isMeetingSourceId(ref.sourceId)) {
+        const base = copyOnlySource(ref.sourceId, folder, ref.sourceMeetingId);
+        if (base) {
+            // The provider declares the physical layout. Reading the declaration opens no provider data.
+            const sourceLayout = (await meetingSource(ref.sourceId).catch(() => undefined))?.sourceLayout;
+            return { source: { ...base, sourceLayout }, sourceMeetingId: ref.sourceMeetingId };
+        }
+    }
+    if (record.join) {
+        throw uncopiedJoin(record, store);
+    }
+    const { source, sourceMeetingId } = await linkedSource(record);
+    return {
+        sourceMeetingId,
+        source: copyBackedSource(
+            {
+                ...source,
+                load: (id) => source.load(id, { remote: false }),
+                recordingClock: (id) => source.recordingClock(id, { remote: false }),
+                evidence: async () => null,
+                dictionary: async () => [],
+            },
+            folder,
+            { save: false }
+        ),
+    };
+}
+
 /** The source behind the copy kept in `folder`; the copy alone when the running code cannot open the source. */
 async function backedSource(ref: SourceRef, folder: string, options: { save?: boolean }): Promise<TranscriptSource> {
     try {

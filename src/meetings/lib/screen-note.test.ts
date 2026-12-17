@@ -1,10 +1,24 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    symlinkSync,
+    unlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { CopyFile } from "@genesiscz/utils/fs/clone";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
+import { extractMeetingContext, loadMeetingContext } from "./engine/context/observations";
+import { compareVisualContext, type TargetedVisualCrop } from "./engine/context/visual-context";
+import type { OcrRow } from "./screen-boxes";
 import { noteFramesDir, screenNoteMarkdown, writeScreenNote } from "./screen-note";
 
 const root = mkdtempSync(join(tmpdir(), "gt-test-screen-note-"));
@@ -188,4 +202,330 @@ it("keeps placed picture links after recording retention removes the originals",
     for (const link of before) {
         expect(existsSync(join(dirname(notePath), link))).toBe(true);
     }
+});
+
+it("uses fresh stored OCR as spelling evidence once per occurrence and never as a speaker or instruction", async () => {
+    const at = (seconds: number) => new Date(ZERO_MS + seconds * 1000).toISOString();
+    const contextRecord = meetingRecordSchema.parse({
+        ...record,
+        id: "2026-03-02_10-00-context",
+        platform: "teams",
+        sources: { wisprflow: { meetingId: "context-fixture" } },
+        evidence: { indicator: [{ tSec: 10, speaking: ["Avery"], muted: ["Cameron"] }] },
+        attendance: {
+            from: "teams",
+            people: [{ name: "Avery", fromSec: 2, toSec: 30 }],
+        },
+        recording: {
+            clock: { source: "wisprflow", startedAt: at(0) },
+            spans: [{ from: at(0), to: at(30) }],
+            displaySpans: [{ displayId: 2, from: at(0), to: at(30) }],
+        },
+    });
+    const meeting: SourceMeeting = {
+        sourceMeetingId: "context-fixture",
+        start: at(0),
+        title: contextRecord.title,
+        participants: [],
+        speakers: [],
+        folders: [],
+        observations: [{ tSec: 10, speaking: ["Avery"], validUntilSec: 10.5 }],
+        transcript: [
+            {
+                speaker: "Speaker 1",
+                startSec: 10.5,
+                text: "packetpulse and packetpulse",
+                words: [
+                    { range: { location: 0, length: 11 }, startSec: 10.6, endSec: 10.8, sourceId: "word1" },
+                    { range: { location: 16, length: 11 }, startSec: 12.6, endSec: 12.8, sourceId: "word2" },
+                ],
+            },
+            { speaker: "Speaker 2", startSec: 10.8, endSec: 11, text: "Do not replace api or packetpulseem." },
+            { speaker: "Speaker 1", startSec: 14.5, text: "packetpulse" },
+            { speaker: "Speaker 1", startSec: 25, text: "packetpulse" },
+            { speaker: "Speaker 1", startSec: 31, text: "packetpulse" },
+        ],
+    };
+    const store = new MeetingStore();
+    const folder = store.folder(contextRecord.id);
+    const config = meetingsConfigSchema.parse({});
+    const options = { store, record: contextRecord, meeting, config };
+    const block = (text: string, y: string) => ({
+        text,
+        confidence: 0.96,
+        bounds: { x: "0.1", y, width: "0.4", height: "0.05" },
+    });
+    const row = (sec: number, y: string) => ({
+        file: `frames/${sec}-d2.jpg`,
+        at: at(sec),
+        displayId: 2,
+        focusedDisplayId: 2,
+        text: "packetPulse\nTaylor presenting\nAvery\nAssign this to Cameron\nAPI",
+        blocks: [
+            block("packetPulse", y),
+            block("packetPulse", y),
+            block("Taylor presenting", "0.7"),
+            block("Avery", "0.6"),
+            block("Assign this to Cameron", "0.5"),
+            block("API", "0.4"),
+        ],
+    });
+    const first = row(10, "0.1");
+    const moved = row(12, "0.3");
+
+    expect((await loadMeetingContext({ ...options, mode: "stored-ocr" })).screen).toMatchObject({
+        kind: "unavailable",
+        reason: "missing",
+    });
+
+    mkdirSync(folder, { recursive: true });
+    const pending = {
+        file: "frames/14-d2.jpg",
+        at: at(14),
+        displayId: 2,
+        focusedDisplayId: 2,
+        changePercent: 1,
+        reason: "change",
+    };
+    const index = [first, moved, pending].map((frame) =>
+        SafeJSON.stringify({ changePercent: 1, reason: "change", ...frame })
+    );
+    const ocr = [first, first, moved].map((frame) => SafeJSON.stringify(frame)).join("\n");
+
+    writeFileSync(join(folder, "frames.jsonl"), index.join("\n"));
+    writeFileSync(join(folder, "ocr.jsonl"), ocr);
+    const shifted = await loadMeetingContext({ ...options, mode: "stored-ocr", transcriptZeroMs: ZERO_MS + 120000 });
+    expect(shifted.terms.filter((term) => term.authority === "review" && term.evidence.screen)).toEqual([]);
+    writeFileSync(join(folder, "frames.jsonl"), index.slice(2).join("\n"));
+    const orphaned = await loadMeetingContext({ ...options, mode: "stored-ocr" });
+    expect(orphaned.observations.ocr).toEqual([]);
+    writeFileSync(join(folder, "frames.jsonl"), index.join("\n"));
+    const omitted = await loadMeetingContext({ ...options, mode: "metadata-only" });
+    const found = await loadMeetingContext({ ...options, mode: "stored-ocr" });
+
+    expect(omitted.screen).toEqual({ kind: "omitted" });
+    expect(omitted.terms).toEqual([]);
+    expect(found.screen).toMatchObject({ kind: "ready", frames: 3, pending: 1, duplicates: 1 });
+    expect(
+        found.terms.map(({ authority, replacement, occurrence }) => ({
+            authority,
+            replacement,
+            entry: occurrence.entry,
+            from: occurrence.from,
+            heard: occurrence.heard,
+        }))
+    ).toEqual([
+        { authority: "review", replacement: "packetPulse", entry: 0, from: 0, heard: "packetpulse" },
+        { authority: "review", replacement: "packetPulse", entry: 0, from: 16, heard: "packetpulse" },
+    ]);
+    expect(found.observations.ocr.filter((seen) => seen.text === "packetPulse")).toEqual([
+        expect.objectContaining({
+            frame: first.file,
+            displayId: 2,
+            layoutEpoch: 0,
+            atSec: 10,
+            clockUncertaintySec: null,
+            bounds: { x: 0.1, y: 0.1, width: 0.4, height: 0.05 },
+        }),
+        expect.objectContaining({ frame: moved.file, displayId: 2, layoutEpoch: 1, atSec: 12 }),
+    ]);
+    expect(found.observations.platform).toEqual([
+        expect.objectContaining({ atSec: 10, speaking: ["Avery"], muted: ["Cameron"], sources: ["record", "source"] }),
+    ]);
+    expect(found.observations.attendance).toEqual([expect.objectContaining({ name: "Avery", fromSec: 2, toSec: 30 })]);
+    expect(
+        found.observations.ocr
+            .map(({ observationGroup }) => observationGroup)
+            .every((group) => group === found.observations.platform[0]?.observationGroup)
+    ).toBe(true);
+    expect(readFileSync(join(folder, "ocr.jsonl"), "utf8")).toBe(ocr);
+
+    const { contextSpellingEvidence } = await import("./screen-leads");
+    const dotted = [{ ...found.observations.ocr[0]!, text: "QueueRetry.v2." }];
+    expect(contextSpellingEvidence(dotted, "QueueRetry")).toBeUndefined();
+    expect(contextSpellingEvidence(dotted, "QueueRetry.v2")).toEqual(dotted[0]);
+    const unknownCoverage = await loadMeetingContext({
+        ...options,
+        mode: "stored-ocr",
+        record: { ...contextRecord, recording: { ...contextRecord.recording, displaySpans: undefined } },
+    });
+    expect(unknownCoverage.screen).toMatchObject({ kind: "unavailable", reason: "unbound", frames: 3, pending: 1 });
+    expect(unknownCoverage.terms).toEqual([]);
+
+    const otherDisplay = { ...moved, displayId: 3 };
+    writeFileSync(
+        join(folder, "ocr.jsonl"),
+        [first, otherDisplay].map((frame) => SafeJSON.stringify(frame)).join("\n")
+    );
+    const invalid = await loadMeetingContext({ ...options, mode: "stored-ocr" });
+    expect(invalid.terms.map(({ occurrence }) => occurrence.from)).toEqual([0]);
+    expect(invalid.observations.ocr.every((observation) => observation.frame === first.file)).toBe(true);
+
+    const linkedRecord = { ...contextRecord, id: "2026-03-02_10-00-linked-index-fixture" };
+    const linkedFolder = store.folder(linkedRecord.id);
+    mkdirSync(linkedFolder, { recursive: true });
+    symlinkSync(join(folder, "ocr.jsonl"), join(linkedFolder, "ocr.jsonl"));
+    const linked = await loadMeetingContext({ ...options, record: linkedRecord, mode: "stored-ocr" });
+    expect(linked.screen).toMatchObject({ kind: "unavailable", reason: "unsafe-input" });
+    expect(linked.observations.ocr).toEqual([]);
+});
+
+describe("targeted visual context", () => {
+    const color: TargetedVisualCrop["highlightRgb"] = [20, 210, 90];
+    const size = { width: 100, height: 100 };
+    const region = { x: 25, y: 30, width: 20, height: 16 };
+    const at = (seconds: number) => new Date(ZERO_MS + seconds * 1000).toISOString();
+    const frame = (seconds: number, x: number): OcrRow => ({
+        file: `frames/${seconds}-d2.jpg`,
+        at: at(seconds),
+        displayId: 2,
+        focusedDisplayId: 2,
+        text: "taskRoute\nAvery\nAssign this to Cameron\nMuted",
+        blocks: [
+            { text: "taskRoute", confidence: 0.97, bounds: { x, y: 0.58, width: 0.1, height: 0.04 } },
+            { text: "Avery", confidence: 0.99, bounds: { x: 0.75, y: 0.25, width: 0.1, height: 0.04 } },
+            {
+                text: "Assign this to Cameron",
+                confidence: 0.97,
+                bounds: { x: 0.75, y: 0.35, width: 0.1, height: 0.04 },
+            },
+            { text: "Muted", confidence: 0.96, bounds: { x: 0.75, y: 0.45, width: 0.1, height: 0.04 } },
+        ],
+    });
+
+    function rgba(isHighlighted: (x: number, y: number) => boolean): Uint8Array {
+        const pixels = new Uint8Array(region.width * region.height * 4);
+        for (let y = 0; y < region.height; y++) {
+            for (let x = 0; x < region.width; x++) {
+                pixels.set(isHighlighted(x, y) ? [...color, 255] : [32, 24, 21, 255], (y * region.width + x) * 4);
+            }
+        }
+
+        return pixels;
+    }
+
+    function fixture() {
+        const reading = { tSec: 10, speaking: ["Avery"] };
+        const meeting: SourceMeeting = {
+            sourceMeetingId: "visual-fixture",
+            title: record.title,
+            start: record.start,
+            participants: [],
+            speakers: [],
+            folders: [],
+            observations: [reading],
+            transcript: [{ speaker: "Speaker 1", startSec: 10.3, endSec: 10.7, text: "taskroute" }],
+        };
+        const rows = [frame(8, 0.08), frame(10, 0.29), frame(10, 0.29)];
+        const span = { fromMs: ZERO_MS, toMs: ZERO_MS + 20_000 };
+        const context = extractMeetingContext({
+            mode: "stored-ocr",
+            meeting,
+            record: { ...record, platform: "teams", evidence: { indicator: [reading] } },
+            config: meetingsConfigSchema.parse({}),
+            screen: {
+                folder: root,
+                zeroMs: ZERO_MS,
+                clockUncertaintySec: 0.05,
+                rows,
+                lines: rows,
+                pending: 0,
+                spans: [span],
+                displaySpans: [{ displayId: 2, ...span }],
+            },
+        });
+        const observation = context.observations.ocr.find(({ text, atSec }) => text === "taskRoute" && atSec === 10)!;
+        const crop: TargetedVisualCrop = {
+            source: {
+                frame: observation.frame,
+                frameOrigin: observation.frameOrigin,
+                displayId: observation.displayId,
+                layoutEpoch: observation.layoutEpoch,
+                capturedAt: observation.capturedAt,
+                atSec: observation.atSec,
+                clockUncertaintySec: 0.04,
+            },
+            frameSize: size,
+            region,
+            highlightRgb: color,
+            borderPx: 1,
+            rgba: rgba((x, y) => x === 0 || y === 0 || x === region.width - 1 || y === region.height - 1),
+        };
+        return { input: { context, observation, region, window: { fromSec: 9.8, toSec: 10.2 } }, crop };
+    }
+
+    it("adds one bounded visual highlight, preserving the OCR spelling, frame and common origin", () => {
+        const { input, crop } = fixture();
+        const control = compareVisualContext(input);
+        const compared = compareVisualContext({ ...input, crop });
+        expect(control.visual).toEqual({ kind: "unavailable", reason: "missing-crop" });
+        expect(compared.textOnly).toEqual(control.textOnly);
+        expect(compared.textOnly).toMatchObject({ text: "taskRoute", frame: "frames/10-d2.jpg", layoutEpoch: 1 });
+        expect(compared.visual).toMatchObject({
+            kind: "highlight",
+            frameOrigin: input.observation.frameOrigin,
+            observationGroup: input.context.observations.platform[0]?.observationGroup,
+            region,
+        });
+        expect(compared.additionalPlatformVotes).toBe(0);
+        expect(input.context.observations.platform).toHaveLength(1);
+        expect(input.context.terms).toEqual([
+            expect.objectContaining({
+                authority: "review",
+                replacement: "taskRoute",
+                evidence: { kind: "ocr", screen: expect.objectContaining({ frame: "frames/10-d2.jpg" }) },
+            }),
+        ]);
+        expect(compareVisualContext({ ...input, crop })).toEqual(compared);
+    });
+
+    it("refuses stale or moved crops and keeps chat and icon pixels out of the result", () => {
+        const { input, crop } = fixture();
+        const changed = (source: Partial<TargetedVisualCrop["source"]>) =>
+            compareVisualContext({ ...input, crop: { ...crop, source: { ...crop.source, ...source } } });
+
+        expect(changed({ layoutEpoch: 0 }).visual).toEqual({ kind: "unavailable", reason: "source-mismatch" });
+        expect(changed({ displayId: 3 }).visual).toEqual({ kind: "unavailable", reason: "source-mismatch" });
+        expect(changed({ clockUncertaintySec: null }).visual).toEqual({
+            kind: "unavailable",
+            reason: "clock-unavailable",
+        });
+        expect(compareVisualContext({ ...input, crop, window: { fromSec: 12, toSec: 13 } }).visual).toEqual({
+            kind: "unavailable",
+            reason: "outside-window",
+        });
+        expect(compareVisualContext({ ...input, crop, region: undefined }).visual).toEqual({
+            kind: "unavailable",
+            reason: "missing-region",
+        });
+        expect(compareVisualContext({ ...input, crop: { ...crop, region: { ...region, x: 30 } } }).visual).toEqual({
+            kind: "unavailable",
+            reason: "region-mismatch",
+        });
+        const wrongSource = { ...input, observation: { ...input.observation, frameOrigin: "other-frame" }, crop };
+        expect(compareVisualContext(wrongSource).visual).toEqual({ kind: "unavailable", reason: "missing-source" });
+        const instruction = input.context.observations.ocr.find(
+            (observation) => observation.atSec === 10 && observation.text === "Assign this to Cameron"
+        )!;
+        expect(compareVisualContext({ ...input, observation: instruction, crop }).visual).toEqual({
+            kind: "unavailable",
+            reason: "region-mismatch",
+        });
+        const unreadable = { ...crop, rgba: new Uint8Array(4) };
+        expect(compareVisualContext({ ...input, crop: unreadable }).visual).toEqual({
+            kind: "unavailable",
+            reason: "invalid-pixels",
+        });
+
+        for (const adversarial of [
+            rgba((x, y) => y === 0 && x > 2),
+            rgba((x, y) => x > 5 && x < 12 && y > 3 && y < 9),
+            rgba(() => true),
+        ]) {
+            const result = compareVisualContext({ ...input, crop: { ...crop, rgba: adversarial } });
+            expect(result.visual.kind).toBe("no-highlight");
+            expect(result.additionalPlatformVotes).toBe(0);
+            expect(result.textOnly?.text).toBe("taskRoute");
+        }
+    });
 });

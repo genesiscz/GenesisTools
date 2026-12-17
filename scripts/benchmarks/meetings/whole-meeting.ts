@@ -1,0 +1,268 @@
+import assert from "node:assert/strict";
+import { copyFileSync, lstatSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { env } from "@genesiscz/utils/env";
+import { sha256File } from "@genesiscz/utils/fs/hash";
+import { sha256Json } from "@genesiscz/utils/hash";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { readEchoCache } from "@genesiscz/utils/meetings/echo";
+import { nameKey } from "@genesiscz/utils/meetings/people";
+import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
+import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { z } from "zod";
+import type { ModeName } from "../../../src/meetings/lib/engine/modes";
+import { finishMeeting } from "../../../src/meetings/lib/finish";
+import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
+import { readSourceCopy } from "../../../src/meetings/lib/source-copy";
+import { localCompletionSource, sourceRefOf } from "../../../src/meetings/lib/sources";
+import { applySuggestionChanges, SUGGEST_RULES } from "../../../src/meetings/lib/suggest";
+import { previewSuggestions } from "../../../src/meetings/lib/suggest-run";
+import { observeCall } from "../../../src/meetings/lib/testing/behavior-driver";
+import { readJson, writeReceipt } from "./regression-inputs";
+
+const files = [
+    "meeting.json",
+    "source-copy/meeting.json",
+    "source-copy/evidence.json",
+    "source-copy/clock.json",
+    "recording.ogg",
+    "frames.jsonl",
+    "ocr.jsonl",
+    "energy.bin",
+    "echo.json",
+] as const;
+const manifest = z.strictObject({
+    version: z.literal(1),
+    role: z.literal("unreviewed-copy"),
+    files: z.record(z.enum(files), z.string().regex(/^[a-f0-9]{64}$/)),
+});
+
+function verify(folder: string, file: string, digest: string) {
+    const target = join(folder, file);
+    const stat = lstatSync(target);
+    if (!stat.isFile() || stat.nlink !== 1 || realpathSync(target) !== target || sha256File(target) !== digest) {
+        throw new Error("Missing, shared, linked or altered replay input");
+    }
+}
+
+/** Copy a closed allowlist into a new private home. No files discovered by a source record path are opened. */
+export function stageCase(folder: string, scratch: string) {
+    const pin = manifest.parse(readJson(join(folder, "manifest.json")));
+    const data = join(scratch, "case");
+    mkdirSync(join(data, "source-copy"), { recursive: true, mode: 0o700 });
+    for (const file of files) {
+        verify(folder, file, pin.files[file]);
+        copyFileSync(join(folder, file), join(data, file));
+        verify(data, file, pin.files[file]);
+    }
+    writeReceipt(join(data, "manifest.json"), pin);
+    return sha256Json(pin);
+}
+
+export async function replayWhole(scratch: string, mode: ModeName) {
+    const data = join(scratch, "case");
+    const pin = manifest.parse(readJson(join(data, "manifest.json")));
+    const input = sha256Json(pin);
+    for (const file of files) {
+        verify(data, file, pin.files[file]);
+    }
+    const original = meetingRecordSchema.parse(readJson(join(data, "meeting.json")));
+    const ref = sourceRefOf(original);
+    const audio = ref && original.audio?.sources[ref.sourceId];
+    if (
+        !ref ||
+        !audio ||
+        audio.pieces ||
+        original.join ||
+        original.items.length ||
+        original.project ||
+        Object.keys(original.speakers.labels).length ||
+        original.speakers.assignments?.length ||
+        audio.sourceMeetingId !== ref.sourceMeetingId ||
+        audio.sha256 !== pin.files["recording.ogg"]
+    ) {
+        throw new Error("Expected one unscored recording without enrollment, answers or prior assignments");
+    }
+    for (const part of ["meeting", "evidence", "clock"] as const) {
+        const saved = readSourceCopy(data, part, ref);
+        assert.ok(saved?.value && saved.sha256 === sha256Json(saved.value), "Source copy mismatch");
+    }
+    const store = new MeetingStore();
+    assert.equal(realpathSync(env.tools.getHome()), join(scratch, "store"));
+    assert.equal(store.root, genesisToolsDirIn(join(scratch, "store"), "meetings"));
+    const id = "unreviewed";
+    const dir = store.folder(id);
+    mkdirSync(join(dir, "source-copy"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(dir, "evidence"), { mode: 0o700 });
+    for (const file of [
+        "source-copy/meeting.json",
+        "source-copy/evidence.json",
+        "source-copy/clock.json",
+        "frames.jsonl",
+        "ocr.jsonl",
+    ]) {
+        copyFileSync(join(data, file), join(dir, file));
+    }
+    const path = join(data, "recording.ogg");
+    const stat = statSync(path);
+    assert.equal(stat.size, audio.bytes);
+    const record = meetingRecordSchema.parse({
+        ...original,
+        id,
+        context: [],
+        history: [],
+        assign: undefined,
+        recording: original.recording && { ...original.recording, framesDir: undefined, audio: undefined },
+        audio: { sources: { [ref.sourceId]: { ...audio, path } } },
+    });
+    writeFileSync(store.path(id), SafeJSON.stringify(record), { mode: 0o600, flag: "wx" });
+    copyFileSync(join(data, "energy.bin"), join(dir, "evidence", "energy.bin"));
+    // The exported cache must identify the original media, including its original file stamp.
+    const echo = z
+        .object({ source: z.string() })
+        .passthrough()
+        .parse(readJson(join(data, "echo.json")));
+    const [originalPath, bytes, originalStamp] = z
+        .tuple([z.string(), z.number(), z.number()])
+        .parse(SafeJSON.parse(echo.source, { strict: true }));
+    assert.equal(originalPath, audio.path);
+    assert.equal(bytes, stat.size);
+    assert.ok(originalStamp > 0);
+    const cachePath = join(dir, "evidence", "echo.json");
+    writeReceipt(cachePath, { ...echo, source: SafeJSON.stringify([path, stat.size, stat.mtimeMs]) });
+    const layout = record.evidence?.channels?.layout;
+    assert.ok(layout && layout !== "unknown" && (await readEchoCache({ cachePath, audioPath: path, layout })));
+    const start = performance.now();
+    const before = store.read(id)!;
+    const linked = await localCompletionSource(before, store);
+    const opened = OpenedMeeting.of(store, before, linked);
+    const source = await opened.meeting();
+    const seconds = (Date.parse(source.end ?? "") - Date.parse(source.start)) / 1000;
+    assert.ok(seconds > 0 && source.transcript.length);
+    assert.equal((await opened.energy()).calibration?.layout, layout);
+    const initial = await observeCall({ store, record: before, linked });
+    assert.ok(!initial.receipts.length && !initial.samples.length && !initial.questions.length);
+    let status: string = "planned";
+    let packet: number | undefined;
+    let documentBytes: number | undefined;
+    let warnings: readonly string[];
+    if (mode === "automatic" || mode === "three-pass") {
+        const params = { ref: id, mode, intent: crypto.randomUUID() };
+        const result = await finishMeeting(params, { store });
+        status = result.status;
+        warnings = result.reasons;
+        if (result.status === "review") {
+            assert.ok(mode === "three-pass" && result.packet && !result.committed);
+            packet = result.packet.targets.length;
+            assert.deepEqual(store.read(id), before);
+        } else {
+            assert.ok(result.document && result.committed, "No local publication");
+            assert.equal(sha256File(result.document.path), result.document.digest);
+            documentBytes = statSync(result.document.path).size;
+        }
+        assert.deepEqual(await finishMeeting(params, { store }), result);
+    } else {
+        const result = await previewSuggestions({
+            store,
+            record: before,
+            opened,
+            mode,
+            rules: [...SUGGEST_RULES],
+            wordCheck: "off",
+        });
+        warnings = result.warnings;
+        assert.deepEqual(store.read(id), before);
+        await store.update(id, { command: "suggest", change: "Isolated replay" }, (draft) =>
+            applySuggestionChanges(draft, result.changes)
+        );
+    }
+    const reopened = new MeetingStore();
+    const saved = reopened.read(id)!;
+    const observed = await observeCall({ store: reopened, record: saved, linked });
+    assert.equal(initial.library, observed.library);
+    assert.deepEqual(observed.receipts, []);
+    // Suggested spellings can legitimately change the preview. Neither these suggestions nor
+    // blocked speaker decisions can rewrite a source word in the confirmed-only document reader.
+    const committed = await observeCall({ store: reopened, record: saved, linked, withSuggested: false });
+    assert.equal(
+        sha256Json(initial.lines.map((l) => l.text)),
+        sha256Json(committed.lines.map((l) => l.text)),
+        "Published source words changed"
+    );
+    assert.equal(initial.lines.length, observed.lines.length);
+    for (const file of ["source-copy/meeting.json", "source-copy/evidence.json", "source-copy/clock.json"] as const) {
+        verify(dir, file, pin.files[file]);
+    }
+    const proposedEdits = observed.lines.filter((l, i) => l.text !== initial.lines[i]?.text).length;
+    assert.equal(sha256File(path), audio.sha256);
+    const open = observed.questions.filter((q) => q.state === "suggested");
+    const count = (kind: string) => observed.lines.filter((l) => l.disposition === kind).length;
+    // Roster ordinals stay within this case. No label, excerpt, transcript or
+    // stable cross-meeting identifier crosses the process boundary.
+    const roster = record.participants.map((p) => nameKey(p.name));
+    const requested = new Set(open.flatMap((q) => q.targets));
+    const lines = new TranscriptLines(source.transcript);
+    const asked = saved.items.filter((item) => item.kind === "speaker-range" && requested.has(item.id));
+    const observations =
+        packet === undefined
+            ? observed.lines.map((row, index) => {
+                  const slot = row.disposition === "supported" && row.name ? roster.indexOf(nameKey(row.name)) : -1;
+                  const assigned = slot >= 0 && roster.lastIndexOf(roster[slot]!) === slot ? slot : null;
+                  return {
+                      index,
+                      from: row.from ?? null,
+                      to: row.to ?? lines.span(index)?.toSec ?? null,
+                      band: row.disposition,
+                      assigned,
+                      requested:
+                          row.evidenceRefs.some((id) => requested.has(id)) ||
+                          asked.some(
+                              (item) =>
+                                  item.kind === "speaker-range" &&
+                                  row.from !== undefined &&
+                                  item.label === source.transcript[index]?.speaker &&
+                                  row.from >= item.fromSec &&
+                                  row.from <= item.toSec
+                          ),
+                  };
+              })
+            : [];
+    const usage = process.resourceUsage();
+    return {
+        version: 1,
+        observations,
+        rosterSize: roster.length,
+        input,
+        mode,
+        seconds,
+        sourceLines: source.transcript.length,
+        status,
+        packet,
+        documentBytes,
+        published: Boolean(documentBytes),
+        unchangedAudio: true,
+        proposedEdits,
+        learned: 0,
+        correctness: "unscored",
+        ...(packet === undefined
+            ? {
+                  openQuestions: open.length,
+                  perHour: (open.length * 3600) / seconds,
+                  targets: new Set(open.flatMap((q) => q.targets)).size,
+                  supported: count("supported"),
+                  confirmed: count("confirmed"),
+                  guessed: count("guess"),
+                  mixed: count("mixed"),
+                  unresolved: count("unknown"),
+                  source: count("source"),
+                  terms: observed.terms.length,
+              }
+            : {}),
+        warnings: warnings.length,
+        missingPitch: warnings.some((w) => w.includes("Voice change points unavailable")),
+        elapsedMs: performance.now() - start,
+        cpuMicros: usage.userCPUTime + usage.systemCPUTime,
+        maxRSS: usage.maxRSS,
+    };
+}

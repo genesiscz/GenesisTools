@@ -149,7 +149,7 @@ export function extractMeetingContext(input: MeetingContextInput): MeetingContex
 
 /** Read the two local capture indexes. Non-regular inputs, unverified clocks and missing files have explicit states. */
 export async function loadMeetingContext(
-    input: Omit<MeetingContextInput, "screen"> & { store: MeetingStore }
+    input: Omit<MeetingContextInput, "screen"> & { store: MeetingStore; transcriptZeroMs?: number }
 ): Promise<MeetingContextResult> {
     const { record, meeting, store } = input;
     const fallback = () => extractMeetingContext(input);
@@ -197,7 +197,12 @@ export async function loadMeetingContext(
 
         return extractMeetingContext({
             ...input,
-            screen: readScreenRecord({ store, record, zeroMs: Date.parse(clock.startedAt), savedOnly: true }),
+            screen: readScreenRecord({
+                store,
+                record,
+                zeroMs: input.transcriptZeroMs ?? Date.parse(clock.startedAt),
+                savedOnly: true,
+            }),
         });
     } catch (_error) {
         return without("unreadable");

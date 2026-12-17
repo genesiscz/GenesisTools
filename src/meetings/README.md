@@ -91,11 +91,180 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `screen <meeting> --timeline --frame <file> [--json]` | One frame of that timeline (its file as the timeline names it), with its changed lines and every line |
 | `record cost [--json]` | The CPU each capture choice costs: 368.6 ms per kept frame (the meetings-ocr bench) and the newest recording's frame rate; then the never-capture windows read now (no recording needed), what they cost the screen and what `capture.recorders.native.neverCapture.action` does about them |
 | `record blockers [--quit] [--json]` | The apps that keep a never-capture window on a display (name, bundle id, displays, whether the allow list holds it). `--quit` quits the allow-listed ones now and prints what it quit and what stayed; an app outside `capture.recorders.native.neverCapture.quitApps` is never quit. Exits 1 when the recorder cannot list them, or when `--quit` leaves an allow-listed app running |
+| `finish <meeting> --intent <id> [--mode automatic\|three-pass] [--review <file>] [--json]` | Finish from local evidence and return a recoverable receipt. See [Finishing a meeting](#finishing-a-meeting). REPL: `meetings.finish({ ref, intent, mode?, review? })` |
 | `polish build <file.polished.ts> [--check] [--dry-run] [--force] [--json]` | The polished meeting file: writes `<name>.polished.md` from the authored `export default defineMeetingsPolished({ … })` in the `.ts` and the live records of its parts (each part's corrected transcript with suggestions applied, speaker and term diffs with confidence and evidence, lines per person by band, open questions as `Q<n>`). `[[<token>:MM:SS]]` in authored text plays that part's record. Its fixed phrases come from `languages.<code>.render.polished` of the meeting's language (the file's `language`, default `global.language`); the file's own `phrases` win. The markdown is stamped: a build refuses to overwrite a hand edit (`--force` overwrites), `--check` reports clean, stale, hand-edited or missing and exits 1 unless clean. Never writes the `.ts` or a record. A file outside this repository imports `@genesiscz/utils/meetings/polished` after `tools link install`. REPL: `meetings.polish.build(file, force?)`, `meetings.polish.check(file)` |
 | `polish init --from <draft.json\|polished.md> [--out <file.ts>] [--record <id...>] [--all-links] [--json]` | Writes a NEW `.polished.ts`, once. From a draft polished JSON every draft field becomes a config field or is kept under `extras` and reported. From a polished markdown that has no `.ts` (written by hand), the front matter and the authored sections (intro, glossary, references, summary, any other `##` section) become config fields, its play links `[[<token>:MM:SS]]` tokens, and each section the build writes from the records (participants, transcript, diffs, unresolved, open questions) keeps the markdown's text in `overrides.sections` (`null` for one it does not have), so the first build writes the same body; delete an override to let the records write that section. `--record` names the parts when the front matter (`meeting_records`, `meeting_record`, `record`) and the play links name none. A play link of an older meeting id or another time form (`6:07`) stays as written, so the first build changes no link; `--all-links` makes it a token too when its meeting resolves to a part's record at its label's second, and the first build then rewrites it to the record id. The first build of an unstamped markdown needs `--force`; it drops the front matter keys the config took over (`adopted.frontmatterKeys`, such as `meeting_record`) and writes its own (`meeting_records`). Refuses an existing file. REPL: `meetings.polish.init(from, out?, records?, allLinks?)` |
 | `export <meeting> [--to <folder>] [--dry-run] [--if-edited beside\|refuse\|replace] [--json]` | The polished transcript (md, play links, dictionary, confirmed items) as `<folder>/<meeting id>.md`; the folder is `projects.<p>.export.folder` unless `--to` names one; the same meeting again replaces its file. When the note holds edits that the last export did not write, `--if-edited` decides (default `global.export.ifEdited`, `beside`): `beside` writes the new note as `<meeting id>.export-<local time>.md` next to it, `refuse` writes nothing and exits 1 with `[export-edited]`, `replace` overwrites the edits |
 | `window [meeting] [--place needs\|all\|<project>] [--tab transcript\|screen\|items\|speakers\|context] [--no-focus] [--no-build]` | Open the Meetings window of GenesisTools.app (the `meetings` app part); Settings → Meetings holds its pages. When the installed app lacks the Meetings part, the command builds it first; `--no-build` fails instead and says how to build it |
 | `config show [path] [--json]` (alias `config get`), `config set <path> <json>`, `config unset <path>`, `config edit '[{"path": …, "value": …, "expect": …}, {"path": …, "unset": true}]'` | Read and write one setting; the path is dotted (`global.capture.activeFps`) or a JSON array of keys (`["projects","a.b","labels"]`); a write that would make the config invalid writes nothing. A path that names no setting (`global.capture.activFps`) is refused by `show` and `set` with the closest setting; `unset` still removes such a key. `config edit` makes several changes in one write: all of them, or none when one is refused |
+
+## Finishing a meeting
+
+Run `finish` with a stored meeting ID and a fresh intent ID. Save the IDs so you can repeat the exact command if the reply is lost. The service method `meeting.finish` and the REPL method `meetings.finish` share the same operation and receipt.
+
+```bash
+intent=$(uuidgen)
+tools meetings finish "$meeting" --intent "$intent" --json
+```
+
+Read `status` in the receipt. `complete` gives the local document path, digest and version. `partial` lists unavailable evidence, unresolved work or publication errors in `reasons`. `committed` says whether the meeting changes were saved. `conflict` means the request no longer matches an existing intent, its source, or the document. Resolve the cause before starting a new intent. If an earlier result was edited by hand, retrying that intent preserves the edited file. On cancellation or a lost transport reply, retry with the same intent and inputs to discover what was saved.
+
+For three-pass review, use `--mode three-pass`. When `status` is `review`, use the neutral timed targets in `packet` to collect independent observations. Save only `packetId`, `sourceRevision`, and `observations` to the review JSON. Each observation names a `targetId` and an `answer` such as `{ "kind": "unclear" }`. Submit the file with a new intent because it adds input to the operation. A stale packet must be requested again.
+
+```bash
+tools meetings finish "$meeting" --intent "$(uuidgen)" --mode three-pass --json
+tools meetings finish "$meeting" --intent "$(uuidgen)" --mode three-pass --review review.json --json
+```
+
+The two modes share the same speaker and term proposals. A three-pass response is independent
+evidence. It does not enroll a voice or silently confirm a proposed owner. Both modes use local
+extracts. A missing owner can leave an action unassigned. A screen spelling is a lead until a
+person confirms the exact occurrence. Ordinary `suggest` and manual polishing remain available.
+
+### After a voice correction
+
+Use `tools meetings voices corrections "$meeting" --json` to compare tentative voice suggestions
+with their recorded support. Older items without that evidence are reported as unavailable. A change
+to a compatible rival can make a suggestion stale even when the displayed person has not changed.
+Use the returned comparison key and item ID to withdraw one stale suggestion through the decision journal.
+
+```bash
+tools meetings voices corrections "$meeting" --item "$item" --apply "$key" --json
+```
+
+By default comparisons run on request. The optional
+`global.speakerLabels.voice.prepareCorrectionDrafts` setting prepares private local proposals during
+job discovery and when learning, withdrawal or a voice edit affects an earlier suggestion.
+The running service refreshes drafts without changing a published document. Without the service,
+an explicit comparison still works locally. Reading ignores an outdated draft.
+
+In the REPL, compare with `await meetings.voices.corrections({ meeting })`. A person can choose a
+specific stale suggestion with `const { entry } = await meetings.voices.withdraw({ meeting, item, key })`.
+Keep the returned token to undo that withdrawal with
+`await (await meetings.open(meeting)).items.reopen({ token: entry.token })` or
+`tools meetings reopen "$meeting" --token "$token" --json`.
+
+### Comparing local implementations
+
+On macOS, `bun scripts/benchmarks/meetings/regression.ts whole --case "$copy" --out "$receipt"`
+runs four separate local processes with networking disabled. Use a private, unreviewed copy.
+The [input schema](../../scripts/benchmarks/meetings/whole-meeting.ts) fixes the file list and SHA-256
+of every file. The directory needs a version 1 manifest with role `unreviewed-copy`, a `files` map,
+the unedited record and three source copies, the original recording copied as `recording.ogg`,
+the frame and OCR indexes, and the original energy and echo caches. Each worker writes to its own
+temporary store. No name, transcript, file path or enrollment leaves the worker in the report.
+A three-pass review packet is pending work. An unchanged provider label is not a verified name.
+The comparison measures queue size and coverage. Verifying accuracy requires separate listening.
+
+Add `--audit "$private_rows"` to save a private scoring key with source ordinals, timing, speaker
+bands and roster positions. Keep that key away from the listener. Missing line ends use the same
+next-line playback bounds as the transcript reader. Use `regression.ts adjudicate --audit "$private_rows"
+--answers "$listened" --out "$receipt"` after listening. The [scorer](../../scripts/benchmarks/meetings/whole-score.ts)
+requires the same case digest and exact intervals. An integer answer is a zero-based roster position.
+Other answers are `other`, `multiple`, `unclear` and `wrong-clip`. An unanswered interval remains unscored.
+No answer enters a meeting record or a voice library.
+
+From the repository root, run `bun scripts/benchmarks/meetings/regression.ts self-test` on macOS.
+The harness runs independent private processes, checks known corruptions and never selects a default.
+Run `bun scripts/benchmarks/meetings/regression.ts probe --out "$new_report"` for a controlled
+overlap. The generated signal checks which samples a selector keeps. It cannot establish how well
+a recognizer identifies a person. A missing reference backend is reported as unavailable.
+
+The private probe runs four sampling controls and five [diarizers](lib/engine/diarization/registry.ts).
+`sherpa` uses the installed segmentation and CAM++ files. `sherpa-wespeaker` changes the clustering
+encoder to the local WeSpeaker ResNet34 LM asset. `constrained` checks exclusive CAM++ speech for
+possible joins while retaining the original time boundaries. `frame-aware` uses the native CAM++ turns
+and checks the same segmentation graph for concurrent speech before grouping. It needs the local
+ONNX Runtime binding already present in the shared package store. A missing binding is reported
+as unavailable. No model is downloaded. A frame warning only excludes audio from the exclusive
+sampler. It cannot change a speaker group or supply another identity vote. Compare `detectionChecks` for repeated outputs in reverse order.
+A repeated failure is unavailable. The synthetic timing mask alone is unsuitable for ranking voices.
+
+The [windowed adapter](lib/engine/diarization/WindowedTurns.ts) anchors each 30-second core
+to the recording clock, with ten seconds of context on either side. It uses shared exclusive
+speech to align the anonymous groups of adjacent windows. Silence and uncertain matches cannot
+carry a group across the boundary. Keep this arm experimental. Changing the real audio context
+can still change the clustering even when moving digital silence has no effect.
+
+Use [comparePlacements](../../scripts/benchmarks/meetings/turn-reference.ts) to check stability
+under both changes. Supply the same clock, the common byte-identical physical span and the same
+nonoverlapping target intervals. Compare which pairs belong together within each run. Keep lost
+coverage and changed speech intervals visible alongside the pair count.
+
+For a real local comparison, pass one verified channel at a time to
+[probeTurnBackends](../../scripts/benchmarks/meetings/turn-reference.ts). Give only the scorer the
+independently reviewed intervals. Compute same-person splits, different-person joins and unresolved
+pairs inside each request. Preserve a separate mixed-voice control. Exporting a roster, switching a
+default or adding a Python fallback is outside this comparison.
+
+To inspect a selected backend and sampler together, supply a verified `pcm`, local `models` and a
+sampling input with independent masks on that same physical clock. The detector replaces the old
+turns. Omit any previous `targetGroup`. This example uses only private engine APIs.
+
+```ts
+const detector = substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" });
+const engine = new MeetingEngine(substitute(detector, { operation: "sample", adapter: "exclusive-turn" }));
+const route = await engine.detectRoute({ request: { pcm, models, timeoutMs: 45000, lines: [] } });
+const selection = engine.sampler.select(route.bind(input));
+```
+
+A sampling preview supplies `resources.turns.request` and `resources.sampling`. Its `onWindows` callback
+can inspect the anonymous evidence. Only a separate, calibrated `resources.turns.project` can offer
+a mapping to the evidence rule. See [the decision](../../docs/adr/0068-meetings-anonymous-turns.md).
+
+### Comparing local and delegated computation
+
+The private `placement` benchmark runs the same invented fixture in the process and across a
+local pipe. It opens no listener. It accepts no meeting ID, recording, account or model URL.
+Use a fresh private home inside a temporary directory. Both the manifest and the receipt are local.
+
+```sh
+run_dir=$(mktemp -d)
+mkdir "$run_dir/fixture"
+for first in local pipe; do
+    printf '{"fixture":"placement-v1","first":"%s"}\n' "$first" > "$run_dir/$first.json"
+    TMPDIR="$run_dir/" HOME="$run_dir/fixture" GENESIS_TOOLS_HOME="$run_dir/fixture" \
+        bun --no-env-file scripts/benchmarks/meetings/regression.ts placement \
+        --manifest "$run_dir/$first.json" --out "$run_dir/$first-result.json"
+done
+```
+
+Compare the semantic hashes and the rollback result before interpreting timings. The byte counts
+cover serialized request and reply payloads. Parent CPU and process peak memory are separate from
+the worker's cumulative CPU and peak memory. A partial document must remain partial. The ranking
+fixture can select supplied excerpts only and cannot invent an action owner or change a citation.
+The normal finish path continues to run locally. See [the decision](../../docs/adr/0069-meetings-inference-recovery.md).
+
+A display change can pass a prior verified analysis and a subrange to the private preview.
+The subrange must match the original samples, recording, piece, track, channel, presentation and clock.
+For an independent comparison across disjoint windows, [RecordingAssignment](lib/engine/diarization/RecordingAssignment.ts)
+keeps competing voices apart and discards temporary vectors on disposal. A refusal to join a
+group is an abstention. Report the refusal reasons alongside any gain in continuity.
+
+### Changing one engine implementation locally
+
+The [mode recipes](lib/engine/modes/index.ts) are immutable selections. The [parts table](lib/engine/modes/parts.ts)
+owns their legal implementations. Keep experimental choices private. A missing model, physical route, verified
+cut or frozen knowledge view is unavailable. The [engine](lib/engine/MeetingEngine.ts) checks for those inputs.
+
+For a new sampler, extend [VoiceSampler](lib/engine/sampling/VoiceSampler.ts) in a PascalCase file beside
+[CleanInteriorSampler](lib/engine/sampling/CleanInteriorSampler.ts). Implement the cut over already verified
+intervals, give the class a unique ID and add its constructor to the [sampling registry](lib/engine/sampling/registry.ts).
+The identifier union follows the registry. The base class checks bounds, computes exclusions and accounts for
+eligibility. Preserve the independent overlap and model checks.
+
+```ts
+const recipe = defineMeetingsMode({ extends: modes.automatic, parts: { sample: "clean-interior" } });
+const engine = new MeetingEngine(recipe);
+const selection = engine.sampler.select(input);
+const result = await previewComparison({ store, record, rules: ["speakers"], recipe, resources: { sampling } });
+```
+
+Here `sampling` supplies the verified audio, clock and encoder. It has no selector. Compare the same input
+under the whole-line control, inspect the encoder's bytes and check the resulting speaker proposal.
+See [the integration test](lib/seat-voice.test.ts) and [the composition decision](../../docs/adr/0063-meetings-composition.md).
+A proposal preview never publishes a document. The finish operation additionally reads the selected context,
+prepares authorized terms and builds the document. Ordinary recording behavior remains unchanged.
 
 ## Permanent source audio
 

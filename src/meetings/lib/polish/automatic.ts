@@ -23,6 +23,8 @@ export interface AutomaticPolishInput {
         | { state: "unavailable"; reason: string };
     /** Confirmed context leads. A supplied definition still needs authority in the record. */
     glossary?: readonly AutomaticGlossaryTerm[];
+    /** Conflicting observations can withhold an inferred owner, never overrule a direct decision. */
+    disputed?: readonly { fromSec: number; toSec: number }[];
     /** Critical evidence or review failures already observed by the caller. */
     issues?: readonly string[];
     /** Opens the meeting on its recording clock, including for joined entries. */
@@ -170,7 +172,16 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
                         (item.speaker?.normalize("NFC") === label ||
                             item.segments?.some(({ speaker }) => speaker.normalize("NFC") === label))
                 ));
+        const disputed =
+            !human &&
+            startSec !== null &&
+            input.disputed?.some(
+                ({ fromSec, toSec }) =>
+                    (startSec >= fromSec && startSec < toSec) ||
+                    (endSec !== null && startSec <= fromSec && fromSec < endSec)
+            );
         const known =
+            !disputed &&
             !provisional &&
             label &&
             !label.startsWith("[") &&
@@ -199,6 +210,11 @@ function within(time: number | null, from: number, to: number): boolean {
 
 // A provider turn can contain a question, a reply and a sign-off. Extract
 // only one complete first-person promise. Keep the original line citation.
+function statements(text: string) {
+    // A title or an initial inside a commitment is not a sentence boundary.
+    return text.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|Prof|Ing|Mgr|PhDr|MUDr|Bc|Jr|Sr)\.)(?<!\s\p{Lu}\.)\s+/u);
+}
+
 function firstPersonPromise(text: string): string | undefined {
     if (
         /[„“”"«»…]|\.{2}|[—–]|(?<!\p{L})(?:ne|nie|raději ne|ale|jenže|ledaže|pokiaľ)(?!\p{L})/iu.test(text) ||
@@ -208,7 +224,7 @@ function firstPersonPromise(text: string): string | undefined {
     ) {
         return;
     }
-    const matches = text.split(/(?<=[.!?])\s+/u).filter((sentence) => {
+    const matches = statements(text).filter((sentence) => {
         const subject = /^j[áa]\s+(?:(?:ti|vám|mu|jí|jej|to|ho|ji|ju)\s+){0,3}/iu.exec(sentence);
         return subject && /[.!]$/u.test(sentence) && I_WILL.test(sentence.slice(subject[0].length));
     });
@@ -223,6 +239,7 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     const action = ((individual || WE_WILL.test(text)) && !FUTURE_STATE.test(text)) || ACTION_AGREEMENT.test(text);
     const suggestion = SUGGESTION.test(text);
     const nearCommitment = decision || action || importanceOf(text).decision;
+    const statement = statements(text)[0]!;
     const evidence = { quote, citation };
     if (
         NO_DECISION.test(text) ||
@@ -230,7 +247,7 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     ) {
         return [{ kind: "uncertainty", ...evidence }];
     }
-    if (suggestion || ((decision || action) && /\?$/.test(text) && !/[.!]\s/u.test(text))) {
+    if (suggestion || ((decision || action) && /\?$/.test(statement))) {
         return [{ kind: "suggestion", ...evidence }];
     }
     if (!action && !decision) {
@@ -247,8 +264,9 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
         claims.push({
             kind: "action",
             ...evidence,
+            ...(individual ? { quote: statement } : {}),
             owner: individual ? passage.owner : null,
-            due: explicitDeadline(text),
+            due: explicitDeadline(statement),
         });
     }
     return claims;

@@ -22,6 +22,7 @@ import { meetingTimeRangeSchema } from "../moment-schema";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import {
     listenPrepare,
+    meetingFinish,
     meetingPeopleEdit,
     meetingsMethod,
     meetingVoice,
@@ -29,6 +30,7 @@ import {
     voiceBackfill,
     voiceEnrol,
     voicesApply,
+    voicesCorrections,
     voicesDedupe,
     voicesJobs,
     voicesJobsCancel,
@@ -41,6 +43,7 @@ import {
     voicesRename,
     voicesSample,
     voicesUndo,
+    voicesWithdraw,
 } from "./api";
 
 /**
@@ -94,6 +97,11 @@ export const open = defineMethod({
     resultName: "Meeting",
     effect: "read",
     doc: 'Open a stored meeting by id, a unique prefix, "last", or wisprflow:<id>. meetings.open("last").',
+});
+export const finish = defineMethod({
+    ...meetingFinish,
+    name: "finish",
+    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Mode defaults to automatic. Three-pass can return a blind review packet. Submit it with a new intent, the same ref and mode, and review {packetId, sourceRevision, observations}. Return one {targetId, answer} per target. An unclear answer is {kind: "unclear"}. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, and document {path, digest, version} or packet when available. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> --intent <id> [--mode automatic|three-pass] [--review <file>] --json.`,
 });
 export const look = defineMethod({
     name: "look",
@@ -1093,6 +1101,14 @@ export const voiceLibraryMethods = {
         ...voicesApply,
         doc: `Run the meeting's naming pass (its speaker suggestions from voices and seats) and return { meeting, added, warnings }. Names stay suggested; nothing is confirmed. One pass per meeting runs at a time in every process: this waits for one already running, then runs on what it left. A pass that a newer write overtook plans again from the record as it is now; a pass that changes nothing leaves the record as it was. CLI twin: ${toolCommand("meetings voices apply")} <meeting> --json.`,
     }),
+    corrections: defineMethod({
+        ...voicesCorrections,
+        doc: `Return stale voice suggestions, unavailable items, a comparison key and the current private draft date if prepared. Reads only. CLI twin: ${toolCommand("meetings voices corrections")} <meeting> --json.`,
+    }),
+    withdraw: defineMethod({
+        ...voicesWithdraw,
+        doc: `A person can withdraw one stale voice suggestion. Agents are refused. Returns the decision receipt with entry.token for the meeting's items.reopen({ token }). CLI twin: ${toolCommand("meetings voices corrections")} <meeting> --item <id> --apply <key> --json.`,
+    }),
     undo: defineMethod({
         ...voicesUndo,
         doc: `Undo a correction by token. Return the receipt or refusal from ${toolCommand("meetings voices undo")}.`,
@@ -1131,6 +1147,7 @@ export const meetingsToolsetApi = defineApi({
         levels,
         schemaMethod,
         open,
+        finish,
         look,
         measure,
         locate,

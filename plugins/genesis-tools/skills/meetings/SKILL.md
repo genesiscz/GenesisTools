@@ -17,6 +17,18 @@ Start capture with `tools meetings record start` or `meetings.recordStart({ meet
 `meetings.config.get("global.capture.soundWithoutScreen")` reads the sound-only fallback setting (default on).
 `tools meetings watch --once` or `meetings.watchOnce()` runs a watcher tick, including the permission preflight.
 
+## Explicit local finish
+
+When asked to run the local finish operation on an existing meeting, use `tools meetings finish <meeting> --intent <id> --json`
+or `await meetings.finish({ ref, intent })`. Generate one intent per logical request and repeat the same inputs after a lost
+response. Read `status`, `reasons` and `committed` from the receipt. Open the document at `document.path` when provided.
+If the receipt is partial, report its reasons and leave the unsupported claims open. On conflict, report the cause and preserve
+the previous output, including any hand edits.
+
+For `--mode three-pass`, a `review` receipt provides a blind packet. Collect observations against its timed targets. Send
+`{ packetId, sourceRevision, observations }` with `--mode three-pass --review <file>` or the REPL `review` argument, using a
+fresh intent for the submission. Request a fresh packet if its source changed.
+
 ## Two modes
 
 - **Three-pass, the default when an agent runs this skill.** The tool gathers the facts and judges nothing; the agent
@@ -360,8 +372,16 @@ no samples yet. In the examples, `project` is `Glasshouse`, `person` is `Mica Va
 | `voices --meeting "$meeting" --person "$person" --json` | `meetings.voices.list({ scope: { kind: "meeting", meeting }, person })` |
 | `voices samples "$person" --project "$project" --json` | `meetings.voices.samples({ project, person })` |
 | `voices quality --project "$project" --person "$person" --json` | `meetings.voices.quality({ project, person })` |
+| `voices corrections "$meeting" --json` | `meetings.voices.corrections({ meeting })` |
+| `voices corrections "$meeting" --item "$item" --apply "$key" --json` | `meetings.voices.withdraw({ meeting, item, key })` (direct human selection only) |
+| `reopen "$meeting" --token "$token" --json` | `meetings.open(meeting).items.reopen({ token })` (the withdrawal's `entry.token`) |
 | `voices play "$person" --sample "$id" --no-start --json` | `meetings.voices.sample({ id, person })` |
 | `voices play "$person" --sample "$id"` | `meetings.voices.play({ id, person })` |
+
+Compare tentative names when their support changes. Read `changes` and `unavailable` separately. A person can
+withdraw one changed suggestion using the current `key`. Agents can compare but cannot apply a withdrawal.
+After a change, compare again. The optional `global.speakerLabels.voice.prepareCorrectionDrafts` setting
+starts off. A private draft does not publish a repair or confirm a different person.
 
 Match the resolved meeting, track and interval to the sample row. Play it for the owner before choosing a correction.
 A quality outlier flags a clip to listen to. The owner decides whether it needs a correction.
