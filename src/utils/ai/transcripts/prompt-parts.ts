@@ -9,22 +9,31 @@ import { cleanTranscriptText } from "./clean-text";
  * orchestrator wakes a thread with. A handoff quoted a whole teammate report as the session's goal, "the
  * last 2 prompts" spent one on an Esc marker, and `tools codex who` showed a T3 pull-request notice as a
  * thread's last message. Session titles (`isWrapperUserText`), every reader's `lastPrompt` (`lastPromptIn`)
- * and {@link ownPromptText} all skip them.
+ * and {@link ownPromptText} all skip them. Each opens with words nobody types; {@link HARNESS_DELIVERY_HEADERS} holds
+ * the notices whose opening words a person types too.
  */
-export const HARNESS_DELIVERY_PREFIXES = [
+const HARNESS_DELIVERY_PREFIXES = [
     "Another Claude session sent a message",
     "<teammate-message",
     "<task-notification>",
     "[SYSTEM NOTIFICATION",
     "[Request interrupted by user",
-    // T3 Code wakes a Claude or Codex thread with a plain user message, so no tag or item kind tells these from a typed
-    // prompt: its pull-request watch (`pullRequestWatchMessage` and its give-up notice), a background command that
-    // finished in a Codex thread (`CodexAdapterV2`), and a delegated task's result (its ids open with that namespace).
-    "Update on pull request #",
-    "T3 Code stopped watching pull request #",
-    "Background command completed",
+    // A delegated task's result in a T3 Code thread: the task ids open with that namespace.
     "Delegated task node:delegated-task:",
 ] as const;
+
+/**
+ * T3 Code wakes a Claude or Codex thread with a plain user message, so no tag or item kind tells these from a typed
+ * prompt, and their first words are words a person types too ("Update on pull request #42: rename the export"). So
+ * the whole header must match, as T3 writes it: the pull-request watch (`pullRequestWatchMessage`) and its give-up
+ * notice name the number and the URL in parentheses, and a background command that finished in a Codex thread
+ * (`CodexAdapterV2`) names its exit code and then the command after a colon.
+ */
+const HARNESS_DELIVERY_HEADERS: readonly RegExp[] = [
+    /^Update on pull request #\d+ \([^\s)]+\), which T3 Code is watching for you:/,
+    /^T3 Code stopped watching pull request #\d+ \([^\s)]+\)/,
+    /^Background command completed(?: \(exit -?\d+\))?: \S/,
+];
 
 /**
  * A user-role turn the harness delivered (a peer's message, a task result, an Esc marker, a T3 pull-request notice),
@@ -32,7 +41,10 @@ export const HARNESS_DELIVERY_PREFIXES = [
  */
 export function isHarnessDeliveryText(text: string): boolean {
     const trimmed = text.trimStart();
-    return HARNESS_DELIVERY_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+    return (
+        HARNESS_DELIVERY_PREFIXES.some((prefix) => trimmed.startsWith(prefix)) ||
+        HARNESS_DELIVERY_HEADERS.some((header) => header.test(trimmed))
+    );
 }
 
 /**

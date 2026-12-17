@@ -33,6 +33,11 @@ test("a harness delivery is an Esc marker, a peer's message or a task result, ne
     expect(isHarnessDeliveryText("/compact")).toBe(false);
     expect(isHarnessDeliveryText("fix the interrupted build")).toBe(false);
     expect(isHarnessDeliveryText("update on pull request 42: rename the export")).toBe(false);
+    // A typed prompt that opens like a T3 notice is the user's own: only the notice's whole header counts.
+    expect(isHarnessDeliveryText("Update on pull request #42: rename the export")).toBe(false);
+    expect(isHarnessDeliveryText("T3 Code stopped watching pull request #42, check why")).toBe(false);
+    expect(isHarnessDeliveryText("Background command completed but the tests failed")).toBe(false);
+    expect(isHarnessDeliveryText("Background command completed: bun run test")).toBe(true);
 });
 
 test("a task delegated through T3 is the session's own text without T3's label; a delegated notice is none", () => {
@@ -85,6 +90,7 @@ test("machine-generated wrappers are not mistaken for the user's own words", () 
 
     for (const prompt of [
         "hello",
+        "Update on pull request #42: rename the export",
         "please rebase this branch",
         "explain <environment_context> to me",
         "# AGENTS is a file I want to discuss",
