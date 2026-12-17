@@ -1,0 +1,323 @@
+import { DEFAULT_APPLY_ABOVE } from "@genesiscz/utils/meetings/config";
+import { RangeStrength, rangeStrength } from "@genesiscz/utils/meetings/range-strength";
+import { type MeetingItem, meetingItemSchema, nextId } from "@genesiscz/utils/meetings/record";
+import { MeetingRule } from "@genesiscz/utils/meetings/rules";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import type { NewItem } from "../../new-item";
+import { type NewQuestion, questionKey } from "../../questions";
+import { anchorScores, speakerScoresOf } from "../../speaker-scores";
+import { type AttributionContext, type AttributionPolicy, eligibleRanges } from "./AttributionPolicy";
+import { guardedSpeakerReview } from "./attribution";
+import type { FusionSettings } from "./SpeakerAgreement";
+
+/** Two items say the same thing: the same kind on the same label, time or word. */
+export function itemKey(item: NewItem | MeetingItem): string {
+    if (item.kind === "removal") {
+        const line = item.evidence?.transcriptLine;
+        return typeof line === "number"
+            ? `removal-line|${line}|${item.fromSec}|${item.heard}`
+            : `removal|${item.fromSec}|${item.heard}`;
+    }
+    if (item.kind === "speaker-range") {
+        return `range|${item.label}|${Math.round(item.fromSec)}|${Math.round(item.toSec)}|${item.speaker ?? ""}`;
+    }
+
+    if (item.kind === "join") {
+        return `join|${Math.round(item.atSec)}`;
+    }
+
+    if (item.kind === "question") {
+        return questionKey(item);
+    }
+
+    if (item.kind === "label") {
+        return `label|${item.label}|${Math.round(item.fromSec)}|${Math.round(item.toSec)}`;
+    }
+
+    // An unknown word is one item whatever an older run proposed for it, so a rerun adds no second one.
+    if (item.rules.includes(MeetingRule.UnknownWord)) {
+        return `term-unknown|${item.heard.toLowerCase()}`;
+    }
+
+    const scope = item.scope ?? (item.quote || item.meaning ? "line" : "everywhere");
+    const place = `|${scope}${scope === "line" ? `|${item.meaning ?? ""}|${item.atSec ?? 0}` : ""}`;
+    return `term|${item.heard.toLowerCase()}|${item.proposed ?? ""}${place}`;
+}
+
+/**
+ * The names that the ranges a person or an agent stated, or a user's answer decided, give the line of `label` at `at`
+ * (a one-second range with a line address names only that line). A rule's pass may agree with them, never replace them (`rangeStrength`).
+ */
+export function statedNames(items: readonly MeetingItem[]) {
+    const byLabel = new Map<string, Array<Extract<MeetingItem, { kind: "speaker-range" }>>>();
+
+    for (const item of items) {
+        if (
+            item.kind === "speaker-range" &&
+            item.status === "suggested" &&
+            item.speaker &&
+            rangeStrength(item) >= RangeStrength.Stated
+        ) {
+            byLabel.set(item.label, [...(byLabel.get(item.label) ?? []), item]);
+        }
+    }
+
+    return (label: string, at: number, index: number | undefined): string[] =>
+        (byLabel.get(label) ?? []).flatMap((item) =>
+            item.speaker &&
+            item.fromSec <= at &&
+            at <= item.toSec &&
+            (item.fromSec !== item.toSec ||
+                index === undefined ||
+                typeof item.evidence?.transcriptLine !== "number" ||
+                item.evidence.transcriptLine === index)
+                ? [item.speaker]
+                : []
+        );
+}
+
+/** The rules of the voice alone: a range that carries only these says what the voice said, and nothing more. */
+const VOICE_RULES: ReadonlySet<string> = new Set([MeetingRule.VoiceEmbedding, MeetingRule.Voice]);
+
+/**
+ * A one-line range that the voice pass named by itself in an earlier run: no person, agent or other rule took part,
+ * and nobody decided it. With `retired`, also such a range that a run set aside for a newer voice name.
+ */
+export function ownVoiceName(item: MeetingItem | NewItem, options: { retired?: boolean } = {}): boolean {
+    if (item.kind !== "speaker-range" || !item.speaker || item.fromSec !== item.toSec || item.decision) {
+        return false;
+    }
+
+    const open =
+        item.status === "suggested" ||
+        (options.retired === true &&
+            item.status === "rejected" &&
+            item.evidence?.retired === "independent-voice" &&
+            !item.decidedAt);
+    return (
+        open &&
+        item.evidence?.reason === "named" &&
+        item.rules.length > 0 &&
+        item.rules.every((rule) => VOICE_RULES.has(rule))
+    );
+}
+
+/** A name the voice labeler gives a line at or above the apply threshold: sure enough to stand alone. */
+export function confidentVoiceName(item: NewItem, applyAbove: number): boolean {
+    return (
+        item.kind === "speaker-range" &&
+        !!item.speaker &&
+        item.evidence?.labeler === "voice" &&
+        item.evidence.reason === "named" &&
+        item.evidence.reviewOnly !== true &&
+        (item.confidence ?? 0) >= applyAbove
+    );
+}
+
+function automated(item: MeetingItem) {
+    return (
+        item.rules.length > 0 &&
+        !item.decision &&
+        !item.rules.includes(MeetingRule.Agent) &&
+        !item.rules.includes(MeetingRule.User)
+    );
+}
+
+/** One draft owns the existing addresses, new proposals and the IDs of their review targets.
+ * Decisions remain addressable even when an automatic finding is withdrawn. */
+export class ProposalReconciler {
+    readonly taken: MeetingItem[];
+    private readonly known: Set<string>;
+    private next: number;
+    private readonly prior = new Map<string, MeetingItem>();
+    private readonly previousVoice = new Map<string, MeetingItem>();
+    private readonly stated: ReturnType<typeof statedNames>;
+
+    constructor(
+        private readonly existing: MeetingItem[],
+        private readonly now: string,
+        private readonly ties?: ReadonlySet<number>
+    ) {
+        this.taken = [...existing];
+        this.known = new Set(existing.map((item) => this.key(item)));
+        this.next = Number(nextId("i", existing).slice(1));
+        this.stated = statedNames(existing);
+    }
+
+    private key(item: NewItem) {
+        const key = itemKey(item);
+        const index = item.evidence?.transcriptLine;
+        return item.kind === "speaker-range" &&
+            item.fromSec === item.toSec &&
+            typeof index === "number" &&
+            this.ties?.has(index)
+            ? `${key}|line|${index}`
+            : key;
+    }
+
+    has(item: NewItem) {
+        return this.known.has(this.key(item));
+    }
+
+    private append(item: NewItem) {
+        const saved = meetingItemSchema.parse({ ...item, id: `i${this.next++}`, suggestedAt: this.now });
+        this.taken.push(saved);
+        return saved.id;
+    }
+
+    ask(question: NewQuestion, focus?: NewItem) {
+        const key = questionKey(question);
+        if (this.known.has(key)) {
+            return false;
+        }
+        this.known.add(key);
+        if (focus) {
+            question.decides = [this.append(focus)];
+        }
+        this.append(question);
+        return true;
+    }
+
+    finish() {
+        this.existing.push(...this.taken.slice(this.existing.length));
+    }
+
+    reconcile(
+        found: NewItem[],
+        policy: AttributionPolicy,
+        context: AttributionContext,
+        options: { recheck: boolean; applyAbove?: number; fusion?: Partial<FusionSettings> }
+    ) {
+        const partition = (item: NewItem) => eligibleRanges(item, context, policy);
+        const judge = (item: NewItem) => policy.judge(item, context);
+        const applyAbove = options.applyAbove ?? DEFAULT_APPLY_ABOVE;
+        for (const prior of this.existing) {
+            if (options.recheck && prior.kind === "speaker-range" && prior.status === "suggested" && automated(prior)) {
+                const parts = partition(prior).map(judge);
+                const [part] = parts;
+                if (parts.length !== 1 || !part || this.key(part) !== this.key(prior)) {
+                    prior.status = "rejected";
+                    prior.evidence = { ...prior.evidence, retired: "speaker-eligibility" };
+                    found.push(...parts);
+                } else if (part.kind === "speaker-range") {
+                    if (prior.candidates) {
+                        prior.candidates = part.candidates;
+                    }
+                    if (part.evidence) {
+                        prior.evidence = part.evidence;
+                    }
+                }
+            }
+            this.prior.set(this.key(prior), prior);
+            if (prior.kind === "speaker-range" && ownVoiceName(prior, { retired: true })) {
+                this.previousVoice.set(this.key({ ...prior, speaker: undefined }), prior);
+            }
+        }
+        const merged = new Map<string, NewItem>();
+        for (const item of found.flatMap(partition)) {
+            const key = this.key(item);
+            const seen = merged.get(key);
+            merged.set(key, seen ? policy.agreement.combine(seen, item, { ...options.fusion, applyAbove }) : item);
+        }
+        for (const proposal of merged.values()) {
+            this.accept(judge(proposal), applyAbove);
+        }
+    }
+
+    private replaceableVoice(item: NewItem, exact: MeetingItem | undefined, applyAbove: number) {
+        if (item.kind !== "speaker-range" || !confidentVoiceName(item, applyAbove)) {
+            return;
+        }
+        if (exact) {
+            return exact.status !== "suggested" && ownVoiceName(exact, { retired: true }) ? exact : undefined;
+        }
+        return this.previousVoice.get(this.key({ ...item, speaker: undefined }));
+    }
+
+    private accept(item: NewItem, applyAbove: number) {
+        const namedKey = this.key(item);
+        if (item.kind === "speaker-range" && item.evidence?.reviewOnly === true && !guardedSpeakerReview(item)) {
+            item.confidence = Math.min(item.confidence ?? 1, Math.max(0, Math.round(applyAbove * 100) - 1) / 100);
+            if (item.speaker) {
+                item.candidates ??= [item.speaker];
+                item.evidence.candidateScores = anchorScores(speakerScoresOf(item), item.speaker, item.confidence);
+                if (applyAbove === 0) {
+                    delete item.speaker;
+                }
+            }
+        }
+        const key = this.key(item);
+        const renamed = this.replaceableVoice(item, this.prior.get(key), applyAbove);
+        const prior =
+            renamed ??
+            this.prior.get(key) ??
+            this.prior.get(namedKey) ??
+            (item.kind === "speaker-range" && item.evidence?.reviewOnly && item.speaker
+                ? this.prior.get(this.key({ ...item, speaker: undefined }))
+                : undefined);
+        // A rule's one-line range never contradicts a line a person or an agent named, whatever its age: it would
+        // only stand beside the stated name as a weaker doubt, and it never updates or reactivates an earlier one.
+        if (
+            item.kind === "speaker-range" &&
+            item.fromSec === item.toSec &&
+            rangeStrength(item) === RangeStrength.Automatic
+        ) {
+            const index = typeof item.evidence?.transcriptLine === "number" ? item.evidence.transcriptLine : undefined;
+            const speaker = item.speaker;
+            if (this.stated(item.label, item.fromSec, index).some((name) => !speaker || !sameName(name, speaker))) {
+                return;
+            }
+        }
+
+        // The same pending voice name can acquire a support receipt without changing its ID or its decision.
+        if (
+            prior?.kind === "speaker-range" &&
+            ownVoiceName(prior) &&
+            item.kind === "speaker-range" &&
+            prior.fromSec === item.fromSec &&
+            prior.evidence?.transcriptLine === item.evidence?.transcriptLine &&
+            prior.speaker === item.speaker &&
+            item.evidence?.learning &&
+            !prior.evidence?.learning
+        ) {
+            prior.evidence = { ...prior.evidence, learning: item.evidence.learning };
+        }
+        const retiredByEligibility =
+            prior?.status === "rejected" && prior.evidence?.retired === "speaker-eligibility" && !prior.decidedAt;
+        if (
+            prior?.kind === "speaker-range" &&
+            item.kind === "speaker-range" &&
+            (renamed ||
+                ((prior.status === "suggested" || retiredByEligibility) &&
+                    automated(prior) &&
+                    (retiredByEligibility ||
+                        item.evidence?.reviewOnly === true ||
+                        prior.evidence?.reviewOnly === true)))
+        ) {
+            prior.status = "suggested";
+            if (item.speaker) {
+                prior.speaker = item.speaker;
+            } else {
+                delete prior.speaker;
+            }
+            if (item.candidates) {
+                prior.candidates = item.candidates;
+            } else {
+                delete prior.candidates;
+            }
+            prior.confidence = item.confidence;
+            prior.rules = item.rules;
+            prior.evidence = item.evidence;
+            return;
+        }
+        if (
+            this.known.has(key) ||
+            (this.ties?.size && key !== itemKey(item) && this.known.has(itemKey(item))) ||
+            (item.kind === "removal" && this.known.has(`removal|${item.fromSec}|${item.heard}`))
+        ) {
+            return;
+        }
+        this.known.add(key);
+        this.append(item);
+    }
+}

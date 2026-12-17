@@ -8,6 +8,7 @@ import type { LineSpeakers } from "../../speaker-evidence";
 import { type AttributionContext, GuardedAttribution, type SpeakerProposal } from "./AttributionPolicy";
 import { guardedSpeakerReview, guardSpeakerAttribution } from "./attribution";
 import { CallActivity } from "./CallActivity";
+import { SpeakerAgreement } from "./SpeakerAgreement";
 
 /** A platform label and its activity are one observation. Require a second, physical observation
  * of the call side and a unique eligible account. No amount of elimination alone names a line.
@@ -40,6 +41,7 @@ function corroborates(item: SpeakerProposal, line: LineEvidence, { speakers, lab
 /** Evaluate complete spans before merging. A first-line pointer on a stretch is not the stretch. */
 export class CorroboratedAttribution extends GuardedAttribution {
     override readonly addressParts = true;
+    override readonly agreement = new SpeakerAgreement();
     readonly activity = CallActivity;
 
     override lines(item: SpeakerProposal, speakers: LineSpeakers) {

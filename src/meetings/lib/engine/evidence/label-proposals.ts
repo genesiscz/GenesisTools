@@ -1,0 +1,414 @@
+import {
+    DEFAULT_APPLY_ABOVE,
+    DEFAULT_FUSION_VOICE_MARGIN,
+    DEFAULT_SPEAKER_FUSION,
+} from "@genesiscz/utils/meetings/config";
+import { agreeingKey, RangeStrength, rangeStrength } from "@genesiscz/utils/meetings/range-strength";
+import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { MeetingRule } from "@genesiscz/utils/meetings/rules";
+import { activeSeatPeople } from "@genesiscz/utils/meetings/seats";
+import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
+import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import type { NewItem } from "../../new-item";
+import { speakerLabelRule } from "../../speaker-labels";
+import { ATTENDANCE_CONFIDENCE } from "../../speaker-labels/seat";
+import type { LineLabel } from "../../speaker-labels/types";
+import { anchorScores, speakerScoresOf } from "../../speaker-scores";
+import { confidentVoiceName, ownVoiceName, statedNames } from "./ProposalReconciler";
+import { type FusionSettings, type LegacyAgreement, ledRival } from "./SpeakerAgreement";
+
+/**
+ * What a labeler found for a line, as agreement another range can record (`evidence.agreeing`): the seat's reading of
+ * the audio levels, and a voice match that led a rival. A label that waits for a person's review agrees with nothing.
+ */
+function labelFinding(label: LineLabel, voiceMargin: number): Record<string, number> | undefined {
+    if (label.reviewOnly || !label.person) {
+        return undefined;
+    }
+
+    if (label.reason === "seat-of-one") {
+        return {
+            [agreeingKey(["levels"])]: label.score ?? ATTENDANCE_CONFIDENCE,
+            ...(ledRival(label.voiceSupport, voiceMargin)
+                ? { [agreeingKey(["voice"])]: label.voiceSupport.score }
+                : {}),
+        };
+    }
+
+    return label.reason === "named" && ledRival(label, voiceMargin)
+        ? { [agreeingKey(["voice"])]: label.score }
+        : undefined;
+}
+
+/** When a stored item was suggested; a finding of this run has no time yet and sorts first. */
+function madeAt(item: NewItem): string {
+    return "suggestedAt" in item && typeof item.suggestedAt === "string" ? item.suggestedAt : "";
+}
+
+/** Reconcile line proposals here, where the old rules already meet; labelers never create or save items. */
+export function labeledItems(options: {
+    agreement: LegacyAgreement;
+    labels: LineLabel[];
+    found: NewItem[];
+    record: MeetingRecord;
+    meeting: SourceMeeting;
+    applyAbove?: number;
+    fusion?: Partial<FusionSettings>;
+}): NewItem[] {
+    const fuses = (options.fusion?.mode ?? DEFAULT_SPEAKER_FUSION) === "independent";
+    const voiceMargin = options.fusion?.voiceMargin ?? DEFAULT_FUSION_VOICE_MARGIN;
+    const { record, meeting } = options;
+    const spans = new TranscriptLines(meeting.transcript);
+    const proposed = new Map<number, NewItem>();
+    const strangers = new Map<number, { owner: string; stretch: number }>();
+    const covers = (item: NewItem, label: string, at: number) =>
+        item.kind === "speaker-range" && item.label === label && item.fromSec <= at && item.toSec >= at;
+    // Indexed once by transcript label, so each proposed line reads only the ranges of its own label.
+    const byLabel = <T extends { label: string }>(items: readonly T[]) => Map.groupBy(items, (item) => item.label);
+    const ranges = (items: readonly NewItem[]) => byLabel(items.filter((item) => item.kind === "speaker-range"));
+    const confirmed = ranges(record.items.filter((item) => item.status === "confirmed"));
+    const statedAt = statedNames(record.items);
+    const assignments = byLabel(record.speakers.assignments ?? []);
+    const foundByLabel = ranges(options.found);
+    const storedByLabel = ranges(record.items.filter((one) => one.status === "suggested" || one.status === "rejected"));
+    // The lines a range covers: a binary search over the lines by start, then its own label.
+    const coveredLines = (item: Extract<NewItem, { kind: "speaker-range" }>) =>
+        spans.startingBetween(item.fromSec, item.toSec).filter(({ entry }) => entry.speaker === item.label);
+
+    for (const label of [...options.labels].sort((a, b) => a.index - b.index)) {
+        const entry = meeting.transcript[label.index];
+        const at = entry?.startSec;
+
+        if (!entry || at === undefined) {
+            continue;
+        }
+
+        if (
+            confirmed.get(entry.speaker)?.some((item) => covers(item, entry.speaker, at)) ||
+            assignments.get(entry.speaker)?.some((item) => item.fromSec <= at && item.toSec >= at)
+        ) {
+            continue;
+        }
+
+        // A range a person or an agent stated names this line: the pass may agree with it, never give the line to
+        // anyone else, whatever the stated range's age or confidence.
+        if (statedAt(entry.speaker, at, label.index).some((name) => !label.person || !sameName(name, label.person))) {
+            continue;
+        }
+
+        const matched = foundByLabel
+            .get(entry.speaker)
+            ?.find(
+                (one) =>
+                    covers(one, entry.speaker, at) &&
+                    one.kind === "speaker-range" &&
+                    one.speaker &&
+                    (one.rules.includes(MeetingRule.Voice) || one.evidence?.decisionGate === "cosine and margin")
+            );
+        if (matched?.kind === "speaker-range" && (label.reason !== "named" || !label.person)) {
+            proposed.set(label.index, {
+                ...matched,
+                fromSec: at,
+                toSec: at,
+                evidence: { ...matched.evidence, transcriptLine: label.index, endSec: spans.end(label.index) },
+            });
+            continue;
+        }
+
+        if (label.reason === "not-the-seat-person") {
+            const active = record.seats && activeSeatPeople({ seats: record.seats, atSec: at });
+            const owner =
+                label.next?.person ??
+                (label.seat === "mic"
+                    ? (active?.room[0] ?? record.participants.find((person) => person.self)?.name)
+                    : active?.remote[0]?.name);
+            if (!owner) {
+                continue;
+            }
+            const previous = strangers.get(label.index - 1);
+            const stretch = previous?.owner === owner ? previous.stretch : label.index;
+            strangers.set(label.index, { owner, stretch });
+            proposed.set(label.index, {
+                kind: "speaker-range",
+                status: "suggested",
+                label: entry.speaker,
+                fromSec: at,
+                toSec: at,
+                confidence: label.score === undefined ? undefined : Math.max(0, label.score),
+                rules: [MeetingRule.VoiceEmbedding],
+                evidence: {
+                    reason: label.reason,
+                    seat: label.seat,
+                    score: label.score,
+                    seatPerson: owner,
+                    strangerStretch: stretch,
+                    transcriptLine: label.index,
+                    endSec: spans.end(label.index),
+                    listen: true,
+                },
+            });
+            continue;
+        }
+
+        if (!label.person) {
+            continue;
+        }
+
+        // The voice agrees with a calibrated seat name from other evidence than the audio levels, when it had a rival to
+        // compare: the seat keeps its own confidence, and the transcript counts the two together (`fusedConfidence`).
+        const seatAgreement =
+            fuses &&
+            label.reason === "seat-of-one" &&
+            label.score !== undefined &&
+            ledRival(label.voiceSupport, voiceMargin)
+                ? { [agreeingKey(["voice"])]: label.voiceSupport.score }
+                : undefined;
+        const previous = proposed.get(label.index - 1);
+        const continuesExclusion =
+            previous?.kind === "speaker-range" &&
+            previous.label === entry.speaker &&
+            previous.evidence?.exclusionPerson === label.person &&
+            previous.evidence?.seat === label.seat &&
+            previous.evidence?.endSec === at &&
+            typeof previous.evidence?.exclusionStretch === "number";
+        let item: NewItem = {
+            kind: "speaker-range",
+            status: "suggested",
+            label: entry.speaker,
+            fromSec: at,
+            toSec: at,
+            speaker: label.person,
+            confidence: label.score ?? ATTENDANCE_CONFIDENCE,
+            rules: [speakerLabelRule(label.labeler)],
+            evidence: {
+                labeler: label.labeler,
+                reason: label.reason,
+                seat: label.seat,
+                transcriptLine: label.index,
+                endSec: spans.end(label.index),
+                ...(label.score === undefined ? {} : { score: label.score }),
+                ...(label.next ? { next: label.next } : {}),
+                ...(label.voiceSupport ? { voiceSupport: label.voiceSupport } : {}),
+                ...(label.learning && label.labeler === "voice" ? { learning: label.learning } : {}),
+                ...(seatAgreement ? { agreeing: seatAgreement } : {}),
+                ...(label.reviewOnly && !label.voiceSupport ? { reviewOnly: true, listen: true } : {}),
+                ...(label.reason === "exclusion"
+                    ? {
+                          reviewOnly: true,
+                          margin: label.margin,
+                          listen: true,
+                          exclusionPerson: label.person,
+                          exclusionStretch: continuesExclusion ? previous.evidence?.exclusionStretch : label.index,
+                      }
+                    : {}),
+            },
+        };
+        const stored = (storedByLabel.get(entry.speaker) ?? []).filter(
+            (one) =>
+                covers(one, entry.speaker, at) &&
+                (one.status === "suggested" ||
+                    (one.status === "rejected" &&
+                        one.evidence?.retired === "calibrated-seat" &&
+                        !one.decision &&
+                        !one.decidedAt &&
+                        label.reason === "seat-of-one" &&
+                        one.evidence.transcriptLine === label.index &&
+                        one.kind === "speaker-range" &&
+                        one.speaker &&
+                        sameName(one.speaker, label.person!)))
+        );
+        const older = [
+            ...(foundByLabel.get(entry.speaker) ?? []).filter((one) => covers(one, entry.speaker, at)),
+            ...stored,
+        ];
+
+        // A rerun keeps this line's item ID. Its confidence and voice support follow the current seat proposal.
+        if (label.reason === "seat-of-one") {
+            for (const old of stored) {
+                if (
+                    old.kind === "speaker-range" &&
+                    old.evidence?.labeler === "seat" &&
+                    old.evidence.transcriptLine === label.index &&
+                    old.speaker &&
+                    sameName(old.speaker, label.person)
+                ) {
+                    const {
+                        voiceSupport: _previous,
+                        score: _score,
+                        retired: _retired,
+                        agreeing: _agreeing,
+                        ...rest
+                    } = old.evidence;
+                    old.status = "suggested";
+                    const confidence = label.score ?? ATTENDANCE_CONFIDENCE;
+                    const scores =
+                        old.confidence !== confidence && old.evidence.candidateScores
+                            ? anchorScores(speakerScoresOf(old), old.speaker, confidence)
+                            : undefined;
+                    old.confidence = confidence;
+                    old.evidence = {
+                        ...rest,
+                        ...(scores ? { candidateScores: scores } : {}),
+                        ...(label.score !== undefined ? { score: label.score } : {}),
+                        ...(label.voiceSupport ? { voiceSupport: label.voiceSupport } : {}),
+                        ...(seatAgreement ? { agreeing: seatAgreement } : {}),
+                    };
+                }
+            }
+        }
+
+        // An agent's one-line range for the same person keeps its own confidence, and this line's finding is recorded
+        // beside it, so the transcript counts both. Not when a rule's range already named the person on the line
+        // before the agent stated it: the agent could have read that range, so the two are one finding.
+        const finding = fuses ? labelFinding(label, voiceMargin) : undefined;
+        for (const old of stored) {
+            if (
+                old.kind !== "speaker-range" ||
+                old.status !== "suggested" ||
+                old.fromSec !== old.toSec ||
+                !old.speaker ||
+                !sameName(old.speaker, label.person) ||
+                rangeStrength(old) !== RangeStrength.Stated ||
+                (typeof old.evidence?.transcriptLine === "number" && old.evidence.transcriptLine !== label.index)
+            ) {
+                continue;
+            }
+
+            const statedAt = madeAt(old);
+            const readable = (storedByLabel.get(entry.speaker) ?? []).some(
+                (one) =>
+                    one !== old &&
+                    one.kind === "speaker-range" &&
+                    covers(one, entry.speaker, at) &&
+                    !!one.speaker &&
+                    sameName(one.speaker, label.person!) &&
+                    rangeStrength(one) === RangeStrength.Automatic &&
+                    madeAt(one) <= statedAt
+            );
+            const { agreeing: stale, ...rest } = old.evidence ?? {};
+            if (finding && !readable) {
+                old.evidence = { ...rest, agreeing: finding };
+            } else if (stale !== undefined) {
+                old.evidence = rest;
+            }
+        }
+        const rivals: string[] = [];
+        // A confident voice name replaces the voice pass's own earlier name on this line (in place, keeping its id):
+        // an "A or B" question adds nothing when only the voice ever said A. It stays a question when the new name
+        // is below the apply threshold, or when a seat, the attendance or another rule backs the other name.
+        const person = label.person;
+        const renames =
+            confidentVoiceName(item, options.applyAbove ?? DEFAULT_APPLY_ABOVE) &&
+            older.every(
+                (old) =>
+                    old.kind !== "speaker-range" ||
+                    !old.speaker ||
+                    sameName(old.speaker, person) ||
+                    (stored.includes(old) && ownVoiceName(old))
+            );
+
+        for (const old of older) {
+            if (old.kind !== "speaker-range") {
+                continue;
+            }
+
+            if (old.speaker && !sameName(old.speaker, label.person)) {
+                if (
+                    !renames &&
+                    (label.reason !== "named" ||
+                        old.rules.includes(MeetingRule.Voice) ||
+                        old.evidence?.reason === "named")
+                ) {
+                    rivals.push(old.speaker);
+                }
+            } else if (old.speaker && label.reason !== "exclusion") {
+                item = options.agreement.combine(item, old, { ...options.fusion, applyAbove: options.applyAbove });
+            }
+        }
+
+        // A seat, a stale prior or a conflicting label must never inherit an older voice receipt through agreement.
+        if (item.evidence?.learning && (!label.learning || rivals.length || !ownVoiceName(item))) {
+            const { learning: _stale, ...evidence } = item.evidence;
+            item = { ...item, evidence };
+        }
+        if (rivals.length > 0 && item.kind === "speaker-range") {
+            item = {
+                ...item,
+                speaker: undefined,
+                candidates: [label.person, ...rivals].filter(
+                    (person, index, names) => names.findIndex((other) => sameName(person, other)) === index
+                ),
+                rules: [...new Set([...item.rules, ...older.flatMap((old) => old.rules)])],
+                evidence: { ...item.evidence, labelConflict: true, listen: true },
+            };
+        }
+
+        proposed.set(label.index, item);
+    }
+
+    const independent = [...proposed].filter(
+        ([, item]) =>
+            item.kind === "speaker-range" &&
+            item.speaker &&
+            (item.evidence?.reason === "named" ||
+                item.rules.includes(MeetingRule.Voice) ||
+                item.evidence?.decisionGate === "cosine and margin")
+    );
+    const replaced = record.items.filter(
+        (item) =>
+            item.kind === "speaker-range" &&
+            item.status === "suggested" &&
+            item.evidence?.reason !== "not-the-seat-person" &&
+            !item.decision &&
+            !item.rules.includes(MeetingRule.User) &&
+            !item.rules.includes(MeetingRule.Agent) &&
+            (coveredLines(item).some(({ index }) => strangers.has(index)) ||
+                independent.some(([index, winner]) => {
+                    const entry = meeting.transcript[index]!;
+                    return (
+                        winner.kind === "speaker-range" &&
+                        !!winner.speaker &&
+                        !!item.speaker &&
+                        !sameName(winner.speaker, item.speaker) &&
+                        entry.startSec !== undefined &&
+                        covers(item, entry.speaker, entry.startSec)
+                    );
+                }))
+    );
+    const previous = replaced.map((item) => ({ ...item, evidence: { ...item.evidence } }));
+    for (const item of replaced) {
+        item.status = "rejected";
+        item.evidence = {
+            ...item.evidence,
+            retired: [...strangers.keys()].some((i) => {
+                const line = meeting.transcript[i]!;
+                return line.startSec !== undefined && covers(item, line.speaker, line.startSec);
+            })
+                ? "not-the-seat-person"
+                : "independent-voice",
+        };
+    }
+    const retained = [...options.found, ...previous].flatMap((item): NewItem[] => {
+        if (item.kind !== "speaker-range") {
+            return [item];
+        }
+
+        const lines = coveredLines(item).map(({ entry, index }) => ({ index, at: entry.startSec! }));
+
+        if (!lines.some((line) => proposed.has(line.index))) {
+            return [item];
+        }
+
+        // Only the covered lines are replaced. The rest of a coarse old range keeps its rule and person.
+        return lines
+            .filter((line) => !proposed.has(line.index))
+            .map((line) => ({
+                ...item,
+                fromSec: line.at,
+                toSec: line.at,
+                evidence: { ...item.evidence, transcriptLine: line.index },
+            }));
+    });
+    return [...retained, ...proposed.values()];
+}
