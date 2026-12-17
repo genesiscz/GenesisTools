@@ -31,7 +31,9 @@ import { arrivalItems } from "./arrival";
 import { identifiedDepartures, matchedCallVoices } from "./departure";
 import { type AttributionPolicy, eligibleRanges, tiedSpeakerRows } from "./engine/evidence/AttributionPolicy";
 import { type AttributionMode, guardedSpeakerReview } from "./engine/evidence/attribution";
+import { supportForRecord } from "./engine/evidence/RecordingSupport";
 import { assignments } from "./engine/evidence/registry";
+import type { Hearing } from "./engine/input/RecordingObservations";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
 import { indicatorLabels } from "./indicator-facts";
@@ -910,6 +912,7 @@ export interface SuggestInputs {
     evidence?: MeetingEvidence | null;
     /** Measurements shared with the sampled questions of the same run, on the source labels. */
     measuredLines?: LineEvidence[];
+    hearings?: readonly Hearing[];
     /** The microphone channel's share of the audio energy over a time range (R2.1), when the audio is at hand. */
     energyMicShare?: (fromSec: number, toSec: number) => number | undefined;
     voice?: LineVoice[];
@@ -983,7 +986,7 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
             item.fromSec === item.toSec &&
             typeof index === "number" &&
             ties?.has(index)
-            ? key + "|line|" + index
+            ? `${key}|line|${index}`
             : key;
     };
     const decidedKeys = new Set(record.items.map(keyFor));
@@ -1343,6 +1346,8 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
     const attribution = {
         ties,
         speakers,
+        heard: options.hearings && new Map(options.hearings.map((row) => [row.index, row])),
+        support: options.hearings && supportForRecord({ record, lines: sourceLines, heard: options.hearings }),
         labels: options.labels && new Map(options.labels.map((label) => [label.index, label])),
     };
     const restrict = (item: NewItem) => assignment.judge(item, attribution);

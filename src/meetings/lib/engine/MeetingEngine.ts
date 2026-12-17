@@ -153,6 +153,42 @@ export class MeetingEngine {
         });
     }
 
+    get requiresClockMeasurements() {
+        return this.clock.needsMeasurements;
+    }
+
+    get needsRecording() {
+        return (
+            this.diarizer.needsProjection ||
+            !this.sampler.acceptsCachedLines ||
+            this.channel.requiresVerifiedInput ||
+            this.clock.needsMeasurements
+        );
+    }
+
+    /** The service has bound each line to a different measured route. These cuts can compare, never teach. */
+    recordingReader({
+        sound,
+        evidence,
+        signal,
+    }: {
+        sound: MeetingSound;
+        evidence: SamplingEvidence;
+        signal?: AbortSignal;
+    }) {
+        return readSampledSeatLines({
+            sound,
+            signal,
+            sampling: {
+                ...evidence,
+                sampler: this.sampler,
+                embed: this.embed,
+                clock: this.mode.parts.clock,
+                matchOnly: true,
+            },
+        });
+    }
+
     requireInputs(inputs: ComparisonInputs) {
         if (
             !inputs.sampling &&

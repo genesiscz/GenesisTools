@@ -261,6 +261,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
                 store,
                 record,
                 opened: source.opened,
+                capture: context.capture,
                 signal,
                 engine,
                 rules: [...SUGGEST_RULES],
@@ -268,6 +269,9 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             });
             changes = preview.changes;
             warnings = preview.warnings;
+            if (preview.recording) {
+                context.onRecording?.(structuredClone(preview.recording));
+            }
         }
 
         const proposed = structuredClone(record);

@@ -482,7 +482,8 @@ test("trial selections are ephemeral, sealed to the source and reject missing ac
     const before = store.read(record.id);
     const comparison = substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" });
     expect(comparison.parts.speech).toBe("sherpa");
-    expect(modes.automatic.parts.speech).toBe("captured");
+    expect(modes.automatic.parts.speech).toBe("recording");
+    expect(modes.guarded.parts.speech).toBe("captured");
     expect(modes.legacy.parts.assign).toBe("legacy");
     const request = { record, store, rules: ["speakers" as const], recipe: comparison };
     await expect(previewComparison(request)).rejects.toThrow("unavailable");
@@ -615,4 +616,16 @@ test("automatic judges the whole saved range and rechecks independent support on
     const answered = structuredClone(record);
     answered.items[0]!.status = "confirmed";
     expect(run("automatic", { ...inputs, record: answered }).items[0]).toEqual(answered.items[0]);
+});
+
+test("automatic requests measured recording turns even without a voice library, and discloses an unavailable route", async () => {
+    const { makeCall } = await import("./testing/scenarios");
+    const { previewSuggestions } = await import("./suggest-run");
+    const { record, store } = await makeCall({ scenario: ordinary });
+    const options = { store, record, rules: ["speakers" as const, "evidence" as const], wordCheck: "off" as const };
+    const legacy = await previewSuggestions(options);
+    const automatic = await previewSuggestions({ ...options, mode: "automatic" });
+    expect(legacy.warnings.some((w) => w.startsWith("Recording analysis unavailable"))).toBe(false);
+    expect(automatic.warnings.some((w) => w.startsWith("Recording analysis unavailable"))).toBe(true);
+    expect(store.read(record.id)).toEqual(record);
 });
