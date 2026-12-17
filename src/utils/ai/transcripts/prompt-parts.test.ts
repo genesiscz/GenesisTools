@@ -350,6 +350,17 @@ describe("ownPromptText", () => {
         expect(ownPromptText("   ")).toBeNull();
         expect(
             ownPromptText(
+                "Update on pull request #42 (https://github.com/example/shop/pull/42), which T3 Code is watching for you:\n- All 2 checks passed"
+            )
+        ).toBeNull();
+        // A task one T3 thread delegated to another is the session's own prompt: only T3's label goes.
+        expect(
+            ownPromptText(
+                "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nupgrade the invoice library"
+            )
+        ).toBe("upgrade the invoice library");
+        expect(
+            ownPromptText(
                 "This session is being continued from a previous conversation.\n\nSummary: 1. Primary request"
             )
         ).toBeNull();
