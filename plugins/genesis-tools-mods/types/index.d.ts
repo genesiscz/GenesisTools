@@ -174,6 +174,8 @@ export interface ScriptCall {
     /** A Read of 1 or 2 lines: a "does this file exist" check. */
     probe: boolean;
     failed: boolean;
+    /** A one-line probe whose Read said the file does not exist; a denied or otherwise failed probe is only `failed`. */
+    missing?: boolean;
     done: boolean;
     /** The part of the script it belongs to; a call that breaks the fold ends its part. Missing before 2026-12-07: 0. */
     segment?: number;

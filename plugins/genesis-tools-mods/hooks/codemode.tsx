@@ -47,6 +47,8 @@ export const SCRIPT_ERROR = "repl-error-";
 const SCRIPT_TOOL = "REPL";
 const MAX_CALLS = 400;
 const MAX_SCRIPTS = 200;
+/** How often a script's state is written before a write that keeps failing is given up. */
+const STATE_WRITE_TRIES = 3;
 /** A loop gets the hint after this many one-line Read probes on files that do not exist. */
 export const HINT_AFTER = 3;
 
@@ -76,8 +78,8 @@ const sent = new Map<string, { id: string; description: string; code: string }>(
 const scripts = new Map<string, ScriptFacts>();
 /** Per script, how often each tool and input ran. */
 const seen = new Map<string, Map<string, { count: number; label: string }>>();
-/** Per loop, the failed one-line probes, and whether the loop had its hint. */
-const probes = new Map<string, { missing: number; names: string[]; hinted: boolean }>();
+/** Per loop, the failed one-line probes, whether the loop had its hint, and whether one is being handed to it. */
+const probes = new Map<string, { missing: number; names: string[]; hinted: boolean; asking: boolean }>();
 const writes = new Map<string, { running: Promise<void>; dirty: boolean }>();
 /** Hints and metrics lines still being written (tests wait for them). */
 const pending = new Set<Promise<void>>();
@@ -98,15 +100,14 @@ export function scriptFacts(id: string): ScriptFacts | undefined {
     return scripts.get(id);
 }
 
-/** The script a call of a script belongs to; undefined for any other call or before the mod saw it. */
+/**
+ * The script a call of a script belongs to, also for a call past the rows a script keeps (`MAX_CALLS`); undefined for
+ * any other call or before the mod saw it.
+ */
 export function scriptOfCall(callId: string): ScriptFacts | undefined {
-    for (const facts of scripts.values()) {
-        if (facts.calls.some((call) => call.id === callId)) {
-            return facts;
-        }
-    }
+    const id = callIndex.get(callId);
 
-    return undefined;
+    return id === undefined ? undefined : scripts.get(id);
 }
 
 /** Forgets every script: a test starts clean. */
@@ -161,7 +162,15 @@ export function runOutput(callId: string, output: unknown): unknown {
     return { ...output, structuredPatch: merged ?? [...output.structuredPatch, ...joined.flat()] };
 }
 
-/** Whether every call of a group line is a call of a code-mode script the mod knows: such a group unfolds to rows. */
+/** Whether the first edit of a run draws this edit's change: the mod kept both results, and both read as a patch. */
+function runDraws(call: ScriptCall): boolean {
+    return [call.runOf, call.id].every((id) => {
+        const held = id === undefined ? undefined : runOutputs.get(id);
+
+        return isRecord(held) && Array.isArray(held.structuredPatch);
+    });
+}
+
 /**
  * The calls of a group line the mod unfolded itself (`isScriptGroup`). Claude Code passes the group's `isExpanded` on
  * to each row and result, so without this the rows read the mod's unfold as the person's ctrl+o and stop folding.
@@ -198,6 +207,7 @@ export function openedByPerson(props: { tool_use_id: string; isExpanded?: boolea
     return props.isExpanded === true && !unfoldedByMod.has(props.tool_use_id);
 }
 
+/** Whether every call of a group line is a call of a code-mode script the mod knows: such a group unfolds to rows. */
 export function isScriptGroup(calls: ReadonlyArray<{ tool_use_id?: string }>): boolean {
     return calls.length > 0 && calls.every((item) => item.tool_use_id !== undefined && callIndex.has(item.tool_use_id));
 }
@@ -344,23 +354,27 @@ function partOf(facts: ScriptFacts, index: number): ScriptPart {
     return facts.segments[index] as ScriptPart;
 }
 
-/** Takes a call back out of its script's counts. */
+/** Takes a call back out of its script's counts, its failure and its missing file too when it already ended. */
 function unnote(facts: ScriptFacts, call: ScriptCall): void {
     facts.calls = facts.calls.filter((item) => item !== call);
-    facts.total -= 1;
-    facts.byTool[call.tool] = Math.max(0, (facts.byTool[call.tool] ?? 1) - 1);
-    facts.probes -= call.probe ? 1 : 0;
+    const failed = call.done && call.failed ? 1 : 0;
+    const missing = call.done && call.missing ? 1 : 0;
+    const part = call.breaks ? undefined : partOf(facts, call.segment ?? 0);
     callIndex.delete(call.id);
     callPart.delete(call.id);
 
-    if (call.breaks) {
-        return;
-    }
+    for (const held of part ? [facts, part] : [facts]) {
+        held.total -= 1;
+        held.byTool[call.tool] = Math.max(0, (held.byTool[call.tool] ?? 1) - 1);
+        held.probes -= call.probe ? 1 : 0;
+        held.failed -= failed;
+        held.missing -= missing;
 
-    const part = partOf(facts, call.segment ?? 0);
-    part.total -= 1;
-    part.byTool[call.tool] = Math.max(0, (part.byTool[call.tool] ?? 1) - 1);
-    part.probes -= call.probe ? 1 : 0;
+        // Its path stays named only while another kept probe of it also found no file.
+        if (missing && call.path && !facts.calls.some((item) => item.missing && item.path === call.path)) {
+            held.missingNames = held.missingNames.filter((name) => name !== call.path);
+        }
+    }
 }
 
 /** A Read of 1 or 2 lines: the way a script checks that a file exists. */
@@ -439,15 +453,19 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
     const path = typeof args.file_path === "string" ? args.file_path : undefined;
     const probe = isProbe(e.tool, args);
     const previous = facts.calls.at(-1);
-    // `edit(path, [...])` sends one Edit per change: the run of edits of one file is one row, the first one.
-    const runHead =
+    // `edit(path, [...])` sends one Edit per change: the run of edits of one file is one row, the first one. A first
+    // edit that failed has no patch to draw the run with, so the next edit starts no run on it and draws its own row.
+    const head =
         RUN_TOOLS.has(e.tool) &&
         path !== undefined &&
         previous &&
         RUN_TOOLS.has(previous.tool) &&
         previous.path === path
-            ? (previous.runOf ?? previous.id)
+            ? previous.runOf === undefined
+                ? previous
+                : facts.calls.find((item) => item.id === previous.runOf)
             : undefined;
+    const runHead = head && !(head.done && head.failed) ? head.id : undefined;
     const segment = runHead ? (previous?.segment ?? 0) : (facts.breaks ?? 0);
 
     // `file().text()` sends a one-line Read and the Read of the file: the model asked for one read, so it counts once.
@@ -537,17 +555,31 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
     return call;
 }
 
-/** A call of a script ended; a failed one-line probe counts toward its loop's hint. */
-export function noteScriptCallEnd(
-    ctx: NoteContext,
-    e: ToolCallInput,
-    call: ScriptCall,
-    failed: boolean,
-    output?: unknown
-): void {
+/** How a call of a script ended: whether it failed, whether a hook denied it, and its result. */
+export interface CallOutcome {
+    failed: boolean;
+    denied?: boolean;
+    output?: unknown;
+}
+
+/** Whether a failed Read's result says the file is not there; a denial or another read error says nothing of it. */
+function saysMissing(output: unknown): boolean {
+    const text = typeof output === "string" ? output : JSON.stringify(output ?? "");
+
+    return /does not exist|no such file|ENOENT/i.test(text);
+}
+
+/** A call of a script ended; a one-line probe that found no file counts toward its loop's hint. */
+export function noteScriptCallEnd(ctx: NoteContext, e: ToolCallInput, call: ScriptCall, outcome: CallOutcome): void {
+    const { failed, output } = outcome;
     const facts = scriptOfCall(call.id);
+    const missing = call.probe && failed && outcome.denied !== true && saysMissing(output);
     call.done = true;
     call.failed = failed;
+
+    if (missing) {
+        call.missing = true;
+    }
 
     if (RUN_TOOLS.has(call.tool) && output !== undefined) {
         runOutputs.set(call.id, output);
@@ -583,19 +615,19 @@ export function noteScriptCallEnd(
 
     if (call.probe) {
         const args = argsOf(e);
-        const state = probes.get(loop) ?? { missing: 0, names: [], hinted: false };
+        const state = probes.get(loop) ?? { missing: 0, names: [], hinted: false, asking: false };
         probes.set(loop, state);
         events.push(
             eventOf(loop, {
                 kind: "probe",
                 tool: "Read",
-                detail: failed ? "missing" : "found",
+                detail: missing ? "missing" : failed ? "failed" : "found",
                 value: 1,
                 hinted: state.hinted,
             })
         );
 
-        if (failed) {
+        if (missing) {
             facts.missing += 1;
             const name = baseName(args.file_path);
             const whole = typeof args.file_path === "string" ? args.file_path : "";
@@ -614,9 +646,21 @@ export function noteScriptCallEnd(
                 state.names.push(name);
             }
 
-            if (ctx.settings.codemode.hint === "once" && !state.hinted && state.missing >= HINT_AFTER) {
-                state.hinted = true;
-                track(giveHint(ctx, loop, state.missing, state.names));
+            // One note per loop: a note the loop did not get (refused, or the append threw) is tried again by the
+            // next probe that finds no file.
+            if (
+                ctx.settings.codemode.hint === "once" &&
+                !state.hinted &&
+                !state.asking &&
+                state.missing >= HINT_AFTER
+            ) {
+                state.asking = true;
+                track(
+                    giveHint(ctx, loop, state.missing, state.names).then((given) => {
+                        state.asking = false;
+                        state.hinted = given;
+                    })
+                );
             }
         }
     }
@@ -640,26 +684,33 @@ export function hintText(missing: number, names: readonly string[]): string {
     ].join(" ");
 }
 
-async function giveHint(ctx: NoteContext, loop: string, missing: number, names: readonly string[]): Promise<void> {
+/** Hands the loop its note; true once the note is queued, false when it was refused or the append threw. */
+async function giveHint(ctx: NoteContext, loop: string, missing: number, names: readonly string[]): Promise<boolean> {
     const text = hintText(missing, names);
 
     try {
         const denied = await ctx.append(text, loop === "main" ? undefined : loop);
-        await logMod(ctx.host, "codemode", { event: "hint", loop, missing, denied });
+        await logMod(ctx.host, "codemode", { event: "hint", loop, missing, denied }).catch(() => undefined);
 
-        if (!denied) {
-            await spool(ctx.host, [
-                eventOf(loop, {
-                    kind: "hint",
-                    tool: null,
-                    detail: "probes",
-                    value: text.length,
-                    context: { text, approxTokens: Math.ceil(text.length / 4) },
-                }),
-            ]);
+        if (denied) {
+            return false;
         }
+
+        await spool(ctx.host, [
+            eventOf(loop, {
+                kind: "hint",
+                tool: null,
+                detail: "probes",
+                value: text.length,
+                context: { text, approxTokens: Math.ceil(text.length / 4) },
+            }),
+        ]);
+
+        return true;
     } catch (error) {
         await logMod(ctx.host, "codemode", { event: "hint-failed", loop, error: String(error) }).catch(() => undefined);
+
+        return false;
     }
 }
 
@@ -763,6 +814,15 @@ function remember(facts: ScriptFacts): void {
 
             scripts.delete(oldest);
             seen.delete(oldest);
+
+            // Its calls leave the indexes too, which would otherwise grow with every call ever made. A row of such a
+            // call finds its script in session state (`planRow`).
+            for (const [call, script] of callIndex) {
+                if (script === oldest) {
+                    callIndex.delete(call);
+                    callPart.delete(call);
+                }
+            }
         }
     }
 }
@@ -795,13 +855,27 @@ function persist(ctx: NoteContext, facts: ScriptFacts, change: { call?: string; 
     const entry = { running: Promise.resolve(), dirty: false };
     writes.set(facts.id, entry);
     entry.running = (async () => {
+        let failures = 0;
+
         try {
             do {
                 entry.dirty = false;
-                await setScript(structuredClone(facts));
+
+                try {
+                    await setScript(structuredClone(facts));
+                } catch (error) {
+                    failures += 1;
+                    await logMod(ctx.host, "codemode", {
+                        event: "state-failed",
+                        attempt: failures,
+                        error: String(error),
+                    }).catch(() => undefined);
+                    // The facts in memory are the newest, a call's end included: write them again, a few times at most.
+                    entry.dirty = failures < STATE_WRITE_TRIES;
+                }
             } while (entry.dirty);
 
-            if (facts.loop === "main" && facts.topRepeat) {
+            if (failures < STATE_WRITE_TRIES && facts.loop === "main" && facts.topRepeat) {
                 ctx.host.redraw("codemode");
             }
         } catch (error) {
@@ -1019,8 +1093,9 @@ export async function planRow(
 
     const call = facts.calls.find((item) => item.id === props.tool_use_id);
 
-    // An edit that joined a run draws nothing: the run's first row draws the whole run.
-    if (call?.runOf && !call.failed && !props.isErrored && !openedByPerson(props)) {
+    // An edit that joined a run draws nothing while the run's first row draws its change. Until both results are kept
+    // (the edit still runs), and after a reload of the mod or once its result was dropped, it draws its own row.
+    if (call?.runOf && !call.failed && !props.isErrored && !openedByPerson(props) && runDraws(call)) {
         return { kind: "hidden" };
     }
 
@@ -1431,19 +1506,19 @@ function sizeText(bytes: number | undefined): string {
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** The first lines that fit in `max` characters; a first line longer than that alone is cut. */
-function linesWithin(lines: readonly string[], max: number): string[] {
+/** The first lines that fit in `max` characters; a first line longer than that alone is cut (`cut`). */
+function linesWithin(lines: readonly string[], max: number): { lines: string[]; cut: boolean } {
     let used = 0;
 
     for (const [at, line] of lines.entries()) {
         used += line.length + 1;
 
         if (used > max) {
-            return at === 0 ? [line.slice(0, max)] : lines.slice(0, at);
+            return at === 0 ? { lines: [line.slice(0, max)], cut: true } : { lines: lines.slice(0, at), cut: false };
         }
     }
 
-    return [...lines];
+    return { lines: [...lines], cut: false };
 }
 
 /** Which results the person opened, and which of those whole; read once per drawing. */
@@ -1564,7 +1639,7 @@ function resultFor(
     const full = saved ? wholeResults.get(id) : undefined;
     const showAll = whole && (!saved || full !== undefined);
     const all = (full ?? plainText(raw)).split("\n");
-    const shown = linesWithin(showAll ? all : all.slice(0, code.resultLines), RESULT_CHARS);
+    const { lines: shown, cut } = linesWithin(showAll ? all : all.slice(0, code.resultLines), RESULT_CHARS);
     const fold = { open: showAll, toggle: (isOpen: boolean) => void setResultWhole($, id, isOpen) };
     const control =
         saved && !showAll ? (
@@ -1577,12 +1652,14 @@ function resultFor(
     const notes: RenderElement[] = [];
     const undrawn = showAll ? all.length - shown.length : 0;
 
-    if (undrawn > 0 || (showAll && saved?.bytes !== undefined && saved.bytes > WHOLE_READ_BYTES)) {
+    if (undrawn > 0 || cut || (showAll && saved?.bytes !== undefined && saved.bytes > WHOLE_READ_BYTES)) {
         notes.push(
             <Text key={`${id}:result:rest`} dimColor>
                 {saved
                     ? `… the rest is not drawn: the whole output is in ${saved.path}`
-                    : `… ${grouped(undrawn)} more lines are not drawn (a row draws ${grouped(RESULT_CHARS)} characters)`}
+                    : undrawn > 0
+                      ? `… ${grouped(undrawn)} more lines are not drawn (a row draws ${grouped(RESULT_CHARS)} characters)`
+                      : `… the rest of the line is not drawn (a row draws ${grouped(RESULT_CHARS)} characters)`}
             </Text>
         );
     }
@@ -1786,7 +1863,7 @@ export async function groupHeaders(
 
 /**
  * The calls of an open part, one line each in start order, with whole paths: Claude Code draws most of them in a
- * group line no row hook sees, so `show` lists them here. A run of the same call is one line with `×n`.
+ * group line no row hook sees, so `show` lists them here. A run of the same call that printed the same is one line with `×n`.
  */
 function callLines(
     ui: ElementTable,
@@ -1805,7 +1882,11 @@ function callLines(
         const call = calls[at] as ScriptCall;
         let end = at + 1;
 
-        while (end < calls.length && sameLine(calls[end] as ScriptCall, call)) {
+        while (
+            end < calls.length &&
+            sameLine(calls[end] as ScriptCall, call) &&
+            sameResult(calls[end] as ScriptCall, call)
+        ) {
             end += 1;
         }
 
@@ -1818,10 +1899,11 @@ function callLines(
         );
         const parts: RenderElement[] = [<Text key="call">{`${call.tool}(${what})`}</Text>];
 
-        if (call.probe && call.done) {
+        // A probe answers "exists?"; one a hook denied or that failed another way answers nothing and is a failure.
+        if (call.probe && call.done && (call.missing || !call.failed)) {
             parts.push(
-                <Text key="probe" color={call.failed ? "red" : "green"}>
-                    {call.failed ? " exists? ✗" : " exists? ✓"}
+                <Text key="probe" color={call.missing ? "red" : "green"}>
+                    {call.missing ? " exists? ✗" : " exists? ✓"}
                 </Text>
             );
         } else if (call.failed) {
@@ -1840,7 +1922,7 @@ function callLines(
             );
         }
 
-        // A run of one call opens the last call's result: its lines are the same command.
+        // A run of one call opens the last call's result: the calls printed the same (`sameResult`).
         const last = calls[end - 1] as ScriptCall;
         const result = listed?.get(last.id);
 
@@ -1891,6 +1973,11 @@ function callLines(
 
 function sameLine(a: ScriptCall, b: ScriptCall): boolean {
     return a.tool === b.tool && a.label === b.label && a.failed === b.failed && a.probe === b.probe;
+}
+
+/** Whether two calls printed the same: calls of one command that printed differently keep a line, and a result, each. */
+function sameResult(a: ScriptCall, b: ScriptCall): boolean {
+    return resultText(a.tool, callOutputs.get(a.id)) === resultText(b.tool, callOutputs.get(b.id));
 }
 
 /** The most lines and bytes of a script's code that its facts keep (`codeLines` draws at most 500). */

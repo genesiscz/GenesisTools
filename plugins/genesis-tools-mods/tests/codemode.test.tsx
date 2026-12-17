@@ -7,6 +7,7 @@ import {
     forgetScripts,
     HINT_AFTER,
     hintText,
+    isScriptGroup,
     keptCode,
     type NoteContext,
     noteScriptCall,
@@ -14,6 +15,7 @@ import {
     noteScriptSent,
     plainText,
     scriptFacts,
+    scriptOfCall,
     settledScripts,
     shownInput,
     spinnerScriptLabel,
@@ -58,13 +60,18 @@ function engine(on: On, mods: Record<string, unknown>, _appended: string[], file
     });
     on("ui.render", { component: "ToolResult" }, async ($, e) => {
         const { Box, Text } = $.ui.resolve(e);
-        const output = e.props.output as { structuredPatch?: unknown[] } | undefined;
-        const hunks = Array.isArray(output?.structuredPatch) ? output.structuredPatch.length : 0;
+        const output = e.props.output as { structuredPatch?: Array<{ lines?: string[] }> } | undefined;
+        const patch = Array.isArray(output?.structuredPatch) ? output.structuredPatch : [];
+        // The lines the patch adds, so a test sees which changes the drawn diff holds.
+        const adds = patch.flatMap((hunk) => (hunk.lines ?? []).filter((line) => line.startsWith("+")));
 
         return (
             <Box>
                 <Text>engine result</Text>
-                {hunks > 0 ? [<Text key="hunks">{` hunks:${hunks}`}</Text>] : []}
+                {patch.length > 0 ? [<Text key="hunks">{` hunks:${patch.length}`}</Text>] : []}
+                {adds.length > 0
+                    ? [<Text key="adds">{` adds:${adds.map((line) => line.slice(1)).join(",")}`}</Text>]
+                    : []}
             </Box>
         );
     });
@@ -154,7 +161,10 @@ async function runScript(lines: Record<string, unknown>[], appended: string[]) {
         expect(noted).toBeDefined();
 
         if (noted) {
-            noteScriptCallEnd(ctx, e, noted, index < 3);
+            noteScriptCallEnd(ctx, e, noted, {
+                failed: index < 3,
+                ...(index < 3 ? { output: "File does not exist." } : {}),
+            });
         }
     }
 
@@ -239,11 +249,16 @@ function sendScript(on: On, description: string): void {
 }
 
 /** Sends the script through the engine, then its calls: three missing one-line probes and `date` four times. */
-async function runThroughEngine($: Engine, on: On, missing = new Set(["repl_1", "repl_2", "repl_3"])): Promise<void> {
+async function runThroughEngine(
+    $: Engine,
+    on: On,
+    missing = new Set(["repl_1", "repl_2", "repl_3"]),
+    stdoutOf: (id: string) => string = () => "12:00"
+): Promise<void> {
     on("tool.call", async (_$, e) =>
         missing.has(String(e.tool_use_id))
             ? { isError: true, result: "File does not exist." }
-            : { result: { stdout: "12:00", stderr: "", interrupted: false, isImage: false } }
+            : { result: { stdout: stdoutOf(String(e.tool_use_id)), stderr: "", interrupted: false, isImage: false } }
     );
 
     for await (const _chunk of $.turn.step({ turnId: "t1", index: 0, model: "claude-test-model", messageCount: 1 })) {
@@ -508,9 +523,74 @@ test("edits of one file one after another are one row with the whole run's diff"
             },
             requestId: id,
         });
-    // The three edits change lines 1 to 3: one hunk, each line once.
-    expect(await textOf(await mountResult("repl_e1"))).toBe("engine result hunks:1");
+    // The three edits change lines 1 to 3: one hunk, each line once, and all three changes in it.
+    expect(await textOf(await mountResult("repl_e1"))).toBe("engine result hunks:1 adds:new 1,new 2,new 3");
     expect(await textOf(await mountResult("repl_e3"))).toBe("");
+});
+
+test("after a reload of the mod an edit of a run draws its own row: the run's results are gone", async ($, on) => {
+    engine(on, CODE_ON, []);
+    // Only the session state holds the script, as after a reload: the first row draws its own edit, so the others
+    // draw theirs.
+    const edit = (id: string, runOf?: string) => ({
+        id,
+        tool: "Edit",
+        label: "a.ts",
+        path: "/work/app/a.ts",
+        segment: 0,
+        done: true,
+        failed: false,
+        ...(runOf ? { runOf } : {}),
+    });
+    const facts = {
+        id: "toolu_run",
+        loop: "main",
+        at: 0,
+        description: "edit a file",
+        total: 2,
+        failed: 0,
+        probes: 0,
+        missing: 0,
+        missingNames: [],
+        byTool: { Edit: 2 },
+        calls: [edit("repl_h1"), edit("repl_h2", "repl_h1")],
+        segments: [{ total: 2, failed: 0, probes: 0, missing: 0, missingNames: [], byTool: { Edit: 2 } }],
+        code: "await edit(p, [...])",
+    };
+    const kept: Record<string, unknown> = {
+        "codeScript:toolu_run": facts,
+        "codeCall:repl_h1": "toolu_run#0",
+        "codeCall:repl_h2": "toolu_run#0",
+    };
+    on("state.get", { plugin: "genesis-tools-mods" }, async (_$, e, next) => {
+        const address = e as { key: string; id?: string };
+        const value = kept[`${address.key}:${address.id ?? ""}`];
+
+        return value === undefined ? next(e) : { value: { value, version: 1 } };
+    });
+
+    const input = { file_path: "/work/app/a.ts", old_string: "o", new_string: "n" };
+    expect(await textOf(await mountRow($, "repl_h2", "Edit", input))).not.toBe("");
+});
+
+test("an edit after a first edit that failed starts no run; an edit after one that did not joins it", async (_$, on) => {
+    engine(on, CODE_ON, []);
+    const ctx = context(fakeHost([]), settingsWith(CODE_ON), []);
+    noteScriptSent("main", "toolu_s1", { description: "edit a file", code: "await edit(p, [...])" });
+    const input = { file_path: "/work/app/a.ts", old_string: "o", new_string: "n" };
+    const first = call({ tool: "Edit", tool_use_id: "repl_e1", ...input });
+    const noted = noteScriptCall(ctx, first);
+
+    if (noted) {
+        noteScriptCallEnd(ctx, first, noted, { failed: true, output: "String to replace not found in file." });
+    }
+
+    noteScriptCall(ctx, call({ tool: "Edit", tool_use_id: "repl_e2", ...input }));
+    // NEGATIVE CONTROL: the edit after one that did not fail joins its run.
+    noteScriptCall(ctx, call({ tool: "Edit", tool_use_id: "repl_e3", ...input }));
+    await settledScripts();
+
+    expect(scriptFacts("toolu_s1")?.calls.map((item) => item.runOf)).toEqual([undefined, undefined, "repl_e2"]);
 });
 
 test("a group line of a script's calls unfolds into their rows; any other group stays one line", async ($, on) => {
@@ -549,7 +629,7 @@ test("file().text() sends a one-line Read before the Read; the script counts one
     const noted = noteScriptCall(ctx, probe);
 
     if (noted) {
-        noteScriptCallEnd(ctx, probe, noted, false);
+        noteScriptCallEnd(ctx, probe, noted, { failed: false });
     }
 
     noteScriptCall(ctx, call({ tool: "Read", tool_use_id: "repl_f", file_path: "/work/app/a.ts" }));
@@ -557,6 +637,168 @@ test("file().text() sends a one-line Read before the Read; the script counts one
 
     expect(scriptFacts("toolu_s1")).toMatchObject({ total: 1, probes: 0, byTool: { Read: 1 } });
     expect(scriptFacts("toolu_s1")?.calls.map((item) => item.id)).toEqual(["repl_f"]);
+});
+
+test("a one-line Read and the Read of the same file that both failed count one call and one failure", async (_$, on) => {
+    engine(on, CODE_ON, []);
+    const ctx = context(fakeHost([]), settingsWith(CODE_ON), []);
+    noteScriptSent("main", "toolu_s1", { description: "read", code: "await file(p).text()" });
+    const gone = { failed: true, output: "File does not exist." };
+
+    for (const e of [
+        call({ tool: "Read", tool_use_id: "repl_p", file_path: "/work/app/a.ts", limit: 1 }),
+        call({ tool: "Read", tool_use_id: "repl_f", file_path: "/work/app/a.ts" }),
+    ]) {
+        const noted = noteScriptCall(ctx, e);
+
+        if (noted) {
+            noteScriptCallEnd(ctx, e, noted, gone);
+        }
+    }
+
+    await settledScripts();
+
+    const counts = { total: 1, failed: 1, probes: 0, missing: 0, missingNames: [] };
+    expect(scriptFacts("toolu_s1")).toMatchObject(counts);
+    expect(scriptFacts("toolu_s1")?.segments?.[0]).toMatchObject(counts);
+    expect(spinnerScriptLabel("repl_f")).toBe('script "read" · 1 call, 1 failed');
+});
+
+test("a one-line Read a hook denied, or that failed another way, is a failure and no missing file", async (_$, on) => {
+    engine(on, CODE_ON, []);
+    const appended: string[] = [];
+    const lines: Record<string, unknown>[] = [];
+    const ctx = context(fakeHost(lines), settingsWith(CODE_ON), appended);
+    noteScriptSent("main", "toolu_s1", { description: "probe", code: "await Read(...)" });
+    const outcomes = [
+        { failed: true, denied: true, output: "Denied by a hook." },
+        { failed: true, output: "EACCES: permission denied" },
+        { failed: true, denied: true, output: "Denied by a hook." },
+        { failed: true, output: "EACCES: permission denied" },
+    ];
+
+    for (const [index, outcome] of outcomes.entries()) {
+        const e = call({ tool: "Read", tool_use_id: `repl_${index}`, file_path: `/work/app/${index}.ts`, limit: 1 });
+        const noted = noteScriptCall(ctx, e);
+
+        if (noted) {
+            noteScriptCallEnd(ctx, e, noted, outcome);
+        }
+    }
+
+    await settledScripts();
+
+    expect(scriptFacts("toolu_s1")).toMatchObject({ failed: 4, missing: 0, missingNames: [] });
+    expect(scriptFacts("toolu_s1")?.calls.map((item) => item.missing ?? false)).toEqual([false, false, false, false]);
+    // No note: none of the files is known to be missing.
+    expect(appended).toHaveLength(0);
+    const details = lines.flatMap((line) => {
+        const dims = line.dims as Record<string, unknown> | undefined;
+
+        return dims?.kind === "probe" ? [dims.detail] : [];
+    });
+    expect(details).toEqual(["failed", "failed", "failed", "failed"]);
+});
+
+test("a hint the loop did not get is tried again by the next missing probe, and comes once", async (_$, on) => {
+    engine(on, CODE_ON, []);
+    const appended: string[] = [];
+    let refusals = 1;
+    const ctx: NoteContext = {
+        ...context(fakeHost([]), settingsWith(CODE_ON), appended),
+        append: async (text) => {
+            if (refusals > 0) {
+                refusals -= 1;
+                return "a hook refused the note";
+            }
+
+            appended.push(text);
+            return undefined;
+        },
+    };
+    noteScriptSent("main", "toolu_s1", { description: "probe", code: "await Read(...)" });
+
+    for (const n of [1, 2, 3, 4, 5]) {
+        const e = call({ tool: "Read", tool_use_id: `repl_${n}`, file_path: `/work/app/${n}.ts`, limit: 1 });
+        const noted = noteScriptCall(ctx, e);
+
+        if (noted) {
+            noteScriptCallEnd(ctx, e, noted, { failed: true, output: "File does not exist." });
+        }
+
+        await settledScripts();
+    }
+
+    // The third probe's note was refused; the fourth one's got through; the fifth sends none.
+    expect(appended).toHaveLength(1);
+    expect(appended[0]).toBe(hintText(4, ["1.ts", "2.ts", "3.ts"]));
+});
+
+test("a call past the rows a script keeps still counts its failure", async (_$, on) => {
+    engine(on, CODE_ON, []);
+    const ctx = context(fakeHost([]), settingsWith(CODE_ON), []);
+    noteScriptSent("main", "toolu_s1", { description: "many", code: "for (...) await $`echo`" });
+
+    for (let n = 1; n <= 401; n += 1) {
+        const e = call({ tool: "Bash", tool_use_id: `repl_${n}`, command: `echo ${n}` });
+        const noted = noteScriptCall(ctx, e);
+
+        if (noted && n === 401) {
+            noteScriptCallEnd(ctx, e, noted, { failed: true });
+        }
+    }
+
+    await settledScripts();
+
+    expect(scriptFacts("toolu_s1")).toMatchObject({ total: 401, failed: 1 });
+    expect(scriptFacts("toolu_s1")?.calls).toHaveLength(400);
+    expect(scriptOfCall("repl_401")?.id).toBe("toolu_s1");
+});
+
+test("a script the mod forgets takes its calls out of the call index", async (_$, on) => {
+    engine(on, CODE_ON, []);
+    const ctx = context(fakeHost([]), settingsWith(CODE_ON), []);
+
+    for (let n = 0; n <= 200; n += 1) {
+        noteScriptSent("main", `toolu_s${n}`, { description: "one call", code: "await $`date`" });
+        noteScriptCall(ctx, call({ tool: "Bash", tool_use_id: `repl_${n}`, command: "date" }));
+    }
+
+    await settledScripts();
+
+    expect(scriptOfCall("repl_0")).toBeUndefined();
+    expect(isScriptGroup([{ tool_use_id: "repl_0" }])).toBe(false);
+    expect(isScriptGroup([{ tool_use_id: "repl_200" }])).toBe(true);
+});
+
+test("a state write that fails is written again with the newest facts", async (_$, on) => {
+    engine(on, CODE_ON, []);
+    const written: unknown[] = [];
+    let failures = 1;
+    const ctx: NoteContext = {
+        ...context(fakeHost([]), settingsWith(CODE_ON), []),
+        setScript: async (facts) => {
+            if (failures > 0) {
+                failures -= 1;
+                throw new Error("the state store refused the write");
+            }
+
+            written.push(facts);
+            return undefined;
+        },
+    };
+    noteScriptSent("main", "toolu_s1", { description: "one call", code: "await $`date`" });
+    const e = call({ tool: "Bash", tool_use_id: "repl_1", command: "date" });
+    // The call's start writes the script; its end comes while that write is still pending, and the write fails.
+    const noted = noteScriptCall(ctx, e);
+
+    if (noted) {
+        noteScriptCallEnd(ctx, e, noted, { failed: true });
+    }
+
+    await settledScripts();
+
+    expect(written.at(-1)).toMatchObject({ total: 1, failed: 1 });
 });
 
 test("fold never draws every row; a script that threw is one red line", async ($, on) => {
@@ -746,6 +988,18 @@ test("a run of edits is one diff: a line shows once, and steps that do not fit e
     // A step that does not fit the step before it (the file changed in between) gives no merged diff.
     const other = [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-other", "+x"] }];
     expect(mergeHunks([add, other])).toBeUndefined();
+});
+
+test("a later edit that takes back part of a change leaves that line as context, not a change", () => {
+    // `A, B` became `X, Y`, then `X` went back to `A`: only `B` to `Y` is a change.
+    const first = [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: ["-A", "-B", "+X", "+Y"] }];
+    const back = [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-X", "+A"] }];
+    expect(mergeHunks([first, back])).toEqual([
+        { oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [" A", "-B", "+Y"] },
+    ]);
+    // NEGATIVE CONTROL: a later edit that takes back the whole change leaves no change.
+    const all = [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: ["-X", "-Y", "+A", "+B"] }];
+    expect(mergeHunks([first, all])).toEqual([]);
 });
 
 test("a script of Agent calls draws no summary above each Agent row", async ($, on) => {
@@ -946,6 +1200,23 @@ test("a click on a script call's row opens its first lines; more lines shows the
     expect(await textOf(row)).not.toContain("line 2");
 });
 
+test("an opened one-line result longer than a row draws says the rest of the line is not drawn", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "never" } }, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, new Set());
+    const long = { stdout: "x".repeat(70_000), stderr: "", interrupted: false };
+    const row = await mountRow($, "repl_4", "Bash", { command: "date +%H:%M" }, { output: long });
+    await row.press({ key: "repl_4:result" });
+    expect(await textOf(row)).toContain("the rest of the line is not drawn");
+
+    // NEGATIVE CONTROL: a short line is drawn whole and says nothing.
+    const short = { stdout: "short", stderr: "", interrupted: false };
+    const small = await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }, { output: short });
+    await small.press({ key: "repl_5:result" });
+    expect(await textOf(small)).not.toContain("not drawn");
+});
+
 test("an output Claude Code saved to a file opens whole from that file", async ($, on) => {
     const saved = "/home/test/.claude/projects/app/tool-results/out.txt";
     engine(on, { codemode: { enabled: true, fold: "never" } }, [], { [saved]: "head\nmiddle\ntail\n" });
@@ -1029,6 +1300,24 @@ test("an open show list's line opens its call's result; a run of one call opens 
     expect(await textOf(first)).toContain("12:00");
     await first.press({ key: "repl_7:line-result" });
     expect(await textOf(first)).not.toContain("12:00");
+});
+
+test("calls of one command that printed differently keep a line and a result each", async ($, on) => {
+    engine(on, CODE_ON, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, undefined, (id) => `12:0${id.slice(-1)}`);
+    const probe = { file_path: "/work/app/src/env.tsx", limit: 1 };
+    const first = await mountRow($, "repl_1", "Read", probe, { isErrored: true });
+    await first.press({ key: "toolu_s1:show" });
+    const shown = await textOf(first);
+    expect(shown.match(/Bash\(date \+%H:%M\)/g) ?? []).toHaveLength(4);
+
+    // The first call's line opens the first result, the last call's line the last one.
+    await first.press({ key: "repl_4:line-result" });
+    expect(await textOf(first)).toContain("12:04");
+    await first.press({ key: "repl_7:line-result" });
+    expect(await textOf(first)).toContain("12:07");
 });
 
 test("a row of a script the mod holds reads the script's revision from session state, not its facts", async ($, on) => {

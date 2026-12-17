@@ -1194,13 +1194,11 @@ export const register: Register = (on) => {
             const result = await next(e);
 
             if (scriptCall) {
-                noteScriptCallEnd(
-                    scriptCtx,
-                    e,
-                    scriptCall,
-                    result.deny !== undefined || result.isError === true,
-                    result.result
-                );
+                noteScriptCallEnd(scriptCtx, e, scriptCall, {
+                    failed: result.deny !== undefined || result.isError === true,
+                    denied: result.deny !== undefined,
+                    output: result.result,
+                });
             }
 
             await recordCheckout(host, e);
@@ -1601,7 +1599,8 @@ export const register: Register = (on) => {
                     return next(e);
                 }
 
-                const key = `msg:${e.props.text.length}:${e.props.text.slice(0, 120)}`;
+                // The row's own id (the transcript entry's uuid): two messages that start alike open apart.
+                const key = `msg:${e.requestId}`;
                 const fold = {
                     open: await isRowOpen($, key),
                     toggle: (open: boolean) => void setRowOpen($, key, open),
@@ -1625,7 +1624,7 @@ export const register: Register = (on) => {
                     // Claude Code passes `isExpanded` on to the rows, so the rows are told the unfold was the mod's.
                     if (
                         isScriptGroup(e.props.calls) &&
-                        (await phase("settings", settingsOf(hostOf($)))).codemode.enabled
+                        (await phase("settings", () => settingsOf(hostOf($)))).codemode.enabled
                     ) {
                         const ids = e.props.calls.map((call) => call.tool_use_id);
                         noteUnfolded(ids, !e.props.isExpanded);
@@ -1638,7 +1637,7 @@ export const register: Register = (on) => {
                     // `mods.view.groups` `unfold`: every group line draws its calls as rows, as ctrl+o does.
                     if (
                         !e.props.isExpanded &&
-                        (await phase("settings", settingsOf(hostOf($)))).view.groups === "unfold"
+                        (await phase("settings", () => settingsOf(hostOf($)))).view.groups === "unfold"
                     ) {
                         e = { ...e, props: { ...e.props, isExpanded: true } };
                     }
@@ -1648,9 +1647,8 @@ export const register: Register = (on) => {
                         $,
                         e.props.calls.map((call) => call.tool_use_id)
                     );
-                    const engine = await phase("engine", next(e));
-                    const drawn = await phase(
-                        "diffs",
+                    const engine = await phase("engine", () => next(e));
+                    const drawn = await phase("diffs", () =>
                         timedPart(hostOf($), "group.diffs", withGroupDiffs($, e.props, e.requestId, ui, engine), {
                             calls: e.props.calls.length,
                         })
@@ -1660,8 +1658,7 @@ export const register: Register = (on) => {
                     // A script's header (its description and code) above the group line that holds its earliest call.
                     const heads =
                         settings.codemode.enabled && isScriptGroup(e.props.calls)
-                            ? await phase(
-                                  "headers",
+                            ? await phase("headers", () =>
                                   groupHeaders($, ui, {
                                       groupId: e.requestId,
                                       callIds: e.props.calls.map((call) => call.tool_use_id),
@@ -1682,8 +1679,7 @@ export const register: Register = (on) => {
                     // An unfolded group's rows draw their own times.
                     const time = e.props.isExpanded
                         ? undefined
-                        : await phase(
-                              "time",
+                        : await phase("time", () =>
                               callTimeOf(
                                   $,
                                   hostOf($),
@@ -1691,16 +1687,13 @@ export const register: Register = (on) => {
                               )
                           );
 
-                    return phase(
-                        "ask",
-                        Promise.resolve(
-                            askOnRow(hostOf($), ui, shown, {
-                                id: e.requestId,
-                                isRunning: e.props.isActive || e.props.isExpanded,
-                                calls,
-                                time,
-                            })
-                        )
+                    return phase("ask", () =>
+                        askOnRow(hostOf($), ui, shown, {
+                            id: e.requestId,
+                            isRunning: e.props.isActive || e.props.isExpanded,
+                            calls,
+                            time,
+                        })
                     );
                 }),
             () => abandoned($, e)
@@ -1715,7 +1708,7 @@ export const register: Register = (on) => {
                     const ui = $.ui.resolve(e);
                     const { tool, input, output, tool_use_id, isRunning } = e.props;
                     void announceScriptRows($, [tool_use_id]);
-                    const settings = await phase("settings", settingsOf(hostOf($)));
+                    const settings = await phase("settings", () => settingsOf(hostOf($)));
 
                     // `mods.codemode`: a script's rows (one line, folded, marked) and a thrown script as one red line.
                     if (settings.codemode.enabled) {
@@ -1728,12 +1721,11 @@ export const register: Register = (on) => {
                         }
 
                         const plan = tool_use_id.startsWith(SCRIPT_CALL_PREFIX)
-                            ? await phase("plan", planRow($, e.props, settings.codemode, { claim: true }))
+                            ? await phase("plan", () => planRow($, e.props, settings.codemode, { claim: true }))
                             : undefined;
 
                         if (plan) {
-                            return phase(
-                                "script",
+                            return phase("script", () =>
                                 drawScriptRow($, {
                                     host: hostOf($),
                                     ui,
@@ -1748,8 +1740,7 @@ export const register: Register = (on) => {
                                                 $,
                                                 e.props,
                                                 ui,
-                                                await phase(
-                                                    "engine",
+                                                await phase("engine", () =>
                                                     next({ ...e, props: { ...e.props, input: shown } })
                                                 )
                                             )
@@ -1764,24 +1755,20 @@ export const register: Register = (on) => {
                         tool === "SendMessage" &&
                         !tool_use_id.startsWith(SCRIPT_CALL_PREFIX) &&
                         settings.view.sendRow === "label";
-                    const engine = isSend ? sendRow(ui, e.props) : await phase("engine", next(e));
-                    const drawn = await phase(
-                        "diffs",
+                    const engine = isSend ? sendRow(ui, e.props) : await phase("engine", () => next(e));
+                    const drawn = await phase("diffs", () =>
                         timedPart(hostOf($), "call.diffs", withCallDiffs($, e.props, ui, engine))
                     );
 
-                    const time = await phase("time", callTimeOf($, hostOf($), [tool_use_id]));
+                    const time = await phase("time", () => callTimeOf($, hostOf($), [tool_use_id]));
 
-                    return phase(
-                        "ask",
-                        Promise.resolve(
-                            askOnRow(hostOf($), ui, drawn, {
-                                id: tool_use_id,
-                                isRunning,
-                                calls: [{ tool, input, output }],
-                                time,
-                            })
-                        )
+                    return phase("ask", () =>
+                        askOnRow(hostOf($), ui, drawn, {
+                            id: tool_use_id,
+                            isRunning,
+                            calls: [{ tool, input, output }],
+                            time,
+                        })
                     );
                 }),
             () => abandoned($, e)
@@ -1796,7 +1783,7 @@ export const register: Register = (on) => {
             next.signal,
             () =>
                 profiled(hostOf($), "ToolResult", async (phase) => {
-                    const all = await phase("settings", settingsOf(hostOf($)));
+                    const all = await phase("settings", () => settingsOf(hostOf($)));
 
                     // `mods.codemode`: the result of a row the script's summary hides, or of a probe whose row says
                     // `exists?`, draws nothing.
@@ -1805,8 +1792,7 @@ export const register: Register = (on) => {
                         !openedByPerson(e.props) &&
                         e.props.tool_use_id.startsWith(SCRIPT_CALL_PREFIX)
                     ) {
-                        const plan = await phase(
-                            "plan",
+                        const plan = await phase("plan", () =>
                             planRow($, { ...e.props, input: undefined, isRunning: false }, all.codemode)
                         );
 
@@ -1835,7 +1821,7 @@ export const register: Register = (on) => {
                     }
 
                     if (e.props.tool !== "Write" && e.props.tool !== "Edit") {
-                        return phase("engine", next(e));
+                        return phase("engine", () => next(e));
                     }
 
                     // The setting and a count from the stored hunks come first: a redraw with the fold off, or a diff under the
