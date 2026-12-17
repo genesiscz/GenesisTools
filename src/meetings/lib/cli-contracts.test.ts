@@ -1104,7 +1104,13 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
         if (!head) {
             throw new Error("the plan has no part");
         }
-        await cutSlice({ slice: head, next: rest, path: plan.plannedCut.audioPath });
+        const cut = cutSlice({ slice: head, next: rest, path: plan.plannedCut.audioPath });
+        if (!Bun.which("ffmpeg")) {
+            await expect(cut).rejects.toThrow("ffmpeg is not installed");
+            expect(existsSync(plan.plannedCut.audioPath)).toBe(false);
+            return;
+        }
+        await cut;
         const received = readFileSync(plan.plannedCut.audioPath);
         const data = received.indexOf(Buffer.from("data")) + 8;
         expect(received.length - data).toBe(48000 * 2);
@@ -1208,7 +1214,7 @@ test("sample playback cuts the selected channel and seconds at 48 kHz into the c
     // The player is replaced by a process that exits at once. No audio device is opened.
     const player = spyOn(PLAYERS.afplay, "clipArgv").mockReturnValue(["true"]);
     try {
-        await playSoundSlice({
+        const playback = playSoundSlice({
             player: "afplay",
             slice: {
                 meeting: record.id,
@@ -1221,6 +1227,12 @@ test("sample playback cuts the selected channel and seconds at 48 kHz into the c
                 clock: "source",
             },
         });
+        if (!Bun.which("ffmpeg")) {
+            await expect(playback).rejects.toThrow("ffmpeg is not installed");
+            expect(player).not.toHaveBeenCalled();
+            return;
+        }
+        await playback;
         // The player opens a WAV cut into the clip cache, never a pipe it reads while ffmpeg writes.
         const played = String(player.mock.calls[0]?.[0]);
         expect(played).toStartWith(momentCacheDir(record.id));
