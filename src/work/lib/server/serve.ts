@@ -15,9 +15,7 @@ import { addPerson, listPeople, PeopleError } from "@genesiscz/utils/work/people
 import type { Person } from "@genesiscz/utils/work/people/types";
 import { WORK_API_PREFIX } from "@genesiscz/utils/work/remote/routes";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
-import { connectorPort } from "../../connectors";
 import { callWorkHere, depositWorkHere } from "../../doors/service";
-import type { StoreHost } from "../../hosts";
 import { serverHost, WORK_DEVICE_TOKEN_PREFIX, workServerDevicesPath } from "../../hosts/server";
 import { publicUrlOf, type WorkServerConfig } from "./config";
 import { createWorkHttpHandler } from "./http";
@@ -57,22 +55,6 @@ function vaultKeyHere(): boolean {
         log.warn({ err: error }, "work serve: the vault key does not read; the host has no vault");
         return false;
     }
-}
-
-/** The server host of this store; without a vault key it lacks the capability, so `about` and the gate say so. */
-function hostOf(devices: DeviceStore, url: string, vault: boolean): StoreHost {
-    const base = serverHost({ devices, url });
-
-    if (vault) {
-        return base;
-    }
-
-    const has = new Set([...base.facts.has].filter((capability) => capability !== "vault"));
-    return {
-        ...base,
-        facts: { ...base.facts, has },
-        ports: (db, loadRules) => ({ ...base.ports(db, loadRules), connectors: connectorPort(db, loadRules, { has }) }),
-    };
 }
 
 function providerOf<K extends IdentityProviderId>(
@@ -215,7 +197,7 @@ export async function startWorkServer(config: WorkServerConfig, deps: WorkServer
         const port = server.port ?? config.listen.port;
         const url = publicUrlOf(config, { host: config.listen.host, port });
         const devices = new DeviceStore({ file: workServerDevicesPath(), tokenPrefix: WORK_DEVICE_TOKEN_PREFIX });
-        const host = hostOf(devices, url, deps.vault ?? vaultKeyHere());
+        const host = serverHost({ devices, url, vault: deps.vault ?? vaultKeyHere() });
         const store = openWorkDb();
         db = store;
         const providers = IDENTITY_PROVIDER_IDS.map((id) => providerOf(id, config, devices)).filter(

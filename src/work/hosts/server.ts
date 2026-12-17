@@ -68,11 +68,16 @@ function publicUrlOf(path: string): string | undefined {
     }
 }
 
-export function serverHost(deps: { devices?: Pick<DeviceStore, "revokeSubject">; url?: string } = {}): StoreHost {
+export function serverHost(
+    deps: { devices?: Pick<DeviceStore, "revokeSubject">; url?: string; vault?: boolean } = {}
+): StoreHost {
     const url = deps.url ?? publicUrlOf(workServerConfigPath());
     const devices =
         deps.devices ?? new DeviceStore({ file: workServerDevicesPath(), tokenPrefix: WORK_DEVICE_TOKEN_PREFIX });
-    const facts: HostFacts = { kind: "server", has: new Set(SERVER_HAS), ...(url !== undefined ? { url } : {}) };
+    // Without a vault key (no environment variable, no opt-in key file) the host lacks the capability, so `about`
+    // and the gate say so and the API way of a connector is not offered.
+    const has = new Set(SERVER_HAS.filter((capability) => deps.vault !== false || capability !== "vault"));
+    const facts: HostFacts = { kind: "server", has, ...(url !== undefined ? { url } : {}) };
 
     return {
         facts,
