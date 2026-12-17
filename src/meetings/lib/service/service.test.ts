@@ -5240,3 +5240,108 @@ describe("recoverable meeting finish", () => {
         expect(saved()).toEqual(after);
     });
 });
+
+test("compute receipts fence concurrent claims, forgotten replies, cancellation and restart", async () => {
+    const { Database } = await import("bun:sqlite");
+    const { openLedger } = await import("../compute/ledger");
+    const { audioJob } = await import("../compute/contract");
+    const { fixturePcm, fixtureProfile, fixtureWorker } = await import("../testing/compute");
+    const { ComputeHost } = await import("../compute/jobs");
+    const dir = mkdtempSync(join(tmpdir(), "job-receipts-"));
+    using db = new Database(join(dir, "results.db"));
+    using other = new Database(join(dir, "results.db"));
+    const job = audioJob(fixturePcm(), fixtureProfile.id);
+    let now = job.submission.createdMs;
+    const ledger = openLedger(db, () => now);
+    const peer = openLedger(other, () => now);
+    const owner = "1".repeat(64);
+    const rival = "2".repeat(64);
+    const key = job.submission.intent;
+    const created = ledger.claim(owner, job.submission);
+    expect(created).toMatchObject({ status: { state: "awaiting" }, seq: 0 });
+    expect(peer.claim(owner, job.submission)).toEqual(created);
+    expect(peer.claim(owner, { ...job.submission, sha256: "1".repeat(64) })).toMatchObject({ fault: "conflict" });
+    expect(peer.read(rival, key)).toMatchObject({ fault: "missing" });
+    expect(peer.claim(rival, job.submission)).toMatchObject({ seq: 0 });
+    const change = { owner, intent: key, expectedSeq: 0, next: { state: "queued" as const } };
+    expect(ledger.advance(change)).toMatchObject({ seq: 1 });
+    expect(peer.advance(change)).toMatchObject({ fault: "conflict" });
+    expect(peer.advance({ ...change, expectedSeq: 1, next: { state: "running" } })).toMatchObject({ seq: 2 });
+    ledger.recover();
+    expect(peer.read(owner, key)).toMatchObject({ status: { state: "stopped", fault: "unknown" } });
+    expect(
+        peer.advance({ ...change, expectedSeq: 2, next: { state: "done", resultHash: "a".repeat(64) } })
+    ).toMatchObject({ fault: "conflict" });
+    expect(peer.read(rival, key)).toMatchObject({ status: { state: "stopped" } });
+    now += 300001;
+    expect(ledger.claim(owner, job.submission)).toMatchObject({ fault: "expired" });
+    expect(ledger.read(owner, key)).toMatchObject({ fault: "missing" });
+    now = Date.now();
+    let calls = 0;
+    const gate = Promise.withResolvers<void>();
+    const begun = Promise.withResolvers<void>();
+    using host = new ComputeHost({
+        ledger,
+        clock: () => now,
+        workers: [
+            {
+                profile: fixtureProfile,
+                async execute(job, scope) {
+                    calls++;
+                    begun.resolve();
+                    await gate.promise;
+                    return fixtureWorker.execute(job, scope);
+                },
+            },
+        ],
+    });
+    const active = audioJob(fixturePcm(), fixtureProfile.id);
+    const id = active.submission.intent;
+    expect(host.submit(owner, active.submission)).toMatchObject({ seq: 0 });
+    expect(host.submit(owner, active.submission)).toMatchObject({ seq: 0 });
+    expect(host.accept(owner, active)).toMatchObject({ seq: 1 });
+    await begun.promise;
+    expect(host.accept(owner, active)).toMatchObject({ fault: "conflict" });
+    expect(host.cancel(rival, id)).toMatchObject({ fault: "missing" });
+    expect(host.cancel(owner, id)).toMatchObject({ status: { fault: "cancelled" } });
+    gate.resolve();
+    await host.settled();
+    expect(calls).toBe(1);
+    expect(host.read(owner, id)).toMatchObject({ status: { fault: "cancelled" } });
+    expect(host.bufferedBytes).toBe(0);
+    const ordinary = audioJob(fixturePcm(), fixtureProfile.id);
+    host.submit(owner, ordinary.submission);
+    host.accept(owner, ordinary);
+    await host.settled();
+    expect(host.result(owner, ordinary.submission.intent)).toMatchObject({ output: { kind: "turns" } });
+    expect(host.result(rival, ordinary.submission.intent)).toMatchObject({ fault: "missing" });
+    now += 60001;
+    expect(host.result(owner, ordinary.submission.intent)).toMatchObject({ fault: "expired" });
+    expect(calls).toBe(2);
+});
+
+test("compute host bounds awaiting uploads, enforces expiry and rejects altered input without dispatch", async () => {
+    const { Database } = await import("bun:sqlite");
+    const { openLedger } = await import("../compute/ledger");
+    const { ComputeHost } = await import("../compute/jobs");
+    const { audioJob } = await import("../compute/contract");
+    const { fixturePcm, fixtureProfile, fixtureWorker } = await import("../testing/compute");
+    using db = new Database(":memory:");
+    const jobs = Array.from({ length: 5 }, () => audioJob(fixturePcm(), fixtureProfile.id));
+    let now = Date.now();
+    const clock = () => now;
+    const owner = "1".repeat(64);
+    using host = new ComputeHost({ ledger: openLedger(db, clock), clock, workers: [fixtureWorker] });
+    for (const j of jobs.slice(0, 4)) {
+        expect(host.submit(owner, j.submission)).toMatchObject({ seq: 0 });
+    }
+    expect(host.submit(owner, jobs[4]!.submission)).toMatchObject({ fault: "limit" });
+    jobs[0]!.body.fill(0);
+    expect(host.accept(owner, jobs[0]!)).toMatchObject({ fault: "invalid" });
+    now += 10001;
+    for (const job of jobs.slice(0, 4)) {
+        expect(host.read(owner, job.submission.intent)).toMatchObject({ status: { fault: "timeout" } });
+    }
+    expect(host.bufferedBytes).toBe(0);
+    expect(host.submit(owner, jobs[4]!.submission)).toMatchObject({ seq: 0 });
+});
