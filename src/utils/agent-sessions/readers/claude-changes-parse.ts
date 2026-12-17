@@ -382,7 +382,11 @@ export function* parsedLineTexts(bytes: Buffer, state: ParseState): Generator<st
 
         const line = bytes.subarray(start, end);
         if (line.length > 0 && PARSED_LINE_MARKER_BYTES.some((marker) => line.includes(marker))) {
-            yield (slimToolResultLine(line, state) ?? line).toString("utf8");
+            const slim = slimToolResultLine(line, state);
+            // A line whose only marker sat inside a dropped part (a "promptId" in its toolUseResult) is read whole, as
+            // the full parse reads it: `parseLines` would skip the slim one.
+            const kept = slim && PARSED_LINE_MARKER_BYTES.some((marker) => slim.includes(marker)) ? slim : line;
+            yield kept.toString("utf8");
         }
 
         start = end + 1;
