@@ -34,6 +34,7 @@ import type {
 import { claudeCurrentModel } from "./claude-model";
 import { scanClaudeNative } from "./claude-native-scan";
 import { claudeNativeId, claudeProjectDirectory, claudeProjectName, isClaudeSubagentPath } from "./claude-paths";
+import { claudeLastPrompt } from "./claude-prompt";
 import { claudeCustomTitleOfRow } from "./claude-title";
 import { claudeToolCalls } from "./claude-tool-calls";
 import { anchorRecord, anchorStrings, historyEntryBuilder, type ToolContext } from "./history-entry";
@@ -816,6 +817,7 @@ export function createClaudeHistoryOperations(): ClaudeHistoryOperations {
         readForward: readClaudeForward,
         continuedIn: readClaudeContinuedIn,
         currentModel: claudeCurrentModel,
+        lastPrompt: claudeLastPrompt,
         readToolCalls: claudeToolCalls,
         scanInsights: (lines) => ({ native: scanClaudeNative(lines), defaultModel: null }),
         rowAnchors: claudeRowAnchors,

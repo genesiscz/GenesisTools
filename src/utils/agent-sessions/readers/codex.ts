@@ -42,6 +42,7 @@ import {
     projectionFileState,
     sqliteColumns,
 } from "./codex-projection";
+import { codexLastPrompt } from "./codex-prompt";
 import { codexToolCalls } from "./codex-tool-calls";
 import { anchorRecord, anchorStrings, historyEntryBuilder, type ToolContext } from "./history-entry";
 
@@ -1503,6 +1504,7 @@ export function createCodexHistoryOperations(): CodexHistoryOperations {
         // carries no pointer to another session.
         continuedIn: async () => undefined,
         currentModel: codexCurrentModel,
+        lastPrompt: codexLastPrompt,
         readToolCalls: codexToolCalls,
         scanInsights: (lines) => {
             let defaultModel: string | null = null;

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { grokHistoryReader } from "../compact-readers";
 import type { NativeSessionSource } from "../types";
+import { GROK_LAST_PROMPT, writeTranscript } from "./fixtures/last-prompt";
 import {
     createGrokHistoryOperations,
     extractGrokUserQueriesFromRecord,
@@ -856,4 +857,17 @@ test("activeSince names a Grok session whose updates grew since the moment, in t
 
     const read = grokActiveSince(since, [root]);
     expect(read.supported ? read.sessions.map((entry) => [entry.sessionId, entry.cwd]) : read).toEqual([["new", CWD]]);
+});
+
+test("lastPrompt is the newest typed query; synthetic rows, the compaction summary included, are none, and rows carry no time", () => {
+    const { lastPrompt } = createGrokHistoryOperations();
+    const { rows, prompt, lastActivityAt, before } = GROK_LAST_PROMPT;
+    expect(lastPrompt(writeTranscript(rows))).toEqual({ prompt, lastActivityAt });
+    expect(lastPrompt(writeTranscript(rows.slice(0, before.rows)))).toEqual({
+        prompt: before.prompt,
+        lastActivityAt: before.lastActivityAt,
+    });
+    // A compacted history with no prompt typed since: the summary row is not taken for one.
+    const synthetic = rows.filter((row) => row.synthetic_reason !== undefined || row.type === "system");
+    expect(lastPrompt(writeTranscript(synthetic))).toEqual({ prompt: null, lastActivityAt: null });
 });

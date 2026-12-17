@@ -10,19 +10,25 @@ import {
     codexResumeIdFromArgs,
     isCodexHelper,
 } from "@app/codex/lib/process-scan";
-import { grokResumeIdFromArgs } from "@app/grok/lib/process-scan";
+import { classifyGrokArgs, grokResumeIdFromArgs } from "@app/grok/lib/process-scan";
+import {
+    CODEX_LAST_PROMPT,
+    GROK_LAST_PROMPT,
+    writeTranscript,
+} from "@genesiscz/utils/agent-sessions/readers/fixtures/last-prompt";
+import { LAST_PROMPT_MAX_CHARS } from "@genesiscz/utils/agent-sessions/readers/session-prompt";
 import { chooseResume } from "@genesiscz/utils/agent-sessions/select-resume";
 import type { AgentSearchFilters, AgentSession } from "@genesiscz/utils/agent-sessions/types";
 import type { ActiveAgentProcess } from "@genesiscz/utils/ai/active-processes";
 import * as processScan from "@genesiscz/utils/ai/active-processes";
 import {
     type AgentSessionFacts,
+    type AgentWhoSource,
     assignSessionIds,
     buildSessionHints,
     CmuxDidNotAnswerError,
     countSessionInstances,
     invertSurfaceTtys,
-    LAST_USER_MESSAGE_MAX_CHARS,
     listActiveAgentSessions,
     listRunningCmuxSessions,
     parseCmuxTreeTtys,
@@ -40,14 +46,12 @@ import { Command } from "commander";
 import {
     CLAUDE_WHO_SOURCE,
     classifyClaudeArgs,
-    cleanUserText,
     extractLaunchDetails,
     humanTextOf,
     isHelperChild,
     parseAccountEnv,
     parseLsofCwd,
     parsePsLine,
-    parseSessionTail,
 } from "./active-sessions";
 
 describe("parsePsLine", () => {
@@ -264,97 +268,6 @@ describe("assignSessionIds", () => {
     });
 });
 
-describe("cleanUserText", () => {
-    test("strips harness wrappers so the real prompt shows", () => {
-        expect(cleanUserText("<system-reminder>noise\nmore</system-reminder>fix the bug")).toBe("fix the bug");
-        expect(cleanUserText("<task-notification>agent done</task-notification>ok next")).toBe("ok next");
-        expect(cleanUserText("<command-name>/rename</command-name>rename it")).toBe("rename it");
-    });
-
-    test("collapses whitespace so a row never wraps", () => {
-        expect(cleanUserText("line one\n\n  line two")).toBe("line one line two");
-    });
-
-    test("a message that is only a wrapper becomes empty", () => {
-        expect(cleanUserText("<system-reminder>only noise</system-reminder>")).toBe("");
-    });
-});
-
-describe("parseSessionTail", () => {
-    const line = (obj: Record<string, unknown>) => SafeJSON.stringify(obj);
-
-    test("takes the newest user text and the newest main-thread timestamp", () => {
-        const tail = parseSessionTail([
-            line({ type: "user", timestamp: "2026-08-26T16:44:00.000Z", message: { content: "older" } }),
-            line({ type: "user", timestamp: "2026-08-26T16:44:30.000Z", message: { content: "newest prompt" } }),
-            line({ type: "assistant", timestamp: "2026-08-26T16:44:48.000Z", message: { content: [] } }),
-        ]);
-
-        expect(tail.lastUserMessage).toBe("newest prompt");
-        expect(tail.lastActivityAt).toBe(Date.parse("2026-08-26T16:44:48.000Z"));
-    });
-
-    test("subagent traffic never becomes the session's clock", () => {
-        const tail = parseSessionTail([
-            line({ type: "user", timestamp: "2026-08-26T10:00:00.000Z", message: { content: "real prompt" } }),
-            line({
-                type: "assistant",
-                timestamp: "2026-08-26T18:00:00.000Z",
-                isSidechain: true,
-                message: { content: [] },
-            }),
-        ]);
-
-        expect(tail.lastActivityAt).toBe(Date.parse("2026-08-26T10:00:00.000Z"));
-        expect(tail.lastUserMessage).toBe("real prompt");
-    });
-
-    test("meta and wrapper-only user lines are skipped", () => {
-        const tail = parseSessionTail([
-            line({ type: "user", timestamp: "2026-08-26T09:00:00.000Z", message: { content: "the real one" } }),
-            line({ type: "user", timestamp: "2026-08-26T09:01:00.000Z", isMeta: true, message: { content: "meta" } }),
-            line({
-                type: "user",
-                timestamp: "2026-08-26T09:02:00.000Z",
-                message: { content: "<system-reminder>x</system-reminder>" },
-            }),
-        ]);
-
-        expect(tail.lastUserMessage).toBe("the real one");
-    });
-
-    test("malformed lines are skipped, not fatal", () => {
-        const tail = parseSessionTail([
-            "{not json",
-            line({ type: "user", timestamp: "2026-08-26T09:00:00.000Z", message: { content: "survived" } }),
-        ]);
-
-        expect(tail.lastUserMessage).toBe("survived");
-    });
-
-    test("a compaction summary is no prompt: nobody typed it, but it is activity", () => {
-        const tail = parseSessionTail([
-            line({ type: "user", timestamp: "2026-12-15T09:00:00.000Z", message: { content: "fix the drain" } }),
-            line({
-                type: "user",
-                timestamp: "2026-12-15T09:30:00.000Z",
-                isCompactSummary: true,
-                message: { content: "This session is being continued from a previous conversation." },
-            }),
-        ]);
-
-        expect(tail.lastUserMessage).toBe("fix the drain");
-        expect(tail.lastActivityAt).toBe(Date.parse("2026-12-15T09:30:00.000Z"));
-    });
-
-    test("a transcript with no main-thread turns reports nulls", () => {
-        expect(parseSessionTail([line({ type: "file-history-snapshot" })])).toEqual({
-            lastUserMessage: null,
-            lastActivityAt: null,
-        });
-    });
-});
-
 describe("humanTextOf", () => {
     test("plain string content is the prompt", () => {
         expect(humanTextOf("fix the drain")).toBe("fix the drain");
@@ -381,32 +294,6 @@ describe("humanTextOf", () => {
 
     test("missing content is empty, not a crash", () => {
         expect(humanTextOf(undefined)).toBe("");
-    });
-});
-
-describe("parseSessionTail with tool results", () => {
-    test("walks back past tool returns to the real prompt", () => {
-        const tail = parseSessionTail([
-            SafeJSON.stringify({
-                type: "user",
-                timestamp: "2026-08-26T18:40:00.000Z",
-                message: { content: "explain the drain" },
-            }),
-            SafeJSON.stringify({
-                type: "assistant",
-                timestamp: "2026-08-26T18:41:00.000Z",
-                message: { content: [{ type: "text", text: "working" }] },
-            }),
-            SafeJSON.stringify({
-                type: "user",
-                timestamp: "2026-08-26T18:44:48.000Z",
-                message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "no output" }] },
-            }),
-        ]);
-
-        expect(tail.lastUserMessage).toBe("explain the drain");
-        // The clock still advances to the newest main-thread record.
-        expect(tail.lastActivityAt).toBe(Date.parse("2026-08-26T18:44:48.000Z"));
     });
 });
 
@@ -793,17 +680,83 @@ describe("Claude who JSON contract", () => {
         expect(output).toEqual({ sessions: [expect.objectContaining({ lastUserMessage: "fix the drain" })] });
     });
 
-    test(`who cuts a long last message to ${LAST_USER_MESSAGE_MAX_CHARS} characters`, async () => {
+    test(`who cuts a long last message to ${LAST_PROMPT_MAX_CHARS} characters`, async () => {
         const output = await transcriptOutput("", [
             { ...prompt, message: { content: "a".repeat(5_000) } },
             turn("claude-opus-5-5", "2026-12-15T10:00:05.000Z"),
         ]);
 
         expect(output).toEqual({
-            sessions: [
-                expect.objectContaining({ lastUserMessage: `${"a".repeat(LAST_USER_MESSAGE_MAX_CHARS - 3)}...` }),
-            ],
+            sessions: [expect.objectContaining({ lastUserMessage: `${"a".repeat(LAST_PROMPT_MAX_CHARS - 3)}...` })],
         });
+    });
+});
+
+describe("codex and grok who show the last typed prompt", () => {
+    const sessionId = "22222222-2222-4222-8222-222222222222";
+    const tui: ActiveAgentProcess = {
+        pid: 201,
+        ppid: 200,
+        tty: "ttys004",
+        startedAt: 1_700_000_000_000,
+        cpuTime: "0:00.01",
+        args: "",
+        kind: "tui",
+        account: "work",
+        proxyTarget: null,
+        host: null,
+        cwd: "/projects/shop",
+    };
+
+    async function whoRows(source: AgentWhoSource, args: string) {
+        const scan = spyOn(processScan, "listActiveAgentProcesses").mockResolvedValue([{ ...tui, args }]);
+        const refs = spyOn(journalRefs, "readSessionCmuxRecords").mockReturnValue([]);
+
+        try {
+            return await listActiveAgentSessions(source, { runner: async () => SafeJSON.stringify({ windows: [] }) });
+        } finally {
+            refs.mockRestore();
+            scan.mockRestore();
+        }
+    }
+
+    test("codex: the newest typed message, never the injected context or a handoff summary, at the newest row's time", async () => {
+        const filePath = writeTranscript(CODEX_LAST_PROMPT.rows);
+        const rows = await whoRows(
+            {
+                alias: "codex",
+                classify: classifyCodexArgs,
+                resumeIdFromArgs: codexResumeIdFromArgs,
+                activeSessions: async () => [{ sessionId, cwd: tui.cwd, filePath, mtimeMs: 1_700_000_000_000 }],
+            },
+            `codex resume ${sessionId}`
+        );
+
+        expect(rows).toEqual([
+            expect.objectContaining({
+                sessionId,
+                lastUserMessage: CODEX_LAST_PROMPT.prompt,
+                lastActivityAt: CODEX_LAST_PROMPT.lastActivityAt,
+            }),
+        ]);
+    });
+
+    test("grok: the newest typed query, never a compaction summary; its rows carry no time, so the clock is the file's", async () => {
+        const filePath = writeTranscript(GROK_LAST_PROMPT.rows);
+        const mtimeMs = 1_765_000_000_000;
+        const rows = await whoRows(
+            {
+                alias: "grok",
+                classify: classifyGrokArgs,
+                resumeIdFromArgs: grokResumeIdFromArgs,
+                activeSessions: async () => [{ sessionId, cwd: tui.cwd, filePath, mtimeMs }],
+            },
+            `grok -r ${sessionId}`
+        );
+
+        expect(rows).toEqual([
+            expect.objectContaining({ sessionId, lastUserMessage: GROK_LAST_PROMPT.prompt, lastActivityAt: mtimeMs }),
+        ]);
     });
 });
 

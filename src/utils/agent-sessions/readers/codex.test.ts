@@ -23,6 +23,7 @@ import { codexActiveSince } from "./codex-active";
 import { CODEX_MODEL_HEAD_BYTES } from "./codex-model";
 import { codexIndexRows } from "./codex-title";
 import { type CodexContext, updateCodexContext } from "./codex-usage-context";
+import { CODEX_LAST_PROMPT, writeTranscript } from "./fixtures/last-prompt";
 import { SESSION_MODEL_TAIL_BYTES } from "./session-model";
 
 const CHILD_ID = "11111111-2222-4333-8444-555555555555";
@@ -1696,4 +1697,20 @@ test("activeSince reads the Codex thread database: a thread started weeks ago th
     expect(read.supported ? read.sessions.map((session) => [session.sessionId, session.cwd]) : read).toEqual([
         ["old-start", "/repo"],
     ]);
+});
+
+test("lastPrompt is the newest typed message event; injected context, a handoff summary and a compaction are none", () => {
+    const { lastPrompt } = createCodexHistoryOperations();
+    const { rows, prompt, lastActivityAt, before } = CODEX_LAST_PROMPT;
+    expect(lastPrompt(writeTranscript(rows))).toEqual({ prompt, lastActivityAt });
+    // An older rollout: the prompt is a user_message event, and the one marked as the environment is skipped.
+    expect(lastPrompt(writeTranscript(rows.slice(0, before.rows)))).toEqual({
+        prompt: before.prompt,
+        lastActivityAt: before.lastActivityAt,
+    });
+    // Only the injected context, as in a sub-agent's rollout whose task came from its lead: nobody typed a prompt.
+    expect(lastPrompt(writeTranscript(rows.slice(0, 3)))).toEqual({
+        prompt: null,
+        lastActivityAt: Date.parse("2026-12-16T10:00:00.000Z"),
+    });
 });

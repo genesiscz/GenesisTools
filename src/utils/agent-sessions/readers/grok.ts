@@ -19,6 +19,7 @@ import type {
     HistoryReadOptions,
     HistoryRecordRead,
     HistorySourceRecord,
+    LastPromptRead,
     NativeHistoryEntry,
     NativeSessionSource,
     NativeSourceIssue,
@@ -31,6 +32,7 @@ import { grokCurrentModel } from "./grok-model";
 import { grokSessionTitleOf, grokSummaryOf } from "./grok-title";
 import { grokToolCalls } from "./grok-tool-calls";
 import { anchorRecord, anchorStrings, historyEntryBuilder, type ToolContext } from "./history-entry";
+import { type PromptDialect, type PromptRow, readLastPrompt, rowTime } from "./session-prompt";
 
 const USER_QUERY_RE = /<user_query>\s*([\s\S]*?)\s*<\/user_query>/i;
 
@@ -149,6 +151,36 @@ export function extractGrokUserQueriesFromRecord(row: JsonRecord): string[] {
         values.push(text);
     }
     return values;
+}
+
+/**
+ * What one Grok chat row says about the last prompt. A `user` row with no `synthetic_reason` is what the user sent:
+ * Grok marks every row it wrote itself with one (seen on this Mac on 2026-12-17: `system_reminder`,
+ * `notification_drain`, `project_instructions`, `compaction_meta`, `task_completed`, `stop_hook_feedback`,
+ * `subagent_completed`, `goal_summary`), and `compaction_meta` rows hold the summary that replaces the conversation
+ * after a compaction. The `<user_query>` wrapper goes and a wrapper-only text is skipped
+ * (`extractGrokUserQueriesFromRecord`). Grok's chat rows carry no time, so `at` is null unless a row names one.
+ */
+function grokPromptRow(line: string): PromptRow | undefined {
+    let value: JsonValue;
+
+    try {
+        value = SafeJSON.parse(line, { strict: true });
+    } catch {
+        // A row cut by the read or still being written: it is no part of the answer.
+        return undefined;
+    }
+
+    const row = asRecord(value);
+    const queries = row.synthetic_reason === undefined ? extractGrokUserQueriesFromRecord(row) : [];
+    return { at: rowTime(row.timestamp), typed: queries.at(-1) ?? null };
+}
+
+const GROK_PROMPT: PromptDialect = { row: grokPromptRow, timedRows: false };
+
+/** Grok's `lastPrompt`: {@link grokPromptRow} over the chat history's tail; the clock is null, as its rows carry none. */
+export function grokLastPrompt(transcriptPath: string): LastPromptRead {
+    return readLastPrompt(transcriptPath, GROK_PROMPT);
 }
 
 function stringifyValue(value: JsonValue | undefined): string {
@@ -787,6 +819,7 @@ export function createGrokHistoryOperations(): GrokHistoryOperations {
         continuedIn: async () => undefined,
         // Grok's chat history rows name no model: the session's model is `summary.json` `current_model_id`.
         currentModel: grokCurrentModel,
+        lastPrompt: grokLastPrompt,
         readToolCalls: grokToolCalls,
         scanInsights: null,
         rowAnchors: grokRowAnchors,

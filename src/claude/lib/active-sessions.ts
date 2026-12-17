@@ -4,16 +4,12 @@ import { accountFromEnv, type LiveAccount } from "@genesiscz/utils/ai/account-en
 import { type PsProcessRow, parseLsofCwd, parsePsLine } from "@genesiscz/utils/ai/active-processes";
 import type { AgentSessionFacts, AgentWhoSource } from "@genesiscz/utils/ai/active-sessions";
 import { harnessDriver } from "@genesiscz/utils/ai/providers/harness-index";
-import { cleanTranscriptText } from "@genesiscz/utils/ai/transcripts/clean-text";
-import { humanTextOf, readTailBytes } from "@genesiscz/utils/claude/session.utils";
-import type { ContentBlock } from "@genesiscz/utils/claude/types";
-import { SafeJSON } from "@genesiscz/utils/json";
-import { logger } from "@genesiscz/utils/logger";
 
 /**
  * Claude's part of `tools claude who`: which `ps` lines are Claude, the session its argv resumes, the live
- * sessions and their names from the history index, and the last message off a transcript. The scan, the cmux join
- * and the assignment are shared by every agent (`@genesiscz/utils/ai/active-sessions`). The account is
+ * sessions and their names from the history index. The scan, the cmux join, the assignment and the transcript reads
+ * (the Claude reader's `lastPrompt` and `currentModel`) are shared by every agent
+ * (`@genesiscz/utils/ai/active-sessions`). The account is
  * per-process: `tools claude run <name>` exports TOOLS_CLAUDE_ACCOUNT into the launched claude's environment
  * (start.ts / run.ts), so reading it back off the process table is the ONLY truthful answer to "which account does
  * this pane bill"; session files and statusline state do not record it.
@@ -25,80 +21,6 @@ import { logger } from "@genesiscz/utils/logger";
  */
 export type ClaudeProcessKind = "tui" | "sdk" | "launcher" | "mcp";
 
-// The ps / lsof / account-env scan is the same on every coding agent. Re-exported so the tests that pin the
-// parsers keep their import.
-export { type PsProcessRow, parseLsofCwd, parsePsLine };
-
-export interface SessionTail {
-    lastUserMessage: string | null;
-    lastActivityAt: number | null;
-}
-
-/**
- * Last user message and last main-thread activity from transcript tail lines,
- * newest first.
- *
- * `isSidechain` lines are subagent traffic: counting them would report a
- * subagent's clock as the session's, which is exactly the mismatch that makes
- * an idle pane look busy. Same rule as the statusline's `@HH:MM:SS`
- * (see lib/usage/session-rows.ts).
- *
- * A compaction summary is a user record that nobody typed: Claude Code writes the whole summary of the earlier
- * conversation into it (11,000 to 24,000 characters in 10 of 26 live sessions on 2026-12-17). It still counts as
- * activity, but the last message is the newest prompt before or after it.
- */
-export function parseSessionTail(lines: string[]): SessionTail {
-    const tail: SessionTail = { lastUserMessage: null, lastActivityAt: null };
-
-    for (let i = lines.length - 1; i >= 0; i--) {
-        let obj: {
-            type?: unknown;
-            timestamp?: unknown;
-            isSidechain?: unknown;
-            isMeta?: unknown;
-            isCompactSummary?: unknown;
-            message?: { content?: string | ContentBlock[] };
-        };
-
-        try {
-            obj = SafeJSON.parse(lines[i], { strict: true });
-        } catch {
-            continue;
-        }
-
-        if ((obj.type !== "user" && obj.type !== "assistant") || obj.isSidechain === true) {
-            continue;
-        }
-
-        if (tail.lastActivityAt === null && typeof obj.timestamp === "string") {
-            const parsed = Date.parse(obj.timestamp);
-
-            if (Number.isFinite(parsed)) {
-                tail.lastActivityAt = parsed;
-            }
-        }
-
-        if (
-            tail.lastUserMessage === null &&
-            obj.type === "user" &&
-            obj.isMeta !== true &&
-            obj.isCompactSummary !== true
-        ) {
-            const text = cleanUserText(humanTextOf(obj.message?.content));
-
-            if (text) {
-                tail.lastUserMessage = text;
-            }
-        }
-
-        if (tail.lastActivityAt !== null && tail.lastUserMessage !== null) {
-            break;
-        }
-    }
-
-    return tail;
-}
-
 /**
  * The text a HUMAN typed, ignoring tool results.
  *
@@ -108,67 +30,9 @@ export function parseSessionTail(lines: string[]): SessionTail {
  * backwards for a column meant to answer "who asked this session to do something".
  */
 export { humanTextOf } from "@genesiscz/utils/claude/session.utils";
-
-/**
- * Strip the wrappers the harness injects around a prompt. Without this the
- * "last message" column shows a system reminder or a tool result instead of
- * what the user typed.
- */
-export function cleanUserText(raw: string): string {
-    return cleanTranscriptText(raw, { slashFallback: false });
-}
-
-/** First slice. Grows up to TAIL_MAX_BYTES while the answer is still missing. */
-const TAIL_BYTES = 64 * 1024;
-const TAIL_MAX_BYTES = 1024 * 1024;
-
-/**
- * A busy session's last 64 KiB can be nothing but tool results and subagent
- * traffic, which reports "—" for a pane that is plainly working. Grow the slice
- * until both answers are found or the file (or the cap) runs out — the same
- * doubling `extractTailUsage` uses for the usage TUI.
- */
-async function readSessionTail(filePath: string): Promise<SessionTail> {
-    try {
-        const size = Number(Bun.file(filePath).size) || 0;
-        let bytes = TAIL_BYTES;
-        let tail: SessionTail = { lastUserMessage: null, lastActivityAt: null };
-
-        for (;;) {
-            tail = parseSessionTail(await readTailBytes(filePath, bytes));
-
-            const complete = tail.lastActivityAt !== null && tail.lastUserMessage !== null;
-
-            if (complete || size <= 0 || bytes >= size) {
-                return tail;
-            }
-
-            if (bytes >= TAIL_MAX_BYTES) {
-                logger.debug(
-                    {
-                        filePath,
-                        size,
-                        cap: TAIL_MAX_BYTES,
-                        missing: tail.lastUserMessage === null ? "lastUserMessage" : "lastActivityAt",
-                    },
-                    "[who] session tail cap reached; the older rows were not read"
-                );
-                return tail;
-            }
-
-            const next = Math.min(TAIL_MAX_BYTES, bytes * 2, size);
-
-            if (next <= bytes) {
-                return tail;
-            }
-
-            bytes = next;
-        }
-    } catch (error) {
-        logger.debug({ error, filePath }, "[who] session tail read failed");
-        return { lastUserMessage: null, lastActivityAt: null };
-    }
-}
+// The ps / lsof / account-env scan is the same on every coding agent. Re-exported so the tests that pin the
+// parsers keep their import.
+export { type PsProcessRow, parseLsofCwd, parsePsLine };
 
 /**
  * The real claude binary is a session (the Claude driver's process part says what runs its CLI); bun launchers are
@@ -297,6 +161,4 @@ export const CLAUDE_WHO_SOURCE: AgentWhoSource = {
                 };
             });
     },
-    tail: async (session) =>
-        session.filePath ? readSessionTail(session.filePath) : { lastUserMessage: null, lastActivityAt: null },
 };
