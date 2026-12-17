@@ -1,5 +1,5 @@
 import { expect, it, spyOn } from "bun:test";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CHUNK_BYTES } from "@genesiscz/utils/agent-sessions/readers/changes-window-cache";
 import * as claudeChanges from "@genesiscz/utils/agent-sessions/readers/claude-changes";
@@ -25,6 +25,7 @@ import { codexFixture } from "@genesiscz/utils/agent-sessions/readers/fixtures/c
 import { logOnlyFixture } from "@genesiscz/utils/agent-sessions/readers/fixtures/changes/log-only";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { releaseMemory } from "@genesiscz/utils/process/release-memory";
 import {
     type ChangesRound,
@@ -665,4 +666,89 @@ it("bounds a Codex period's window by its turn times at both ends", async () => 
         const full = loadSessionChanges({ sessionId: f.session, log: f.rows, onlySince: since });
         expect(periodView(recent, since, until)).toBe(periodView(full, since, until));
     });
+});
+
+it("ends an old Codex period's read once the states of its changes are settled", async () => {
+    const f = codexFixture();
+    if (!f.transcript) {
+        throw new Error("missing Codex fixture");
+    }
+    const [a, b, c] = ["a", "b", "c"].map((name) => join(f.home, name));
+    const started = (turn: string, time: number) => ({
+        type: "event_msg",
+        timestamp: at(time),
+        payload: { type: "task_started", turn_id: turn },
+    });
+    const changed = (turn: string, time: number, id: string, path: string, change: Line) => ({
+        type: "event_msg",
+        timestamp: at(time),
+        payload: {
+            type: "item_completed",
+            turn_id: turn,
+            item: { type: "FileChange", id, changes: { [path]: change } },
+        },
+    });
+    const update = (from: string, to: string) => ({ type: "update", unified_diff: `@@ -1 +1 @@\n-${from}\n+${to}\n` });
+    appendFileSync(
+        f.transcript,
+        `${jsonl([
+            started("p8", 80),
+            changed("p8", 81, "a-8", a, { type: "add", content: "a1\n" }),
+            started("p9", 90),
+            changed("p9", 91, "a-9", a, update("a1", "a2")),
+            started("p10", 100),
+            // p9's change of b is recorded after p9 ended.
+            changed("p9", 101, "b-9", b, update("b0", "b1")),
+            changed("p10", 102, "a-10", a, update("a2", "a3")),
+            started("p11", 110),
+            // Past the period, but a's states before it walk back through it.
+            changed("p11", 111, "a-11", a, update("a3", "a4")),
+        ])}\n`
+    );
+    const settled = statSync(f.transcript).size;
+    appendFileSync(
+        f.transcript,
+        `${SafeJSON.stringify({ padding: "x".repeat(CHUNK_BYTES) })}\n${jsonl([
+            started("p12", 120),
+            changed("p12", 121, "c-12", c, { type: "add", content: "c1\n" }),
+            started("p13", 130),
+            changed("p13", 131, "c-13", c, update("c1", "c2")),
+        ])}\n`
+    );
+    writeFileSync(a, "a4\n");
+    writeFileSync(b, "b1\n");
+    writeFileSync(c, "c2\n");
+    const debug = spyOn(logger, "debug");
+    try {
+        await inFixture(f, async () => {
+            const read = codexChangesWindow(f.session, {
+                turns: 1,
+                since: Date.parse(at(90)),
+                until: Date.parse(at(91)),
+            });
+            if (!read?.supported || read.window.complete) {
+                throw new Error("expected a bounded Codex window");
+            }
+            expect(read.window.transcript.turns.map((turn) => turn.turnId)).toEqual(["p8", "p9", "p10"]);
+            expect([...read.window.laterTurns]).toEqual(["p11", "p12", "p13"]);
+            const states = read.window.transcript.calls.map((call) => [call.id, call.before, call.after]);
+            expect(states).toEqual([
+                ["a-8", null, "a1\n"],
+                ["a-9", "a1\n", "a2\n"],
+                ["b-9", "b0\n", "b1\n"],
+                ["a-10", "a2\n", "a3\n"],
+            ]);
+            const full = codexSessionChanges(f.session)?.transcript.calls ?? [];
+            const kept = new Set(states.map(([id]) => id));
+            expect(full.filter((call) => kept.has(call.id)).map((call) => [call.id, call.before, call.after])).toEqual(
+                states
+            );
+        });
+        const logged = debug.mock.calls.find((call) => call[1] === "rollout changes window")?.[0];
+        const end = logged && typeof logged === "object" && "readEnd" in logged ? logged.readEnd : undefined;
+        // The read stops after a-11, before the padding and the later turns that change other files.
+        expect(end).toBe(settled);
+    } finally {
+        debug.mockRestore();
+    }
 });
