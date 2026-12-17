@@ -732,9 +732,7 @@ async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine,
     }
     const config = await opened.config();
     const warnings: string[] = [];
-    const route = resources.turns
-        ? await engine.detectRoute({ request: resources.turns.request, signal: options.signal })
-        : undefined;
+    const route = resources.turns ? await engine.resolveRoute(resources.turns, options.signal) : undefined;
     const { inputs, features } = await readSuggestInputs(
         opened,
         options.record,

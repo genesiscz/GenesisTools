@@ -1,7 +1,7 @@
 import type { VoiceSamplingInput } from "../sampling/VoiceSampler";
-import { acousticDigest, containsSamples, type PhysicalSpan, type VerifiedPcm } from "../signal/VerifiedPcm";
+import { acousticDigest, containsSamples, type PhysicalSpan, pcmDigest, type VerifiedPcm } from "../signal/VerifiedPcm";
 import type { Diarizer, TurnRequest } from "./Diarizer";
-import type { TurnResult } from "./turns";
+import { capturedTurns, type TurnResult } from "./turns";
 
 /** Projection and sampling consume one successful detection on exactly one physical route. */
 export class DetectedRoute {
@@ -38,7 +38,43 @@ export class DetectedRoute {
             end = span.toSample;
             return Object.freeze({ fromSample: span.fromSample, toSample: span.toSample });
         });
-        return new DetectedRoute(diarizer.id, request.pcm, Object.freeze(result), Object.freeze(warnings));
+        const sealed = capturedTurns({ pcm: request.pcm, lines: result.turns });
+        if (sealed.kind !== "ok") {
+            throw new Error("Missing or out-of-route turns");
+        }
+        return new DetectedRoute(diarizer.id, request.pcm, Object.freeze(sealed), Object.freeze(warnings));
+    }
+
+    /** Cropping a display range never reruns clustering or invents new speaker IDs. */
+    view(pcm: VerifiedPcm): DetectedRoute {
+        if (pcm === this.pcm) {
+            return this;
+        }
+        const { fromSample, toSample } = pcm.address;
+        const expected = {
+            ...this.pcm.address,
+            fromSample,
+            toSample,
+            pcmDigest: pcmDigest(this.pcm.copySamples(pcm.address)),
+        };
+        if (!Bun.deepEquals(expected, pcm.address)) {
+            throw new Error("The requested view is outside the verified recording or its samples changed");
+        }
+        function clip<T extends PhysicalSpan>(row: T) {
+            const start = Math.max(row.fromSample, fromSample);
+            const end = Math.min(row.toSample, toSample);
+            return start < end ? [Object.freeze({ ...row, fromSample: start, toSample: end })] : [];
+        }
+        const result = capturedTurns({ pcm, lines: this.result.turns.flatMap(clip) });
+        if (result.kind !== "ok") {
+            throw new Error("No observed speech in the view");
+        }
+        return new DetectedRoute(
+            this.backend,
+            pcm,
+            Object.freeze(result),
+            Object.freeze(this.overlapWarnings.flatMap(clip))
+        );
     }
 
     bind(input: VoiceSamplingInput): VoiceSamplingInput {
