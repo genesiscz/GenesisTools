@@ -147,6 +147,35 @@ function reconcileObservations({
     return { status: "reconciled", observations, dependentTargetIds };
 }
 
+/** A word question can cover several lines. Its cached clip belongs only to its first
+ * occurrence. Estimate the spot from this target and keep the whole source line available. */
+function termPassage(
+    item: Extract<MeetingRecord["items"][number], { kind: "term" }>,
+    lines: ReturnType<typeof linesOf>
+) {
+    if (item.atSec === undefined) {
+        return undefined;
+    }
+    const index = item.evidence?.transcriptLine;
+    const matches = lines
+        .occurrences({ heard: item.heard, fromSec: item.atSec, toSec: item.atSec })
+        .filter((row) => typeof index !== "number" || row.index === index);
+    if (!matches.length) {
+        return undefined;
+    }
+    const spans = matches.flatMap((row) => lines.span(row.index) ?? []);
+    if (!spans.length) {
+        return undefined;
+    }
+    const line = { fromSec: Math.min(...spans.map((s) => s.fromSec)), toSec: Math.max(...spans.map((s) => s.toSec)) };
+    // Two equal words with no more precise anchor require the full interval.
+    const clip = matches.length === 1 ? lines.clip(matches[0]!) : undefined;
+    return {
+        line,
+        clip: clip ? { fromSec: Math.max(line.fromSec, clip.fromSec), toSec: Math.min(line.toSec, clip.toSec) } : line,
+    };
+}
+
 /** Builds the independent packet from the same planned record ordinary review consumes. */
 export function prepareReview({
     record,
@@ -192,10 +221,10 @@ export function prepareReview({
                 item.atSec === question.fromSec &&
                 occurrence.fromSec >= question.fromSec &&
                 occurrence.toSec > occurrence.fromSec;
-            const heard =
-                item.kind === "term" && lines && !timedWord ? termClip(item, scope.fromSec, lines) : undefined;
-            const { fromSec, toSec } = timedWord ? occurrence : (heard ?? scope);
-            const contextTo = Math.min(playbackEnd ?? toSec + 2, toSec + 2);
+            const located = item.kind === "term" && lines ? termPassage(item, lines) : undefined;
+            const { fromSec, toSec } = located?.clip ?? (timedWord ? occurrence : scope);
+            const context = located?.line ?? { fromSec, toSec };
+            const contextTo = Math.min(playbackEnd ?? context.toSec + 2, context.toSec + 2);
             const about = item.kind === "speaker-range" ? "speaker" : item.kind === "term" ? "term" : "text";
             const target: SealedTarget["target"] = {
                 targetId: id,
@@ -204,7 +233,7 @@ export function prepareReview({
                 toSec,
                 ...(toSec > fromSec ? { representative: { fromSec, toSec } } : {}),
                 ...(lines && contextTo >= toSec
-                    ? { context: { fromSec: Math.max(0, fromSec - 2), toSec: contextTo } }
+                    ? { context: { fromSec: Math.max(0, context.fromSec - 2), toSec: contextTo } }
                     : {}),
             };
             const preference =
