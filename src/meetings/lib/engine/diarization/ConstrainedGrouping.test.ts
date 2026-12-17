@@ -12,6 +12,70 @@ function turn(group: string, [from, to]: [number, number]): AnonymousTurn {
 const pair = [turn("9", [0, 2]), turn("2", [2, 4])];
 const same = () => [1, 0];
 
+describe("time-addressed overlap warnings before speaker grouping", () => {
+    const mask = (hits: [number, number][]) => {
+        const data = new Float32Array(589 * 7).fill(-20);
+        for (let i = 0; i < 589; i++) {
+            data[i * 7] = 0;
+        }
+        for (const [frame, label] of hits) {
+            data[frame * 7] = -20;
+            data[frame * 7 + label] = 0;
+        }
+        return { dims: [1, 589, 7], data };
+    };
+
+    test("keeps all three pair classes and clips a padded final frame to the recording", async () => {
+        const { FrameOverlap } = await import("./FrameOverlap");
+        const detector = new FrameOverlap(async (chunk) => {
+            expect(chunk).toHaveLength(160000);
+            return mask([
+                [0, 1],
+                [4, 2],
+                [8, 3],
+                [20, 4],
+                [22, 5],
+                [40, 6],
+                [80, 4],
+            ]);
+        });
+        expect(await detector.detect(new Float32Array(11200))).toEqual([
+            { fromSample: 5400, toSample: 6931 },
+            { fromSample: 10800, toSample: 11200 },
+        ]);
+    });
+
+    test("unions staggered observations and keeps a last window on the exact sample clock", async () => {
+        const { FrameOverlap } = await import("./FrameOverlap");
+        const starts: number[] = [];
+        const detector = new FrameOverlap(async (chunk) => {
+            starts.push(chunk[0]!);
+            return mask(starts.length === 1 ? [[297, 4]] : [[0, 6]]);
+        });
+        const samples = new Float32Array(240005);
+        samples[80000] = 0.5;
+        samples[80005] = 1;
+        expect(await detector.detect(samples)).toEqual([{ fromSample: 80000, toSample: 81181 }]);
+        expect(starts).toEqual([0, 0.5, 1]);
+    });
+
+    test("rejects a damaged graph response and distinguishes it from silence", async () => {
+        const { FrameOverlap } = await import("./FrameOverlap");
+        const audio = new Float32Array(160000);
+        expect(await new FrameOverlap(async () => mask([])).detect(audio)).toEqual([]);
+        const nan = mask([]);
+        nan.data[8] = Number.NaN;
+        for (const result of [
+            nan,
+            { ...mask([]), dims: [589, 7] },
+            { ...mask([]), data: new Float32Array(10) },
+            { ...mask([]), data: new Float32Array(589 * 7) },
+        ]) {
+            await expect(new FrameOverlap(async () => result).detect(audio)).rejects.toThrow();
+        }
+    });
+});
+
 describe("grouping anonymous voices on fixed native boundaries", () => {
     test("joins a repeated voice, keeps a different one and preserves unordered turns and PCM", () => {
         const samples = new Float32Array(6 * rate).fill(0.1);
