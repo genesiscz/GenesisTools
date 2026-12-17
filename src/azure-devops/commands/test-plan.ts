@@ -658,7 +658,8 @@ function registerCaseCommands(testplan: Command, caseService: typeof service): v
             return;
         }
 
-        const { plans, org } = caseService();
+        // A plan URL of another project creates the case in that project, where its suite is.
+        const { plans, org } = caseService(options.plan);
         const suite = options.plan ? suiteRefOf(options.plan, options.suite, org) : undefined;
         const outcome = await plans.createTestCase(
             { ...caseInput(options), title: options.title, suite },

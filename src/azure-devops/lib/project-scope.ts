@@ -5,7 +5,8 @@ import { logger } from "@genesiscz/utils/logger";
 function safeDecode(value: string): string {
     try {
         return decodeURIComponent(value);
-    } catch {
+    } catch (error) {
+        logger.debug({ error, value }, "[ado] a URL path segment is not valid percent-encoding; it is used as written");
         return value;
     }
 }
@@ -88,4 +89,12 @@ export function scopeConfigToProject<T extends AzureConfig>(
 /** ` --project "<name>"` when the config was scoped away from the configured project, else "". */
 export function projectFlagHint(scoped: AzureConfig, configured: AzureConfig): string {
     return sameProject(scoped.project, configured.project) ? "" : ` --project "${scoped.project}"`;
+}
+
+/**
+ * A cache key for something whose answer depends on the project it runs in (a saved query's `@project`): the id
+ * alone in the configured project, so its existing cache stays, and `<id>@<project>` in any other project.
+ */
+export function projectScopedKey(id: string, scoped: AzureConfig, configured: AzureConfig): string {
+    return sameProject(scoped.project, configured.project) ? id : `${id}@${encodeURIComponent(scoped.project)}`;
 }

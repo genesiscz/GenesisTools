@@ -6,7 +6,7 @@
 
 import { Api } from "@app/azure-devops/api";
 import { formatJSON, saveGlobalCache } from "@app/azure-devops/cache";
-import { scopeConfigToProject } from "@app/azure-devops/lib/project-scope";
+import { projectFlagHint, scopeConfigToProject } from "@app/azure-devops/lib/project-scope";
 import type { OutputFormat } from "@app/azure-devops/types";
 import { extractDashboardId, requireConfig } from "@app/azure-devops/utils";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -18,7 +18,8 @@ import type { Command } from "commander";
  */
 async function handleDashboard(input: string, format: OutputFormat, project?: string): Promise<void> {
     logger.debug(`[dashboard] Starting with input: ${input}`);
-    const config = scopeConfigToProject(requireConfig(), { input, project });
+    const configured = requireConfig();
+    const config = scopeConfigToProject(configured, { input, project });
     logger.debug(`[dashboard] Config loaded: org=${config.org}, project=${config.project}`);
     const api = new Api(config);
     const dashboardId = extractDashboardId(input);
@@ -45,7 +46,7 @@ async function handleDashboard(input: string, format: OutputFormat, project?: st
     lines.push("");
     lines.push("To fetch a query, run:");
     for (const q of dashboard.queries) {
-        lines.push(`  ${toolCommand("azure-devops query")} ${q.queryId}`);
+        lines.push(`  ${toolCommand("azure-devops query")} ${q.queryId}${projectFlagHint(config, configured)}`);
     }
 
     switch (format) {

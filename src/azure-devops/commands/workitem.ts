@@ -15,6 +15,7 @@ import { commentMarkdown, descriptionMarkdown, formatWorkItemMarkdown } from "@a
 import type {
     AttachmentFilter,
     AttachmentInfo,
+    AzureConfig,
     OutputFormat,
     QueryItemMetadata,
     WorkItemCache,
@@ -205,14 +206,15 @@ export async function handleWorkItem(
     fetchOptions?: { comments?: boolean; updates?: boolean },
     attachmentFilter?: AttachmentFilter,
     downloadImages?: boolean,
-    full?: boolean
+    full?: boolean,
+    configArg?: AzureConfig
 ): Promise<void> {
     silentMode = format === "json";
     logger.debug(
         `[workitem] Starting with input: ${input}, force=${forceRefresh}, category=${categoryArg}, taskFolders=${taskFoldersArg}`
     );
 
-    const config = requireConfig();
+    const config = configArg ?? requireConfig();
     logger.debug(`[workitem] Config loaded: org=${config.org}, project=${config.project}`);
     const api = new Api(config);
     const ids = extractWorkItemIds(input);

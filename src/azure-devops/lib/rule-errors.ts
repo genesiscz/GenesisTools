@@ -2,6 +2,7 @@ import { AdoHttpError } from "@app/azure-devops/cli.utils";
 import type { TypeFieldInput } from "@app/azure-devops/lib/field-manifest";
 import type { JsonPatchOperation, WorkItemFull, WorkItemType } from "@app/azure-devops/types";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 
 const MAX_LISTED_VALUES = 30;
 
@@ -10,8 +11,8 @@ const FLAG_REASONS: Record<string, string> = {
     invalidEmpty: "has no value",
     invalidListValue: "has a value that is not in its list",
     invalidNotEmpty: "must stay empty",
-    invalidNotOldValue: "must change",
-    invalidOldValue: "must keep its old value",
+    invalidNotOldValue: "must keep its old value",
+    invalidOldValue: "must change",
     invalidFormat: "has the wrong format",
     invalidType: "has the wrong type",
     invalidTooLong: "is too long",
@@ -61,7 +62,8 @@ export function parseRuleValidationErrors(body: string): RuleFieldError[] {
 
     try {
         parsed = SafeJSON.parse(body, { strict: true });
-    } catch {
+    } catch (error) {
+        logger.debug({ error }, "[ado] a 400 answer that is not JSON has no rule errors");
         return [];
     }
 
@@ -129,10 +131,22 @@ export function explainRuleErrors({
         }
     }
 
-    const first = errors[0];
-    const example = fieldOf(first.referenceName)?.allowedValues?.[0] ?? "<value>";
-    lines.push('Give each field a value. In a template, add it to "fields" under its reference name, for example:');
-    lines.push(`  ${SafeJSON.stringify(first.referenceName)}: ${SafeJSON.stringify(example)}`);
+    // A field a rule wants empty gets no example value: it is left out or cleared.
+    const emptied = errors.filter((error) => error.flags.includes("invalidNotEmpty"));
+    const valued = errors.filter((error) => !error.flags.includes("invalidNotEmpty"));
+
+    if (emptied.length > 0) {
+        const names = emptied.map((error) => error.referenceName).join(", ");
+        lines.push(`Leave ${names} out of "fields" in the template, or clear it: a rule wants it empty.`);
+    }
+
+    if (valued.length > 0) {
+        const first = valued[0];
+        const example = fieldOf(first.referenceName)?.allowedValues?.[0] ?? "<value>";
+        const which = emptied.length > 0 ? "every other field" : "each field";
+        lines.push(`Give ${which} a value. In a template, add it to "fields" under its reference name, for example:`);
+        lines.push(`  ${SafeJSON.stringify(first.referenceName)}: ${SafeJSON.stringify(example)}`);
+    }
 
     if (typeFields === null) {
         lines.push(`The allowed values are missing: the fields of ${type} did not load.`);
@@ -164,7 +178,13 @@ export async function createWorkItemExplained({
             throw error;
         }
 
-        const typeFields = await api.getWorkItemTypeFields(type).catch(() => null);
+        const typeFields = await api.getWorkItemTypeFields(type).catch((typeError: unknown) => {
+            logger.debug(
+                { error: typeError, type },
+                "[ado] the fields of the type did not load for the rule explanation"
+            );
+            return null;
+        });
 
         throw new WorkItemRuleError({
             message: explainRuleErrors({ type, errors: fields, typeFields }),

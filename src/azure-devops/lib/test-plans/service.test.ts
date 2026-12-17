@@ -217,6 +217,24 @@ describe("writes", () => {
             process.exitCode = previousExitCode;
         }
     });
+    test("case create with a plan URL asks the service for the project of that URL", async () => {
+        const transport = new FakeTransport([
+            ["POST /wit/workitems/$Test%20Case", () => ({ id: 500, rev: 1, fields: {} })],
+            ["POST /testplan/Plans/10/Suites/12/TestCase", () => ({ value: [{ workItem: { id: 500 } }] })],
+        ]);
+        const asked: (string | undefined)[] = [];
+        const program = new Command();
+        registerTestPlanCommand(program, (planInput) => {
+            asked.push(planInput);
+            return { plans: new TestPlans(transport, CONFIG), org: CONFIG.org };
+        });
+        const url = "https://dev.azure.com/acme/Warehouse/_testPlans/define?planId=10&suiteId=12";
+        await program.parseAsync(["testplan", "case", "create", "--title", "Pay", "--plan", url, "--confirm"], {
+            from: "user",
+        });
+        expect(asked).toEqual([url]);
+        expect(transport.writes()).toHaveLength(2);
+    });
     test("case updates test the work item type before modifying it", async () => {
         const transport = new FakeTransport([
             [
