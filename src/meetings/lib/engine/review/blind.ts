@@ -184,7 +184,14 @@ export function prepareReview({
                 continue;
             }
 
-            const { fromSec, toSec } = scope;
+            const occurrence = question.clip;
+            const timedWord =
+                item.kind === "term" &&
+                occurrence &&
+                item.atSec === question.fromSec &&
+                occurrence.fromSec >= question.fromSec &&
+                occurrence.toSec > occurrence.fromSec;
+            const { fromSec, toSec } = timedWord ? occurrence : scope;
             const contextTo = Math.min(playbackEnd ?? toSec + 2, toSec + 2);
             const about = item.kind === "speaker-range" ? "speaker" : item.kind === "term" ? "term" : "text";
             const target: SealedTarget["target"] = {

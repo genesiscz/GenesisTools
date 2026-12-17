@@ -48,13 +48,17 @@ const WORD_END_MIN_SCORE = 85;
 
 const CONTEXT_OCR_CONFIDENCE = 0.85;
 
+function screenTokens(text: string) {
+    return text.normalize("NFC").match(/[\p{L}\p{N}\p{M}_-]+(?:\.[\p{L}\p{N}\p{M}_-]+)*/gu) ?? [];
+}
+
 /** Code spellings can seed a review lead. This deliberately excludes plain acronyms, prose and partial words. */
 export function contextScreenIdentifiers(observation: TimedScreenText): string[] {
     if (observation.confidence < CONTEXT_OCR_CONFIDENCE) {
         return [];
     }
 
-    const whole = new Set(observation.text.match(/[\p{L}\p{N}_-]+/gu) ?? []);
+    const whole = new Set(screenTokens(observation.text));
     return docIdentifiers(observation.text).filter((term) => term.length >= 6 && whole.has(term));
 }
 
@@ -63,9 +67,11 @@ export function contextSpellingEvidence(
     nearby: readonly TimedScreenText[],
     spelling: string
 ): TimedScreenText | undefined {
-    const tokens = (text: string): string[] => text.match(/[\p{L}\p{N}\p{M}_-]+/gu) ?? [];
     return nearby
-        .filter((seen) => seen.confidence >= CONTEXT_OCR_CONFIDENCE && tokens(seen.text).includes(spelling))
+        .filter(
+            (seen) =>
+                seen.confidence >= CONTEXT_OCR_CONFIDENCE && screenTokens(seen.text).includes(spelling.normalize("NFC"))
+        )
         .sort((a, b) => b.atSec - a.atSec || b.confidence - a.confidence)[0];
 }
 

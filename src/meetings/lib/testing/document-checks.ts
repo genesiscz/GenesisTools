@@ -50,11 +50,21 @@ export function checkDocumentOutput(options: {
     }
 
     const lines = body === undefined ? undefined : visibleBody(splitFrontmatter(body).body).split("\n");
+    let section = false;
+    const review = lines?.filter((line) => {
+        if (/^#{1,6} /u.test(line)) {
+            section = /^### Open \(|^## Uncertainties\s*$/u.test(line);
+        }
+        return section && line.startsWith("- ") && (line.startsWith("- **") || line.includes("(question "));
+    });
     const visibleIds = options.visibleQuestionIds && new Set(options.visibleQuestionIds);
     for (const { id, text } of options.consequentialQuestions ?? []) {
         if (
             (!lines && !visibleIds) ||
-            (lines && !lines.some((line) => line.includes(text))) ||
+            (review &&
+                !review.some(
+                    (line) => line.includes(text) && (!line.includes("(question ") || line.includes(`(question ${id},`))
+                )) ||
             (visibleIds && !visibleIds.has(id))
         ) {
             issues.push({ kind: "hidden-consequential-question", value: id });
@@ -86,7 +96,7 @@ export function checkDocumentFacts(markdown: string, expected: Readonly<Record<s
     const observed = new Map<string, string[]>();
     const issues: FactIssue[] = [];
 
-    if (start !== -1) {
+    if (start !== -1 && /^\|(?:\s*:?-{3,}:?\s*\|){7}$/u.test(lines[start + 1]?.trim() ?? "")) {
         for (const line of lines.slice(start + 2)) {
             if (!line.trim().startsWith("|")) {
                 break;
