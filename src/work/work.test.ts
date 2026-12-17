@@ -69,7 +69,8 @@ import {
     updateArgs,
     VitrinkaApiClient,
 } from "./connectors/tracker";
-import { saveApiDoor } from "./lib/connector-setup";
+import { retryAfterSeconds } from "./connectors/tracker/vitrinka-api";
+import { apiTokenPath, saveApiDoor } from "./lib/connector-setup";
 import { TRIGGER_TASK_NAME, triggerPort } from "./triggers";
 
 const actor: Actor = {
@@ -1216,6 +1217,38 @@ describe("the tracker connector", () => {
         expect(calls).toBe(1);
     });
 
+    test("a paced call after a deferred one waits only what is left of the server's delay", async () => {
+        let calls = 0;
+        const call = pacedCall(
+            async () => {
+                calls++;
+
+                if (calls === 1) {
+                    throw new Error("rate_limited Retry-After: 0.06");
+                }
+
+                return { content: [{ type: "text", text: "{}" }] };
+            },
+            { deadlineMs: 40, baseMs: 1, maxMs: 1 }
+        );
+        // 60 ms is past this call's 40 ms deadline, so it goes back at once.
+        await expect(call("tracker", "update", {})).rejects.toThrow("Retry-After: 0.06");
+        await Bun.sleep(40);
+        // About 20 ms of the delay is left, which fits the next call's deadline: it waits and passes.
+        expect(await call("tracker", "update", {})).toEqual({ content: [{ type: "text", text: "{}" }] });
+        expect(calls).toBe(2);
+    });
+
+    test("a Retry-After header reads as seconds, or as the time left until its HTTP date", () => {
+        const now = Date.parse("2026-12-17T10:00:00Z");
+        expect(retryAfterSeconds("7", now)).toBe(7);
+        expect(retryAfterSeconds(" 0.5 ", now)).toBe(0.5);
+        expect(retryAfterSeconds("Thu, 17 Dec 2026 10:00:30 GMT", now)).toBe(30);
+        expect(retryAfterSeconds("Thu, 17 Dec 2026 09:59:00 GMT", now)).toBe(0);
+        expect(retryAfterSeconds("soon", now)).toBeUndefined();
+        expect(retryAfterSeconds(undefined, now)).toBeUndefined();
+    });
+
     test("a paced call retries a rate-limited door, answers its result, and stops when the lease is lost", async () => {
         const refusal = new Error('Error POSTing to endpoint: {"code":"rate_limited","error":"rate limit exceeded"}');
         let tries = 0;
@@ -1442,7 +1475,7 @@ describe("the tracker connector", () => {
                 }),
             "GET /api/v1/tasks/50": () =>
                 limited++ === 0
-                    ? new Response("rate limit exceeded", { status: 429, headers: { "Retry-After": "0.01" } })
+                    ? new Response("rate limit reached", { status: 429, headers: { "Retry-After": "0.01" } })
                     : Response.json({ id: 50, title: "late", status: "todo" }),
             "GET /api/v1/tasks/99": () =>
                 Response.json({ error: "no task 99 in workspace team", code: "not_found" }, { status: 404 }),
@@ -1577,8 +1610,25 @@ describe("the tracker connector", () => {
             expect(await codes(saveApiDoor({ ...door, baseUrl: "ftp://tracker.example", token: "t" }))).toEqual([
                 "BAD_ADDRESS",
             ]);
+            // A token never goes over plain http to another machine, from the save or from the client.
+            expect(await codes(saveApiDoor({ ...door, baseUrl: "http://tracker.example", token: "t" }))).toEqual([
+                "BAD_ADDRESS",
+            ]);
+            expect(() => new VitrinkaApiClient({ baseUrl: "http://tracker.example", token: "t" })).toThrow("https");
 
-            const secret = `work/connectors/tracker/127.0.0.1-${server.port}`;
+            // Each host has a path of its own, and a host on the default port keeps its plain name.
+            expect(apiTokenPath("tracker", "https://tracker.example:8443")).toBe(
+                "work/connectors/tracker/tracker.example_3a8443"
+            );
+            expect(apiTokenPath("tracker", "https://tracker.example-8443")).toBe(
+                "work/connectors/tracker/tracker.example-8443"
+            );
+            expect(apiTokenPath("tracker", "https://tracker.example:443")).toBe(
+                "work/connectors/tracker/tracker.example"
+            );
+            expect(apiTokenPath("tracker", "http://[::1]:8080")).toBe("work/connectors/tracker/_5b_3a_3a1_5d_3a8080");
+
+            const secret = `work/connectors/tracker/127.0.0.1_3a${server.port}`;
             expect(await saveApiDoor({ ...door, token: " vault-token\n", use: true })).toMatchObject({
                 ok: true,
                 data: { secret, tokenSaved: true, inUse: true },
@@ -1590,8 +1640,12 @@ describe("the tracker connector", () => {
             expect(SafeJSON.parse(file, { strict: true })).toMatchObject({
                 projects: { App: { rules: { connectors: { tracker: { settings: { transport: "api", api } } } } } },
             });
-            // A second save without a token keeps the saved one.
-            expect(await saveApiDoor(door)).toMatchObject({ ok: true, data: { tokenSaved: false, inUse: false } });
+            // A second save without a token keeps the saved one, and the API stays the way in use.
+            expect(await saveApiDoor(door)).toMatchObject({ ok: true, data: { tokenSaved: false, inUse: true } });
+            // A save the machine file refuses leaves the shared token as it was.
+            expect(await codes(saveApiDoor({ ...door, project: "constructor", token: "other-token" }))).toEqual([
+                "CONFIG_REFUSED",
+            ]);
 
             const ctx = { settings: { transport: "api", api, project: "demo" }, project: "App", machinePrefix: "" };
             expect(await trackerConnector.reach?.(ctx)).toEqual({

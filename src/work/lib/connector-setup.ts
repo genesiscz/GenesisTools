@@ -13,6 +13,7 @@ import {
     workConfigPath,
 } from "@genesiscz/utils/work/rules/load";
 import { CONNECTORS } from "../connectors";
+import { carriesTokenSafely } from "../connectors/tracker/vitrinka-api";
 
 export interface ApiDoorSaved {
     connector: string;
@@ -22,14 +23,43 @@ export interface ApiDoorSaved {
     secret: string;
     /** True when this call wrote a token; false when the saved one stays. */
     tokenSaved: boolean;
-    /** True when the API is now the way in use. */
+    /** True when this machine's file names the API as the way in use after the save, whether or not this call set it. */
     inUse: boolean;
     file: string;
 }
 
-/** The vault path of a connector's API token: one for each connector and host, so the projects of one tracker share it. */
+/**
+ * The vault path of a connector's API token: one for each connector and host, so the projects of one tracker share it.
+ * A vault path takes only [A-Za-z0-9._-], so every other character of the host (the port's colon, an IPv6 bracket, an
+ * underscore) becomes `_` and its two hex digits. Each host keeps a path of its own: `tracker.example:8443` and
+ * `tracker.example-8443` do not meet.
+ */
 export function apiTokenPath(connector: string, baseUrl: string): string {
-    return `work/connectors/${connector}/${new URL(baseUrl).host.replaceAll(":", "-")}`;
+    const host = new URL(baseUrl).host.replace(
+        /[^A-Za-z0-9.-]/g,
+        (char) => `_${char.charCodeAt(0).toString(16).padStart(2, "0")}`
+    );
+    return `work/connectors/${connector}/${host}`;
+}
+
+/** True when the vault holds a token for this connector at this address; false for an address that is not a URL. */
+export async function hasApiToken(connector: string, baseUrl: string): Promise<boolean> {
+    return URL.canParse(baseUrl) && (await secrets()).has(apiTokenPath(connector, baseUrl));
+}
+
+/** The value at a dotted path of a parsed machine file, or undefined. */
+function valueAt(root: unknown, path: string): unknown {
+    let node = root;
+
+    for (const key of path.split(".")) {
+        if (node === null || typeof node !== "object" || !Object.hasOwn(node, key)) {
+            return undefined;
+        }
+
+        node = Reflect.get(node, key);
+    }
+
+    return node;
 }
 
 function settingsPath(project: string, connector: string, key: string): string {
@@ -68,6 +98,11 @@ export async function saveApiDoor({
         return fail("BAD_ADDRESS", `The address must be an http or https URL, not ${baseUrl}.`);
     }
 
+    // The token goes in a header of every request, so plain http would show it to anyone on the way.
+    if (!carriesTokenSafely(baseUrl)) {
+        return fail("BAD_ADDRESS", `The token goes only over https, or over http to this machine; not to ${baseUrl}.`);
+    }
+
     // The machine file is addressed by a dotted path, so a project with a dot in its name has no path there.
     if (project.includes(".")) {
         return fail("BAD_PROJECT", `The project name ${project} has a dot; write its connector section by hand.`);
@@ -81,18 +116,33 @@ export async function saveApiDoor({
         return fail("NO_TOKEN", `No token was given and the vault has none at ${path}.`);
     }
 
-    const ref = tokenSaved ? await vault.set(path, token.trim()) : { type: "secure" as const, path };
-    const writes: [string, unknown][] = [
+    const transportPath = settingsPath(project, connector, "transport");
+    const writes = (ref: unknown): [string, unknown][] => [
         [settingsPath(project, connector, "api"), { baseUrl, token: ref }],
-        ...(use ? [[settingsPath(project, connector, "transport"), "api"] satisfies [string, unknown]] : []),
+        ...(use ? [[transportPath, "api"] satisfies [string, unknown]] : []),
     ];
 
-    for (const [key, value] of writes) {
+    // Checked before the vault changes: the other projects of this host share the token, so a save the machine file
+    // refuses must leave it as it was.
+    for (const [key, value] of writes({ type: "secure", path })) {
+        const checked = await setWorkConfigValue({ path: key, value, configPath, dryRun: true });
+
+        if (!checked.ok) {
+            return fail("CONFIG_REFUSED", checked.problem);
+        }
+    }
+
+    const ref = tokenSaved ? await vault.set(path, token.trim()) : { type: "secure" as const, path };
+    let transport: unknown;
+
+    for (const [key, value] of writes(ref)) {
         const result = await setWorkConfigValue({ path: key, value, configPath });
 
         if (!result.ok) {
             return fail("CONFIG_REFUSED", result.problem);
         }
+
+        transport = valueAt(result.file, transportPath);
     }
 
     return okReply("connector api", {
@@ -101,7 +151,7 @@ export async function saveApiDoor({
         baseUrl,
         secret: path,
         tokenSaved,
-        inUse: use,
+        inUse: transport === "api",
         file: configPath,
     });
 }
