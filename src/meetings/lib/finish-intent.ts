@@ -133,7 +133,8 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
     const { store, signal } = context;
     const { intent, mode, review } = input;
     const key = sha256Json(intent);
-    const request = sha256Json({ version: 1, ref: input.ref, intent, mode, review: review ?? null });
+    const acoustic = context.speakerEvidence ? { acousticRevision: context.speakerEvidence.revision } : {};
+    const request = sha256Json({ version: 1, ref: input.ref, intent, mode, review: review ?? null, ...acoustic });
     const directory = join(store.root, ".finish");
     const file = join(directory, `${key}.json`);
     let ref = input.ref;
@@ -229,7 +230,15 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         const engine = MeetingEngine.named(mode);
         const guard = captureSuggestionRevision({ store, record, screen: engine.observation.screen });
         const source = await sourceSnapshot(store, record);
-        const revision = sha256Json({ record, source: source.revision, inputs: guard.digest, recipe: engine.mode });
+        const mixed = context.speakerEvidence?.forMeeting(record, source.meeting) ?? [];
+        const disputed = [...mixed];
+        const revision = sha256Json({
+            record,
+            source: source.revision,
+            inputs: guard.digest,
+            recipe: engine.mode,
+            ...acoustic,
+        });
         const parentKey = review?.sourceRevision.split(".")[0] ?? key;
         if (!hash.safeParse(parentKey).success) {
             throw new FinishConflict("The review does not match the current meeting inputs.");
@@ -264,7 +273,9 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         const proposed = structuredClone(record);
         applySuggestionChanges(proposed, changes);
         signal?.throwIfAborted();
-        const issues: string[] = [];
+        const issues: string[] = mixed.length
+            ? [`Multiple speaker groups on ${mixed.length} transcript lines. Check the speaker before assigning work.`]
+            : [];
         if (engine.mode.review === "blind-expert") {
             // Bind the reply to the exact private plan. The salt stays local, so a reviewer
             // cannot test possible machine answers against the public revision.
@@ -291,6 +302,12 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
                 const reconciled = reconcileBlindReview(sealed, review);
                 if (reconciled.status !== "reconciled") {
                     throw new FinishConflict("The blind review is stale or does not cover the requested targets.");
+                }
+                const affected = new Set(reconciled.dependentTargetIds);
+                for (const target of packet.targets) {
+                    if (target.about === "speaker" && affected.has(target.targetId)) {
+                        disputed.push(target);
+                    }
                 }
                 for (const observation of reconciled.observations) {
                     if (observation.disposition !== "agrees") {
@@ -343,6 +360,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             }));
         const document = engine.publisher.build({
             record: corrections.record,
+            disputed,
             glossary,
             issues: [...corrections.issues, ...issues],
             transcript: { state: "available", sourceId: source.meeting.sourceMeetingId, entries: applied.entries },

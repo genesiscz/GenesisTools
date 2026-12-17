@@ -23,6 +23,8 @@ export interface AutomaticPolishInput {
         | { state: "unavailable"; reason: string };
     /** Confirmed context leads. A supplied definition still needs authority in the record. */
     glossary?: readonly AutomaticGlossaryTerm[];
+    /** Conflicting observations can withhold an inferred owner, never overrule a direct decision. */
+    disputed?: readonly { fromSec: number; toSec: number }[];
     /** Critical evidence or review failures already observed by the caller. */
     issues?: readonly string[];
     /** Opens the meeting on its recording clock, including for joined entries. */
@@ -170,7 +172,16 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
                         (item.speaker?.normalize("NFC") === label ||
                             item.segments?.some(({ speaker }) => speaker.normalize("NFC") === label))
                 ));
+        const disputed =
+            !human &&
+            startSec !== null &&
+            input.disputed?.some(
+                ({ fromSec, toSec }) =>
+                    (startSec >= fromSec && startSec < toSec) ||
+                    (endSec !== null && startSec <= fromSec && fromSec < endSec)
+            );
         const known =
+            !disputed &&
             !provisional &&
             label &&
             !label.startsWith("[") &&

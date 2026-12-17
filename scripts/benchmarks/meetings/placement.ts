@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { removeRecursive } from "@genesiscz/utils/fs/remove";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { profiler } from "@genesiscz/utils/profile";
@@ -12,6 +13,10 @@ import { delegatedCompute } from "../../../src/meetings/lib/compute/client";
 import { audioJob, digest, encode } from "../../../src/meetings/lib/compute/contract";
 import { localCompute } from "../../../src/meetings/lib/compute/local";
 import { PendingStore } from "../../../src/meetings/lib/compute/pending";
+import { DetectedRoute } from "../../../src/meetings/lib/engine/diarization/DetectedRoute";
+import { RecordingEvidence } from "../../../src/meetings/lib/engine/diarization/RecordingEvidence";
+import { fitPieceClock } from "../../../src/meetings/lib/engine/signal/clock";
+import { pcmDigest, VerifiedPcm } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
 import { finishMeeting } from "../../../src/meetings/lib/finish";
 import { observeCall } from "../../../src/meetings/lib/testing/behavior-driver";
 import { fixturePcm, fixtureProfile, fixtureScope, fixtureWorker } from "../../../src/meetings/lib/testing/compute";
@@ -42,6 +47,7 @@ export async function comparePlacement(raw: unknown) {
         placement: "pipe" | "local";
         outcome: string;
         documentStatus: string;
+        elapsedMs: number;
         inferenceMs: number;
         documentMs: number;
         bytes: number;
@@ -51,16 +57,43 @@ export async function comparePlacement(raw: unknown) {
     const folder = mkdtempSync(join(root, "pending-"));
     const scope = profiler.scope("meetings-suggest");
     const local = localCompute(fixtureWorker);
-    const pcm = fixturePcm();
+    // The fixture owns the whole first ten-second line. The four-frame transport
+    // tests alone cannot establish that an inference changes the published notes.
+    const samples = new Float32Array(160000);
+    samples.set(fixturePcm().copySamples());
+    const origin = {
+        sourceRevision: pcmDigest(samples),
+        pieceId: "part-0",
+        presentationId: "part-0",
+        sampleRate: 16000,
+    };
+    const fit = fitPieceClock("fixed-offset", {
+        ...origin,
+        source: "source",
+        maxErrorSec: 0,
+        markers: [0, 5, 10].map((transcriptSec) => ({ transcriptSec, sample: transcriptSec * origin.sampleRate })),
+    });
+    assert.ok(fit.kind === "ok");
+    const clock = fit.value;
+    const pcm = VerifiedPcm.create(samples, {
+        ...origin,
+        fromSample: 0,
+        clockMapId: clock.id,
+        track: "source-mic",
+        channel: 0,
+        decodeOrigin: "fixture",
+    });
     const principalKey = sha256Json("fixture-owner");
+    using _folder = { [Symbol.dispose]: () => removeRecursive(folder) };
     const pending = new PendingStore(folder);
     let control: Observed | undefined;
     let lastSaved: (() => Promise<void>) | undefined;
     const execute = async (pipe?: ReturnType<typeof openPipe>) => {
-        const t = performance.now();
+        const startedAt = performance.now();
         const cpu = process.cpuUsage();
         const initialBytes = pipe?.bytes ?? 0;
-        const { record, store } = await makeCall({ scenario: ordinary });
+        const { record, store, meeting } = await makeCall({ scenario: ordinary });
+        const cleanup: string[] = [];
         const revisionHash = sha256Json(store.read(record.id));
         const params = { intent: crypto.randomUUID(), ref: record.id };
         const compute = pipe
@@ -68,6 +101,7 @@ export async function comparePlacement(raw: unknown) {
                   profile: fixtureProfile,
                   context: { finishIntent: params.intent, revisionHash, principalKey },
                   pending,
+                  onCleanup: (result) => cleanup.push(result),
                   exchange: pipe.exchange,
                   authorize: () => "owner",
                   isCurrent: () => revisionHash === sha256Json(store.read(record.id)),
@@ -75,8 +109,8 @@ export async function comparePlacement(raw: unknown) {
             : local;
         const detector = new BoundDiarizer({ pcm, compute, profile: fixtureProfile });
         const start = performance.now();
-        const found = await scope.measureAsync("harness", () =>
-            detector.detect({
+        const route = await scope.measureAsync("harness", () =>
+            DetectedRoute.detect(detector, {
                 pcm,
                 lines: [],
                 models: { embedding: "absent", segmentation: "absent" },
@@ -84,7 +118,18 @@ export async function comparePlacement(raw: unknown) {
             })
         );
         const inferenceMs = performance.now() - start;
-        assert.equal(found.kind, "ok");
+        if (pipe) {
+            assert.deepEqual(cleanup, ["confirmed"]);
+        }
+        const found = route.result;
+        const speakerEvidence = RecordingEvidence.bind({
+            record,
+            meeting,
+            pcm,
+            clock,
+            route,
+            model: sha256Json(fixtureProfile),
+        });
         const silence = await compute.run(audioJob(fixturePcm(true), fixtureProfile.id), fixtureScope());
         assert.ok("output" in silence && silence.output.kind === "silence");
         const cancelled = await compute.run(audioJob(pcm, fixtureProfile.id), {
@@ -112,13 +157,17 @@ export async function comparePlacement(raw: unknown) {
         const onCommit = () => {
             writes++;
         };
-        const done = await finishMeeting(params, { store, onCommit });
+        const documentStart = performance.now();
+        const done = await finishMeeting(params, { store, onCommit, speakerEvidence });
         assert.ok(done.committed && done.document);
-        const documentMs = performance.now() - t;
+        const documentMs = performance.now() - documentStart;
+        assert.match(readFileSync(done.document.path, "utf8"), /Multiple speaker groups/);
+        const changedInput = await finishMeeting(params, { store });
+        assert.equal(changedInput.status, "conflict");
         const reopened = new MeetingStore(store.storage);
         const readback = await observeCall({ store: reopened, record: reopened.read(record.id)! });
         const recheck = async () => {
-            assert.deepEqual(await finishMeeting(params, { store: reopened, onCommit }), done);
+            assert.deepEqual(await finishMeeting(params, { store: reopened, onCommit, speakerEvidence }), done);
             assert.equal(writes, 1);
         };
         await recheck();
@@ -148,6 +197,7 @@ export async function comparePlacement(raw: unknown) {
         assert.deepEqual(checkPlacement(control, observed), []);
         const used = process.cpuUsage(cpu);
         runs.push({
+            elapsedMs: performance.now() - startedAt,
             placement: pipe ? "pipe" : "local",
             outcome: sha256Json(observed),
             documentStatus: done.status,
@@ -158,6 +208,37 @@ export async function comparePlacement(raw: unknown) {
             peakRssKiB: process.resourceUsage().maxRSS,
         });
     };
+    // Negative control. The same source without the conflicting second group
+    // must not produce that sentence.
+    const original = await makeCall({ scenario: ordinary });
+    const single = await DetectedRoute.detect(
+        {
+            id: "portable",
+            needsProjection: true,
+            async detect() {
+                return {
+                    kind: "ok",
+                    pcmDigest: pcm.address.pcmDigest,
+                    overlap: "unknown",
+                    turns: [{ fromSample: 1, toSample: 4, group: "0" }],
+                };
+            },
+        },
+        { pcm, lines: [], models: { embedding: "absent", segmentation: "absent" }, timeoutMs: 10000 }
+    );
+    const singleEvidence = RecordingEvidence.bind({
+        ...original,
+        pcm,
+        clock,
+        route: single,
+        model: sha256Json(fixtureProfile),
+    });
+    const baseline = await finishMeeting(
+        { ref: original.record.id, intent: crypto.randomUUID() },
+        { store: original.store, speakerEvidence: singleEvidence }
+    );
+    assert.ok(baseline.document);
+    assert.doesNotMatch(readFileSync(baseline.document.path, "utf8"), /Multiple speaker groups/);
     const pipe = openPipe();
     try {
         if (first === "local") {
@@ -181,6 +262,7 @@ export async function comparePlacement(raw: unknown) {
         runs,
         childCpuMicros: child ? Number(child.cpuTime.total) : null,
         childPeakRssBytes: child?.maxRSS ?? null,
+        publicationControl: true,
         rollback: true,
     };
 }
