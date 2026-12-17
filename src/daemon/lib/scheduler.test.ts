@@ -1004,6 +1004,43 @@ describe("power rules", () => {
         expect(state.failureStreak).toBeUndefined();
     });
 
+    test("a daily run held past its grace by the rules runs at the recheck, not skipped as a missed run", async () => {
+        const { POWER_RECHECK_MS } = await import("./scheduler");
+        const daily: DaemonTask = { ...task, every: "every day at 03:00", missedRun: { mode: "skip" } };
+        const slot = new Date(2026, 11, 5, 3, 0, 0);
+        const state: TaskState = { nextRunAt: slot, slotAt: slot, attemptCount: 0, running: false };
+        const taskStates = new Map<string, TaskState>([["purge", state]]);
+        const activeRuns = new Set<string>();
+        runTaskMock.mockClear();
+        const tick = (now: Date, percent: number) =>
+            dispatchDueTasks({
+                tasks: [daily],
+                taskStates,
+                activeRuns,
+                logsBaseDir,
+                now,
+                notify: noopNotify,
+                runTask: runTaskMock,
+                power: {
+                    inputs: minimum50,
+                    overrides: open,
+                    snapshot: battery({ source: "battery", percent, at: now.getTime() }),
+                },
+                onHold: () => {},
+            });
+
+        tick(new Date(slot.getTime() + 1_000), 20);
+        expect(runTaskMock).not.toHaveBeenCalled();
+        expect(state.slotAt).toEqual(slot);
+
+        // 15 minutes after the slot is past the 10-minute grace: without the hold mark this was a skipped missed run.
+        tick(new Date(slot.getTime() + 1_000 + POWER_RECHECK_MS), 80);
+        await drainActiveRuns(activeRuns);
+
+        expect(runTaskMock).toHaveBeenCalledTimes(1);
+        expect(state.powerHeld).toBeUndefined();
+    });
+
     test("an unmigrated task.power still holds as the rule it will become, and a gate rule wins over it", async () => {
         const { decide } = await import("@genesiscz/utils/power");
         const { readTickPower } = await import("./scheduler");

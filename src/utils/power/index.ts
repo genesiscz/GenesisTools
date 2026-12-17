@@ -12,6 +12,7 @@ export {
     type GateId,
     type GateInfo,
     type GateKey,
+    type GateKeyCheck,
     gateInfo,
     isBuiltinPreset,
     type KnownGateId,

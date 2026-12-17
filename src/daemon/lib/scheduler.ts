@@ -1,17 +1,13 @@
 import { withTimeout } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
-import {
-    type PowerSignalName,
-    type PowerSignalReads,
-    type PowerSnapshot,
-    readPowerSignals,
-} from "@genesiscz/utils/macos/power";
+import { type PowerSignalName, type PowerSnapshot, readPowerSignals } from "@genesiscz/utils/macos/power";
 import { dispatchNotification } from "@genesiscz/utils/notifications";
 import {
     createPowerStore,
     decide,
     decisionEnv,
     emptySnapshot,
+    failedSnapshot,
     type GateCaller,
     type GateOverrides,
     type GateVerdict,
@@ -419,16 +415,10 @@ export async function readTickPower(input: {
     return { inputs, overrides, snapshot };
 }
 
-function failedSnapshot(input: { names: Iterable<PowerSignalName>; at: number; reason: string }): PowerSnapshot {
-    const signals: PowerSignalReads = {};
-    for (const name of input.names) {
-        signals[name] = { ok: false, reason: input.reason };
-    }
-
-    return { at: input.at, signals };
-}
-
-/** Defers a held run by POWER_RECHECK_MS and says the hold (stderr, day log, `gate.held`). Retries are untouched. */
+/**
+ * Defers a held run by POWER_RECHECK_MS and says the hold (stderr, day log, `gate.held`). Retries are untouched, and the
+ * run stays the pending one of its slot (`powerHeld`), so the recheck never treats the delay as a missed run.
+ */
 function holdRun(input: {
     task: DaemonTask;
     state: TaskState;
@@ -443,6 +433,7 @@ function holdRun(input: {
     }
 
     state.nextRunAt = new Date(now.getTime() + POWER_RECHECK_MS);
+    state.powerHeld = true;
     input.onHold(verdict, {
         where: `daemon task ${task.name}`,
         command: task.command,
@@ -540,6 +531,7 @@ export function dispatchDueTasks(options: {
 
         activeRuns.add(task.name);
         state.running = true;
+        state.powerHeld = undefined;
         const scheduledAt = state.nextRunAt;
         const context: RunContext = {
             reason: plan.reason,

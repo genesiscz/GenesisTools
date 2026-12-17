@@ -1,6 +1,14 @@
-import { BUILTIN_PRESETS, checkGateKey, createPowerStore, gateInfo, type PolicyOp } from "@genesiscz/utils/power";
+import {
+    BUILTIN_PRESETS,
+    createPowerStore,
+    describeOrigin,
+    gateInfo,
+    type PolicyOp,
+    type PowerPolicy,
+    resolveRule,
+} from "@genesiscz/utils/power";
 import * as p from "@genesiscz/utils/prompts/p";
-import { daemonGateId, getTask, upsertTask } from "../lib/config";
+import { checkDaemonGateKey, daemonGateId, getTask, upsertTask } from "../lib/config";
 import { parseInterval } from "../lib/interval";
 import { DEFAULT_RETENTION } from "../lib/register";
 import type { DaemonTask } from "../lib/types";
@@ -17,7 +25,7 @@ export interface EditedTask {
  */
 async function askPowerRule(name: string): Promise<PolicyOp | null | symbol> {
     const gate = daemonGateId(name);
-    const check = checkGateKey(gate);
+    const check = checkDaemonGateKey(name);
     const info = gateInfo(gate);
     if (!check.ok || info === null) {
         return null;
@@ -26,7 +34,10 @@ async function askPowerRule(name: string): Promise<PolicyOp | null | symbol> {
     const { policy } = createPowerStore().read();
     const gates = policy[info.domain].gates;
     const own = Object.hasOwn(gates, check.key) ? gates[check.key] : undefined;
-    const fallback = policy[info.domain].preset;
+    // What inherit leaves in force: the rule the gate resolves to once its own entry is gone (a pattern, or the domain).
+    const withoutOwn: PowerPolicy = structuredClone(policy);
+    delete withoutOwn[info.domain].gates[check.key];
+    const inherited = resolveRule({ policy: withoutOwn, gate });
     const presets = { ...BUILTIN_PRESETS, ...policy.presets };
     const answer = await p.select({
         message: `Power rule (gate ${gate})`,
@@ -44,8 +55,8 @@ async function askPowerRule(name: string): Promise<PolicyOp | null | symbol> {
             {
                 value: "inherit",
                 label: "inherit",
-                hint: fallback
-                    ? `the ${info.domain} default: ${fallback}`
+                hint: inherited
+                    ? `${describeOrigin(inherited.origin)}: ${inherited.preset ?? "its own conditions"}`
                     : `no ${info.domain} default: runs on any power`,
             },
             ...Object.entries(presets).map(([preset, def]) => ({
@@ -72,12 +83,13 @@ async function askPowerRule(name: string): Promise<PolicyOp | null | symbol> {
     return { op: "set-gate", key: check.key, rule: { preset: answer } };
 }
 
-/** Saves the task, then the rule of its gate. */
+/** Saves the rule of the task's gate, then the task: a failed rule write never leaves the task running without it. */
 export async function saveEditedTask(edit: EditedTask, by: string): Promise<void> {
-    await upsertTask(edit.task);
     if (edit.powerOp !== null) {
         await createPowerStore().apply([edit.powerOp], by);
     }
+
+    await upsertTask(edit.task);
 }
 
 export async function runTaskEditor(initial?: Partial<DaemonTask>): Promise<EditedTask | null> {
