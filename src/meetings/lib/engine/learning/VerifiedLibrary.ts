@@ -12,7 +12,12 @@ export class VerifiedLibrary extends CurrentLibrary {
     validator(input: FrozenLearning) {
         const { view, asOf, journals } = input;
         const proofs = Map.groupBy(input.proofs, (row) => row.id);
-        const claims = authorityAt({ journal: journals, asOf, ratifications: input.ratifications });
+        const claims = authorityAt({
+            journal: journals,
+            asOf,
+            ratifications: input.ratifications,
+            liveItems: input.liveItems,
+        });
         const receipts = Map.groupBy(
             view.library.receipts.filter((r) => r.kind === "learn" && r.active !== false),
             (r) => (r.kind === "learn" ? r.id : "")
