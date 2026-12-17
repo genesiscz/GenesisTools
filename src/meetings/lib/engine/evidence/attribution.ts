@@ -121,7 +121,8 @@ function supportedAt({
 export function guardSpeakerAttribution<T extends NewItem>(
     item: T,
     speakers: LineSpeakers,
-    labels?: ReadonlyMap<number, LineLabel>
+    labels?: ReadonlyMap<number, LineLabel>,
+    covered?: readonly LineEvidence[]
 ): T {
     if (
         item.kind !== "speaker-range" ||
@@ -135,14 +136,12 @@ export function guardSpeakerAttribution<T extends NewItem>(
 
     const person = item.speaker;
     const rangeGuard = item.evidence?.attributionGuard;
-    const lines = speakers
-        .linesFor(item)
-        .filter(
-            (line) =>
-                sameName(line.label, item.label) &&
-                line.startSec >= item.fromSec - LINE_AT_TOLERANCE_SEC &&
-                line.startSec <= item.toSec + LINE_AT_TOLERANCE_SEC
-        );
+    const lines = (covered ?? speakers.linesFor(item)).filter(
+        (line) =>
+            sameName(line.label, item.label) &&
+            line.startSec >= item.fromSec - LINE_AT_TOLERANCE_SEC &&
+            line.startSec <= item.toSec + LINE_AT_TOLERANCE_SEC
+    );
     const labelerHeld = lines.some((line) => {
         const label = labels?.get(line.index);
         return (

@@ -525,7 +525,7 @@ async function readSuggestInputs(
                 ? await prof.measureAsync("speakers.labels", () =>
                       proposeSpeakerLabels(opened, config.global.speakerLabels, storedPresence, {
                           attributionMode: options.engine?.labelPolicy,
-                          assignmentMode: options.engine?.assignment,
+                          assignmentMode: options.engine?.assignment.labelMode,
                           applyAbove: config.global.suggest.applyAbove,
                           energyMicShare: share,
                           warnings,
@@ -803,7 +803,7 @@ async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine,
                       }
                     : {}),
                 attributionMode: engine.labelPolicy,
-                assignmentMode: engine.assignment,
+                assignmentMode: engine.assignment.labelMode,
                 opened,
                 settings: config.global.speakerLabels,
                 presence: inputs.presence,

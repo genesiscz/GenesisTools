@@ -511,117 +511,109 @@ test("a new OCR revision invalidates a prepared document without invalidating a 
     expect(document).toThrow(/changed/);
 });
 
-describe("material question selection", () => {
-    const at = "2026-01-01T10:00:00.000Z";
-    const range = (id: string, fromSec: number): MeetingItem =>
-        meetingItemSchema.parse({
-            id,
-            kind: "speaker-range",
-            status: "suggested",
-            suggestedAt: at,
-            rules: [],
-            fromSec,
-            toSec: fromSec + 8,
-            label: "Speaker",
-        });
-    const ask = (decides: string[], fromSec: number, impact: number, confidence: number, group?: string) => {
-        const {
-            id: _id,
-            suggestedAt: _at,
-            ...question
-        } = meetingItemSchema.parse({
-            id: "i99",
-            question: "Who spoke?",
-            kind: "question",
-            status: "suggested",
-            suggestedAt: at,
-            rules: [],
-            about: "speaker",
-            fromSec,
-            toSec: fromSec + 8,
-            choices: ["Ash Example", "Sky Example"],
-            decides,
-            confidence,
-            evidence: { impact },
-            ...(group ? { group } : {}),
-        }) as QuestionItem;
-        return question;
+test("automatic judges the whole saved range and rechecks independent support on each side of a conflict", async () => {
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { MeetingRule } = await import("@genesiscz/utils/meetings/rules");
+    const now = "2026-03-01T10:00:00Z";
+    const person = "Alex Example",
+        rival = "Bob Example";
+    const record = meetingRecordSchema.parse({
+        id: "test",
+        title: "Example",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [person, rival].map((name) => ({ name, from: ["platform-roster"] })),
+        seats: { room: [], remote: [{ name: person }, { name: rival }] },
+        items: [
+            {
+                id: "i1",
+                kind: "speaker-range",
+                label: "Remote",
+                speaker: person,
+                status: "suggested",
+                suggestedAt: now,
+                fromSec: 0,
+                toSec: 8,
+                rules: [MeetingRule.Attendance, MeetingRule.Muted],
+                confidence: 0.95,
+                evidence: { transcriptLine: 0, reviewOnly: true, reason: "roster-elimination" },
+            },
+        ],
+    });
+    const measuredLines: LineEvidence[] = [0, 4, 8].map((startSec, index) => ({
+        index,
+        startSec,
+        endSec: startSec + 4,
+        text: "A sentence.",
+        label: "Remote",
+        speaking: { [person]: 2 },
+        liveName: index === 1 ? rival : person,
+        muted: [rival],
+        energyMic: 0.02,
+        micShare: 0,
+        echoOfCall: 0,
+    }));
+    const meeting = {
+        sourceMeetingId: "fixture",
+        title: "Planning",
+        participants: record.participants,
+        transcript: measuredLines.map((row) => ({
+            speaker: row.label,
+            startSec: row.startSec,
+            endSec: row.endSec,
+            text: row.text,
+        })),
+        speakers: [],
+        folders: [],
+        start: now,
     };
-    const items = [range("i1", 10), range("i2", 30), range("i3", 50)];
-
-    test("a question that lost a target is ranked again before it can take the next slot", () => {
-        const { questions } = selectReviewQuestions(
-            [ask(["i1"], 10, 10, 0), ask(["i1", "i2"], 10, 4, 0.5), ask(["i3"], 50, 5, 0.5)],
-            items,
-            { budget: 2 }
-        );
-
-        expect(questions.map((question) => question.decides)).toEqual([["i1"], ["i3"]]);
-    });
-
-    test("a shared question plays a clip of a target that is still open", () => {
-        const { questions } = selectReviewQuestions(
-            [ask(["i1"], 10, 10, 0), { ...ask(["i1", "i2"], 10, 4, 0.5), clip: { fromSec: 10, toSec: 18 } }],
-            items
-        );
-
-        expect(questions[1]).toMatchObject({ decides: ["i2"], clip: { fromSec: 30, toSec: 38 } });
-    });
-
-    test.each([
-        ['Who speaks under "Speaker" from 00:10 to 00:38?', 'Who speaks under "Speaker" from 00:30 to 00:38?'],
-        ['Who speaks under "A", "B" from 00:10 to 00:38 (2 ranges)?', 'Who speaks under "A", "B" from 00:30 to 00:38?'],
-        ['Is "kju" at 00:10 really "queue"?', 'Is "kju" at 00:30 really "queue"?'],
-        ['What is "kju" at 00:10?', 'What is "kju" at 00:30?'],
-    ])("a narrowed question names the time of the target that is still open: %s", (question, expected) => {
-        const { questions } = selectReviewQuestions(
-            [ask(["i1"], 10, 10, 0), { ...ask(["i1", "i2"], 10, 4, 0.5), question }],
-            items
-        );
-
-        expect(questions[1]?.question).toBe(expected);
-    });
-
-    test("a shared question that lost its last target ends its range at the targets still open", () => {
-        const { questions } = selectReviewQuestions(
-            [
-                ask(["i3"], 50, 10, 0),
-                {
-                    ...ask(["i1", "i3"], 10, 4, 0.5),
-                    toSec: 58,
-                    question: 'Who speaks under "Speaker" from 00:10 to 00:58 (2 ranges)?',
-                    clip: { fromSec: 10, toSec: 18 },
-                },
-            ],
-            items
-        );
-
-        expect(questions[1]).toMatchObject({
-            decides: ["i1"],
-            toSec: 18,
-            question: 'Who speaks under "Speaker" from 00:10 to 00:18?',
-            clip: { fromSec: 10, toSec: 18 },
-        });
-    });
-
-    test("a narrowed question left with only filler speech is deferred, not asked as consequential", () => {
-        const transcript = [
-            { speaker: "Speaker", startSec: 10, endSec: 18, text: "We agreed to ship the release on Friday." },
-            { speaker: "Speaker", startSec: 30, endSec: 38, text: "Yeah, okay." },
-        ];
-        const { questions, deferred } = selectReviewQuestions(
-            [ask(["i1"], 10, 10, 0), { ...ask(["i1", "i2"], 10, 4, 0.5), toSec: 38 }],
-            items,
-            { context: { transcript, points: [], listenBelow: 0.5 } }
-        );
-
-        expect(questions.map((question) => question.decides)).toEqual([["i1"]]);
-        expect(deferred).toEqual([{ reason: "low-consequence", targetIds: ["i2"] }]);
-    });
-
-    test("a word question is asked when the voice budget is spent", () => {
-        const { questions } = selectReviewQuestions([ask(["i1"], 10, 1, 0.5, "words")], items, { budget: 0 });
-
-        expect(questions).toHaveLength(1);
-    });
+    const inputs: SuggestInputs = {
+        record,
+        meeting,
+        measuredLines,
+        rules: ["speakers"],
+        now,
+        dictionary: { abbrExpansion: "every", entries: [] },
+        sourceWords: [],
+    };
+    const run = (mode: "automatic" | "guarded" | "three-pass", data = inputs) => {
+        const proposed = structuredClone(data.record);
+        applySuggestionChanges(proposed, MeetingEngine.named(mode).plan(data));
+        return proposed;
+    };
+    const bands = (saved: typeof record) =>
+        saved.items
+            .filter((r) => r.kind === "speaker-range" && r.status === "suggested")
+            .map((row) => [row.evidence?.transcriptLine, row.evidence?.reviewOnly === true]);
+    expect(bands(run("guarded"))).toEqual([[0, true]]);
+    const proposed = run("automatic");
+    expect(bands(proposed)).toEqual([
+        [0, false],
+        [1, true],
+        [2, false],
+    ]);
+    expect(bands(run("three-pass"))).toEqual(bands(proposed));
+    expect(bands(run("automatic", { ...inputs, record: proposed }))).toEqual(bands(proposed));
+    const tied = {
+        ...inputs,
+        meeting: {
+            ...meeting,
+            transcript: meeting.transcript.map((row, index) => (index === 1 ? { ...row, startSec: 0 } : row)),
+        },
+        measuredLines: measuredLines.map((row) => (row.index === 1 ? { ...row, startSec: 0 } : row)),
+    };
+    expect(bands(run("automatic", tied))).toEqual(bands(proposed));
+    const failed = measuredLines.map((row) => ({ ...row, energyMic: undefined }));
+    expect(bands(run("automatic", { ...inputs, measuredLines: failed })).every(([, held]) => held)).toBe(true);
+    const stale = run("automatic", { ...inputs, record: proposed, measuredLines: failed });
+    expect(bands(stale)).toEqual([
+        [0, true],
+        [1, true],
+        [2, true],
+    ]);
+    expect(stale.items.some((row) => row.evidence?.indicatorSupport)).toBe(false);
+    const answered = structuredClone(record);
+    answered.items[0]!.status = "confirmed";
+    expect(run("automatic", { ...inputs, record: answered }).items[0]).toEqual(answered.items[0]);
 });
