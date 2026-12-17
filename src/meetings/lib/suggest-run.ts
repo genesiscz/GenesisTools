@@ -429,10 +429,11 @@ async function readSuggestInputs(
               }
           )
         : energy?.share;
-    // One decode and one pitch pass serve both the room voice clustering and the quality questions.
+    // The automatic reader already has measured turns. Only the legacy planner and
+    // explicit projection trials use the older pitch pass.
     let features: LineVoice[] | undefined;
 
-    if (rules.includes("evidence")) {
+    if (!options.localRecording && rules.includes("evidence")) {
         try {
             const path = await opened.audioPath();
             const spans = entrySpans(meeting.transcript);

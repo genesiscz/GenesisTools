@@ -43,6 +43,12 @@ export function previouslyAskedReviewTargets(items: readonly MeetingItem[], reco
 
         const review = reviewEvidenceOf(question);
         const prior = review?.versions;
+        for (const [id, version] of Object.entries(review?.parents ?? {})) {
+            const parent = targets.get(id);
+            if (parent && reviewTargetVersion(parent) === version) {
+                covered.add(id);
+            }
+        }
         if (record && review?.voice) {
             scope ??= voiceReviewScope(record);
         }

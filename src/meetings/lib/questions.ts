@@ -56,6 +56,8 @@ export interface QuestionContext {
     listenBelow: number;
     /** The opt-in policy preserves short uncertainty that can change a decision or its owner. */
     materialReview?: boolean;
+    /** A long uncertain stretch is eligible for the same queue, even if its individual lines are short. */
+    stretchTargets?: ReadonlySet<string>;
     /** Internal, opt-in observation index. No voice vector or identity travels with a group. */
     recording?: {
         record: MeetingRecord;
@@ -152,7 +154,7 @@ export function rangeLines(context: QuestionContext, item: RangeItem) {
     );
 }
 
-function commitmentAt(text: string, context: QuestionContext) {
+export function commitmentAt(text: string, context: QuestionContext) {
     if (needsCommitmentReview(text)) {
         return true;
     }
@@ -179,6 +181,7 @@ const reviewEvidence = z.object({
     rank: z.number(),
     consequential: z.boolean(),
     versions: z.record(z.string(), z.string()).optional(),
+    parents: z.record(z.string(), z.string()).optional(),
     voice: z
         .object({
             scope: z.string().length(64),
@@ -511,7 +514,9 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
 export function questionFor(item: MeetingItem, context: QuestionContext): NewQuestion | undefined {
     // A range that findings from other evidence agree with (`evidence.agreeing`) is asked by their joint confidence.
     const confidence = item.kind === "speaker-range" ? fusedConfidence(item) : item.confidence;
-    const low = item.evidence?.listen === true || (confidence !== undefined && confidence < context.listenBelow);
+    const stretch = context.stretchTargets?.has(item.id);
+    const low =
+        stretch || item.evidence?.listen === true || (confidence !== undefined && confidence < context.listenBelow);
 
     // A goodbye nobody answered (R1/R5 without R13 or R14) may be only an intention: kept, never asked by ear.
     if (item.status !== "suggested" || !low || item.evidence?.intention === true) {
@@ -532,6 +537,7 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
 
         if (
             !consequential &&
+            !stretch &&
             lines.length > 0 &&
             (importance.words <= TOO_SHORT_WORDS ||
                 importance.fillersOnly ||
@@ -560,7 +566,7 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
             context.speakers
         );
 
-        if (choices.length < 2 && !consequential) {
+        if (choices.length < 2 && !consequential && !stretch) {
             return undefined;
         }
         const { impact } = material;
