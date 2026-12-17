@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withTimeout } from "@genesiscz/utils/async";
 import type { WatcherOptions } from "@genesiscz/utils/fs/watcher";
+import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MEETING_FILE, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { JSON_RPC_ERRORS, RpcError } from "@genesiscz/utils/rpc/errors";
+import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { MEETINGS_PROTOCOL, type MeetingsEvent, type MeetingsHello } from "./api";
 import {
@@ -229,6 +231,37 @@ describe("meetings clients", () => {
             expect(refused).toBeInstanceOf(RpcError);
             expect(refused instanceof RpcError ? refused.code : undefined).toBe(JSON_RPC_ERRORS.invalidParams);
         }
+    });
+
+    test("local finish renews the silence deadline while busy and honours cancellation before a write", async () => {
+        const store = scratchStore();
+        const client = new InProcessMeetingsClient({ hello, deps: { store: () => store }, beatMs: 10 });
+        closing.push(() => client.close());
+        const before = store.read(RETRO.id);
+        const request = { ref: RETRO.id, intent: "local-busy" };
+        const directory = join(store.root, ".finish");
+        mkdirSync(directory, { recursive: true });
+        const caller = new AbortController();
+        let updates = 0;
+        const timeoutMs = 250;
+        const error = await withFileLock(join(directory, `${sha256Json(request.intent)}.json.lock`), async () => {
+            const start = performance.now();
+            return failure(
+                client.call("meeting.finish", request, {
+                    timeoutMs,
+                    signal: caller.signal,
+                    onProgress() {
+                        updates++;
+                        if (performance.now() - start > timeoutMs * 1.25) {
+                            caller.abort();
+                        }
+                    },
+                })
+            );
+        });
+        expect(error.message).toBe("meeting.finish: cancelled");
+        expect(updates).toBeGreaterThan(1);
+        expect(store.read(RETRO.id)).toEqual(before);
     });
 
     test("an in-process call with a cancelled signal stops before any handler runs", async () => {
