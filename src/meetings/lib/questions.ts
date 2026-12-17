@@ -441,6 +441,18 @@ export function groupSpeakerQuestions(
     });
 }
 
+/** A range's shared roster may exclude someone who could speak in the one clip being played. */
+export function passageChoices(question: NewQuestion, indices: number[], speakers: LineSpeakers) {
+    const allowed = speakers.choices(indices);
+    if (!allowed) {
+        return question.choices;
+    }
+    const choices = speakerChoices(question.choices, allowed, [], speakers);
+    const owner = question.evidence?.reason === "not-the-seat-person" ? question.evidence.seatPerson : undefined;
+    // Preserve the alternative people in a stranger question, even if the seat itself lists only its owner.
+    return typeof owner === "string" && choices.every((name) => sameName(name, owner)) ? question.choices : choices;
+}
+
 /** Re-evaluate still-open generated questions when old targets split or acquire a different set of speakers. */
 export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionContext) {
     const speakers = context.speakers;
@@ -476,21 +488,10 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             question.evidence = { ...question.evidence, retired: "speaker-eligibility" };
             continue;
         }
-        // A stranger question keeps the people of the other seat when the line's own eligibility would leave only
-        // the seat person it says the line is not.
-        const seatPerson =
-            question.evidence?.reason === "not-the-seat-person" ? question.evidence.seatPerson : undefined;
-        const allowed = speakers.choices(indices);
-        if (allowed) {
-            const narrowed = speakerChoices(question.choices, allowed, [], speakers);
-            const choices =
-                typeof seatPerson === "string" && narrowed.every((name) => sameName(name, seatPerson))
-                    ? question.choices
-                    : narrowed;
-            if (!Bun.deepEquals(choices, question.choices)) {
-                question.choices = choices;
-                delete question.signature;
-            }
+        const choices = passageChoices(question, indices, speakers);
+        if (!Bun.deepEquals(choices, question.choices)) {
+            question.choices = choices;
+            delete question.signature;
         }
         if (indices.some((i) => speakers.unknownCall(i))) {
             delete question.signature;

@@ -1,7 +1,15 @@
 import type { MeetingItem } from "@genesiscz/utils/meetings/record";
 import { importanceOf } from "@genesiscz/utils/transcribe/importance";
 import type { NewItem } from "../../new-item";
-import { commitmentAt, linesOf, type NewQuestion, type RangeItem, rangeLines, reviewEvidenceOf } from "../../questions";
+import {
+    commitmentAt,
+    linesOf,
+    type NewQuestion,
+    passageChoices,
+    type RangeItem,
+    rangeLines,
+    reviewEvidenceOf,
+} from "../../questions";
 import { reviewTargetVersion } from "./RecurringReview";
 import type { ReviewRequest } from "./ReviewPolicy";
 import { SpanVoices } from "./SpanVoices";
@@ -72,9 +80,15 @@ export class ReviewPassages {
             const start = Math.max(0, fromSec - 2);
             const contextTo = Math.max(toSec, Math.min(toSec + 2, end ?? toSec));
             const point = exact ? undefined : singlePoint(target, line);
-            const voice = !exact ? this.spans.voice(line.index, question.choices, context) : undefined;
+            const choices =
+                !exact && context.speakers
+                    ? passageChoices(question, [line.index], context.speakers)
+                    : question.choices;
+            const voice = !exact ? this.spans.voice(line.index, choices, context) : undefined;
             const entry: NewQuestion = {
                 ...question,
+                choices,
+                signature: exact ? question.signature : undefined,
                 fromSec,
                 toSec,
                 clip,
@@ -95,6 +109,9 @@ export class ReviewPassages {
                     },
                 },
             };
+            if (choices.length === 1 && question.evidence?.reason !== "not-the-seat-person") {
+                entry.question = `Only ${choices[0]} is listed for this clip. Do you hear them, someone else or several voices?`;
+            }
             if (voice) {
                 entry.question = `Who speaks in this clip? This can suggest a name for ${voice.related.length} similar passages. Only this clip is confirmed.`;
             }
