@@ -92,6 +92,8 @@ export interface SessionDetail {
     /** What the transcript itself recorded (worker runs); null when the provider writes no cost. */
     costUsd: number | null;
     warnings: string[];
+    /** The session's turn index is still being built: no turn was read, and this detail is not cached. */
+    turnsPending?: true;
 }
 
 export interface CommitDetail {
@@ -181,11 +183,14 @@ export class TimelineDetailError extends Error {}
 
 export interface TimelineDetailDeps {
     git: (args: string[], cwd: string) => Promise<string>;
-    /** The session's turns with their session-wide index; at least those in the range (a small session gives all). */
+    /**
+     * The session's turns with their session-wide index; at least those in the range (a small session gives all).
+     * `pending`: a large session's turn index is still being built, so no turn was read yet.
+     */
     transcript: (
         sessionId: string,
         range: { since: Date; until: Date }
-    ) => Promise<{ resolved: ResolvedTranscript; turns: { turn: TranscriptTurn; index: number }[] }>;
+    ) => Promise<{ resolved: ResolvedTranscript; turns: { turn: TranscriptTurn; index: number }[]; pending?: boolean }>;
     /**
      * The session's changes, at least every turn from `since` to `until`; null when the session has no transcript this
      * machine can read (Grok, a deleted one).
@@ -259,7 +264,11 @@ async function sessionDetail(
     const since = request.since ?? startOfDay(now);
     const until = request.until ?? now;
     const warnings: string[] = [];
-    const { resolved, turns } = await deps.transcript(sessionId, { since, until });
+    const { resolved, turns, pending } = await deps.transcript(sessionId, { since, until });
+    if (pending) {
+        warnings.push("turns: this large session's turn index is still being built; open the detail again in a moment");
+    }
+
     const period = turns.filter(({ turn }) => within(turn.at, since, until));
     const prompts = period
         .filter(({ turn }) => turn.role === "user")
@@ -332,6 +341,7 @@ async function sessionDetail(
         },
         costUsd: totals.costUsd ?? null,
         warnings,
+        ...(pending ? { turnsPending: true as const } : {}),
     };
 }
 
@@ -619,8 +629,10 @@ export const realTimelineDetailDeps: TimelineDetailDeps = {
     git: (args, cwd) => git(args, cwd),
     transcript: async (sessionId, range) => {
         const resolved = await resolveTranscript(sessionId);
-        // A large session parses only the pages of the period (its turn index keeps each turn's time).
-        return { resolved, turns: await transcriptTurnsWithin(resolved, range) };
+        // A large session parses only the pages of the period (its turn index keeps each turn's time), and a cold one
+        // builds its index within the hot path's budget, a part per request.
+        const { turns, pending } = await transcriptTurnsWithin(resolved, range);
+        return { resolved, turns, pending };
     },
     changes: (sessionId, { since, until }) => {
         // The change log holds what a Bash command changed; the transcript alone names only the file tools' files.
@@ -689,6 +701,8 @@ export async function timelineDetail({
         key,
         maxAgeSeconds: capMaxCacheAge(request.maxCacheAgeSeconds, ownMaxAge),
         fetch: () => buildDetail(request, deps, now),
+        // A session whose turn index is still being built is asked again, and each request builds a part of it.
+        shouldStore: (detail) => !(detail.kind === "session" && detail.turnsPending),
     });
     const elapsedMs = Math.round(performance.now() - started);
     log.debug({ kind: request.kind, id: request.id, hit, elapsedMs }, "timeline detail");
