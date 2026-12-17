@@ -95,7 +95,7 @@ export function gitlabMrKind(readers: GitLabMrReaders = GITLAB_READERS): Trigger
 
             const mr = await untilAborted(
                 signal,
-                mrOnce(def.target, () => readers.mr(target))
+                mrOnce(def.target, () => readers.mr(target), signal)
             );
             const facts: PrFacts = {
                 name: `${target.project}!${target.iid}`,
@@ -104,10 +104,11 @@ export function gitlabMrKind(readers: GitLabMrReaders = GITLAB_READERS): Trigger
                 approvals: async () => {
                     const read = await untilAborted(
                         signal,
-                        approvalsOnce(def.target, () => readers.approvals(target))
+                        approvalsOnce(def.target, () => readers.approvals(target), signal)
                     );
-                    // GitLab calls an MR with no approval rule approved before anyone looked: only a person counts.
-                    return { by: read.approvedBy, decided: false };
+                    // GitLab calls an MR with no approval rule approved before anyone looked: only a person counts,
+                    // and the MR's rules must be met as well.
+                    return { by: read.approvedBy, decided: read.approved && read.approvedBy.length > 0 };
                 },
                 ci: async () => rollupCi([glabPipelineStatus(mr.pipeline)]),
             };
