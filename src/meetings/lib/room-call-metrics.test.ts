@@ -555,6 +555,55 @@ test("a verified handoff needs two sequential groups and an interruption needs a
     expect(score([], "overlap").missedOverlaps).toBe(1);
 });
 
+test("changing context preserves comparisons only on identical physical samples", async () => {
+    const { comparePlacements } = await import("../../../scripts/benchmarks/meetings/turn-reference");
+    const { VerifiedPcm } = await import("./engine/signal/VerifiedPcm");
+    const origin = {
+        sourceRevision: "a".repeat(64),
+        pieceId: "fixture",
+        channel: 0,
+        track: "source-mic",
+        decodeOrigin: "0",
+        clockMapId: "clock",
+        sampleRate: 1000,
+        fromSample: 100,
+    } as const;
+    const pcm = VerifiedPcm.create(new Float32Array(2200), origin);
+    const span = { fromSample: 200, toSample: 2200 };
+    const shorter = VerifiedPcm.create(pcm.copySamples(span), { ...origin, fromSample: 200 });
+    const probes = [
+        { fromSample: 200, toSample: 1200 },
+        { fromSample: 1200, toSample: 2200 },
+    ];
+    const arm = (signal: typeof pcm, groups: string[]) => ({
+        pcm: signal,
+        result: {
+            kind: "ok" as const,
+            overlap: "unknown" as const,
+            pcmDigest: signal.address.pcmDigest,
+            turns: groups.map((group, i) => ({ ...probes[i]!, group })),
+        },
+    });
+    const left = arm(pcm, ["one", "one"]);
+    const right = arm(shorter, ["4", "4"]);
+    const run = (b: typeof right) => comparePlacements({ left, right: b, span, probes });
+    expect(run(right)).toMatchObject({ changedPairs: 0, comparablePairs: 1, lost: 0, gained: 0, confusionSamples: 0 });
+    expect(run(arm(shorter, ["4", "2"]))).toMatchObject({ changedPairs: 1, confusionSamples: 1000 });
+    expect(run(arm(shorter, ["4"]))).toMatchObject({ lost: 1, comparablePairs: 0, missedSamples: 1000 });
+    const changed = shorter.copySamples();
+    changed[0] = 0.1;
+    expect(() => run(arm(VerifiedPcm.create(changed, shorter.address), ["4", "4"]))).toThrow();
+    expect(() =>
+        run(arm(VerifiedPcm.create(shorter.copySamples(), { ...shorter.address, channel: 1 }), ["4", "4"]))
+    ).toThrow();
+    expect(() =>
+        run(arm(VerifiedPcm.create(shorter.copySamples(), { ...shorter.address, clockMapId: "stale" }), ["4", "4"]))
+    ).toThrow();
+    expect(() => run({ ...right, result: { ...right.result, pcmDigest: "wrong" } })).toThrow();
+    expect(() => comparePlacements({ left, right, span, probes: [span, span] })).toThrow();
+    expect(() => comparePlacements({ left, right, span, probes: [] })).toThrow();
+});
+
 test("the sealed acoustic comparison varies one implementation at a time", async () => {
     const { compareAcoustics } = await import("../../../scripts/benchmarks/meetings/regression-probe");
     const result = await compareAcoustics();

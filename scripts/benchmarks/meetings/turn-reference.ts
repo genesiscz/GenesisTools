@@ -1,8 +1,14 @@
 import type { Detection, TurnRequest } from "../../../src/meetings/lib/engine/diarization/Diarizer";
-import type { AnonymousTurn } from "../../../src/meetings/lib/engine/diarization/turns";
+import { type AnonymousTurn, scoreTurns } from "../../../src/meetings/lib/engine/diarization/turns";
 import { MeetingEngine } from "../../../src/meetings/lib/engine/MeetingEngine";
 import { modes, substitute } from "../../../src/meetings/lib/engine/modes";
-import { type PhysicalSpan, validPhysicalSpan } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
+import {
+    containsSamples,
+    type PhysicalSpan,
+    pcmDigest,
+    type VerifiedPcm,
+    validPhysicalSpan,
+} from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
 
 const backends = ["sherpa", "sherpa-wespeaker", "constrained", "frame-aware"] as const;
 
@@ -107,6 +113,98 @@ function observe(span: PhysicalSpan, turns: readonly AnonymousTurn[], rate: numb
         overlapSamples,
         dominant,
     };
+}
+
+interface Placement {
+    readonly pcm: VerifiedPcm;
+    readonly result: Detection;
+}
+
+/** Measure instability, not accuracy. The first run is a reference for time deltas only.
+ * Anonymous numbers have no meaning across requests. Score pair relationships within each run. */
+export function comparePlacements({
+    left,
+    right,
+    span,
+    probes,
+}: {
+    left: Placement;
+    right: Placement;
+    span: PhysicalSpan;
+    probes: readonly PhysicalSpan[];
+}) {
+    const a = left.pcm.address;
+    const b = right.pcm.address;
+    if (
+        a.lineageId !== b.lineageId ||
+        a.pieceId !== b.pieceId ||
+        a.clockMapId !== b.clockMapId ||
+        a.track !== b.track ||
+        a.sampleRate !== b.sampleRate ||
+        !containsSamples(a, span) ||
+        !containsSamples(b, span) ||
+        pcmDigest(left.pcm.copySamples(span)) !== pcmDigest(right.pcm.copySamples(span))
+    ) {
+        throw new Error("Unpaired physical audio");
+    }
+    const ordered = probes.toSorted((x, y) => x.fromSample - y.fromSample);
+    if (
+        !ordered.length ||
+        ordered.length > 512 ||
+        ordered.some((p, i) => !containsSamples(span, p) || (i > 0 && ordered[i - 1]!.toSample > p.fromSample))
+    ) {
+        throw new Error("Invalid placement probes");
+    }
+
+    const restrict = ({ pcm, result }: Placement) => {
+        if (
+            !("turns" in result) ||
+            result.pcmDigest !== pcm.address.pcmDigest ||
+            result.turns.length > 10000 ||
+            result.turns.some((t) => !containsSamples(pcm.address, t) || !t.group.trim())
+        ) {
+            throw new Error("Invalid or missing detection for the selected presentation");
+        }
+        return result.turns
+            .filter((t) => t.toSample > span.fromSample && t.fromSample < span.toSample)
+            .map((t) => ({
+                fromSample: Math.max(t.fromSample, span.fromSample),
+                toSample: Math.min(t.toSample, span.toSample),
+                group: t.group,
+            }));
+    };
+    const first = restrict(left);
+    const second = restrict(right);
+    const views = ordered.map(
+        (p) => [observe(p, first, a.sampleRate).dominant, observe(p, second, a.sampleRate).dominant] as const
+    );
+    let changedPairs = 0,
+        comparablePairs = 0,
+        lost = 0,
+        gained = 0,
+        bothMissing = 0;
+    for (const [i, [x, y]] of views.entries()) {
+        if (x === null || y === null) {
+            if (x === null && y === null) {
+                bothMissing++;
+            } else if (y === null) {
+                lost++;
+            } else {
+                gained++;
+            }
+            continue;
+        }
+        for (let j = 0; j < i; j++) {
+            const [u, v] = views[j]!;
+            if (u !== null && v !== null) {
+                comparablePairs++;
+                if ((x === u) !== (y === v)) {
+                    changedPairs++;
+                }
+            }
+        }
+    }
+    return { ...scoreTurns(first, second), comparablePairs, changedPairs, lost, gained, bothMissing };
 }
 
 /** For sparse listening labels. Only compare within one inference call. This is not a frame error rate. */
