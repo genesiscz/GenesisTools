@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveHistoryProvider } from "@genesiscz/utils/agent-sessions/provider";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { isObject } from "@genesiscz/utils/object";
 import { transcriptAround } from "./around";
 import { allTranscriptTurns, transcriptEnvelope } from "./load";
@@ -409,6 +410,17 @@ describe("searchTranscript", () => {
             truncated: false,
         });
         expect((await bothPaths(resolved, dir, "timestamp")).turns).toEqual([6]);
+    });
+
+    test("a query with no ASCII run reads the turns through the finished index, not a whole parse", async () => {
+        const { resolved, dir } = setup(content());
+        const debug = spyOn(logger, "debug");
+        try {
+            expect((await bothPaths(resolved, dir, "ť")).turns).toEqual([0, 2, 4]);
+            expect(debug.mock.calls.some((call) => call[1] === "transcript search via turn index pages")).toBe(true);
+        } finally {
+            debug.mockRestore();
+        }
     });
 
     test("caps the returned turns at limit and still counts every match", async () => {

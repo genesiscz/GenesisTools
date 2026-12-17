@@ -193,7 +193,10 @@ export function registerSessionsCommands(program: Command): void {
     sessions
         .command("grep <session-id> <query>")
         .description("Find the turns of a whole session that show <query> (case-insensitive)")
-        .option("--json", "print { sessionId, total, turns, truncated }")
+        .option(
+            "--json",
+            "print { sessionId, total, turns, truncated, incomplete? }; incomplete: true means no turn was searched (a session too large to parse whole whose turn index is still being built)"
+        )
         .addOption(sessionProviderOption())
         .option(
             "--limit <n>",
@@ -229,6 +232,14 @@ export function registerSessionsCommands(program: Command): void {
                     const result = await searchTranscript(resolved, { query, limit });
                     if (opts.json) {
                         out.result(result);
+                        return;
+                    }
+
+                    if (result.incomplete) {
+                        process.exitCode = 1;
+                        out.printlnErr(
+                            `${result.sessionId} was not searched: it is too large to parse whole, and its turn index is still being built (each run builds a part). Run the command again.`
+                        );
                         return;
                     }
 
