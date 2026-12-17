@@ -46,3 +46,22 @@ the settings (any scheme could be typed, and nothing could check it); a server a
 of a link (a stored path of an app or a script would start it, and an action is no link: it has no address to copy
 and no Cmd-click); the router's https link for every opener (from a web page it reaches the app only with the
 browser extension).
+
+**Added 2026-12-17 01:54: the outside item of a pairing.** The same rule holds for an item in an outside tracker:
+the store keeps the connector and the outside key of a pairing, and never an address. The address comes from the
+connector's own config section, as `linkTemplate` beside `labelTemplate`: `{key}` is the outside key, and any
+other `{name}` is a value of the connector's `settings`. `pairingLinkFor` (`src/utils/work/connectors/types.ts`)
+fills it when a pairing is read, percent-encodes each value and accepts only an http or https result, so it is not
+the free template that is rejected above. Each pairing row of `show`, `list`, `tree` and `triage` carries the
+result as `url`, and each `paired` row of `changes` carries `pairing` (the tracker's name, the key, the address).
+On the web one component, `PairingLink` (`src/work/ui/components/PairingLink.tsx`), draws every outside item from
+that row through `BackendLink`; without an address it is text, and its tooltip says what is missing.
+
+Main disadvantage of the template: it fills the project of the connector's settings. An outside item that lives in
+another project of the tracker gets an address with that project. The resolver of the tracker this connector was
+written for answers such an address by the item's id (checked on 2026-12-17 01:53); its web page was not tried.
+
+Rejected for pairings: keep on the pairing the address that the tracker returns with each push and pull (it is
+exact, but the pairings that exist have none until their next sync, and one pass that reads them all writes a
+`paired` change on every item); build the address in the browser from a template the server hands out (two places
+would fill it).

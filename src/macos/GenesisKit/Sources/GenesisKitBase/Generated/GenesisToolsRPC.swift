@@ -7244,7 +7244,8 @@ public struct WorkListResultOption0ValueDataItemPairingsItem: Codable, Sendable 
     public var `state`: WorkListResultOption0ValueDataItemPairingsItemState
     public var `driftDirection`: WorkListResultOption0ValueDataItemPairingsItemDriftDirection?
     public var `note`: String?
-    public init(`connector`: String, `displayName`: String? = nil, `enabled`: Bool, `remoteKey`: String, `state`: WorkListResultOption0ValueDataItemPairingsItemState, `driftDirection`: WorkListResultOption0ValueDataItemPairingsItemDriftDirection? = nil, `note`: String? = nil) {
+    public var `url`: String?
+    public init(`connector`: String, `displayName`: String? = nil, `enabled`: Bool, `remoteKey`: String, `state`: WorkListResultOption0ValueDataItemPairingsItemState, `driftDirection`: WorkListResultOption0ValueDataItemPairingsItemDriftDirection? = nil, `note`: String? = nil, `url`: String? = nil) {
         self.`connector` = `connector`
         self.`displayName` = `displayName`
         self.`enabled` = `enabled`
@@ -7252,8 +7253,9 @@ public struct WorkListResultOption0ValueDataItemPairingsItem: Codable, Sendable 
         self.`state` = `state`
         self.`driftDirection` = `driftDirection`
         self.`note` = `note`
+        self.`url` = `url`
     }
-    private enum CodingKeys: String, CodingKey { case `connector`; case `displayName`; case `enabled`; case `remoteKey`; case `state`; case `driftDirection`; case `note` }
+    private enum CodingKeys: String, CodingKey { case `connector`; case `displayName`; case `enabled`; case `remoteKey`; case `state`; case `driftDirection`; case `note`; case `url` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`connector` = try box.decode(String.self, forKey: .`connector`)
@@ -7263,6 +7265,7 @@ public struct WorkListResultOption0ValueDataItemPairingsItem: Codable, Sendable 
         self.`state` = try box.decode(WorkListResultOption0ValueDataItemPairingsItemState.self, forKey: .`state`)
         self.`driftDirection` = try box.decodeIfPresent(WorkListResultOption0ValueDataItemPairingsItemDriftDirection.self, forKey: .`driftDirection`)
         self.`note` = try box.decodeIfPresent(String.self, forKey: .`note`)
+        self.`url` = try box.decodeIfPresent(String.self, forKey: .`url`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -7273,6 +7276,7 @@ public struct WorkListResultOption0ValueDataItemPairingsItem: Codable, Sendable 
         try box.encode(`state`, forKey: .`state`)
         try box.encodeIfPresent(`driftDirection`, forKey: .`driftDirection`)
         try box.encodeIfPresent(`note`, forKey: .`note`)
+        try box.encodeIfPresent(`url`, forKey: .`url`)
     }
 }
 
@@ -9821,7 +9825,8 @@ public struct WorkTreeResultOption0ValueDataContainersItemPairingsItem: Codable,
     public var `state`: WorkTreeResultOption0ValueDataContainersItemPairingsItemState
     public var `driftDirection`: WorkTreeResultOption0ValueDataContainersItemPairingsItemDriftDirection?
     public var `note`: String?
-    public init(`connector`: String, `displayName`: String? = nil, `enabled`: Bool, `remoteKey`: String, `state`: WorkTreeResultOption0ValueDataContainersItemPairingsItemState, `driftDirection`: WorkTreeResultOption0ValueDataContainersItemPairingsItemDriftDirection? = nil, `note`: String? = nil) {
+    public var `url`: String?
+    public init(`connector`: String, `displayName`: String? = nil, `enabled`: Bool, `remoteKey`: String, `state`: WorkTreeResultOption0ValueDataContainersItemPairingsItemState, `driftDirection`: WorkTreeResultOption0ValueDataContainersItemPairingsItemDriftDirection? = nil, `note`: String? = nil, `url`: String? = nil) {
         self.`connector` = `connector`
         self.`displayName` = `displayName`
         self.`enabled` = `enabled`
@@ -9829,8 +9834,9 @@ public struct WorkTreeResultOption0ValueDataContainersItemPairingsItem: Codable,
         self.`state` = `state`
         self.`driftDirection` = `driftDirection`
         self.`note` = `note`
+        self.`url` = `url`
     }
-    private enum CodingKeys: String, CodingKey { case `connector`; case `displayName`; case `enabled`; case `remoteKey`; case `state`; case `driftDirection`; case `note` }
+    private enum CodingKeys: String, CodingKey { case `connector`; case `displayName`; case `enabled`; case `remoteKey`; case `state`; case `driftDirection`; case `note`; case `url` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`connector` = try box.decode(String.self, forKey: .`connector`)
@@ -9840,6 +9846,7 @@ public struct WorkTreeResultOption0ValueDataContainersItemPairingsItem: Codable,
         self.`state` = try box.decode(WorkTreeResultOption0ValueDataContainersItemPairingsItemState.self, forKey: .`state`)
         self.`driftDirection` = try box.decodeIfPresent(WorkTreeResultOption0ValueDataContainersItemPairingsItemDriftDirection.self, forKey: .`driftDirection`)
         self.`note` = try box.decodeIfPresent(String.self, forKey: .`note`)
+        self.`url` = try box.decodeIfPresent(String.self, forKey: .`url`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -9850,6 +9857,7 @@ public struct WorkTreeResultOption0ValueDataContainersItemPairingsItem: Codable,
         try box.encode(`state`, forKey: .`state`)
         try box.encodeIfPresent(`driftDirection`, forKey: .`driftDirection`)
         try box.encodeIfPresent(`note`, forKey: .`note`)
+        try box.encodeIfPresent(`url`, forKey: .`url`)
     }
 }
 
@@ -9907,7 +9915,8 @@ public struct WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsIte
     public var `state`: WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsItemState
     public var `driftDirection`: WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsItemDriftDirection?
     public var `note`: String?
-    public init(`connector`: String, `displayName`: String? = nil, `enabled`: Bool, `remoteKey`: String, `state`: WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsItemState, `driftDirection`: WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsItemDriftDirection? = nil, `note`: String? = nil) {
+    public var `url`: String?
+    public init(`connector`: String, `displayName`: String? = nil, `enabled`: Bool, `remoteKey`: String, `state`: WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsItemState, `driftDirection`: WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsItemDriftDirection? = nil, `note`: String? = nil, `url`: String? = nil) {
         self.`connector` = `connector`
         self.`displayName` = `displayName`
         self.`enabled` = `enabled`
@@ -9915,8 +9924,9 @@ public struct WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsIte
         self.`state` = `state`
         self.`driftDirection` = `driftDirection`
         self.`note` = `note`
+        self.`url` = `url`
     }
-    private enum CodingKeys: String, CodingKey { case `connector`; case `displayName`; case `enabled`; case `remoteKey`; case `state`; case `driftDirection`; case `note` }
+    private enum CodingKeys: String, CodingKey { case `connector`; case `displayName`; case `enabled`; case `remoteKey`; case `state`; case `driftDirection`; case `note`; case `url` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`connector` = try box.decode(String.self, forKey: .`connector`)
@@ -9926,6 +9936,7 @@ public struct WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsIte
         self.`state` = try box.decode(WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsItemState.self, forKey: .`state`)
         self.`driftDirection` = try box.decodeIfPresent(WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsItemDriftDirection.self, forKey: .`driftDirection`)
         self.`note` = try box.decodeIfPresent(String.self, forKey: .`note`)
+        self.`url` = try box.decodeIfPresent(String.self, forKey: .`url`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -9936,6 +9947,7 @@ public struct WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsIte
         try box.encode(`state`, forKey: .`state`)
         try box.encodeIfPresent(`driftDirection`, forKey: .`driftDirection`)
         try box.encodeIfPresent(`note`, forKey: .`note`)
+        try box.encodeIfPresent(`url`, forKey: .`url`)
     }
 }
 
@@ -12451,6 +12463,34 @@ public enum WorkChangesResultOption0Status: String, Codable, Sendable {
 
 public enum WorkChangesResultOption0ValueV: Double, Codable, Sendable { case value0 = 1 }
 
+public struct WorkChangesResultOption0ValueDataChangesItemPairing: Codable, Sendable {
+    public var `connector`: String
+    public var `displayName`: String?
+    public var `remoteKey`: String
+    public var `url`: String?
+    public init(`connector`: String, `displayName`: String? = nil, `remoteKey`: String, `url`: String? = nil) {
+        self.`connector` = `connector`
+        self.`displayName` = `displayName`
+        self.`remoteKey` = `remoteKey`
+        self.`url` = `url`
+    }
+    private enum CodingKeys: String, CodingKey { case `connector`; case `displayName`; case `remoteKey`; case `url` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`connector` = try box.decode(String.self, forKey: .`connector`)
+        self.`displayName` = try box.decodeIfPresent(String.self, forKey: .`displayName`)
+        self.`remoteKey` = try box.decode(String.self, forKey: .`remoteKey`)
+        self.`url` = try box.decodeIfPresent(String.self, forKey: .`url`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`connector`, forKey: .`connector`)
+        try box.encodeIfPresent(`displayName`, forKey: .`displayName`)
+        try box.encode(`remoteKey`, forKey: .`remoteKey`)
+        try box.encodeIfPresent(`url`, forKey: .`url`)
+    }
+}
+
 public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
     public var `seq`: Int
     public var `ts`: String
@@ -12465,7 +12505,8 @@ public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
     public var `title`: String?
     public var `toTitle`: String?
     public var `session`: String?
-    public init(`seq`: Int, `ts`: String, `item`: String, `project`: String, `kind`: String, `actor`: String, `surface`: String? = nil, `request`: String? = nil, `summary`: String, `data`: GenesisToolsJSON? = nil, `title`: String? = nil, `toTitle`: String? = nil, `session`: String? = nil) {
+    public var `pairing`: WorkChangesResultOption0ValueDataChangesItemPairing?
+    public init(`seq`: Int, `ts`: String, `item`: String, `project`: String, `kind`: String, `actor`: String, `surface`: String? = nil, `request`: String? = nil, `summary`: String, `data`: GenesisToolsJSON? = nil, `title`: String? = nil, `toTitle`: String? = nil, `session`: String? = nil, `pairing`: WorkChangesResultOption0ValueDataChangesItemPairing? = nil) {
         self.`seq` = `seq`
         self.`ts` = `ts`
         self.`item` = `item`
@@ -12479,8 +12520,9 @@ public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
         self.`title` = `title`
         self.`toTitle` = `toTitle`
         self.`session` = `session`
+        self.`pairing` = `pairing`
     }
-    private enum CodingKeys: String, CodingKey { case `seq`; case `ts`; case `item`; case `project`; case `kind`; case `actor`; case `surface`; case `request`; case `summary`; case `data`; case `title`; case `toTitle`; case `session` }
+    private enum CodingKeys: String, CodingKey { case `seq`; case `ts`; case `item`; case `project`; case `kind`; case `actor`; case `surface`; case `request`; case `summary`; case `data`; case `title`; case `toTitle`; case `session`; case `pairing` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`seq` = try box.decode(Int.self, forKey: .`seq`)
@@ -12496,6 +12538,7 @@ public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
         self.`title` = try box.decodeIfPresent(String.self, forKey: .`title`)
         self.`toTitle` = try box.decodeIfPresent(String.self, forKey: .`toTitle`)
         self.`session` = try box.decodeIfPresent(String.self, forKey: .`session`)
+        self.`pairing` = try box.decodeIfPresent(WorkChangesResultOption0ValueDataChangesItemPairing.self, forKey: .`pairing`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -12512,6 +12555,7 @@ public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
         try box.encodeIfPresent(`title`, forKey: .`title`)
         try box.encodeIfPresent(`toTitle`, forKey: .`toTitle`)
         try box.encodeIfPresent(`session`, forKey: .`session`)
+        try box.encodeIfPresent(`pairing`, forKey: .`pairing`)
     }
 }
 
@@ -12942,7 +12986,8 @@ public struct WorkTriageResultOption0ValueDataItemPairingsItem: Codable, Sendabl
     public var `state`: WorkTriageResultOption0ValueDataItemPairingsItemState
     public var `driftDirection`: WorkTriageResultOption0ValueDataItemPairingsItemDriftDirection?
     public var `note`: String?
-    public init(`connector`: String, `displayName`: String? = nil, `enabled`: Bool, `remoteKey`: String, `state`: WorkTriageResultOption0ValueDataItemPairingsItemState, `driftDirection`: WorkTriageResultOption0ValueDataItemPairingsItemDriftDirection? = nil, `note`: String? = nil) {
+    public var `url`: String?
+    public init(`connector`: String, `displayName`: String? = nil, `enabled`: Bool, `remoteKey`: String, `state`: WorkTriageResultOption0ValueDataItemPairingsItemState, `driftDirection`: WorkTriageResultOption0ValueDataItemPairingsItemDriftDirection? = nil, `note`: String? = nil, `url`: String? = nil) {
         self.`connector` = `connector`
         self.`displayName` = `displayName`
         self.`enabled` = `enabled`
@@ -12950,8 +12995,9 @@ public struct WorkTriageResultOption0ValueDataItemPairingsItem: Codable, Sendabl
         self.`state` = `state`
         self.`driftDirection` = `driftDirection`
         self.`note` = `note`
+        self.`url` = `url`
     }
-    private enum CodingKeys: String, CodingKey { case `connector`; case `displayName`; case `enabled`; case `remoteKey`; case `state`; case `driftDirection`; case `note` }
+    private enum CodingKeys: String, CodingKey { case `connector`; case `displayName`; case `enabled`; case `remoteKey`; case `state`; case `driftDirection`; case `note`; case `url` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`connector` = try box.decode(String.self, forKey: .`connector`)
@@ -12961,6 +13007,7 @@ public struct WorkTriageResultOption0ValueDataItemPairingsItem: Codable, Sendabl
         self.`state` = try box.decode(WorkTriageResultOption0ValueDataItemPairingsItemState.self, forKey: .`state`)
         self.`driftDirection` = try box.decodeIfPresent(WorkTriageResultOption0ValueDataItemPairingsItemDriftDirection.self, forKey: .`driftDirection`)
         self.`note` = try box.decodeIfPresent(String.self, forKey: .`note`)
+        self.`url` = try box.decodeIfPresent(String.self, forKey: .`url`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -12971,6 +13018,7 @@ public struct WorkTriageResultOption0ValueDataItemPairingsItem: Codable, Sendabl
         try box.encode(`state`, forKey: .`state`)
         try box.encodeIfPresent(`driftDirection`, forKey: .`driftDirection`)
         try box.encodeIfPresent(`note`, forKey: .`note`)
+        try box.encodeIfPresent(`url`, forKey: .`url`)
     }
 }
 

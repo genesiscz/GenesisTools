@@ -167,3 +167,39 @@ export function pairingLabelFor(template: string, values: { machine: string; pro
 }
 
 export const DEFAULT_LABEL_TEMPLATE = "gt/pm/{machine}{project}/{id}";
+
+const LINK_TOKEN = /\{([A-Za-z][A-Za-z0-9_]*)\}/g;
+
+/**
+ * The web address of one outside item, from the `linkTemplate` of its connector's config: `{key}` is the pairing's
+ * key, and any other `{name}` is a text or number value of the connector's own settings (`{project}`,
+ * `{workspace}`). Each value is percent-encoded. Null when the pairing has no key yet, when the template names a
+ * value the settings lack, or when the result is no http or https address: a reader then shows the key as text.
+ */
+export function pairingLinkFor(template: string, { key, settings }: { key: string; settings: unknown }): string | null {
+    if (key.trim() === "") {
+        return null;
+    }
+
+    const own = new Map<string, unknown>(
+        settings !== null && typeof settings === "object" ? Object.entries(settings) : []
+    );
+    let missing = false;
+    const filled = template.replaceAll(LINK_TOKEN, (_token, name: string) => {
+        const value = name === "key" ? key : own.get(name);
+
+        if ((typeof value !== "string" && typeof value !== "number") || String(value) === "") {
+            missing = true;
+            return "";
+        }
+
+        return encodeURIComponent(String(value));
+    });
+
+    if (missing || !URL.canParse(filled)) {
+        return null;
+    }
+
+    const { protocol } = new URL(filled);
+    return protocol === "http:" || protocol === "https:" ? filled : null;
+}

@@ -54,7 +54,18 @@ const pairingRowSchema = z.object({
     state: z.enum(PAIRING_STATES),
     driftDirection: z.enum(["local", "remote"]).optional(),
     note: z.string().optional(),
+    /** The web address of the outside item, when the connector's config gives a `linkTemplate` that fills. */
+    url: z.string().optional(),
 });
+
+/** The outside item of a pairing as a reader names and links it: the tracker's name, the item's key, its address. */
+export const pairingFaceSchema = pairingRowSchema.pick({
+    connector: true,
+    displayName: true,
+    remoteKey: true,
+    url: true,
+});
+export type PairingFace = z.infer<typeof pairingFaceSchema>;
 
 /**
  * A list row; with `fields` the caller picks columns, so each one is optional on the wire. `updated` comes with
@@ -193,6 +204,7 @@ export const changeRowSchema = z.object({
     title: z.string().optional(),
     toTitle: z.string().optional(),
     session: z.string().optional(),
+    pairing: pairingFaceSchema.optional(),
 });
 
 export const changesResultSchema = z.object({ changes: z.array(changeRowSchema), head: z.number().int() });
