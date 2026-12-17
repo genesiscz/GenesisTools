@@ -8,6 +8,7 @@ import type { LiveAgentSurface } from "./session-adopt";
 import { recordedSessionFor } from "./session-close";
 import { liveAgentSurfacesNow } from "./session-close-live";
 import { fileSessionStore, openSessions, type SessionCreatedRecord } from "./session-store";
+import { liveAccountOnTty } from "./tab-process";
 
 export interface SessionDetails {
     title: string | null;
@@ -19,11 +20,26 @@ export interface SessionDetails {
     lastActivityAt: string | null;
     lastMessage: string | null;
 }
-export type ListedAgentSession = Omit<SessionCreatedRecord, "createdBy"> &
+export type ListedAgentSession = Omit<SessionCreatedRecord, "createdBy" | "account"> &
     SessionDetails & {
         sessionId: string | null;
         createdBy: SessionCreatedRecord["createdBy"] | "adopted";
+        /**
+         * The account the agent runs as now, read from its own process. When that names none (no agent runs in the tab,
+         * or a keychain login), a session `agents new` opened keeps the account it was started on, and any other is "".
+         */
+        account: string;
     };
+
+/** The account the agent in a live tab runs as now, from its own process; inside tmux, on its pane's tty. */
+function liveAccountOf(live: LiveAgentSurface): string | null {
+    try {
+        return liveAccountOnTty(live.tmux?.paneTty ?? live.surface.tty, live.agent);
+    } catch (error) {
+        logger.debug({ error, sessionId: live.sessionId }, "the account of the agent in this tab could not be read");
+        return null;
+    }
+}
 
 /** Read transcript activity and optionally inspect the terminal for held messages; unavailable evidence remains unknown. */
 export async function readSessionDetails(
@@ -67,10 +83,13 @@ export async function sessionInventory(
         live?: LiveAgentSurface[];
         readScreen?: boolean;
         details?: (live: LiveAgentSurface) => Promise<SessionDetails>;
+        /** The account the agent in a live tab runs as now; null when it names none. */
+        accountOf?: (live: LiveAgentSurface) => string | null;
     } = {}
 ): Promise<{ recorded: ListedAgentSession[]; adoptable: ListedAgentSession[] }> {
     const records = options.records ?? openSessions(fileSessionStore().read());
     const live = options.live ?? (await liveAgentSurfacesNow());
+    const accountOf = options.accountOf ?? liveAccountOf;
     const results = await concurrentMap({
         items: live,
         concurrency: 4,
@@ -79,6 +98,7 @@ export async function sessionInventory(
             details: await (options.details
                 ? options.details(entry)
                 : readSessionDetails(entry, { readScreen: options.readScreen })),
+            account: accountOf(entry),
         }),
     });
     const enriched = [...results.values()];
@@ -86,6 +106,7 @@ export async function sessionInventory(
         const match = enriched.find(({ entry }) => recordedSessionFor([record], entry.surface.id ?? "") !== undefined);
         return {
             ...record,
+            account: match?.account ?? record.account,
             sessionId: match?.entry.sessionId ?? null,
             title: match?.details.title ?? null,
             state: match?.details.state ?? "unknown",
@@ -96,12 +117,12 @@ export async function sessionInventory(
     const adoptable = enriched
         .filter(({ entry }) => !recordedSessionFor(records, entry.surface.id ?? ""))
         .map(
-            ({ entry, details }): ListedAgentSession => ({
+            ({ entry, details, account }): ListedAgentSession => ({
                 type: "created",
                 name: entry.sessionId,
                 sessionId: entry.sessionId,
                 agent: entry.agent,
-                account: "",
+                account: account ?? "",
                 model: null,
                 cwd: entry.cwd ?? "",
                 window: entry.surface.window,
