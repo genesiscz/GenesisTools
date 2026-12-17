@@ -1217,6 +1217,7 @@ async function readCodexMetadataUncounted(
     const folded = foldJsonlResumable<RolloutMetadataFold>({
         path: source.filePath,
         storePath: genesisToolsDir("claude-history", "codex-metadata-fold.json"),
+        parserVersion: CODEX_PARSER_VERSION,
         initial: () => ({
             header: null,
             firstPrompt: null,
@@ -1493,9 +1494,18 @@ function codexRowAnchors(): RowAnchorWalk {
     };
 }
 
+/**
+ * The reader's `parserVersion`, which also keys its rollout metadata folds (jsonl-fold.ts). A bump makes every indexed
+ * session read once more, since an unchanged file otherwise keeps its old revision, and folds a large rollout from its
+ * start.
+ * 8: the first prompt skips T3 Code's notices and keeps a task delegated through T3 without T3's label, so a session's
+ * title is read again under that filter.
+ */
+const CODEX_PARSER_VERSION = "8";
+
 export function createCodexHistoryOperations(): CodexHistoryOperations {
     return {
-        parserVersion: "7",
+        parserVersion: CODEX_PARSER_VERSION,
         readMetadata: readCodexMetadata,
         scan: scanCodexRecords,
         readRecords: readCodexRecords,
