@@ -360,6 +360,7 @@ async function readSuggestInputs(
         projection?: TurnProjection;
         localRecording?: boolean;
         learning?: ComparisonInputs["learning"];
+        measurements?: ComparisonInputs["measurements"];
         meetingContext?: MeetingContextResult;
         capture?: import("./engine/diarization/RecordingCapture").RecordingCapture;
     },
@@ -568,6 +569,7 @@ async function readSuggestInputs(
                       inputs,
                       signal: options.signal,
                       capture: options.capture,
+                      measurements: options.measurements,
                   })
               )
             : undefined;
@@ -833,6 +835,9 @@ async function previewWithInputs(
     trial = false
 ) {
     const localRecording = engine.needsRecording && !resources.sampling && !resources.turns;
+    if (resources.measurements && !localRecording) {
+        throw new Error("Independent clock marks must be supplied with the original recording");
+    }
     if (!localRecording) {
         engine.requireInputs(resources);
     }
@@ -859,6 +864,7 @@ async function previewWithInputs(
             engine,
             localRecording,
             learning: resources.learning,
+            measurements: resources.measurements,
             projection: route && resources.turns?.project?.(route.result),
         },
         warnings,

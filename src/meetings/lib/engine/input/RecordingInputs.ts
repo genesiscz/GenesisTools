@@ -17,7 +17,7 @@ import { weSpeakerFile } from "../embedding/WindowEncoding";
 import { windowKey } from "../learning/material";
 import type { MeetingEngine } from "../MeetingEngine";
 import { channelForSeat } from "../signal/channel";
-import { sourceClock, transcriptToSamples } from "../signal/clock";
+import { type PieceClockInput, sourceClock, transcriptToSamples } from "../signal/clock";
 import { acousticDigest, VerifiedPcm } from "../signal/VerifiedPcm";
 import { type Hearing, RecordingObservations } from "./RecordingObservations";
 
@@ -45,6 +45,7 @@ export interface RecordingReport {
 }
 
 type Request = {
+    measurements?: readonly PieceClockInput[];
     capture?: import("../diarization/RecordingCapture").RecordingCapture;
     opened: OpenedMeeting;
     inputs: SuggestInputs;
@@ -57,7 +58,8 @@ export async function decodeTrack(
     piece: Pick<SourceAudioPiece, "sha256" | "sourceMeetingId" | "path" | "offsetMs">,
     seat: Seat,
     channel: 0 | 1,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    timing?: { engine: MeetingEngine; measurements?: readonly PieceClockInput[] }
 ) {
     const zeroSec = piece.offsetMs / 1000;
     const track = seat === "mic" ? "source-mic" : "source-call";
@@ -73,7 +75,7 @@ export async function decodeTrack(
             clamped++;
         }
     }
-    const clock = sourceClock({
+    const origin = sourceClock({
         sourceRevision: piece.sha256,
         pieceId: piece.sourceMeetingId,
         presentationId: acousticDigest([piece.sha256, zeroSec]),
@@ -81,6 +83,30 @@ export async function decodeTrack(
         zeroSec,
         samples: samples.length,
     });
+    let clock = origin;
+    if (timing && (timing.measurements || timing.engine.requiresClockMeasurements)) {
+        const matches = timing.measurements?.filter(
+            (row) =>
+                row.sourceRevision === origin.sourceRevision &&
+                row.pieceId === origin.pieceId &&
+                row.presentationId === origin.presentationId &&
+                row.sampleRate === origin.sampleRate &&
+                row.source === "source"
+        );
+        if (matches?.length !== 1) {
+            throw new Error("Expected one matching clock measurement set for this piece");
+        }
+        const fit = timing.engine.fitClock(matches[0]!);
+        if (
+            fit.kind !== "ok" ||
+            fit.value.covered.fromSample !== 0 ||
+            fit.value.covered.toSample !== sampleCount ||
+            Math.abs(fit.value.zeroSec - zeroSec) > 1 / rate
+        ) {
+            throw new Error("The measured clock does not cover this physical recording");
+        }
+        clock = fit.value;
+    }
     const pcm = VerifiedPcm.take(samples, {
         sourceRevision: piece.sha256,
         pieceId: clock.pieceId,
@@ -127,7 +153,7 @@ export class RecordingInputs {
             unavailable.push("no preserved source or timed speech");
             return;
         }
-        if (engine.requiresClockMeasurements) {
+        if (engine.requiresClockMeasurements && !this.request.measurements?.length) {
             unavailable.push("independent clock measurements required");
             return;
         }
@@ -193,6 +219,7 @@ export class RecordingInputs {
                     const physical = channelForSeat({ seat: row.side, layout: piece.layout });
                     if (
                         physical !== undefined &&
+                        !this.request.measurements &&
                         row.wholeVoice &&
                         status === "clear" &&
                         key &&
@@ -246,7 +273,10 @@ export class RecordingInputs {
         if (!lines.length) {
             return;
         }
-        const { clock, pcm, clamped, sampleCount } = await decodeTrack(piece, seat, channel, signal);
+        const { clock, pcm, clamped, sampleCount } = await decodeTrack(piece, seat, channel, signal, {
+            engine,
+            measurements: this.request.measurements,
+        });
         const capture = engine.diarizer.needsProjection
             ? []
             : lines.flatMap((line) => {
