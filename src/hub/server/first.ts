@@ -44,7 +44,8 @@ export async function hubServerFirst({
 
 /**
  * Follow a stream door of the resident hub server (`op: "subscribe"`): each line it writes reaches `onLine`. Null when
- * the server is off, absent or has no door for this argv; the caller then runs the stream itself.
+ * the server is off, absent, has no door for this argv, reads other provider roots, or does not accept the stream in
+ * time; the caller then runs the stream itself.
  */
 export async function hubServerStreamFirst({
     argv,
@@ -62,7 +63,7 @@ export async function hubServerStreamFirst({
         return null;
     }
 
-    const end = await subscribeHubServer({ argv, onLine, signal });
+    const end = await subscribeHubServer({ argv, onLine, signal, rootsKey: nativeRootsKey() });
     if (!end) {
         startForNextAsk(argv.slice(0, 3).join(" "), afterDrain);
     }

@@ -154,21 +154,29 @@ export interface HubServerEnd {
     reason: EndReason | "closed";
 }
 
+/** How long a server may take to accept a subscription; the stream itself has no deadline. */
+const SUBSCRIBE_START_MS = 5_000;
+
 /**
  * Follow one stream door of the resident hub server (`op: "subscribe"`, the op the app's ToolsServerClient uses):
- * each line the door writes reaches `onLine`. Null when no server listens, or it refuses before the first line (no
- * door for this argv, draining): the caller then runs the stream itself. An aborted `signal` sends `cancel`.
- * Never starts a server.
+ * each line the door writes reaches `onLine`. Null when no server listens, it refuses before the stream starts (no
+ * door for this argv, draining, other provider roots), or it does not accept within `startTimeoutMs`: the caller then
+ * runs the stream itself. An aborted `signal` sends `cancel`. Never starts a server.
  */
 export async function subscribeHubServer({
     argv,
     onLine,
     signal,
+    rootsKey,
+    startTimeoutMs = SUBSCRIBE_START_MS,
     socketPath = hubServerSocketPath(),
 }: {
     argv: string[];
     onLine: (line: string) => void;
     signal: AbortSignal;
+    /** The caller's `nativeRootsKey()`: a server that resolves other provider roots answers null instead. */
+    rootsKey?: string;
+    startTimeoutMs?: number;
     socketPath?: string;
 }): Promise<HubServerEnd | null> {
     if (!existsSync(socketPath) || signal.aborted) {
@@ -186,6 +194,7 @@ export async function subscribeHubServer({
             }
 
             settled = true;
+            clearTimeout(startDeadline);
             signal.removeEventListener("abort", cancel);
             socket.destroy();
             if (why) {
@@ -201,10 +210,19 @@ export async function subscribeHubServer({
 
             finish({ exit: 0, stderr: "", reason: "cancelled" });
         };
+        const begin = () => {
+            started = true;
+            clearTimeout(startDeadline);
+        };
+        // A server that took the socket but never answers would hold the caller forever: it runs the stream itself.
+        const startDeadline = setTimeout(
+            () => finish(null, "the subscription was not accepted in time"),
+            startTimeoutMs
+        );
         signal.addEventListener("abort", cancel, { once: true });
         socket.setEncoding("utf8");
         socket.once("connect", () => {
-            socket.write(`${SafeJSON.stringify({ id: 1, op: "subscribe", argv }, { strict: true })}\n`);
+            socket.write(`${SafeJSON.stringify({ id: 1, op: "subscribe", argv, rootsKey }, { strict: true })}\n`);
         });
         socket.on("data", (chunk: string) => {
             const complete = lines.push(chunk);
@@ -226,8 +244,13 @@ export async function subscribeHubServer({
                     continue;
                 }
 
+                if (message.accepted === true) {
+                    begin();
+                    continue;
+                }
+
                 if (Array.isArray(message.lines)) {
-                    started = true;
+                    begin();
                     for (const written of message.lines) {
                         if (typeof written === "string") {
                             onLine(written);
