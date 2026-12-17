@@ -1,6 +1,13 @@
 import { isAbsolute, resolve } from "node:path";
 import type { Annotation, PresetName } from "@genesiscz/utils/image";
-import { ANNOTATION_PRESETS, renderAnnotationPlan, validateAnnotations } from "@genesiscz/utils/image";
+import {
+    ANNOTATION_PRESETS,
+    annotatedOutputFormat,
+    encodeImage,
+    renderAnnotationPlan,
+    validateAnnotations,
+    WEBP_LOSSLESS_QUALITY,
+} from "@genesiscz/utils/image";
 import { SafeJSON } from "@genesiscz/utils/json";
 
 export interface AnnotateImageArgs {
@@ -24,22 +31,24 @@ export async function handleAnnotateImage(args: AnnotateImageArgs): Promise<stri
     }
 
     validateAnnotations(args.annotations);
-    const result = await renderAnnotationPlan({
-        input: args.input,
-        annotations: args.annotations,
-        preset: args.preset,
-    });
     const output = args.output ?? args.input.replace(/(\.[a-z0-9]+)?$/i, "-annotated.png");
 
     if (resolve(output) === resolve(args.input)) {
         throw new Error(`output must not equal input: ${output} (this tool never mutates the original)`);
     }
 
-    await Bun.write(output, result.png);
+    const format = annotatedOutputFormat(output);
+    const result = await renderAnnotationPlan({
+        input: args.input,
+        annotations: args.annotations,
+        preset: args.preset,
+    });
+    await Bun.write(output, await encodeImage(result.png, format, { quality: WEBP_LOSSLESS_QUALITY }));
 
     return SafeJSON.stringify({
         ok: true,
         output,
+        format,
         width: result.width,
         height: result.height,
         annotations: args.annotations.length,
@@ -62,7 +71,8 @@ export const ANNOTATE_IMAGE_INPUT_SCHEMA = {
         },
         output: {
             type: "string",
-            description: "output path for the annotated copy (default: <input>-annotated.png next to the input)",
+            description:
+                "output path for the annotated copy, .png or lossless .webp by its extension; any other extension is refused (default: <input>-annotated.png next to the input)",
         },
         preset: {
             type: "string",

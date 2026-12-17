@@ -17,6 +17,7 @@ import {
     composeOverlay,
     defineAnnotations,
     encodeImage,
+    imageFormatOf,
     isPresetName,
     type PlanModules,
     type PresetName,
@@ -25,6 +26,8 @@ import {
     validateAnnotations,
 } from "@genesiscz/utils/image";
 import { SafeJSON } from "@genesiscz/utils/json";
+
+export { type ImageFormat, imageFormatOf } from "@genesiscz/utils/image";
 
 /** The module a `.ts` plan or book imports the locator helpers from. */
 export const SHOTS_MODULE = "@genesis-tools/shots";
@@ -36,8 +39,6 @@ export function defineShots<Book>(book: Book): Book {
 
 export const SHOTS_MODULES: PlanModules = { [SHOTS_MODULE]: { ...kit, defineShots, defineAnnotations } };
 
-export type ImageFormat = "png" | "webp";
-
 /** How a shot's WebP is written: at most `maxWidth` pixels wide (0 keeps the full width), at `quality` (0 to 100). */
 export interface WebpOutput {
     maxWidth: number;
@@ -46,16 +47,6 @@ export interface WebpOutput {
 
 /** The first shot script's setting since 2026-11-10: small enough for a repository, and the labels stay readable. */
 export const WEBP_OUTPUT: WebpOutput = { maxWidth: 1200, quality: 60 };
-
-/** The format an output path asks for, by its extension; null for anything but .png and .webp. */
-export function imageFormatOf(path: string): ImageFormat | null {
-    const extension = extname(path).toLowerCase();
-    if (extension === ".png") {
-        return "png";
-    }
-
-    return extension === ".webp" ? "webp" : null;
-}
 
 export interface WebPlan {
     preset?: PresetName;

@@ -487,3 +487,69 @@ describe("loadAnnotationPlanValue", () => {
         await expect(loadAnnotationPlanValue(empty)).rejects.toThrow(/no default export/);
     });
 });
+
+describe("renderAnnotationPlan: shape rects against the image bounds", () => {
+    const kinds = ["highlight", "box", "ellipse"] as const;
+
+    for (const kind of kinds) {
+        test(`${kind}: a rect that ends exactly on the right and bottom edge draws with no warning`, async () => {
+            const result = await render([{ kind, rect: { x: 340, y: 240, w: 60, h: 60 } }]);
+
+            expect(result.warnings).toEqual([]);
+        });
+
+        test(`${kind}: a negative offset warns with the index and the left and top overflow`, async () => {
+            const result = await render([
+                { kind: "box", rect: { x: 10, y: 10, w: 20, h: 20 } },
+                { kind, rect: { x: -10, y: -5, w: 50, h: 40 } },
+            ]);
+
+            expect(result.warnings).toHaveLength(1);
+            expect(result.warnings[0]).toContain(`annotations[1] (${kind})`);
+            expect(result.warnings[0]).toContain("left edge by 10 px");
+            expect(result.warnings[0]).toContain("top edge by 5 px");
+        });
+
+        test(`${kind}: a rect past the right and bottom edge warns with both overflows`, async () => {
+            const result = await render([{ kind, rect: { x: 380, y: 290, w: 30, h: 20 } }]);
+
+            expect(result.warnings).toHaveLength(1);
+            expect(result.warnings[0]).toContain("right edge by 10 px");
+            expect(result.warnings[0]).toContain("bottom edge by 10 px");
+        });
+
+        test(`${kind}: a rect wholly outside the image is refused with its index and the image size`, async () => {
+            for (const rect of [
+                { x: 400, y: 10, w: 60, h: 40 },
+                { x: -100, y: 10, w: 50, h: 40 },
+                { x: 10, y: 300, w: 50, h: 40 },
+            ]) {
+                await expect(render([{ kind, rect }])).rejects.toThrow(
+                    new RegExp(`annotations\\[0\\] \\(${kind}\\).*outside the 400x300 image`)
+                );
+            }
+        });
+    }
+});
+
+describe("renderAnnotationPlan: arrows and the warn mode", () => {
+    test("an arrow end outside the image warns with the index and which end", async () => {
+        const result = await render([{ kind: "arrow", from: { x: 50, y: 50 }, to: { x: 450, y: 100 } }]);
+
+        expect(result.warnings).toHaveLength(1);
+        expect(result.warnings[0]).toContain("annotations[0] (arrow) to lies outside the 400x300 image");
+    });
+
+    test("offImage warn draws nothing for a rect wholly outside and says so", async () => {
+        const result = await renderAnnotationPlan({
+            input: baseImage,
+            annotations: [{ kind: "box", rect: { x: 500, y: 10, w: 20, h: 20 } }],
+            offImage: "warn",
+        });
+        const { ctx } = await decode(result.png);
+        const corner = px(ctx, 399, 15);
+
+        expect(result.warnings).toEqual([expect.stringContaining("lies outside the 400x300 image; nothing drawn")]);
+        expect(near(corner[0], BASE.r) && near(corner[1], BASE.g) && near(corner[2], BASE.b)).toBe(true);
+    });
+});

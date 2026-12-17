@@ -24,6 +24,12 @@ export interface RenderPlanInput {
     input: string | Buffer;
     annotations: Annotation[];
     preset?: PresetName;
+    /**
+     * A highlight, box or ellipse wholly outside the image: "fail" (default) throws and names it, "warn" draws nothing
+     * and adds a warning. Only for rects computed from another coordinate source that may lie off-screen. A rect that
+     * reaches past an edge always draws clipped and warns.
+     */
+    offImage?: "fail" | "warn";
 }
 
 export interface RenderPlanResult {
@@ -42,6 +48,21 @@ function clampRect(rect: AnnotationRect, width: number, height: number): Annotat
         w: Math.min(Math.round(rect.w) - (x - Math.round(rect.x)), width - x),
         h: Math.min(Math.round(rect.h) - (y - Math.round(rect.y)), height - y),
     };
+}
+
+/** The edges a rect reaches past, with how far ("the right edge by 1 px"); empty when it fits. */
+function edgeOverflow(rect: AnnotationRect, bounds: { width: number; height: number }): string[] {
+    const sides: [string, number][] = [
+        ["left", -rect.x],
+        ["top", -rect.y],
+        ["right", rect.x + rect.w - bounds.width],
+        ["bottom", rect.y + rect.h - bounds.height],
+    ];
+    return sides.filter(([, by]) => by > 0).map(([side, by]) => `the ${side} edge by ${Math.round(by * 100) / 100} px`);
+}
+
+function outsideImage(rect: AnnotationRect, bounds: { width: number; height: number }): boolean {
+    return rect.x >= bounds.width || rect.y >= bounds.height || rect.x + rect.w <= 0 || rect.y + rect.h <= 0;
 }
 
 function shapePath(ctx: SKRSContext2D, kind: "highlight" | "box" | "ellipse", r: AnnotationRect, radius: number): void {
@@ -363,6 +384,22 @@ export async function renderAnnotationPlan(opts: RenderPlanInput): Promise<Rende
                     throw new Error(`annotations[${i}] (${a.kind}) has a zero-size rect`);
                 }
 
+                const where = `annotations[${i}] (${a.kind}) rect ${SafeJSON.stringify(rect)}`;
+                const image = `the ${bounds.width}x${bounds.height} image`;
+                if (outsideImage(rect, bounds)) {
+                    if (opts.offImage !== "warn") {
+                        throw new Error(`${where} lies outside ${image}, so it would draw nothing`);
+                    }
+
+                    warn(`${where} lies outside ${image}; nothing drawn`);
+                    break;
+                }
+
+                const overflow = edgeOverflow(rect, bounds);
+                if (overflow.length > 0) {
+                    warn(`${where} reaches past ${overflow.join(" and ")} of ${image}; the part outside is not drawn`);
+                }
+
                 drawShape({
                     ctx,
                     kind: a.kind,
@@ -376,9 +413,20 @@ export async function renderAnnotationPlan(opts: RenderPlanInput): Promise<Rende
                 });
                 break;
             }
-            case "arrow":
+            case "arrow": {
+                const ends = (["from", "to"] as const).filter((end) => {
+                    const p = a[end];
+                    return p.x < 0 || p.y < 0 || p.x > bounds.width || p.y > bounds.height;
+                });
+                if (ends.length > 0) {
+                    warn(
+                        `annotations[${i}] (arrow) ${ends.join(" and ")} ${ends.length > 1 ? "lie" : "lies"} outside the ${bounds.width}x${bounds.height} image; the arrow is cut at the edge`
+                    );
+                }
+
                 drawArrow(ctx, a.from, a.to, a.style, presetOf(a.preset));
                 break;
+            }
             case "label":
                 drawChip(
                     ctx,
