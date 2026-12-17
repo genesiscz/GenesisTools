@@ -1264,7 +1264,6 @@ test("a resume keeps the last real turn's model, with [1m] when that turn read m
     );
 });
 
-
 test("lastPrompt is the newest prompt a person typed, on one line, and the clock is the newest row of the session's own chain", () => {
     const { rows, prompt, lastActivityAt, before } = CLAUDE_LAST_PROMPT;
     expect(claudeHistoryReader.lastPrompt(writeTranscript(rows, `${MAIN_ID}.jsonl`))).toEqual({
