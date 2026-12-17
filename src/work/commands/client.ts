@@ -9,6 +9,7 @@ import { resolveViteEntry } from "@genesiscz/utils/DashboardApp";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { logger, out } from "@genesiscz/utils/logger";
 import { PROJECT_ROOT } from "@genesiscz/utils/paths";
+import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import type { Command } from "commander";
 
 const UI_DIR = resolve(moduleDir(import.meta), "..", "ui");
@@ -21,7 +22,15 @@ const SHOWN_OUTPUT_CHARS = 4000;
 
 /** Builds the client into the config's own folder, then copies the browser half to `outDir`. */
 export async function buildWorkClient(outDir: string): Promise<{ outDir: string }> {
-    const target = resolve(outDir);
+    // Two builds in one checkout write the same folder (the prerender server reads the config again and ignores an
+    // --outDir), so the second waits for the first, and each copies its own finished build.
+    return withFileLock(resolve(UI_DIR, "dist", ".client-build.lock"), () => buildLocked(resolve(outDir)), {
+        timeoutMs: BUILD_DEADLINE_MS + 30_000,
+    });
+}
+
+async function buildLocked(target: string): Promise<{ outDir: string }> {
+    mkdirSync(resolve(UI_DIR, "dist"), { recursive: true });
     const child = Bun.spawn(
         ["bun", "--bun", resolveViteEntry(), "build", "-c", CONFIG_PATH, "--mode", WORK_CLIENT_MODE],
         {
