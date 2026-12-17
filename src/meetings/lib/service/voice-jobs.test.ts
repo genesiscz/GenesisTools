@@ -3,11 +3,13 @@ import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { waitForPath } from "@genesiscz/utils/fs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { type MeetingRecord, MeetingStore, meetingItemSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
+import { addVoicePrint } from "@genesiscz/utils/meetings/voice-store";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { setConfigValue } from "../config-edit";
@@ -157,6 +159,112 @@ function rehearsalAudio(store: MeetingStore, record: MeetingRecord, canEmbed: bo
     openRestores.push(restore);
     return { embed, restore };
 }
+
+test.each(["Undo", "reject"])(
+    "X6 learning and later %s refresh dependent drafts without changing unrelated projects",
+    async (withdrawal) => {
+        const { readLearningSnapshot } = await import("../engine/learning/profile-view");
+        const { compareCorrections } = await import("../engine/learning/correction-draft");
+        const { InProcessMeetingsClient } = await import("./client");
+        const { MeetingVoiceJobs } = await import("./voice-jobs");
+        const { store, record, change } = await rehearsalDecision();
+        const rival = "Wren Example";
+        const project = change.project;
+        const model = "test-model";
+        const config = new MeetingsConfigStore();
+        const setting = "global.speakerLabels.voice.prepareCorrectionDrafts";
+        const jobs = new MeetingVoiceJobs({ store, notify: () => {} });
+        const client = new InProcessMeetingsClient({
+            hello: { role: "window", protocol: 1 },
+            deps: { store: () => store, voiceJobs: jobs },
+        });
+        const candidate = async (targetProject: string, scope: "all" | "project") => {
+            const { id: meeting } = await store.create(
+                { title: "Later rehearsal", project: targetProject, start: record.start, createdBy: "new" },
+                { command: "fixture", change: "meeting" }
+            );
+            const { support } = readLearningSnapshot({
+                store,
+                meeting,
+                project: targetProject,
+                model,
+                scope,
+                policy: "current",
+                owners: [{ name: rival }, { name: change.person }],
+                proofs: [],
+            });
+            await store.update(meeting, { command: "fixture", change: "earlier prediction" }, (current) => {
+                current.items = [
+                    meetingItemSchema.parse({ ...record.items[0], speaker: rival, evidence: { learning: support } }),
+                ];
+            });
+            const file = join(store.folder(meeting), "voice-correction-draft.json");
+            const original = readFileSync(store.path(meeting));
+            return {
+                file,
+                compare: () => compareCorrections({ store, meeting }),
+                unchanged: () => expect(readFileSync(store.path(meeting))).toEqual(original),
+            };
+        };
+        const audio = rehearsalAudio(store, record, true);
+        try {
+            for (const target of [project, "other"]) {
+                addVoicePrint(
+                    target,
+                    rival,
+                    { ...change.after, meeting: target, sourceSha: target, embedding: [0, 1] },
+                    model
+                );
+            }
+            const earlier = await candidate(project, "project");
+            const other = await candidate("other", "project");
+            await setConfigValue(config, setting, true);
+            await jobs.discover(store.read(record.id)!);
+            expect(earlier.compare()).toMatchObject({ prepared: true, changes: [{ item: "i1" }] });
+            expect(existsSync(other.file)).toBe(false);
+            const dependent = await candidate("other", "all");
+            expect(dependent.compare().changes).toEqual([]);
+            if (withdrawal === "Undo") {
+                await client.call("decision.revert", { meeting: record.id, token: change.token! });
+            } else {
+                await client.call("decision.apply", { meeting: record.id, action: { kind: "reject", items: ["i1"] } });
+            }
+            expect(await waitForPath(dependent.file, { timeoutMs: 1500 })).toBe(true);
+            expect(dependent.compare()).toMatchObject({ prepared: true, changes: [{ item: "i1" }] });
+            expect(earlier.compare()).toMatchObject({ prepared: false, changes: [] });
+            expect(existsSync(other.file)).toBe(false);
+            expect(readVoiceLibrary().library.samples.map((row) => row.owner.name)).toEqual([rival, rival]);
+            addVoicePrint(project, change.person, { ...change.after, meeting: "manual", sourceSha: "manual" }, model);
+            const print = readVoiceLibrary().library.samples.find((row) => row.meeting === "manual")!;
+            const withRival = await candidate(project, "project");
+            const reject = { id: print.id, reason: "bad-audio" as const };
+            await client.call("voices.reject", { ...reject, preview: true });
+            expect(existsSync(withRival.file)).toBe(false);
+            const rejected = await client.call("voices.reject", reject);
+            if (rejected.status !== "applied") {
+                throw new Error("Missing voice correction receipt");
+            }
+            expect(withRival.compare()).toMatchObject({ prepared: true, changes: [{ item: "i1" }] });
+            await setConfigValue(config, setting, false);
+            const listing = spyOn(store, "listBounded");
+            try {
+                await jobs.refreshDrafts(new Set([rejected.token]));
+                expect(listing).not.toHaveBeenCalled();
+            } finally {
+                listing.mockRestore();
+            }
+            await client.call("voices.undo", { token: rejected.token });
+            expect(withRival.compare()).toMatchObject({ prepared: false, changes: [] });
+            for (const target of [earlier, dependent, other, withRival]) {
+                target.unchanged();
+            }
+        } finally {
+            jobs.stop();
+            client.close();
+            audio.restore();
+        }
+    }
+);
 
 test.each(["before library", "after library", "after journal"] as const)(
     "P6 recovers after a publishing process stops %s",
