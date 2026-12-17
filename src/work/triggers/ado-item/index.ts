@@ -118,7 +118,7 @@ export function adoItemKind(readers: AdoItemReaders = ADO_READERS): TriggerKind 
 
             const facts = await untilAborted(
                 signal,
-                once(def.target, () => readers.facts(target))
+                once(def.target, () => readers.facts(target), signal)
             );
             // The snapshot stays the state name, the shape a trigger armed before this reader stored.
             const state = facts.state;

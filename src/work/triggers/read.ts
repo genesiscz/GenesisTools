@@ -6,11 +6,20 @@ import type { CiStatus } from "@genesiscz/utils/git/origins/prs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { TriggerDef, TriggerEventSpec, TriggerObservation } from "@genesiscz/utils/work/triggers/types";
 
-/** A read shared by every trigger on the same target in one run; a failed read is not kept. */
-export function readOnce<T>(ttlMs = 30_000): (key: string, read: () => Promise<T>) => Promise<T> {
+/**
+ * A read shared by every trigger on the same target within `ttlMs`. A failed read is not kept, nor one whose
+ * signal aborted first (the next trigger starts a fresh read rather than wait on the stalled one), and an entry
+ * older than `ttlMs` is dropped when a new one is added, so a long-running process does not keep every target.
+ */
+export function readOnce<T>(ttlMs = 30_000): (key: string, read: () => Promise<T>, signal?: AbortSignal) => Promise<T> {
     const memo = new Map<string, { at: number; value: Promise<T> }>();
+    const forget = (key: string, value: Promise<T>) => {
+        if (memo.get(key)?.value === value) {
+            memo.delete(key);
+        }
+    };
 
-    return (key, read) => {
+    return (key, read, signal) => {
         const now = Date.now();
         const held = memo.get(key);
 
@@ -18,9 +27,22 @@ export function readOnce<T>(ttlMs = 30_000): (key: string, read: () => Promise<T
             return held.value;
         }
 
+        for (const [old, entry] of memo) {
+            if (now - entry.at >= ttlMs) {
+                memo.delete(old);
+            }
+        }
+
         const value = read();
+        let settled = false;
         memo.set(key, { at: now, value });
-        value.catch(() => memo.delete(key));
+        value.then(
+            () => {
+                settled = true;
+            },
+            () => forget(key, value)
+        );
+        signal?.addEventListener("abort", () => settled || forget(key, value), { once: true });
         return value;
     };
 }
@@ -69,8 +91,11 @@ export interface PrFacts {
     name: string;
     state: "open" | "merged" | "closed";
     sha: string;
-    /** The users whose approval stands; decided is true when the forge says the review is approved as a whole. */
-    approvals(): Promise<{ by: string[]; decided: boolean }>;
+    /**
+     * The users whose approval stands, and the forge's verdict on the review as a whole: true approved, false not
+     * (yet) approved, null when the forge gives none (a GitHub repository that requires no review).
+     */
+    approvals(): Promise<{ by: string[]; decided: boolean | null }>;
     /** The head commit's pipeline or checks rolled into one status; null when it has none. */
     ci(): Promise<CiStatus | null>;
 }
@@ -114,11 +139,16 @@ export async function observePr(def: TriggerDef, previous: string | null, facts:
     if (def.on === "approved") {
         const approvals = await facts.approvals();
         const wanted = def.arg?.toLowerCase();
-        const by =
-            wanted !== undefined
-                ? approvals.by.find((user) => user.toLowerCase() === wanted)
-                : (approvals.by[0] ?? (approvals.decided ? "its reviewers" : undefined));
-        return by !== undefined ? fire(`${facts.name} was approved by ${by}`) : wait;
+
+        if (wanted !== undefined) {
+            const by = approvals.by.find((user) => user.toLowerCase() === wanted);
+            return by !== undefined ? fire(`${facts.name} was approved by ${by}`) : wait;
+        }
+
+        // Without a user the review as a whole must be approved; one approval counts only where the forge has no verdict.
+        const approved = approvals.decided ?? approvals.by.length > 0;
+        const by = approvals.by.length > 0 ? approvals.by.join(", ") : "its reviewers";
+        return approved ? fire(`${facts.name} was approved by ${by}`) : wait;
     }
 
     const ciEvent = CI_EVENTS[def.on];
