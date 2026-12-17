@@ -18,6 +18,7 @@ const pendingSchema = ownerSchema.extend({
 });
 export type OwnerContext = z.infer<typeof ownerSchema>;
 export interface Pending {
+    resumed: boolean;
     phase: "prepared" | "sent";
     sent(): void;
     retire(): void;
@@ -58,7 +59,12 @@ export class PendingStore {
                 if (!stat) {
                     save("prepared");
                 }
-                return run({ phase: state.phase, sent: () => save("sent"), retire: () => save("retired") });
+                return run({
+                    resumed: !!stat,
+                    phase: state.phase,
+                    sent: () => save("sent"),
+                    retire: () => save("retired"),
+                });
             },
             { signal, timeoutMs: 2000 }
         );

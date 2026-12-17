@@ -1,4 +1,4 @@
-import { withTimeout } from "@genesiscz/utils/async";
+import { untilAborted } from "@genesiscz/utils/async";
 import { sha256Json } from "@genesiscz/utils/hash";
 import {
     type Compute,
@@ -29,6 +29,8 @@ interface Options {
     isCurrent: () => boolean;
     exchange: (request: Request) => Promise<Response>;
     offline?: Compute;
+    revoked?: AbortSignal;
+    onCleanup?: (result: "confirmed" | "unconfirmed") => void;
 }
 class Refusal extends Error {
     constructor(readonly outcome: Failure) {
@@ -49,14 +51,19 @@ class DelegatedCompute implements Compute {
         if (!isCurrent()) {
             return fail("conflict");
         }
-        if (scope.signal.aborted) {
+        if (scope.signal.aborted || this.options.revoked?.aborted) {
             return fail("cancelled");
         }
         const timeout = Math.min(limits.lifetime, Math.ceil(scope.deadlineMs - Date.now()));
-        if (!Number.isFinite(timeout) || timeout <= 0) {
+        if (!Number.isFinite(scope.deadlineMs) || !Number.isFinite(timeout) || timeout <= 0) {
             return fail("timeout");
         }
-        const signal = AbortSignal.any([scope.signal, AbortSignal.timeout(timeout)]);
+        const signals = [scope.signal, AbortSignal.timeout(timeout)];
+        if (this.options.revoked) {
+            signals.push(this.options.revoked);
+        }
+        const signal = AbortSignal.any(signals);
+        const deadlineMs = Math.min(scope.deadlineMs, Date.now() + timeout);
         const submission = submissionSchema.parse(input.submission);
         const body = Uint8Array.from(input.body);
         try {
@@ -64,30 +71,89 @@ class DelegatedCompute implements Compute {
                 context,
                 submission,
                 signal,
-                run: (state) => this.transfer({ submission, body }, { ...scope, signal }, state),
+                run: (state) =>
+                    this.transfer({ submission, body }, { ...scope, signal, deadlineMs, caller: scope.signal }, state),
             });
         } catch (error) {
             if (error instanceof Refusal) {
                 return error.outcome;
             }
-            return fail(scope.signal.aborted ? "cancelled" : signal.aborted ? "timeout" : "unknown");
+            return fail(
+                scope.signal.aborted || this.options.revoked?.aborted
+                    ? "cancelled"
+                    : signal.aborted
+                      ? "timeout"
+                      : "unknown"
+            );
         } finally {
             body.fill(0);
         }
     }
-    private async transfer(job: Job, scope: Scope, state: Pending): Promise<Result | Failure> {
+    private async transfer(
+        job: Job,
+        scope: Scope & { caller: AbortSignal },
+        state: Pending
+    ): Promise<Result | Failure> {
         const { profile, exchange, authorize, isCurrent, offline } = this.options;
         const { submission, body } = job;
         const { signal } = scope;
         const credential = authorize();
         if (!credential) {
+            state.retire();
             return fail("cancelled");
         }
         const requestHash = sha256Json(submission);
         const url = `https://compute.invalid/v1/jobs/${submission.intent}`;
-        let last = -1;
+        let last: Status | undefined;
+        let reconciled = false;
+        let cleanupRequested = false;
+        let verified = false;
+        const cleanup = async (expected?: Status) => {
+            if (cleanupRequested) {
+                return;
+            }
+            cleanupRequested = true;
+            const release = AbortSignal.timeout(
+                verified ? Math.max(1, Math.min(2000, Math.ceil(scope.deadlineMs - Date.now()))) : 2000
+            );
+            let confirmed = false;
+            try {
+                const response = await untilAborted(
+                    exchange(
+                        new Request(url, {
+                            method: "DELETE",
+                            headers: { authorization: credential },
+                            signal: release,
+                            redirect: "error",
+                        })
+                    ),
+                    release
+                );
+                if (
+                    response.status === 200 &&
+                    !response.redirected &&
+                    !response.headers.has("content-encoding") &&
+                    response.headers.get("content-type") === "application/json"
+                ) {
+                    const row = statusSchema.parse(parse(await boundedBody(response, limits.header, release)));
+                    confirmed =
+                        row.intent === submission.intent &&
+                        row.requestHash === requestHash &&
+                        (row.status.state === "done" || row.status.state === "stopped") &&
+                        (expected ? Bun.deepEquals(row, expected) : row.seq >= (last?.seq ?? 0));
+                } else {
+                    void response.body?.cancel().catch(() => undefined);
+                }
+            } catch {
+                confirmed = false;
+            }
+            this.options.onCleanup?.(confirmed ? "confirmed" : "unconfirmed");
+        };
         const check = () => {
             signal.throwIfAborted();
+            if (Date.now() >= scope.deadlineMs) {
+                throw new Refusal(fail("timeout"));
+            }
             if (authorize() !== credential) {
                 throw new Refusal(fail("cancelled"));
             }
@@ -111,12 +177,13 @@ class DelegatedCompute implements Compute {
                 signal,
                 redirect: "error",
             });
-            const reply = await withTimeout(
-                exchange(request),
-                Math.max(1, Math.min(limits.lifetime, scope.deadlineMs - Date.now()))
-            );
-            check();
+            const reply = await untilAborted(exchange(request), signal);
+            if (signal.aborted || authorize() !== credential || !isCurrent() || Date.now() >= scope.deadlineMs) {
+                void reply.body?.cancel().catch(() => undefined);
+                check();
+            }
             if (reply.redirected || reply.headers.has("content-encoding")) {
+                void reply.body?.cancel().catch(() => undefined);
                 throw new Refusal(fail("invalid"));
             }
             const data = await boundedBody(reply, limits.output, signal);
@@ -140,27 +207,46 @@ class DelegatedCompute implements Compute {
                 !row.success ||
                 row.data.requestHash !== requestHash ||
                 row.data.intent !== submission.intent ||
-                row.data.seq < last ||
+                (last &&
+                    (row.data.seq < last.seq ||
+                        (row.data.seq === last.seq && !Bun.deepEquals(last, row.data)) ||
+                        (row.data.seq > last.seq &&
+                            (last.status.state === "done" || last.status.state === "stopped")))) ||
                 row.data.expiresMs <= Date.now()
             ) {
                 throw new Refusal(fail("invalid"));
             }
-            if (row.data.seq > last) {
+            if (!last || row.data.seq > last.seq) {
                 scope.onProgress(row.data.seq);
-                last = row.data.seq;
+                last = row.data;
+                check();
             }
             return row.data;
         };
         const recover = async (error: unknown) => {
-            if (error instanceof Refusal || signal.aborted) {
+            if (error instanceof Refusal || signal.aborted || reconciled) {
                 throw error;
             }
+            reconciled = true;
             return readStatus(await send("GET", ""));
         };
         let row: Status;
         try {
-            if (state.phase === "sent") {
-                row = readStatus(await send("GET", ""));
+            if (state.resumed) {
+                // A restart never sends a second descriptor on an ambiguous delivery.
+                try {
+                    row = readStatus(await send("GET", ""));
+                } catch (error) {
+                    if (
+                        state.phase !== "prepared" ||
+                        !(error instanceof Refusal) ||
+                        error.outcome.fault !== "missing" ||
+                        Date.now() - submission.createdMs > 60000
+                    ) {
+                        throw error;
+                    }
+                    row = readStatus(await send("PUT", "", encode(submission)));
+                }
             } else {
                 try {
                     row = readStatus(await send("PUT", "", encode(submission)));
@@ -176,7 +262,7 @@ class DelegatedCompute implements Compute {
                             throw second;
                         }
                         state.retire();
-                        const local = await offline.run(job, scope);
+                        const local = await untilAborted(offline.run(job, scope), signal);
                         check();
                         return "fault" in local
                             ? local
@@ -202,11 +288,21 @@ class DelegatedCompute implements Compute {
                         if (!part.startsWith("data: ")) {
                             throw new Refusal(fail("invalid"));
                         }
-                        row = readStatus(parse(new TextEncoder().encode(part.slice(6))));
+                        const snapshot = parse(new TextEncoder().encode(part.slice(6)));
+                        const next = statusSchema.safeParse(snapshot);
+                        if (next.success && last && next.data.seq > last.seq + 1) {
+                            // Coalescing is normal for slow readers. Fetch one authoritative snapshot.
+                            row = readStatus(await send("GET", ""));
+                            break;
+                        }
+                        row = readStatus(snapshot);
                     }
                 } catch (error) {
                     row = await recover(error);
                 }
+            }
+            if ((row.status.state === "queued" || row.status.state === "running") && !reconciled) {
+                row = await recover(new Error("Stream ended before completion"));
             }
             if (row.status.state === "stopped") {
                 state.retire();
@@ -219,31 +315,25 @@ class DelegatedCompute implements Compute {
             const result = validateResult({ raw, submission, profile });
             if (!result || sha256Json(result) !== row.status.resultHash) {
                 state.retire();
+                await cleanup(row);
                 return fail("invalid");
             }
             check();
             state.retire();
-            await send("DELETE", "");
-            check();
-            return result;
+            verified = true;
+            await cleanup(row);
+            if (scope.caller.aborted || this.options.revoked?.aborted || authorize() !== credential) {
+                return fail("cancelled");
+            }
+            return isCurrent() ? result : fail("conflict");
         } finally {
-            if (signal.aborted || authorize() !== credential || !isCurrent()) {
+            if (
+                !verified &&
+                (signal.aborted || authorize() !== credential || !isCurrent() || Date.now() >= scope.deadlineMs)
+            ) {
                 state.retire();
-                // A cleanup attempt can only release the admitted job. It never uploads a body.
-                try {
-                    await withTimeout(
-                        exchange(
-                            new Request(url, {
-                                method: "DELETE",
-                                headers: { authorization: credential },
-                                signal: AbortSignal.timeout(2000),
-                            })
-                        ),
-                        2000
-                    );
-                } catch {
-                    /* Host expiry remains the upper bound. */
-                }
+                await cleanup();
+                check();
             }
         }
     }
