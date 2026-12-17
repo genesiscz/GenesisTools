@@ -166,7 +166,9 @@ struct WorkRowLine: Layout {
         guard trailIdeal > 0 else { return (max(0, available), 0) }
         let room = max(0, available - spacing)
         if leadIdeal + trailIdeal <= room { return (leadIdeal, trailIdeal) }
-        let trail = min(trailIdeal, max(trailLeast, room - leadIdeal, room * factsShare))
+        // The facts never take more than the room: on a line narrower than their least they get all of it and cut
+        // their own parts, and never run over the title's edge.
+        let trail = min(trailIdeal, room, max(trailLeast, room - leadIdeal, room * factsShare))
         return (max(0, room - trail), trail)
     }
 

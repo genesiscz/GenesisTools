@@ -418,27 +418,33 @@ struct WorkMoment {
                 index = end
             }
         }
-        var zone: TimeZone?
+        // Seconds east of UTC that the text names ("Z" or "+05:30"); nil reads the text in the calendar's own zone.
+        var offset: Int?
         if index < bytes.count {
             if bytes[index] == 90, index == bytes.count - 1 {
-                zone = TimeZone(secondsFromGMT: 0)
+                offset = 0
             } else if bytes[index] == 43 || bytes[index] == 45, bytes.count == index + 6,
                       let hours = number(index + 1, 2), bytes[index + 3] == 58, let minutes = number(index + 4, 2),
                       hours <= 23, minutes <= 59 {
-                let seconds = (hours * 3600 + minutes * 60) * (bytes[index] == 45 ? -1 : 1)
-                zone = TimeZone(secondsFromGMT: seconds)
+                offset = (hours * 3600 + minutes * 60) * (bytes[index] == 45 ? -1 : 1)
             } else {
                 return nil
             }
         }
-        if hour == 24, minute != 0 || second != 0 { return nil }
+        // Hour 24 is the exact midnight that ends a day, a fraction of a second after it is none.
+        if hour == 24, minute != 0 || second != 0 || fraction != 0 { return nil }
         parts.hour = hour
         parts.minute = minute
         parts.second = second
         var reader = calendar
-        if let zone { reader.timeZone = zone }
+        // An offset reads the clock in UTC and takes the offset off, so every offset JavaScript reads (up to 23:59)
+        // stays one; a zone of that offset cannot be made past 18 hours.
+        if offset != nil {
+            guard let utc = TimeZone(secondsFromGMT: 0) else { return nil }
+            reader.timeZone = utc
+        }
         guard let date = reader.date(from: parts) else { return nil }
-        self.date = date.addingTimeInterval(fraction)
+        self.date = date.addingTimeInterval(fraction - Double(offset ?? 0))
         isDay = false
     }
 }
