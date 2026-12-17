@@ -110,7 +110,7 @@ export class CorroboratedAttribution extends GuardedAttribution {
             lines.length > 1 &&
             lines.some((line) => {
                 const h = heard.get(line.index);
-                return h?.side === "mic" && h.verified && h.kind === "single" && h.group;
+                return h?.verified && h.kind === "single" && h.group;
             })
         ) {
             const observations = lines.map((line) => {
@@ -122,6 +122,7 @@ export class CorroboratedAttribution extends GuardedAttribution {
                     line.text,
                     speakers.key(line.index),
                     h?.group,
+                    h?.side,
                     h?.kind,
                     h?.digest,
                     h?.verified,

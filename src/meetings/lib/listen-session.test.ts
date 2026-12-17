@@ -331,7 +331,7 @@ describe("optional review policy", () => {
         expect(read(fx.read())[peer.index]).toEqual(before[peer.index]);
     });
 
-    test("a broad microphone rule can nominate two voices without assigning its other lines or new audio", async () => {
+    async function checkBroadRule(side: "mic" | "call") {
         const { MeetingEngine } = await import("./engine/MeetingEngine");
         const { applySuggestionChanges } = await import("./suggest");
         const { correctTranscript } = await import("./transcript-corrections");
@@ -344,9 +344,9 @@ describe("optional review policy", () => {
             text: "The next item concerns the page layout.",
             label: "Host channel",
             speaking: {},
-            energyMic: 0.99,
-            micShare: 1,
-            energyMicRaw: 0.99,
+            energyMic: side === "mic" ? 0.99 : 0.01,
+            micShare: side === "mic" ? 1 : 0,
+            energyMicRaw: side === "mic" ? 0.99 : 0.01,
             echoOfCall: 0,
         }));
         const end = rows.at(-1)!;
@@ -361,7 +361,8 @@ describe("optional review policy", () => {
             }),
         ]);
         await fx.store.update(fx.meeting.id, { command: "test", change: "seating" }, (record) => {
-            record.seats = { room: names, remote: [] };
+            record.seats =
+                side === "mic" ? { room: names, remote: [] } : { room: [], remote: names.map((name) => ({ name })) };
             record.participants = names.map((name) => ({ name, from: ["user"] }));
         });
         const source = fx.read();
@@ -375,7 +376,7 @@ describe("optional review policy", () => {
             index: r.index,
             fromSec: r.startSec,
             toSec: r.endSec,
-            side: "mic" as const,
+            side,
             kind: r.index === 58 ? ("overlap" as const) : ("single" as const),
             verified: true,
             group: String(r.index % 2).repeat(64),
@@ -414,7 +415,13 @@ describe("optional review policy", () => {
         expect(plan(saved).fresh.filter((i) => i.kind === "question")).toHaveLength(0);
         const first = questions.find((q) => q.fromSec % 12 === 0)!;
         const peers = reviewEvidenceOf(first)?.voice?.related;
+        expect(reviewEvidenceOf(first)?.voice?.side).toBe(side);
         expect(peers).toHaveLength(28);
+        const crossed = plan(
+            source,
+            hearing.map((row) => ({ ...row, side: side === "mic" ? "call" : "mic" }))
+        );
+        expect(crossed.fresh.some((item) => item.kind === "question" && reviewEvidenceOf(item)?.voice)).toBeFalse();
         expect(peers?.every((p) => p.index % 2 === 0 && p.index !== 58)).toBeTrue();
         expect(first.decides).not.toContain("i1");
         const read = (record: MeetingRecord) =>
@@ -462,7 +469,12 @@ describe("optional review policy", () => {
         expect(read(edited)[peers![0]!.index]).toEqual(before[peers![0]!.index]);
         await journal.revert({ meeting: source.id, actor: { kind: "listen" }, token: result.entry!.token });
         expect(read(fx.read())).toEqual(before);
-    });
+    }
+
+    test.each(["mic", "call"] as const)(
+        "a broad %s rule can nominate two voices without assigning its other lines or new audio",
+        checkBroadRule
+    );
 
     test("focusing a continuing call on a commitment restores its own attendees, including after reload", async () => {
         const { LineSpeakers } = await import("./speaker-evidence");
