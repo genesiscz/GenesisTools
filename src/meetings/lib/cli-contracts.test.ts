@@ -1079,14 +1079,15 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
         );
         const plan = z
             .object({
-                audioPath: z.string(),
+                plannedCut: z.object({ audioPath: z.string(), cutParts: z.literal(2) }),
                 parts: z.array(z.object({ path: z.string(), fileFromSec: z.number(), fileToSec: z.number() })),
             })
             .passthrough()
             .parse(SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]), { strict: true }));
+        expect(plan).not.toHaveProperty("audioPath");
+        expect(plan).not.toHaveProperty("cutParts");
         expect(plan).toMatchObject({
-            cut: true,
-            cutParts: 2,
+            cut: false,
             startSec: 0,
             parts: [
                 { path: first, fileFromSec: 1.5, fileToSec: 2 },
@@ -1094,7 +1095,7 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
             ],
         });
         // --no-start cuts nothing and starts nothing.
-        expect(existsSync(plan.audioPath)).toBe(false);
+        expect(existsSync(plan.plannedCut.audioPath)).toBe(false);
         expect(spawn).not.toHaveBeenCalled();
         spawn.mockRestore();
 
@@ -1103,8 +1104,8 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
         if (!head) {
             throw new Error("the plan has no part");
         }
-        await cutSlice({ slice: head, next: rest, path: plan.audioPath });
-        const received = readFileSync(plan.audioPath);
+        await cutSlice({ slice: head, next: rest, path: plan.plannedCut.audioPath });
+        const received = readFileSync(plan.plannedCut.audioPath);
         const data = received.indexOf(Buffer.from("data")) + 8;
         expect(received.length - data).toBe(48000 * 2);
         expect(received.readInt16LE(data)).toBe(Math.floor(72_000 / 8));

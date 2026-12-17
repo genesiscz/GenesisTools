@@ -450,7 +450,13 @@ export async function playbackRun(options: {
 }
 
 /** What `tools meetings play <meeting> <time> --json` prints: the first part's slice, the plan, the transcript second the play starts at, and the player's pid once started. */
-export type MeetingPlay = SoundSlice & SlicePlaybackPlan & { fromSec: number; pid?: number };
+type DryCut = Omit<SlicePlaybackPlan, "cut" | "audioPath" | "cutParts"> & {
+    cut: false;
+    pid?: never;
+    plannedCut: { audioPath: string; cutParts: number };
+};
+
+export type MeetingPlay = SoundSlice & { fromSec: number } & ((SlicePlaybackPlan & { pid?: number }) | DryCut);
 
 /**
  * The one core of `tools meetings play <meeting> <time>` (and `--to` with `--track`) and of the REPL's `meetings.play`:
@@ -490,6 +496,10 @@ export async function playMeetingSound(options: {
         openEnded: toSec === undefined,
         player: chosen.player,
     });
+    if (!options.start && plan.cut) {
+        const { audioPath, cutParts, ...dry } = plan;
+        return { ...slice, ...dry, fromSec, cut: false, plannedCut: { audioPath, cutParts: cutParts ?? 1 } };
+    }
     const pid = options.start ? await startPlaybackPlan(plan) : undefined;
     return { ...slice, ...plan, fromSec, ...(pid === undefined ? {} : { pid }) };
 }
