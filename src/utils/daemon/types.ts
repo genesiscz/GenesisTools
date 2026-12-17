@@ -123,6 +123,8 @@ export interface RunContext {
     priority: TaskPriority;
     /** The regular slot a catch-up or retry stands in for. */
     scheduledFor?: Date;
+    /** Extra child env: the power decision (`GT_POWER_DECIDED`), so nested gates do not ask again. */
+    env?: Record<string, string>;
 }
 
 export interface RunResult {
