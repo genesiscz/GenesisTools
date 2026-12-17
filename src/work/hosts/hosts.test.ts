@@ -231,6 +231,15 @@ describe("handoffs on a server host, which has no old handoff log", () => {
         const handoff = await addedOnServer(dana, { title: "Shared handoff", type: "handoff" });
         const member = await addedOnServer(dana, { title: "Member task", type: "task", under: handoff });
         expect(memberSlot(handoff, member)).toBe("t1");
+        // A handoff added in the store has the handoff prefix, so its slot reference names the member.
+        expect(handoff).toMatch(/^h_[a-z0-9]+$/);
+        expect<string | undefined>(sqlView(db).resolve(`${handoff}:t1`)?.item.id).toBe(member);
+
+        // addMember passes the gate of a server host: it needs no old handoff log.
+        const extra = await addedOnServer(dana, { title: "Extra task", type: "task" });
+        const joined = await callWorkHere("addMember", { refs: [extra], to: handoff }, { caller: dana, host: server });
+        expect({ ok: joined.ok, codes: codes(joined) }).toEqual({ ok: true, codes: [] });
+        expect(memberSlot(handoff, extra)).toBe("t2");
 
         const claimed = await callWorkHere("claim", { ref: member }, { caller: agent, host: server });
         expect({ ok: claimed.ok, codes: codes(claimed) }).toEqual({ ok: true, codes: [] });
@@ -265,7 +274,7 @@ describe("handoffs on a server host, which has no old handoff log", () => {
                         `${row.kind}:${(SafeJSON.parse(row.actor) as { person?: { handle: string } }).person?.handle}`
                 );
         expect(kinds(member)).toEqual(["created:dana", "claimed:dana", "moved:dana", "moved:dana", "commented:dana"]);
-        expect(kinds(handoff)).toEqual(["created:dana", "linked:dana", "commented:dana"]);
+        expect(kinds(handoff)).toEqual(["created:dana", "linked:dana", "linked:dana", "commented:dana"]);
     });
 
     test("a handoff posted and filled through the store keeps its members in numbered slots", async () => {

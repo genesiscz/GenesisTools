@@ -59,6 +59,12 @@ export interface WorkContext {
     ownerSaid?: string;
     /** Why this session does a write that a role rule refuses (`--override`); blank counts as not given. */
     override?: string;
+    /**
+     * The lead sessions a person's caller claims (`ActorClaims.lineage`): bare session ids of the caller's machine.
+     * `roleAskOf` keys each one with the actor's own person, so a claim reaches only that person's sessions. Read only
+     * for an actor with a person; never journaled.
+     */
+    claimedLineage?: readonly string[];
 }
 
 export interface WriteData {
@@ -86,25 +92,10 @@ export function randomItemSuffix(): string {
     return out;
 }
 
-/** The lead sessions a person's caller claims (`ActorClaims.lineage`), by the actor object its entry built. */
-const claimedLeads = new WeakMap<Actor, readonly string[]>();
-
-/**
- * Records the lead sessions a person's caller claims for the actor `actorOf` built. They are bare session ids of the
- * caller's machine; `roleAskOf` keys each one with the actor's own person ("<personId>/<sessionId>"), so a claim
- * reaches only that person's sessions, never another person's. The actor object holds them outside its fields, so
- * the journal never stores them. An actor without a person ignores them: its leads come from the lineage port.
- */
-export function claimLeads(actor: Actor, lineage: readonly string[]): void {
-    if (actor.person !== undefined && lineage.length > 0) {
-        claimedLeads.set(actor, lineage);
-    }
-}
-
 async function lineageOf(ctx: WorkContext): Promise<string[]> {
     const own = ctx.actor.sessionId !== null ? [ctx.actor.sessionId] : [];
     const parentThreadId = ctx.actor.host?.parentThreadId ?? null;
-    const claimed = ctx.actor.person !== undefined ? (claimedLeads.get(ctx.actor) ?? []) : [];
+    const claimed = ctx.actor.person !== undefined ? (ctx.claimedLineage ?? []) : [];
     const leads =
         ctx.ports.lineage === undefined || (parentThreadId === null && ctx.actor.sessionId === null)
             ? []

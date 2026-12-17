@@ -24,14 +24,14 @@ export async function openSession(
     options: {
         db?: Database;
         /** The caller as `actorOf` builds it; `access` is absent or null for a caller without people. */
-        actor?: { actor: Actor; project: string; access?: Access | null };
+        actor?: { actor: Actor; project: string; access?: Access | null; claimedLineage?: readonly string[] };
         quiet?: boolean;
         /** The machine that runs the store; the host of this home when absent. */
         host?: StoreHost;
     } = {}
 ): Promise<OpenedSession> {
     const host = options.host ?? hostHere();
-    const { actor, project, access } = options.actor ?? actorOf({ kind: "here" });
+    const { actor, project, access, claimedLineage } = options.actor ?? actorOf({ kind: "here" });
     const db = options.db ?? openWorkDb();
     try {
         const loadRules = host.ruleLoader({ project, repoRoot: actor.repoRoot });
@@ -45,7 +45,15 @@ export async function openSession(
 
         const ports = host.ports(db, loadRules);
         const session: WorkSession = {
-            ctx: { db, actor, project, rules: loaded.rules, loadRules, ports },
+            ctx: {
+                db,
+                actor,
+                project,
+                rules: loaded.rules,
+                loadRules,
+                ports,
+                ...(claimedLineage === undefined ? {} : { claimedLineage }),
+            },
             call,
             loadRules,
             ...(host.facts.has.has("legacy")

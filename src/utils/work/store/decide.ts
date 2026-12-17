@@ -725,7 +725,9 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
         return closeCheck.refused;
     }
 
-    const id = env.newId();
+    // A handoff kept in the store has the handoff prefix, so a slot reference ("h_x:t1") names its members.
+    const id =
+        env.handoffsInStore === true && cmd.type === "handoff" ? asItemId(`h_${env.newId().slice(2)}`) : env.newId();
     const payload: CreatedPayload = {
         type: cmd.type,
         state: "open",
