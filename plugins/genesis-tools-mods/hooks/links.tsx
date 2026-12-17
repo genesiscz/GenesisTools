@@ -84,8 +84,11 @@ const PATH =
 const DECISION = /❓\s*DECISION\s+(\d+)/g;
 /** A pull request named by number: `#507`, not inside a word or a URL anchor. */
 const PR = /(?<![\w/#&])#(\d{1,6})\b/g;
-/** A work item id: `w_` and eight letters or digits (`newItemId` in src/utils/work/store/decide.ts). */
-const WORK_ITEM = /(?<![\w/.-])w_[a-z0-9]{8}(?![\w-])/g;
+/**
+ * A work item id: `w_` and eight letters or digits (`newItemId` in src/utils/work/store/decide.ts), not inside a
+ * word, a path or a file name (`w_8hrsi77f/a.ts`, `w_8hrsi77f.ts`); a full stop that ends a sentence may follow.
+ */
+const WORK_ITEM = /(?<![\w/.-])w_[a-z0-9]{8}(?![\w/-]|\.\w)/g;
 /** What stays as written: a markdown link, a bare URL, an inline code span (tried as a path on its own). */
 const PROTECTED =
     /(\[[^\]\n]*\]\([^)\s]*\))|((?:https?|cursor|genesis-tools|genesis-md|file):\/\/[^\s)]+)|(`[^`\n]+`)/g;

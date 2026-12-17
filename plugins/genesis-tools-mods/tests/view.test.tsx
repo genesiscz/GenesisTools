@@ -199,6 +199,16 @@ test("a message another agent sent draws its first lines; ctrl+o and a typed pro
     expect(await opened.find({ text: "fewer lines" })).toBeDefined();
     expect(await opened.find({ text: "5 more lines" })).toBeUndefined();
     expect(await opened.find({ text: `line ${MESSAGE_HEAD_LINES + 5}` })).toBeDefined();
+    // Another message with the same text opens apart: the state is the row's, not the text's.
+    const twin = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "UserMessage",
+        requestId: "msg-2",
+        props,
+    });
+    expect(await twin.find({ text: "5 more lines" })).toBeDefined();
+    await twin.unmount();
     await opened.press({ key: "msg-1:fewer-lines" });
     await opened.unmount();
     const folded = await mount({});
@@ -352,6 +362,8 @@ test("the context ledger keeps what the engine injected, and a main-loop thinkin
     expect(noteAppended(THOUGHT, { ...view, thinking: "hidden" })).toBeUndefined();
     expect(noteAppended({ ...THOUGHT, agentId: "agent-1" }, view)).toBeUndefined();
     noteAppended({ ...REMINDER, uuid: "row-2" }, { ...view, injected: false });
+    // A subagent's rows are not noted: they would push the main loop's out of the ledger, which shows only those.
+    noteAppended({ ...REMINDER, uuid: "row-sub", agentId: "agent-1" }, view);
     expect(injectedRows()).toHaveLength(1);
 });
 
@@ -391,6 +403,38 @@ test("through the engine, an injected row reaches the Context sidebar, which ope
     }
 
     expect(opened).toBeDefined();
+    await ui.unmount();
+});
+
+test("an opened Context entry that is cut says so and copies the text the ledger kept", async ($, on) => {
+    engine(on, {});
+    storeRows(on);
+    const text = Array.from({ length: 20 }, (_, n) => `reminder line ${n + 1}`).join("\n");
+    await $.session.append({
+        ...REMINDER,
+        uuid: "row-long",
+        message: { ...REMINDER.message, content: [{ type: "text", text }] },
+        origin: { kind: "model", model: "m" },
+    });
+    const ui = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "Pane",
+        requestId: CONTEXT_PANE,
+        props: { ...PANE_PROPS, title: "Context" },
+    });
+
+    await ui.press({ key: "ctx:row-long" });
+    let cut = await ui.find({ text: "cut · 12 of 20 lines" });
+
+    for (let tries = 0; tries < 50 && !cut; tries += 1) {
+        await ui.redraw();
+        cut = await ui.find({ text: "cut · 12 of 20 lines" });
+    }
+
+    expect(cut).toBeDefined();
+    expect(await ui.find({ key: "ctx:row-long:copy" })).toBeDefined();
+    expect(await ui.find({ text: "reminder line 13" })).toBeUndefined();
     await ui.unmount();
 });
 

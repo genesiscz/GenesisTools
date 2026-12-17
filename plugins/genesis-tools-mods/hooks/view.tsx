@@ -200,7 +200,7 @@ export const VIEW_SECTIONS: readonly ViewSection[] = [
             {
                 key: "view.thinking",
                 label: "The model's thinking under its reply",
-                detail: "mods.view.thinking head draws its first 6 lines as a row of the mod's own (full: all); Claude Code shows it only in ctrl+o.",
+                detail: "mods.view.thinking head draws its first 6 lines as a row of the mod's own (full: all); Claude Code shows it only in ctrl+o. A reply that came while it was hidden keeps no row: a switch shows the thinking of later replies.",
                 on: "head",
                 off: "hidden",
                 reader: "model",

@@ -5913,5 +5913,12 @@ test("links: a work item id opens that item in the hub's Work mode, and stays te
     expect(await linkLine(reply(ALL_LINKS), "`w_8hrsi77f`, xw_8hrsi77f, w_8hrsi77fz and h_8hrsi77f\n")).toBe(
         "`w_8hrsi77f`, xw_8hrsi77f, w_8hrsi77fz and h_8hrsi77f\n"
     );
+    // A path or a file name that starts with an id is no work item; a full stop that ends the sentence may follow one.
+    expect(await linkLine(reply(ALL_LINKS), "see w_8hrsi77f/missing.ts and w_8hrsi77f.ts\n")).not.toContain(
+        "hub?work="
+    );
+    expect(await linkLine(reply(ALL_LINKS), "it is w_8hrsi77f.\n")).toBe(
+        "it is [w_8hrsi77f](https://links.example.test/hub?work=w_8hrsi77f).\n"
+    );
     expect(await linkLine(reply(NO_LINKS), "w_8hrsi77f\n")).toBe("w_8hrsi77f\n");
 });
