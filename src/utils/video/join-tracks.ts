@@ -45,9 +45,38 @@ export function joinTracksCommand({
 }
 
 /**
+ * Why a joined file must not get its name, or null: it is shorter than its inputs, or the inputs differ so much in
+ * length that one of them is cut. A length ffprobe did not give is not judged.
+ */
+export function joinRefusal({
+    staging,
+    joined,
+    video,
+    audio,
+}: {
+    staging: string;
+    joined: number | null;
+    video: number | null;
+    audio: number | null;
+}): string | null {
+    const expected = Math.min(video ?? Number.POSITIVE_INFINITY, audio ?? Number.POSITIVE_INFINITY);
+
+    if (Number.isFinite(expected) && joined !== null && joined < expected - MAX_LENGTH_GAP_SEC) {
+        return `The joined file is ${joined.toFixed(1)} s but its inputs are ${expected.toFixed(1)} s; it stays at ${staging}`;
+    }
+
+    if (video !== null && audio !== null && Math.abs(video - audio) > MAX_LENGTH_GAP_SEC) {
+        return `The video is ${video.toFixed(1)} s and the audio ${audio.toFixed(1)} s, so one of them is cut; the joined file stays at ${staging}`;
+    }
+
+    return null;
+}
+
+/**
  * Joins a video file and an audio file into `output` without re-encoding. The result is written beside the output
- * first and gets its name only when it holds a video and an audio track and is not shorter than its inputs, so a cut
- * or half-written file is never published. Returns the joined length in seconds, null when ffprobe gives none.
+ * first and gets its name only when it holds a video and an audio track, is not shorter than its inputs, and the two
+ * inputs are about as long as each other, so a cut or half-written file is never published. A refused join keeps the
+ * file it wrote and both inputs. Returns the joined length in seconds, null when ffprobe gives none.
  */
 export async function joinTracks({ video, audio, output, signal }: JoinTracksInput): Promise<number | null> {
     const ext = extname(output);
@@ -73,30 +102,19 @@ export async function joinTracks({ video, audio, output, signal }: JoinTracksInp
         throw new Error(`The joined file ${staging} lacks a video or an audio track`);
     }
 
-    const expected = Math.min(
-        videoFacts.durationSec ?? Number.POSITIVE_INFINITY,
-        audioFacts.durationSec ?? Number.POSITIVE_INFINITY
-    );
+    const refusal = joinRefusal({
+        staging,
+        joined: joined.durationSec,
+        video: videoFacts.durationSec,
+        audio: audioFacts.durationSec,
+    });
 
-    if (
-        Number.isFinite(expected) &&
-        joined.durationSec !== null &&
-        joined.durationSec < expected - MAX_LENGTH_GAP_SEC
-    ) {
-        throw new Error(
-            `The joined file is ${joined.durationSec.toFixed(1)} s but its inputs are ${expected.toFixed(1)} s; it stays at ${staging}`
-        );
-    }
-
-    if (
-        videoFacts.durationSec !== null &&
-        audioFacts.durationSec !== null &&
-        Math.abs(videoFacts.durationSec - audioFacts.durationSec) > MAX_LENGTH_GAP_SEC
-    ) {
+    if (refusal) {
         logger.warn(
-            { video: videoFacts.durationSec, audio: audioFacts.durationSec },
-            "The video and the audio differ in length by more than a few seconds"
+            { staging, joined: joined.durationSec, video: videoFacts.durationSec, audio: audioFacts.durationSec },
+            "The joined file is refused"
         );
+        throw new Error(refusal);
     }
 
     await rename(staging, output);

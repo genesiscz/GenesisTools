@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
-import { abortableSleep, retry } from "@genesiscz/utils/async";
+import { abortableSleep, allOrAbort, retry } from "@genesiscz/utils/async";
 import {
     deriveSegmentTemplate,
     type HlsMediaPlaylist,
@@ -931,7 +931,7 @@ async function downloadSplitStream({
     partsDir: string;
     split: Partial<SplitTracks>;
 }): Promise<StreamDownloadResult> {
-    await writeState(partsDir, {
+    const state: StreamState = {
         version: 1,
         source,
         mediaUrl: source.playlistUrl,
@@ -940,23 +940,49 @@ async function downloadSplitStream({
         ended: false,
         quality,
         updatedAt: "",
-    });
+    };
+    // The source and quality are saved once both tracks took them: a track that refuses a new source (its parts hold
+    // another stream) throws before it reports, so a resume without a source still finds the stream of the parts.
+    let saved: Promise<void> | null = null;
+    const save = (): Promise<void> => {
+        saved ??= writeState(partsDir, state);
+        return saved;
+    };
     const latest = new Map<TrackKind, StreamProgress>();
-    const [video, audio] = await Promise.all(
-        TRACK_KINDS.map((kind) =>
-            downloadStream({
-                ...options,
-                output: trackOutput(partsDir, kind),
-                source: split[kind],
-                quality,
-                keepParts: true,
-                onProgress: (progress) => {
-                    latest.set(kind, progress);
-                    options.onProgress?.(mergeProgress(latest));
-                },
-            })
-        )
-    );
+    // A failed track stops the other one, and both have ended before the error comes back.
+    const [video, audio] = await allOrAbort({
+        signal: options.signal,
+        tasks: TRACK_KINDS.map(
+            (kind) => (signal: AbortSignal) =>
+                downloadStream({
+                    ...options,
+                    signal,
+                    output: trackOutput(partsDir, kind),
+                    source: split[kind],
+                    quality,
+                    keepParts: true,
+                    onProgress: (progress) => {
+                        latest.set(kind, progress);
+
+                        if (latest.size === TRACK_KINDS.length) {
+                            save().catch((error) => {
+                                logger.debug(
+                                    { error, partsDir },
+                                    "The stream's state did not save; the download reports it"
+                                );
+                            });
+                        }
+
+                        options.onProgress?.(mergeProgress(latest));
+                    },
+                })
+        ),
+    });
+    // A track stopped before it took the source leaves the saved state as it was.
+    if (latest.size === TRACK_KINDS.length || (!video.aborted && !audio.aborted)) {
+        await save();
+    }
+
     const result = mergeTrackResults({ output: options.output, partsDir, video, audio });
 
     if (!result.output || result.aborted || result.failed.length > 0) {

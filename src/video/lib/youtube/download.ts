@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { allOrAbort } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
 import { joinTracks } from "@genesiscz/utils/video/join-tracks";
 import { readMediaFacts } from "@genesiscz/utils/video/media-facts";
@@ -133,7 +134,8 @@ async function downloadTrack({
             tail.shift();
         }
 
-        if (/^(WARNING|ERROR)/.test(line) && !seen.has(line)) {
+        // A live track skips a fragment that never arrived (yt-dlp's default); the log says which, as a hole in the file.
+        if ((/^(WARNING|ERROR)/.test(line) || /Skipping fragment \d+/.test(line)) && !seen.has(line)) {
             seen.add(line);
             logger.warn({ kind }, line.slice(0, 300));
         }
@@ -205,7 +207,7 @@ export async function downloadYoutube({
             title: meta.title,
             file: final,
             bytes: statSync(final).size,
-            durationSec: (await readMediaFacts({ input: final, signal })).durationSec,
+            durationSec: (await readMediaFacts({ input: final, signal: deadline })).durationSec,
             liveStatus: meta.liveStatus,
             fromStart,
             partsTrashBatch: null,
@@ -225,24 +227,36 @@ export async function downloadYoutube({
 
     try {
         const kinds: TrackKind[] = ["video", "audio"];
-        tracks = await Promise.all(
-            kinds.map((kind) =>
-                downloadTrack({
-                    kind,
-                    args: buildYtDlpArgs({ kind, url, partsDir, quality: options.quality, fragments, fromStart }),
-                    partsDir,
-                    onProgress: (trackKind, progress) => latest.set(trackKind, progress),
-                    signal: deadline,
-                })
-            )
-        );
+        const live = meta.liveStatus === "is_live";
+        // A failed track stops the other one, and both have ended before the error comes back.
+        tracks = await allOrAbort({
+            signal: deadline,
+            tasks: kinds.map(
+                (kind) => (trackSignal: AbortSignal) =>
+                    downloadTrack({
+                        kind,
+                        args: buildYtDlpArgs({
+                            kind,
+                            url,
+                            partsDir,
+                            quality: options.quality,
+                            fragments,
+                            fromStart,
+                            live,
+                        }),
+                        partsDir,
+                        onProgress: (trackKind, progress) => latest.set(trackKind, progress),
+                        signal: trackSignal,
+                    })
+            ),
+        });
     } finally {
         clearInterval(timer);
     }
 
     const [video, audio] = tracks;
     onEvent({ kind: "joining" });
-    const durationSec = await joinTracks({ video, audio, output: final, signal });
+    const durationSec = await joinTracks({ video, audio, output: final, signal: deadline });
     const partsTrashBatch = discardParts(partsDir);
 
     return {
