@@ -1,11 +1,13 @@
 import { logger } from "@genesiscz/utils/logger";
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
+import { isRosterControl, nameKey } from "@genesiscz/utils/meetings/people";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { OpenedMeeting } from "../opened-meeting";
 import { speakingEvidence } from "../platforms";
 import { roomDeviceOffers } from "../room-devices";
 import { decidedSeatRanges, explicitPreviewSeats, includeSeatVoiceHints, suggestSeats } from "../seat-suggest";
+import { readSourceCopy } from "../source-copy";
 import { type LinkedSource, sourceRefOf } from "../sources";
 import { mergeMatcher } from "../speaker-scores";
 
@@ -47,6 +49,45 @@ async function seatEvidence(opened: OpenedMeeting) {
     return { meeting: evidence === undefined ? undefined : meeting, lines, calibration: energy?.calibration };
 }
 
+/** Some older records lost the recorder's row during import. Use the saved source's explicit
+ * self account only in the preview, and only if its separate microphone metadata agrees. */
+function previewParticipants(record: MeetingRecord, store: MeetingStore) {
+    const source = sourceRefOf(record);
+    if (
+        !source ||
+        record.join ||
+        record.recordedBy ||
+        record.seats ||
+        record.participants.some((person) => person.self && !isRosterControl(person.name)) ||
+        record.attendance?.people.some((person) => person.self)
+    ) {
+        return record;
+    }
+    const folder = store.folder(record.id);
+    const copy = readSourceCopy(folder, "meeting", source)?.value;
+    if (
+        !copy ||
+        copy.recordedBy ||
+        copy.sourceMeetingId !== source.sourceMeetingId ||
+        !Array.isArray(copy.participants)
+    ) {
+        return record;
+    }
+    const [owner, other] = copy.participants.filter((person) => person?.self === true);
+    if (!owner || other || typeof owner.name !== "string" || !nameKey(owner.name) || isRosterControl(owner.name)) {
+        return record;
+    }
+    const recorder = readSourceCopy(folder, "evidence", source)?.value?.selfName;
+    if (
+        typeof recorder !== "string" ||
+        recorder.trim().normalize("NFC") !== owner.name.trim().normalize("NFC") ||
+        record.participants.some((person) => person.self === false && nameKey(person.name) === nameKey(owner.name))
+    ) {
+        return record;
+    }
+    return { ...record, participants: [...record.participants, { name: owner.name, self: true, from: [] }] };
+}
+
 export async function seatSuggestion({
     store,
     record,
@@ -67,7 +108,7 @@ export async function seatSuggestion({
     const source = sourceRefOf(record);
     const lines = source && ranges.length ? (await readEvidence()).lines : [];
     const suggestion = suggestSeats({
-        record,
+        record: previewParticipants(record, store),
         ranges,
         lines,
         devices: opened.roomDevices,
