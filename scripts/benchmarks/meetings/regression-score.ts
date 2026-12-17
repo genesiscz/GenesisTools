@@ -275,11 +275,11 @@ async function replayAnswers(rows: { id: string; startSec: number; endSec: numbe
 }
 
 export async function archiveComparison(file: string, answers?: string) {
-    const { read, family, reference } = await readArchive(file);
+    const { read, family, referenceFor } = await readArchive(file);
     const alternate = family === "soupis";
-    const ref = transcript.parse(
-        read(alternate ? "transcript-three-pass.json" : "archived-reference-transcript")
-    ).entries;
+    const referenceType = alternate ? "transcript-three-pass.json" : "archived-reference-transcript";
+    const reference = referenceFor(referenceType);
+    const ref = transcript.parse(read(referenceType)).entries;
     const auto = transcript.parse(
         read(alternate ? "transcript-automatic.json" : "archived-auto-transcript-suggested")
     ).entries;
