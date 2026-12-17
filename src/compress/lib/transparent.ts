@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, lstatSync, statSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { loadavg } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 // lint-rules-ignore: compress intentionally reuses du's native read-only metadata walker instead of implementing a second filesystem scan.
@@ -62,19 +62,22 @@ function positiveNumber(flag: string, value: string | undefined): number | undef
     return number;
 }
 
-/** A path on the command line is a folder to walk or one regular file to plan; anything else is refused. */
+/**
+ * A root is a folder to walk or one regular file to plan, read without following a link: a symbolic link is refused,
+ * one to a folder too, since the walker would otherwise rewrite the files of its target. Anything else is refused.
+ */
 function splitRoots(roots: string[]): { folders: string[]; files: string[] } {
     const folders: string[] = [];
     const files: string[] = [];
     for (const root of roots) {
-        const stat = statSync(root, { throwIfNoEntry: false });
+        const stat = lstatSync(root, { throwIfNoEntry: false });
         if (stat === undefined) {
             throw new Error(`Path not found: ${root}`);
         }
 
         if (stat.isDirectory()) {
             folders.push(root);
-        } else if (lstatSync(root).isFile()) {
+        } else if (stat.isFile()) {
             files.push(root);
         } else {
             throw new Error(`Not a folder or a regular file: ${root}`);
@@ -254,8 +257,13 @@ export async function runTransparentPaths({
         { roots, writer: writer.name, algorithm: writer.algorithm, files: candidates.length },
         "transparent compression plan"
     );
-    if (!apply || busy) {
+    if (!apply) {
         return { ...view, outcomes: [], failed: false };
+    }
+
+    if (busy) {
+        // The apply shape with nothing done: nothing was walked, so the byte budget deferred nothing.
+        return { ...view, outcomes: [], failed: false, deferred: { files: 0, bytes: 0 } };
     }
 
     // Discover mirror transaction remnants too, including files below the ordinary minimum size.
