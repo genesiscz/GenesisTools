@@ -252,8 +252,9 @@ export async function runTriggersOnce(input: {
                 continue;
             }
 
-            // The deadline bounds the end of the last observe, so an observe never starts that could run past it.
-            if (Date.now() - started + OBSERVE_TIMEOUT_MS > input.deadlineMs) {
+            // The deadline bounds the end of the last observe, so an observe never starts that could run past it. A kind
+            // that reads no network answers at once, so only a network kind needs the room of a whole observe.
+            if (Date.now() - started + (kind.network ? OBSERVE_TIMEOUT_MS : 0) > input.deadlineMs) {
                 skip("deadline");
                 continue;
             }
