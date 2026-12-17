@@ -181,7 +181,7 @@ export async function runTriggersOnce(input: {
         event: string;
         text: string;
         url?: string;
-    }) => Promise<"fired" | "gone">;
+    }) => Promise<"fired" | "gone" | "failed">;
 }): Promise<TriggerRunReport> {
     const { db, port, settings, now, dryRun, force } = input;
     const started = Date.now();
@@ -215,6 +215,12 @@ export async function runTriggersOnce(input: {
 
             const kind = kinds.get(def.kind);
             const state = states.get(key);
+            const due = force || !state?.next_check_ts || state.next_check_ts <= now.toISOString();
+
+            if (kind === undefined && !due) {
+                skip("not-due");
+                continue;
+            }
 
             if (kind === undefined) {
                 const error = `no trigger kind ${def.kind}; the kinds are ${[...kinds.keys()].join(", ")}`;
@@ -226,7 +232,8 @@ export async function runTriggersOnce(input: {
                         trigger: def.id,
                         snapshot: state?.snapshot ?? null,
                         last_check_ts: now.toISOString(),
-                        next_check_ts: null,
+                        // A kind this door lacks does not come back by a retry: wait the longest back-off.
+                        next_check_ts: new Date(now.getTime() + MAX_BACKOFF_MINUTES * 60_000).toISOString(),
                         failures: (state?.failures ?? 0) + 1,
                         last_error: error,
                     });
@@ -240,12 +247,13 @@ export async function runTriggersOnce(input: {
                 continue;
             }
 
-            if (!force && state?.next_check_ts && state.next_check_ts > now.toISOString()) {
+            if (!due) {
                 skip("not-due");
                 continue;
             }
 
-            if (Date.now() - started > input.deadlineMs) {
+            // The deadline bounds the end of the last observe, so an observe never starts that could run past it.
+            if (Date.now() - started + OBSERVE_TIMEOUT_MS > input.deadlineMs) {
                 skip("deadline");
                 continue;
             }
@@ -282,13 +290,39 @@ export async function runTriggersOnce(input: {
                     continue;
                 }
 
-                const outcome = await input.fire({
-                    item: item.id,
-                    trigger: def.id,
-                    event: seen.fired.event,
-                    text: seen.fired.text,
-                    ...(seen.fired.url !== undefined ? { url: seen.fired.url } : {}),
-                });
+                const outcome = await input
+                    .fire({
+                        item: item.id,
+                        trigger: def.id,
+                        event: seen.fired.event,
+                        text: seen.fired.text,
+                        ...(seen.fired.url !== undefined ? { url: seen.fired.url } : {}),
+                    })
+                    .catch((err: unknown) => {
+                        log.debug({ err, item: item.id, trigger: def.id }, "work triggers: the firing threw");
+                        return "failed" as const;
+                    });
+
+                if (outcome === "failed") {
+                    // The firing was not written: keep the snapshot it fired against, so the next run sees the
+                    // same change again, and back off as for a failed read.
+                    const failures = (state?.failures ?? 0) + 1;
+                    const error = "the trigger fired but its change could not be written; a later run tries again";
+                    report.failed.push({ item: item.id, trigger: def.id, error });
+                    saveState(db, {
+                        item: item.id,
+                        trigger: def.id,
+                        snapshot: state?.snapshot ?? null,
+                        last_check_ts: now.toISOString(),
+                        next_check_ts: (
+                            nextCheckAt({ now, settings, power, network: kind.network, failures }) ??
+                            new Date(now.getTime() + MAX_BACKOFF_MINUTES * 60_000)
+                        ).toISOString(),
+                        failures,
+                        last_error: error,
+                    });
+                    continue;
+                }
 
                 if (outcome === "fired") {
                     report.fired.push({ item: item.id, trigger: def.id, text: seen.fired.text });

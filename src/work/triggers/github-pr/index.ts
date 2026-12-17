@@ -109,6 +109,24 @@ export const GITHUB_READERS: GitHubPrReaders = {
     },
 };
 
+/**
+ * GitHub's verdict on the review as a whole. reviewDecision is empty on a repository that requires no review: then a
+ * standing request for changes still says no, and otherwise there is no verdict (null).
+ */
+export function reviewVerdict(pr: Pick<GitHubPrView, "reviewDecision" | "latestReviews">): boolean | null {
+    const decision = pr.reviewDecision.toUpperCase();
+
+    if (decision === "APPROVED") {
+        return true;
+    }
+
+    if (decision.length > 0 || pr.latestReviews.some((review) => review.state === "CHANGES_REQUESTED")) {
+        return false;
+    }
+
+    return null;
+}
+
 export function githubPrKind(readers: GitHubPrReaders = GITHUB_READERS): TriggerKind {
     const once = readOnce<GitHubPrView>();
 
@@ -141,7 +159,7 @@ export function githubPrKind(readers: GitHubPrReaders = GITHUB_READERS): Trigger
 
             const pr = await untilAborted(
                 signal,
-                once(def.target, () => readers.pr(target))
+                once(def.target, () => readers.pr(target), signal)
             );
             const state = pr.state.toUpperCase();
             return observePr(def, previous, {
@@ -150,7 +168,7 @@ export function githubPrKind(readers: GitHubPrReaders = GITHUB_READERS): Trigger
                 sha: pr.headRefOid,
                 approvals: async () => ({
                     by: pr.latestReviews.filter((review) => review.state === "APPROVED").map((review) => review.login),
-                    decided: pr.reviewDecision === "APPROVED",
+                    decided: reviewVerdict(pr),
                 }),
                 ci: async () => pr.ci,
             });

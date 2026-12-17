@@ -3,7 +3,10 @@ import type { TriggerKind } from "@genesiscz/utils/work/triggers/types";
 
 const DATE_SHAPE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/;
 
-/** The local moment of "YYYY-MM-DD" (midnight) or "YYYY-MM-DDTHH:mm"; null for a day that does not exist. */
+/**
+ * The local moment of "YYYY-MM-DD" (its first moment: midnight, or 01:00 where a clock change skips midnight) or
+ * "YYYY-MM-DDTHH:mm"; null for a day or a time that does not exist.
+ */
 export function dateMoment(input: string): Date | null {
     const match = DATE_SHAPE.exec(input.trim());
 
@@ -13,12 +16,8 @@ export function dateMoment(input: string): Date | null {
 
     const [year, month, day, hour, minute] = match.slice(1).map((part) => Number(part ?? 0));
     const moment = new Date(year, month - 1, day, hour, minute);
-    const same =
-        moment.getFullYear() === year &&
-        moment.getMonth() === month - 1 &&
-        moment.getDate() === day &&
-        moment.getHours() === hour &&
-        moment.getMinutes() === minute;
+    const sameDay = moment.getFullYear() === year && moment.getMonth() === month - 1 && moment.getDate() === day;
+    const same = sameDay && (match[4] === undefined || (moment.getHours() === hour && moment.getMinutes() === minute));
     return same ? moment : null;
 }
 
