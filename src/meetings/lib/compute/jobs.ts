@@ -93,6 +93,9 @@ export class ComputeHost {
         }
         const row = this.#ledger.read(owner, intent);
         if ("fault" in row) {
+            if (ticket && !terminal(ticket.row)) {
+                this.stop(ticket.row, "timeout");
+            }
             this.release(key);
             return row;
         }
@@ -219,6 +222,14 @@ export class ComputeHost {
         const { row } = t;
         const updated = this.#ledger.advance({ ...row, expectedSeq: row.seq, next });
         if ("fault" in updated) {
+            // A missing or replaced receipt ends this host's authority over the old buffers.
+            const key = keyOf(row.owner, row.intent);
+            t.abort.abort();
+            clearTimeout(t.timer);
+            this.#subscribers.delete(key);
+            if (!this.#running.has(key)) {
+                this.clear(t);
+            }
             return updated;
         }
         t.row = updated;

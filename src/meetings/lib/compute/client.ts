@@ -18,7 +18,7 @@ import {
     validateJob,
     validateResult,
 } from "./contract";
-import { boundedBody } from "./exchange";
+import { boundedBody, codes } from "./exchange";
 import type { OwnerContext, Pending, PendingStore } from "./pending";
 
 interface Options {
@@ -182,7 +182,13 @@ class DelegatedCompute implements Compute {
                 void reply.body?.cancel().catch(() => undefined);
                 check();
             }
-            if (reply.redirected || reply.headers.has("content-encoding")) {
+            const validSuccess =
+                method === "PUT"
+                    ? suffix === "/input"
+                        ? reply.status === 202
+                        : reply.status === 201 || reply.status === 200
+                    : reply.status === 200;
+            if (reply.redirected || reply.headers.has("content-encoding") || (reply.ok && !validSuccess)) {
                 void reply.body?.cancel().catch(() => undefined);
                 throw new Refusal(fail("invalid"));
             }
@@ -197,7 +203,14 @@ class DelegatedCompute implements Compute {
             }
             const value = parse(data);
             if (!reply.ok) {
-                throw new Refusal(errorSchema.safeParse(value).data ?? fail("failed"));
+                const error = errorSchema.safeParse(value).data;
+                if (
+                    !error ||
+                    (codes[error.fault] !== reply.status && !(error.fault === "limit" && reply.status === 413))
+                ) {
+                    throw new Refusal(fail("invalid"));
+                }
+                throw new Refusal(error);
             }
             return value;
         };
@@ -210,11 +223,12 @@ class DelegatedCompute implements Compute {
                 (last &&
                     (row.data.seq < last.seq ||
                         (row.data.seq === last.seq && !Bun.deepEquals(last, row.data)) ||
-                        (row.data.seq > last.seq &&
-                            (last.status.state === "done" || last.status.state === "stopped")))) ||
-                row.data.expiresMs <= Date.now()
+                        (row.data.seq > last.seq && (last.status.state === "done" || last.status.state === "stopped"))))
             ) {
                 throw new Refusal(fail("invalid"));
+            }
+            if (row.data.expiresMs <= Date.now()) {
+                throw new Refusal(fail("expired"));
             }
             if (!last || row.data.seq > last.seq) {
                 scope.onProgress(row.data.seq);
@@ -312,6 +326,11 @@ class DelegatedCompute implements Compute {
                 return fail("unknown");
             }
             const raw = await send("GET", "/result");
+            if (row.expiresMs <= Date.now()) {
+                state.retire();
+                await cleanup(row);
+                return fail("expired");
+            }
             const result = validateResult({ raw, submission, profile });
             if (!result || sha256Json(result) !== row.status.resultHash) {
                 state.retire();

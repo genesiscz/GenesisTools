@@ -5494,5 +5494,15 @@ test("compute upload leases reserve bytes across owners and cannot outlive cance
     }
     now += 10001;
     expect(c.accept(fourth.body)).toMatchObject({ status: { fault: "timeout" } });
+    const lost = make();
+    expect(host.submit(bob, lost.submission)).toMatchObject({ seq: 0 });
+    const lease = host.lease(bob, lost.submission.intent);
+    if ("fault" in lease) {
+        throw new Error(lease.fault);
+    }
+    now += 300001;
+    expect(host.read(bob, lost.submission.intent)).toMatchObject({ fault: "missing" });
+    expect(lease.signal.aborted).toBeTrue();
+    expect(lease.accept(lost.body)).toMatchObject({ fault: "conflict" });
     expect(host.bufferedBytes).toBe(0);
 });

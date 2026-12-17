@@ -776,3 +776,100 @@ test.skipIf(process.platform !== "darwin")(
     },
     15000
 );
+
+test("a contradictory or expired status never authorizes an upload", async () => {
+    const { fixturePcm, fixtureProfile, fixtureScope } = await import("../testing/compute");
+    const { delegatedCompute } = await import("../compute/client");
+    const { audioJob, encode } = await import("../compute/contract");
+    const { sha256Json } = await import("@genesiscz/utils/hash");
+    const { PendingStore } = await import("../compute/pending");
+    const folder = mkdtempSync(join(tmpdir(), "malformed-status-"));
+    const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
+    for (const variation of ["sequence", "expired", "media", "code"]) {
+        const job = audioJob(fixturePcm(), fixtureProfile.id);
+        const requests: string[] = [];
+        const run = () =>
+            delegatedCompute({
+                context,
+                profile: fixtureProfile,
+                pending: new PendingStore(folder),
+                isCurrent: () => true,
+                authorize: () => "owner",
+                async exchange(request) {
+                    requests.push(request.method);
+                    return new Response(
+                        encode({
+                            v: 1,
+                            intent: job.submission.intent,
+                            requestHash: sha256Json(job.submission),
+                            status: { state: "awaiting" },
+                            seq: variation === "sequence" ? 2 : 0,
+                            expiresMs: Date.now() + (variation === "expired" ? -1 : 10000),
+                        }),
+                        {
+                            status: variation === "code" ? 202 : 201,
+                            headers: { "content-type": variation === "media" ? "text/plain" : "application/json" },
+                        }
+                    );
+                },
+            }).run(job, fixtureScope());
+        expect(await run()).toMatchObject({ fault: variation === "expired" ? "expired" : "invalid" });
+        expect(requests).toEqual(["PUT"]);
+    }
+});
+
+test.skipIf(process.platform !== "darwin")(
+    "a vanished process cannot cause a second upload or local retry after dispatch",
+    async () => {
+        const { openPipe } = await import("../testing/compute-pipe");
+        const { fixturePcm, fixtureProfile, fixtureScope } = await import("../testing/compute");
+        const { delegatedCompute } = await import("../compute/client");
+        const { audioJob } = await import("../compute/contract");
+        const { PendingStore } = await import("../compute/pending");
+        const folder = mkdtempSync(join(tmpdir(), "lost-worker-"));
+        const context = {
+            finishIntent: crypto.randomUUID(),
+            revisionHash: "2".repeat(64),
+            principalKey: "3".repeat(64),
+        };
+        const job = audioJob(fixturePcm(), fixtureProfile.id);
+        let local = 0;
+        let uploads = 0;
+        const run = async (disconnect: boolean) => {
+            await using pipe = openPipe();
+            let connected = true;
+            return await delegatedCompute({
+                context,
+                profile: fixtureProfile,
+                pending: new PendingStore(folder),
+                isCurrent: () => true,
+                authorize: () => "owner",
+                offline: {
+                    async run() {
+                        local++;
+                        throw new Error("forbidden retry");
+                    },
+                },
+                async exchange(request) {
+                    if (!connected) {
+                        throw new Error("worker unavailable");
+                    }
+                    const response = await pipe.exchange(request);
+                    if (request.url.endsWith("/input")) {
+                        uploads++;
+                        if (disconnect) {
+                            connected = false;
+                            throw new Error("lost reply");
+                        }
+                    }
+                    return response;
+                },
+            }).run(job, fixtureScope());
+        };
+        expect(await run(true)).toMatchObject({ fault: "unknown" });
+        expect(await run(false)).toMatchObject({ fault: "missing" });
+        expect(local).toBe(0);
+        expect(uploads).toBe(1);
+    },
+    15000
+);

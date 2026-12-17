@@ -14,7 +14,7 @@ import {
     submissionSchema,
 } from "./contract";
 
-const receipt = statusSchema.extend({
+const receipt = statusSchema.safeExtend({
     owner: hash,
     createdMs: z.number().int(),
     operation: z.enum(["turns", "select"]),
