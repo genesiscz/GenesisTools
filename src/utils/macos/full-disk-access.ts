@@ -25,7 +25,7 @@ const THROTTLE_MS = 60 * 60 * 1000;
 
 export type FullDiskAccessPromptResult = "opened" | "dismissed" | "throttled" | "no-ui";
 
-export type FullDiskAccessFeature = "mail" | "messages" | "voice-memos";
+export type FullDiskAccessFeature = "mail" | "messages" | "notes" | "voice-memos";
 
 interface FeatureCapability {
     id: FullDiskAccessFeature;
@@ -38,6 +38,7 @@ interface FeatureCapability {
 export const FULL_DISK_ACCESS_FEATURES: readonly FeatureCapability[] = [
     { id: "mail", label: "Mail", gain: "search your mail, save attachments" },
     { id: "messages", label: "Messages", gain: "read and search your iMessage and SMS history" },
+    { id: "notes", label: "Notes", gain: "read notes with their pasted images in order" },
     { id: "voice-memos", label: "Voice Memos", gain: "list, play, export and transcribe recordings" },
 ];
 

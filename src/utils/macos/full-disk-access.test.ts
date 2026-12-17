@@ -70,7 +70,7 @@ describe("fullDiskAccessInstructions", () => {
         await env.testing.withOverrides(underApp, () => {
             const text = fullDiskAccessInstructions({ reason: "search your mail", feature: "mail" });
             expect(text).toContain("Full Disk Access is required to search your mail.");
-            expect(text).toContain("Messages and Voice Memos");
+            expect(text).toContain("Messages and Notes and Voice Memos");
             expect(text).not.toContain("Mail and Messages");
         });
     });
