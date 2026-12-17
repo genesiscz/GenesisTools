@@ -5,6 +5,7 @@ import { readers } from "../context/registry";
 import { diarizers } from "../diarization/registry";
 import { embedVoiceWindows } from "../embedding/encode";
 import type { AttributionMode } from "../evidence/attribution";
+import { assignments } from "../evidence/registry";
 import type { IdentityMatcher } from "../identity/matching";
 import { matchers } from "../identity/registry";
 import { libraries } from "../learning/registry";
@@ -53,7 +54,7 @@ export const meetingParts = defineMeetingParts({
         "group-supported": () => ({ kind: "comparison", matcher: matchers.create("group-supported") }),
     }),
     observe: readers,
-    assign: defineMeetingPart<AttributionMode>()({ legacy: () => "legacy", guarded: () => "guarded" }),
+    assign: assignments,
     terms: defineMeetingPart<Terms>()({
         legacy: () => ({ select: () => [] }),
         contextual: () => ({ select: (context) => context.terms }),
