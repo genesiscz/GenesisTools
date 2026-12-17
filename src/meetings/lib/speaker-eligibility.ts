@@ -121,6 +121,11 @@ export interface Eligibility {
     reviewOnly: boolean;
 }
 
+/** A known input with a full-span sole occupant needs calibrated energy before its seat can identify speech. */
+export function seatSupportsName(eligibility: Eligibility, energyMic: number | undefined): boolean {
+    return !eligibility.reviewOnly && energyMic !== undefined && energyMic >= 0 && energyMic <= 1;
+}
+
 /** Half-open intervals. Touching or overlapping rows cover a line only if there is no gap. */
 function coverage(line: LineSpan, stays: readonly Stay[]): Coverage {
     const overlap = stays.filter(

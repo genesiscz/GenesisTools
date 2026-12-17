@@ -153,6 +153,8 @@ export interface SplitInputs {
 }
 
 export interface DecisionRequest {
+    /** A receipt lookup after a lost response. An unknown token never starts a new decision. */
+    retryToken?: string;
     meeting: string;
     action: DecisionAction;
     actor: DecisionActor;
@@ -171,6 +173,8 @@ export interface RevertRequest {
 
 export interface DecisionJournalOptions {
     store: MeetingStore;
+    /** Validate a local proposal against the locked record immediately before applying its action. */
+    beforeDecision?: (record: MeetingRecord) => void;
     /** Internal observer of one committed mutation, with both snapshots taken under the record lock. */
     onApplied?: (snapshot: { before: MeetingRecord; after: MeetingRecord }) => void;
     /** An answer settles look-alikes that reach this confidence (`global.suggest.listenBelow`). */
@@ -2047,6 +2051,23 @@ export class DecisionJournal {
 
     /** Makes one decision and saves it. `entry` is absent when it changed nothing (`skipped` says why). */
     async apply(request: DecisionRequest): Promise<Decided> {
+        if (request.retryToken !== undefined) {
+            const matches = this.entries(request.meeting).filter((entry) => entry.token === request.retryToken);
+            const [entry] = matches;
+            if (
+                matches.length !== 1 ||
+                !entry ||
+                entry.meeting !== request.meeting ||
+                !isDeepStrictEqual(request.action, entry.action) ||
+                !isDeepStrictEqual(request.actor, entry.actor) ||
+                (request.reason?.trim() || undefined) !== entry.reason
+            ) {
+                throw new Error("No matching decision receipt for this token and payload.");
+            }
+
+            return { entry, skipped: entry.skipped };
+        }
+
         return this.run(request.meeting, request.action, request, true);
     }
 
@@ -2596,6 +2617,7 @@ export class DecisionJournal {
                 history,
                 (record) => {
                     // A worker may have committed while the dictionary and action inputs were loading.
+                    this.options.beforeDecision?.(record);
                     this.repairVoiceReceipts(meeting);
                     known = undefined;
                     return decide(record);

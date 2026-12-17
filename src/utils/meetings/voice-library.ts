@@ -472,6 +472,20 @@ export function sourceClockMs(source: SampleSource): number {
     return joinMoves.get(source)?.offsetMs ?? 0;
 }
 
+/** A private prediction view. A plain structured clone loses the join clock held outside the saved format. */
+export function copyVoiceView(view: VoiceLibrarySnapshot): VoiceLibrarySnapshot {
+    const copy = structuredClone(view);
+    const sources = librarySources(view.library);
+    for (const [index, target] of librarySources(copy.library).entries()) {
+        const move = joinMoves.get(sources[index]!);
+        if (move) {
+            joinMoves.set(target, { ...move });
+        }
+    }
+
+    return copy;
+}
+
 /** Every source a library holds: its samples', its refusals' and those its receipts keep. */
 function librarySources(library: LibraryV2): SampleSource[] {
     return [

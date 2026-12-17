@@ -1,4 +1,4 @@
-import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
+import type { DecisionActor, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { microphoneCandidates } from "@genesiscz/utils/meetings/room-people";
 import { seatIntervalsFor } from "@genesiscz/utils/meetings/seats";
 import { clusterVoices, type LineVoice, lineVoices, voiceFrames } from "@genesiscz/utils/meetings/voice-features";
@@ -44,10 +44,27 @@ export function anchoredMeetingVoices(options: {
     channel: number;
     micChannel: number;
 }): LineVoice[] {
+    const anchors = new Map(
+        meetingVoiceAnchors(options).flatMap(({ index, speaker }) => (speaker ? [[index, speaker] as const] : []))
+    );
+    return clusterVoices({ lines: options.features, voices: options.voices, channel: options.channel, anchors });
+}
+
+interface VoiceAnchor {
+    index: number;
+    speaker?: string;
+    actors: DecisionActor["kind"][];
+    mixed: boolean;
+}
+
+/** The historical anchor set, including agent confirmations. Assignments have no actor stamp in the record. */
+export function meetingVoiceAnchors(
+    options: Omit<Parameters<typeof anchoredMeetingVoices>[0], "voices">
+): VoiceAnchor[] {
     const { record, channel, micChannel } = options;
     const lines = lineEvidence(options.transcript, { segments: [], speaking: [] });
     const seats = record.seats;
-    const anchors = new Map<number, string>();
+    const anchors: VoiceAnchor[] = [];
     const levels = new Map(options.features.map((feature) => [feature.index, feature.channels]));
     for (const line of lines) {
         // A confirmed speaker owns the line, not this channel's audio of it: a line louder on the other channel is
@@ -77,7 +94,11 @@ export function anchoredMeetingVoices(options: {
             ...confirmed.flatMap((item) => (item.kind === "speaker-range" && item.speaker ? [item.speaker] : [])),
         ]);
         const speaker = names.size === 1 ? [...names][0] : undefined;
-        if (
+        if (!names.size) {
+            continue;
+        }
+
+        const eligible =
             speaker &&
             (!seats ||
                 seatIntervalsFor(seats, speaker).some(
@@ -85,12 +106,20 @@ export function anchoredMeetingVoices(options: {
                         span.side === (channel === micChannel ? "mic" : "call") &&
                         span.fromSec <= line.startSec &&
                         line.endSec <= (span.toSec ?? Infinity)
-                ))
-        ) {
-            anchors.set(line.index, speaker);
-        }
+                ));
+        anchors.push({
+            index: line.index,
+            speaker: eligible ? speaker : undefined,
+            actors: [
+                ...assignments.map(() => "unknown" as const),
+                ...confirmed.map((item) => item.decision?.actor?.kind ?? ("unknown" as const)),
+            ],
+            mixed: confirmed.some(
+                (item) => item.kind === "speaker-range" && !!(item.voices?.length || item.segments?.length)
+            ),
+        });
     }
-    return clusterVoices({ lines: options.features, voices: options.voices, channel, anchors });
+    return anchors;
 }
 
 export function lineDeviceCandidates(options: {

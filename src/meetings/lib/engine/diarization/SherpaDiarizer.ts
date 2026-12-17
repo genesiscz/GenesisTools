@@ -1,0 +1,183 @@
+import { realpathSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { z } from "zod";
+import type { VerifiedPcm } from "../signal/VerifiedPcm";
+import type { Diarizer } from "./Diarizer";
+import { settings } from "./sherpa-worker";
+import { capturedTurns, type TurnResult } from "./turns";
+
+const segments = z
+    .array(
+        z.object({
+            start: z.number().nonnegative(),
+            end: z.number().positive(),
+            speaker: z.number().int().nonnegative(),
+        })
+    )
+    .max(10000);
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
+const receipt = z.object({
+    segments,
+    version: z.string().min(1),
+    embeddingDigest: digest,
+    segmentationDigest: digest,
+    pcmDigest: digest,
+});
+export interface SherpaRequest {
+    readonly pcm: VerifiedPcm;
+    readonly models: { readonly segmentation: string; readonly embedding: string };
+    readonly timeoutMs: number;
+    readonly signal?: AbortSignal;
+}
+
+export type SherpaResult = TurnResult & {
+    runtime?: { version: string; embeddingDigest: string; segmentationDigest: string; settings: typeof settings };
+    child?: { pid: number; cpuMicros?: number; maxRSS?: number; exit: number };
+};
+
+export function nativeSegments(pcm: VerifiedPcm, raw: unknown): TurnResult {
+    const parsed = segments.safeParse(raw);
+    if (!parsed.success) {
+        return { kind: "unavailable", reason: "invalid native turns" };
+    }
+
+    const { fromSample, sampleRate, pcmDigest } = pcm.address;
+    if (!parsed.data.length) {
+        return { kind: "empty", reason: "silence", pcmDigest, turns: [] };
+    }
+
+    const lines = parsed.data.map(({ start, end, speaker }) => ({
+        fromSample: fromSample + Math.round(start * sampleRate),
+        toSample: fromSample + Math.round(end * sampleRate),
+        group: String(speaker),
+    }));
+    return capturedTurns({ pcm, lines });
+}
+
+function modelPath(file: string) {
+    const actual = realpathSync(file);
+    const stat = statSync(actual);
+    if (!stat.isFile() || !actual.endsWith(".onnx") || !stat.size || stat.size > 128 * 1024 * 1024) {
+        throw new Error("Unsupported model asset");
+    }
+
+    return actual;
+}
+
+function readOnlyPolicy(segmentation: string, embedding: string) {
+    const root = resolve(import.meta.dir, "../../../../../");
+    const quote = (file: string) => SafeJSON.stringify(realpathSync(file));
+    return `(version 1)
+        (allow default)
+        (deny network*) (deny process-fork) (deny file-write*)
+        (allow file-write* (literal "/dev/null"))
+        (deny file-read-data)
+        (allow file-read-data (vnode-type DIRECTORY)
+            (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/dev") (subpath "/private/etc")
+            (literal ${quote(process.execPath)}) (literal ${quote(segmentation)}) (literal ${quote(embedding)})
+            (subpath ${quote(join(root, "src"))}) (subpath ${quote(join(root, "node_modules"))})
+            (literal ${quote(join(root, "package.json"))}) (literal ${quote(join(root, "tsconfig.json"))}))`;
+}
+
+/** One bounded, independently decoded 16 kHz route per process. Never call the model provisioning helper. */
+export class SherpaDiarizer implements Diarizer {
+    readonly needsProjection = true;
+    async detect({ pcm, models, signal, timeoutMs }: SherpaRequest): Promise<SherpaResult> {
+        if (signal?.aborted) {
+            return { kind: "cancelled", reason: "aborted" };
+        }
+
+        if (
+            process.platform !== "darwin" ||
+            pcm.address.sampleRate !== 16000 ||
+            pcm.address.toSample - pcm.address.fromSample > 300 * 16000 ||
+            !Number.isSafeInteger(timeoutMs) ||
+            timeoutMs <= 0 ||
+            timeoutMs > 300000
+        ) {
+            return { kind: "unavailable", reason: "unsupported route, sandbox or budget" };
+        }
+
+        const deadline = Date.now() + timeoutMs;
+        let stage = "missing local models";
+        try {
+            const segmentation = modelPath(models.segmentation);
+            const embedding = modelPath(models.embedding);
+            stage = "native worker unavailable";
+            const proc = Bun.spawn(
+                [
+                    "/usr/bin/sandbox-exec",
+                    "-p",
+                    readOnlyPolicy(segmentation, embedding),
+                    process.execPath,
+                    "--no-install",
+                    "--no-env-file",
+                    join(import.meta.dir, "sherpa-worker.ts"),
+                    String(process.pid),
+                    String(deadline),
+                    segmentation,
+                    embedding,
+                ],
+                {
+                    cwd: import.meta.dir,
+                    env: {
+                        HOME: "/var/empty",
+                        TMPDIR: "/var/empty",
+                        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+                        OMP_NUM_THREADS: "1",
+                    },
+                    stdin: pcm.copySamples(),
+                    stdout: "pipe",
+                    stderr: "ignore",
+                }
+            );
+            const stop = () => proc.kill("SIGKILL");
+            signal?.addEventListener("abort", stop, { once: true });
+            const timer = setTimeout(stop, Math.max(1, deadline - Date.now()));
+            try {
+                const [exit, wire] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
+                const usage = proc.resourceUsage();
+                const child = {
+                    pid: proc.pid,
+                    exit,
+                    cpuMicros: usage ? Number(usage.cpuTime.total) : undefined,
+                    maxRSS: usage?.maxRSS,
+                };
+                if (signal?.aborted || Date.now() >= deadline) {
+                    return { kind: "cancelled", reason: signal?.aborted ? "aborted" : "deadline", child };
+                }
+
+                if (exit !== 0 || !wire || wire.length > 1024 * 1024) {
+                    return { kind: "unavailable", reason: stage, child };
+                }
+
+                stage = "invalid worker response";
+                const result = receipt.safeParse(SafeJSON.parse(wire, { strict: true }));
+                if (!result.success || result.data.pcmDigest !== pcm.address.pcmDigest) {
+                    return { kind: "unavailable", reason: stage, child };
+                }
+
+                const { segments, version, embeddingDigest, segmentationDigest } = result.data;
+                return {
+                    ...nativeSegments(pcm, segments),
+                    runtime: { version, embeddingDigest, segmentationDigest, settings },
+                    child,
+                };
+            } finally {
+                clearTimeout(timer);
+                signal?.removeEventListener("abort", stop);
+                if (proc.exitCode === null && proc.signalCode === null) {
+                    stop();
+                    await proc.exited;
+                }
+            }
+        } catch (error) {
+            return { kind: "unavailable", reason: error instanceof Error ? `${stage} (${error.name})` : stage };
+        }
+    }
+}
+
+export function sherpaTurns(request: SherpaRequest) {
+    return new SherpaDiarizer().detect(request);
+}
