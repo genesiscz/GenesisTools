@@ -2184,7 +2184,7 @@ function withShownRefs(card: WidgetCard, citedCwd: string | undefined): WidgetCa
     }
 
     const context = { repoRoot: card.sourceContext?.repoRoot, cwd: card.sourceContext?.cwd ?? citedCwd };
-    return { ...card, refs: shownRefs(card.refs, context) };
+    return { ...card, refs: shownRefs({ refs: card.refs, context }) };
 }
 
 /** The newest cards a warm session brings; those that wait for an answer come on top of these. */
