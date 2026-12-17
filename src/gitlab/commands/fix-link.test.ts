@@ -6,6 +6,7 @@ import {
     baseRoutes,
     FAKE_HOST,
     FAKE_PROJECT,
+    FAKE_PROJECT_ID,
     FAKE_TOKEN,
     FakeGitLab,
     fakeConfig,
@@ -43,28 +44,29 @@ const NEWEST = sha("a1a1a1a");
 const OLDER = sha("f01b5af");
 const PARENT = sha("99999");
 
-function mrFake(): FakeGitLab {
+function mrFake(projectApi = PROJECT_API): FakeGitLab {
     const fake = baseRoutes(new FakeGitLab());
     const changed = (...paths: string[]) => paths.map((path) => ({ old_path: path, new_path: path }));
 
-    fake.get(`${PROJECT_API}/merge_requests/7/commits`, [
+    fake.get(`${projectApi}/merge_requests/7/commits`, [
         { id: MERGE, parent_ids: [NEWEST, PARENT] },
         { id: NEWEST, parent_ids: [OLDER] },
         { id: OLDER, parent_ids: [PARENT] },
     ]);
-    fake.get(`${PROJECT_API}/repository/commits/${MERGE}/diff`, changed("src/a.ts", "src/a.test.ts", "src/other.ts"));
-    fake.get(`${PROJECT_API}/repository/commits/${NEWEST}/diff`, changed("src/a.ts"));
-    fake.get(`${PROJECT_API}/repository/commits/${OLDER}/diff`, changed("src/a.ts", "src/a.test.ts"));
+    fake.get(`${projectApi}/repository/commits/${MERGE}/diff`, changed("src/a.ts", "src/a.test.ts", "src/other.ts"));
+    fake.get(`${projectApi}/repository/commits/${NEWEST}/diff`, changed("src/a.ts"));
+    fake.get(`${projectApi}/repository/commits/${OLDER}/diff`, changed("src/a.ts", "src/a.test.ts"));
 
     return fake;
 }
 
 async function run(fake: FakeGitLab, ...args: string[]): Promise<string> {
+    const project = args.includes("--project") ? [] : ["--project", FAKE_PROJECT];
     const { stdout } = await scoped(fake, async () => {
         const program = new Command();
         program.exitOverride();
         registerFixLink(program.command("pr"));
-        await program.parseAsync(["pr", "fix-link", "7", ...args, "--host", FAKE_HOST, "--project", FAKE_PROJECT], {
+        await program.parseAsync(["pr", "fix-link", "7", ...args, "--host", FAKE_HOST, ...project], {
             from: "user",
         });
     });
@@ -86,6 +88,15 @@ describe("gitlab pr <iid> fix-link", () => {
     test("--test labels the link test, and --commit takes a sha prefix", async () => {
         expect(await run(mrFake(), "src/a.test.ts", "--test")).toBe(linkOf(OLDER, "src/a.test.ts", "test"));
         expect(await run(mrFake(), "src/a.ts", "--commit", "f01b5af")).toBe(linkOf(OLDER, "src/a.ts", "fixed"));
+    });
+
+    test("a numeric --project links to the project's namespace path, not to its id", async () => {
+        const byId = `/projects/${FAKE_PROJECT_ID}`;
+        const fake = mrFake(byId).get(byId, { id: FAKE_PROJECT_ID, path_with_namespace: FAKE_PROJECT });
+
+        expect(await run(fake, "src/a.ts", "--project", String(FAKE_PROJECT_ID))).toBe(
+            linkOf(NEWEST, "src/a.ts", "fixed")
+        );
     });
 
     test("a file no commit of the MR changes, and a sha that is not in the MR, are errors", async () => {

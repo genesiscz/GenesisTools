@@ -42,6 +42,8 @@ export interface MdField {
     fence: MdFence | null;
     /** Plain lines that follow the field before the next field (text not put in a fence). */
     paragraphs: string[];
+    /** 1-based line of the first of `paragraphs`; set with it. */
+    paragraphsLine?: number;
 }
 
 export interface MdSection {
@@ -209,6 +211,7 @@ export function md2json(markdown: string): MdDocument {
 
         // Only a field waiting for a block (`- Proposed reply:` with nothing after the colon) takes plain lines.
         if (current && current.value === "" && !current.fence && raw.trim() && !/^\s*[-*+]\s/.test(raw)) {
+            current.paragraphsLine ??= i + 1;
             current.paragraphs.push(raw.trimEnd());
             continue;
         }
