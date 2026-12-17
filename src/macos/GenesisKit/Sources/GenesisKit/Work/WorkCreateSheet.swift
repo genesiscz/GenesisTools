@@ -41,10 +41,20 @@ public struct WorkCreateSheet: View {
         self.close = close
     }
 
-    /// The fields a sheet opens with: the kept ones when an earlier sheet closed with typed words, else `item`'s.
+    /// The fields a sheet opens with: the kept ones when an earlier sheet closed with typed words, else `item`'s. The
+    /// place the sheet opens for wins over the kept one: a sheet opened in another project, or under another parent,
+    /// keeps the typed words but takes its project and parent from `item`, so Add never files them where the person
+    /// no longer looks. The kept parent stays only in the same project when `item` names none.
     static func opening(_ item: WorkNewItem, kept: WorkCreateDraft?) -> WorkCreateDraft {
-        kept ?? WorkCreateDraft(item: item, start: date(item.start), due: date(item.due),
-                                estimate: item.estimate.map { $0.formatted(.number.grouping(.never)) } ?? "")
+        guard var kept else {
+            return WorkCreateDraft(item: item, start: date(item.start), due: date(item.due),
+                                   estimate: item.estimate.map { $0.formatted(.number.grouping(.never)) } ?? "")
+        }
+        let parent = kept.item.project == item.project ? item.parent ?? kept.item.parent : item.parent
+        if parent != kept.item.parent { kept.parentTitle = nil }
+        kept.item.project = item.project
+        kept.item.parent = parent
+        return kept
     }
 
     /// Typed words worth keeping, as the web's `hasTypedWords`: a title, a description, who it is for, an estimate or a tag.
@@ -87,7 +97,7 @@ public struct WorkCreateSheet: View {
     /// A `YYYY-MM-DD` day as the start of that day in the local calendar.
     static func date(_ day: String?) -> Date? {
         guard let parts = day?.split(separator: "-").compactMap({ Int($0) }), parts.count == 3 else { return nil }
-        return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        return Calendar.work.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
     private var title: String { item.title.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -104,7 +114,7 @@ public struct WorkCreateSheet: View {
     /// A day as the store takes it: `YYYY-MM-DD` in the local calendar.
     static func day(_ date: Date?) -> String? {
         guard let date else { return nil }
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        let parts = Calendar.work.dateComponents([.year, .month, .day], from: date)
         guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
         return String(format: "%04d-%02d-%02d", year, month, day)
     }
@@ -263,7 +273,7 @@ public struct WorkCreateSheet: View {
                         .instantTooltip("No \(label.lowercased()) day")
                         .accessibilityLabel("Remove the \(label.lowercased()) day")
                 } else {
-                    Button("Set a day") { date.wrappedValue = Calendar.current.startOfDay(for: Date()) }
+                    Button("Set a day") { date.wrappedValue = Calendar.work.startOfDay(for: Date()) }
                         .buttonStyle(.genHoverPlain())
                         .accessibilityIdentifier(identifier)
                 }

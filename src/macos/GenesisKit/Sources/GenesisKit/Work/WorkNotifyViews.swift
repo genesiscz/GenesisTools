@@ -76,7 +76,7 @@ enum WorkNotifyWords {
     static func changed(_ cell: WorkNotifyCell, level: String) -> String? {
         guard differs(cell, level: level) else { return nil }
         if level != cell.builtInLevel { return "Changed from the built-in \(self.level(cell.builtInLevel).lowercased())" }
-        return "Set by \(layer(cell.from).lowercased()), the same as built in"
+        return "Set by \(layer(cell.from).lowercased()), the same level as built in"
     }
 
     static func layer(_ token: String) -> String {
@@ -689,7 +689,8 @@ private struct WorkNotifyValueRow: View, Equatable {
                     }
                     .frame(width: WorkNotifyMetrics.cellWidth, height: WorkNotifyMetrics.rowHeight)
                     .contentShape(Rectangle())
-                    .instantTooltip(editable && !enabled ? "Changes need the GenesisTools service. It is not running." : WorkNotifyWords.tooltip(type: row.type, cell: cell, level: level, pending: optimistic != nil))
+                    .instantTooltip(WorkNotifyWords.tooltip(type: row.type, cell: cell, level: level, pending: optimistic != nil)
+                        + (editable && !enabled ? "\nChanges need the GenesisTools service. It is not running." : ""))
                     .accessibilityLabel("\(WorkNotifyWords.type(row.type)), \(WorkNotifyWords.action(action)), \(WorkNotifyWords.level(level))")
                     .accessibilityValue(optimistic == nil
                         ? [WorkNotifyWords.layer(cell.from), WorkNotifyWords.changed(cell, level: level)].compactMap { $0 }

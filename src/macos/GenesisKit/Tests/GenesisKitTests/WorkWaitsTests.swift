@@ -673,6 +673,19 @@ extension WorkWaitsTests {
         first.close()
         XCTAssertEqual(WorkCreateSheet.opening(WorkNewItem(project: "App"), kept: drafts.createDraft).item.title,
                        "Fix the login", "the next opening starts from the kept words")
+        let kept = WorkCreateDraft(item: WorkNewItem(title: "Fix the login", project: "App", parent: "w_kept0001"),
+                                   parentTitle: "Kept parent")
+        let elsewhere = WorkCreateSheet.opening(WorkNewItem(project: "Other"), kept: kept)
+        XCTAssertEqual(elsewhere.item.title, "Fix the login", "another project keeps the typed words")
+        XCTAssertEqual(elsewhere.item.project, "Other", "the sheet's own project wins over the kept one")
+        XCTAssertNil(elsewhere.item.parent, "a kept parent never crosses into another project")
+        XCTAssertNil(elsewhere.parentTitle)
+        let same = WorkCreateSheet.opening(WorkNewItem(project: "App"), kept: kept)
+        XCTAssertEqual(same.item.parent, "w_kept0001", "the same project with no parent keeps the kept parent")
+        XCTAssertEqual(same.parentTitle, "Kept parent")
+        let under = WorkCreateSheet.opening(WorkNewItem(project: "App", parent: "w_page0001"), kept: kept)
+        XCTAssertEqual(under.item.parent, "w_page0001", "a sheet opened under a parent keeps that parent")
+        XCTAssertNil(under.parentTitle)
 
         FrameProbe.reset()
         FrameProbe.enabled = true

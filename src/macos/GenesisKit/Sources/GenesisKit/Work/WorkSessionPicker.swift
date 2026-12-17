@@ -352,7 +352,7 @@ private struct WorkSessionHint: View {
     var body: some View {
         TimelineView(.everyMinute) { context in
             Text(verbatim: [project, lastAt.map {
-                "active " + WorkDateWords.relative($0, isDay: false, now: context.date, calendar: .current)
+                "active " + WorkDateWords.relative($0, isDay: false, now: context.date, calendar: .work)
             }].compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle)

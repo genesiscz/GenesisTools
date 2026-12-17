@@ -1024,11 +1024,11 @@ private struct WorkInspectorHistory: View {
         let shown = Array(sorted.prefix(Self.shownRows))
         let rest = Array(sorted.dropFirst(Self.shownRows))
         VStack(alignment: .leading, spacing: 14) {
-            days(WorkHistoryDay.group(shown, calendar: .current), continuing: nil)
+            days(WorkHistoryDay.group(shown, calendar: .work), continuing: nil)
             if !rest.isEmpty {
                 GenDisclosure(isExpanded: $expanded, identifier: "work.detail.history.more", accessibilityTitle: "All history") {
                     VStack(alignment: .leading, spacing: 14) {
-                        days(WorkHistoryDay.group(rest, calendar: .current), continuing: shown.last?.ts)
+                        days(WorkHistoryDay.group(rest, calendar: .work), continuing: shown.last?.ts)
                     }
                 } label: { Text(expanded ? "Show less" : "Show all history (\(events.count))").font(.callout) }
             }
@@ -1039,7 +1039,7 @@ private struct WorkInspectorHistory: View {
     private func days(_ groups: [WorkHistoryDay], continuing: Date?) -> some View {
         ForEach(groups) { group in
             VStack(alignment: .leading, spacing: 10) {
-                if continuing.map({ Calendar.current.isDate($0, inSameDayAs: group.day) }) != true {
+                if continuing.map({ Calendar.work.isDate($0, inSameDayAs: group.day) }) != true {
                     WorkHistoryHeading(day: group.day)
                 }
                 ForEach(group.events) { event in
@@ -1060,7 +1060,7 @@ private struct WorkHistoryHeading: View {
 
     var body: some View {
         TimelineView(WorkTimeSchedule(minutely: false)) { context in
-            Text(verbatim: WorkDateWords.dayHeading(day, now: context.date, calendar: .current))
+            Text(verbatim: WorkDateWords.dayHeading(day, now: context.date, calendar: .work))
         }
         .font(.system(size: 11, weight: .semibold))
         .foregroundStyle(.secondary)
@@ -1118,14 +1118,14 @@ private struct WorkHistoryClock: View {
     let setting: WorkHistoryTime
 
     var body: some View {
-        let minutely = setting == .relative && Calendar.current.isDateInToday(date)
+        let minutely = setting == .relative && Calendar.work.isDateInToday(date)
         TimelineView(WorkTimeSchedule(minutely: minutely)) { context in
             Text(verbatim: WorkDateWords.historyTime(date, setting: setting, underHeading: true, now: context.date,
-                                                     calendar: .current))
+                                                     calendar: .work))
                 .monospacedDigit()
                 .lineLimit(1)
                 .fixedSize()
-                .instantTooltip(WorkHistoryDay.exact(date, now: context.date, calendar: .current))
+                .instantTooltip(WorkHistoryDay.exact(date, now: context.date, calendar: .work))
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)

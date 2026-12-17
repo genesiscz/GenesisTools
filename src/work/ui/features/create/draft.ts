@@ -246,16 +246,22 @@ export function parseKeptCreate(raw: string | null, base: CreateDraft): KeptCrea
     const words = (name: (typeof TYPED_FIELDS)[number] | "project"): string => textOf(field(name)) ?? base[name];
     const optional = (name: "parent" | "for" | "start" | "due" | "state" | "after"): string | undefined =>
         textOf(field(name)) ?? base[name];
+    // The place the dialog opens for wins over the kept one, as the native sheet's `opening`: a dialog opened in another
+    // project keeps the typed words but takes its project and parent from `base`, so Create never files them where the
+    // person no longer looks. The kept parent stays only in the same project when `base` names none.
+    const keptProject = words("project");
+    const project = base.project === "" ? keptProject : base.project;
+    const parent = keptProject === project ? (base.parent ?? textOf(field("parent"))) : base.parent;
     const type = field("type");
     const severity = field("severity");
     const tags = field("tags");
     const production = field("production");
     const draft: CreateDraft = {
         ...base,
-        project: words("project"),
+        project,
         type: isItemType(type) ? type : base.type,
         text: words("text"),
-        parent: optional("parent"),
+        parent,
         severity: isSeverity(severity) ? severity : base.severity,
         tags: Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === "string") : base.tags,
         for: optional("for"),

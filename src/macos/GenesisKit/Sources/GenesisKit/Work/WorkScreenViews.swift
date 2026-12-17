@@ -118,7 +118,7 @@ public struct WorkStaleRead: Equatable, Sendable {
     }
 
     /// "The items could not be read again; this is from Dec 15, 22:18.", and the reason as a sentence of its own.
-    public func words(now: Date = Date(), calendar: Calendar = .current) -> (lead: String, detail: String?) {
+    public func words(now: Date = Date(), calendar: Calendar = .work) -> (lead: String, detail: String?) {
         let since = readAt.map {
             WorkDateWords.text(Self.iso.string(from: $0), style: "dayTime", now: now, calendar: calendar)
         } ?? "the last read"
@@ -1000,8 +1000,8 @@ public struct WorkItemsView: View, Equatable {
         /// "Snoozed until Dec 20", then "Dec 20", then the moon alone; the exact day and time are in the tooltip.
         private func snoozed(_ until: String) -> some View {
             let now = Date()
-            let day = WorkDateWords.text(until, style: "day", now: now, calendar: .current)
-            let exact = WorkDateWords.text(until, style: "dayTime", now: now, calendar: .current)
+            let day = WorkDateWords.text(until, style: "day", now: now, calendar: .work)
+            let exact = WorkDateWords.text(until, style: "dayTime", now: now, calendar: .work)
             return ViewThatFits(in: .horizontal) {
                 Label { Text(verbatim: "Snoozed until \(day)") } icon: { Image(systemName: "moon.zzz") }
                 Label { Text(verbatim: day) } icon: { Image(systemName: "moon.zzz") }
@@ -1041,7 +1041,7 @@ public struct WorkItemsView: View, Equatable {
         /// "Spotted by Claude Code, session e5f6a7b8, made Dec 14, 09:30".
         static func makerWords(_ origin: WorkRowOrigin, face: WorkSessionFace?, now: Date = Date()) -> String {
             let who = face.map { "Spotted by \($0.spoken)" } ?? origin.harness.map { "Spotted in \(harnessWords($0))" }
-            let when = origin.createdTs.map { "made \(WorkDateWords.text($0, style: "dayTime", now: now, calendar: .current))" }
+            let when = origin.createdTs.map { "made \(WorkDateWords.text($0, style: "dayTime", now: now, calendar: .work))" }
             return [who, when].compactMap { $0 }.joined(separator: ", ")
         }
 

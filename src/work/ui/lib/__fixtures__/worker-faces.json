@@ -430,6 +430,134 @@
             "tooltip": "Session c3d4e5f6-3333-4333-8333-333333333333"
         },
         {
+            "name": "a row's label that two sessions share",
+            "who": "claude-code d4e5f6a7",
+            "sessions": [
+                {
+                    "sessionId": "d4e5f6a7-4444-4444-8444-444444444444",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Plant the beds",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "d4e5f6a7-5555-4555-8555-555555555555",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Water the beds",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "s-plain",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": "Prune the hedge",
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "session",
+                "text": "Claude Code d4e5f6a7",
+                "label": "claude-code d4e5f6a7",
+                "harness": "claude-code",
+                "harnessLabel": "Claude Code",
+                "shortId": "d4e5f6a7",
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "Claude Code\nSession d4e5f6a7 (the whole id is not known here)"
+        },
+        {
+            "name": "a session id that is no UUID, known to the read",
+            "who": "s-plain",
+            "sessions": [
+                {
+                    "sessionId": "d4e5f6a7-4444-4444-8444-444444444444",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Plant the beds",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "d4e5f6a7-5555-4555-8555-555555555555",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Water the beds",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "s-plain",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": "Prune the hedge",
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "session",
+                "text": "Codex s-plain",
+                "label": "codex s-plain",
+                "harness": "codex",
+                "harnessLabel": "Codex",
+                "shortId": "s-plain",
+                "sessionId": "s-plain",
+                "title": "Prune the hedge",
+                "model": "gpt-5",
+                "project": "Orchard",
+                "live": false,
+                "lastAt": "2026-12-01T08:05:00.000Z"
+            },
+            "tooltip": "Prune the hedge\nSession s-plain\nCodex\nProject Orchard\nModel gpt-5\nNo live place answers for it"
+        },
+        {
             "name": "a person",
             "who": "dana",
             "sessions": [
