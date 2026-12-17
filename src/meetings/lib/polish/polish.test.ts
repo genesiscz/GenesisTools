@@ -822,6 +822,9 @@ describe("authorless document", () => {
     const start = "2028-04-12T12:00:00.000Z";
     const record = meetingRecordSchema.parse({
         id: "warehouse-exercise",
+        speakers: {
+            assignments: [{ id: "a1", label: "Speaker 1", fromSec: 9, toSec: 12, person: "Alice Example", at: start }],
+        },
         title: "Warehouse exercise",
         project: "warehouse",
         start,
@@ -863,13 +866,52 @@ describe("authorless document", () => {
             entries: [
                 { speaker: "Alice Example", startSec: 1, text: "We decided not to run the full export." },
                 { speaker: "Speaker 2", startSec: 4, text: "We agreed to check the metrics. Who can do it?" },
-                { speaker: "Alice Example", startSec: 9, text: "I will test 24 retries by 2028-04-20 in the sandbox." },
+                {
+                    speaker: "Alice Example",
+                    band: "confirmed",
+                    startSec: 9,
+                    text: "I will test 24 retries by 2028-04-20 in the sandbox.",
+                },
                 { speaker: "Alice Example", startSec: 13, text: "QueueRetry.v2 uses SUM, not the English word sum." },
                 { speaker: "Speaker 2", startSec: 13.2, text: "We should ask about staging." },
                 { speaker: "Alice Example", band: "guess", startSec: 16, text: "Pošlu údaje do skladu." },
             ],
         },
     } as const satisfies AutomaticPolishInput;
+
+    test("a roster match or an automatic label can never assign a promise", () => {
+        const name = "Alice Example";
+        const text = "I will call the warehouse.";
+        const entry = { speaker: name, startSec: 9, text };
+        const proposed = { ...entry, band: "applied", suggestedSpeaker: name } as const;
+        const document = buildAutomaticPolished({
+            ...input,
+            transcript: {
+                ...input.transcript,
+                entries: [
+                    entry,
+                    proposed,
+                    { ...proposed, startSec: 11 },
+                    { ...proposed, startSec: 12, questioned: true },
+                    { ...entry, band: "confirmed" },
+                    { ...entry, startSec: 15, band: "confirmed" },
+                ],
+            },
+            disputed: [{ fromSec: 10, toSec: 12 }],
+        });
+        expect(document.claims.filter((c) => c.kind === "action").map((c) => c.owner)).toEqual([
+            null,
+            null,
+            null,
+            null,
+            name,
+            null,
+        ]);
+        const transcript = document.markdown.split("## Transcript")[1]!;
+        expect(transcript.match(/\*\*Alice Example\*\* · automatic/g)).toHaveLength(1);
+        expect(transcript.match(/\*\*Unknown speaker\*\*/g)).toHaveLength(4);
+        expect(transcript.match(/I will call the warehouse/g)).toHaveLength(6);
+    });
 
     test("a clearly stated promise within a longer Czech or Slovak turn retains its own quote and source", () => {
         const claimsFor = (text: string) =>
@@ -892,7 +934,7 @@ describe("authorless document", () => {
                 ...input.transcript,
                 entries: [
                     { speaker: "Alice Example", startSec: 9, endSec: 11, text: "I will send it." },
-                    { speaker: "Alice Example", startSec: 12, endSec: 13, text: "I will call." },
+                    { speaker: "Alice Example", band: "confirmed", startSec: 12, endSec: 13, text: "I will call." },
                 ],
             },
         });
