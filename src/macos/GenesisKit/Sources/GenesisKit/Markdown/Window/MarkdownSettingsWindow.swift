@@ -258,7 +258,7 @@ struct MarkdownTabSettingsCard: View {
             }
             Divider()
             NativeSettingsToggle("Draw the next tab ahead",
-                                 detail: configuration.keptPages > 0 ? "The tab that ⌘W shows next is drawn out of sight, so the close shows it at once." : "Needs Keep pages of recent tabs.",
+                                 detail: configuration.keptPages > 0 ? "The tab that ⌘W shows next, and a tab the pointer rests on, are drawn out of sight, so the close or the click shows them at once. On by default." : "Needs Keep pages of recent tabs.",
                                  identifier: "markdown.settings.prewarmNextTab", isOn: $configuration.prewarmNextTab)
                 .disabled(configuration.keptPages == 0)
         }
