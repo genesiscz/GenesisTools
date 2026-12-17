@@ -368,6 +368,10 @@ describe("composeHandoff", () => {
         expect(selectRange(session(), { from: 1, to: 1 })).toEqual({ start: 0, end: 2, prompts: [0] });
         expect(() => selectRange(session(), { from: 5, to: 9 })).toThrow(HandoffRangeError);
         expect(() => selectRange(session(), { last: 0 })).toThrow(HandoffRangeError);
+        // A window with no prompt (the newest turns of a long session) rejects an invalid range the same way.
+        const noPrompt = session().filter((turn) => turn.role !== "user");
+        expect(() => selectRange(noPrompt, { from: 5, to: 2 }, 400)).toThrow(HandoffRangeError);
+        expect(() => selectRange(noPrompt, { last: 0 }, 400)).toThrow(HandoffRangeError);
     });
 
     test("a window that handoffWindowHolds accepts composes the whole session's draft", () => {
