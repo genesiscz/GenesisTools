@@ -342,7 +342,15 @@ export class SocketMeetingsClient implements MeetingsClient {
         }
 
         try {
-            return await this.client.call<MeetingsResult<M>>(method, params, options);
+            // The generic socket deadline expires before the service's first progress beat.
+            // A late decision may already be durable. Keep waiting for its Undo token.
+            const waitForReceipt =
+                (method === "decision.apply" || method === "decision.revert") && options.timeoutMs === undefined;
+            return await this.client.call<MeetingsResult<M>>(
+                method,
+                params,
+                waitForReceipt ? { ...options, timeoutMs: 4 * MEETINGS_CALL_BEAT_MS } : options
+            );
         } catch (error) {
             // The connection went (the service stopped for a code change between the hello and this call): a read
             // answers in this process, as it would have with no service. A write may have reached it, so it throws.
