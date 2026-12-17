@@ -4,6 +4,11 @@ import { MeetingsConflictError } from "./conflict";
 
 const isoTime = z.string().min(1);
 
+/** Some call clients emit participant-shaped rows for controls. A control is never a speaker. */
+export function isRosterControl(value: string): boolean {
+    return /^has control of production tools$/iu.test(value.trim().replace(/\s+/gu, " "));
+}
+
 const rosterName = z.string().trim().min(1);
 export const roomDeviceSchema = z.object({ account: rosterName, group: rosterName.optional() });
 export type RoomDevice = z.infer<typeof roomDeviceSchema>;

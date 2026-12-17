@@ -86,8 +86,16 @@ async function seats(ref: string, opts: Options): Promise<void> {
                     room: handChoice({ command, opts, name, seat: "room" }),
                     remote: handChoice({ command, opts, name, seat: "remote" }),
                 }));
-            return { ...view, saved, unresolved };
+            const empty = !suggestion.seats.room.length && !suggestion.seats.remote.length;
+            const refused =
+                write && empty && (!current || opts.replace)
+                    ? "No usable seats to save. Choose a person with --room or --remote."
+                    : undefined;
+            return { ...view, saved, unresolved, ...(refused ? { refused } : {}) };
         });
+        if (report.refused) {
+            process.exitCode = 1;
+        }
         if (format === "json") {
             const json: SeatsOutput = report;
             out.result(windowJson(json));
@@ -144,7 +152,9 @@ async function seats(ref: string, opts: Options): Promise<void> {
                 out.println(`${person.name}: ${person.room}\n  or: ${person.remote}`);
             }
         }
-        if (report.saved) {
+        if (report.refused) {
+            ui.warn(report.refused);
+        } else if (report.saved) {
             ui.ok("Saved seats.");
         } else if (report.current && opts.roomOnly) {
             ui.info("Kept the existing seats. Check the seat preview before changing occupancy.");

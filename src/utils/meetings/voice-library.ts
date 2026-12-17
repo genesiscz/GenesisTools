@@ -9,7 +9,7 @@ import { withRecoverablePathArbitrationSync } from "@genesiscz/utils/storage/fil
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 import { MeetingsConfigStore, meetingsConfigSchema, projectNameSchema } from "./config";
-import { nameKey } from "./people";
+import { isRosterControl, nameKey } from "./people";
 import { PeopleBook, type PeopleMerge, type PersonRefValue } from "./people-book";
 import { joinedAway, type MeetingRecord, MeetingStore, toJoinedSec, voiceRootMeeting } from "./record";
 
@@ -1025,6 +1025,15 @@ function modelAt(library: LibraryV2, revision: number, recorded: string | undefi
     return library.modelSince === undefined || revision >= library.modelSince ? library.model : undefined;
 }
 
+/** Validate new writes without making earlier attachments unreadable or impossible to undo. */
+function singleOwner(owner: VoiceOwner) {
+    const parsed = ownerSchema.parse(owner);
+    if (isRosterControl(parsed.name) || parsed.name.includes(",")) {
+        throw new Error("Choose one person for a voice sample. Use their name without a comma or a platform control.");
+    }
+    return parsed;
+}
+
 function insertLocked(
     library: LibraryV2,
     input: ConfirmedSampleInput,
@@ -1034,7 +1043,7 @@ function insertLocked(
     result: InsertReceipt;
 } {
     const project = projectNameSchema.parse(input.project);
-    const owner = ownerSchema.parse(input.owner);
+    const owner = singleOwner(input.owner);
     const print = voicePrintSchema.parse(input.print);
     const source = sourceSchema.parse(input.source);
     const store = new MeetingStore();
@@ -1558,7 +1567,7 @@ function correctionEdit(library: LibraryV2, action: VoiceCorrection) {
         if (!ids.size || receipt.before.length !== ids.size) {
             throw new Error("Stale voice sample selection.");
         }
-        const to = ownerSchema.parse(action.to);
+        const to = singleOwner(action.to);
         if (receipt.before.every((s) => isDeepStrictEqual(s.owner, to))) {
             throw new Error(`Voice attachment conflict: the samples already belong to ${to.name}.`);
         }
@@ -1585,7 +1594,7 @@ function correctionEdit(library: LibraryV2, action: VoiceCorrection) {
             };
             receipt.addedRefusals.push(rejection);
             if (action.kind === "move") {
-                const to = ownerSchema.parse(action.to);
+                const to = singleOwner(action.to);
                 if (sameVoiceOwner(to, first.owner)) {
                     // A move adds a wrong-person refusal for the old owner, and that refusal would also refuse the
                     // destination: a name-only owner and an owner with that name and an email are one voice owner.
