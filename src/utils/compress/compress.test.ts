@@ -56,6 +56,7 @@ import {
     parseDayLogName,
 } from "@genesiscz/utils/logger/day-logs";
 import { getCloneId } from "@genesiscz/utils/macos/apfs";
+import * as macPower from "@genesiscz/utils/macos/power";
 import { isObject } from "@genesiscz/utils/object";
 import { ripgrepBinary } from "@genesiscz/utils/ripgrep";
 import { atomicWriteIo } from "@genesiscz/utils/storage/atomic-file";
@@ -2907,20 +2908,28 @@ describe.skipIf(process.platform !== "darwin")("transparent APFS compression", (
         } finally {
             failed.mockRestore();
         }
-        const power = spyOn(Bun, "spawn").mockImplementationOnce(() =>
-            originalSpawn(["/usr/bin/printf", "Now drawing from 'Battery Power'\\n"], {
-                env: process.env,
-                stdout: "pipe",
-                stderr: "pipe",
-            })
-        );
+        // The whole reader is replaced: it asks ioreg before pmset, so a mocked first spawn never reached the answer.
+        const onBattery = spyOn(macPower, "readPowerState").mockResolvedValueOnce({
+            source: "battery",
+            batteryPercent: 40,
+        });
         try {
             const result = await applyTransparent({ candidates: [c], stale: [], writer: DITTO_WRITER });
             expect(result.skippedBattery).toBe(true);
             expect(result.files).toBe(0);
             expect(statSync(c.path).ino).toBe(c.ino);
         } finally {
-            power.mockRestore();
+            onBattery.mockRestore();
+        }
+
+        const unknown = spyOn(macPower, "readPowerState").mockResolvedValueOnce(null);
+        try {
+            await expect(applyTransparent({ candidates: [c], stale: [], writer: DITTO_WRITER })).rejects.toThrow(
+                "Could not establish power source"
+            );
+            expect(statSync(c.path).ino).toBe(c.ino);
+        } finally {
+            unknown.mockRestore();
         }
     });
 
