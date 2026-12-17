@@ -1,31 +1,37 @@
 import { realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { env } from "@genesiscz/utils/env";
+import { sha256File } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { packageStoreDir } from "@genesiscz/utils/package-store";
 import { z } from "zod";
 import type { VerifiedPcm } from "../signal/VerifiedPcm";
-import type { Diarizer } from "./Diarizer";
-import { segments, settings } from "./native-protocol";
+import type { Detection, Diarizer, TurnModels, TurnRequest } from "./Diarizer";
+import { frameModelDigest, groupingMethod, segments, settings } from "./native-protocol";
 import { capturedTurns, type TurnResult } from "./turns";
+import { windowGeometry } from "./WindowedTurns";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const receipt = z.object({
     segments,
+    grouping: groupingMethod,
+    origin: z.number().int().nonnegative(),
+    nativeDigest: digest,
+    clipped: z.number().int().nonnegative().max(10000),
+    frames: z
+        .object({
+            runtime: z.string().min(1),
+            warnings: z
+                .array(z.object({ fromSample: z.number().int().nonnegative(), toSample: z.number().int().positive() }))
+                .max(5000),
+        })
+        .optional(),
     version: z.string().min(1),
     embeddingDigest: digest,
     segmentationDigest: digest,
     pcmDigest: digest,
 });
-export interface SherpaRequest {
-    readonly pcm: VerifiedPcm;
-    readonly models: { readonly segmentation: string; readonly embedding: string };
-    readonly timeoutMs: number;
-    readonly signal?: AbortSignal;
-}
-
-export type SherpaResult = TurnResult & {
-    runtime?: { version: string; embeddingDigest: string; segmentationDigest: string; settings: typeof settings };
-    child?: { pid: number; cpuMicros?: number; maxRSS?: number; exit: number };
-};
+type NativeRequest = Omit<TurnRequest, "lines">;
 
 export function nativeSegments(pcm: VerifiedPcm, raw: unknown): TurnResult {
     const parsed = segments.safeParse(raw);
@@ -56,9 +62,20 @@ function modelPath(file: string) {
     return actual;
 }
 
-function readOnlyPolicy(segmentation: string, embedding: string) {
+function readOnlyPolicy(segmentation: string, embedding: string, frameCheck: boolean) {
     const root = resolve(import.meta.dir, "../../../../../");
     const quote = (file: string) => SafeJSON.stringify(realpathSync(file));
+    const packages = frameCheck
+        ? ["onnxruntime-common", "onnxruntime-node"]
+              .map((pkg) => {
+                  const dir = join(realpathSync(packageStoreDir()), "node_modules", pkg);
+                  if (realpathSync(dir) !== dir) {
+                      throw new Error("Unexpected runtime package location");
+                  }
+                  return `(subpath ${quote(dir)})`;
+              })
+              .join(" ")
+        : "";
     return `(version 1)
         (allow default)
         (deny network*) (deny process-fork) (deny file-write*)
@@ -66,6 +83,7 @@ function readOnlyPolicy(segmentation: string, embedding: string) {
         (deny file-read-data)
         (allow file-read-data (vnode-type DIRECTORY)
             (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/dev") (subpath "/private/etc")
+            ${packages}
             (literal ${quote(process.execPath)}) (literal ${quote(segmentation)}) (literal ${quote(embedding)})
             (subpath ${quote(join(root, "src"))}) (subpath ${quote(join(root, "node_modules"))})
             (literal ${quote(join(root, "package.json"))}) (literal ${quote(join(root, "tsconfig.json"))}))`;
@@ -73,8 +91,19 @@ function readOnlyPolicy(segmentation: string, embedding: string) {
 
 /** One bounded, independently decoded 16 kHz route per process. Never call the model provisioning helper. */
 export class SherpaDiarizer implements Diarizer {
+    readonly id: string = "sherpa";
     readonly needsProjection = true;
-    async detect({ pcm, models, signal, timeoutMs }: SherpaRequest): Promise<SherpaResult> {
+    protected readonly grouping: z.infer<typeof groupingMethod> = "native";
+
+    protected embeddingFile(models: TurnModels): string | undefined {
+        return models.embedding;
+    }
+
+    protected acceptsEmbedding(_digest: string): boolean {
+        return true;
+    }
+
+    async detect({ pcm, models, signal, timeoutMs }: NativeRequest): Promise<Detection> {
         if (signal?.aborted) {
             return { kind: "cancelled", reason: "aborted" };
         }
@@ -94,13 +123,26 @@ export class SherpaDiarizer implements Diarizer {
         let stage = "missing local models";
         try {
             const segmentation = modelPath(models.segmentation);
-            const embedding = modelPath(models.embedding);
-            stage = "native worker unavailable";
+            const requested = this.embeddingFile(models);
+            if (!requested) {
+                return { kind: "unavailable", reason: "missing local embedding model" };
+            }
+            const embedding = modelPath(requested);
+            const expectedEmbedding = sha256File(embedding);
+            if (!this.acceptsEmbedding(expectedEmbedding)) {
+                return { kind: "unavailable", reason: "incompatible embedding model" };
+            }
+            const expectedSegmentation = sha256File(segmentation);
+            const frameCheck = this.grouping === "frame-aware";
+            if (frameCheck && expectedSegmentation !== frameModelDigest) {
+                return { kind: "unavailable", reason: "incompatible frame model" };
+            }
+            stage = frameCheck ? "frame runtime or native worker unavailable" : "native worker unavailable";
             const proc = Bun.spawn(
                 [
                     "/usr/bin/sandbox-exec",
                     "-p",
-                    readOnlyPolicy(segmentation, embedding),
+                    readOnlyPolicy(segmentation, embedding, frameCheck),
                     process.execPath,
                     "--no-install",
                     "--no-env-file",
@@ -109,11 +151,14 @@ export class SherpaDiarizer implements Diarizer {
                     String(Math.max(1, Math.round(deadline - performance.now()))),
                     segmentation,
                     embedding,
+                    this.grouping,
+                    String(pcm.address.fromSample),
                 ],
                 {
                     cwd: import.meta.dir,
                     env: {
                         HOME: "/var/empty",
+                        ...(frameCheck ? { GENESIS_TOOLS_HOME: env.tools.getHome() } : {}),
                         TMPDIR: "/var/empty",
                         BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
                         OMP_NUM_THREADS: "1",
@@ -145,14 +190,48 @@ export class SherpaDiarizer implements Diarizer {
 
                 stage = "invalid worker response";
                 const result = receipt.safeParse(SafeJSON.parse(wire, { strict: true }));
-                if (!result.success || result.data.pcmDigest !== pcm.address.pcmDigest) {
+                if (
+                    !result.success ||
+                    result.data.pcmDigest !== pcm.address.pcmDigest ||
+                    result.data.grouping !== this.grouping ||
+                    result.data.origin !== pcm.address.fromSample ||
+                    Boolean(result.data.frames) !== frameCheck ||
+                    result.data.embeddingDigest !== expectedEmbedding ||
+                    result.data.segmentationDigest !== expectedSegmentation
+                ) {
                     return { kind: "unavailable", reason: stage, child };
                 }
 
-                const { segments, version, embeddingDigest, segmentationDigest } = result.data;
+                const { segments, nativeDigest, version, embeddingDigest, segmentationDigest, frames } = result.data;
+                const origin = pcm.address.fromSample;
+                let end = 0;
+                const overlapWarnings = frames?.warnings.map((span) => {
+                    if (
+                        span.fromSample < end ||
+                        span.fromSample >= span.toSample ||
+                        origin + span.toSample > pcm.address.toSample
+                    ) {
+                        throw new Error("Invalid frame clock");
+                    }
+                    end = span.toSample;
+                    return Object.freeze({ fromSample: origin + span.fromSample, toSample: origin + span.toSample });
+                });
                 return {
                     ...nativeSegments(pcm, segments),
-                    runtime: { version, embeddingDigest, segmentationDigest, settings },
+                    ...(result.data.clipped ? { clippedEnds: result.data.clipped } : {}),
+                    ...(overlapWarnings ? { overlapWarnings: Object.freeze(overlapWarnings) } : {}),
+                    runtime: {
+                        backend: this.id,
+                        nativeDigest,
+                        version,
+                        embeddingDigest,
+                        segmentationDigest,
+                        settings: {
+                            ...settings,
+                            ...(frames ? { frameRuntime: frames.runtime } : {}),
+                            ...(this.grouping === "windowed" ? { windowGeometry, origin } : {}),
+                        },
+                    },
                     child,
                 };
             } finally {
@@ -169,6 +248,6 @@ export class SherpaDiarizer implements Diarizer {
     }
 }
 
-export function sherpaTurns(request: SherpaRequest) {
+export function sherpaTurns(request: NativeRequest) {
     return new SherpaDiarizer().detect(request);
 }

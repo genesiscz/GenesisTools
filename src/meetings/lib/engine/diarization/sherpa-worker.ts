@@ -1,9 +1,20 @@
 import { createRequire } from "node:module";
 import { parentPort, Worker, workerData } from "node:worker_threads";
+import { createSpeakerEmbedder } from "@genesiscz/utils/ai/local/runtimes/sherpa/speaker-embedding";
 import { sha256File } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { pcmDigest } from "../signal/VerifiedPcm";
-import { boundNativeTail, segments as segmentSchema, settings } from "./native-protocol";
+import { acousticDigest, pcmDigest } from "../signal/VerifiedPcm";
+import { ConstrainedGrouping } from "./ConstrainedGrouping";
+import {
+    boundNativeTail,
+    frameModelDigest,
+    groupingMethod,
+    localTurns,
+    segments as segmentSchema,
+    settings,
+} from "./native-protocol";
+
+import { WindowedTurns } from "./WindowedTurns";
 
 interface NativeModule {
     OfflineSpeakerDiarization: new (
@@ -28,11 +39,15 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     setInterval(check, 250);
     parentPort.postMessage("ready");
 } else if (import.meta.main) {
-    const [parent, remainingMs, segmentation, embedding] = process.argv.slice(2);
+    const [parent, deadline, segmentation, embedding, method, from] = process.argv.slice(2);
+    const origin = Number(from);
+    const grouping = groupingMethod.parse(method);
     const parentPid = Number(parent);
     if (
         process.ppid !== parentPid ||
         parentPid <= 1 ||
+        !Number.isSafeInteger(origin) ||
+        origin < 0 ||
         !segmentation ||
         !embedding ||
         !Number.isSafeInteger(Number(remainingMs))
@@ -71,11 +86,69 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     }
 
     const digest = pcmDigest(samples);
-    // A segment past the last sample would make the parent refuse every turn of the clip.
-    const segments = boundNativeTail(segmentSchema.parse(diarizer.process(samples)), samples.length);
+    let clipped = 0;
+    const detect = (audio: Float32Array) => {
+        const bounded = boundNativeTail(segmentSchema.parse(diarizer.process(audio)), audio.length, segmentationDigest);
+        clipped += bounded.clipped;
+        return bounded.bounded;
+    };
+    const segments =
+        grouping === "windowed"
+            ? new WindowedTurns()
+                  .detect(samples, origin, (block) => localTurns(detect(block)))
+                  .map((turn) => ({
+                      start: turn.fromSample / 16000,
+                      end: turn.toSample / 16000,
+                      speaker: Number(turn.group),
+                  }))
+            : detect(samples);
+    const turns = localTurns(segments);
+    const nativeDigest = acousticDigest(turns);
+    if (grouping === "constrained" && turns.length) {
+        const encoder = createSpeakerEmbedder({ modelFile: embedding, threads: 1 });
+        const grouped = new ConstrainedGrouping().regroup({
+            samples,
+            turns,
+            embed(audio) {
+                const result = encoder.embed(audio);
+                return "embedding" in result ? result.embedding : undefined;
+            },
+        });
+        if (grouped.length !== segments.length || sha256File(embedding) !== embeddingDigest) {
+            throw new Error("Invalid grouping input or output");
+        }
+        // The grouping implementation has no authority over timing or coverage.
+        for (const [i, segment] of segments.entries()) {
+            segment.speaker = Number(grouped[i]!.group);
+        }
+    }
+
+    const frames = grouping === "frame-aware" ? await readOverlapFrames() : undefined;
+    async function readOverlapFrames() {
+        if (segmentationDigest !== frameModelDigest) {
+            throw new Error("Unsupported segmentation model");
+        }
+        const { runFrameModel } = await import("./run-frame-model");
+        const observation = await runFrameModel(segmentation, samples);
+        if (sha256File(segmentation) !== segmentationDigest || pcmDigest(samples) !== digest) {
+            throw new Error("Frame inputs changed");
+        }
+        return observation;
+    }
 
     // Private parent/worker protocol. Never forward diagnostics, paths or PCM.
-    const wire = SafeJSON.stringify({ segments, version, segmentationDigest, embeddingDigest, pcmDigest: digest });
+    const wire = SafeJSON.stringify({
+        segments,
+        grouping,
+        origin,
+        nativeDigest,
+        frames,
+        clipped,
+        version,
+        segmentationDigest,
+        embeddingDigest,
+        pcmDigest: digest,
+    });
     if (wire.length > 1024 * 1024) {
         throw new Error("Oversized diarizer result");
     }

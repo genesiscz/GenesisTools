@@ -1,0 +1,65 @@
+import type { VoiceSamplingInput } from "../sampling/VoiceSampler";
+import { acousticDigest, containsSamples, type PhysicalSpan, type VerifiedPcm } from "../signal/VerifiedPcm";
+import type { Diarizer, TurnRequest } from "./Diarizer";
+import type { TurnResult } from "./turns";
+
+/** Projection and sampling consume one successful detection on exactly one physical route. */
+export class DetectedRoute {
+    private readonly digest: string;
+
+    private constructor(
+        readonly backend: string,
+        private readonly pcm: VerifiedPcm,
+        readonly result: Extract<TurnResult, { kind: "ok" }>,
+        readonly overlapWarnings: readonly PhysicalSpan[]
+    ) {
+        this.digest = acousticDigest(["detected-route/1", backend, pcm.address, result.turns]);
+    }
+
+    static async detect(diarizer: Diarizer, request: TurnRequest, signal?: AbortSignal) {
+        const signals = [signal, request.signal].filter((s): s is AbortSignal => s !== undefined);
+        const result = await diarizer.detect({ ...request, signal: AbortSignal.any(signals) });
+        if (result.kind !== "ok") {
+            throw new Error(`Turn comparison unavailable: ${result.reason}`);
+        }
+        if (
+            result.pcmDigest !== request.pcm.address.pcmDigest ||
+            (result.runtime && result.runtime.backend !== diarizer.id)
+        ) {
+            throw new Error("Turn detection does not match the selected signal or backend");
+        }
+
+        let end = request.pcm.address.fromSample;
+        const warnings = (result.overlapWarnings ?? []).map((span) => {
+            if (!containsSamples(request.pcm.address, span) || span.fromSample < end) {
+                throw new Error("Unordered or out-of-route overlap warning");
+            }
+
+            end = span.toSample;
+            return Object.freeze({ fromSample: span.fromSample, toSample: span.toSample });
+        });
+        return new DetectedRoute(diarizer.id, request.pcm, Object.freeze(result), Object.freeze(warnings));
+    }
+
+    bind(input: VoiceSamplingInput): VoiceSamplingInput {
+        if (!Bun.deepEquals(this.pcm.address, input.pcm.address)) {
+            throw new Error("Voice sampling and detection require the same physical route");
+        }
+        if (input.targetGroup !== undefined) {
+            throw new Error("Cannot transfer a target group between independent detections");
+        }
+
+        const extra = this.overlapWarnings.map((span) => ({ ...span, kind: "overlap" as const }));
+        const masks = extra.length
+            ? acousticDigest(["overlap-warnings/1", this.digest, input.upstream.masks, extra])
+            : input.upstream.masks;
+        // Anonymous activity has no independently verified overlap mask or mapping to a person.
+        return {
+            ...input,
+            anonymousOnly: true,
+            turns: this.result.turns,
+            masks: extra.length ? [...input.masks, ...extra] : input.masks,
+            upstream: { ...input.upstream, turns: this.digest, masks },
+        };
+    }
+}
