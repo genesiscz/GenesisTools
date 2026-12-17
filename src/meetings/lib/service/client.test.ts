@@ -313,3 +313,97 @@ describe("meetings clients", () => {
         expect(await heard.next()).toEqual({ method: "people.changed", params: {} });
     });
 });
+
+test("private inference routes authenticate every operation, enforce byte leases and keep content off the host ledger", async () => {
+    const { ComputeExchange } = await import("../compute/exchange");
+    const { ComputeHost } = await import("../compute/jobs");
+    const { openLedger } = await import("../compute/ledger");
+    const { Database } = await import("bun:sqlite");
+    const { fixtureProfile, fixturePcm, fixtureWorker, fixturePrincipal } = await import("../testing/compute");
+    const { audioJob, encode } = await import("../compute/contract");
+    using db = new Database(":memory:");
+    using host = new ComputeHost({ ledger: openLedger(db), workers: [fixtureWorker] });
+    const exchange = new ComputeExchange({
+        host,
+        secret: crypto.getRandomValues(new Uint8Array(32)),
+        authenticate: fixturePrincipal,
+    });
+    const job = audioJob(fixturePcm(), fixtureProfile.id);
+    const base = `https://compute.invalid/v1/jobs/${job.submission.intent}`;
+    const request = (url: string, options: RequestInit = {}, user = "owner") =>
+        exchange.handle(new Request(base + url, { ...options, headers: { authorization: user, ...options.headers } }));
+    const put = { method: "PUT", body: encode(job.submission), headers: { "content-type": "application/json" } };
+    const created = await request("", put);
+    expect(created.status).toBe(201);
+    const status = await created.json();
+    expect(status.owner).toBeUndefined();
+    expect((await request("", put)).status).toBe(200);
+    expect((await request("", { ...put, body: encode({ ...job.submission, project: "PRIVATE" }) })).status).toBe(400);
+    expect((await request("", { ...put, body: encode({ ...job.submission, sha256: "c".repeat(64) }) })).status).toBe(
+        409
+    );
+    for (const [url, method] of [
+        ["", "GET"],
+        ["/events", "GET"],
+        ["/result", "GET"],
+        ["", "DELETE"],
+        ["/input", "PUT"],
+    ] as const) {
+        for (const who of ["other", "neighbor", "revoked", "expired"]) {
+            expect((await request(url, { method }, who)).status).toBe(who === "expired" ? 401 : 404);
+        }
+    }
+    const upload = {
+        method: "PUT",
+        headers: { "if-match": status.requestHash, "content-type": "application/octet-stream" },
+        body: Uint8Array.from(job.body),
+    };
+    expect((await request("/input", { ...upload, body: new Uint8Array(18) })).status).toBe(413);
+    expect((await request("/input", { ...upload, body: job.body.slice(0, 2) })).status).toBe(400);
+    const events = await request("/events");
+    expect((await request("/events")).status).toBe(429);
+    expect((await request("/input", upload)).status).toBe(202);
+    await host.settled();
+    const stream = await events.text();
+    expect(stream).toContain('"done"');
+    expect(stream).not.toContain("PRIVATE");
+    expect((await request("/result")).status).toBe(200);
+    expect((await request("", { method: "DELETE" })).status).toBe(200);
+    expect((await request("/result")).status).toBe(410);
+    expect(db.serialize().includes(Buffer.from("PRIVATE"))).toBeFalse();
+});
+
+test("a second process accepts only invented requests and survives a lost response", async () => {
+    const { openPipe } = await import("../testing/compute-pipe");
+    const { fixturePcm, fixtureProfile } = await import("../testing/compute");
+    const { audioJob, encode } = await import("../compute/contract");
+    await using pipe = openPipe();
+    const job = audioJob(fixturePcm(), fixtureProfile.id);
+    const url = `https://compute.invalid/v1/jobs/${job.submission.intent}`;
+    const get = () => new Request(url, { headers: { authorization: "owner" } });
+    await pipe.exchange(
+        new Request(get(), {
+            method: "PUT",
+            body: encode(job.submission),
+            headers: { authorization: "owner", "content-type": "application/json" },
+        })
+    );
+    const status = await (await pipe.exchange(get())).json();
+    expect(status.status.state).toBe("awaiting");
+    await pipe.exchange(
+        new Request(`${url}/input`, {
+            method: "PUT",
+            body: Uint8Array.from(job.body),
+            headers: {
+                authorization: "owner",
+                "content-type": "application/octet-stream",
+                "if-match": status.requestHash,
+            },
+        })
+    );
+    expect((await (await pipe.exchange(get())).json()).status.state).toBe("done");
+    expect(
+        await (await pipe.exchange(new Request(`${url}/result`, { headers: { authorization: "neighbor" } }))).json()
+    ).toEqual({ v: 1, fault: "missing" });
+    expect(pipe.bytes).toBeGreaterThan(job.body.length);
+}, 15000);
