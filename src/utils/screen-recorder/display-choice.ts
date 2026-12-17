@@ -41,8 +41,8 @@ export interface DisplayChoice {
 
 type Applied = DisplaySelection["applied"];
 
-async function connected(recording: DisplayHost, displayId: number): Promise<DisplayInfo> {
-    const display = (await recording.recorder.displays()).find((one) => one.id === displayId);
+function connected(displays: DisplayInfo[], displayId: number): DisplayInfo {
+    const display = displays.find((one) => one.id === displayId);
 
     if (!display) {
         throw new RpcError(RPC_ERRORS.unknownDisplay, `display ${displayId} is not connected`);
@@ -60,7 +60,10 @@ export class PolicyDisplays implements DisplayChoice {
     /** The displays chosen by id over the socket; undefined while the policy decides. */
     chosen?: number[];
     private lastConnected = "";
-    /** The last display list that answered, for a piece whose listing did not. */
+    /**
+     * The last display list that answered, for a piece whose listing did not: a piece's own, or the one a display call
+     * read, so a display that `add` or `switchTo` accepted is in it.
+     */
     private lastDisplays?: DisplayInfo[];
 
     constructor(
@@ -115,9 +118,7 @@ export class PolicyDisplays implements DisplayChoice {
      */
     private async connectedDisplays(recorder: FrameRecorder): Promise<DisplayInfo[]> {
         try {
-            const displays = await recorder.displays();
-            this.lastDisplays = displays;
-            return displays;
+            return await this.listed(recorder);
         } catch (error) {
             if (!(error instanceof CaptureError) || error.kind !== "unavailable" || !this.lastDisplays) {
                 throw error;
@@ -128,16 +129,23 @@ export class PolicyDisplays implements DisplayChoice {
         }
     }
 
+    /** The connected displays, kept as the last list that answered. */
+    private async listed(recorder: FrameRecorder): Promise<DisplayInfo[]> {
+        const displays = await recorder.displays();
+        this.lastDisplays = displays;
+        return displays;
+    }
+
     async list(recording: DisplayHost): Promise<DisplayEntry[]> {
         const recordedIds = new Set(recording.displayBook.recorded?.map((display) => display.id) ?? []);
-        return (await recording.recorder.displays()).map((display) => ({
+        return (await this.listed(recording.recorder)).map((display) => ({
             ...display,
             recorded: recordedIds.has(display.id),
         }));
     }
 
     async add(recording: DisplayHost, displayId: number): Promise<DisplaySelection> {
-        const display = await connected(recording, displayId);
+        const display = connected(await this.listed(recording.recorder), displayId);
         recording.refuseWhileStopping();
 
         if (!recording.recorder.supports.parallelCaptures) {
@@ -189,7 +197,7 @@ export class PolicyDisplays implements DisplayChoice {
     }
 
     async switchTo(recording: DisplayHost, displayId: number): Promise<DisplaySelection> {
-        const display = await connected(recording, displayId);
+        const display = connected(await this.listed(recording.recorder), displayId);
         recording.refuseWhileStopping();
         const switched = await recording.switchLive(displayTarget(display));
 

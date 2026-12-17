@@ -5029,8 +5029,23 @@ describe("the meetings recorder loop", () => {
         expect(run.recorder.requests.slice(0, 5).map((request) => request.target)).toEqual(
             Array.from({ length: 5 }, () => ({ kind: "display", displayId: 1 }))
         );
-        expect(run.state.warning ?? "").not.toContain("capture failed");
+        expect(run.state.warning ?? "").not.toMatch(/capture failed/i);
         expect(run.state.stopReason).toBe("requested");
+    });
+
+    test("a display switched to after the last list is recorded when the next list does not answer", async () => {
+        const slow = new CaptureError("unavailable", "ax-tool screens did not finish: Command deadline reached.");
+        const run = await recordWith({
+            displays: [[builtIn], [builtIn, external], slow],
+            steps: ["hang", "hang"],
+            actions: [async (call) => call("displays.switch", { displayId: 4 })],
+        });
+
+        expect(run.recorder.requests.map((request) => request.target)).toEqual([
+            { kind: "display", displayId: 1 },
+            { kind: "display", displayId: 4 },
+        ]);
+        expect(run.saved?.recording?.warning ?? "").not.toMatch(/not connected/i);
     });
 
     test("every display at once, named by id; a display that leaves between pieces leaves without an error", async () => {
