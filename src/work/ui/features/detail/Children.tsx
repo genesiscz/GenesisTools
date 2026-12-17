@@ -47,6 +47,8 @@ import { ItemLine } from "./parts";
 const DRAG_TYPE = "application/x-work-ref";
 /** Every level below the item: the store's own most. */
 const TREE_DEPTH = 32;
+/** The outline's `depth` counts the item itself, so the levels below it are one fewer. */
+const LEVELS_BELOW = TREE_DEPTH - 1;
 /** From this many items below it, the block has a find. */
 const FIND_FROM = 10;
 /** The rows a person opened or folded by hand, per item, while the tab lives: a way back to the item finds them. */
@@ -500,7 +502,7 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
             )}
             {outline.data?.deeper === true && (
                 <p className="m-0 text-xs text-muted-foreground">
-                    The tree stops {TREE_DEPTH} levels below the item. The items deeper down are not shown here.
+                    The tree stops {LEVELS_BELOW} levels below the item. The items deeper down are not shown here.
                 </p>
             )}
             <InlineError error={move.error} onRetry={retryOf(move)} typed={false} />
