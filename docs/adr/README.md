@@ -120,6 +120,7 @@ Benchmark `scripts/benchmarks/meetings/speaker-precision.ts`.
 | 0066 | [Verify a substituted operation through independent readers](0066-meetings-comparison.md) | Accepted | 2026-12-16 | Comparison and promotion |
 | 0067 | [Keep portable inference separate from meeting authority](0067-meetings-local-inference.md) | Accepted | 2026-12-16 | Local process boundary |
 | 0068 | [Keep anonymous turns separate from a speaker decision](0068-meetings-anonymous-turns.md) | Accepted | 2026-12-17 | Speaker grouping and sampling |
+| 0069 | [Keep inference retries separate from meeting publication](0069-meetings-inference-recovery.md) | Accepted | 2026-12-17 | Private placement comparison |
 
 ## Pairing and publishing
 
