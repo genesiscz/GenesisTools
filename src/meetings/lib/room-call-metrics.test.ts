@@ -1092,3 +1092,34 @@ test("a private history arm cannot borrow a later sample, target family or score
         stage({ ...bank, rejected: [{ at: target.start, source, token: "t2", reason: "bad-audio" }] })
     ).toThrow();
 });
+
+test("whole-recording comparisons change one binding only and refuse ordinary homes and non-automatic calls", async () => {
+    const { trialMode } = await import("../../../scripts/benchmarks/meetings/whole-variants");
+    const { modes } = await import("./engine/modes");
+    const { finishParamsSchema } = await import("./finish");
+    const choose = (variant: string, root = "/private/tmp/meeting-replay-abcde") =>
+        trialMode({ variant, scratch: root, mode: "automatic", captured: true });
+    const trial = choose("clean-interior");
+    expect(trial?.parts).toEqual({ ...modes.automatic.parts, sample: "clean-interior" });
+    expect(Object.isFrozen(trial?.parts)).toBe(true);
+    expect(modes.automatic.parts.sample).toBe("exclusive-turn");
+    expect(choose("no-screen")?.parts).toEqual({ ...modes.automatic.parts, observe: "metadata-only" });
+    expect(() => choose("toString")).toThrow();
+    expect(() => choose("clean-interior", "/ordinary-home")).toThrow();
+    for (const mode of ["three-pass", "legacy", "guarded"] as const) {
+        expect(() =>
+            trialMode({ variant: "clean-interior", scratch: "/private/tmp/meeting-replay-abcde", mode, captured: true })
+        ).toThrow();
+    }
+    expect(() =>
+        trialMode({
+            variant: "bounded-window",
+            scratch: "/private/tmp/meeting-replay-abcde",
+            mode: "automatic",
+            captured: false,
+        })
+    ).toThrow();
+    expect(finishParamsSchema.safeParse({ ref: "fixture", intent: "repeat", variant: "clean-interior" }).success).toBe(
+        false
+    );
+});
