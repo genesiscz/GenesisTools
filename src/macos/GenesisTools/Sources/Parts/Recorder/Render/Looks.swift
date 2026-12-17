@@ -72,7 +72,9 @@ enum Looks {
         let box = CGRect(x: min(tail.x, head.x), y: min(tail.y, head.y), width: abs(head.x - tail.x), height: abs(head.y - tail.y))
             .insetBy(dx: -pad, dy: -pad).integral
             .intersection(CGRect(origin: .zero, size: extent.size))
-        guard box.width >= 2, box.height >= 2, opacity > 0.001 else { return image }
+        // An infinite extent or a shape point far outside the frame made `Int(box.width)` trap in renderShape
+        // (the recorder face crashed three times on 2026-12-15 once an HDR movie's frames read after its first GOP).
+        guard box.width >= 2, box.height >= 2, box.width < 32_768, box.height < 32_768, opacity > 0.001 else { return image }
         let key = "\(shape.id) \(shape.kind) \(shape.x1) \(shape.y1) \(shape.x2) \(shape.y2) \(shape.color) \(shape.width) \(extent.size)" as NSString
         let complete = drawn >= 0.999
         var picture = complete ? shapeCache.object(forKey: key) : nil

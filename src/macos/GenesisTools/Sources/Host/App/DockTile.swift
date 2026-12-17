@@ -111,6 +111,11 @@ package enum DockTile {
         return true
     }
 
+    /// A face whose last window closed gives the tile back, so a window face that still shows a window takes it.
+    package static func giveBack() {
+        releaseTile()
+    }
+
     private static func releaseTile() {
         guard lockDescriptor >= 0 else { return }
         flock(lockDescriptor, LOCK_UN)

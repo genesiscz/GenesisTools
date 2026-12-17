@@ -271,6 +271,12 @@
           "warning": {
             "type": "string"
           },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "folder": {
             "type": "string"
           },
@@ -4347,6 +4353,12 @@
                 "warning": {
                   "type": "string"
                 },
+                "warnings": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "folder": {
                   "type": "string"
                 },
@@ -4399,6 +4411,11 @@
             "const": true
           },
           "window": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "pid": {
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
@@ -6972,6 +6989,12 @@
               },
               "warning": {
                 "type": "string"
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "folder": {
                 "type": "string"

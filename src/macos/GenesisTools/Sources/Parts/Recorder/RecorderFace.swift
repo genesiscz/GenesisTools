@@ -163,6 +163,10 @@ package func runRecorder(_ args: [String]) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         HangWatch.start()
+        // The editor and library windows join the GenesisTools window cycle (⌘` / ⌥⇥) and the Cmd+Tab hand-off, as the
+        // review and settings windows do: without it no other face knew an editor window had focus, so Cmd+Tab back
+        // to GenesisTools showed the hub or the window before it, never the editor.
+        WindowCycle.install()
         recorderInstance.serve { forwarded in
             let next = RecorderRequest.parse(forwarded)
             MainActor.assumeIsolated {
@@ -251,6 +255,22 @@ final class EditorWindows: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The open editor windows, oldest first, for the menu bar item's window list.
+    func windows() -> [(number: Int, title: String, isKey: Bool)] {
+        open.values.map { ($0.0.windowNumber, $0.0.title.isEmpty ? $0.1.title : $0.0.title, $0.0.isKeyWindow) }
+            .sorted { $0.number < $1.number }
+    }
+
+    /// Brings the editor window `number` to the front (a miniaturized one comes back first); false when none is open.
+    @discardableResult
+    func bringForward(windowNumber number: Int) -> Bool {
+        guard let window = open.values.first(where: { $0.0.windowNumber == number })?.0 else { return false }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSApp.setActivationPolicy(DockTile.policy(for: .window))
+        focus(window)
+        return true
+    }
+
     /// The model of the editor in front (the key window, else the main one), for the menu bar's commands.
     func frontModel() -> EditorModel? {
         for window in [NSApp.keyWindow, NSApp.mainWindow].compactMap({ $0 }) {
@@ -273,7 +293,8 @@ final class EditorWindows: NSObject, NSWindowDelegate {
             self.writeOpenState(front: window.isKeyWindow ? window : nil)
         }
         if wanted {
-            NSApp.setActivationPolicy(.regular)
+            // One Dock tile for the app (DockTile): .regular only while no hub runs and this face holds the tile.
+            NSApp.setActivationPolicy(DockTile.policy(for: .window))
             focus(window)
         } else {
             window.orderBack(nil)
@@ -378,8 +399,7 @@ final class EditorWindows: NSObject, NSWindowDelegate {
     }
 
     private func focus(_ window: NSWindow) {
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        EditorFront.bring(window)
     }
 
     static func makeWindow(model: EditorModel, size: NSSize) -> NSWindow {
@@ -722,6 +742,7 @@ private func runSnapshot(_ request: RecorderRequest, to path: String) -> Never {
 func stillFrames(project: EditProject, atOutput times: [Int64], zoom: ZoomState) async throws -> [CGImage] {
     let asset = AVURLAsset(url: URL(fileURLWithPath: project.source.video))
     let rendered = try await EditRenderer.render(project: project, asset: asset, zoom: zoom, maxHeight: 1080)
+    await EditRenderer.drawSDRIfHDR(rendered.videoComposition, source: asset)
     let generator = AVAssetImageGenerator(asset: rendered.composition)
     generator.videoComposition = rendered.videoComposition
     generator.requestedTimeToleranceBefore = .zero
@@ -739,6 +760,7 @@ func stillFrame(project: EditProject, atOutput outUs: Int64, zoom: ZoomState, ma
                 size: EditProject.OutputSize? = nil) async throws -> CGImage {
     let asset = AVURLAsset(url: URL(fileURLWithPath: project.source.video))
     let rendered = try await EditRenderer.render(project: project, asset: asset, zoom: zoom, maxHeight: maxHeight, size: size)
+    await EditRenderer.drawSDRIfHDR(rendered.videoComposition, source: asset)
     let generator = AVAssetImageGenerator(asset: rendered.composition)
     generator.videoComposition = rendered.videoComposition
     generator.requestedTimeToleranceBefore = .zero
