@@ -207,6 +207,11 @@ const captureSchema = z.object({
              */
             sharpYuv: z.boolean().default(false),
             /**
+             * cwebp's -m: 0 is the fastest, 6 the smallest. 1: half the encode time of cwebp's own 4 and files about 15%
+             * larger; a reread found 89.4% of the JPEG's words, against 89.6% at 4 (24 frames, 2026-12-17).
+             */
+            method: z.number().int().min(0).max(6).default(1),
+            /**
              * A frame kept for a plain change takes the picture of the last frame of its display that keeps its own (an
              * APFS clone, no new bytes) while the change since that frame stays under this many percent. Its rows and
              * its OCR text stay. 0: every frame keeps its own picture.

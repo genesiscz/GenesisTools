@@ -16,7 +16,14 @@ import { join } from "node:path";
 import { spawnToolDetached } from "@genesiscz/utils/cli";
 import { cloneOrCopy } from "@genesiscz/utils/fs/clone";
 import { checkImageDimensions } from "@genesiscz/utils/image/dimensions";
-import { cwebpInstalled, cwebpRunner, encodeWebp, isWebpOfSize, type WebpRunner } from "@genesiscz/utils/image/webp";
+import {
+    type CwebpOptions,
+    cwebpInstalled,
+    cwebpRunner,
+    encodeWebp,
+    isWebpOfSize,
+    type WebpRunner,
+} from "@genesiscz/utils/image/webp";
 import { logger } from "@genesiscz/utils/logger";
 import { readPowerState } from "@genesiscz/utils/macos/power";
 import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
@@ -65,6 +72,15 @@ const DUE_CHECK_MS = 10 * 60_000;
 
 export const FRAME_COMPRESS_SKIPS = ["no-frames", "recording", "ocr-running", "ocr-pending", "recent"] as const;
 export type FrameCompressSkip = (typeof FRAME_COMPRESS_SKIPS)[number];
+
+/** The cwebp options of the frame pass, from its settings: the meeting pass and the store pass both take them here. */
+export function frameCwebpOptions(settings: FrameCompressionSettings, background = false): CwebpOptions {
+    return {
+        sharpYuv: settings.sharpYuv,
+        method: settings.method,
+        ...(background ? { prefix: backgroundPrefix() } : {}),
+    };
+}
 
 /** What the pass would do with one meeting now. */
 export interface FrameCompressPlan {
@@ -520,7 +536,7 @@ export async function compressMeetingFrames(options: CompressMeetingOptions): Pr
         }
 
         const twins = options.twins ?? new Map();
-        const run = options.run ?? cwebpRunner({ sharpYuv: settings.sharpYuv });
+        const run = options.run ?? cwebpRunner(frameCwebpOptions(settings));
         const siblings =
             settings.siblingPercent > 0
                 ? siblingFrames({
@@ -695,7 +711,7 @@ export async function compressFrames(options: CompressFramesOptions): Promise<Co
     }
 
     const twins: FrameTwins = new Map();
-    const run = options.run ?? cwebpRunner(options.background ? { prefix: backgroundPrefix() } : {});
+    const run = options.run ?? cwebpRunner(frameCwebpOptions(settings, options.background));
     const meetings: FrameCompressResult[] = [];
 
     try {
