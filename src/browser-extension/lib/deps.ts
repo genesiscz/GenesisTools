@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { type OpenHubOptions, type OpenHubResult, openHub } from "@app/hub/lib/open";
 import { collectOutput, execTool } from "@genesiscz/utils/cli";
-import { checkoutsAt, discoverCheckouts, type LocalCheckout } from "@genesiscz/utils/git/local-checkouts";
+import type { LocalCheckout } from "@genesiscz/utils/git/local-checkouts";
 import { logger } from "@genesiscz/utils/logger";
 import {
     type EditorDriver,
@@ -12,7 +12,7 @@ import {
     type TerminalDriverId,
     terminalDriver,
 } from "@genesiscz/utils/open-in";
-import { type BrowserExtensionConfig, browserExtensionStorage, loadConfig } from "./config";
+import { type BrowserExtensionConfig, browserExtensionStorage, configuredCheckouts, loadConfig } from "./config";
 
 export interface RunOptions {
     cwd?: string;
@@ -77,10 +77,8 @@ export function routedRunner({ tools, spawn }: { tools: Runner; spawn: Runner })
     return (argv, opts) => (argv[0] === "tools" ? tools(argv.slice(1), opts) : spawn(argv, opts));
 }
 
-/** Main checkouts and worktrees under `repoRoots`, plus the repos the config maps by hand. */
-export function configuredCheckouts(config: BrowserExtensionConfig): LocalCheckout[] {
-    return [...discoverCheckouts({ roots: config.repoRoots }), ...Object.values(config.repos).flatMap(checkoutsAt)];
-}
+/** Moved to ./config, so a caller that needs only the checkouts does not load the drivers below. */
+export { configuredCheckouts };
 
 export function liveDeps(): Deps {
     return {
