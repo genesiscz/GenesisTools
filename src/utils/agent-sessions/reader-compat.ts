@@ -17,7 +17,7 @@ import type {
     NativeSourceIssue,
     NativeTranscript,
 } from "./types";
-import { isWrapperUserText } from "./user-text";
+import { ownSessionText } from "./user-text";
 
 interface CompatibilityReadOptions {
     signal?: AbortSignal;
@@ -40,7 +40,15 @@ function originalLine(record: HistorySourceRecord): number {
 }
 
 function firstPrompt(entries: NativeHistoryEntry[]): string | undefined {
-    return entries.find((entry) => entry.role === "user" && !isWrapperUserText(entry.text))?.text;
+    for (const entry of entries) {
+        const own = entry.role === "user" ? ownSessionText(entry.text) : null;
+
+        if (own) {
+            return own;
+        }
+    }
+
+    return undefined;
 }
 
 function appendIssue(issues: NativeSourceIssue[], issue: NativeSourceIssue): void {
