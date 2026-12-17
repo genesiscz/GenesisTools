@@ -3,8 +3,7 @@
  */
 import type { Database } from "bun:sqlite";
 import type { SyncDeps } from "./connectors/sync";
-import type { RemoteItem } from "./connectors/types";
-import type { Capability } from "./hosting/needs";
+import type { ConnectorCheck, ConnectorShown, OutsideFacts } from "./connectors/types";
 import type { WorkerStamp } from "./model/item";
 import type { Access, Person, PersonId } from "./people/types";
 
@@ -84,13 +83,13 @@ export interface LineageResolver {
 export interface ConnectorPort {
     syncDeps(): SyncDeps;
     /** The connector's settings for a project, each secure reference as `{ type: "secure", saved }`. */
-    show?(ask: ConnectorAsk): Promise<ConnectorShown>;
+    show(ask: ConnectorAsk): Promise<ConnectorShown>;
     /** One read of the outside system, on the machine that runs the store. Writes nothing. */
-    check?(ask: ConnectorAsk): Promise<ConnectorCheck>;
+    check(ask: ConnectorAsk): Promise<ConnectorCheck>;
     /** Switches the way or turns the connector on or off; a PortRefusal NO_TOKEN when the API way has no saved token. */
-    use?(ask: ConnectorAsk & { way?: string; enabled?: boolean }): Promise<ConnectorShown>;
+    use(ask: ConnectorAsk & { way?: string; enabled?: boolean }): Promise<ConnectorShown>;
     /** One read of each pairing of an item in its outside system. Writes nothing. */
-    outside?(ref: string): Promise<OutsideFacts[]>;
+    outside(ref: string): Promise<OutsideFacts[]>;
 }
 
 export interface ConnectorAsk {
@@ -98,39 +97,7 @@ export interface ConnectorAsk {
     project: string;
 }
 
-/** One way a connector reaches its outside system (the tracker: its MCP server, or its HTTP API with a token). */
-export interface ConnectorWay {
-    id: string;
-    label: string;
-    detail?: string;
-    ready: boolean;
-    inUse: boolean;
-    needs: readonly Capability[];
-}
-
-export interface ConnectorShown {
-    enabled: boolean;
-    status: string;
-    ways: ConnectorWay[];
-    settings: Record<string, unknown>;
-}
-
-export interface ConnectorCheck {
-    way: string;
-    enabled: boolean;
-    status: string;
-    /** What one read of the outside system answered; absent for a connector with no such read. */
-    reached?: string;
-}
-
-export interface OutsideFacts {
-    connector: string;
-    remoteKey: string;
-    url?: string;
-    fetchedTs: string;
-    remote: RemoteItem | null;
-    problem?: string;
-}
+export type { ConnectorCheck, ConnectorShown, ConnectorWay, OutsideFacts } from "./connectors/types";
 
 /** The people of a store. Only a host with people has one; a revoke also ends every device of the person. */
 export interface PeoplePort {

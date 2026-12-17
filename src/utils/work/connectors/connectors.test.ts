@@ -64,6 +64,7 @@ function ctx(sessionId: string, kind: Actor["kind"] = "agent"): WorkContext {
 class FakeConnector implements Connector<unknown> {
     readonly id = "fake";
     readonly settings = z.unknown();
+    readonly needs = [];
     can = { create: true, pull: true, labels: true, comments: false, parents: false, links: false };
     pushed: PushIntent[] = [];
     unavailable = false;
@@ -866,10 +867,17 @@ describe("the connector methods", () => {
         expect(selectPairings(db, { item: id })).toEqual([]);
     });
 
+    const notUsed = async (): Promise<never> => {
+        throw new Error("not used");
+    };
+    const setupNotUsed = { show: notUsed, check: notUsed, use: notUsed, outside: notUsed };
+
     function session(withPort: boolean): WorkSession {
         const base = ctx("s1");
         return {
-            ctx: withPort ? { ...base, ports: { ...base.ports, connectors: { syncDeps: () => deps() } } } : base,
+            ctx: withPort
+                ? { ...base, ports: { ...base.ports, connectors: { syncDeps: () => deps(), ...setupNotUsed } } }
+                : base,
             call: {},
             alive: async () => null,
             context: async () => {
