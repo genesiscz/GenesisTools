@@ -15,6 +15,7 @@ import {
     readOverrides,
     recordPowerSample,
     runGated,
+    wholeReadFailure,
 } from "./gate";
 import { parsePolicy, policyRevision } from "./policy";
 import { applyOpsToRaw, createPowerStore, PolicyOpError, PowerRevisionConflictError, type PowerStore } from "./store";
@@ -133,6 +134,12 @@ describe("store", () => {
             applyOpsToRaw({}, [{ op: "put-preset", name: "off", preset: { holdWhen: [{ on: "battery" }] } }])
         ).toThrow("built-in");
         expect(() => applyOpsToRaw({}, [{ op: "set-domain", domain: "dev", preset: "nope" }])).toThrow("no preset");
+        // The editors offer "inherit" and "keep" beside the presets, so a preset of that name could never be picked.
+        for (const name of ["inherit", "keep"]) {
+            expect(() =>
+                applyOpsToRaw({}, [{ op: "put-preset", name, preset: { holdWhen: [{ on: "battery" }] } }])
+            ).toThrow("reserved");
+        }
     });
 
     test("remove-preset is refused while used, unless replaceWith; seed-gates never overwrites", () => {
@@ -281,6 +288,38 @@ describe("gate doors", () => {
         expect(decisionEnv(verdict, 99)).toEqual({ GT_POWER_DECIDED: `pre-push.typecheck@${overrides.outer?.at}` });
     });
 
+    test("a work that throws is recorded as a failed check.run and the error reaches the caller", async () => {
+        await expect(
+            runGated(
+                {
+                    gate: "run.lint-biome",
+                    caller: { where: "test", command: "bun run lint:biome" },
+                    work: async () => {
+                        throw new Error("lint crashed");
+                    },
+                },
+                { store: fixedStore(undefined), overrides: NO_OVERRIDES, readSignals: async () => onBattery(42) }
+            )
+        ).rejects.toThrow("lint crashed");
+        const check = spoolEvents("check.run").filter((event) => event.dims?.gate === "run.lint-biome");
+        expect(check.at(-1)?.dims).toMatchObject({ outcome: "fail", source: "battery", percent: 42 });
+    });
+
+    test("a finished check never waits for the battery read beside it", async () => {
+        const result = await runGated(
+            {
+                gate: "run.lint-rules",
+                caller: { where: "test", command: "bun run lint:rules" },
+                work: async () => ({ kind: "pass" }),
+            },
+            { store: fixedStore(undefined), overrides: NO_OVERRIDES, readSignals: () => new Promise(() => {}) }
+        );
+        expect(result.ran).toBe(true);
+        const check = spoolEvents("check.run").filter((event) => event.dims?.gate === "run.lint-rules");
+        expect(check.at(-1)?.dims).toMatchObject({ outcome: "pass" });
+        expect(check.at(-1)?.dims?.source ?? null).toBeNull();
+    });
+
     test("recordPowerSample records the four values that are known", () => {
         expect(recordPowerSample(onBattery(64), "sample")).toBe(4);
         const percent = spoolEvents("power.battery_percent").at(-1);
@@ -315,5 +354,27 @@ describe("gate doors", () => {
         await expect(methods.apply({ ops: [{ op: "clear-gate", key: "x" }], by: "test" })).rejects.toThrow(
             "not a gate"
         );
+    });
+
+    test("a write is confirmed when the power read after it fails", async () => {
+        const { store } = freshStore();
+        const methods = createPowerMethods({
+            store,
+            readSignals: async () => {
+                throw new Error("the power read took over 10s");
+            },
+            daemonTasks: () => [],
+            now: () => Date.now(),
+            overrides: () => NO_OVERRIDES,
+        });
+        const applied = await methods.apply({
+            ops: [{ op: "set-gate", key: "pre-push.biome", rule: { preset: "on-battery" } }],
+            by: "test",
+        });
+        expect(store.read().policy.dev.gates["pre-push.biome"]).toEqual({ preset: "on-battery" });
+        expect(wholeReadFailure(applied.read)).toBe("the power read took over 10s");
+        const paused = await methods.pause({ scope: "dev", forMs: 60_000, by: "test" });
+        expect(Object.keys(paused.pauses.pauses)).toEqual(["dev"]);
+        await expect(methods.view({})).rejects.toThrow("took over 10s");
     });
 });

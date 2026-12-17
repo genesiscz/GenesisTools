@@ -10,8 +10,15 @@ import {
 import { z } from "zod";
 import { BUILTIN_PRESETS, checkGateKey, type GateInfo, listGates } from "./catalog";
 import { decide, describeVerdict, resolveRule } from "./decide";
-import { readOverrides } from "./gate";
-import { domainSchema, gateRuleSchema, PAUSE_SCOPES, powerPolicySchema, presetDefSchema } from "./policy";
+import { failedSnapshot, readOverrides } from "./gate";
+import {
+    copyPresetDef,
+    domainSchema,
+    gateRuleSchema,
+    PAUSE_SCOPES,
+    powerPolicySchema,
+    presetDefSchema,
+} from "./policy";
 import type { PolicyOp, PowerStore } from "./store";
 import type {
     GateOverrides,
@@ -229,7 +236,7 @@ export function buildPowerView(input: {
     const policy = input.inputs.policy;
     const builtins: PowerPresetView[] = Object.entries(BUILTIN_PRESETS).map(([name, def]) => ({
         name,
-        def: { description: def.description, holdWhen: [...def.holdWhen] },
+        def: copyPresetDef(def),
         builtin: true,
         usedBy: presetUsers(policy, name),
     }));
@@ -386,9 +393,8 @@ export function createPowerMethods(deps: {
     now: () => number;
     overrides?: () => GateOverrides;
 }): PowerMethods {
-    const view = async (assume?: PowerAssume): Promise<PowerView> => {
-        const now = deps.now();
-        const read = await deps.readSignals([...POWER_SIGNAL_NAMES]);
+    const build = (input: { read: PowerSnapshot; now: number; assume?: PowerAssume }): PowerView => {
+        const { read, now, assume } = input;
         const snapshot = assume ? assumeSnapshot({ base: read, assume, now }) : read;
         // The view shows what the rules decide, so an outer gate's decision of the caller does not count.
         const overrides = { ...(deps.overrides ?? readOverrides)(), outer: null };
@@ -401,6 +407,22 @@ export function createPowerMethods(deps: {
             assumed: assume !== undefined,
         });
     };
+    const view = async (assume?: PowerAssume): Promise<PowerView> => {
+        const now = deps.now();
+        return build({ read: await deps.readSignals([...POWER_SIGNAL_NAMES]), now, assume });
+    };
+    /** The view after a write: the write stands when the read fails, and the view then holds a failed reading. */
+    const viewAfterWrite = async (): Promise<PowerView> => {
+        const now = deps.now();
+        const read = await deps.readSignals([...POWER_SIGNAL_NAMES]).catch((err: unknown) =>
+            failedSnapshot({
+                names: POWER_SIGNAL_NAMES,
+                at: now,
+                reason: err instanceof Error ? err.message : String(err),
+            })
+        );
+        return build({ read, now });
+    };
 
     return {
         view: (params) => view(params.assume),
@@ -408,15 +430,15 @@ export function createPowerMethods(deps: {
             await deps.store.apply(params.ops.map(toPolicyOp), params.by, {
                 expectedRevision: params.expectedRevision,
             });
-            return view();
+            return viewAfterWrite();
         },
         async pause(params) {
             await deps.store.pause(params);
-            return view();
+            return viewAfterWrite();
         },
         async resume(params) {
             await deps.store.resume(params);
-            return view();
+            return viewAfterWrite();
         },
     };
 }

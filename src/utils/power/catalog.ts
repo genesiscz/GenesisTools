@@ -274,6 +274,19 @@ export function checkGateKey(key: string): GateKeyCheck {
             return { ok: false, message: `"${key}" names no gate family (${GATE_FAMILY_NAMES.join(", ")})` };
         }
 
+        // A closed family lists every gate it has, so a pattern there must cover one of them (a typo never does).
+        const family: FamilyDef = GATE_FAMILIES[familyName];
+        const pattern = `${prefix}.*`;
+        if (
+            !family.open &&
+            !Object.keys(family.members).some((member) => patternCovers(pattern, `${familyName}.${member}`))
+        ) {
+            return {
+                ok: false,
+                message: `"${key}" covers no ${familyName} gate the rules may hold (${macosBatteryRulesCommand()} --json lists them)`,
+            };
+        }
+
         return {
             ok: true,
             key: `${prefix}.*`,

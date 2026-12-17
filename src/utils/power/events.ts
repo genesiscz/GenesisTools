@@ -1,4 +1,4 @@
-import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
+import type { PowerSnapshot, ThermalSignal } from "@genesiscz/utils/macos/power";
 import { BUILTIN_PRESETS } from "./catalog";
 import { signalValue } from "./conditions";
 import { gateEntries } from "./policy";
@@ -32,6 +32,11 @@ export function policyThresholds(policy: PowerPolicy): number[] {
     ];
     const values = conditions.map((condition) => condition.batteryBelow).filter((value) => value !== undefined);
     return [...new Set(values)].sort((a, b) => a - b);
+}
+
+/** The thermal endpoint of an event: the level, or `throttled` while the level reads nominal but the CPU is limited. */
+function thermalState(thermal: ThermalSignal): string {
+    return thermal.level === "nominal" && !thermal.nominal ? "throttled" : thermal.level;
 }
 
 function change(input: {
@@ -128,12 +133,8 @@ export function diffSnapshots(prev: PowerSnapshot, next: PowerSnapshot, threshol
 
     const thermalBefore = signalValue(prev, "thermal");
     const thermalAfter = signalValue(next, "thermal");
-    if (
-        thermalBefore &&
-        thermalAfter &&
-        (thermalBefore.level !== thermalAfter.level || thermalBefore.nominal !== thermalAfter.nominal)
-    ) {
-        events.push(change({ kind: "thermal", from: thermalBefore.level, to: thermalAfter.level, at }));
+    if (thermalBefore && thermalAfter && thermalState(thermalBefore) !== thermalState(thermalAfter)) {
+        events.push(change({ kind: "thermal", from: thermalState(thermalBefore), to: thermalState(thermalAfter), at }));
     }
 
     return events;

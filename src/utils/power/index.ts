@@ -47,6 +47,7 @@ export {
     enforceGate,
     evaluateGate,
     exitCodeOf,
+    failedSnapshot,
     type GatedResult,
     type GateRuntime,
     HELD_EXIT_CODE,
@@ -58,6 +59,7 @@ export {
     recordPowerSample,
     reportHold,
     runGated,
+    wholeReadFailure,
 } from "./gate";
 export {
     PAUSE_SCOPES,
