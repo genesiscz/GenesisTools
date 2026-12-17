@@ -27,21 +27,37 @@ test("matches renamed bindings and preserves UTF-8 size", () => {
     expect(patchStatus(source, restartWithoutModePatch, version)).toBe("applicable");
     const patched = applyPatches(source, [restartWithoutModePatch], version);
     expect(patched).toContain('const banner = "Příliš 🐈";');
-    expect(patched).toContain('reason = "admin_unread"');
-    expect(patched).toContain('if (true) return "admin_unread";');
+    expect(patched).toContain("reason = void 0");
+    expect(patched).toContain('if (false) return "admin_unread";');
     expect(patched).toContain('if (credentialsPending()) return "credentials";');
     expect(patched).not.toContain("!state.reviewed");
     expect(Buffer.byteLength(patched)).toBe(Buffer.byteLength(source));
     expect(patchStatus(patched, restartWithoutModePatch, version)).toBe("applied");
     expect(applyPatches(patched, [restartWithoutModePatch], version)).toBe(patched);
-    const legacy = patched.replace('reason = "admin_unread"', `reason = ${"0".padEnd('"admin_unread"'.length)}`);
+    const legacy = patched.replace("reason = void 0", `reason = ${"0".padEnd("void 0".length)}`);
     expect(patchStatus(legacy, restartWithoutModePatch, version)).toBe("applicable");
     expect(applyPatches(legacy, [restartWithoutModePatch], version)).toBe(patched);
     const previousGuard = source.replace("!verdictReady())", "!verdictReady()||false)");
     expect(patchStatus(previousGuard, restartWithoutModePatch, version)).toBe("applicable");
     expect(applyPatches(previousGuard, [restartWithoutModePatch], version)).toContain(
-        'if (true) return "admin_unread";'
+        'if (false) return "admin_unread";'
     );
+    // A binary the earlier version of this patch forced into the refusal is rewritten to keep Code Mode on.
+    const forcedRefusal = patched
+        .replace('if (false) return "admin_unread";', 'if (true) return "admin_unread"; ')
+        .replace("reason = void 0", 'reason = "admin_unread"');
+    expect(patchStatus(forcedRefusal, restartWithoutModePatch, version)).toBe("applicable");
+    expect(applyPatches(forcedRefusal, [restartWithoutModePatch], version)).toContain("reason = void 0");
+});
+
+test("matches the 2.1.337 chain, which has no otel step", () => {
+    const withoutOtel = source.replace('        : tracing() ? "otel"\n', "");
+    expect(withoutOtel).not.toContain("otel");
+    expect(patchStatus(withoutOtel, restartWithoutModePatch, "2.1.337")).toBe("applicable");
+    const patched = applyPatches(withoutOtel, [restartWithoutModePatch], "2.1.337");
+    expect(patched).toContain("reason = void 0");
+    expect(patched).toContain('if (false) return "admin_unread";');
+    expect(Buffer.byteLength(patched)).toBe(Buffer.byteLength(withoutOtel));
 });
 
 test("rejects ambiguous branches and mismatched reason bindings", () => {

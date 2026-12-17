@@ -6,7 +6,15 @@ import { resolveHistoryProvider } from "@genesiscz/utils/agent-sessions/provider
 import type { ResolvedTranscript, TranscriptTool, TranscriptTurn } from "@genesiscz/utils/ai/transcripts";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { getLogger } from "@genesiscz/utils/logger";
-import { code, composeHandoff, gist, HandoffRangeError, selectRange } from "./handoff";
+import {
+    code,
+    composeHandoff,
+    gist,
+    type HandoffRange,
+    HandoffRangeError,
+    handoffWindowHolds,
+    selectRange,
+} from "./handoff";
 import {
     cachedInsightsFit,
     catalogPricer,
@@ -360,6 +368,38 @@ describe("composeHandoff", () => {
         expect(selectRange(session(), { from: 1, to: 1 })).toEqual({ start: 0, end: 2, prompts: [0] });
         expect(() => selectRange(session(), { from: 5, to: 9 })).toThrow(HandoffRangeError);
         expect(() => selectRange(session(), { last: 0 })).toThrow(HandoffRangeError);
+        // A window with no prompt (the newest turns of a long session) rejects an invalid range the same way.
+        const noPrompt = session().filter((turn) => turn.role !== "user");
+        expect(() => selectRange(noPrompt, { from: 5, to: 2 }, 400)).toThrow(HandoffRangeError);
+        expect(() => selectRange(noPrompt, { last: 0 }, 400)).toThrow(HandoffRangeError);
+    });
+
+    test("a window that handoffWindowHolds accepts composes the whole session's draft", () => {
+        const turns = session();
+        const ranges: HandoffRange[] = [{ last: 1 }, { last: 2 }, { from: 3, to: 4 }, { from: 1, to: 1 }];
+
+        for (const range of ranges) {
+            const whole = composeHandoff({ turns, meta, range });
+            let accepted = 0;
+
+            for (let offset = 0; offset < turns.length; offset++) {
+                for (let end = offset + 1; end <= turns.length; end++) {
+                    const window = turns.slice(offset, end);
+
+                    if (handoffWindowHolds({ turns: window, offset, total: turns.length, range })) {
+                        accepted++;
+                        const draft = composeHandoff({ turns: window, offset, firstWorkPrompt: turns[0], meta, range });
+                        expect(draft).toEqual(whole);
+                    }
+                }
+            }
+
+            expect(accepted).toBeGreaterThan(1);
+        }
+
+        // The last prompt has no reply in a window that stops before it, and a window after it holds no prompt.
+        expect(handoffWindowHolds({ turns: turns.slice(0, 4), offset: 0, total: 5, range: { last: 1 } })).toBe(false);
+        expect(handoffWindowHolds({ turns: turns.slice(4), offset: 4, total: 5, range: { last: 1 } })).toBe(false);
     });
 
     test("the brief names the goal, the work, the files, the commits and what is still open", () => {
@@ -530,7 +570,8 @@ describe("insights cache identity", () => {
         const dir = mkdtempSync(join(tmpdir(), "hub-insights-"));
         const key = insightsCacheKey(resolved("claude", transcript(dir, "session.jsonl", "aaaa\n")));
 
-        expect(key.endsWith("-v5.json")).toBe(true);
+        expect(key.endsWith("-v6.json")).toBe(true);
+        expect(key.endsWith("-v5.json")).toBe(false);
         expect(key.endsWith("-v4.json")).toBe(false);
         expect(key.endsWith("-v3.json")).toBe(false);
     });

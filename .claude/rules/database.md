@@ -3,6 +3,8 @@ paths:
   - "src/utils/database/**"
   - "src/utils/storage/**"
   - "**/*migration*.ts"
+  - "src/utils/fs/watcher.ts"
+  - "src/utils/work/store/**"
 ---
 
 # Database Infrastructure
@@ -17,3 +19,4 @@ Loaded by Claude Code when you read, write or edit a file under `src/utils/datab
 - **Provider-history migrations**: `src/utils/agent-sessions/migrations.ts` owns the `provider_history` migration scope in the same physical `~/.genesis-tools/claude-history/index.db`. It generalizes the established Claude metadata/statistics tables for Claude, Codex, and Grok. Never move `usage_snapshots` or `spend_snapshots` into this scope, delete the database as an index reset, or run unqualified history queries across providers. Read-only status/title lookups do not initialize schemas. Source text remains native; only bounded metadata and aggregate contributions belong here.
 - **Metadata schema**: `src/indexer/lib/metadata-schema.ts` supports per-source typed columns plus `metadata_json TEXT DEFAULT '{}'` for ad-hoc fields; typed columns are used for filter pushdown and unindexed extras round-trip through the JSON bag.
 - **Test pattern**: When adding DB logic, use an in-memory `new Database(":memory:")` in `*.test.ts` files grouped alongside source.
+- **Never watch the folder of a SQLite database from a process that has it open.** On macOS `createWatcher` (@parcel/watcher on FSEvents) opens and closes a file to tell a create from a rename (`pathExists` in its `FSEventsCallback`). A `close` of `x.db` or `x.db-shm` drops every POSIX lock the process holds on that file, the locks of its open connection included. The next opener in another process sees no lock, truncates the wal-index to 3 bytes, and the holder dies with `Bus error` in `walIndexReadHdr` or `walFindFrame` (the work dashboard, twice on 2026-12-07; a dropped write lock can also let two writers in). Read `journalHead` or `PRAGMA data_version` on the open connection on a timer instead, as `src/utils/work/store/feed.ts` does. A process that must watch such a folder passes `SQLITE_LOCK_FILE_IGNORE_GLOBS` (`src/utils/fs/watcher.ts`) beside `DEFAULT_IGNORE_PATTERNS` and reads a write from the `-wal` file, as the hub widget does: the backend checks the ignore list before it opens a path, so it never closes the main file or the `-shm` file. To prove a suspect: `python3` `fcntl.F_GETLK` on byte 128 of the `-shm` file names the holder, and a `DYLD_INSERT_LIBRARIES` interposer on `close` with the real `~/.bun/bin/bun` (not the shell function) prints the stack.

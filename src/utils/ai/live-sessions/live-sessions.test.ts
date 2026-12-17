@@ -290,6 +290,30 @@ describe("agentSessionsOf: agent sessions on one tty", () => {
         expect(agentSessionsOf(processes)).toEqual(["claude", "claude"]);
     });
 
+    it("counts the agent that tools claude run starts through the person's shell function with its launcher", () => {
+        const processes = [
+            psEntry(30, "-zsh"),
+            psEntry(31, "bun run /repo/src/claude/index.ts run work -- --resume 0199aaaa", { ppid: 30 }),
+            psEntry(32, "/bin/zsh -ic exec ccc '--model' 'opus' '--resume' '0199aaaa'", { ppid: 31 }),
+            psEntry(33, "/opt/bin/claude --dangerously-skip-permissions --resume 0199aaaa", { ppid: 32 }),
+        ];
+
+        expect(agentSessionsOf(processes)).toEqual(["claude"]);
+    });
+
+    it("still counts a worker that a tool shell of that launched agent starts", () => {
+        const processes = [
+            psEntry(40, "-zsh"),
+            psEntry(41, "bun run /repo/src/claude/index.ts run work", { ppid: 40 }),
+            psEntry(42, "/bin/zsh -ic exec ccc", { ppid: 41 }),
+            psEntry(43, "/opt/bin/claude --dangerously-skip-permissions", { ppid: 42 }),
+            psEntry(44, "/bin/zsh -c claude -p hello", { ppid: 43 }),
+            psEntry(45, "claude -p hello", { ppid: 44 }),
+        ];
+
+        expect(agentSessionsOf(processes)).toEqual(["claude", "claude"]);
+    });
+
     it("NEGATIVE CONTROL: a launcher and the agent it starts are one session", () => {
         const processes = [
             psEntry(20, "-zsh"),
@@ -455,6 +479,20 @@ describe("sendToSession: the one guarded session input", () => {
             ["send", "--surface", "uuid-surface:7", "--force", "--", "2"],
             ["send-key", "--surface", "uuid-surface:7", "--force", "enter"],
         ]);
+
+        // The screen changed between the read and the press: the last check refuses, and no key is sent.
+        const changed = edges({});
+        const refused = await sendToSession(
+            {
+                sessionId: SESSION_A,
+                keys: [{ text: "2" }, "enter"],
+                force: true,
+                expect: async () => ({ ok: false, reason: "the dialog changed" }),
+            },
+            changed.deps
+        );
+        expect(refused).toMatchObject({ delivered: false, reason: "changed" });
+        expect(changed.calls).toEqual([]);
     });
 
     it("draft-present: cmux refuses the paste while the prompt holds a draft, and no key is pressed after it", async () => {

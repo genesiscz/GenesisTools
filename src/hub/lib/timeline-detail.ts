@@ -1,22 +1,25 @@
 import { createHash } from "node:crypto";
 import { decisionFiles } from "@app/question/lib/decisions/read";
 import { type DecisionRecord, readDecisions } from "@app/question/lib/decisions/store";
-import { readChangeLog } from "@genesiscz/utils/agents/change-log";
 import {
-    allTranscriptTurns,
     cleanTranscriptText,
     type ResolvedTranscript,
     resolveTranscript,
     type TranscriptTurn,
     totalsOf,
 } from "@genesiscz/utils/ai/transcripts";
+import { transcriptTurnsWithin } from "@genesiscz/utils/ai/transcripts/load";
 import { listSubagents, type SessionSubagent } from "@genesiscz/utils/ai/transcripts/subagents";
 import { startOfDay } from "@genesiscz/utils/date";
 import { FORGE_FACTS } from "@genesiscz/utils/git/origins/facts";
 import { LOG_FORMAT, parseLogZ, parseNameStatusZ, parseNumstatZ } from "@genesiscz/utils/git/porcelain";
 import { type RepoFacts, repoFacts } from "@genesiscz/utils/git/repo-facts";
 import { logger } from "@genesiscz/utils/logger";
-import { type ComputedSessionChanges, loadSessionChanges, mergeTurnFiles } from "@genesiscz/utils/session-changes";
+import {
+    type ComputedSessionChanges,
+    loadRecentSessionChanges,
+    mergeTurnFiles,
+} from "@genesiscz/utils/session-changes";
 import type { Storage } from "@genesiscz/utils/storage";
 import { cached, capMaxCacheAge } from "@genesiscz/utils/storage/cache-flag";
 import { backendFor, type PrThread, prThreads, resolvePr, type ThreadsResult } from "./pr";
@@ -89,6 +92,8 @@ export interface SessionDetail {
     /** What the transcript itself recorded (worker runs); null when the provider writes no cost. */
     costUsd: number | null;
     warnings: string[];
+    /** The session's turn index is still being built: no turn was read, and this detail is not cached. */
+    turnsPending?: true;
 }
 
 export interface CommitDetail {
@@ -178,9 +183,19 @@ export class TimelineDetailError extends Error {}
 
 export interface TimelineDetailDeps {
     git: (args: string[], cwd: string) => Promise<string>;
-    transcript: (sessionId: string) => Promise<{ resolved: ResolvedTranscript; turns: TranscriptTurn[] }>;
-    /** null when the session has no transcript this machine can read (Grok, a deleted one). */
-    changes: (sessionId: string) => ComputedSessionChanges | null;
+    /**
+     * The session's turns with their session-wide index; at least those in the range (a small session gives all).
+     * `pending`: a large session's turn index is still being built, so no turn was read yet.
+     */
+    transcript: (
+        sessionId: string,
+        range: { since: Date; until: Date }
+    ) => Promise<{ resolved: ResolvedTranscript; turns: { turn: TranscriptTurn; index: number }[]; pending?: boolean }>;
+    /**
+     * The session's changes, at least every turn from `since` to `until`; null when the session has no transcript this
+     * machine can read (Grok, a deleted one).
+     */
+    changes: (sessionId: string, range: { since: Date; until: Date }) => ComputedSessionChanges | null;
     subagents: (resolved: ResolvedTranscript) => SessionSubagent[];
     /** The cached PR list of these projects. */
     /** `maxCacheAgeSeconds` bounds the list's cache (unset: its own 5 min), as a detail request asks. */
@@ -249,8 +264,12 @@ async function sessionDetail(
     const since = request.since ?? startOfDay(now);
     const until = request.until ?? now;
     const warnings: string[] = [];
-    const { resolved, turns } = await deps.transcript(sessionId);
-    const period = turns.map((turn, index) => ({ turn, index })).filter(({ turn }) => within(turn.at, since, until));
+    const { resolved, turns, pending } = await deps.transcript(sessionId, { since, until });
+    if (pending) {
+        warnings.push("turns: this large session's turn index is still being built; open the detail again in a moment");
+    }
+
+    const period = turns.filter(({ turn }) => within(turn.at, since, until));
     const prompts = period
         .filter(({ turn }) => turn.role === "user")
         .map(({ turn, index }) => ({ index, at: turn.at, text: excerpt(turn.text, 400) }))
@@ -262,7 +281,7 @@ async function sessionDetail(
     let filesTotal = 0;
 
     try {
-        const changes = deps.changes(sessionId);
+        const changes = deps.changes(sessionId, { since, until });
 
         if (changes) {
             const merged = mergeTurnFiles(changes.turns.filter((turn) => within(turn.at, since, until)));
@@ -322,6 +341,7 @@ async function sessionDetail(
         },
         costUsd: totals.costUsd ?? null,
         warnings,
+        ...(pending ? { turnsPending: true as const } : {}),
     };
 }
 
@@ -607,13 +627,24 @@ const DETAIL_MAX_AGE_SECONDS: Record<TimelineDetailKind, number> = {
 
 export const realTimelineDetailDeps: TimelineDetailDeps = {
     git: (args, cwd) => git(args, cwd),
-    transcript: async (sessionId) => {
+    transcript: async (sessionId, range) => {
         const resolved = await resolveTranscript(sessionId);
-        return { resolved, turns: await allTranscriptTurns(resolved) };
+        // A large session parses only the pages of the period (its turn index keeps each turn's time), and a cold one
+        // builds its index within the hot path's budget, a part per request.
+        const { turns, pending } = await transcriptTurnsWithin(resolved, range);
+        return { resolved, turns, pending };
     },
-    changes: (sessionId) => {
+    changes: (sessionId, { since, until }) => {
         // The change log holds what a Bash command changed; the transcript alone names only the file tools' files.
-        const loaded = loadSessionChanges({ sessionId, log: readChangeLog(sessionId) });
+        // Only the turns from `since` on are computed, from a window at the end of the transcript that grows back to
+        // a turn before `since` and to every earlier command that feeds one of them; a session the window cannot
+        // bound (a script nobody can read) is computed whole.
+        const loaded = loadRecentSessionChanges({
+            sessionId,
+            count: 0,
+            since: since.getTime(),
+            until: until.getTime(),
+        });
         return loaded.transcriptPath ? loaded : null;
     },
     subagents: (resolved) => listSubagents(resolved).subagents,
@@ -670,6 +701,8 @@ export async function timelineDetail({
         key,
         maxAgeSeconds: capMaxCacheAge(request.maxCacheAgeSeconds, ownMaxAge),
         fetch: () => buildDetail(request, deps, now),
+        // A session whose turn index is still being built is asked again, and each request builds a part of it.
+        shouldStore: (detail) => !(detail.kind === "session" && detail.turnsPending),
     });
     const elapsedMs = Math.round(performance.now() - started);
     log.debug({ kind: request.kind, id: request.id, hit, elapsedMs }, "timeline detail");

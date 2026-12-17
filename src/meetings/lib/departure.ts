@@ -1,3 +1,4 @@
+import { sha256Json } from "@genesiscz/utils/hash";
 import { type RoomDevice, rosterAccountKey } from "@genesiscz/utils/meetings/people";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import type { LineEvidence, SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
@@ -12,6 +13,8 @@ import {
     sameName,
 } from "@genesiscz/utils/transcribe/speakers";
 import { ARRIVAL_WINDOW_SEC, FROM_START_SEC } from "./arrival";
+import { persistent } from "./engine/evidence/RecordingSupport";
+import type { Hearing } from "./engine/input/RecordingObservations";
 import { channelFor, isStrongCallForNaming, speakersFor } from "./speaker-eligibility";
 import type { LineLabel } from "./speaker-labels/types";
 
@@ -21,7 +24,8 @@ export interface IdentifiedDeparture {
     lineIndex?: number;
     label?: string;
     confidence?: number;
-    reason: "indicator" | "attendance" | "sole-remote" | "voice" | "farewell-exchange";
+    recordingProof?: string;
+    reason: "indicator" | "attendance" | "sole-remote" | "voice" | "farewell-exchange" | "recorded-farewell";
 }
 
 /** Named call-channel matches from this pass, or saved proposals that still address the same source line. */
@@ -62,6 +66,7 @@ export function matchedCallVoices(
 }
 
 interface DepartureEvidence {
+    hearings?: readonly Hearing[];
     devices?: readonly RoomDevice[];
     record?: MeetingRecord;
     hints: SpeakerHint[];
@@ -220,6 +225,162 @@ function exchangeDeparture({
     return { name, atSec: closing.startSec, lineIndex: closing.index, reason: "farewell-exchange", confidence: 0.65 };
 }
 
+/** A final short sign-off can fall between indicator samples. Check the original
+ * reads and the recurring call voice. This only bounds a stay. It never names the words. */
+function recordedFarewell(
+    options: DepartureEvidence,
+    pass: DeparturePass,
+    line: LineEvidence,
+    remote: (name: string) => boolean
+): IdentifiedDeparture | undefined {
+    const { hearings, ignoredIndicator, record } = options;
+    const phrases = line.text
+        .split(/[,!.]+/u)
+        .map((part) => part.trim())
+        .filter(Boolean);
+    if (
+        (!hearings &&
+            !record?.participants.some((p) => p.stays?.some((s) => s.recordingProof && s.toSec === line.endSec))) ||
+        record?.join ||
+        record?.recordedBy ||
+        ignoredIndicator?.has(line.index) ||
+        line.endSec <= line.startSec ||
+        line.endSec - line.startSec > 5 ||
+        line.energyMicRaw === undefined ||
+        line.energyMicRaw > 0.35 ||
+        channelFor(line).side !== "call" ||
+        !phrases.length ||
+        !phrases.every(isShortFarewell)
+    ) {
+        return;
+    }
+    const before = options.lines.find((row) => row.index === line.index - 1);
+    if (
+        !before ||
+        before.endSec > line.startSec ||
+        line.startSec - before.endSec > 1 ||
+        before.startSec < line.startSec - 10 ||
+        ignoredIndicator?.has(before.index) ||
+        channelFor(before).side !== "call" ||
+        before.label !== line.label
+    ) {
+        return;
+    }
+    const witnessed = pass
+        .reads()
+        .filter((r) => r.tSec >= before.startSec && r.tSec < line.endSec && r.speaking.length);
+    const name = witnessed[0]?.speaking[0];
+    if (
+        !name ||
+        !remote(name) ||
+        !sameName(line.label, name) ||
+        !witnessed.every((r) => r.speaking.length === 1 && sameName(r.speaking[0]!, name)) ||
+        pass.reads().some((r) => r.tSec >= line.endSec && r.speaking.some((p) => sameName(p, name))) ||
+        !pass.reads().some((r) => r.tSec >= line.endSec + 5 && r.speaking.some((p) => remote(p) && !sameName(p, name)))
+    ) {
+        return;
+    }
+    const stays = options.presence?.filter((s) => sameName(s.name, name) && s.toSec >= before.startSec);
+    if (
+        stays?.length !== 1 ||
+        stays[0]!.self ||
+        stays[0]!.leftAtExact !== false ||
+        stays[0]!.fromSec > before.startSec ||
+        stays[0]!.toSec <= line.endSec ||
+        record?.participants.some((p) => sameName(p.name, name) && p.stays?.some((s) => s.source === "hand"))
+    ) {
+        return;
+    }
+    const stay = stays[0]!;
+    for (const row of [before, line]) {
+        const match = options.matchedVoices?.get(row.index) ?? row.voice?.person;
+        if ((match && !sameName(match, name)) || row.muted?.some((p) => sameName(p, name))) {
+            return;
+        }
+    }
+    const proof = sha256Json([
+        "farewell-v1",
+        stay.name,
+        stay.fromSec,
+        line.index,
+        record?.sources,
+        record?.audio,
+        record?.seats,
+        options.devices ?? [],
+        options.speaking?.map((r) => [r.tSec, r.speaking, r.muted, r.speakingUnknown]),
+        options.lines.map((row) => [row.index, row.startSec, row.endSec, row.text]),
+    ]);
+    const result: IdentifiedDeparture = {
+        name: stay.name,
+        atSec: line.endSec,
+        lineIndex: line.index,
+        reason: "recorded-farewell",
+        confidence: 0.65,
+        recordingProof: proof,
+    };
+    // An ordinary read has no detector. Restore only this exact, previously measured
+    // boundary. A fresh measurement (including an empty one) always supersedes it.
+    if (!hearings) {
+        const previous = record?.participants.find((person) => sameName(person.name, name));
+        return previous?.stays?.some(
+            (s) => s.leaveSource === "goodbye" && s.toSec === line.endSec && s.recordingProof === proof
+        )
+            ? result
+            : undefined;
+    }
+    return voiceEndsHere(options, hearings, before, line, stay) ? result : undefined;
+}
+
+function voiceEndsHere(
+    options: DepartureEvidence,
+    hearings: readonly Hearing[],
+    before: LineEvidence,
+    line: LineEvidence,
+    stay: Presence
+) {
+    const { ignoredIndicator } = options;
+    const { name } = stay;
+    const group = hearings.find((h) => h.index === line.index)?.group;
+    if (!group || hearings.some((h) => h.group === group && h.fromSec >= line.endSec)) {
+        return;
+    }
+    const measured = new Map(
+        hearings
+            .filter((h) => h.group === group && h.kind === "single" && h.verified && h.side === "call" && h.samples > 0)
+            .map((h) => [h.index, h])
+    );
+    const matches = (row: LineEvidence) => {
+        const h = measured.get(row.index);
+        return h && h.fromSec === row.startSec && h.toSec === row.endSec;
+    };
+    for (const row of [before, line]) {
+        if (!matches(row)) {
+            return;
+        }
+    }
+    const anchors: Hearing[] = [];
+    for (const prior of options.lines) {
+        if (
+            prior.endSec > before.startSec ||
+            prior.startSec < stay.fromSec ||
+            !matches(prior) ||
+            !onCall(prior) ||
+            ignoredIndicator?.has(prior.index) ||
+            prior.speakingUnknown
+        ) {
+            continue;
+        }
+        const shown = Object.keys(prior.speaking);
+        if (shown.length === 1) {
+            if (!sameName(shown[0]!, name)) {
+                return;
+            }
+            anchors.push(measured.get(prior.index)!);
+        }
+    }
+    return persistent(anchors);
+}
+
 /** Resolve a goodbye independently of the diarizer label. Ambiguous identity remains unresolved. */
 export function identifiedDepartures(options: DepartureEvidence): IdentifiedDeparture[] {
     const departures: IdentifiedDeparture[] = [];
@@ -238,7 +399,14 @@ export function identifiedDepartures(options: DepartureEvidence): IdentifiedDepa
     for (const line of options.lines) {
         const atSec = line.startSec;
         const hintedLeave = hinted.has(`${atSec}|${line.label}`);
-        if ((!hintedLeave && !isLeavePhrase(line.text)) || !onCall(line)) {
+        if (!hintedLeave && !isLeavePhrase(line.text)) {
+            continue;
+        }
+        if (!onCall(line)) {
+            const recorded = recordedFarewell(options, pass, line, remote);
+            if (recorded) {
+                departures.push(recorded);
+            }
             continue;
         }
         const present = options.presence?.filter(

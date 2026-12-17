@@ -1,0 +1,245 @@
+import { sha256Json } from "@genesiscz/utils/hash";
+import { MeetingRule } from "@genesiscz/utils/meetings/rules";
+import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import type { NewItem } from "../../new-item";
+import { speakingStateFor } from "../../speaker-eligibility";
+import type { LineSpeakers } from "../../speaker-evidence";
+import { type AttributionContext, GuardedAttribution, type SpeakerProposal } from "./AttributionPolicy";
+import { guardedSpeakerReview, guardSpeakerAttribution } from "./attribution";
+import { CallActivity } from "./CallActivity";
+import { SpeakerAgreement } from "./SpeakerAgreement";
+
+/** A platform label and its activity are one observation. Require a second, physical observation
+ * of the call side and a unique eligible account. No amount of elimination alone names a line.
+ */
+function corroborates(item: SpeakerProposal, line: LineEvidence, { speakers, labels }: AttributionContext) {
+    const who = item.speaker;
+    const eligible = speakers.eligibility.get(line.index);
+    const label = labels?.get(line.index);
+    const speaking = speakingStateFor({ ...line, ignoredIndicator: speakers.assessment.ignored.has(line.index) });
+    return Boolean(
+        who &&
+            eligible?.channel.side === "call" &&
+            eligible.channel.strong &&
+            eligible.channel.source === "both" &&
+            eligible.choices.length === 1 &&
+            sameName(eligible.choices[0]!, who) &&
+            speaking.kind === "speaking" &&
+            speaking.names.length === 1 &&
+            sameName(speaking.names[0]!, who) &&
+            line.liveName &&
+            sameName(line.liveName, who) &&
+            !line.tie &&
+            !speakers.isRoomDevice(who) &&
+            (!line.voice?.person || sameName(line.voice.person, who)) &&
+            label?.reason !== "not-the-seat-person" &&
+            (!label?.person || sameName(label.person, who))
+    );
+}
+
+/** Evaluate complete spans before merging. A first-line pointer on a stretch is not the stretch. */
+export class CorroboratedAttribution extends GuardedAttribution {
+    override readonly addressParts = true;
+    override readonly agreement = new SpeakerAgreement();
+    readonly activity = CallActivity;
+
+    override lines(item: SpeakerProposal, speakers: LineSpeakers) {
+        return speakers.linesFor(item.fromSec === item.toSec ? item : { ...item, evidence: undefined });
+    }
+
+    override continues(
+        item: SpeakerProposal,
+        previous: LineEvidence,
+        current: LineEvidence,
+        context: AttributionContext
+    ) {
+        if (!item.speaker) {
+            return true;
+        }
+        const verdict = (line: LineEvidence) => {
+            const point = {
+                ...item,
+                fromSec: line.startSec,
+                toSec: line.startSec,
+                evidence: { ...item.evidence, transcriptLine: line.index },
+            };
+            const judged = this.judge(point, context);
+            return [
+                guardedSpeakerReview(judged),
+                judged.evidence?.indicatorSupport === true,
+                judged.evidence?.recordingSupport,
+            ].join("/");
+        };
+        return verdict(previous) === verdict(current);
+    }
+
+    override judge(item: NewItem, context: AttributionContext): NewItem {
+        if (
+            item.kind !== "speaker-range" ||
+            item.status !== "suggested" ||
+            item.decision ||
+            item.rules.includes(MeetingRule.Agent) ||
+            item.rules.includes(MeetingRule.User)
+        ) {
+            return item;
+        }
+        const { speakers, heard } = context;
+        const lines = this.lines(item, speakers);
+        const row = lines.length === 1 && item.fromSec === item.toSec ? lines[0] : undefined;
+        const clip = row && heard?.get(row.index);
+        const { recordingClip: previous, ...facts } = item.evidence ?? {};
+        if (item.rules.includes(MeetingRule.VoiceEmbedding)) {
+            facts.cleanWindow = clip?.cleanWindow ?? false;
+            item = { ...item, evidence: facts };
+        }
+        if (
+            row &&
+            clip?.verified &&
+            clip.kind === "single" &&
+            clip.fromSec === row.startSec &&
+            clip.toSec === row.endSec
+        ) {
+            item = {
+                ...item,
+                evidence: { ...facts, recordingClip: sha256Json([clip.group, clip.digest, speakers.key(row.index)]) },
+            };
+        } else if (
+            !item.speaker &&
+            heard &&
+            lines.length > 1 &&
+            lines.some((line) => {
+                const h = heard.get(line.index);
+                return h?.verified && h.kind === "single" && h.group;
+            })
+        ) {
+            const observations = lines.map((line) => {
+                const h = heard.get(line.index);
+                return [
+                    line.index,
+                    line.startSec,
+                    line.endSec,
+                    line.text,
+                    speakers.key(line.index),
+                    h?.group,
+                    h?.side,
+                    h?.kind,
+                    h?.digest,
+                    h?.verified,
+                ];
+            });
+            item = { ...item, evidence: { ...facts, recordingClip: sha256Json(observations) } };
+        } else if (previous !== undefined) {
+            item = { ...item, evidence: facts };
+        }
+        return this.check(item, context, lines);
+    }
+
+    private check(item: SpeakerProposal, context: AttributionContext, lines: LineEvidence[]) {
+        const { speakers, labels } = context;
+        const { indicatorSupport, recordingSupport: priorGroup, ...evidence } = item.evidence ?? {};
+        // A previous positive is neither independent nor current. Rebuild it on every plan.
+        if (
+            evidence.callActivity === "paired" &&
+            !evidence.channelConflict &&
+            !evidence.labelConflict &&
+            lines.length &&
+            lines.every((line) => {
+                const current = context.activity?.evaluate(line);
+                const label = labels?.get(line.index);
+                return (
+                    current?.activity === "paired" &&
+                    current.speaker === item.speaker &&
+                    label?.reason !== "not-the-seat-person" &&
+                    (!label?.person || sameName(label.person, item.speaker!))
+                );
+            })
+        ) {
+            const { attributionGuard: _guard, ...fresh } = evidence;
+            return { ...item, evidence: { ...fresh, reviewOnly: false, listen: false } };
+        }
+        if (
+            (evidence.callActivity === "current" || evidence.callActivity === "paired") &&
+            (!lines.length || !lines.every((line) => context.activity?.evaluate(line)?.speaker === item.speaker))
+        ) {
+            return guardSpeakerAttribution(
+                { ...item, evidence: { ...evidence, reviewOnly: true, listen: true, attributionGuard: "review-only" } },
+                speakers,
+                labels,
+                lines
+            );
+        }
+        const candidate = indicatorSupport
+            ? { ...item, evidence: { ...evidence, reviewOnly: true, listen: true } }
+            : item;
+        const conflict = lines.some((line) => {
+            const measured = context.heard?.get(line.index);
+            return measured?.kind === "multiple" || measured?.kind === "overlap" || measured?.kind === "echo";
+        });
+        if (conflict) {
+            return guardSpeakerAttribution(
+                { ...candidate, evidence: { ...evidence, reviewOnly: true, attributionGuard: "review-only" } },
+                speakers,
+                labels,
+                lines
+            );
+        }
+        const held = guardSpeakerAttribution(
+            priorGroup
+                ? {
+                      ...candidate,
+                      evidence: { ...evidence, reviewOnly: true, attributionGuard: "insufficient-support" },
+                  }
+                : candidate,
+            speakers,
+            labels,
+            lines
+        );
+        const person = item.speaker;
+        const proof = lines.length ? context.support?.get(lines[0]!.index) : undefined;
+        if (
+            person &&
+            proof &&
+            held.evidence?.attributionGuard === "insufficient-support" &&
+            !evidence.channelConflict &&
+            !evidence.labelConflict &&
+            sameName(proof.person, person) &&
+            item.rules.includes(MeetingRule.Channel) &&
+            item.rules.includes(MeetingRule.Energy) &&
+            (item.confidence ?? 0) >= 0.9 &&
+            lines.every((line) => {
+                const label = labels?.get(line.index);
+                const choices = speakers.eligibility.get(line.index)?.choices;
+                return (
+                    choices?.length === 1 &&
+                    sameName(choices[0]!, person) &&
+                    label?.reason !== "not-the-seat-person" &&
+                    (!label?.person || sameName(label.person, person)) &&
+                    (!line.voice?.person || sameName(line.voice.person, person)) &&
+                    context.support?.get(line.index)?.observation.group === proof.observation.group
+                );
+            })
+        ) {
+            const { attributionGuard: _guard, ...rest } = evidence;
+            return {
+                ...item,
+                evidence: { ...rest, reviewOnly: false, listen: false, recordingSupport: proof.observation.group },
+            };
+        }
+        if (
+            !guardedSpeakerReview(held) ||
+            !item.rules.includes(MeetingRule.Attendance) ||
+            !(item.rules.includes(MeetingRule.Muted) || evidence.reason === "roster-elimination") ||
+            evidence.channelConflict ||
+            evidence.labelConflict ||
+            evidence.strangerStretch !== undefined ||
+            evidence.reason === "exclusion" ||
+            !lines.length ||
+            !lines.every((line) => corroborates(item, line, context))
+        ) {
+            return held;
+        }
+        const { attributionGuard: _guard, ...rest } = evidence;
+        return { ...item, evidence: { ...rest, reviewOnly: false, listen: false, indicatorSupport: true } };
+    }
+}

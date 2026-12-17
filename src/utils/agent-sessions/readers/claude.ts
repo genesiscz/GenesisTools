@@ -6,7 +6,7 @@ import { readJsonlBackward, readJsonlTurnBoundary } from "@genesiscz/utils/agent
 import { readJsonlForward } from "@genesiscz/utils/agent-sessions/read-forward";
 import type { JsonRecord, JsonValue } from "@genesiscz/utils/agent-sessions/source-scan";
 import { asRecord, blocksMetadata, scanJsonlRecords } from "@genesiscz/utils/agent-sessions/source-scan";
-import { isWrapperUserText } from "@genesiscz/utils/agent-sessions/user-text";
+import { ownSessionText } from "@genesiscz/utils/agent-sessions/user-text";
 import { readLastLines, splitLines } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { profiler } from "@genesiscz/utils/profile";
@@ -34,6 +34,7 @@ import type {
 import { claudeCurrentModel } from "./claude-model";
 import { scanClaudeNative } from "./claude-native-scan";
 import { claudeNativeId, claudeProjectDirectory, claudeProjectName, isClaudeSubagentPath } from "./claude-paths";
+import { claudeLastPrompt } from "./claude-prompt";
 import { claudeCustomTitleOfRow } from "./claude-title";
 import { claudeToolCalls } from "./claude-tool-calls";
 import { anchorRecord, anchorStrings, historyEntryBuilder, type ToolContext } from "./history-entry";
@@ -506,9 +507,9 @@ function foldClaudeMetadataRow(fold: ClaudeMetadataFold, row: JsonRecord): void 
         fold.lastTimestamp = stamp;
     }
 
-    const text = userText(row);
+    const text = ownSessionText(userText(row));
 
-    if (!text || isWrapperUserText(text)) {
+    if (!text) {
         return;
     }
     fold.firstPrompt ??= text;
@@ -563,6 +564,7 @@ async function readClaudeMetadataUncounted(
     const completeCoverage = fileStat.size <= LARGE_METADATA_FILE_BYTES;
     const resumable = {
         path: source.filePath,
+        parserVersion: CLAUDE_PARSER_VERSION,
         initial: initialMetadataFold,
         validState: validClaudeMetadataFold,
         copy: copyMetadataFold,
@@ -803,11 +805,18 @@ function claudeRowAnchors(): RowAnchorWalk {
     };
 }
 
+/**
+ * The reader's `parserVersion`, which also keys its metadata folds (jsonl-fold.ts). A bump makes every indexed session
+ * read once more, since an unchanged file otherwise keeps its old revision, and folds a large transcript from its start.
+ * 8: cache writes count a record whose only cache-write field is the nested split (d2265034fb).
+ * 9: the first prompt skips T3 Code's notices and keeps a task delegated through T3 without T3's label, so a session's
+ * title is read again under that filter.
+ */
+const CLAUDE_PARSER_VERSION = "9";
+
 export function createClaudeHistoryOperations(): ClaudeHistoryOperations {
     return {
-        // 8: cache writes count a record whose only cache-write field is the nested split (d2265034fb). The bump
-        // makes every indexed session's statistics read once more; an unchanged file keeps its old revision otherwise.
-        parserVersion: "8",
+        parserVersion: CLAUDE_PARSER_VERSION,
         readMetadata: readClaudeMetadata,
         scan: scanClaudeRecords,
         readRecords: readClaudeRecords,
@@ -816,8 +825,9 @@ export function createClaudeHistoryOperations(): ClaudeHistoryOperations {
         readForward: readClaudeForward,
         continuedIn: readClaudeContinuedIn,
         currentModel: claudeCurrentModel,
+        lastPrompt: claudeLastPrompt,
         readToolCalls: claudeToolCalls,
-        scanInsights: (text) => ({ native: scanClaudeNative(text), defaultModel: null }),
+        scanInsights: (lines) => ({ native: scanClaudeNative(lines), defaultModel: null }),
         rowAnchors: claudeRowAnchors,
     };
 }

@@ -5,6 +5,11 @@ import type { ChannelEmbedding, LineEmbedding } from "@genesiscz/utils/meetings/
 import type { SampleSource } from "@genesiscz/utils/meetings/voice-library";
 import type { VoicePrint, VoiceStore } from "@genesiscz/utils/meetings/voice-store";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { addVector, dot, unit } from "./engine/embedding/vectors";
+
+export { addVector, dot, meanVoice, unit } from "./engine/embedding/vectors";
+
+import { type AttributionMode, hasMeasuredLead } from "./engine/evidence/attribution";
 import type { Seat, TrackKind } from "./sound";
 import type { LabelContext, LineLabel } from "./speaker-labels/types";
 
@@ -21,6 +26,7 @@ type ReadyVoice = Extract<ChannelEmbedding, { quality: "ready" }>;
 type Stay = LabelContext["attended"][number];
 
 interface NamingInputs {
+    attributionMode?: AttributionMode;
     lines: readonly VoiceLine[];
     store: VoiceStore;
     attended: readonly Stay[];
@@ -41,29 +47,6 @@ interface NamingInputs {
      * person speaking (`speakerLabels.voice.skipUnsampledNeverSpeaking`). They are no possible speaker of a line.
      */
     neverShownSpeaking?: readonly string[];
-}
-
-export function unit(vector: number[]): number[] | undefined {
-    const length = Math.hypot(...vector);
-    return length > 0 && Number.isFinite(length) ? vector.map((v) => v / length) : undefined;
-}
-
-export function addVector(sum: number[], vector: number[], sign: 1 | -1): void {
-    for (let i = 0; i < sum.length; i++) {
-        sum[i]! += sign * vector[i]!;
-    }
-}
-
-/** Normalise each print before averaging, so a louder vector cannot dominate a person's prototype. */
-export function meanVoice(embeddings: readonly number[][]): number[] | undefined {
-    const sum = Array<number>(embeddings[0]?.length ?? 0).fill(0);
-    for (const embedding of embeddings) {
-        const vector = embedding.length === sum.length && unit(embedding);
-        if (vector) {
-            addVector(sum, vector, 1);
-        }
-    }
-    return unit(sum);
 }
 
 interface WindowPrint {
@@ -242,14 +225,6 @@ function overlappingWindows(profile: Profile, { fromSec, toSec, voice, lineKey }
     return found;
 }
 
-export function dot(a: number[], b: number[]): number {
-    let score = 0;
-    for (let i = 0; i < a.length; i++) {
-        score += a[i]! * b[i]!;
-    }
-    return score;
-}
-
 function profileScore(profile: Profile, target: Target) {
     const overlaps = overlappingWindows(profile, target);
     if (overlaps.size === profile.count) {
@@ -309,6 +284,8 @@ function ownWindow(input: {
 
 export function nameByVoice(options: NamingInputs): LineLabel[] {
     const { gate, exclusion, applyAbove = DEFAULT_APPLY_ABOVE, minSamples = 1 } = options;
+    const guarded = options.attributionMode === "guarded";
+    const neverShown = guarded ? undefined : options.neverShownSpeaking;
     const people: string[] = [];
     const stays = options.attended.map((stay) => {
         const person = people.find((other) => sameName(other, stay.person));
@@ -357,9 +334,7 @@ export function nameByVoice(options: NamingInputs): LineLabel[] {
         );
         // Someone the indicator never shows speaking and who has no print is not one of the voices of this line.
         const splitPeople = eligiblePeople.filter(
-            (person) =>
-                profiles.has(profileKey(person, target)) ||
-                !options.neverShownSpeaking?.some((name) => sameName(name, person))
+            (person) => profiles.has(profileKey(person, target)) || !neverShown?.some((name) => sameName(name, person))
         );
         // In a split between three or more people, a person with fewer prints than `minSamples` (saved samples and
         // the lines confirmed here, the line itself not counted) takes no part: one print cannot tell their voice from
@@ -388,7 +363,7 @@ export function nameByVoice(options: NamingInputs): LineLabel[] {
             (stay) =>
                 eligiblePeople.includes(stay.person) &&
                 !candidates.some((sample) => sample.person === stay.person) &&
-                !options.neverShownSpeaking?.some((name) => sameName(name, stay.person))
+                !neverShown?.some((name) => sameName(name, stay.person))
         );
         const unknown = missing[0];
         const waiting = unknown && few.has(unknown.person) ? "few-samples" : "unsampled-present";
@@ -447,10 +422,19 @@ export function nameByVoice(options: NamingInputs): LineLabel[] {
         if (!second && first.score < gate.loneScore) {
             return { ...scored, reason: "no-rival-sample" };
         }
-        if (first.score < gate.score || (second && first.score - second.score < gate.margin)) {
+        if (
+            first.score < gate.score ||
+            (second &&
+                (first.score - second.score < gate.margin || (guarded && !hasMeasuredLead(first.score, second.score))))
+        ) {
             return { ...scored, reason: "below-gate" };
         }
-        return { ...scored, person: first.person, reason: "named" };
+        return {
+            ...scored,
+            person: first.person,
+            reason: "named",
+            ...(guarded && !second ? { reviewOnly: true } : {}),
+        };
     });
 
     if (exclusion) {

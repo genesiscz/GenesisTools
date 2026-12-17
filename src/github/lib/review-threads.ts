@@ -873,12 +873,8 @@ function parseDeclaredHeader(body: string): ReviewCommentClass | null {
     return { severity, category: category ? category.toLowerCase() : null };
 }
 
-/**
- * Classifies a review comment by its first comment's body. A declared severity (a bot's header line, or a
- * `![medium](…)` badge) always wins over the words in the text, so a Security finding keeps the severity its reviewer
- * gave it and its category stays separate.
- */
-export function classifyReviewComment(body: string): ReviewCommentClass {
+/** What a review comment declares about itself (a bot's header line, or a `![medium](…)` badge); null when it declares nothing. */
+export function declaredReviewClass(body: string): ReviewCommentClass | null {
     const header = parseDeclaredHeader(body);
     if (header) {
         return header;
@@ -886,7 +882,16 @@ export function classifyReviewComment(body: string): ReviewCommentClass {
 
     const badge = body.match(SEVERITY_BADGE);
     const badgeSeverity = badge ? DECLARED_SEVERITY.get(badge[1].toLowerCase()) : undefined;
-    return { severity: badgeSeverity ?? severityFromWords(body), category: null };
+    return badgeSeverity ? { severity: badgeSeverity, category: null } : null;
+}
+
+/**
+ * Classifies a review comment by its first comment's body. A declared severity (a bot's header line, or a
+ * `![medium](…)` badge) always wins over the words in the text, so a Security finding keeps the severity its reviewer
+ * gave it and its category stays separate.
+ */
+export function classifyReviewComment(body: string): ReviewCommentClass {
+    return declaredReviewClass(body) ?? { severity: severityFromWords(body), category: null };
 }
 
 function severityFromWords(body: string): ReviewSeverity {

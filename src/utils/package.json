@@ -323,6 +323,11 @@
             "types": "./json-schema.ts",
             "default": "./json-schema.ts"
         },
+        "./json-spans": {
+            "bun": "./json-spans.ts",
+            "types": "./json-spans.ts",
+            "default": "./json-spans.ts"
+        },
         "./json2md": {
             "bun": "./json2md/index.ts",
             "types": "./json2md/index.ts",
@@ -458,6 +463,16 @@
             "bun": "./process-alive.ts",
             "types": "./process-alive.ts",
             "default": "./process-alive.ts"
+        },
+        "./power": {
+            "bun": "./power/index.ts",
+            "types": "./power/index.ts",
+            "default": "./power/index.ts"
+        },
+        "./power/api": {
+            "bun": "./power/api.ts",
+            "types": "./power/api.ts",
+            "default": "./power/api.ts"
         },
         "./profile": {
             "bun": "./profile/index.ts",
@@ -674,6 +689,7 @@
         "@tailwindcss/vite": "^4.3.3",
         "@tanstack/react-query": "^5.102.8",
         "@tanstack/react-start": "^1.168.49",
+        "@tanstack/react-virtual": "^3.14.31",
         "@vitejs/plugin-react": "^6.1.1",
         "ai": "^7.0.105",
         "ast-types": "^0.16.3",
@@ -704,6 +720,7 @@
         "markdown-it": "^15.0.1",
         "markdown-it-task-lists": "^2.1.1",
         "marked": "^18.0.11",
+        "motion": "^14.14.0",
         "octokit": "^5.0.5",
         "ofetch": "^1.5.1",
         "oxc-parser": "^0.147.0",

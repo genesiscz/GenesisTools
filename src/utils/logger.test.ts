@@ -105,11 +105,17 @@ describe("configureLogger in-place", () => {
 });
 
 describe("daily file sink", () => {
+    // The test preload points GENESIS_TOOLS_LOG_DIR at a folder of its own, and the logger prefers that to the home.
+    const homeLogs = (home: string) => ({
+        GENESIS_TOOLS_HOME: home,
+        GENESIS_TOOLS_LOG_DIR: join(home, ".genesis-tools", "logs"),
+    });
+
     it("keeps the writer's pid: another process's pid passed in a record is written as targetPid", async () => {
         const mod = await import("./logger");
         const home = mkdtempSync(join(tmpdir(), "logger-pid-home-"));
 
-        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
+        await env.testing.withOverrides(homeLogs(home), async () => {
             const logger = mod.createLogger({ logToFile: true, minimalLevels: true });
             logger.info({ pid: 424_242, port: 1 }, "PID_OF_A_CHILD");
             logger.info({ pid: process.pid }, "PID_OF_ITSELF");
@@ -127,7 +133,7 @@ describe("daily file sink", () => {
         expect(itself.targetPid).toBeUndefined();
     });
 
-    it("follows GENESIS_TOOLS_HOME, so a logger built before the test sandbox never writes the real day log", async () => {
+    it("follows the log folder at write time, so a logger built before the test sandbox never writes the real day log", async () => {
         const mod = await import("./logger");
         const earlyHome = mkdtempSync(join(tmpdir(), "logger-early-home-"));
         const sandboxHome = mkdtempSync(join(tmpdir(), "logger-sandbox-home-"));
@@ -142,10 +148,10 @@ describe("daily file sink", () => {
                 .join("");
         };
 
-        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: earlyHome }, async () => {
+        await env.testing.withOverrides(homeLogs(earlyHome), async () => {
             const early = mod.createLogger({ logToFile: true, minimalLevels: true });
 
-            await env.testing.withOverrides({ GENESIS_TOOLS_HOME: sandboxHome }, async () => {
+            await env.testing.withOverrides(homeLogs(sandboxHome), async () => {
                 early.debug("FILE_SINK_FOLLOWS_HOME");
             });
         });
@@ -165,7 +171,7 @@ describe("daily file sink", () => {
         });
         const small = new Error("small failure");
 
-        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
+        await env.testing.withOverrides(homeLogs(home), async () => {
             const log = mod.createLogger({ logToFile: true, minimalLevels: true });
             log.debug({ error: huge }, "HUGE_ERROR_RECORD");
             log.debug({ error: small }, "SMALL_ERROR_RECORD");
@@ -194,7 +200,7 @@ describe("daily file sink", () => {
             (error: unknown) => error
         );
 
-        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
+        await env.testing.withOverrides(homeLogs(home), async () => {
             const log = mod.createLogger({ logToFile: true, minimalLevels: true });
             log.warn({ error: resolveError }, "RESOLVE_ERROR_RECORD");
             log.warn({ err: resolveError }, "RESOLVE_ERR_RECORD");

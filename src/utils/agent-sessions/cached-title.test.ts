@@ -6,6 +6,7 @@ import {
     listRecentCachedSessions,
     readCachedHistoryTitle,
     readCachedSessionCwd,
+    readCachedSessionNames,
     resolveCachedSessionId,
 } from "./cached-title";
 import { initializeCompactHistorySchema, initializeHistorySchema } from "./migrations";
@@ -219,6 +220,44 @@ test("a session's folder comes from the index: exact id first, main over subagen
         expect(readCachedSessionCwd({ path, sessionId: "pair" })).toBeNull();
         expect(readCachedSessionCwd({ path, sessionId: "zzz" })).toBeNull();
         expect(readCachedSessionCwd({ path, sessionId: "nothing" })).toBeNull();
+    } finally {
+        await world.dispose();
+    }
+});
+
+test("the names of many sessions come in one read: the title, else the summary, main sessions of one provider", async () => {
+    const world = await createFixtureWorld();
+    const db = new Database(world.databases.candidate);
+
+    try {
+        initializeCompactHistorySchema(db);
+        const insert = db.prepare(
+            "INSERT INTO session_metadata(source_key,provider,native_id,file_path,session_id,custom_title,summary,project,mtime,is_subagent) VALUES (?,?,?,?,?,?,?,?,?,?)"
+        );
+        insert.run("a", "anthropic-sub", "a", "/fixture/a.jsonl", "a", "Named", "a summary", "atlas-web", 5, 0);
+        insert.run("b", "anthropic-sub", "b", "/fixture/b.jsonl", "b", null, "Summed up", null, 7, 0);
+        insert.run("b-sub", "anthropic-sub", "agent-1", "/fixture/b/sub.jsonl", "b", "Child", null, null, 9, 1);
+        insert.run("c", "openai-sub", "c", "/fixture/c.jsonl", "c", "Other provider", null, null, 4, 0);
+        db.close();
+        const path = world.databases.candidate;
+
+        const names = readCachedSessionNames({
+            path,
+            providerId: "anthropic-sub",
+            sessionIds: ["a", "b", "c", "absent"],
+        });
+        expect([...names.values()]).toEqual([
+            { sessionId: "a", title: "Named", project: "atlas-web", mtime: 5 },
+            { sessionId: "b", title: "Summed up", project: null, mtime: 7 },
+        ]);
+        expect(readCachedSessionNames({ path, providerId: "anthropic-sub", sessionIds: [] }).size).toBe(0);
+        expect(
+            readCachedSessionNames({
+                path: join(world.root, "absent.db"),
+                providerId: "anthropic-sub",
+                sessionIds: ["a"],
+            }).size
+        ).toBe(0);
     } finally {
         await world.dispose();
     }

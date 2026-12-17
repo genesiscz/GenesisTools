@@ -7,7 +7,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { genesisAppBundlePath, genesisAppDir } from "@genesiscz/utils/macos/genesis-app";
 import { type ProcessEntry, readProcessEnvironment } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
-import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
+import { genesisToolsDir, genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { faceOfFirstArgument, type WindowFaceKind } from "./parts";
 
 /**
@@ -712,8 +712,54 @@ function environmentText(environment: Record<string, string> | undefined): strin
     return pairs.length > 0 ? ` with ${pairs.join(" ")}` : "";
 }
 
+/** Seconds between 1970 and 2001: Swift's JSONEncoder writes a `Date` as seconds since 2001. */
+const APPLE_EPOCH_OFFSET_S = 978_307_200;
+
+/**
+ * The relay journal's state file (Sources/Host/LinkRelayJournal.swift): the relay writes it right after it claims
+ * its lock. Its pid when the relay that holds the lock started at or after `sinceMs`, else null.
+ */
+export function relayStartedSince(state: unknown, sinceMs: number): number | null {
+    if (typeof state !== "object" || state === null || !("pid" in state) || !("startedAt" in state)) {
+        return null;
+    }
+
+    if (typeof state.pid !== "number" || typeof state.startedAt !== "number") {
+        return null;
+    }
+
+    return (state.startedAt + APPLE_EPOCH_OFFSET_S) * 1000 >= sinceMs ? state.pid : null;
+}
+
+/**
+ * Waits until the relay just opened holds its lock. Each window face starts its own relay when it finds none
+ * (LinkRelay.ensure), and on 2026-12-10 the faces opened right behind the relay found no lock yet: a face's relay
+ * won the lock, the build's relay exited, and the widget and recorder, now older than the relay, took every link
+ * for a day and dropped them.
+ */
+async function waitForRelayClaim(sinceMs: number, timeoutMs = 5000): Promise<number | null> {
+    const file = genesisToolsDir("app", "link-relay.json");
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        if (existsSync(file)) {
+            try {
+                const pid = relayStartedSince(SafeJSON.parse(readFileSync(file, "utf8")), sinceMs);
+                if (pid !== null && isProcessAlive(pid)) {
+                    return pid;
+                }
+            } catch (err) {
+                logger.debug({ err, file }, "relaunch: relay state not readable yet");
+            }
+        }
+
+        await Bun.sleep(Math.min(100, Math.max(0, deadline - Date.now())));
+    }
+
+    return null;
+}
+
 /** Starts each recorded face from the installed bundle through Launch Services, as `tools hub` does. */
-export function runRelaunch(capture: RelaunchCapture, step: (message: string) => void): void {
+export async function runRelaunch(capture: RelaunchCapture, step: (message: string) => void): Promise<void> {
     for (const dir of new Set([facesRecordDir(), ...capture.recordDirs])) {
         pruneFaceRecords(dir);
     }
@@ -727,6 +773,8 @@ export function runRelaunch(capture: RelaunchCapture, step: (message: string) =>
     }
 
     const faceEnvironment = openEnvironment();
+    // Swift writes startedAt with sub-second precision after this moment; a second of slack covers clock rounding.
+    const relayOpenedAt = Date.now() - 1000;
 
     for (const { step: entry, args } of relaunchCommands(capture, genesisAppBundlePath())) {
         // A newly installed face belongs to the install's environment, including a sandbox home.
@@ -735,6 +783,15 @@ export function runRelaunch(capture: RelaunchCapture, step: (message: string) =>
         if (!entry) {
             if (result.code !== 0) {
                 logger.warn({ stderr: result.stderr }, "relaunch: link relay did not start");
+                continue;
+            }
+
+            const relayPid = await waitForRelayClaim(relayOpenedAt);
+            if (relayPid === null) {
+                logger.warn("relaunch: the link relay did not claim its lock in 5 s; the faces may start before it");
+                step("the link relay did not start in 5 s; links may go to a window face until it is reopened");
+            } else {
+                logger.info({ pid: relayPid }, "relaunch: link relay holds its lock");
             }
 
             continue;

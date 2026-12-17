@@ -7,26 +7,36 @@
  * turns whose lines contain the query are parsed and checked, so a hit on a JSON key never counts.
  */
 import { logger } from "@genesiscz/utils/logger";
-import { allTranscriptTurns } from "./load";
+import { allTranscriptTurns, FULL_PARSE_MAX_BYTES, transcriptByteSize } from "./load";
 import type { ResolvedTranscript } from "./resolve";
 import {
     indexedTurnAt,
+    indexedTurnPages,
     MAX_RESULT_REACH,
     readRange,
     type TurnIndex,
     type TurnIndexOptions,
     turnIndexOfTranscript,
+    usesTurnIndex,
 } from "./turn-index";
 import type { TranscriptTurn } from "./types";
 
 export const DEFAULT_SEARCH_LIMIT = 500;
 const SCAN_CHUNK_BYTES = 16 * 1024 * 1024;
+/** Turns per page when a query without a byte needle reads every turn (the fold of `transcriptTurnPages` uses 500). */
+const SEARCH_PAGE_TURNS = 500;
 
 export interface TranscriptSearchOptions {
     query: string;
     /** Most turn indices returned; `total` still counts every match. */
     limit?: number;
 }
+
+/**
+ * Why a session too large to parse whole was not searched: its turn index is still being built (each call builds a
+ * part, so a later call can answer), or the index disagrees with the lines it points at.
+ */
+export type SearchIncomplete = "index-building" | "index-mismatch";
 
 export interface TranscriptSearchResult {
     sessionId: string;
@@ -35,6 +45,11 @@ export interface TranscriptSearchResult {
     /** 0-based global turn indices, ascending, at most `limit` of them. */
     turns: number[];
     truncated: boolean;
+    /**
+     * Set when the turns were not searched, and why: a session too large to parse whole whose turn index is still
+     * being built (each read adds a capped part) or disagrees with the file. Such a session is never parsed whole here.
+     */
+    incomplete?: SearchIncomplete;
 }
 
 /** Whether a reader would find `lowerQuery` (already lower-cased) in the turn. */
@@ -139,12 +154,15 @@ function resultOf(input: { sessionId: string; matches: number[]; limit: number }
     };
 }
 
-/** The matching turn indices through the byte scan and the turn index, or null to fall back to a full parse. */
+/**
+ * The matching turn indices through the byte scan and the turn index, or why the index could not answer; null for a
+ * query without a byte needle (the paged read answers it).
+ */
 function indexedMatches(input: {
     resolved: ResolvedTranscript;
     lowerQuery: string;
     options: TurnIndexOptions;
-}): number[] | null {
+}): number[] | SearchIncomplete | null {
     const { resolved, lowerQuery, options } = input;
     const needle = rawNeedleOf(lowerQuery);
     if (!needle) {
@@ -153,7 +171,7 @@ function indexedMatches(input: {
 
     const index = turnIndexOfTranscript(resolved, options);
     if (!index) {
-        return null;
+        return "index-building";
     }
 
     const candidates = candidateTurns(resolved.filePath, index, needle);
@@ -169,7 +187,7 @@ function indexedMatches(input: {
     for (const position of candidates) {
         const turn = turnAt(position);
         if (!turn) {
-            return null;
+            return "index-mismatch";
         }
 
         if (turnMatches(turn, lowerQuery)) {
@@ -182,7 +200,7 @@ function indexedMatches(input: {
             for (let back = position - 1; back >= 0 && position - back <= MAX_RESULT_REACH; back--) {
                 const earlier = turnAt(back);
                 if (!earlier) {
-                    return null;
+                    return "index-mismatch";
                 }
 
                 if (earlier.role === "user") {
@@ -216,6 +234,47 @@ function indexedMatches(input: {
     return matches;
 }
 
+/**
+ * The matching turn indices read through the finished turn index a page at a time, for a query the byte scan cannot
+ * narrow (no run of printable ASCII, such as "你好"). Pages are built as the full parse builds them, so the answer is
+ * the same. "index-building" without a finished index (each call builds a part), "index-mismatch" when a page
+ * disagrees with the index.
+ */
+function pagedMatches(input: {
+    resolved: ResolvedTranscript;
+    lowerQuery: string;
+    options: TurnIndexOptions;
+}): number[] | SearchIncomplete {
+    const { resolved, lowerQuery, options } = input;
+    const pages = indexedTurnPages(resolved, SEARCH_PAGE_TURNS, options);
+    if (!pages) {
+        return "index-building";
+    }
+
+    const matches: number[] = [];
+    let position = 0;
+    try {
+        for (const page of pages) {
+            for (const turn of page) {
+                if (turnMatches(turn, lowerQuery)) {
+                    matches.push(position);
+                }
+
+                position += 1;
+            }
+        }
+    } catch (error) {
+        logger.debug({ error, path: resolved.filePath, position }, "transcript search: a turn index page disagreed");
+        return "index-mismatch";
+    }
+
+    logger.debug(
+        { path: resolved.filePath, turns: position, matches: matches.length },
+        "transcript search via turn index pages"
+    );
+    return matches;
+}
+
 /** Every turn of the session that shows `query`, case-insensitively; see the file header for what counts. */
 export async function searchTranscript(
     resolved: ResolvedTranscript,
@@ -228,9 +287,20 @@ export async function searchTranscript(
         return resultOf({ sessionId: resolved.sessionId, matches: [], limit });
     }
 
-    const indexed = indexedMatches({ resolved, lowerQuery, options: indexOptions });
-    if (indexed) {
+    const indexed = rawNeedleOf(lowerQuery)
+        ? indexedMatches({ resolved, lowerQuery, options: indexOptions })
+        : pagedMatches({ resolved, lowerQuery, options: indexOptions });
+    if (Array.isArray(indexed)) {
         return resultOf({ sessionId: resolved.sessionId, matches: indexed, limit });
+    }
+
+    if (usesTurnIndex(resolved) && transcriptByteSize(resolved) >= FULL_PARSE_MAX_BYTES) {
+        const incomplete = indexed ?? "index-building";
+        logger.info(
+            { file: resolved.filePath, query: opts.query.length, incomplete },
+            "transcript search: no usable turn index for a large session, so it is not parsed whole"
+        );
+        return { ...resultOf({ sessionId: resolved.sessionId, matches: [], limit }), incomplete };
     }
 
     const matches: number[] = [];

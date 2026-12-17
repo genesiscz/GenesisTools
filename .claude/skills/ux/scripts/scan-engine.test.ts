@@ -48,6 +48,23 @@ describe("Swift scanner file discovery", () => {
     });
 });
 
+describe("Web scanner", () => {
+    it("reads TSX, leaves out tests and generated files, and lists an id drawn as text", () => {
+        const root = mkdtempSync(join(tmpdir(), "web-scan-"));
+        writeFileSync(join(root, "Row.tsx"), "export const Row = () => <span>{row.sessionId}</span>;\n");
+        writeFileSync(join(root, "Row.test.tsx"), "const again = <span>{row.sessionId}</span>;\n");
+        writeFileSync(join(root, "routeTree.gen.ts"), "const generated = `${row.sessionId}`;\n");
+        const result = Bun.spawnSync([process.execPath, new URL("./web-scan.ts", import.meta.url).pathname, root], {
+            env: process.env,
+        });
+        expect(result.exitCode).toBe(0);
+        const output = result.stdout.toString();
+        expect(output).toContain("1 TypeScript files");
+        expect(output).toContain("raw-id [1]");
+        expect(output).toContain("Row.tsx:1");
+    });
+});
+
 describe("Swift audit scanner candidates", () => {
     it("includes AppKit actions without including background-only process calls", () => {
         const root = mkdtempSync(join(tmpdir(), "swift-action-scan-"));

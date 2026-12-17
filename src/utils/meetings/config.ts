@@ -8,7 +8,7 @@ import {
     NEVER_CAPTURE_ACTIONS,
 } from "@genesiscz/utils/screen-recorder/capture-blockers";
 import { AUDIO_SOURCES, OCR_REGIONS } from "@genesiscz/utils/screen-recorder/control";
-import { FRAME_RECORDER_IDS, type FrameRecorderId } from "@genesiscz/utils/screen-recorder/types";
+import { FRAME_RECORDER_IDS, type FrameRecorderId, MAX_CAPTURE_SECONDS } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import {
     type AbbrExpansion,
@@ -151,6 +151,12 @@ const captureSchema = z.object({
      * moves with the focus; `all` records every connected display at once, one capture each.
      */
     displays: displayPolicySchema.default("follow-focus"),
+    /**
+     * A recording runs in pieces of this many seconds: a piece's frames, OCR rows and sound are saved when it ends,
+     * and the displays are read again. With an ax-tool that keeps its stream across pieces (`--until-stop`) a piece
+     * ends without a stream stop; with an older one every piece is a capture of its own.
+     */
+    pieceSec: z.number().int().min(5).max(MAX_CAPTURE_SECONDS).default(30),
     /** Frames per second while the screen changes. */
     activeFps: z.number().positive().default(1),
     /** Frames per second while it does not. */
@@ -176,15 +182,49 @@ const captureSchema = z.object({
     /** The longest side of a frame in pixels. Smaller text than this keeps is lost to OCR on a large display. */
     resolutionCap: z.number().int().min(640).max(8192).default(2880),
     /**
-     * The watcher moves a meeting's frames and OCR (`frames/`, `frames.jsonl`, `ocr.jsonl`) to the trash this many
-     * days after its newest capture file; the meeting record stays. The recorded sound follows `audioRetentionDays`.
+     * The watcher moves a meeting's pictures (`frames/` and the editor files made from them) to the trash this many
+     * days after its newest capture file. The screen text (`ocr.jsonl`), the frame list (`frames.jsonl`) and the
+     * meeting record stay. The recorded sound follows `audioRetentionDays`.
      */
-    retentionDays: z.number().int().positive().default(30),
+    retentionDays: z.number().int().positive().default(365),
     /**
      * The recorded sound (`audio/`, `audio.jsonl`) is kept this many days after the meeting's newest capture file.
      * Unset: the recorded sound is kept for ever.
      */
     audioRetentionDays: z.number().int().positive().optional(),
+    /**
+     * Once a meeting's recorder stopped and every kept frame has its OCR row, the watcher encodes the frames as WebP
+     * (cwebp, `brew install webp`) and removes the JPEGs. A frame keeps its size in pixels, because the OCR boxes
+     * are counted in them; only the quality drops until the file fits `maxKb`. The pass waits for the OCR because a
+     * read of the smaller picture loses words (see the README), and a later `ocr --retry-failed` reads that picture.
+     */
+    frameCompression: z
+        .object({
+            enabled: z.boolean().default(true),
+            /** Each frame at most this many KB (1 KB = 1,000 bytes). */
+            maxKb: z.number().int().min(20).max(10_000).default(400),
+            /** The highest cwebp quality tried (10 to 100). */
+            quality: z.number().int().min(10).max(100).default(80),
+            /** The pass waits this many minutes after the meeting's newest capture file. */
+            afterMinutes: z.number().int().min(0).max(525_600).default(60),
+            /**
+             * cwebp's -sharp_yuv: sharper edges of coloured text for twice the encode time. Off: a reread of the WebP
+             * found 87.1% of the JPEG's words without it and 87.3% with it (24 frames of 24 meetings, 2026-12-17).
+             */
+            sharpYuv: z.boolean().default(false),
+            /**
+             * cwebp's -m: 0 is the fastest, 6 the smallest. 1: half the encode time of cwebp's own 4 and files about 15%
+             * larger; a reread found 89.4% of the JPEG's words, against 89.6% at 4 (24 frames, 2026-12-17).
+             */
+            method: z.number().int().min(0).max(6).default(1),
+            /**
+             * A frame kept for a plain change takes the picture of the last frame of its display that keeps its own (an
+             * APFS clone, no new bytes) while the change since that frame stays under this many percent. Its rows and
+             * its OCR text stay. 0: every frame keeps its own picture.
+             */
+            siblingPercent: z.number().min(0).max(100).default(10),
+        })
+        .prefault({}),
     /**
      * The notices of a capture that keeps failing while the recording goes on trying (an ax-tool being rebuilt, a
      * timeout): `failing-and-recovered` says when it starts failing and when it records again, `failing` only the first,
@@ -503,6 +543,8 @@ const speakerLabelsSchema = z.object({
             enabled: z.boolean().default(true),
             /** The samples prediction may consult. Browsing and corrections carry their own scope. */
             sampleScope: z.enum(["all", "project"]).default("all"),
+            /** Prepare a private review of suggestions with stale voice support. Applying one still needs a person. */
+            prepareCorrectionDrafts: z.boolean().default(false),
             /** Seat preview's limit on opposite-side matches as a fraction of the stronger side's count. */
             seatOppositeShare: z.number().min(0).max(0.5).default(0.1),
             /** Mean cosine below which a sample is offered for human review. */

@@ -32,6 +32,7 @@
             "meeting.link",
             "meeting.voice",
             "meeting.suggest",
+            "meeting.finish",
             "meeting.seats.suggest",
             "meeting.thresholds.preview",
             "meeting.transcript",
@@ -99,6 +100,8 @@
             "voices.list",
             "voices.preview",
             "voices.apply",
+            "voices.corrections",
+            "voices.withdraw",
             "voices.remove",
             "voices.sample",
             "voices.workers",
@@ -124,7 +127,7 @@
             "people.changed",
             "voices.job"
           ],
-          "version": "f4f90608b655"
+          "version": "2826a66ad078"
         }
       }
     },
@@ -1427,6 +1430,7 @@
             "meeting.link",
             "meeting.voice",
             "meeting.suggest",
+            "meeting.finish",
             "meeting.seats.suggest",
             "meeting.thresholds.preview",
             "meeting.transcript",
@@ -1494,6 +1498,8 @@
             "voices.list",
             "voices.preview",
             "voices.apply",
+            "voices.corrections",
+            "voices.withdraw",
             "voices.remove",
             "voices.sample",
             "voices.workers",
@@ -1519,7 +1525,7 @@
             "people.changed",
             "voices.job"
           ],
-          "version": "f4f90608b655"
+          "version": "2826a66ad078"
         }
       }
     },
@@ -6116,6 +6122,7 @@
             "meeting.link",
             "meeting.voice",
             "meeting.suggest",
+            "meeting.finish",
             "meeting.seats.suggest",
             "meeting.thresholds.preview",
             "meeting.transcript",
@@ -6183,6 +6190,8 @@
             "voices.list",
             "voices.preview",
             "voices.apply",
+            "voices.corrections",
+            "voices.withdraw",
             "voices.remove",
             "voices.sample",
             "voices.workers",
@@ -6208,7 +6217,7 @@
             "people.changed",
             "voices.job"
           ],
-          "version": "f4f90608b655"
+          "version": "2826a66ad078"
         }
       }
     },
@@ -7396,6 +7405,87 @@
             }
           ],
           "offers": []
+        }
+      }
+    },
+    {
+      "method": "meeting.finish",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 133,
+        "method": "meeting.finish",
+        "params": {
+          "ref": "nope",
+          "intent": "finish-fixture"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 133,
+        "result": {
+          "ref": "nope",
+          "intent": "finish-fixture",
+          "mode": "automatic",
+          "status": "partial",
+          "reasons": [
+            "The meeting is unavailable."
+          ],
+          "committed": false
+        }
+      }
+    },
+    {
+      "method": "voices.corrections",
+      "direction": "client→service",
+      "note": "A presence suggestion has no voice withdrawal.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 134,
+        "method": "voices.corrections",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 134,
+        "result": {
+          "meeting": "2026-11-03-1000-design-review",
+          "key": "40b970e6557560de6111c3b0036b6401568a59e4551ff4f876dcb1fbdafa5b37",
+          "changes": [],
+          "unavailable": [],
+          "prepared": false
+        }
+      }
+    },
+    {
+      "method": "voices.withdraw",
+      "direction": "client→service",
+      "note": "An expired comparison cannot withdraw another suggestion.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 135,
+        "method": "voices.withdraw",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review",
+          "item": "i1",
+          "key": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 135,
+        "error": {
+          "code": 1100,
+          "message": "Stale or unknown correction. Compare this meeting again.",
+          "data": {
+            "code": "failed"
+          },
+          "stack": "<stack>",
+          "issue": {
+            "tool": "meetings"
+          }
         }
       }
     }

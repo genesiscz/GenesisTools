@@ -256,8 +256,17 @@ export async function reportPair(pair: ReportPair, index: number, options: Repor
         ? treeDiffAnnotations(tree, { scale: { before: scale, after: scale }, dataOnly: false })
         : undefined;
     const [drawnBefore, drawnAfter] = await Promise.all([
-        renderAnnotationPlan({ input: pair.before, annotations: [...plan, ...(treePlan?.before ?? [])] }),
-        renderAnnotationPlan({ input: afterInput, annotations: [...plan, ...(treePlan?.after ?? [])] }),
+        // A view tree can hold controls scrolled out of the window, so their rects may lie off the shot.
+        renderAnnotationPlan({
+            input: pair.before,
+            annotations: [...plan, ...(treePlan?.before ?? [])],
+            offImage: "warn",
+        }),
+        renderAnnotationPlan({
+            input: afterInput,
+            annotations: [...plan, ...(treePlan?.after ?? [])],
+            offImage: "warn",
+        }),
     ]);
     await Promise.all([Bun.write(beforeOut, drawnBefore.png), Bun.write(afterOut, drawnAfter.png)]);
     logger.debug(

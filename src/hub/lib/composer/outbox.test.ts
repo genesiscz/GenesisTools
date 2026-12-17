@@ -37,6 +37,7 @@ import type { NativeHistoryEntry } from "@genesiscz/utils/agent-sessions/types";
 import * as transcripts from "@genesiscz/utils/ai/transcripts";
 import { withTimeout } from "@genesiscz/utils/async";
 import { env } from "@genesiscz/utils/env";
+import { SQLITE_LOCK_FILE_IGNORE_GLOBS } from "@genesiscz/utils/fs/watcher";
 import { encodeRgbaToPng } from "@genesiscz/utils/image/raster";
 import { SafeJSON } from "@genesiscz/utils/json";
 import * as nativeInbox from "@genesiscz/utils/macos/native-inbox";
@@ -5110,7 +5111,12 @@ test("incoming answer, Decision and pending-form writes wake the Widget without 
         const answerLog = join(directory, "question", "log");
         const database = join(directory, "question", "qa.db");
         const decisions = join(directory, "question", "decisions", "decisions.jsonl");
-        const subscriptions: { directory: string; notify: (path: string) => Promise<void>; closed: boolean }[] = [];
+        const subscriptions: {
+            directory: string;
+            ignorePatterns: string[] | undefined;
+            notify: (path: string) => Promise<void>;
+            closed: boolean;
+        }[] = [];
         let emitted = 0;
         let ready!: () => void;
         const started = new Promise<void>((resolve) => {
@@ -5128,6 +5134,7 @@ test("incoming answer, Decision and pending-form writes wake the Widget without 
                 watchInbox: async (directory, callback, options) => {
                     const subscription = {
                         directory,
+                        ignorePatterns: options?.ignorePatterns,
                         closed: false,
                         notify: async (path: string) => {
                             const event = { path, type: "update" as const };
@@ -5168,12 +5175,16 @@ test("incoming answer, Decision and pending-form writes wake the Widget without 
             await withTimeout(started, 3000);
             expect(subscriptions).toHaveLength(1);
             expect(subscriptions[0].directory).toBe(join(directory, "question"));
-            for (const file of [join(answerLog, "2026-01-01.jsonl"), decisions, `${database}-wal`, database]) {
+            // The process opens qa.db, so the watch must never open and close its lock-bearing files: they are ignored
+            // at the OS level, and a write is read from the -wal file.
+            expect(subscriptions[0].ignorePatterns).toEqual(expect.arrayContaining([...SQLITE_LOCK_FILE_IGNORE_GLOBS]));
+            for (const file of [join(answerLog, "2026-01-01.jsonl"), decisions, `${database}-wal`]) {
                 const before = emitted;
                 await subscriptions[0].notify(file);
                 expect(emitted).toBeGreaterThan(before);
             }
             const before = emitted;
+            await subscriptions[0].notify(database);
             await subscriptions[0].notify(`${database}-shm`);
             await subscriptions[0].notify(join(directory, "question", "unrelated.json"));
             expect(emitted).toBe(before);

@@ -55,7 +55,7 @@ Write it to `/tmp/cc/<project>/<session>/babysit/run.json` at the start; the scr
 | Field | Default | Notes |
 |---|---|---|
 | `prs` | asked | PR numbers. Small PRs first; never a PR another session owns (step 3.1). |
-| `worker` per PR | `grok` | `grok` (model `grok-4.7-build-fast`, `--auth subscription`) or `codex` (model `gpt-6.1-sol`, `--write ask`). Mix freely; one worker per PR. |
+| `worker` per PR | `grok` | `grok` (model `grok-4.7-build-fast`, `--auth subscription`) or `codex` (model `gpt-6.2-sol`, `--write ask`). Mix freely; one worker per PR. |
 | `effort` per PR | from the work | Codex `--effort`: `low`, `medium`, `high`, `xhigh` or `max`. A fix round: `medium`, `high` for a Critical or a cross-file finding. 🛑 Terra (`gpt-6.1-terra`): `xhigh` for every task longer than one small chunk (Martin, 2026-11-05; at `high` a Terra worker ended each turn after about 70,000 input tokens). An independent review (step 7a): no effort; `--mode review` picks high or xhigh from the diff size and gates the depth (handoff-to, "Effort is the review's depth"). |
 | `mode` | from `scripts/mode.ts` | `worktree` or `unified`, step 2. |
 | `maxParallel` | 3 | Workers at once. The master is the bottleneck, not the workers. |
@@ -67,7 +67,7 @@ Write it to `/tmp/cc/<project>/<session>/babysit/run.json` at the start; the scr
 | `worktrees` | `<run>/worktrees` | Parent of the per-PR worker worktrees `bs-<N>`. |
 
 **Codex model: Sol unless a finding needs Astra.** A large PR is not a hard PR: its findings are mostly Medium and Low
-fixes that Sol handles. Use `gpt-6-astra` only when the user names it for a PR, when a Sol worker missed the same
+fixes that Sol handles. Use `gpt-6.3-astra` only when the user names it for a PR, when a Sol worker missed the same
 finding twice after the judge's correction, or for a finding that crosses systems (process lifecycle, concurrency,
 kernel or OS APIs, a stacked chain that must stay consistent). Steering the same session keeps its model, so decide
 again at each round: an Astra session that finished its hard finding hands the next round to a Sol session. On
@@ -194,7 +194,7 @@ summary go to `.claude/work/babysit/` inside that cwd (ignored by git; Grok's ja
 
 - Grok: `tools grok spawn --name bs-<N>-grok --cwd <cwd> -m grok-4.7-build-fast --auth subscription
   --label "babysit pr<N>" --prompt-file <brief>` with Bash `run_in_background` (it blocks for the whole turn).
-- Codex: `tools codex spawn --name bs-<N>-sol --model gpt-6.1-sol --effort <run card effort> --write ask --cwd <cwd> --session
+- Codex: `tools codex spawn --name bs-<N>-sol --model gpt-6.2-sol --effort <run card effort> --write ask --cwd <cwd> --session
   <bus session> --label "babysit pr<N>" --prompt-file <brief>`.
 
 The `--label` tags every cost-ledger row of the session, so a run's spend is one query later (step 9).
@@ -223,7 +223,7 @@ reconstruct at the end:
 - `correction`, `push` (`range`), `post`, `decision`, `incident`, `note`.
 
 `bun .claude/skills/babysit/scripts/ledger.ts append --run <dir> --kind steer --pr 501 --round 2 --worker bs-gk
---model gpt-6-astra --file steer.md`; import `appendEvent` when a script of the run already does the step (the
+--model gpt-6.3-astra --file steer.md`; import `appendEvent` when a script of the run already does the step (the
 integrate script logs `push` and `post` itself). The Markdown is built on demand, never kept by hand:
 `ledger.ts render --run <dir> --out <vault run folder>/<date>-<topic>-Ledger.md` (an overview table per PR, then each
 PR's events in time order, prompts and final messages folded into `<details>`). Render it into the vault with every
@@ -500,6 +500,48 @@ files keeps its CodeRabbit review, and the thread replies of review-loop step 5a
 Record each branch's old head and old base before restacking. After a conflict resolution, run `restack-verify.ts`
 for every restacked branch against the integration branch as in step 2, and restore dropped or unexplained changed
 files before pushing. Use `resolve-same.ts` as the only automatic resolver; never automatically keep an entire side.
+
+### A merge train: many PRs into master in one run
+
+Use it when the user asks to land several PRs at once (2026-12-02: 19 PRs in 100 minutes). Start from the table:
+
+```bash
+bun .claude/skills/babysit/scripts/merge-train.ts          # every open PR: base, mergeable, bot review at head, CI, open threads by severity
+```
+
+- **The gate is facts, not size.** A PR is ready when a bot approved its current head, CI is green on that head, and no
+  open thread and no finding a review keeps in its body outside the diff is Critical, High or Security. Only a severity
+  a named reviewer declared counts. Once a body finding is fixed and answered, pass `--ack-body <review id>` (the id
+  the table prints). Size only decides the order. A valid Security thread is fixed before the
+  merge in any round; a High gets one more round. Everything else that is open goes into ONE tracking handoff
+  (`handoff_post`, one task per PR with its thread count and severities), worked later as a batch.
+- **The order.** Ready PRs that merge clean first, smallest first; then the ready ones that conflict; then stacks
+  bottom-up. Every merge moves master, so a conflict resolved before master stops moving is resolved twice.
+- **Before the first merge**, prove that every review-round fix is on its PR branch and on unified:
+  `bun .claude/skills/babysit/scripts/unified-behind.ts --branch <unified> origin/<pr branch>` for each PR.
+- **Each merge** is `tools github merge --rebase <pr> --delete-branch`. When it answers "Resolve locally", rebase the
+  branch onto `origin/master` in a scratch worktree with `git -c rerere.enabled=false rebase`, push it with
+  `--force-with-lease`, and run the merge again.
+  - A conflict in only the plugin version files (`.claude-plugin/marketplace.json`, the plugin's `plugin.json`):
+    keep the base's lines and bump the version once after the train.
+  - 🛑 Never let rerere answer: it replayed an old answer for a test file in the #865 rebase and stopped the rebase with
+    nothing left to resolve. Abort and run the rebase again with `rerere.enabled=false`.
+  - Two sides that each added a block at one place: keep both, and count the blocks afterwards (`rg -c 'describe\("<name>"'`).
+    The merge of master into unified left two test blocks twice, with no conflict marker.
+  - A stacked child whose parent just merged is moved with only its own commits:
+    `git rebase --onto origin/master <old parent head> <child>`. A plain rebase replays the parent's commits again and
+    conflicts on each one.
+- **Checks run at checkpoints, not per PR**, when the user says so and CI is green on the heads: after the train, a
+  fresh worktree of master, `bun install`, `tsc-rs --noEmit -p tsconfig.json`, `bun scripts/ci/lint-rules.ts`, the
+  guards, then `bun run test`. To tell a new failure from an old one, run the failing files again on the master of
+  before the train in the same worktree. Fix a new failure with its own commit on master, pushed with the full hook.
+- **Then merge master into unified** (a merge commit, never a force-push). A file unified never changed after the PR
+  was cut takes master's copy: compare unified's blob with the blob at the PR's head of before its review rounds. For
+  the files both sides changed, the real merge base is that old PR head, not git's: a three-way merge from it is clean
+  where git's own base shows a conflict in every hunk (#871: 54 hunks). Finish with
+  `git diff --shortstat origin/master <unified>`: after a full train it lists only work that is in no PR.
+- **A GitHub PR can read "closed" after a rebase merge** although master holds its head (#887). Check with
+  `git merge-base --is-ancestor <head> origin/master`, not with the PR state.
 
 ## 7c. Disk: watch it, reclaim /tmp yourself
 

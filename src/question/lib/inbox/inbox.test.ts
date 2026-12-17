@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +33,7 @@ import { type AskDeps, getAskForm, postAskForm } from "../pending/ask";
 import type { AskForm } from "../pending/types";
 import { openReadModel } from "../read-model";
 import { answerInboxDecision, answerInboxDecisions, answerInboxForm } from "./answer";
+import * as inboxBuild from "./build";
 import { buildInbox, fromRecord, type InboxSessionInfo, inboxDelivery, scanTurns, sessionDecisions } from "./build";
 import { answerDialogItem, parseDialogKey } from "./dialog-answer";
 import { DIALOG_WATCH_WINDOW_MS, notifiedAfterDelivery, unnotified, watchedSessions } from "./dialogs";
@@ -119,6 +120,35 @@ function storedRow(overrides: Partial<DecisionRecord> = {}): DecisionRecord {
         ...overrides,
     };
 }
+
+describe("inbox item window", () => {
+    test("itemsSince keeps only items asked in the window and drops a session left with none", () => {
+        const old = storedRow({
+            id: "d_1_s-old",
+            sessionId: "s-old",
+            number: 1,
+            createdTs: "2026-03-01T08:00:00.000Z",
+        });
+        const recent = storedRow({
+            id: "d_2_s-new",
+            sessionId: "s-new",
+            number: 2,
+            createdTs: "2026-03-01T09:50:00.000Z",
+        });
+        const all = buildInbox({ sessions: [], scans: new Map(), rows: [old, recent], forms: [] });
+        const windowed = buildInbox({
+            sessions: [],
+            scans: new Map(),
+            rows: [old, recent],
+            forms: [],
+            itemsSince: Date.parse("2026-03-01T09:40:00.000Z"),
+        });
+
+        expect(all.map((session) => session.sessionId).sort()).toEqual(["s-new", "s-old"]);
+        expect(windowed.map((session) => session.sessionId)).toEqual(["s-new"]);
+        expect(windowed[0]?.waiting).toBe(1);
+    });
+});
 
 describe("decision option labels", () => {
     test("bare letters take the words of their prompt lines, which then leave the prompt (decision 31)", () => {
@@ -2232,4 +2262,36 @@ test("overview previews skip long media context and end on complete code points"
             more: true,
         });
     });
+});
+
+test("a windowed inbox hands the builder only the rows its window can show", async () => {
+    const now = Date.now();
+    const old = new Date(now - 3 * 86_400_000).toISOString();
+    const fresh = new Date(now - 60_000).toISOString();
+    const base = { sessionId: "s-window", options: ["keep", "drop"], state: "open" as const };
+    const rows = [
+        { ...base, id: "d_old", number: 1, prompt: "Old?", createdTs: old, updatedTs: old },
+        { ...base, id: "d_new", number: 2, prompt: "New?", createdTs: fresh, updatedTs: fresh },
+    ];
+    const deps: InboxDeps = {
+        sessions: async () => [],
+        tail: async () => [],
+        stat: () => null,
+        rows: () => rows,
+        forms: () => [],
+        readCache: async () => null,
+        writeCache: async () => undefined,
+    };
+    const built = spyOn(inboxBuild, "buildInbox");
+
+    try {
+        await loadInbox({ hours: 1, itemsInWindow: true, deps });
+        expect(built.mock.calls[0]?.[0].rows.map((row) => row.id)).toEqual(["d_new"]);
+
+        // The widget lists everything still waiting: it gets every row.
+        await loadInbox({ hours: 1, deps });
+        expect(built.mock.calls[1]?.[0].rows.map((row) => row.id)).toEqual(["d_old", "d_new"]);
+    } finally {
+        built.mockRestore();
+    }
 });

@@ -151,7 +151,9 @@ each pane's command and drift, and touch nothing). It saves its capture as profi
 |---------|--------------|
 | `agents new <agent>` | Start `claude`, `codex` or `grok` in a background workspace |
 | `agents list` | Sessions `agents new` opened that are not closed yet |
-| `agents status` | Every agent session's title, state, last activity and last assistant message |
+| `agents status` | Every agent session's title, the account it runs on now, its state, last activity and last assistant message |
+| `agents restart [sessions...]` | Show what a restart of each session would cost; `--confirm` quits the agent and resumes the same session in the same tab, on another account when asked |
+| `agents send <text> <sessions...>` | Send one message, such as `continue`, to each named agent session |
 | `agents close <session>` | Quit the agent, then close its workspace (an adopted session: its surface) |
 | `launch [claudeArgs...]` | Print the command that starts Claude in a new surface; `--open` runs it |
 
@@ -162,6 +164,14 @@ tools cmux agents new claude --repo ~/Projects/app --account work --name fix-log
 tools cmux agents new codex --repo ~/Projects/app --account work --prompt-file ./task.md
 tools cmux agents list --all
 tools cmux agents status
+# The plan for every session of one account: its state, a draft, its running commands. Nothing quits.
+# (--json prints the plan only; in a terminal without it the command offers a picker that can restart.)
+tools cmux agents restart --from-account work --account side --json
+# Restart the ready ones. A session with a warning waits until you name it.
+tools cmux agents restart --from-account work --account side --confirm
+tools cmux agents restart --from-account work --account side --confirm \
+    --only-sessions 0199cc33,0199cc34
+tools cmux agents send continue 0199cc33 0199cc34
 tools cmux agents close fix-login --dry-run
 ```
 
@@ -182,7 +192,23 @@ tools cmux agents close fix-login --dry-run
 | `--json` | Print name, agent, account, workspace, surface, window, tmuxSession, cwd and command |
 
 `agents list` takes `--agent <id>` (one agent only), `--all` (also every agent session `agents new` did not open,
-which `close` can adopt) and `--json`. `agents status` takes `--agent <id>` and `--json`.
+which `close` can adopt) and `--json`. `agents status` takes `--agent <id>` and `--json`. The account that `status` and
+`list` show is the one the agent's own process runs on now, also for a session `agents new` did not open. A session
+`agents new` opened shows the account it was started on only while its tab runs no agent that names one.
+
+`agents restart [sessions...]` takes session ids, surfaces or workspace refs, and these flags:
+
+| Flag | Meaning |
+|------|---------|
+| `--account <name>` | The account to resume on (default: the account the session runs on now) |
+| `--from-account <name>` | Select every agent session in another tab that runs on this account now |
+| `--only-sessions <sessions...>` | Of the selected sessions, only these (ids, titles or surfaces). Naming one accepts its warnings |
+| `--exclude-sessions <sessions...>` | Of the selected sessions, not these |
+| `--confirm` | Restart the ready sessions, and a session with a warning only when it is named |
+| `--force` | With `--confirm`: also restart every session with a warning |
+| `--then <text>` | A message to send to each session once it runs again, such as `continue` |
+| `--grace <seconds>` | How long to wait for the agent to quit (default `10`) |
+| `--json` | Print the plans and the reports as JSON; never asks |
 
 `agents close <session>` takes a session name, a session id, a surface or a workspace ref, and these flags:
 
@@ -542,6 +568,57 @@ that now runs another agent, a session another `agents` command is starting or c
 to be a different one, and an adopted session whose surface is gone or is now another surface. The report's
 outcome is `closed`, `planned` (a dry run), `refused`, or `partial` (the agent did not quit in time, or a tmux
 session was left behind). The transcript always stays.
+
+`agents restart` shows a plan first and restarts nothing. For each selected session it prints one line with its
+state, title, surface and accounts, then what a restart would cost:
+
+- `ready`: nothing is lost.
+- `ready, its last turn failed`: an error such as a usage limit ended its newest turn. Nothing is lost, and the
+  session needs a `continue` after.
+- `prompt-drafted`: the prompt holds text that was not sent. The plan prints the text. A restart takes it out
+  (Ctrl+C in Claude) and types it back, not sent, after the resume.
+- `turn-unfinished`: the turn is running or stalled, or its state cannot be read. A restart cuts it, and the
+  session needs a `continue` after.
+- `running-items`: the agent still runs background commands. The plan lists each one with its pid, its age and
+  its command line. A restart ends them.
+- `refused (<reason>)`: it cannot be restarted: the tab the command runs in, an unknown account, an agent
+  whose draft cannot be typed back, or `no-shell`: the agent is its tab's or tmux pane's own command
+  (`tmux new 'tools claude run'`, `exec claude`), so the tab or pane closes when the agent quits and the resume
+  command has nowhere to go. The plan prints the resume command to run by hand. Only a shell that waits at its own
+  prompt above the agent counts: a `zsh -c` line or a script under `bash` ends with the agent.
+
+In a terminal, without `--confirm`, a picker follows the plan: the ready sessions are selected, each chosen
+session with a warning asks its own question with the details, and one last question starts the restarts. Off a
+terminal, or with `--json`, the command prints the plan and the `--confirm` line, and stops. `--confirm` restarts
+the ready sessions. It restarts a session with a warning only when you named it (as an argument or in
+`--only-sessions`), or with `--force`; the others are printed as `held`, with the flag that includes them.
+`--only-sessions` and `--exclude-sessions` narrow the selection by session id (a prefix is enough), exact title
+or surface, and they take commas or spaces.
+
+A restart checks the session again and refuses (`not-accepted`) when a warning shows up that the plan did not
+have. Then it quits the agent with the checks of `close` and leaves the tab open. It waits for the tab's shell and
+types the harness's own resume command there:
+`cd -- <session folder> && tools <agent> start <account> -- --resume <id>`. It names no model, because the launcher
+keeps the model of the session's last turn. `--account` names the account to resume on, and it is checked against
+the configured accounts before anything quits. `--from-account <name>` selects every agent session in another tab
+whose agent process runs on that account now. `tools claude run` asks "Do you want to switch to another account?"
+after Claude quits on an account that is nearly out of quota. A restart notes its quit first, under
+`~/.genesis-tools/<agent>/planned-quits/`, so the launcher asks nothing; a launcher that started before that note
+existed still asks, and the restart answers it with Escape. Nothing is typed while the tab is not at its shell. A
+session inside tmux restarts in its own pane: the restart reads that pane and types into it with tmux, never into
+the pane the tab shows now, and it types nothing once the pane left its tmux session, runs on another terminal, or
+belongs to a newer tmux session with the same name. At
+the end it checks that the agent runs in the tab on the wanted account, read from the agent's own process, and
+`--then <text>` sends a message once the session takes input. The report's outcome is `restarted`, `refused`, or
+`partial`: `tab-busy` (the tab did not return to its shell, so nothing was typed) or `not-resumed` (the agent did
+not come back on that account). The report carries the resume command for those cases. The command exits 1 when a
+chosen session was not restarted.
+
+Before the restarts, the command names each session whose turn did not finish (it still runs, or an error such as
+a usage limit ended it): its id, its title, the line that
+tells it to go on, and one line for all of them (`tools cmux agents send continue <id> [<id>...]`). After the
+restarts it names them again, unless `--then` already sent a message. `agents send <text> <sessions...>` sends one
+message to each named session, and exits 1 when one was not sent.
 
 `launch` builds one quoted command line:
 `cd <cwd> && tools claude run <account> [-r <query>] [-m <model>] [run-args] -- [-n <name>] [claude-args] <prompt>`.

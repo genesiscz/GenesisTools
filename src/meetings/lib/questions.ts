@@ -1,3 +1,4 @@
+import { sha256Json } from "@genesiscz/utils/hash";
 import { fusedConfidence, namedByVoice } from "@genesiscz/utils/meetings/range-strength";
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
@@ -13,7 +14,9 @@ import { formatClock, voiceNameText } from "@genesiscz/utils/transcribe/render";
 import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
 import { citesPoint, keyWords, type SummaryPoint } from "@genesiscz/utils/transcribe/summary";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
+import { z } from "zod";
 import type { MutedCallLines } from "./call-mutes";
+import { needsCommitmentReview } from "./polish/commitments";
 import type { LineSpeakers } from "./speaker-evidence";
 import { needsSpeakerReview, speakerScoresOf } from "./speaker-scores";
 
@@ -51,6 +54,15 @@ const IMPACT = { decision: 3, cited: 3, owner: 2 } as const;
 /** What a question needs to know about the meeting besides the item. */
 export interface QuestionContext {
     listenBelow: number;
+    /** The opt-in policy preserves short uncertainty that can change a decision or its owner. */
+    materialReview?: boolean;
+    /** A long uncertain stretch is eligible for the same queue, even if its individual lines are short. */
+    stretchTargets?: ReadonlySet<string>;
+    /** Internal, opt-in observation index. No voice vector or identity travels with a group. */
+    recording?: {
+        record: MeetingRecord;
+        heard: ReadonlyMap<number, import("./engine/input/RecordingObservations").Hearing>;
+    };
     callMutes?: MutedCallLines;
     speakers?: LineSpeakers;
     /** Canonical candidate names from the meeting roster and people added to this meeting. */
@@ -124,12 +136,15 @@ export function itemsNamed(record: MeetingRecord, ids: readonly string[]): Meeti
 }
 
 /** The lines of a label from `fromSec` to `toSec`, each with its end (`TranscriptLines.end`). */
-function rangeLines(context: QuestionContext, label: string, fromSec: number, toSec: number) {
+/** For an exact point range the ordinal distinguishes simultaneous lines with the same label. */
+export function rangeLines(context: QuestionContext, item: RangeItem) {
     const lines = linesOf(context.transcript);
-    return context.transcript.flatMap((entry, index) =>
-        entry.startSec !== undefined && entry.speaker === label && entry.startSec >= fromSec && entry.startSec <= toSec
+    const target = context.materialReview && item.fromSec === item.toSec ? item.evidence?.transcriptLine : undefined;
+    return lines.startingBetween(item.fromSec, item.toSec).flatMap(({ entry, index }) =>
+        entry.startSec !== undefined && entry.speaker === item.label && (typeof target !== "number" || target === index)
             ? [
                   {
+                      index,
                       startSec: entry.startSec,
                       endSec: lines.end(index) ?? entry.startSec + LAST_LINE_SEC,
                       text: entry.text,
@@ -137,6 +152,14 @@ function rangeLines(context: QuestionContext, label: string, fromSec: number, to
               ]
             : []
     );
+}
+
+export function commitmentAt(text: string, context: QuestionContext) {
+    if (needsCommitmentReview(text)) {
+        return true;
+    }
+    const words = new Set(keyWords(text));
+    return context.points.some((point) => point.kind === "action" && point.person && citesPoint(words, point));
 }
 
 /** How much the answer changes: the words at stake, decisions, cited summary points, and an action's owner. */
@@ -151,6 +174,118 @@ function impactOf(text: string, label: string, context: QuestionContext): { impa
         (cited.length > 0 ? IMPACT.cited : 0) +
         (ownerMoves ? IMPACT.owner : 0);
     return { impact: Math.round(impact * 100) / 100, decision: importance.decision || cited.length > 0 };
+}
+
+const reviewSpan = z.object({ fromSec: z.number().nonnegative(), toSec: z.number().nonnegative() });
+const reviewEvidence = z.object({
+    rank: z.number(),
+    consequential: z.boolean(),
+    versions: z.record(z.string(), z.string()).optional(),
+    parents: z.record(z.string(), z.string()).optional(),
+    voice: z
+        .object({
+            scope: z.string().length(64),
+            group: z.string().length(64),
+            side: z.enum(["mic", "call"]),
+            related: z.array(
+                reviewSpan.extend({
+                    targetId: z.string(),
+                    index: z.number().int().nonnegative(),
+                    version: z.string().length(64),
+                })
+            ),
+        })
+        .optional(),
+    representative: reviewSpan.optional(),
+    context: reviewSpan.optional(),
+    counterexample: reviewSpan.extend({ targetIds: z.array(z.string()) }).optional(),
+});
+
+export type ReviewQuestionEvidence = z.infer<typeof reviewEvidence>;
+
+export function reviewEvidenceOf(question: Pick<NewQuestion, "evidence">): ReviewQuestionEvidence | undefined {
+    const raw = question.evidence?.review;
+    if (raw === undefined) {
+        return undefined;
+    }
+
+    const parsed = reviewEvidence.safeParse(raw);
+    return parsed.success ? parsed.data : undefined;
+}
+
+/** Record-clock interval for the target, independent of the question's longer listening context. */
+export function reviewTargetBounds(item: MeetingItem, question: Pick<NewQuestion, "fromSec" | "toSec" | "clip">) {
+    const fromSec = "fromSec" in item ? item.fromSec : "atSec" in item ? item.atSec : undefined;
+    if (fromSec === undefined || !Number.isFinite(fromSec) || fromSec < 0) {
+        return undefined;
+    }
+
+    const end = item.evidence?.endSec;
+    const clip = question.clip;
+    if (
+        item.kind === "term" &&
+        end === undefined &&
+        clip &&
+        clip.fromSec <= fromSec &&
+        clip.toSec > fromSec &&
+        clip.fromSec >= question.fromSec &&
+        clip.toSec <= question.toSec
+    ) {
+        return { fromSec, toSec: clip.toSec };
+    }
+    const toSec = Math.max(
+        fromSec,
+        "toSec" in item ? item.toSec : fromSec,
+        typeof end === "number" && Number.isFinite(end) ? end : fromSec,
+        fromSec === question.fromSec && !("toSec" in item) ? question.toSec : fromSec
+    );
+    return Number.isFinite(toSec) ? { fromSec, toSec } : undefined;
+}
+
+export function consequentialQuestion(
+    question: NewQuestion,
+    context?: QuestionContext,
+    targets: readonly MeetingItem[] = []
+): boolean {
+    if (
+        question.evidence?.consequential === true ||
+        question.evidence?.labelConflict === true ||
+        targets.some((item) => item.evidence?.labelConflict === true)
+    ) {
+        return true;
+    }
+
+    if (!context) {
+        return false;
+    }
+
+    if (context.materialReview && question.about === "speaker" && targets.length) {
+        return targets.some(
+            (item) =>
+                item.kind === "speaker-range" &&
+                rangeLines(context, item).some((line) => commitmentAt(line.text, context))
+        );
+    }
+
+    const labels = question.evidence?.labels;
+    const [label] = Array.isArray(labels) ? labels : [];
+    const lines = linesOf(context.transcript);
+    const text = lines
+        .startingBetween(question.fromSec, question.toSec)
+        .filter(({ entry }) => {
+            const start = entry.startSec!;
+            return (
+                (start < question.toSec || start === question.fromSec) &&
+                (typeof label !== "string" || question.about !== "speaker" || entry.speaker === label)
+            );
+        })
+        .map(({ entry }) => entry.text)
+        .join(" ");
+    return Boolean(
+        text &&
+            (question.about === "speaker" || question.choices.length > 0) &&
+            impactOf(text, typeof label === "string" ? label : "", context).decision
+    );
 }
 
 /** Where a capital needs no name to explain it: the start of a line, or after a sentence ends. */
@@ -299,10 +434,23 @@ export function groupSpeakerQuestions(
             rules: first.rules,
             evidence: {
                 reason: first.evidence?.reason,
+                ...(context.materialReview ? { labels: [...new Set(ranges.map((item) => item.label))] } : {}),
                 ...(stranger ? { seatPerson: owner } : { reviewOnly: true, margin: first.evidence?.margin }),
             },
         };
     });
+}
+
+/** A range's shared roster may exclude someone who could speak in the one clip being played. */
+export function passageChoices(question: NewQuestion, indices: number[], speakers: LineSpeakers) {
+    const allowed = speakers.choices(indices);
+    if (!allowed) {
+        return question.choices;
+    }
+    const choices = speakerChoices(question.choices, allowed, [], speakers);
+    const owner = question.evidence?.reason === "not-the-seat-person" ? question.evidence.seatPerson : undefined;
+    // Preserve the alternative people in a stranger question, even if the seat itself lists only its owner.
+    return typeof owner === "string" && choices.every((name) => sameName(name, owner)) ? question.choices : choices;
 }
 
 /** Re-evaluate still-open generated questions when old targets split or acquire a different set of speakers. */
@@ -329,6 +477,10 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
         });
         const indices = ranges.flatMap((r) => speakers.linesFor(r).map((row) => row.index));
         if (
+            (context.materialReview &&
+                reviewEvidenceOf(question) &&
+                ranges.length > 0 &&
+                ranges.every((r) => r.evidence?.callActivity === "current" && !needsSpeakerReview(r))) ||
             ranges.some((r) => r.status === "rejected" && r.evidence?.retired) ||
             (new Set(indices.map((i) => speakers.key(i))).size > 1 && ranges.length > 1)
         ) {
@@ -336,21 +488,10 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             question.evidence = { ...question.evidence, retired: "speaker-eligibility" };
             continue;
         }
-        // A stranger question keeps the people of the other seat when the line's own eligibility would leave only
-        // the seat person it says the line is not.
-        const seatPerson =
-            question.evidence?.reason === "not-the-seat-person" ? question.evidence.seatPerson : undefined;
-        const allowed = speakers.choices(indices);
-        if (allowed) {
-            const narrowed = speakerChoices(question.choices, allowed, [], speakers);
-            const choices =
-                typeof seatPerson === "string" && narrowed.every((name) => sameName(name, seatPerson))
-                    ? question.choices
-                    : narrowed;
-            if (!Bun.deepEquals(choices, question.choices)) {
-                question.choices = choices;
-                delete question.signature;
-            }
+        const choices = passageChoices(question, indices, speakers);
+        if (!Bun.deepEquals(choices, question.choices)) {
+            question.choices = choices;
+            delete question.signature;
         }
         if (indices.some((i) => speakers.unknownCall(i))) {
             delete question.signature;
@@ -374,7 +515,9 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
 export function questionFor(item: MeetingItem, context: QuestionContext): NewQuestion | undefined {
     // A range that findings from other evidence agree with (`evidence.agreeing`) is asked by their joint confidence.
     const confidence = item.kind === "speaker-range" ? fusedConfidence(item) : item.confidence;
-    const low = item.evidence?.listen === true || (confidence !== undefined && confidence < context.listenBelow);
+    const stretch = context.stretchTargets?.has(item.id);
+    const low =
+        stretch || item.evidence?.listen === true || (confidence !== undefined && confidence < context.listenBelow);
 
     // A goodbye nobody answered (R1/R5 without R13 or R14) may be only an intention: kept, never asked by ear.
     if (item.status !== "suggested" || !low || item.evidence?.intention === true) {
@@ -385,15 +528,21 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
         // A range ends where its last line starts; the clip must hear that line to its end.
         const lineEnd = item.evidence?.endSec;
         const toSec = typeof lineEnd === "number" ? Math.max(item.toSec, lineEnd) : item.toSec;
-        const lines = rangeLines(context, item.label, item.fromSec, item.toSec);
+        const lines = rangeLines(context, item);
         const text = lines.map((line) => line.text).join(" ");
         const importance = importanceOf(text);
+        const material = impactOf(text, item.label, context);
+        const commitment = context.materialReview ? lines.find((line) => commitmentAt(line.text, context)) : undefined;
+        const consequential =
+            commitment !== undefined || (context.materialReview && item.evidence?.labelConflict === true);
 
         if (
+            !consequential &&
+            !stretch &&
             lines.length > 0 &&
             (importance.words <= TOO_SHORT_WORDS ||
                 importance.fillersOnly ||
-                (importance.words < ENOUGH_WORDS && !impactOf(text, item.label, context).decision))
+                (importance.words < ENOUGH_WORDS && !material.decision))
         ) {
             return undefined;
         }
@@ -418,11 +567,11 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
             context.speakers
         );
 
-        if (choices.length < 2) {
+        if (choices.length < 2 && !consequential && !stretch) {
             return undefined;
         }
-        const { impact } = impactOf(text, item.label, context);
-        const longest = [...lines].sort((a, b) => b.endSec - b.startSec - (a.endSec - a.startSec))[0];
+        const { impact } = material;
+        const longest = commitment ?? [...lines].sort((a, b) => b.endSec - b.startSec - (a.endSec - a.startSec))[0];
         return {
             kind: "question",
             status: "suggested",
@@ -440,7 +589,12 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
                 item.evidence?.sharedCallUnknown || indices.some((i) => context.speakers?.unknownCall(i))
                     ? undefined
                     : `${choices.slice(0, 2).sort().join("+")}|${[...new Set(present)].sort().join(",")}`,
-            evidence: { words: importance.words, impact, labels: [item.label] },
+            evidence: {
+                words: importance.words,
+                impact,
+                labels: [item.label],
+                ...(consequential ? { consequential } : {}),
+            },
         };
     }
 
@@ -593,7 +747,12 @@ export function wordQuestions(items: MeetingItem[], context: QuestionContext, mi
 }
 
 /** Two questions are the same when they ask about the same range for the same items. */
-export function questionKey(item: Pick<QuestionItem, "about" | "fromSec" | "toSec" | "decides">): string {
+export function questionKey(item: Pick<QuestionItem, "about" | "fromSec" | "toSec" | "decides" | "evidence">): string {
+    const versions = reviewEvidenceOf(item)?.versions;
+    if (versions) {
+        return `review|${sha256Json([item.about, item.fromSec, item.toSec, Object.entries(versions).sort()])}`;
+    }
+
     return `question|${item.about}|${Math.round(item.fromSec)}|${Math.round(item.toSec)}|${item.decides.join(",")}`;
 }
 
@@ -616,6 +775,11 @@ export function inputNeeded(item: MeetingItem): "speaker" | "proposed" | undefin
 
 /** Order timed speaker questions by uncertain words and distinct answer targets; old questions retain their priority. */
 export function questionRank(question: NewQuestion): number {
+    const review = reviewEvidenceOf(question);
+    if (review) {
+        return review.rank;
+    }
+
     const words = question.evidence?.words;
 
     if (question.about !== "speaker" || typeof words !== "number" || !Number.isFinite(words) || words <= 0) {
@@ -643,12 +807,23 @@ export function openQuestions(record: MeetingRecord): QuestionItem[] {
     const words = (item: QuestionItem) => (item.group === "words" ? 1 : 0);
     return record.items
         .filter((item): item is QuestionItem => item.kind === "question" && item.status === "suggested")
-        .sort(
-            (a, b) =>
+        .sort((a, b) => {
+            const reviewA = reviewEvidenceOf(a);
+            const reviewB = reviewEvidenceOf(b);
+            if (reviewA || reviewB) {
+                return (
+                    Number(Boolean(reviewB)) - Number(Boolean(reviewA)) ||
+                    (reviewB?.rank ?? 0) - (reviewA?.rank ?? 0) ||
+                    a.fromSec - b.fromSec
+                );
+            }
+
+            return (
                 words(a) - words(b) ||
                 (words(a) === 1 ? heardTimes(b) - heardTimes(a) : questionRank(b) - questionRank(a)) ||
                 a.fromSec - b.fromSec
-        );
+            );
+        });
 }
 
 /** The `occurrence`-th whole-word occurrence of a word question's heard words in its range. */
@@ -781,6 +956,15 @@ export interface QuestionView {
     context?: HeardContext;
     /** A speaker question: what is said in the asked span. */
     said?: string;
+    review?: ReviewQuestionEvidence & {
+        targets: Array<{ targetId: string; fromSec: number; toSec: number; spellingScope?: "line" | "everywhere" }>;
+    };
+}
+
+function exactClock(seconds: number): string {
+    const ms = Math.round(seconds * 1000);
+    const suffix = ms % 1000;
+    return `${formatClock(Math.floor(ms / 1000))}${suffix ? `.${String(suffix).padStart(3, "0")}` : ""}`;
 }
 
 /** The one place that composes what a person sees of a question; the terminal and `items` only paint it. */
@@ -823,13 +1007,35 @@ export function questionView(
               ]
             : [];
     const voice = [...new Set(voiceSources.map(voiceNameText))].join(", ");
+    const review = reviewEvidenceOf(question);
     return {
         label: questionLabel(record, question.id),
         question: `${question.question}${voice ? ` (${voice})` : ""}`,
-        range: `${formatClock(question.fromSec)}–${formatClock(question.toSec)}`,
+        range: review
+            ? `${exactClock(question.fromSec)}–${exactClock(question.toSec)}`
+            : `${formatClock(question.fromSec)}–${formatClock(question.toSec)}`,
         ...(question.priority === undefined ? {} : { priority: question.priority }),
         ...(context ? { context } : {}),
         ...(said ? { said } : {}),
+        ...(review
+            ? {
+                  review: {
+                      ...review,
+                      targets: itemsNamed(record, question.decides).flatMap((item) => {
+                          const range = reviewTargetBounds(item, question);
+                          return range
+                              ? [
+                                    {
+                                        targetId: item.id,
+                                        ...range,
+                                        ...(item.kind === "term" ? { spellingScope: item.scope ?? "everywhere" } : {}),
+                                    },
+                                ]
+                              : [];
+                      }),
+                  },
+              }
+            : {}),
     };
 }
 

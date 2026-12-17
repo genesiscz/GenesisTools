@@ -37,8 +37,10 @@ Transparent APFS compression is a separate same-path mode, reached through `tool
 It writes kernel decmpfs data rather than a seekable zstd archive. Shared functions live in `transparent.ts`,
 `transparent-native.ts`, `transparent-config.ts` and `transparent-run.ts`; they accept native file records rather
 than importing a tool. `plan` only filters metadata. `compressOne` verifies a temporary copy and retains its old
-inode until `settle`; `applyTransparent` owns the battery guard, fresh lsof checks, recovery, clone settlement and
-existing ledger records. `sampleRatio` uses the selected libcompression codec on the first and middle 1 MiB.
+inode until `settle`; `applyTransparent` owns the battery guard, the `maxInputBytes` budget (what it did not start is
+`deferred`), fresh lsof checks, recovery, clone settlement and existing ledger records. `compressionEntryOf` reads the
+record a folder walk would list for one file, and `remnantsOf` finds the leftovers of a killed run beside one file.
+`sampleRatio` uses the selected libcompression codec on the first and middle 1 MiB.
 See `src/compress/README.md` for command options, storage limits and the exact saved-byte meaning.
 
 

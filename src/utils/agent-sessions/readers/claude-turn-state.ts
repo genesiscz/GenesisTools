@@ -45,8 +45,27 @@ function asksUser(record: JsonRecord): boolean {
         return true;
     }
 
+    // A request the API refused (a usage limit) ends the turn too: the session is back at its prompt.
+    if (record.isApiErrorMessage === true) {
+        return true;
+    }
+
     // A completed turn means the session sits at its prompt, waiting for the user.
     return message?.stop_reason === "end_turn";
+}
+
+/**
+ * A record of the conversation itself. The compaction summary Claude Code writes as a user record is not one: an idle
+ * compaction must not read as a turn that started and never ended (observed 2026-12-10, an idle compaction of the
+ * mods plugin read as a cut-off turn in the session watch).
+ */
+function isConversation(record: JsonRecord): boolean {
+    return typeof record.type === "string" && CLAUDE_CONVERSATION.has(record.type) && record.isCompactSummary !== true;
+}
+
+/** Whether a tail holds a record of the conversation, and not only the bookkeeping Claude Code writes after a turn. */
+export function claudeHoldsTurn(records: ReadonlyArray<JsonRecord>): boolean {
+    return records.some(isConversation);
 }
 
 /**
@@ -68,9 +87,7 @@ export function claudeRecordsToEvents(records: ReadonlyArray<JsonRecord>): Activ
 
         return ts === undefined ? [] : [{ record, ts }];
     });
-    const lastConversation = stamped.findLastIndex(
-        ({ record }) => typeof record.type === "string" && CLAUDE_CONVERSATION.has(record.type)
-    );
+    const lastConversation = stamped.findLastIndex(({ record }) => isConversation(record));
     const upTo = lastConversation === -1 ? stamped.length : lastConversation + 1;
 
     return stamped.slice(0, upTo).map(({ record, ts }, index): ActivityEvent => {
@@ -138,9 +155,7 @@ function claudeFinalMessage(records: ReadonlyArray<JsonRecord>): {
     question: string | null;
     questionCall: TurnQuestionCall | null;
 } {
-    const lastConversation = records.findLastIndex(
-        (record) => typeof record.type === "string" && CLAUDE_CONVERSATION.has(record.type)
-    );
+    const lastConversation = records.findLastIndex(isConversation);
     const last = records[lastConversation];
 
     if (!last) {
@@ -220,7 +235,8 @@ function claudeTurnStartedAt(records: ReadonlyArray<JsonRecord>): number | null 
     for (let index = records.length - 1; index >= 0; index--) {
         const record = records[index];
 
-        if (record.type !== "user" || record.isMeta === true) {
+        // A compaction summary is a user record too, but no prompt: an idle compaction opens no turn.
+        if (record.type !== "user" || record.isMeta === true || record.isCompactSummary === true) {
             continue;
         }
 
@@ -238,7 +254,7 @@ function claudeTurnStartedAt(records: ReadonlyArray<JsonRecord>): number | null 
 
 /** A user record the person typed: no tool result in it, not a meta record. */
 function claudeIsPrompt(record: JsonRecord): boolean {
-    if (record.type !== "user" || record.isMeta === true) {
+    if (record.type !== "user" || record.isMeta === true || record.isCompactSummary === true) {
         return false;
     }
 
@@ -301,6 +317,23 @@ function claudeCalls(records: ReadonlyArray<JsonRecord>): TurnCalls {
     return calls;
 }
 
+/**
+ * The error Claude Code wrote in place of a reply, else null. A request the API refused (a usage limit, an overload
+ * after its retries) is an assistant record marked `isApiErrorMessage`, whose text is the notice the person saw. The
+ * turn is over and the session waits at its prompt, with the work not done (2026-12-15: a session that hit its 5-hour
+ * limit read as a stall).
+ */
+function claudeApiError(record: JsonRecord | undefined): string | null {
+    if (record?.type !== "assistant" || record.isApiErrorMessage !== true) {
+        return null;
+    }
+
+    const code = typeof record.error === "string" ? record.error : "";
+    const text = claudeTextBlocks(record).join(" ").trim();
+
+    return [code, text].filter((part) => part !== "").join(": ") || "the request failed";
+}
+
 export function claudeTurnState(input: TurnStateInput): TurnSnapshot {
     const interrupted = claudeInterrupted(input.records);
     const raw = claudeRecordsToEvents(input.records);
@@ -318,6 +351,7 @@ export function claudeTurnState(input: TurnStateInput): TurnSnapshot {
         questionCall: final.questionCall,
         endedTurn: interrupted || last?.kind === "question" || last?.kind === "exit",
         interrupted,
+        turnError: claudeApiError(input.records.findLast(isConversation)),
         turnStartedAt: claudeTurnStartedAt(input.records),
         calls: claudeCalls(input.records),
     });

@@ -6,6 +6,18 @@ import { env } from "@genesiscz/utils/env";
  */
 export const TEST_RUNTIME_FLAG = "GENESIS_TOOLS_TEST_RUNTIME";
 
+/** The name prefix of the temp root the test preload gives each test process (`src/utils/bun/preload-test-tmpdir.ts`). */
+export const TEST_TMP_PREFIX = "gt-test-tmp-";
+
+/**
+ * Whether `path` lies inside a test process's temp root. A child that a test starts with a bare `env` carries none of
+ * the signals below, but the home it was given still lies in that root: on 2026-12-16 such children started the daily
+ * pass in their fixture homes, which wrote a 128 MB disk reserve each and a metrics service that outlived the run.
+ */
+export function isInTestTempRoot(path: string): boolean {
+    return path.split(/[/\\]/).some((segment) => segment.startsWith(TEST_TMP_PREFIX));
+}
+
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
 
 /**

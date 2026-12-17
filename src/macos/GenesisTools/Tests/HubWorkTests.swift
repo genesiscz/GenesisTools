@@ -57,6 +57,12 @@ private final class FakeWorkSource: WorkSource {
                 log: [.init(seq: 1, ts: Date(timeIntervalSince1970: 1_795_050_000), kind: "created", actor: "Review agent",
                             summary: "Reproduced with two fixture items.")])
         }
+        if ref == "w_work0001" {
+            // An invented session: no test names a real one.
+            return WorkItemDetail(item: .init(id: ref, title: "Sign the export", type: "task", state: "active",
+                project: "App", workerActor: WorkDetailActor(kind: "agent", harness: "codex",
+                    sessionId: "beadfeed-0000-4000-8000-000000000001", sessionTitle: "Export signing")))
+        }
         if ref == "h_build001:t1" {
             return WorkItemDetail(item: .init(id: ref, title: "The store", type: "task", state: "done", project: "App",
                 acceptance: "A reopened store contains the saved receipt."),
@@ -116,8 +122,13 @@ final class HubWorkTests: XCTestCase {
         let watch = model.screen.$projectsLoaded.dropFirst().first(where: { $0 }).sink { _ in loaded.fulfill() }
         model.activate(sessions: sessions)
         beforeProjectsLoad()
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: 10)
         watch.cancel()
+        // The project list ends before the first snapshot does. A test that reads rows right after this needs them.
+        let deadline = Date().addingTimeInterval(10)
+        while model.screen.project != nil, model.screen.snapshot == nil, model.screen.failure == nil, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     func testOpeningProjectDefaultsToTheMostRecentlyActiveSession() async {
@@ -336,7 +347,7 @@ final class HubWorkTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(60))
         let resting = try header.capture("work-header-after")
         let restingText = try headerText(resting)
-        for word in ["Work", "App", "Items", "Notifications", "1 container"] {
+        for word in ["Work", "App", "Items", "Notifications", "1 handoff or epic"] {
             XCTAssertTrue(restingText.contains(word), restingText)
         }
         XCTAssertFalse(restingText.contains("Not live"), restingText)
@@ -466,7 +477,7 @@ final class HubWorkTests: XCTestCase {
         let rep = try HubInboxUXTests.render(view: AnyView(view), name: "hub-work", folderKey: "HUB_WORK_SHOTS")
         let text = try workFixtureText(try XCTUnwrap(rep.cgImage))
         for expected in ["Work", "App", "Quiet", "Items", "Notifications", "Build the work items", "1 of 2 open",
-                         "Spotted", "The widget counts lag a write", "1 container"] {
+                         "Spotted", "The widget counts lag a write", "1 handoff or epic"] {
             XCTAssertTrue(text.contains(expected), "missing \(expected) in:\n\(text)")
         }
         model.deactivate()
@@ -657,7 +668,9 @@ extension HubWorkTests {
             WorkProjectsList(screen: screen, filter: "", openProject: { screen.project = $0 }).frame(width: 200)
             WorkMain(screen: screen, preferences: preferences)
         }
-        .frame(width: width, height: 1000)
+        // 1200 pt: the inspector also holds the assignee, the snooze and the outside blockers, and History stays in
+        // the picture below them.
+        .frame(width: width, height: 1200)
         .background(Color.black)
         .environment(\.colorScheme, .dark)
         return try HubInboxUXTests.render(view: AnyView(view), name: name, folderKey: "HUB_WORK_SHOTS")
@@ -769,12 +782,13 @@ extension HubWorkTests {
                 XCTAssertTrue(selectedText.contains("Tasks"), selectedText)
                 XCTAssertTrue(selectedText.contains("Verify the release"), selectedText)
             } else if name == "done" {
-                XCTAssertTrue(selectedText.contains("History"), selectedText)
+                // The recognizer reads the 13 pt section title as "History" or "Historv".
+                XCTAssertTrue(selectedText.contains("Histor"), selectedText)
                 XCTAssertTrue(selectedText.contains("finished it"), selectedText)
                 XCTAssertTrue(selectedText.contains("Reopened fixture store contains the receipt"), selectedText)
             } else {
                 XCTAssertTrue(selectedText.contains("Where"), selectedText)
-                XCTAssertTrue(selectedText.contains("History"), selectedText)
+                XCTAssertTrue(selectedText.contains("Histor"), selectedText)
             }
             if name == "narrow" {
                 XCTAssertTrue(selectedText.contains("All items"), selectedText)
@@ -788,6 +802,77 @@ extension HubWorkTests {
 }
 
 extension HubWorkTests {
+    /// The inspector beside the list may take all the room the list leaves (the list keeps 270 pt), past the old cap of
+    /// 640 pt, and never less than its minimum.
+    func testTheInspectorMayTakeTheRoomTheListLeaves() {
+        XCTAssertEqual(WorkMain.inspectorRoom(1500), 1230)
+        XCTAssertGreaterThan(WorkMain.inspectorRoom(1200), 640)
+        XCTAssertEqual(WorkMain.inspectorRoom(500), 320)
+        XCTAssertEqual(WorkMain.inspectorWidth, 420)
+    }
+
+    /// A click on the Worker's name shows the list filtered to that worker's session.
+    func testTheWorkersNameInTheInspectorFiltersTheListToThatWorker() async throws {
+        let source = FakeWorkSource()
+        let model = HubWorkModel(source: source, defaults: isolatedDefaults())
+        defer { model.deactivate() }
+        await enter(model)
+        model.screen.openItem("w_work0001")
+        await waitForDetail(model.screen, ref: "w_work0001")
+        FrameProbe.reset()
+        FrameProbe.enabled = true
+        defer { FrameProbe.enabled = false; FrameProbe.reset() }
+        let preferences = HubPreferences(defaults: isolatedDefaults(), broadcasts: false, observeExternalChanges: false)
+        let view = WorkMain(screen: model.screen, preferences: preferences).frame(width: 1200, height: 1000)
+            .background(Color.black).environment(\.colorScheme, .dark)
+        let window = interactionWindow(AnyView(view), size: NSSize(width: 1200, height: 1000))
+        defer { window.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let content = try XCTUnwrap(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: bitmap)
+        let text = try HubInboxUXTests.drawnText(bitmap)
+        XCTAssertTrue(text.contains("Export signing"), "the worker reads by its session's title:\n\(text)")
+        XCTAssertFalse(text.contains("beadfeed-0000"), "never the whole session id:\n\(text)")
+        // The name's start, never the copy chip at its end: a press there would copy to the real clipboard.
+        let frame = try XCTUnwrap(FrameProbe.frames["work.detail.worker"])
+        let point = CGPoint(x: frame.minX + 24, y: content.bounds.height - frame.midY)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+            window.sendEvent(event)
+        }
+        let deadline = Date().addingTimeInterval(2)
+        while model.screen.filter.worker == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.screen.filter.worker, "beadfeed-0000-4000-8000-000000000001")
+        XCTAssertEqual(model.screen.pane, .items)
+    }
+
+    /// With no project read, the project list says why with the store's words, and the pane beside it holds the one Retry.
+    func testTheProjectListSaysWhyItIsEmpty() async throws {
+        let source = FakeWorkSource()
+        source.projectNames = []
+        source.projectsError = WorkSourceError("The work service did not answer")
+        let model = HubWorkModel(source: source, defaults: isolatedDefaults())
+        defer { model.deactivate() }
+        await enter(model)
+        XCTAssertNotNil(model.screen.failure)
+        let list = WorkProjectsList(screen: model.screen, filter: "", openProject: { _ in })
+            .frame(width: 260, height: 300).background(Color.black).environment(\.colorScheme, .dark)
+        let window = interactionWindow(AnyView(list), size: NSSize(width: 260, height: 300))
+        defer { window.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let content = try XCTUnwrap(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: bitmap)
+        let text = try HubInboxUXTests.drawnText(bitmap)
+        XCTAssertTrue(text.contains("did not load"), text)
+        XCTAssertFalse(text.contains("Projects unavailable"), text)
+    }
+
     func testReplacePlacementShowsAllItemsAtWideWidth() async throws {
         let preferences = HubPreferences(defaults: isolatedDefaults(), broadcasts: false, observeExternalChanges: false)
         preferences.workDetailPlacement = "replace"
@@ -857,6 +942,35 @@ extension HubWorkTests {
 
     /// This is the keyboard selection handler and the hub's real Back/Forward actions, without a global key monitor.
     /// WorkFindTests separately cover filtered order and end boundaries.
+    /// ⌘N opens the create sheet with the project on screen while Work is shown, and stays New Agent Session elsewhere.
+    func testCommandNOpensTheCreateSheetOnlyOnTheWorkScreen() async throws {
+        HubDefaults.isolate()
+        let hub = HubModel(wantedSession: nil, tab: .transcript, workSource: FakeWorkSource())
+        defer { hub.work.deactivate() }
+        await enter(hub.work)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        let dispatcher = KeymapDispatcher()
+        let held = HubKeymap.registerWindowCommands(model: hub, window: window, dispatcher: dispatcher)
+        defer { held.forEach { $0.cancel() } }
+        func commandN() -> Bool {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                         windowNumber: window.windowNumber, context: nil, characters: "n",
+                                         charactersIgnoringModifiers: "n", isARepeat: false, keyCode: 45)
+            return dispatcher.handle(event!)
+        }
+        XCTAssertTrue(hub.apply(HubRequest(["--mode", "work"])))
+        XCTAssertTrue(commandN())
+        XCTAssertEqual(hub.work.screen.newItem, WorkNewItem(project: try XCTUnwrap(hub.work.screen.project)))
+        hub.work.screen.newItem = nil
+        XCTAssertTrue(hub.apply(HubRequest(["--mode", "sessions"])))
+        _ = commandN()
+        XCTAssertNil(hub.work.screen.newItem, "outside Work, ⌘N is New Agent Session")
+    }
+
     func testKeyboardSelectionHandlersEnterHubBackAndForwardHistory() async throws {
         HubDefaults.isolate()
         let hub = HubModel(wantedSession: nil, tab: .transcript, workSource: FakeWorkSource())

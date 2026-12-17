@@ -25,11 +25,10 @@ import { liveRecordingId } from "@genesiscz/utils/screen-recorder/live";
 import { FRAME_RECORDERS } from "@genesiscz/utils/screen-recorder/recorders";
 import { CaptureError, type FrameRecorder } from "@genesiscz/utils/screen-recorder/types";
 import { z } from "zod";
+import { frameFiles } from "./frame-index";
 
 export const { log } = logger.scoped("meetings-recorder");
 
-/** One capture runs at most 180 s; shorter pieces also re-read the displays sooner. */
-const CHUNK_SEC = 30;
 /**
  * Consecutive pieces in which every capture failed, after which the recorder gives up on a refused permission, or
  * says once that the capture keeps failing and goes on trying (`captureKeepsTrying`).
@@ -161,11 +160,11 @@ export function frameName(at: Date, displayId: number): string {
 
 /** The frames a recording holds on disk, their size, and the count per display (from the `-d<id>` of the name). */
 export function framesOnDisk(framesDir: string): { frames: number; bytes: number; perDisplay: Map<number, number> } {
-    const files = readdirSync(framesDir).filter((name) => name.endsWith(".jpg"));
+    const files = frameFiles(readdirSync(framesDir));
     const perDisplay = new Map<number, number>();
 
     for (const name of files) {
-        const id = name.match(/-d(\d+)\.jpg$/)?.[1];
+        const id = name.match(/-d(\d+)\.[a-z]+$/i)?.[1];
 
         if (id) {
             perDisplay.set(Number(id), (perDisplay.get(Number(id)) ?? 0) + 1);
@@ -230,7 +229,7 @@ export function defaultDeps(capture: MeetingsConfig["global"]["capture"]): Omit<
                 log.warn({ err }, "notification failed")
             );
         },
-        pieceSec: CHUNK_SEC,
+        pieceSec: capture.pieceSec,
         failurePauseMs: FAILURE_PAUSE_MS,
     };
 }

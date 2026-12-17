@@ -20,7 +20,8 @@ export const ITEM_TYPES = [
 ] as const;
 export type ItemType = (typeof ITEM_TYPES)[number];
 
-export const ITEM_STATES = ["spotted", "open", "active", "done", "dropped", "reopened"] as const;
+/** `fixed`: an agent finished it and the role rule wants the owner to close it; it waits for the owner's confirm. */
+export const ITEM_STATES = ["spotted", "open", "active", "fixed", "done", "dropped", "reopened"] as const;
 export type ItemState = (typeof ITEM_STATES)[number];
 
 /** Absent on an item means "not judged". Never invent one. */
@@ -73,16 +74,52 @@ export function levelOf(type: ItemType): ItemLevel {
     return LEVEL_OF[type];
 }
 
-/** The states in which an item still waits for work. */
-export const OPEN_STATES: readonly ItemState[] = ["spotted", "open", "active", "reopened"];
+/** The states in which an item still waits for work; a fixed item waits for the owner's confirm. */
+export const OPEN_STATES: readonly ItemState[] = ["spotted", "open", "active", "fixed", "reopened"];
 
 export function isOpenState(state: ItemState): boolean {
     return OPEN_STATES.includes(state);
 }
 
+/**
+ * The tag a state gives its items, so a surface that filters by tag finds them with no code of its own. The state is
+ * the truth: the store adds the tag when an item enters the state and removes it when the item leaves.
+ */
+export const STATE_TAGS: Partial<Record<ItemState, string>> = { fixed: "awaits-owner" };
+
+const DERIVED_TAGS: ReadonlySet<string> = new Set(
+    Object.values(STATE_TAGS).filter((tag): tag is string => tag !== undefined)
+);
+
+/** True for a tag that only the store writes, because a state gives it. */
+export function isDerivedTag(tag: string): boolean {
+    return DERIVED_TAGS.has(tag);
+}
+
+/** The tags of an item in `state`: the typed tags without a derived one, then the tag the state gives. */
+export function tagsForState(tags: readonly string[], state: ItemState): string[] {
+    const typed = tags.filter((tag) => !DERIVED_TAGS.has(tag));
+    const derived = STATE_TAGS[state];
+    return derived === undefined ? typed : [...typed, derived];
+}
+
+/** The groups of `tools work triage`. */
+export const TRIAGE_GROUPS = [
+    "spotted",
+    "reopened-no-worker",
+    "active-worker-gone",
+    "spotted-in-finished",
+    "awaits-owner",
+] as const;
+export type TriageGroup = (typeof TRIAGE_GROUPS)[number];
+
 /** The results of one attempt that `tools work log` records. */
 export const LOG_RESULTS = ["fixed", "partly", "failed", "limit"] as const;
 export type LogResult = (typeof LOG_RESULTS)[number];
+
+/** What a work item waits for; "other" exists so a caller never misfiles a wait as an answer. */
+export const WAIT_KINDS = ["answer", "review", "decision", "merge", "deploy", "other"] as const;
+export type WaitKind = (typeof WAIT_KINDS)[number];
 
 export function isOneOf<T extends string>(list: readonly T[], value: string): value is T {
     return (list as readonly string[]).includes(value);

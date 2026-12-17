@@ -3161,9 +3161,40 @@ console.log("review round 6 (PR #371)");
     } catch (err) {
         message = err instanceof Error ? err.message : String(err);
     }
+    // Pre-flight refuses two paths of one file now; before, the second write met the first one's bytes and the
+    // changed-on-disk guard refused it with "Re-run the sweep", which failed the same way every time.
     check(
-        "a delete refuses a file whose bytes changed after planning (a hard link the earlier write altered) and the recovery keeps it",
-        message.includes("refusing to delete") && fs.existsSync(hlB) && read("hl-a.ts") === "const hl = 1;\n",
+        "a batch that names one file by two paths (a hard link) is refused in pre-flight, and nothing is written",
+        message.includes("is the same file as") &&
+            message.includes("hl-a.ts (a hard link") &&
+            fs.existsSync(hlB) &&
+            read("hl-a.ts") === "const hl = 1;\n",
+        message
+    );
+}
+{
+    // PR #914: a renameTo destination that is a hard link of another edited file. Pre-flight checked source paths
+    // only, and the write-time guard reads each edit's own source, so the rename overwrote the first edit's bytes.
+    const rnA = write("rn-a.ts", "const rn = 1;\n");
+    const rnB = write("rn-b.ts", "const other = 1;\n");
+    const rnLink = f("rn-link.ts");
+    fs.linkSync(rnA, rnLink);
+    let message = "";
+    try {
+        await run({
+            edits: [
+                { file: rnA, ops: [{ find: "= 1", replace: "= 2" }] },
+                { file: rnB, renameTo: rnLink, overwrite: true },
+            ],
+            verbose: false,
+            backupDir: scratchDir("rn"),
+        });
+    } catch (err) {
+        message = err instanceof Error ? err.message : String(err);
+    }
+    check(
+        "a renameTo onto a hard link of another edited file is refused in pre-flight, and nothing is written",
+        message.includes("which is the same file as") && read("rn-a.ts") === "const rn = 1;\n" && fs.existsSync(rnB),
         message
     );
 }

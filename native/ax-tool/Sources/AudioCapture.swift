@@ -530,7 +530,11 @@ final class AudioTrack {
 @available(macOS 13.0, *)
 final class NativeAudio: NSObject, SCStreamOutput {
     let queue = DispatchQueue(label: "ax-tool.record.audio", qos: .userInitiated)
-    let sources: [CaptureAudioSource]
+    /// The recorded sources in the order they were asked for; an `--until-stop` run can add one (`add`). On `queue`.
+    private var recorded: [CaptureAudioSource]
+    var sources: [CaptureAudioSource] { queue.sync { recorded } }
+    /// Where the sidecars go: the open piece's folder, which a rotate changes (`--until-stop`). On `queue`.
+    private var sidecarDirectory: URL?
     private var tracks: [CaptureAudioSource: AudioTrack] = [:]
     private let lock = NSLock()
     private var movieStart: CMTime?
@@ -539,13 +543,59 @@ final class NativeAudio: NSObject, SCStreamOutput {
     private(set) var levels: AudioLevelMeter?
 
     init(sources: [CaptureAudioSource], movieInputs: [CaptureAudioSource: AVAssetWriterInput], sidecarDirectory: URL?) {
-        self.sources = sources
+        self.recorded = sources
+        self.sidecarDirectory = sidecarDirectory
         super.init()
         if CommandLine.arguments.contains("--levels") { levels = AudioLevelMeter(queue: queue, micID: argValue("--mic-device")) }
         for source in sources {
-            tracks[source] = AudioTrack(source: source, movieInput: movieInputs[source],
-                                        sidecarURL: sidecarDirectory?.appendingPathComponent("audio-\(source.rawValue).m4a"))
+            tracks[source] = AudioTrack(source: source, movieInput: movieInputs[source], sidecarURL: sidecarURL(source))
         }
+    }
+
+    private func sidecarURL(_ source: CaptureAudioSource) -> URL? {
+        sidecarDirectory?.appendingPathComponent("audio-\(source.rawValue).m4a")
+    }
+
+    /// Records `source` from its next buffer on, unmuted: the `unmute` of a source an `--until-stop` run was started
+    /// without. Its track starts with the open piece's other tracks closing at the next rotate.
+    func add(_ source: CaptureAudioSource) {
+        queue.sync {
+            guard tracks[source] == nil else { return }
+            recorded.append(source)
+            tracks[source] = AudioTrack(source: source, movieInput: nil, sidecarURL: sidecarURL(source))
+        }
+    }
+
+    /// Undoes `add` when the stream refused to deliver the source.
+    func remove(_ source: CaptureAudioSource) {
+        queue.sync {
+            recorded.removeAll { $0 == source }
+            tracks[source] = nil
+        }
+    }
+
+    /// `--until-stop`: the open tracks close and new ones open in `directory`, between two buffers on `queue`, so no
+    /// sample is lost or written twice. A new track keeps its source's mute. `closeRotated` finishes the closed ones.
+    func rotate(sidecarDirectory directory: URL?) -> [CaptureAudioSource: AudioTrack] {
+        queue.sync {
+            let closed = tracks
+            sidecarDirectory = directory
+            for (source, track) in closed {
+                let next = AudioTrack(source: source, movieInput: track.movieInput, sidecarURL: sidecarURL(source))
+                next.muted = track.muted
+                tracks[source] = next
+            }
+            return closed
+        }
+    }
+
+    /// Finishes the sidecars of the tracks a rotate closed and gives their rows, as `summaries` gives the open ones.
+    /// No buffer reaches a closed track, so they are read off `queue`.
+    func closeRotated(_ closed: [CaptureAudioSource: AudioTrack], origin: CMTime?) -> [[String: Any]] {
+        for track in closed.values {
+            track.finishSidecar()
+        }
+        return sources.compactMap { source in closed[source].map { summary($0, origin: origin) } }
     }
 
     /// Called on the frame queue when the movie session starts; audio before it is not in the movie.
@@ -636,33 +686,35 @@ final class NativeAudio: NSObject, SCStreamOutput {
     /// Movie positions are relative to `origin`; a sidecar's duration and mute spans use its own sample timeline.
     func summaries(origin: CMTime?) -> [[String: Any]] {
         queue.sync {
-            sources.compactMap { source -> [String: Any]? in
-                guard let track = tracks[source] else { return nil }
-                func ms(_ time: CMTime) -> Int {
-                    Int((CMTimeGetSeconds(CMTimeSubtract(time, origin ?? track.first ?? time)) * 1000).rounded())
-                }
-                var row: [String: Any] = ["source": source.rawValue, "channels": audioChannelCount(source), "sampleRate": 48_000,
-                                          "buffers": track.buffers, "inMovie": track.movieInput != nil && track.movieAppends > 0,
-                                          "peakDbfs": peakDbfs(track.peak) ?? NSNull(), "muted": track.muted]
-                if let first = track.first, let end = track.end {
-                    row["durationMs"] = Int((CMTimeGetSeconds(CMTimeSubtract(end, first)) * 1000).rounded())
-                    row["startMs"] = ms(first)
-                } else {
-                    row["durationMs"] = 0
-                }
-                row["mutedSpans"] = track.mutedSpans.map { [ms($0.start), ms($0.end ?? track.end ?? $0.start)] }
-                if track.sidecarWritten, let url = track.sidecarURL {
-                    row["durationMs"] = track.fileTimeline.durationMs
-                    row["mutedSpans"] = track.fileTimeline.mutedSpans
-                    row["lostSpans"] = track.lostSpans
-                    row["file"] = url.lastPathComponent
-                    row["path"] = url.path
-                }
-                if !track.failures.isEmpty {
-                    row["warnings"] = track.failures
-                }
-                return row
-            }
+            recorded.compactMap { source in tracks[source].map { summary($0, origin: origin) } }
         }
+    }
+
+    private func summary(_ track: AudioTrack, origin: CMTime?) -> [String: Any] {
+        let source = track.source
+        func ms(_ time: CMTime) -> Int {
+            Int((CMTimeGetSeconds(CMTimeSubtract(time, origin ?? track.first ?? time)) * 1000).rounded())
+        }
+        var row: [String: Any] = ["source": source.rawValue, "channels": audioChannelCount(source), "sampleRate": 48_000,
+                                  "buffers": track.buffers, "inMovie": track.movieInput != nil && track.movieAppends > 0,
+                                  "peakDbfs": peakDbfs(track.peak) ?? NSNull(), "muted": track.muted]
+        if let first = track.first, let end = track.end {
+            row["durationMs"] = Int((CMTimeGetSeconds(CMTimeSubtract(end, first)) * 1000).rounded())
+            row["startMs"] = ms(first)
+        } else {
+            row["durationMs"] = 0
+        }
+        row["mutedSpans"] = track.mutedSpans.map { [ms($0.start), ms($0.end ?? track.end ?? $0.start)] }
+        if track.sidecarWritten, let url = track.sidecarURL {
+            row["durationMs"] = track.fileTimeline.durationMs
+            row["mutedSpans"] = track.fileTimeline.mutedSpans
+            row["lostSpans"] = track.lostSpans
+            row["file"] = url.lastPathComponent
+            row["path"] = url.path
+        }
+        if !track.failures.isEmpty {
+            row["warnings"] = track.failures
+        }
+        return row
     }
 }

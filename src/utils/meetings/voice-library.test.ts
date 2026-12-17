@@ -304,6 +304,9 @@ test("simultaneous transcript entries can persist distinct samples and undo only
         acquiredBy: "live",
         decision: { token: "first", item: "i1" },
     };
+    for (const name of ["Has control of production tools", "Ann Example,Bea Example"]) {
+        expect(() => insertVoiceSample({ ...sample, owner: { name } })).toThrow(/one person/i);
+    }
     const one = insertVoiceSample(sample);
     const two = insertVoiceSample({
         ...sample,
@@ -835,6 +838,12 @@ describe("a line of a recording a join absorbed", () => {
         const { kept, learned } = await repeatedLine();
         const saved = readVoiceLibrary().library.samples.find((s) => s.id === learned.id)!;
         expect(sourceClockMs(saved.source)).toBe(654273);
+        const { copyVoiceView } = await library();
+        const copy = copyVoiceView(readVoiceLibrary());
+        expect(copy.library.samples.map((sample) => sample.id)).toEqual([learned.id, repeatId]);
+        expect(copy.library.receipts.map((row) => row.kind === "learn" && row.id)).toEqual([learned.id, repeatId]);
+        expect(sourceClockMs(copy.library.samples[0]!.source)).toBe(654273);
+        expect(sourceClockMs(copy.library.samples[1]!.source)).toBe(0);
         const otherKey = SafeJSON.stringify(["entry-v1", "source-later-fixture", "line-9"]);
         const joinedLine = (fromSec: number, toSec: number) => ({
             ...sourceForVoicePrint({ ...before, meeting: kept.id, fromSec, toSec }, kept.id, otherKey),

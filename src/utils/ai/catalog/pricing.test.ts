@@ -172,13 +172,87 @@ describe("pricing ladder", () => {
      * one silently prices a paid API call at nothing.
      */
     test("a shared id is priced by the provider being billed", async () => {
-        expect(await pricingFor("openai", "gpt-5.4")).toEqual({
+        expect(await pricingForCall("openai", "gpt-5.4")).toEqual({
             inputPer1M: 2.5,
             outputPer1M: 15,
             cachedReadPer1M: 0.25,
             cachedCreatePer1M: 2.5,
         });
         expect(await pricingFor("openai-sub", "gpt-5.4")).toBeUndefined();
+    });
+
+    test("OpenAI prices the full prompt including cached tokens at the applicable tier", async () => {
+        for (const [model, input, output, cached, write] of [
+            ["astra", 8, 40, 0.4, 10],
+            ["gpt-6.2-astra", 8, 40, 0.4, 10],
+            ["sol", 2, 10, 0.1, 2.5],
+            ["gpt-6-astra", 10, 50, 1, 12.5],
+            ["gpt-6.1-sol", 2, 10, 0.1, 2.5],
+            ["gpt-5.6-sol", 5, 30, 0.5, 6.25],
+        ] as const) {
+            for (const [serviceTier, scale] of [
+                ["default", 1],
+                ["priority", 2],
+                ["fast", 2],
+                ["batch", 0.5],
+                ["flex", 0.5],
+            ] as const) {
+                for (const contextTokens of [272_000, 272_001]) {
+                    const long = contextTokens > 272_000;
+                    const factor = scale * (long ? 2 : 1);
+                    expect(await pricingForCall("openai", model, { serviceTier, contextTokens })).toMatchObject({
+                        inputPer1M: input * factor,
+                        outputPer1M: output * scale * (long ? 1.5 : 1),
+                        cachedReadPer1M: cached * factor,
+                        cachedCreatePer1M: write * factor,
+                    });
+                }
+            }
+        }
+    });
+
+    test("only the 6.2 Ultrafast promotion changes at midnight Pacific", async () => {
+        const before = { at: new Date("2027-03-01T07:59:59Z"), contextTokens: 300_000, serviceTier: "ultrafast" };
+        const after = { ...before, at: new Date("2027-03-01T08:00:00Z") };
+        expect(await pricingForCall("openai", "gpt-6.2-astra", before)).toMatchObject({
+            inputPer1M: 48,
+            outputPer1M: 180,
+        });
+        expect(await pricingForCall("openai", "gpt-6.2-astra", after)).toMatchObject({
+            inputPer1M: 96,
+            outputPer1M: 360,
+        });
+        expect(await pricingForCall("openai", "sol", before)).toMatchObject({ inputPer1M: 12, cachedReadPer1M: 0.6 });
+        expect(await pricingForCall("openai", "sol", after)).toMatchObject({ inputPer1M: 24, cachedReadPer1M: 1.2 });
+        expect(await pricingForCall("openai", "gpt-6-astra", before)).toMatchObject({
+            inputPer1M: 120,
+            outputPer1M: 450,
+        });
+        expect(await pricingForCall("openai", "astra", before)).toMatchObject({ inputPer1M: 16, outputPer1M: 60 });
+    });
+
+    test("legacy Fast rates fall back to Standard above the long-context threshold", async () => {
+        const fast = { serviceTier: "priority" };
+        expect(await pricingForCall("openai", "gpt-5.5", fast)).toMatchObject({ inputPer1M: 12.5, outputPer1M: 75 });
+        expect(await pricingForCall("openai", "gpt-5.4", { ...fast, contextTokens: 272_000 })).toMatchObject({
+            inputPer1M: 5,
+            outputPer1M: 30,
+        });
+        expect(await pricingForCall("openai", "gpt-5.4", { ...fast, contextTokens: 272_001 })).toMatchObject({
+            inputPer1M: 5,
+            outputPer1M: 22.5,
+            cachedCreatePer1M: 5,
+        });
+    });
+
+    test("GPT-5.6 Sol promotional rates only apply within their original dates", async () => {
+        const model = "gpt-5.6-sol";
+        const fast = (day: string) =>
+            pricingForCall("openai", model, { serviceTier: "fast", contextTokens: 300_000, at: new Date(day) });
+        expect(await fast("2026-08-20")).toMatchObject({ inputPer1M: 20, outputPer1M: 90 });
+        expect(await fast("2026-08-21")).toMatchObject({ inputPer1M: 16, outputPer1M: 60 });
+        expect(await fast("2026-11-29")).toMatchObject({ inputPer1M: 16, outputPer1M: 60 });
+        expect(await fast("2026-11-30")).toMatchObject({ inputPer1M: 20, outputPer1M: 90 });
     });
 
     test("unknown pricing is undefined, never zero", async () => {

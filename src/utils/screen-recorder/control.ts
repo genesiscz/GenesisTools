@@ -71,7 +71,10 @@ export interface RecorderStatus {
     displays: Array<{ id: number; name: string }>;
     frames: number;
     lastFrameAt?: string;
+    /** Every warning in one text (`joinWarnings` of `warnings`). */
     warning?: string;
+    /** Each warning on its own; unset when there is none. */
+    warnings?: string[];
     folder?: string;
     /** A movie recording: the recorded time so far (pauses left out), its limit and the segments written. */
     elapsedMs?: number;

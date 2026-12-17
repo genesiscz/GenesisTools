@@ -14,6 +14,7 @@ import type { Command } from "commander";
 import { pickSessionProvider, sessionProviderOption } from "./session-provider";
 import { registerSessionAnalysis } from "./sessions-analysis";
 import { registerSessionsReportCommand } from "./sessions-report";
+import { registerSessionsWatchCommands } from "./sessions-watch";
 import { registerSessionsWorkflowsCommand } from "./sessions-workflows";
 
 export function resumeAdvice(agent: Pick<SessionSubagent, "lastAt" | "state" | "contextTokens">, now: number) {
@@ -192,7 +193,10 @@ export function registerSessionsCommands(program: Command): void {
     sessions
         .command("grep <session-id> <query>")
         .description("Find the turns of a whole session that show <query> (case-insensitive)")
-        .option("--json", "print { sessionId, total, turns, truncated }")
+        .option(
+            "--json",
+            'print { sessionId, total, turns, truncated, incomplete? }; incomplete says why no turn of a session too large to parse whole was searched: "index-building" (its turn index is still being built; run again) or "index-mismatch" (its turn index disagrees with the file)'
+        )
         .addOption(sessionProviderOption())
         .option(
             "--limit <n>",
@@ -228,6 +232,18 @@ export function registerSessionsCommands(program: Command): void {
                     const result = await searchTranscript(resolved, { query, limit });
                     if (opts.json) {
                         out.result(result);
+                        return;
+                    }
+
+                    if (result.incomplete) {
+                        process.exitCode = 1;
+                        const why =
+                            result.incomplete === "index-mismatch"
+                                ? "its turn index disagrees with the file (the day log names the turn)"
+                                : "its turn index is still being built (each run builds a part). Run the command again";
+                        out.printlnErr(
+                            `${result.sessionId} was not searched: it is too large to parse whole, and ${why}.`
+                        );
                         return;
                     }
 
@@ -319,4 +335,5 @@ export function registerSessionsCommands(program: Command): void {
     registerSessionsReportCommand(sessions);
     registerSessionAnalysis(sessions);
     registerSessionsWorkflowsCommand(sessions);
+    registerSessionsWatchCommands(sessions);
 }

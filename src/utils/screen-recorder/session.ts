@@ -1,5 +1,6 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
 import type { AudioSource, RecorderSettings, RecorderSettingsPatch } from "./control";
 import type { PieceTarget } from "./targets";
 import {
@@ -10,14 +11,21 @@ import {
     type CaptureResult,
     type FrameSourceEvent,
     type LiveCapture,
+    type LongCapture,
     type ScreenshotPaceEvent,
 } from "./types";
+
+const { log } = logger.scoped("screen-recorder-session");
 
 /**
  * The capture coordination of a recording session, shared by the meetings recorder and the library recording: one
  * capture per target in a piece, the sound on one capture or on each, a capture started inside a running piece (a
  * display added over the socket) joining that piece, and the piece ending when every capture has ended. What a
  * client does with a capture's frames, errors and files is its hooks.
+ *
+ * A recorder that keeps one process and one stream across pieces (`LongCapture`) is never restarted at a piece
+ * boundary: the piece rotates it into the next piece's folder, it waits here as a lane until the next piece on its
+ * display takes it on, and a lane no piece takes stops as a capture of its own.
  */
 
 /** One running capture of a piece. */
@@ -58,6 +66,13 @@ export type AudioOwnership = (typeof AUDIO_OWNERSHIPS)[number];
 
 export interface PieceCapturesOptions {
     capture: (request: CaptureRequest, signal: AbortSignal) => Promise<CaptureResult>;
+    /**
+     * One capture for many pieces, when the recorder keeps one process and one stream across them; undefined (or no
+     * function): one `capture` per piece.
+     */
+    long?: (request: CaptureRequest, signal: AbortSignal) => Promise<LongCapture | undefined>;
+    /** Whether the recording goes on after the piece that ends now; false: a long capture stops instead of rotating. */
+    continues?: () => boolean;
     /** Each capture gets `<pieceDir>/d<display>-<n>`, numbered over the whole session. */
     pieceDir: string;
     /** The settings of a capture that starts now (read at its start, so a change reaches the next capture). */
@@ -85,25 +100,83 @@ export interface PieceCapturesOptions {
     };
 }
 
+/** A long capture waiting between two pieces that records a sound source, and how to stop it. */
+export interface SoundLane {
+    live: LiveCapture;
+    close: () => void;
+}
+
+/** A long capture between two pieces, with what the piece that held it last recorded. */
+interface Lane {
+    long: LongCapture;
+    target: PieceTarget;
+    audio: boolean;
+    audioSources: readonly AudioSource[];
+}
+
+/** How a long piece's time ended: at its length, by an abort (a stop, a restart), or by its process ending first. */
+function pieceEnd(ms: number, signal: AbortSignal, exited: Promise<void>): Promise<"due" | "aborted" | "exited"> {
+    return new Promise((resolve) => {
+        const end = (how: "due" | "aborted" | "exited") => {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", onAbort);
+            resolve(how);
+        };
+        const onAbort = () => end("aborted");
+        const timer = setTimeout(() => end("due"), ms);
+        signal.addEventListener("abort", onAbort, { once: true });
+
+        if (signal.aborted) {
+            onAbort();
+        }
+
+        void exited.then(() => end("exited"));
+    });
+}
+
+/** A folder a rotate reserved but its process never took: empty, so it goes. */
+function dropUnusedDir(dir: string): void {
+    try {
+        rmdirSync(dir);
+    } catch (error) {
+        log.debug({ error, dir }, "the folder a rotate reserved holds files, so it stays");
+    }
+}
+
 export class PieceCaptures {
     /** The running captures, by the display each records. */
     readonly running = new Map<number, SessionCapture>();
     private readonly pending = new Set<SessionCapture>();
+    /** Long captures between two pieces, each waiting for the next piece on its display. */
+    private readonly lanes = new Set<Lane>();
     private sequence = 0;
     private current: PieceOutcome = { recorded: false, frames: 0, count: 0 };
+    private path?: "long" | "per-piece";
     /** True while a piece runs: a capture started now joins it. */
     inPiece = false;
 
     constructor(private readonly options: PieceCapturesOptions) {}
 
-    /** Starts one capture (inside the running piece when there is one). */
+    /** Starts one capture (inside the running piece when there is one); a lane on its display goes on when it fits. */
     start(target: PieceTarget): SessionCapture {
-        const outDir = join(this.options.pieceDir, `d${target.displayId}-${++this.sequence}`);
-        mkdirSync(outDir, { recursive: true });
         const sound = this.options.audio();
         const withAudio =
             (sound?.sources.length ?? 0) > 0 &&
             (this.options.audioOwnership === "every" || ![...this.running.values()].some((one) => one.audio));
+        const request: Omit<CaptureRequest, "outDir" | "hooks"> = {
+            ...this.options.request(target),
+            target: target.target,
+            ...(withAudio && sound
+                ? {
+                      audio: {
+                          sources: sound.sources,
+                          ...(sound.micDeviceId ? { micDeviceId: sound.micDeviceId } : {}),
+                      },
+                  }
+                : {}),
+        };
+        const lane = this.takeLane(target, request);
+        const outDir = lane?.long.outDir ?? this.pieceDir(target);
         const entry: SessionCapture = {
             target,
             startDisplayId: target.displayId,
@@ -119,8 +192,224 @@ export class PieceCaptures {
         const outcome = this.current;
         outcome.count += 1;
         this.options.hooks.onStart?.(entry);
-        const hooks: CaptureHooks = {
-            onLevels: withAudio ? this.options.hooks.onLevels : undefined,
+        const piece: CaptureRequest = { ...request, outDir, hooks: this.hooksFor(entry) };
+        const captured = lane ? this.continueLane(lane, entry, piece) : this.capture(entry, piece);
+        entry.done = this.settle(entry, outcome, captured);
+        return entry;
+    }
+
+    /** One piece: every target at once, until each capture (and each one added meanwhile) has ended. */
+    async runPiece(targets: readonly PieceTarget[]): Promise<PieceOutcome> {
+        const outcome: PieceOutcome = { recorded: false, frames: 0, count: 0 };
+        this.current = outcome;
+        this.inPiece = true;
+
+        try {
+            for (const target of targets) {
+                this.start(target);
+            }
+
+            // A lane whose display no target of this piece records stops now.
+            for (const lane of [...this.lanes]) {
+                this.closeLane(lane);
+            }
+
+            while (this.pending.size > 0) {
+                await Promise.race([...this.pending].map((one) => one.done));
+            }
+        } catch (error) {
+            this.abortAll();
+            await Promise.allSettled([...this.pending].map((one) => one.done));
+            throw error;
+        } finally {
+            this.inPiece = false;
+        }
+
+        return outcome;
+    }
+
+    /**
+     * An unmute without a restart. Each capture that records the sound (or, while none does, each that would at its
+     * start) takes the source live: `mute` when it was muted live, `addSource` when it was started without it. The
+     * lanes that hold the sound take it too, so the next piece still fits them. False when one of them cannot, or one
+     * refused: the caller then restarts the captures, so each new one starts with the source.
+     */
+    async unmuteLive(source: AudioSource, micDeviceId: string | undefined): Promise<boolean> {
+        const running = [...this.running.values()];
+        const holders = running.filter((one) => one.audio);
+        const owners =
+            holders.length > 0 ? holders : this.options.audioOwnership === "every" ? running : running.slice(0, 1);
+        const targets: Array<{ live?: LiveCapture; sound: { audio: boolean; audioSources: readonly AudioSource[] } }> =
+            [
+                ...owners.map((one) => ({ live: one.live, sound: one })),
+                ...[...this.lanes].filter((lane) => lane.audio).map((lane) => ({ live: lane.long.live, sound: lane })),
+            ];
+        const steps = targets.map(({ live, sound }) => {
+            if (sound.audioSources.includes(source)) {
+                return live?.mute ? () => live.mute?.(source, false) : undefined;
+            }
+
+            return live?.addSource ? () => live.addSource?.(source, micDeviceId) : undefined;
+        });
+
+        if (targets.length === 0 || steps.some((step) => !step)) {
+            return false;
+        }
+
+        const results = await Promise.allSettled(steps.map((step) => step?.()));
+        const refused = results.find((one) => one.status === "rejected");
+
+        if (refused) {
+            log.warn({ source, error: refused.reason }, "a capture refused the live unmute; the captures restart");
+            return false;
+        }
+
+        for (const { sound } of targets) {
+            sound.audio = true;
+
+            if (!sound.audioSources.includes(source)) {
+                sound.audioSources = [...sound.audioSources, source];
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The lanes that record `source`, each with a way to stop it: a live mute or microphone change must reach them
+     * too, or the next piece no longer fits them.
+     */
+    soundLanes(source: AudioSource): SoundLane[] {
+        return [...this.lanes]
+            .filter((lane) => lane.audio && lane.audioSources.includes(source))
+            .map((lane) => ({ live: lane.long.live, close: () => this.closeLane(lane) }));
+    }
+
+    /** Ends every running capture and every lane; each returns what it kept so far. */
+    abortAll(): void {
+        for (const capture of this.running.values()) {
+            capture.controller.abort();
+        }
+
+        for (const lane of [...this.lanes]) {
+            this.closeLane(lane);
+        }
+    }
+
+    /** The recording's captures are over: the lanes stop, and every capture still settling finishes. */
+    async close(): Promise<void> {
+        for (const lane of [...this.lanes]) {
+            this.closeLane(lane);
+        }
+
+        await Promise.allSettled([...this.pending].map((one) => one.done));
+    }
+
+    /**
+     * Pauses in place when every running capture has a live channel (a lane between two pieces pauses too); otherwise
+     * ends the running piece.
+     */
+    pause(): "live" | "aborted" {
+        const captures = [...this.running.values()];
+
+        if (captures.every((one) => one.live) && captures.length + this.lanes.size > 0) {
+            for (const one of captures) {
+                one.live?.pause();
+            }
+
+            for (const lane of this.lanes) {
+                lane.long.live.pause();
+            }
+
+            return "live";
+        }
+
+        this.abortAll();
+        return "aborted";
+    }
+
+    resume(): void {
+        for (const one of this.running.values()) {
+            one.live?.resume();
+        }
+
+        for (const lane of this.lanes) {
+            lane.long.live.resume();
+        }
+    }
+
+    /**
+     * Sends a settings change to the running captures and the lanes (`SettingsScope`); one that cannot take it
+     * restarts (a lane stops, so the next piece starts a new capture with the change).
+     */
+    async applySettings(options: {
+        change: SettingsChange;
+        settings: RecorderSettings;
+        scope: SettingsScope;
+    }): Promise<"live" | "restart" | "next-piece"> {
+        const { change, settings } = options;
+        const captures: Array<{ live?: LiveCapture; end: () => void }> = [
+            ...[...this.running.values()].map((one) => ({ live: one.live, end: () => one.controller.abort() })),
+            ...[...this.lanes].map((lane) => ({ live: lane.long.live, end: () => this.closeLane(lane) })),
+        ];
+
+        if (options.scope === "all") {
+            if (!captures.every((one) => takesLive(one.live, change))) {
+                this.abortAll();
+                return "restart";
+            }
+
+            await Promise.all(
+                captures.map(async (one) => {
+                    // One command after the other on each capture, as the recorder answers them in order.
+                    if (change.rates) {
+                        await one.live?.setRates?.(settings.activeFps, settings.idleFps);
+                    }
+
+                    if (change.threshold) {
+                        await one.live?.setThreshold?.(settings.threshold);
+                    }
+
+                    if (change.longSide) {
+                        await one.live?.setMaxLongSide?.(settings.maxLongSide);
+                    }
+                })
+            );
+            return "live";
+        }
+
+        const wanted = change.rates || change.threshold || change.longSide || change.restart;
+
+        if (captures.length === 0 || !wanted) {
+            return "next-piece";
+        }
+
+        let restarted = false;
+
+        for (const one of captures) {
+            if (!takesLive(one.live, change)) {
+                one.end();
+                restarted = true;
+                continue;
+            }
+
+            await Promise.all(sendLive(one.live, change, settings));
+        }
+
+        return restarted ? "restart" : "live";
+    }
+
+    /** The next piece folder of a target, `<pieceDir>/d<display>-<n>`, numbered over the whole session. */
+    private pieceDir(target: PieceTarget): string {
+        const outDir = join(this.options.pieceDir, `d${target.displayId}-${++this.sequence}`);
+        mkdirSync(outDir, { recursive: true });
+        return outDir;
+    }
+
+    /** The events of one capture, as the session's hooks take them. */
+    private hooksFor(entry: SessionCapture): CaptureHooks {
+        return {
+            onLevels: entry.audio ? this.options.hooks.onLevels : undefined,
             onFrame: (frame) => this.options.hooks.onFrame?.(entry, frame),
             onLive: (channel) => {
                 entry.live = channel;
@@ -129,24 +418,112 @@ export class PieceCaptures {
             onFrameSource: (event) => this.options.hooks.onFrameSource?.(entry, event),
             onScreenshotPace: (event) => this.options.hooks.onScreenshotPace?.(entry, event),
         };
-        entry.done = this.options
-            .capture(
-                {
-                    ...this.options.request(target),
-                    target: target.target,
-                    ...(withAudio && sound
-                        ? {
-                              audio: {
-                                  sources: sound.sources,
-                                  ...(sound.micDeviceId ? { micDeviceId: sound.micDeviceId } : {}),
-                              },
-                          }
-                        : {}),
-                    outDir,
-                    hooks,
-                },
-                entry.controller.signal
-            )
+    }
+
+    /** A new capture: a long one when the recorder offers it, else one process for this piece. */
+    private async capture(entry: SessionCapture, piece: CaptureRequest): Promise<CaptureResult> {
+        const { signal } = entry.controller;
+        const long = await this.options.long?.(piece, signal);
+        this.notePath(long ? "long" : "per-piece");
+
+        if (!long) {
+            return this.options.capture(piece, signal);
+        }
+
+        return this.longPiece(long, entry, piece.durationSec);
+    }
+
+    /** The next piece in a lane's open folder: the same process and stream, with this piece's events. */
+    private continueLane(lane: Lane, entry: SessionCapture, piece: CaptureRequest): Promise<CaptureResult> {
+        lane.long.attach({ hooks: piece.hooks ?? {}, durationSec: piece.durationSec });
+        return this.longPiece(lane.long, entry, piece.durationSec);
+    }
+
+    /**
+     * One piece of a long capture. At its length it rotates into the next piece's folder and waits there as a lane;
+     * a stop, a restart, the recording's end or the process's own end stops it with the open piece's result.
+     */
+    private async longPiece(long: LongCapture, entry: SessionCapture, durationSec: number): Promise<CaptureResult> {
+        const end = await pieceEnd(durationSec * 1000, entry.controller.signal, long.exited);
+
+        if (end !== "due" || this.options.continues?.() === false) {
+            return long.stop({ cancelled: end === "aborted" });
+        }
+
+        let next: string;
+
+        try {
+            next = this.pieceDir(entry.target);
+        } catch (error) {
+            // No folder for the next piece: this piece ends with a stop, and the next start reports the failure.
+            log.warn({ error, outDir: long.outDir }, "the next piece folder could not be made; the long capture stops");
+            return long.stop();
+        }
+
+        const rotated = long.rotate(next);
+        // Whatever the closed piece came to, a process that took the new folder goes on as a lane.
+        await rotated.then(
+            () => undefined,
+            () => undefined
+        );
+
+        if (long.outDir !== next) {
+            dropUnusedDir(next);
+            return rotated;
+        }
+
+        const lane: Lane = { long, target: entry.target, audio: entry.audio, audioSources: entry.audioSources };
+
+        if (entry.controller.signal.aborted) {
+            this.closeLane(lane);
+        } else {
+            this.lanes.add(lane);
+        }
+
+        return rotated;
+    }
+
+    /** The lane on this target's display when the piece can go on in it; one that cannot stops. */
+    private takeLane(target: PieceTarget, request: Omit<CaptureRequest, "outDir" | "hooks">): Lane | undefined {
+        const lane = [...this.lanes].find((one) => one.target.displayId === target.displayId);
+
+        if (!lane) {
+            return undefined;
+        }
+
+        this.lanes.delete(lane);
+
+        if (lane.long.fits({ ...request, outDir: lane.long.outDir })) {
+            return lane;
+        }
+
+        this.closeLane(lane);
+        return undefined;
+    }
+
+    /** A lane no piece takes on: it stops, and what it wrote since its last piece is a capture of its own. */
+    private closeLane(lane: Lane): void {
+        this.lanes.delete(lane);
+        const entry: SessionCapture = {
+            target: lane.target,
+            startDisplayId: lane.target.displayId,
+            controller: new AbortController(),
+            streamed: 0,
+            audio: lane.audio,
+            audioSources: lane.audioSources,
+            outDir: lane.long.outDir,
+            done: Promise.resolve(),
+        };
+        this.pending.add(entry);
+        this.options.hooks.onStart?.(entry);
+        lane.long.attach({ hooks: this.hooksFor(entry), durationSec: 0 });
+        // Its frames come from between two pieces, so no piece's verdict counts them.
+        entry.done = this.settle(entry, { recorded: false, frames: 0, count: 1 }, lane.long.stop());
+    }
+
+    /** A capture's result or error reaches the hooks and its piece's outcome; then it leaves `running`. */
+    private settle(entry: SessionCapture, outcome: PieceOutcome, captured: Promise<CaptureResult>): Promise<void> {
+        return captured
             .then(
                 async (result) => {
                     // A capture whose stream failed returns what it kept before, but it did not record: a piece of
@@ -190,116 +567,21 @@ export class PieceCaptures {
                 this.pending.delete(entry);
                 this.options.hooks.onSettled?.(entry);
             });
-        return entry;
     }
 
-    /** One piece: every target at once, until each capture (and each one added meanwhile) has ended. */
-    async runPiece(targets: readonly PieceTarget[]): Promise<PieceOutcome> {
-        const outcome: PieceOutcome = { recorded: false, frames: 0, count: 0 };
-        this.current = outcome;
-        this.inPiece = true;
-
-        try {
-            for (const target of targets) {
-                this.start(target);
-            }
-
-            while (this.pending.size > 0) {
-                await Promise.race([...this.pending].map((one) => one.done));
-            }
-        } catch (error) {
-            this.abortAll();
-            await Promise.allSettled([...this.pending].map((one) => one.done));
-            throw error;
-        } finally {
-            this.inPiece = false;
+    /** Says once per recording which way its captures run, and again when that changes. */
+    private notePath(path: "long" | "per-piece"): void {
+        if (this.path === path) {
+            return;
         }
 
-        return outcome;
-    }
-
-    /** Ends every running capture; each returns what it kept so far. */
-    abortAll(): void {
-        for (const capture of this.running.values()) {
-            capture.controller.abort();
-        }
-    }
-
-    /** Pauses in place when every running capture has a live channel; otherwise ends the running piece. */
-    pause(): "live" | "aborted" {
-        const captures = [...this.running.values()];
-
-        if (captures.length > 0 && captures.every((one) => one.live)) {
-            for (const one of captures) {
-                one.live?.pause();
-            }
-
-            return "live";
-        }
-
-        this.abortAll();
-        return "aborted";
-    }
-
-    resume(): void {
-        for (const one of this.running.values()) {
-            one.live?.resume();
-        }
-    }
-
-    /** Sends a settings change to the running captures (`SettingsScope`); a capture that cannot take it restarts. */
-    async applySettings(options: {
-        change: SettingsChange;
-        settings: RecorderSettings;
-        scope: SettingsScope;
-    }): Promise<"live" | "restart" | "next-piece"> {
-        const { change, settings } = options;
-        const captures = [...this.running.values()];
-
-        if (options.scope === "all") {
-            if (!captures.every((one) => takesLive(one.live, change))) {
-                this.abortAll();
-                return "restart";
-            }
-
-            await Promise.all(
-                captures.map(async (one) => {
-                    // One command after the other on each capture, as the recorder answers them in order.
-                    if (change.rates) {
-                        await one.live?.setRates?.(settings.activeFps, settings.idleFps);
-                    }
-
-                    if (change.threshold) {
-                        await one.live?.setThreshold?.(settings.threshold);
-                    }
-
-                    if (change.longSide) {
-                        await one.live?.setMaxLongSide?.(settings.maxLongSide);
-                    }
-                })
-            );
-            return "live";
-        }
-
-        const wanted = change.rates || change.threshold || change.longSide || change.restart;
-
-        if (captures.length === 0 || !wanted) {
-            return "next-piece";
-        }
-
-        let restarted = false;
-
-        for (const one of captures) {
-            if (!takesLive(one.live, change)) {
-                one.controller.abort();
-                restarted = true;
-                continue;
-            }
-
-            await Promise.all(sendLive(one.live, change, settings));
-        }
-
-        return restarted ? "restart" : "live";
+        this.path = path;
+        log.info(
+            { pieceDir: this.options.pieceDir, path },
+            path === "long"
+                ? "one capture process per display for the whole recording (ax-tool --until-stop)"
+                : "one capture process per piece (this recorder cannot rotate a piece)"
+        );
     }
 }
 

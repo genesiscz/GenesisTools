@@ -42,6 +42,7 @@ function createReader(options: { kind: string; roots: string[] }): NativeSession
     return {
         kind: options.kind,
         windowTurns: () => [],
+        windowRow: () => null,
         ...operations,
         dialog: {
             eventLogPath: () => null,
@@ -58,6 +59,7 @@ function createReader(options: { kind: string; roots: string[] }): NativeSession
         midWork: claudeMidWork,
         readSpawnLink: claudeReadSpawnLink,
         readChangesWindow: noChangesWindow("test reader"),
+        activeSince: () => ({ supported: false, reason: "test reader" }),
         readChanges: () => null,
         roots: () => options.roots,
         read: async () => {

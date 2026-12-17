@@ -3,6 +3,7 @@
  * no connector at all; a pairing is one row on a local item. A new connector is one folder and one row of the table.
  */
 import type { ZodType } from "zod";
+import type { Capability } from "../hosting/needs";
 import type { Item, ItemId } from "../model/item";
 import type { ItemState, ItemType, LinkKind, Severity } from "../model/vocab";
 
@@ -114,6 +115,8 @@ export interface RemoteItem {
     severity?: Severity;
     tags?: string[];
     labels?: string[];
+    /** The outside key of its parent: null when it has none outside, absent from a connector that does not read it. */
+    parentKey?: string | null;
 }
 
 export interface ConnectorContext<S = unknown> {
@@ -128,9 +131,55 @@ export interface ConnectorContext<S = unknown> {
     keepAlive?: () => boolean;
 }
 
+/** What `ways` reads besides the settings: the capabilities of the host, and whether the vault holds a path. */
+export interface WaysContext<S = unknown> extends ConnectorContext<S> {
+    has: ReadonlySet<Capability>;
+    /** True when the vault holds a secret at this path; it reads no value. */
+    saved(path: string): boolean;
+}
+
+/** One way a connector reaches its outside system (the tracker: its MCP server, or its HTTP API with a token). */
+export interface ConnectorWay {
+    id: string;
+    label: string;
+    detail?: string;
+    /** Its settings are there, its secret is saved, and the host has what it needs. */
+    ready: boolean;
+    inUse: boolean;
+    needs: readonly Capability[];
+}
+
+/** A connector's setup for a project, each secure reference as `{ type: "secure", saved }`. */
+export interface ConnectorShown {
+    enabled: boolean;
+    status: string;
+    ways: ConnectorWay[];
+    settings: Record<string, unknown>;
+}
+
+export interface ConnectorCheck {
+    way: string;
+    enabled: boolean;
+    status: string;
+    /** What one read of the outside system answered; absent for a connector with no such read. */
+    reached?: string;
+}
+
+/** One pairing of an item as its outside system answers it now. */
+export interface OutsideFacts {
+    connector: string;
+    remoteKey: string;
+    url?: string;
+    fetchedTs: string;
+    remote: RemoteItem | null;
+    problem?: string;
+}
+
 export interface Connector<S = unknown> {
     readonly id: string;
     readonly settings: ZodType<S>;
+    /** What the host must have for the connector to run at all (Reminders needs `reminders`). */
+    readonly needs: readonly Capability[];
     readonly can: {
         create: boolean;
         pull: boolean;
@@ -139,11 +188,23 @@ export interface Connector<S = unknown> {
         parents: boolean;
         links: boolean;
     };
+    /** Whether the settings fit, and where the connector's calls go. It reaches nothing outside. */
     status(ctx: ConnectorContext<S>): Promise<{ ok: boolean; detail: string }>;
+    /** One read of the outside system, to prove that the settings and the credential reach it. It changes nothing. */
+    reach?(ctx: ConnectorContext<S>): Promise<{ ok: boolean; detail: string }>;
     push(intents: readonly PushIntent[], ctx: ConnectorContext<S>): Promise<PushResult[]>;
-    pull(ask: { remoteKeys: readonly string[] }, ctx: ConnectorContext<S>): Promise<RemoteItem[]>;
+    /**
+     * The outside items of these keys, each parent before its children. With `tree` also every item below them,
+     * level by level.
+     */
+    pull(ask: { remoteKeys: readonly string[]; tree?: boolean }, ctx: ConnectorContext<S>): Promise<RemoteItem[]>;
     /** Compare a decoded remote state against the representation this connector sends. */
     stateMatches?(remote: RemoteItem, local: ItemState): boolean;
+    /**
+     * The ways to the outside system, when there is more than one. Each way keeps its settings under its own key,
+     * and `settings.transport` names the way in use. It reaches nothing outside.
+     */
+    ways?(ctx: WaysContext<S>): ConnectorWay[];
 }
 
 /** `gt/pm/{machine}{project}/{id}`: what a person in the tracker sees, and how a lost pairing is found again. */
@@ -161,3 +222,45 @@ export function pairingLabelFor(template: string, values: { machine: string; pro
 }
 
 export const DEFAULT_LABEL_TEMPLATE = "gt/pm/{machine}{project}/{id}";
+
+const LINK_TOKEN = /\{([A-Za-z][A-Za-z0-9_]*)\}/g;
+/** A half of a surrogate pair standing alone: `encodeURIComponent` throws on it, so such a value fills no link. */
+const LONE_SURROGATE = /\p{Cs}/u;
+
+/**
+ * The web address of one outside item, from the `linkTemplate` of its connector's config: `{key}` is the pairing's
+ * key, and any other `{name}` is a text or number value of the connector's own settings (`{project}`,
+ * `{workspace}`). Each value is percent-encoded. Null when the pairing has no key yet, when the template names a
+ * value the settings lack, or when the result is no http or https address: a reader then shows the key as text.
+ */
+export function pairingLinkFor(template: string, { key, settings }: { key: string; settings: unknown }): string | null {
+    if (key.trim() === "") {
+        return null;
+    }
+
+    const own = new Map<string, unknown>(
+        settings !== null && typeof settings === "object" ? Object.entries(settings) : []
+    );
+    let missing = false;
+    const filled = template.replaceAll(LINK_TOKEN, (_token, name: string) => {
+        const value = name === "key" ? key : own.get(name);
+
+        if (
+            (typeof value !== "string" && typeof value !== "number") ||
+            String(value) === "" ||
+            LONE_SURROGATE.test(String(value))
+        ) {
+            missing = true;
+            return "";
+        }
+
+        return encodeURIComponent(String(value));
+    });
+
+    if (missing || !URL.canParse(filled)) {
+        return null;
+    }
+
+    const { protocol } = new URL(filled);
+    return protocol === "http:" || protocol === "https:" ? filled : null;
+}

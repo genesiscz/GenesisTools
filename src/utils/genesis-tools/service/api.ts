@@ -4,6 +4,7 @@ import { AREAS } from "@genesiscz/utils/genesis-tools/areas";
 import { requestViewSchema } from "@genesiscz/utils/genesis-tools/areas/person/journal";
 import {
     noticeInputSchema,
+    noticeQueuedSchema,
     requestOutcomeSchema,
     requestSchema,
 } from "@genesiscz/utils/genesis-tools/areas/person/request";
@@ -221,12 +222,21 @@ export const serviceMethods = [
         effect: "reversible",
     },
     {
+        name: "requests.notice",
+        params: z.object({ id: z.string() }),
+        result: noticeQueuedSchema,
+        doc: "Show a waiting request's first notification after a short quiet, as one banner with the requests that come with it",
+        effect: "reversible",
+        reaches: ["user"] as const,
+    },
+    {
         name: "worktree.snapshot",
         params: z.object({
             root: z.string(),
             driver: z.enum(WATCH_DRIVER_IDS),
             since: z.string().optional(),
             fenceMs: z.number().int().min(1).max(5_000).optional(),
+            releaseIdleMs: z.number().int().min(0).optional(),
         }),
         result: worktreeSnapshotSchema,
         doc: "The Git status of a worktree kept current by a file watcher; the first call opens the watch and answers opening",

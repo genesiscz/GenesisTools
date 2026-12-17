@@ -55,7 +55,7 @@ describe("device pairing", () => {
     });
 
     test("an expired code fails, and enough wrong codes drop every pending code", async () => {
-        const expired = devices.createPairingCode(1000);
+        const expired = devices.createPairingCode({ ttlMs: 1000 });
         clock += 2000;
         expect(await devices.pair(expired.code, "late")).toBeNull();
 
@@ -79,6 +79,54 @@ describe("device pairing", () => {
         expect(saved.map(({ tokenHash }) => tokenHash).sort()).toEqual(
             paired.map((entry) => hashToken(entry?.token ?? "")).sort()
         );
+    });
+
+    test("a code with a subject makes a device of that subject; a code without one stores none", async () => {
+        const forDana = devices.createPairingCode({ subject: "p_dana0001" });
+        const plain = devices.createPairingCode();
+        const paired = await devices.pair(forDana.code, "dana laptop");
+        const unpaired = await devices.pair(plain.code, "shared desk");
+
+        expect(paired?.subject).toBe("p_dana0001");
+        expect(unpaired).not.toHaveProperty("subject");
+        expect((await devices.authenticate(paired?.token ?? ""))?.subject).toBe("p_dana0001");
+
+        const saved = SafeJSON.parse(readFileSync(file, "utf8"), { strict: true });
+        expect(saved.devices.find((device: { name: string }) => device.name === "shared desk")).not.toHaveProperty(
+            "subject"
+        );
+    });
+
+    test("issue makes a device without a code, and revokeSubject ends every device of a subject", async () => {
+        const first = await devices.issue({ name: "dana phone", subject: "p_dana0001" });
+        const second = await devices.issue({ name: "dana laptop", subject: "p_dana0001" });
+        const alice = await devices.issue({ name: "alice desk", subject: "p_alice001" });
+        const nobody = await devices.issue({ name: "kiosk" });
+
+        expect(first.subject).toBe("p_dana0001");
+        expect(nobody).not.toHaveProperty("subject");
+        expect((await devices.authenticate(first.token))?.name).toBe("dana phone");
+
+        expect(await devices.revokeSubject("p_dana0001")).toBe(2);
+        expect(await devices.revokeSubject("p_dana0001")).toBe(0);
+        expect(await devices.authenticate(first.token)).toBeNull();
+        expect(await devices.authenticate(second.token)).toBeNull();
+        expect((await devices.authenticate(alice.token))?.name).toBe("alice desk");
+        expect((await devices.authenticate(nobody.token))?.name).toBe("kiosk");
+    });
+
+    test("a devices file without subjects loads, and revokeSubject leaves its devices alone", async () => {
+        const device = {
+            id: "0123456789ab",
+            name: "desk",
+            tokenHash: hashToken("gtshare_old-device-token"),
+            createdAt: new Date(clock).toISOString(),
+        };
+        writeFileSync(file, SafeJSON.stringify({ version: 1, devices: [device] }), { mode: 0o600 });
+
+        expect(await devices.list()).toEqual([device]);
+        expect(await devices.revokeSubject("p_dana0001")).toBe(0);
+        expect(await devices.list()).toEqual([device]);
     });
 
     test("a token on disk from the old server authenticates after reload", async () => {

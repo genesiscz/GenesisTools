@@ -1,0 +1,111 @@
+import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
+import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { channelFor } from "../../speaker-eligibility";
+import type { Hearing } from "../input/RecordingObservations";
+
+interface SupportRequest {
+    record: MeetingRecord;
+    lines: readonly LineEvidence[];
+    heard: readonly Hearing[];
+}
+
+export interface RecordingSupport {
+    person: string;
+    observation: Hearing;
+    basis: "personal-input";
+}
+
+/** Give independent, non-overlapping passages one vote each. Never infer ownership from a short visit. */
+export function persistent(rows: readonly Hearing[]) {
+    let through = -Infinity,
+        first = Infinity,
+        count = 0;
+    for (const row of rows.toSorted((a, b) => a.fromSec - b.fromSec)) {
+        if (row.fromSec < through) {
+            continue;
+        }
+        first = Math.min(first, row.fromSec);
+        through = row.toSec;
+        count++;
+    }
+    return count >= 8 && through - first >= 60;
+}
+
+function cleanLocal(line: LineEvidence) {
+    return (
+        !line.tie &&
+        !line.liveName &&
+        line.micShare !== undefined &&
+        line.micShare >= 0.95 &&
+        line.energyMic !== undefined &&
+        line.energyMic >= 0.9 &&
+        line.energyMicRaw !== undefined &&
+        line.energyMicRaw >= 0.9 &&
+        line.echoOfCall !== undefined &&
+        line.echoOfCall <= 0.1 &&
+        (line.echo ?? 0) < 0.5
+    );
+}
+
+/** Corroboration of a pre-existing, high-ranking personal-microphone hypothesis.
+ * Never a declaration of occupancy, a new identity, or a reason to enroll a voice.
+ */
+export function supportForRecord({ record, lines, heard }: SupportRequest) {
+    const support = new Map<number, RecordingSupport>();
+    const owners = record.participants.filter((p) => p.self);
+    const owner = owners[0];
+    if (
+        !owner ||
+        owners.length !== 1 ||
+        !owner.from.includes("platform-roster") ||
+        record.recordedBy ||
+        record.seats ||
+        record.join ||
+        record.speakers.assignments?.length ||
+        record.items.some(
+            (i) =>
+                i.kind === "speaker-range" &&
+                i.status === "confirmed" &&
+                (i.voices || i.segments || (i.speaker && !sameName(i.speaker, owner.name)))
+        )
+    ) {
+        return support;
+    }
+    // A room recording and an unverified single channel must not turn into a personal microphone.
+    const remote = lines.filter((line) => {
+        const route = channelFor(line);
+        return route.side === "call" && route.strong && route.source === "both";
+    });
+    if (remote.length < 3 || remote.at(-1)!.endSec - remote[0]!.startSec < 15) {
+        return support;
+    }
+    const source = new Map(lines.map((line) => [line.index, line]));
+    const mic = heard.filter((row) => {
+        const line = source.get(row.index);
+        return (
+            line &&
+            line.startSec === row.fromSec &&
+            line.endSec === row.toSec &&
+            row.side === "mic" &&
+            row.verified &&
+            row.kind === "single" &&
+            row.group &&
+            row.samples >= 16000 &&
+            cleanLocal(line)
+        );
+    });
+    const groups = Map.groupBy(mic, (row) => row.group!);
+    const contenders = [...groups.values()].filter((rows) => rows[0]!.seconds >= 30 && persistent(rows));
+    if (contenders.length !== 1) {
+        return support;
+    }
+    const dominant = contenders[0]!;
+    if (dominant[0]!.share < 0.8) {
+        return support;
+    }
+    for (const row of dominant) {
+        support.set(row.index, { person: owner.name, observation: row, basis: "personal-input" });
+    }
+    return support;
+}

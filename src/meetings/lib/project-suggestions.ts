@@ -1,7 +1,8 @@
 import { logger } from "@genesiscz/utils/logger";
-import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
+import { type MeetingsConfig, matchProjects } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
-import { MEETING_SOURCE_IDS, type MeetingSourceId } from "@genesiscz/utils/meetings/sources";
+import { MEETING_SOURCE_IDS, type MeetingSourceId, type SourceMeeting } from "@genesiscz/utils/meetings/sources";
+import { sourceRefOf } from "./sources";
 
 const { log } = logger.scoped("meetings-project-suggestions");
 
@@ -58,6 +59,46 @@ function byName(values: string[]): string[] {
 function recordFolders(record: MeetingRecord, source: MeetingSourceId): string[] {
     const folders = record.sources[source]?.folders;
     return Array.isArray(folders) ? folders.filter((name): name is string => typeof name === "string") : [];
+}
+
+export type ContextProject =
+    | { kind: "assigned"; project: string; configured: boolean }
+    | { kind: "match"; project: string }
+    | { kind: "ambiguous"; projects: string[] }
+    | { kind: "unassigned" };
+
+/** Project leads from existing metadata. Only the stored selection allows reading a project glossary. */
+export function contextProject(options: {
+    record: MeetingRecord;
+    meeting: SourceMeeting;
+    config: MeetingsConfig;
+}): ContextProject {
+    const { record, meeting, config } = options;
+    if (record.project) {
+        return {
+            kind: "assigned",
+            project: record.project,
+            configured: Object.hasOwn(config.projects, record.project),
+        };
+    }
+
+    const ref = sourceRefOf(record);
+    const source = MEETING_SOURCE_IDS.find(
+        (id) => ref?.sourceId === id && ref.sourceMeetingId === meeting.sourceMeetingId
+    );
+    const projects = matchProjects(config, {
+        title: record.title,
+        calendar: record.calendar?.calendar ?? meeting.calendar?.calendar,
+        ...(source
+            ? { source: { id: source, folders: unique([...recordFolders(record, source), ...meeting.folders]) } }
+            : {}),
+    });
+
+    if (projects.length > 1) {
+        return { kind: "ambiguous", projects };
+    }
+
+    return projects[0] ? { kind: "match", project: projects[0] } : { kind: "unassigned" };
 }
 
 export function frequentTitleWords(records: MeetingRecord[], limit = TITLE_WORD_LIMIT): string[] {

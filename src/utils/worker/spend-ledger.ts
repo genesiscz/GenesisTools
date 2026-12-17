@@ -52,8 +52,9 @@ const log = logger.child({ component: "ai-spend:worker-ledger" });
  * instead of the CLI's own metering, xAI list rates are in the catalog, and Claude's one-hour
  * cache writes bill at 2x input. A row under an older number shows as stale until
  * `tools ai-spend workers --reprice` recomputes it from its turn's files.
+ * Version 3 includes GPT-6.2 and 6.3 and corrects historical OpenAI rates.
  */
-export const WORKER_PRICING_VERSION = 2;
+export const WORKER_PRICING_VERSION = 3;
 
 export interface WorkerCostRow {
     v: 1;

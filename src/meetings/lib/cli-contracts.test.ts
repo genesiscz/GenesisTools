@@ -46,25 +46,30 @@ import { journalEntrySchema } from "./decision-actions";
 import { DecisionJournal, JOURNAL_FILE } from "./decision-journal";
 import { duplicateMeeting } from "./duplicate";
 import { FRAME_INDEX_FILE } from "./frame-index";
+import { joinedCopyRef } from "./joined-source";
 import { meetingListRow, selectMeetings } from "./list-rows";
 import { momentCacheDir, planMoment } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
 import { MEETING_OUTPUT_NAMES, undeclaredOutputKeys } from "./output-types";
 import { choosePlayer, PLAYERS, pastTheEnd, playbackPlan } from "./players";
-import { decisionReachSchema, voicesList, voicesMove, voicesRemove, voicesRename } from "./service/api";
-import { InProcessMeetingsClient } from "./service/client";
+import { decisionReachSchema, meetingFinish, voicesList, voicesMove, voicesRemove, voicesRename } from "./service/api";
+import { InProcessMeetingsClient, openMeetingsClient } from "./service/client";
 import { MeetingsServiceError } from "./service/handlers";
 import * as momentHandlers from "./service/moment-handlers";
+import { startMeetingsService } from "./service/service";
 import { meetingsToolsetApi } from "./service/toolset-api";
 import { errorJSON, errorText, fail, formatFlag, TOOL } from "./shared";
 import * as soundModule from "./sound";
 import { appendAudioRow, meetingSound } from "./sound";
 import { cutSlice, playbackRange, playSoundSlice, slicePlaybackPlan } from "./sound-playback";
 import { preserveSourceAudio } from "./source-audio";
+import { saveSourceCopy } from "./source-copy";
 import * as sourcesModule from "./sources";
 import { linkedSource } from "./sources";
 import * as labelsModule from "./speaker-labels";
 import * as suggestRun from "./suggest-run";
+import { compareRoute, isolatedRoutes, publicCall } from "./testing/public-drivers";
+import { makeCall, ordinary } from "./testing/scenarios";
 import * as voicesModule from "./voices";
 import {
     applyVoices,
@@ -113,6 +118,21 @@ test("missing meeting names only the searched store; locate is the explicit sear
         store: scratch,
         setting: `GENESIS_TOOLS_HOME=${scratchHome}`,
     });
+    // A busy Mac stalls the walk between folders: the answer never depends on how long the walk took (a clock bound
+    // once read a loaded Mac's stall as "no store holds it").
+    let clock = 0;
+    const stalled = spyOn(performance, "now").mockImplementation(() => {
+        clock += 1000;
+        return clock;
+    });
+    try {
+        expect(locateMeeting({ ref: scratchOnly, root: ordinary, ...locations })).toEqual({
+            store: scratch,
+            setting: `GENESIS_TOOLS_HOME=${scratchHome}`,
+        });
+    } finally {
+        stalled.mockRestore();
+    }
     expect(locateMeeting({ ref: "absent", root: ordinary, ...locations })).toBeUndefined();
     expect(locateMeeting({ ref: "2026-11", root: scratch, ...locations })).toBeUndefined();
     // The scan is bounded: a store nested deeper than a session home is never walked to.
@@ -133,6 +153,55 @@ test("missing meeting names only the searched store; locate is the explicit sear
     } finally {
         raw.mockRestore();
         human.mockRestore();
+        process.exitCode = 0;
+    }
+});
+
+test("locate says the scratch search stopped at its folder bound, never that no store holds the id", async () => {
+    const shared = await import("./shared");
+    const { locateMeeting, SCRATCH_SCAN } = shared;
+    const base = new Storage("meetings-location-bound-fixture").getBaseDir();
+    const ordinary = genesisToolsDirIn(join(base, "user"), "meetings");
+    const pastBound = join(base, "sessions");
+    const fewFolders = join(base, "few-sessions");
+    const ref = "2026-11-02_17-00-past-the-bound";
+    mkdirSync(ordinary, { recursive: true });
+    mkdirSync(join(fewFolders, "m", "0"), { recursive: true });
+    // One folder past the bound and no store anywhere, so only the bound can end this walk.
+    for (let n = 0; n <= SCRATCH_SCAN.maxFolders; n++) {
+        mkdirSync(join(pastBound, "m", String(n)), { recursive: true });
+    }
+
+    const stopped = { stopped: { folders: SCRATCH_SCAN.maxFolders, roots: [pastBound] } };
+    expect(locateMeeting({ ref, root: ordinary, ordinary, scratchRoots: [pastBound] })).toEqual(stopped);
+    expect(locateMeeting({ ref, root: ordinary, ordinary, scratchRoots: [fewFolders] })).toBeUndefined();
+
+    // The command searches from the active store: the spy makes it the ordinary one and points the scan at the fixture.
+    let scratchRoots = [pastBound];
+    const redirected = spyOn(shared, "locateMeeting").mockImplementation((options) =>
+        locateMeeting({ ...options, ordinary: options.root, scratchRoots })
+    );
+    const human = spyOn(ui, "err").mockImplementation(() => {});
+    const runLocate = async () => {
+        process.exitCode = 0;
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "locate" });
+        await program.parseAsync(["locate", ref], { from: "user" });
+        return { exitCode: process.exitCode, text: human.mock.calls.at(-1)?.[0] };
+    };
+    try {
+        expect(await runLocate()).toEqual({
+            exitCode: 1,
+            text: `The search for "${ref}" stopped after ${SCRATCH_SCAN.maxFolders} folders under ${pastBound}, so a store past them can still hold it. Search a smaller folder: GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools meetings locate ${ref}`,
+        });
+        scratchRoots = [fewFolders];
+        expect(await runLocate()).toEqual({
+            exitCode: 1,
+            text: `No store holds "${ref}". Searched from ${new MeetingStore().root}; it takes an exact meeting id.`,
+        });
+    } finally {
+        human.mockRestore();
+        redirected.mockRestore();
         process.exitCode = 0;
     }
 });
@@ -377,6 +446,7 @@ test("voices has one tree, the voice alias, and all old and new subcommands", as
             "apply",
             "backfill",
             "collect",
+            "corrections",
             "dedupe",
             "enroll",
             "jobs",
@@ -677,6 +747,8 @@ test("voice readiness hints from set and raw evidence leave stdout as a single J
             }
         );
     const writes = [capture("stdout"), capture("stderr")];
+    let refused: unknown;
+    let code: number | string | undefined;
     const hints = [`tools meetings seats ${record.id} --apply`, `tools meetings voices backfill --project ${project}`];
     const runs: Array<typeof streams> = [];
     try {
@@ -691,11 +763,23 @@ test("voice readiness hints from set and raw evidence leave stdout as a single J
             await program.parseAsync([command, ...args], { from: "user" });
             runs.push({ ...streams });
         }
+        streams.stdout = "";
+        streams.stderr = "";
+        process.exitCode = 0;
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "voices" });
+        await program.parseAsync(["voices", "preview", record.id, "--json"], { from: "user" });
+        code = process.exitCode;
+        refused = SafeJSON.parse(streams.stdout, { strict: true });
     } finally {
+        process.exitCode = 0;
         for (const mock of [...mocks, ...writes]) {
             mock.mockRestore();
         }
     }
+    expect(refused).toMatchObject({ lines: [], refused: { reason: expect.stringContaining("seats"), hints } });
+    expect(undeclaredOutputKeys("voices-preview", refused)).toEqual([]);
+    expect(code).toBe(1);
     const [set, evidence] = runs;
     for (const run of runs) {
         for (const hint of hints) {
@@ -995,14 +1079,15 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
         );
         const plan = z
             .object({
-                audioPath: z.string(),
+                plannedCut: z.object({ audioPath: z.string(), cutParts: z.literal(2) }),
                 parts: z.array(z.object({ path: z.string(), fileFromSec: z.number(), fileToSec: z.number() })),
             })
             .passthrough()
             .parse(SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]), { strict: true }));
+        expect(plan).not.toHaveProperty("audioPath");
+        expect(plan).not.toHaveProperty("cutParts");
         expect(plan).toMatchObject({
-            cut: true,
-            cutParts: 2,
+            cut: false,
             startSec: 0,
             parts: [
                 { path: first, fileFromSec: 1.5, fileToSec: 2 },
@@ -1010,7 +1095,7 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
             ],
         });
         // --no-start cuts nothing and starts nothing.
-        expect(existsSync(plan.audioPath)).toBe(false);
+        expect(existsSync(plan.plannedCut.audioPath)).toBe(false);
         expect(spawn).not.toHaveBeenCalled();
         spawn.mockRestore();
 
@@ -1019,8 +1104,14 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
         if (!head) {
             throw new Error("the plan has no part");
         }
-        await cutSlice({ slice: head, next: rest, path: plan.audioPath });
-        const received = readFileSync(plan.audioPath);
+        const cut = cutSlice({ slice: head, next: rest, path: plan.plannedCut.audioPath });
+        if (!Bun.which("ffmpeg")) {
+            await expect(cut).rejects.toThrow("ffmpeg is not installed");
+            expect(existsSync(plan.plannedCut.audioPath)).toBe(false);
+            return;
+        }
+        await cut;
+        const received = readFileSync(plan.plannedCut.audioPath);
         const data = received.indexOf(Buffer.from("data")) + 8;
         expect(received.length - data).toBe(48000 * 2);
         expect(received.readInt16LE(data)).toBe(Math.floor(72_000 / 8));
@@ -1123,7 +1214,7 @@ test("sample playback cuts the selected channel and seconds at 48 kHz into the c
     // The player is replaced by a process that exits at once. No audio device is opened.
     const player = spyOn(PLAYERS.afplay, "clipArgv").mockReturnValue(["true"]);
     try {
-        await playSoundSlice({
+        const playback = playSoundSlice({
             player: "afplay",
             slice: {
                 meeting: record.id,
@@ -1136,6 +1227,12 @@ test("sample playback cuts the selected channel and seconds at 48 kHz into the c
                 clock: "source",
             },
         });
+        if (!Bun.which("ffmpeg")) {
+            await expect(playback).rejects.toThrow("ffmpeg is not installed");
+            expect(player).not.toHaveBeenCalled();
+            return;
+        }
+        await playback;
         // The player opens a WAV cut into the clip cache, never a pipe it reads while ffmpeg writes.
         const played = String(player.mock.calls[0]?.[0]);
         expect(played).toStartWith(momentCacheDir(record.id));
@@ -1215,6 +1312,130 @@ test("suggest updates one terminal spinner and keeps piped and JSON results quie
         warning.mockRestore();
         spinner.mockRestore();
         run.mockRestore();
+    }
+});
+
+test("room-only records only the stated microphone users, refuses to replace other seats and can be undone", async () => {
+    const store = new MeetingStore();
+    const record = await store.create(
+        {
+            title: "Occupancy",
+            start: "2026-01-01T12:00:00Z",
+            createdBy: "new",
+            participants: [
+                { name: "Reed", self: true, from: ["platform-roster"] },
+                { name: "Lake Finch", from: ["platform-roster"] },
+            ],
+        },
+        { command: "test", change: "seats fixture" }
+    );
+    const output = spyOn(out, "result").mockImplementation(() => {});
+    const run = async (...names: string[]) => {
+        output.mockClear();
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "seats" });
+        await program.parseAsync(["seats", record.id, "--json", "--room-only", ...names], { from: "user" });
+        return SafeJSON.parse(String(output.mock.calls[0]?.[0]), { strict: true });
+    };
+    try {
+        expect(await run("Lake Finch")).toMatchObject({
+            saved: true,
+            suggestion: { seats: { room: ["Lake Finch"], remote: [] } },
+        });
+        const saved = new MeetingStore().read(record.id)!;
+        expect(saved.seats).toEqual({ room: ["Lake Finch"], remote: [] });
+        expect(await run("Reed")).toMatchObject({ saved: false });
+        expect(store.read(record.id)).toEqual(saved);
+        const journal = new DecisionJournal({ store });
+        const entry = journal.read(record.id)[0]!;
+        await journal.revert({ meeting: record.id, actor: { kind: "cli" }, token: entry.token });
+        expect(store.read(record.id)?.seats).toBeUndefined();
+        expect(await run("Reed", "Lake Finch")).toMatchObject({ saved: true });
+        expect(store.read(record.id)?.seats).toEqual({ room: ["Reed", "Lake Finch"], remote: [] });
+        expect(store.read(record.id)?.items).toHaveLength(0);
+    } finally {
+        output.mockRestore();
+    }
+});
+
+test("a seat preview can recover one recorder from two matching local fields without assuming the rest of the room", async () => {
+    const store = new MeetingStore();
+    const ref = { sourceId: "wisprflow", sourceMeetingId: "missing-roster" };
+    const owner = "Rae Finch";
+    const record = await store.create(
+        {
+            title: "Missing participants",
+            start: "2026-01-01T12:00:00Z",
+            createdBy: "new",
+            sources: { wisprflow: { meetingId: ref.sourceMeetingId } },
+        },
+        { command: "test", change: "seat preview" }
+    );
+    const folder = store.folder(record.id);
+    const copy = {
+        sourceMeetingId: ref.sourceMeetingId,
+        title: record.title,
+        start: record.start,
+        participants: [
+            { name: owner, self: true, from: ["wisprflow"] },
+            { name: "Elm Example", from: ["wisprflow"] },
+        ],
+        speakers: [],
+        folders: [],
+        transcript: [],
+    };
+    const save = (selfName: string) =>
+        saveSourceCopy(folder, "evidence", ref, { selfName, segments: [], speaking: [], files: [] });
+    saveSourceCopy(folder, "meeting", ref, copy);
+    save("Another Example");
+    const client = new InProcessMeetingsClient({ deps: { store: () => store } });
+    const preview = async () => (await client.call("meeting.seats.suggest", { meeting: record.id })).suggestion.seats;
+    try {
+        expect((await preview()).room).toEqual([]);
+        save(owner);
+        expect(await preview()).toEqual({ room: [owner], remote: [] });
+        expect(store.read(record.id)?.seats).toBeUndefined();
+        saveSourceCopy(folder, "meeting", ref, { ...copy, recordedBy: { owner: false } });
+        expect((await preview()).room).toEqual([]);
+        saveSourceCopy(folder, "meeting", ref, {
+            ...copy,
+            participants: copy.participants.map((p) => ({ ...p, self: true })),
+        });
+        expect((await preview()).room).toEqual([]);
+    } finally {
+        client.close();
+    }
+});
+
+test("a platform control is never seated and an empty seat write reports why nothing was saved", async () => {
+    const store = new MeetingStore();
+    const record = await store.create(
+        {
+            title: "Empty seats",
+            start: "2026-01-01T12:00:00Z",
+            createdBy: "new",
+            participants: [{ name: "Has control of production tools", self: true, from: ["platform-roster"] }],
+        },
+        { command: "test", change: "room fixture" }
+    );
+    const before = readFileSync(store.path(record.id));
+    const output = spyOn(out, "result").mockImplementation(() => {});
+    try {
+        process.exitCode = 0;
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "seats" });
+        await program.parseAsync(["seats", record.id, "--apply", "--json"], { from: "user" });
+        const result = SafeJSON.parse(String(output.mock.calls.at(-1)?.[0]), { strict: true });
+        expect(result).toMatchObject({
+            saved: false,
+            suggestion: { people: [] },
+            refused: expect.stringContaining("--room"),
+        });
+        expect(process.exitCode).toBe(1);
+        expect(readFileSync(store.path(record.id))).toEqual(before);
+    } finally {
+        output.mockRestore();
+        process.exitCode = 0;
     }
 });
 
@@ -4752,4 +4973,144 @@ describe("items from-decisions", () => {
             process.exitCode = 0;
         }
     });
+});
+
+test("real suggestion JSON agrees with a separate reload and CLI decision", async () => {
+    using _guard = isolatedRoutes();
+    const target = await publicCall();
+    const json = spyOn(out, "result").mockImplementation(() => {});
+    async function invoke(requested: string, ...args: string[]) {
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested });
+        json.mockClear();
+        await program.parseAsync([requested, target.id, ...args, "--json"], { from: "user" });
+        expect(json).toHaveBeenCalledTimes(1);
+        return SafeJSON.parse(String(json.mock.calls[0]![0]), { strict: true });
+    }
+    try {
+        const reply = await invoke("suggest", "--rules", "speakers");
+        compareRoute(reply);
+        expect(() => compareRoute([{ id: "i1", speaker: "Other" }])).toThrow();
+        await target.check();
+        expect(await invoke("confirm", "i1")).toMatchObject({ decided: ["i1"] });
+        await target.check(true);
+    } finally {
+        json.mockRestore();
+    }
+});
+
+test("finish reports the same partial and complete receipts from the CLI and the restarted Meetings socket", async () => {
+    using _guard = isolatedRoutes();
+    const store = new MeetingStore();
+    const record = await store.create(
+        {
+            title: "Finish without a transcript",
+            start: "2026-02-02T10:00:00Z",
+            end: "2026-02-02T10:01:00Z",
+            createdBy: "new",
+            project: "orchard",
+        },
+        { command: "new", change: "fixture" }
+    );
+    const before = readFileSync(store.path(record.id));
+    const partial = { ref: record.id, intent: "finish-without-transcript" };
+    const { record: target, meeting: captured } = await makeCall({ store, scenario: ordinary });
+    const decision = "We decided to keep the printed plan.";
+    const transcript = [{ ...captured.transcript[0]!, text: decision }, ...captured.transcript.slice(1)];
+    saveSourceCopy(store.folder(target.id), "meeting", joinedCopyRef(target.join!.parts), { ...captured, transcript });
+    await store.update(target.id, { command: "test", change: "Name speakers" }, (current) => {
+        current.speakers.labels = { "Speaker 1": "Alex Elm", "Speaker 2": "Robin Vale" };
+    });
+    const complete = { ref: target.id, intent: "finish-with-transcript" };
+    async function cli({ ref, intent }: { ref: string; intent: string }) {
+        const output = spyOn(out, "result").mockImplementation(() => {});
+        try {
+            const program = new Command().exitOverride();
+            await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "finish" });
+            await program.parseAsync(["finish", ref, "--intent", intent, "--json"], { from: "user" });
+            expect(output).toHaveBeenCalledTimes(1);
+            return meetingFinish.result.parse(SafeJSON.parse(String(output.mock.calls[0]![0]), { strict: true }));
+        } finally {
+            output.mockRestore();
+            process.exitCode = 0;
+        }
+    }
+    const partialReceipt = await cli(partial);
+    expect(partialReceipt).toMatchObject({ ...partial, mode: "automatic", status: "partial", committed: false });
+
+    const dir = mkdtempSync(join(tmpdir(), "mtg-finish-"));
+    let completedReceipt: Awaited<ReturnType<typeof cli>> | undefined;
+    for (const attempt of ["first", "restart"]) {
+        const start = await startMeetingsService({ dir, store: () => store, watch: false });
+        expect(start.status).toBe("started");
+        if (start.status !== "started") {
+            throw new Error("fixture service already running");
+        }
+        const client = await openMeetingsClient({ dir });
+        try {
+            expect(client.kind).toBe("socket");
+            const unsupported = { ...partial, out: "other.md", adapter: "external" };
+            await expect(client.call("meeting.finish", unsupported)).rejects.toThrow(/unrecognized keys/i);
+            expect(await client.call("meeting.finish", partial)).toEqual(partialReceipt);
+            expect(readFileSync(store.path(record.id))).toEqual(before);
+
+            const changes: unknown[] = [];
+            await client.subscribe({ meeting: target.id, events: ["meeting.changed"] }, (event) => changes.push(event));
+            const receipt = await client.call("meeting.finish", complete);
+            expect(receipt).toMatchObject({ ...complete, mode: "automatic", status: "complete", committed: true });
+            if (completedReceipt) {
+                expect(receipt).toEqual(completedReceipt);
+                expect(changes).toEqual([]);
+            } else {
+                expect(changes).toEqual([
+                    {
+                        method: "meeting.changed",
+                        params: { meeting: target.id, parts: ["show", "speakers", "transcript"] },
+                    },
+                ]);
+                expect(await cli(complete)).toEqual(receipt);
+                completedReceipt = receipt;
+            }
+            const document = receipt.document!;
+            const markdown = readFileSync(document.path);
+            expect(markdown.toString()).toContain(`## Decisions\n\n- ${decision}`);
+            expect(createHash("sha256").update(markdown).digest("hex")).toBe(document.digest);
+            expect(store.read(target.id)?.history.filter((event) => event.command === "finish")).toHaveLength(1);
+        } finally {
+            client.close();
+            start.service.stop(`finish fixture ${attempt} ended`);
+            await start.service.stopped;
+        }
+    }
+});
+
+test("finish publishes a partial document when an action owner remains unresolved", async () => {
+    using _guard = isolatedRoutes();
+    const { store, record } = await makeCall({ scenario: ordinary });
+    await store.update(record.id, { command: "test", change: "Leave action owner open" }, (current) => {
+        current.items.push({
+            id: "i90",
+            kind: "question",
+            status: "suggested",
+            rules: [],
+            suggestedAt: record.start,
+            question: "Who will send the updated notes?",
+            about: "speaker",
+            fromSec: 0,
+            toSec: 10,
+            choices: ["Alex Elm", "Robin Vale"],
+            decides: [],
+        });
+    });
+    const client = new InProcessMeetingsClient({ deps: { store: () => store } });
+    try {
+        const receipt = await client.call("meeting.finish", { ref: record.id, intent: "finish-unresolved-action" });
+        expect(receipt).toMatchObject({ status: "partial", committed: true, document: { version: 1 } });
+        expect(receipt.reasons).toContain("Consequential questions remain open.");
+        const markdown = readFileSync(receipt.document!.path, "utf8");
+        expect(markdown).toContain("I will send the updated notes on Friday. (**Owner** unassigned");
+        expect(store.read(record.id)?.items.find((item) => item.id === "i90")?.status).toBe("suggested");
+    } finally {
+        client.close();
+    }
 });

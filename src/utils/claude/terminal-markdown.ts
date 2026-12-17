@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { isObject } from "@genesiscz/utils/object";
 import chalk from "chalk";
 import { marked, Renderer } from "marked";
 
@@ -60,8 +61,38 @@ function createTerminalRenderer(): Renderer {
 
         for (const [index, item] of token.items.entries()) {
             const bullet = token.ordered ? `${start + index}. ` : "- ";
-            const content = renderer.parser.parseInline(item.tokens);
-            result += `${bullet}${content}\n`;
+            // An item holds block tokens (its text, a nested list): parseInline threw on the nested list, and the
+            // whole reply then fell back to raw markdown. A nested list's lines are indented under the bullet.
+            // A tight item's text renders with no newline, so each block is rendered alone and joined by one. A
+            // `space` block between loose paragraphs stays a blank line, and a task's box stays on its text's line.
+            const blocks: string[] = [];
+            let box = "";
+
+            item.tokens.forEach((block) => {
+                const type = isObject(block) && typeof block.type === "string" ? block.type : "";
+                if (type === "checkbox") {
+                    box = renderer.parser.parse([block]);
+                    return;
+                }
+
+                if (type === "space") {
+                    blocks.push("");
+                    return;
+                }
+
+                const rendered = renderer.parser.parse([block]).trimEnd();
+                if (rendered || box) {
+                    blocks.push(`${box}${rendered}`);
+                    box = "";
+                }
+            });
+
+            const [first = "", ...rest] = blocks.join("\n").split("\n");
+            result += `${bullet}${first}\n`;
+
+            for (const line of rest) {
+                result += line.trim() ? `${" ".repeat(bullet.length)}${line}\n` : "\n";
+            }
         }
 
         return result;

@@ -7,6 +7,7 @@ import { linkedFile, linkState, type ProbeFacts, probeGenesisTools } from "@gene
 import { SafeJSON } from "@genesiscz/utils/json";
 import { type LinkGate, linkGate, linkGatePath } from "./link-gate";
 import { linkFor, mintLink, planMintedLink, presetEnabled } from "./links";
+import { pathLinkFacts, pathOpenerFacts } from "./path-openers";
 import { presets } from "./presets";
 import { defaultRouterConfig, type RouterConfig, route } from "./route";
 import { routerLink, schemeLink } from "./router-link";
@@ -564,5 +565,80 @@ describe("probeGenesisTools", () => {
             kind: "run",
             argv: ["tools", "meetings", "play", "2026-01-01_10-00", "--at", "1:02:03", "--moment", "--window"],
         });
+    });
+});
+
+describe("path openers", () => {
+    const routed = { available: true, enabled: true, routed: true, missing: [] };
+    const gate: LinkGate = {
+        version: 2,
+        at: 0,
+        configMtimeMs: 0,
+        installed: true,
+        defaultHandler: true,
+        httpsHandler: "com.genesiscz.genesistools",
+        configured: true,
+        linkHost: "links.example.test",
+        presets: { "genesis-md": routed, finder: routed },
+    };
+    const byId = (facts: ReturnType<typeof pathOpenerFacts>) => new Map(facts.map((fact) => [fact.id, fact]));
+
+    test("each opener says the link it takes on this Mac: an app by its own scheme, Finder by the router", () => {
+        const facts = byId(pathOpenerFacts(gate, { has: () => true, routes: () => false }));
+        expect(facts.get("genesis-md")).toMatchObject({
+            open: "genesis-md://open?path={path}",
+            openAtLine: "genesis-md://open?path={path}&range={line}",
+        });
+        expect(facts.get("cursor")).toMatchObject({
+            open: "cursor://file{path}",
+            openAtLine: "cursor://file{path}:{line}",
+        });
+        expect(facts.get("finder")).toMatchObject({ open: "https://links.example.test/finder/reveal?target={path}" });
+        expect(facts.get("none")).toEqual({ id: "none", label: "No link", opens: ["note", "code", "folder", "file"] });
+    });
+
+    test("an opener that cannot work here says why, and takes no link", () => {
+        const noExtension = byId(pathOpenerFacts(gate, { has: () => false, routes: () => false })).get("finder");
+        expect(noExtension?.open).toBeUndefined();
+        expect(noExtension?.off).toContain("browser extension");
+        const noRouter = byId(
+            pathOpenerFacts(
+                { ...gate, configured: false, linkHost: null, presets: {} },
+                { has: () => true, routes: () => true }
+            )
+        );
+        expect(noRouter.get("finder")?.off).toBeDefined();
+        expect(noRouter.get("genesis-md")?.off).toBeDefined();
+        expect(noRouter.get("cursor")?.off).toBeUndefined();
+    });
+
+    test("Finder works with its preset off when the router's own config routes its link", () => {
+        const presetOff: LinkGate = { ...gate, presets: { "genesis-md": routed } };
+        const asked: string[] = [];
+        const own = byId(
+            pathOpenerFacts(presetOff, {
+                has: () => true,
+                routes: (url) => {
+                    asked.push(url);
+                    return true;
+                },
+            })
+        ).get("finder");
+        expect(own).toMatchObject({ open: "https://links.example.test/finder/reveal?target={path}" });
+        expect(asked).toEqual(["https://links.example.test/finder/reveal?target=/__path__"]);
+        expect(
+            byId(pathOpenerFacts(presetOff, { has: () => true, routes: () => false })).get("finder")?.off
+        ).toBeDefined();
+    });
+
+    test("the machine's choice replaces the built-in opener of a kind only when that opener opens the kind", () => {
+        const facts = pathLinkFacts({
+            chosen: { code: "vscode", folder: "genesis-md" },
+            gate,
+            checks: { has: () => true, routes: () => false },
+            home: "/Users/alice",
+        });
+        expect(facts.defaults).toEqual({ note: "genesis-md", code: "vscode", folder: "finder", file: "finder" });
+        expect(facts.home).toBe("/Users/alice");
     });
 });

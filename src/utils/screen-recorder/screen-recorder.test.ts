@@ -11,7 +11,7 @@ import {
     writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { withTimeout } from "@genesiscz/utils/async";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { waitForPath } from "@genesiscz/utils/fs/watcher";
@@ -47,6 +47,7 @@ import { readRecordingManifest, renameRecording } from "./library";
 import {
     callTimeoutFor,
     isLiveEntryAlive,
+    joinWarnings,
     type LiveNotification,
     LiveRecordingServer,
     listLiveRecordings,
@@ -74,9 +75,11 @@ import { type ScreenRect, type UnrecordableReason, unrecordableReason, type Wind
 import type { SessionCapture } from "./session";
 import { LibraryRecording, startRecording } from "./start";
 import {
+    CAPTURE_TIMEOUT_GRACE_MS,
     type CaptureBlocker,
     type CapturedFrame,
     CaptureError,
+    type CaptureHooks,
     type CaptureRequest,
     type CaptureResult,
     type DisplayInfo,
@@ -84,6 +87,7 @@ import {
     type FrameRecorderSupport,
     type FrameSourceEvent,
     type LiveCapture,
+    type LongCapture,
     type MotionBox,
     type ScreenshotPaceEvent,
 } from "./types";
@@ -433,6 +437,30 @@ describe("native capture over --control-stdin (a fake ax-tool)", () => {
         }
     });
 
+    test("a capture the deadline cut after it kept frames recorded: it ends as stopped, not as a failed stream", async () => {
+        const processes = await import("./process");
+        const run = spyOn(processes, "runCaptureProcess").mockResolvedValue({
+            exitCode: 0,
+            stdout: SafeJSON.stringify({
+                ok: true,
+                data: {
+                    frames: [{ path: "/tmp/piece/keep-0001.png", timestampMs: 0 }],
+                    firstFrameEpochMs: 1_794_000_034_000,
+                },
+            }),
+            stderr: "",
+            timedOut: true,
+            aborted: false,
+        });
+        try {
+            const result = await recorder.capture(request({ outDir: mkdtempSync(join(tmpdir(), "late-capture-")) }));
+            expect(result.frames).toHaveLength(1);
+            expect(result.endedEarly).toBe("stopped");
+        } finally {
+            run.mockRestore();
+        }
+    });
+
     test("an ax-tool whose help names no capture-blockers answers undefined, not an empty list", async () => {
         expect(await recorder.captureBlockers()).toBeUndefined();
         expect(recorder.supports.captureBlockers).toBe(false);
@@ -565,6 +593,340 @@ describe("a native capture's start time (a fake ax-tool)", () => {
 
     test("an older ax-tool without that time still counts from the first PNG's file time", async () => {
         expect(Math.round((await captureWith("--fixture-late-png-old")).startedAtMs)).toBe(capturedAt + 800);
+    });
+});
+
+describe("one ax-tool process per recording (a fake ax-tool with --until-stop)", () => {
+    const fake = join(moduleDir(import.meta), "__fixtures__", "fake-ax-tool.ts");
+
+    /** Counts the captures each path starts, and keeps the piece results a long capture hands back. */
+    class PathRecorder extends NativeFrameRecorder {
+        readonly pieces: CaptureResult[] = [];
+        readonly twoRotated = Promise.withResolvers<void>();
+        longs = 0;
+        captures = 0;
+
+        constructor(mode?: string, rotateGraceMs?: number) {
+            super({
+                axTool: async () => [process.execPath, fake, ...(mode ? [mode] : [])],
+                launch: (argv) => argv,
+                rotateGraceMs,
+            });
+        }
+
+        override async capture(request: CaptureRequest, signal?: AbortSignal): Promise<CaptureResult> {
+            this.captures += 1;
+            return super.capture(request, signal);
+        }
+
+        override async startLong(request: CaptureRequest, signal?: AbortSignal): Promise<LongCapture | undefined> {
+            const long = await super.startLong(request, signal);
+
+            if (!long) {
+                return undefined;
+            }
+
+            this.longs += 1;
+            const kept = async (piece: Promise<CaptureResult>, rotated: boolean) => {
+                const result = await piece;
+                this.pieces.push(result);
+
+                if (rotated && this.pieces.length === 2) {
+                    this.twoRotated.resolve();
+                }
+
+                return result;
+            };
+            return {
+                pid: long.pid,
+                live: long.live,
+                exited: long.exited,
+                get outDir() {
+                    return long.outDir;
+                },
+                attach: (piece) => long.attach(piece),
+                fits: (next) => long.fits(next),
+                rotate: (outDir) => kept(long.rotate(outDir), true),
+                stop: (options) => kept(long.stop(options), false),
+            };
+        }
+    }
+
+    const pieceFiles = (recorder: PathRecorder, folder: string) =>
+        recorder.pieces.map((piece) => piece.frames.map((frame) => relative(folder, frame.path)));
+
+    /** A library recording whose sound goes in its pieces, not in an `audio-record` session. */
+    class PiecesSoundRecording extends LibraryRecording {
+        constructor(options: ConstructorParameters<typeof LibraryRecording>[0]) {
+            super(options);
+            this.config.audioMode = "pieces";
+        }
+    }
+
+    test("three pieces run in one process, each closed into its own piece folder", async () => {
+        const root = mkdtempSync(join(tmpdir(), "long-capture-"));
+        const folder = join(root, "rec");
+        const recorder = new PathRecorder("--fixture-until-stop");
+        const processes = await import("./process");
+        const spawns = spyOn(processes, "runCaptureProcess");
+
+        try {
+            const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.5 });
+
+            try {
+                await withTimeout(recorder.twoRotated.promise, 5000, new Error("two pieces did not rotate"));
+            } finally {
+                await recording.stop();
+            }
+
+            expect(spawns.mock.calls.map(([options]) => options.argv.includes("--until-stop"))).toEqual([true]);
+            expect([recorder.longs, recorder.captures]).toEqual([1, 0]);
+            expect(pieceFiles(recorder, folder)).toEqual([
+                [".pieces/d1-1/keep-0001.png"],
+                [".pieces/d1-2/keep-0001.png"],
+                [".pieces/d1-3/keep-0001.png"],
+            ]);
+        } finally {
+            spawns.mockRestore();
+        }
+    });
+
+    test("a rate change and a pause reach the same process, and the next pieces go on in it", async () => {
+        const root = mkdtempSync(join(tmpdir(), "long-capture-live-"));
+        const folder = join(root, "rec");
+        const recorder = new PathRecorder("--fixture-until-stop");
+        const piece = (n: number) =>
+            waitForPath(join(folder, ".pieces", `d1-${n}`, "keep-0001.png"), { timeoutMs: 5000 });
+        const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.5 });
+
+        try {
+            expect(await piece(1)).toBe(true);
+            await recording.setSettings({ activeFps: 3, idleFps: 1 });
+            await recording.pause();
+            // The piece ends while paused: the process rotates, stays paused and waits for the next piece.
+            expect(await piece(2)).toBe(true);
+            await recording.resume();
+            expect(await piece(3)).toBe(true);
+        } finally {
+            await recording.stop();
+        }
+
+        expect([recorder.longs, recorder.captures]).toEqual([1, 0]);
+        expect(pieceFiles(recorder, folder)).toEqual([
+            [".pieces/d1-1/keep-0001.png"],
+            [".pieces/d1-2/keep-0001.png"],
+            [".pieces/d1-3/keep-0001.png"],
+        ]);
+    });
+
+    test("a process that dies at a rotate keeps its piece's frames, and a new process takes the next piece", async () => {
+        const root = mkdtempSync(join(tmpdir(), "long-capture-dies-"));
+        const folder = join(root, "rec");
+        const recorder = new PathRecorder("--fixture-until-stop-dies");
+        const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.5 });
+
+        try {
+            // d1-2 was reserved for the rotate the dead process never took: the next piece gets d1-3.
+            const next = join(folder, ".pieces", "d1-3", "keep-0001.png");
+            expect(await waitForPath(next, { timeoutMs: 5000 })).toBe(true);
+            expect(existsSync(join(folder, ".pieces", "d1-2"))).toBe(false);
+        } finally {
+            await recording.stop();
+        }
+
+        expect(recorder.longs).toBeGreaterThanOrEqual(2);
+        expect(recorder.pieces[0]).toMatchObject({ endedEarly: "stream-error", frames: [{ reason: "salvaged" }] });
+        expect(pieceFiles(recorder, folder)[0]).toEqual([".pieces/d1-1/keep-0001.png"]);
+    });
+
+    test("a rotate that gets no piece event is cut after the grace, and a new process takes the next piece", async () => {
+        const root = mkdtempSync(join(tmpdir(), "long-capture-hangs-"));
+        const folder = join(root, "rec");
+        const recorder = new PathRecorder("--fixture-until-stop-hangs", 300);
+        const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.5 });
+        const startedAt = Date.now();
+
+        try {
+            // d1-2 was reserved for the rotate the stalled process never answered: the next piece gets d1-3.
+            const next = join(folder, ".pieces", "d1-3", "keep-0001.png");
+            expect(await waitForPath(next, { timeoutMs: 5000 })).toBe(true);
+        } finally {
+            await recording.stop();
+        }
+
+        // The piece length plus the 300 ms grace, far below the default 30 s.
+        expect(Date.now() - startedAt).toBeLessThan(5000);
+        expect(recorder.longs).toBeGreaterThanOrEqual(2);
+        expect(pieceFiles(recorder, folder)[0]).toEqual([".pieces/d1-1/keep-0001.png"]);
+        // The watchdog's SIGINT ends a piece that kept frames as stopped, as the deadline of a per-piece capture does.
+        expect(recorder.pieces[0]).toMatchObject({ endedEarly: "stopped", frames: [{ reason: "first" }] });
+    });
+
+    test("a mute and an unmute reach the same process live, and the pieces after them go on in it", async () => {
+        const root = mkdtempSync(join(tmpdir(), "long-capture-sound-"));
+        const folder = join(root, "rec");
+        const recorder = new PathRecorder("--fixture-until-stop");
+        const processes = await import("./process");
+        const spawns = spyOn(processes, "runCaptureProcess");
+        const piece = (n: number) =>
+            waitForPath(join(folder, ".pieces", `d1-${n}`, "keep-0001.png"), { timeoutMs: 5000 });
+
+        try {
+            const recording = await new PiecesSoundRecording({
+                recorder,
+                folder,
+                liveDir: join(root, "live"),
+                pieceSec: 0.5,
+                audio: { mic: true },
+            }).start();
+
+            try {
+                expect(await piece(1)).toBe(true);
+                expect(await recording.muteAudio("mic", true)).toMatchObject({ muted: { mic: true } });
+                // Chosen while muted, the microphone goes to the process with the unmute (set-mic, then unmute).
+                expect(await recording.setAudioInput("built-in-mic")).toMatchObject({ micDevice: "built-in-mic" });
+                // The next piece starts without the microphone, in the same process; the unmute adds it back live.
+                expect(await piece(2)).toBe(true);
+                await Bun.sleep(100);
+                expect(await recording.muteAudio("mic", false)).toMatchObject({ muted: { mic: false } });
+                expect(await piece(3)).toBe(true);
+            } finally {
+                await recording.stop();
+            }
+
+            expect(spawns.mock.calls.map(([options]) => options.argv.includes("--until-stop"))).toEqual([true]);
+            expect([recorder.longs, recorder.captures]).toEqual([1, 0]);
+        } finally {
+            spawns.mockRestore();
+        }
+    });
+
+    test("while paused between two pieces, a microphone switch and a mute reach the waiting process, so the next pieces go on in it", async () => {
+        const root = mkdtempSync(join(tmpdir(), "long-capture-lane-sound-"));
+        const folder = join(root, "rec");
+        const recorder = new PathRecorder("--fixture-until-stop");
+        const processes = await import("./process");
+        const spawns = spyOn(processes, "runCaptureProcess");
+        const piece = (n: number) =>
+            waitForPath(join(folder, ".pieces", `d1-${n}`, "keep-0001.png"), { timeoutMs: 5000 });
+
+        try {
+            const recording = await new PiecesSoundRecording({
+                recorder,
+                folder,
+                liveDir: join(root, "live"),
+                pieceSec: 0.5,
+                audio: { mic: true },
+            }).start();
+
+            try {
+                expect(await piece(1)).toBe(true);
+                // The piece ends while paused: the process rotates and waits between two pieces until the resume.
+                await recording.pause();
+                expect(await piece(2)).toBe(true);
+                await Bun.sleep(100);
+                expect(await recording.setAudioInput("built-in-mic")).toMatchObject({ micDevice: "built-in-mic" });
+                await recording.resume();
+                expect(await piece(3)).toBe(true);
+                await recording.pause();
+                expect(await piece(4)).toBe(true);
+                await Bun.sleep(100);
+                expect(await recording.muteAudio("mic", true)).toMatchObject({ muted: { mic: true } });
+                await recording.resume();
+                expect(await piece(5)).toBe(true);
+            } finally {
+                await recording.stop();
+            }
+
+            expect(spawns.mock.calls.map(([options]) => options.argv.includes("--until-stop"))).toEqual([true]);
+            expect([recorder.longs, recorder.captures]).toEqual([1, 0]);
+        } finally {
+            spawns.mockRestore();
+        }
+    });
+
+    test("the new piece's first frame, sent after the piece event, reaches the piece that attaches next", async () => {
+        const root = mkdtempSync(join(tmpdir(), "long-capture-hooks-"));
+        const recorder = new NativeFrameRecorder({
+            axTool: async () => [process.execPath, fake, "--fixture-until-stop"],
+            launch: (argv) => argv,
+        });
+        const seen: Record<"first" | "second", string[]> = { first: [], second: [] };
+        const hooks = (piece: "first" | "second"): CaptureHooks => ({
+            onFrame: (frame) => seen[piece].push(relative(root, frame.path)),
+        });
+        const long = await recorder.startLong(
+            request({ target: { kind: "display", displayId: 1 }, outDir: join(root, "p1"), hooks: hooks("first") })
+        );
+
+        if (!long) {
+            throw new Error("the fake ax-tool names --until-stop");
+        }
+
+        try {
+            long.attach({ hooks: hooks("first"), durationSec: 30 });
+            expect(await waitForPath(join(root, "p1", "keep-0001.png"), { timeoutMs: 5000 })).toBe(true);
+            await long.rotate(join(root, "p2"));
+            expect(await waitForPath(join(root, "p2", "keep-0001.png"), { timeoutMs: 5000 })).toBe(true);
+            await Bun.sleep(100);
+            long.attach({ hooks: hooks("second"), durationSec: 30 });
+        } finally {
+            await long.stop();
+        }
+
+        expect(seen).toEqual({ first: ["p1/keep-0001.png"], second: ["p2/keep-0001.png"] });
+    });
+
+    test("a long capture started without sound asks for the level meter, so a source an unmute adds shows its levels", async () => {
+        const root = mkdtempSync(join(tmpdir(), "long-capture-levels-"));
+        const recorder = new NativeFrameRecorder({
+            axTool: async () => [process.execPath, fake, "--fixture-until-stop"],
+            launch: (argv) => argv,
+        });
+        const processes = await import("./process");
+        const spawns = spyOn(processes, "runCaptureProcess");
+
+        try {
+            const long = await recorder.startLong(
+                request({
+                    target: { kind: "display", displayId: 1 },
+                    outDir: join(root, "p1"),
+                    hooks: { onLevels: () => undefined },
+                })
+            );
+            await long?.stop();
+            const [options] = spawns.mock.calls[0] ?? [];
+            expect(options?.argv).toContain("--levels");
+            expect(options?.argv).not.toContain("--audio");
+        } finally {
+            spawns.mockRestore();
+        }
+    });
+
+    test("an ax-tool whose help names no --until-stop still runs one process per piece", async () => {
+        const root = mkdtempSync(join(tmpdir(), "per-piece-capture-"));
+        const folder = join(root, "rec");
+        const recorder = new PathRecorder();
+        const processes = await import("./process");
+        const spawns = spyOn(processes, "runCaptureProcess");
+
+        try {
+            const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.5 });
+
+            try {
+                const first = join(folder, ".pieces", "d1-1", "keep-0001.png");
+                expect(await waitForPath(first, { timeoutMs: 5000 })).toBe(true);
+            } finally {
+                await recording.stop();
+            }
+
+            const [options] = spawns.mock.calls[0]!;
+            expect([recorder.longs, recorder.captures]).toEqual([0, 1]);
+            expect(options.argv).not.toContain("--until-stop");
+            expect(options.timeoutMs).toBe(500 + CAPTURE_TIMEOUT_GRACE_MS);
+        } finally {
+            spawns.mockRestore();
+        }
     });
 });
 
@@ -725,6 +1087,22 @@ test("mutations from two clients share one recorder queue", async () => {
 });
 
 describe("live recordings", () => {
+    test("warnings join as sentences, never with a dangling '.;', and nothing is cut", () => {
+        expect(
+            joinWarnings([
+                "The continuous sound did not start at 12:50 (audio-record did not become ready). The sound is recorded inside the screen pieces; sound between two pieces can be missing.",
+                "capture failed 3 times in a row: the capture stream failed; it keeps trying",
+                "kept 2 sound file(s) a capture left behind",
+                "  ",
+                "is it slow?",
+            ])
+        ).toBe(
+            "The continuous sound did not start at 12:50 (audio-record did not become ready). The sound is recorded inside the screen pieces; sound between two pieces can be missing. Capture failed 3 times in a row: the capture stream failed; it keeps trying. Kept 2 sound file(s) a capture left behind. Is it slow?"
+        );
+        expect(joinWarnings([])).toBeUndefined();
+        expect(joinWarnings(["", " ; "])).toBeUndefined();
+    });
+
     test("a discard waits as long as a stop for the post-processing; other calls keep the short deadline", () => {
         const short = callTimeoutFor("pause", undefined);
         expect(callTimeoutFor("discard", undefined)).toBe(callTimeoutFor("stop", {}));
@@ -794,19 +1172,34 @@ describe("live recordings", () => {
         expect(await client.listJobs()).toEqual([]);
 
         server.update({ frames: 3, warning: "a note" });
+        server.update({
+            warnings: ["the sound did not start at 12:50 (x). It is in the pieces.", "capture failed; it keeps trying"],
+        });
+        expect(readLiveRecording("meeting-m1", dir)).toMatchObject({
+            warning: "The sound did not start at 12:50 (x). It is in the pieces. Capture failed; it keeps trying.",
+            warnings: ["the sound did not start at 12:50 (x). It is in the pieces.", "capture failed; it keeps trying"],
+        });
         server.update({ warning: undefined });
         const saved = SafeJSON.parse(readFileSync(join(dir, "meeting-m1.json"), "utf8"), { strict: true });
 
         expect(saved).toMatchObject({ version: 1, state: "paused", frames: 3, controls: [...control.methods] });
         expect(saved).not.toHaveProperty("warning");
+        expect(saved).not.toHaveProperty("warnings");
 
         server.close("requested");
         await withTimeout(ended.promise, 2_000, new Error("ended event timed out"));
 
-        expect(events.map((event) => event.event)).toEqual(["state", "warning", "warning", "ended"]);
+        expect(events.map((event) => event.event)).toEqual(["state", "warning", "warning", "warning", "ended"]);
         expect(events.filter((event) => event.event === "warning").map((event) => event.params)).toEqual([
-            { warning: "a note" },
-            { warning: null },
+            { warning: "a note", warnings: ["a note"] },
+            {
+                warning: "The sound did not start at 12:50 (x). It is in the pieces. Capture failed; it keeps trying.",
+                warnings: [
+                    "the sound did not start at 12:50 (x). It is in the pieces.",
+                    "capture failed; it keeps trying",
+                ],
+            },
+            { warning: null, warnings: [] },
         ]);
         expect(existsSync(join(dir, "meeting-m1.json"))).toBe(false);
         expect(existsSync(join(dir, "meeting-m1.sock"))).toBe(false);
@@ -1704,6 +2097,8 @@ describe("characterization: what a library recording asks its recorder for", () 
         started = Promise.withResolvers<void>();
         /** The live mute command throws. */
         muteFails = false;
+        /** Only an unmute fails, on every capture. */
+        unmuteFails = false;
         /** The live mute command of this display's capture throws. */
         muteFailsOn?: number;
         /** The device list throws. */
@@ -1821,7 +2216,11 @@ describe("characterization: what a library recording asks its recorder for", () 
                     ...(this.script.liveAudio
                         ? {
                               mute: async (source: string, muted: boolean) => {
-                                  if (this.muteFails || this.muteFailsOn === displayId) {
+                                  if (
+                                      this.muteFails ||
+                                      this.muteFailsOn === displayId ||
+                                      (!muted && this.unmuteFails)
+                                  ) {
                                       throw new Error("the capture did not take the mute");
                                   }
 
@@ -2023,7 +2422,7 @@ describe("characterization: what a library recording asks its recorder for", () 
         ]);
     });
 
-    test("stage 6 (sound): a mute goes live to every capture and an unmute restarts them, an unrecorded source is refused as unsupported, and a microphone switch goes live or restarts", async () => {
+    test("stage 6 (sound): a mute and an unmute go live to every capture, an unrecorded source is refused as unsupported, and a microphone switch goes live or restarts", async () => {
         const recorder = new ScriptRecorder({ audio: true, liveAudio: true });
         const recording = await start(recorder, { displays: "all", audio: { mic: true } });
         await recorder.waitFor(2);
@@ -2036,15 +2435,12 @@ describe("characterization: what a library recording asks its recorder for", () 
         expect(await recording.setAudioInput("desk-mic")).toMatchObject({ micDevice: "desk-mic" });
         expect(recorder.commands.sort()).toEqual(["mic 1 desk-mic", "mic 4 desk-mic", "mute 1 mic", "mute 4 mic"]);
         expect(await recording.muteAudio("mic", false)).toMatchObject({ muted: { mic: false, system: false } });
-        await recorder.waitFor(4);
+        await Bun.sleep(50);
         await recording.stop();
 
-        expect(recorder.requests.map((request) => request.audio)).toEqual([
-            { sources: ["mic"] },
-            { sources: ["mic"] },
-            { sources: ["mic"], micDeviceId: "desk-mic" },
-            { sources: ["mic"], micDeviceId: "desk-mic" },
-        ]);
+        // Both captures still hold the microphone they were muted on, so the unmute restarts neither.
+        expect(recorder.commands.slice(4).sort()).toEqual(["unmute 1 mic", "unmute 4 mic"]);
+        expect(recorder.requests.map((request) => request.audio)).toEqual([{ sources: ["mic"] }, { sources: ["mic"] }]);
 
         const plain = new ScriptRecorder({ audio: true });
         const restarted = await start(plain, { displays: "main", audio: { mic: true } });
@@ -2070,6 +2466,23 @@ describe("characterization: what a library recording asks its recorder for", () 
         await Bun.sleep(50);
         expect(recorder.requests).toHaveLength(2);
         await recording.stop();
+    });
+
+    test("sound: an unmute that the captures refuse restarts them, so each new one records the source", async () => {
+        const recorder = new ScriptRecorder({ audio: true, liveAudio: true });
+        const recording = await start(recorder, { displays: "all", audio: { mic: true } });
+        await recorder.waitFor(2);
+
+        await recording.muteAudio("mic", true);
+        recorder.unmuteFails = true;
+        expect(await recording.muteAudio("mic", false)).toMatchObject({ muted: { mic: false, system: false } });
+        await recorder.waitFor(4);
+        await recording.stop();
+
+        expect(recorder.requests.slice(2).map((request) => request.audio)).toEqual([
+            { sources: ["mic"] },
+            { sources: ["mic"] },
+        ]);
     });
 
     test("sound: a mute that only some captures take restarts every capture, so none stays silent under an unmuted state", async () => {
@@ -2366,6 +2779,29 @@ test("a peekaboo capture that exits 0 but says success false fails, instead of c
     } finally {
         list.mockRestore();
         run.mockRestore();
+    }
+});
+
+test("native display output cut by its deadline, or empty, is a capture error the recording retries", async () => {
+    const commands = await import("@genesiscz/utils/process/bounded-command");
+    const late = Object.assign(new Error("Command deadline reached."), { code: "ETIMEDOUT" });
+    // The deadline fired, the late JSON was dropped, and the tool still exited 0 (2026-12-03 19:24).
+    const answers = [
+        { status: 0, stdout: "", stderr: "", signal: null, error: late },
+        { status: 0, stdout: "", stderr: "", signal: null },
+    ];
+    const recorder = new NativeFrameRecorder({ axTool: async () => ["/fixture/ax-tool"], launch: (argv) => argv });
+
+    for (const answer of answers) {
+        const run = spyOn(commands, "boundedCommand").mockImplementation(async ({ command }) =>
+            command.at(-1) === "screens" ? answer : { status: 0, stdout: "", stderr: "", signal: null }
+        );
+
+        try {
+            await expect(recorder.displays()).rejects.toBeInstanceOf(CaptureError);
+        } finally {
+            run.mockRestore();
+        }
     }
 });
 
@@ -3005,6 +3441,19 @@ describe("never-capture windows (capture-blockers)", () => {
         expect(neverCapturePlan({ blockers: [], action: "fallback", quitApps })).toEqual({
             quit: [],
             frameSource: "auto",
+            preferTap: false,
+        });
+        // A read that failed: such a window may be there, so screenshots where one is found and the sound by the tap.
+        for (const action of ["fallback", "quit"] as const) {
+            expect(neverCapturePlan({ blockers: undefined, action, quitApps })).toEqual({
+                quit: [],
+                frameSource: "auto",
+                preferTap: true,
+            });
+        }
+        expect(neverCapturePlan({ blockers: undefined, action: "ignore", quitApps })).toEqual({
+            quit: [],
+            frameSource: "stream",
             preferTap: false,
         });
         // Only an allow-listed app with a launch time is quit; the rest gets the fallback.

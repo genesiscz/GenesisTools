@@ -218,10 +218,28 @@ export function auditDiffLog({
             },
             readOnly: () => entry.command !== undefined && readOnlyCommand(entry.command),
             others: () => new Map(),
+            // Which of this session's other calls named a file during the call is a fact of that moment (the touches
+            // ledger rolls over), kept in the log as rule `other-call`.
+            ownCalls: () =>
+                new Set(
+                    Object.entries(entry.declined ?? {}).flatMap(([file, rule]) =>
+                        rule === "other-call" ? [file] : []
+                    )
+                ),
             busyRoots: () => new Set(),
             siblings: () => new Set(),
             writes: () => proof,
             scripts: () => scriptTexts({ paths: named.paths, command: entry.command }),
+            workFolders: () =>
+                entry.command && entry.cwd
+                    ? workDirs(entry.command, entry.cwd, readOnlyCommand(entry.command)).map(canonical)
+                    : null,
+            // Whether an agent the hook cannot see worked in the call's roots is a fact of that moment, kept in the log
+            // as rule `contested`; nothing a replay reads rebuilds it.
+            contested: () =>
+                [...Object.values(entry.attributed ?? {}), ...Object.values(entry.declined ?? {})].includes(
+                    "contested"
+                ),
             ownRoot: (root) => {
                 const known = ownRoots.get(root);
 

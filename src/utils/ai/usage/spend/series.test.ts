@@ -233,13 +233,13 @@ describe("buildSpendSeries", () => {
         expect(warm.points[0].byAccount[WORK].tokens).toBe(100_000);
     });
 
-    test("a cache from before Claude's fast-tier rates (version 7) is re-read, and the one it writes is reused", async () => {
+    test("a cache from before the OpenAI pricing update (version 8) is re-read, and the one it writes is reused", async () => {
         await buildSpendSeries({ ...window(), grain: "day" }, options);
 
         const cacheFile = join(storage.getCacheDir(), "events-cache.json");
         const written = SafeJSON.parse(readFileSync(cacheFile, "utf8"), { strict: true }) as { version: number };
-        expect(written.version).toBe(8);
-        writeFileSync(cacheFile, SafeJSON.stringify({ ...written, version: 7 }, { strict: true }));
+        expect(written.version).toBe(9);
+        writeFileSync(cacheFile, SafeJSON.stringify({ ...written, version: 8 }, { strict: true }));
 
         const opened: string[] = [];
         const reading = {

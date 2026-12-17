@@ -5,16 +5,70 @@ import { cleanTranscriptText } from "./clean-text";
 
 /**
  * What the harness delivers into a running session as a user turn, never typed by the user: a peer's
- * message, a background task's result, and the marker Claude Code stores for an Esc. A handoff quoted a
- * whole teammate report as the session's goal, and "the last 2 prompts" spent one on an Esc marker.
+ * message, a background task's result, the marker Claude Code stores for an Esc, and the notice an
+ * orchestrator wakes a thread with. A handoff quoted a whole teammate report as the session's goal, "the
+ * last 2 prompts" spent one on an Esc marker, and `tools codex who` showed a T3 pull-request notice as a
+ * thread's last message. Session titles (`isWrapperUserText`), every reader's `lastPrompt` (`lastPromptIn`)
+ * and {@link ownPromptText} all skip them. Each opens with words nobody types; {@link HARNESS_DELIVERY_HEADERS} holds
+ * the notices whose opening words a person types too.
  */
-export const HARNESS_DELIVERY_PREFIXES = [
+const HARNESS_DELIVERY_PREFIXES = [
     "Another Claude session sent a message",
     "<teammate-message",
     "<task-notification>",
     "[SYSTEM NOTIFICATION",
     "[Request interrupted by user",
+    // A delegated task's result in a T3 Code thread: the task ids open with that namespace.
+    "Delegated task node:delegated-task:",
 ] as const;
+
+/**
+ * T3 Code wakes a Claude or Codex thread with a plain user message, so no tag or item kind tells these from a typed
+ * prompt, and their first words are words a person types too ("Update on pull request #42: rename the export"). So
+ * the whole header must match, as T3 writes it: the pull-request watch (`pullRequestWatchMessage`) and its give-up
+ * notice name the number and the URL in parentheses, and a background command that finished in a Codex thread
+ * (`CodexAdapterV2`) names its exit code and then the command after a colon.
+ */
+const HARNESS_DELIVERY_HEADERS: readonly RegExp[] = [
+    /^Update on pull request #\d+ \([^\s)]+\), which T3 Code is watching for you:/,
+    /^T3 Code stopped watching pull request #\d+ \([^\s)]+\)/,
+    /^Background command completed(?: \(exit -?\d+\))?: \S/,
+];
+
+/**
+ * A user-role turn the harness delivered (a peer's message, a task result, an Esc marker, a T3 pull-request notice),
+ * not a prompt.
+ */
+export function isHarnessDeliveryText(text: string): boolean {
+    const trimmed = text.trimStart();
+    return (
+        HARNESS_DELIVERY_PREFIXES.some((prefix) => trimmed.startsWith(prefix)) ||
+        HARNESS_DELIVERY_HEADERS.some((header) => header.test(trimmed))
+    );
+}
+
+/**
+ * The label an orchestrator puts in front of a task it hands a session through its own tools. Unlike a delivery above,
+ * the text after the label IS the session's own prompt (the task it works on), so session titles, every reader's
+ * `lastPrompt` and {@link ownPromptText} keep the task and drop only the label. T3 Code opens a delegated thread's
+ * assignment with "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]" and a
+ * blank line (read in Claude transcripts of delegated threads on 2026-12-17). The template is not in the T3 source on
+ * this Mac, so any bracketed "T3 Code:" note on the first line counts.
+ */
+const DELEGATION_LABELS: readonly RegExp[] = [/^\s*\[T3 Code: [^\]\n]*\]\s*/];
+
+/** `text` without the label a delegating orchestrator put in front of it ({@link DELEGATION_LABELS}), else unchanged. */
+export function withoutDelegationLabel(text: string): string {
+    for (const label of DELEGATION_LABELS) {
+        const found = label.exec(text);
+
+        if (found) {
+            return text.slice(found[0].length);
+        }
+    }
+
+    return text;
+}
 
 /** The user's own words. `midTurn` when the harness delivered them while the agent was still working. */
 export interface UserPromptPart {
@@ -381,15 +435,18 @@ const CONTINUATION_SUMMARY = "This session is being continued from a previous co
 
 /**
  * The user's own words in a prompt, or null when the prompt is a harness delivery (a task result, a peer's message, a
- * notification) or the summary that opens a compacted conversation. A reader that shows "the last prompt" uses it.
+ * notification, a T3 pull-request notice) or the summary that opens a compacted conversation. A task delegated through
+ * T3 keeps its words without T3's label ({@link withoutDelegationLabel}). A reader that shows "the last prompt" uses it.
  */
 export function ownPromptText(raw: string): string | null {
-    const words = parsePromptParts(raw).flatMap((part) => (part.kind === "user" ? [part.text.trim()] : []));
+    const words = parsePromptParts(raw).flatMap((part) =>
+        part.kind === "user" ? [withoutDelegationLabel(part.text).trim()] : []
+    );
 
     if (words.some((text) => text.startsWith(CONTINUATION_SUMMARY))) {
         return null;
     }
 
-    const joined = words.filter((text) => text !== "").join("\n");
+    const joined = words.filter((text) => text !== "" && !isHarnessDeliveryText(text)).join("\n");
     return joined === "" ? null : joined;
 }

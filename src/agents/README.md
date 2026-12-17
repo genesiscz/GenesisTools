@@ -225,7 +225,7 @@ tools agents hooks config rules --disable zsh-word-split --write
 
 `hooks mods` alone runs `mods status`. `mods install --scope` is `user` (default), `project` or `local`. The mod
 names are `diff`, `idleCompact`, `agentModel`, `agentRow`, `decisions`, `inbox`, `links`, `git`, `askRow`, `toolTime`, `spinner`,
-`cacheBand`, `tmpUsage`, `agentsBand`, `hooks`, `hooksDedupe`, `stall` and `resumeGuard`. `enable` and `disable` take
+`cacheBand`, `tmpUsage`, `agentsBand`, `hooks`, `hooksDedupe`, `stall`, `resumeGuard` and `view`. `enable` and `disable` take
 `--replace-subagent-line` for `agentRow`. `mods watch` writes the folder into `CLAUDE_CODE_PLUGIN_DIRS` in the `env`
 block of the Claude settings; `--off` takes it out.
 
@@ -667,16 +667,25 @@ links its full diff.
   | `named` | ours | The command's text names the file. |
   | `other-named` | not ours | Another call named the file while this one ran. |
   | `other-wrote` | not ours | Another session's Edit or Write of the file falls inside this call's window. |
+  | `other-call` | not ours | Another call or a file tool of this same session named the file while this call ran (a code-mode script's edit() during a background run); that call shows it. |
+  | `contested` | not shown | An agent the hook cannot see worked in one of the call's repositories while it ran: a session that worked since the call began (each harness's `activeSince`), ran no Bash call this hook saw, and works inside the repository. Every rule below only infers ownership. A worktree under this session's own folder is never contested. |
   | `named-folder` | ours | The command names a folder inside the root that holds the file. |
   | `scripted` | ours | A script the command names spells the file's path. |
   | `foreign-owned` | not ours | Another session wrote the file in the hour before, and this session has no later proof. |
   | `own-file` | ours | This session wrote the file before (any age), or read or named that exact file. |
-  | `own-root` | ours | The root is this session's alone: its path holds the session id, or no other session worked in it for an hour. |
+  | `own-root` | ours | The root is this session's alone: its path holds the session id, or no other session worked in it for an hour and the file is inside a folder the command works in or names (its cwd, a `cd`, `git -C`). |
   | `unproven` | not shown | Nothing above. A second line names the files: "changed while the command ran, with no proof they are this session's". |
 
   So a build that writes files it never names shows its diff in a worktree of the session, and only a line in a
   checkout that other sessions work in. Only Claude sessions write the change log today: a Codex or Grok session's
-  own edits are seen through its Bash calls in the root (rule `own-root`), not through `other-wrote`.
+  own edits are seen through its Bash calls in the root (rule `own-root`), not through `other-wrote`. A Codex thread
+  that edits a sibling project with apply_patch while its Bash calls run in another folder leaves no trace at all, so
+  `own-root` covers only the folders the command works in or names: a command in one project of a repository is never
+  shown another project's files by this rule (2026-12-16). Rule `contested` closes the rest: a Codex thread in T3 runs
+  none of these hooks, edits with apply_patch, runs its own formatter and writes through genesis_replace, so while one
+  works in a repository, a file there that the command does not name is not shown. Three days judged call by call
+  (2026-12-16): 75 of the 82 files other agents wrote that the inferring rules showed came while a Codex thread worked
+  there, and none of the 449 files judged the call's own did.
 - A rebase that stopped, a cherry-pick, a merge or a `stash pop` brought content the command did not write: one line
   names how many files git changed. A commit made after it still renders.
 - A file moved without a change (`git mv`) is one "moved unchanged" line, not a Deleted and an Added block.
@@ -1015,12 +1024,48 @@ show it whole, and a file in the session's scratchpad folder keeps Claude Code's
 fewer looks as before. `config set mods.diff.foldAfterLines 40 --write` sets another limit (0 to 10,000), and `0`
 never folds.
 
+#### The code-mode mod (`mods.codemode`, off)
+
 A code-mode (REPL) script's calls are rows of their own, so a script that loops `write()` over 20 files draws 20
 Write rows, each with Claude Code's summary and a preview of the content (2026-12-02: 1,008 such calls in one
-session). `config set mods.diff.scriptWrites line --write` draws the result of such a Write as one line,
-`Wrote 12 lines to src/a.ts`, with no preview; a Write over an existing file gets the same line instead of its diff.
-The session's own Write calls, an errored write and the ctrl+o transcript are drawn as before. `full`, the default,
-draws every Write as Claude Code does. The mod knows a script's call by its id, which starts with `repl_`.
+session). The mod knows a script's call by its id, which starts with `repl_`, and the script it belongs to by the
+REPL call its loop sent last (a detached script that runs beside a later one is counted with the later one).
+
+- A script of `foldAt` calls or more (5) draws one summary row with `show`: the description, the calls by tool, the
+  failed calls, the one-line Read probes with the missing paths, and the most repeated call. Its other rows draw
+  nothing. `show` lists every call under the same summary, one line each with its whole path, since Claude Code draws
+  most of them in a group line no row hook sees; `hide` folds them again. A failed call stays visible; a probe that
+  found no file folds, since the summary names its path. `fold always`
+  folds every script, `never` none. Paths are never cut.
+- A Write, an Edit, an Agent or a question always draws as its own row and splits the fold (`breaks shown`): the
+  summary above it counts the calls before it, and the calls after it fold apart under their own summary. `breaks
+  writes` splits only at a Write or an Edit, `none` folds them too (2026-12-07, after a folded summary hid the only
+  Write of a script).
+- A shown row of a call that did not fail is one line, `Read(<path>)`, with no result under it (`results line`;
+  `full` draws the result too). A Write's or an Edit's diff and a failed call's error always draw (2026-12-07).
+- Edits of one file one after another (`edit(path, [...])` sends one Edit per change) are one row: the first edit
+  draws the hunks of the whole run and `· 7 edits`, and the others draw nothing.
+- A `ToolGroup` line made only of a script's calls ("Read 1 file") unfolds into the calls' rows, so each draws as
+  `Read(<path>)` or folds under its script's summary.
+- `file().text()` sends a one-line Read and then the Read of the file; the mod counts them as one read, not a probe.
+- A Read of 1 or 2 lines is a probe: it draws as `Read(src/a.ts) exists? ✓` (`✗` when it failed) with no result
+  (`probes full` draws it as Claude Code does). Paths in a script's rows are relative to the session folder
+  (`paths absolute`).
+- The `repeatAt`th identical call of a script (4) and every later one carry `×n` on their own row, so an earlier row
+  never changes; the band shows the main loop's newest repeat (`⟳ date +%H:%M ×6`). `0` turns the mark off.
+- `[ask]` goes on a script's first row only (`side first`) and quotes the whole script; `all` and `none` too.
+- A script that threw draws one red line with its first error line (`errors full` draws Claude Code's row).
+- The spinner line names the running script and its counts (`spinner false` turns that off).
+- After 3 missing probes a loop gets one note, as a user message, that asks for one Glob instead (`hint off` turns it
+  off).
+- `writes line` draws a script's Write as one line, `Wrote 12 lines to src/a.ts`, with no preview; a Write over an
+  existing file gets the same line instead of its diff. `full`, the default, draws it as Claude Code does.
+  `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`, and `config set` takes the old
+  name too.
+
+Each fold, repeat mark, probe and note is a `tools metrics` event, `agent-context / codemode.intervention`, written
+in a batch after the call, so no tool call waits for it. A note's value is its length in characters, with an
+estimate of its tokens in the context: `tools metrics query agent-context codemode.intervention --group-by kind`.
 
 #### The idle-compaction mod (`mods.idleCompact`, on)
 
@@ -1043,10 +1088,24 @@ its named values with when to pick each, and `config set` takes a name
 (`config set mods.resumeGuard.minTokens recommended --write`) as well as a number. The measurements behind the
 defaults are in the plugin's [README](../../plugins/genesis-tools-mods/README.md#the-resume-guard-modsresumeguard).
 
+**The view control.** `mods.view` (`enabled` on, `groups` `fold`, `messages` `head`): a 🔧 chip at the right end of
+the band's first row opens the View sidebar (`/mod-view`), one switch per thing the mods can show or hide in the
+transcript. A press writes the switch's key with `config set mods.<key> <value> --write` and redraws, and each row
+says whether the model read what it shows (`⏺`) or only the person sees it (`◦`). `groups unfold` draws every
+"Read 3 files" line as its calls' rows; `messages` draws a message another agent, teammate or session sent as Claude
+Code's one line (`line`), its first 20 lines (`head`) or whole (`full`). `injected` (on) keeps a ledger of what the
+engine stored for the model with no row on screen (`session.append` at the `attachment` and `hook-context` doors and
+meta rows a request carries): a `+ctx <n>` chip and the Context sidebar (`/mod-context`). `thinking` (`head`) places a
+row of the mod's own after each main-loop thinking block (`$.ui.place`) with its first 6 lines, `full` or `hidden`.
+`sendRow` (`label`) draws a SendMessage the model calls itself as `SendMessage(<to>)` with the message's first line.
+`config set mods.view false --write` hides the chip; `/mod-view` still opens the sidebar.
+
 #### The daily mods (all off by default)
 
 - `mods.agentModel` (`format` `label`, `short` or `version`): `sonnet · Pair one`, `(S) Pair one` or
-  `(S5.5) Pair one` on a subagent's rows.
+  `(S5.5) Pair one` on a subagent's rows. In auto mode the launch block and the Agent row keep the description the
+  model wrote, because auto mode's classifier refuses an Agent call whose streamed input a hook changed; the agents
+  panel row and the `Agent "…" finished` line still name the model.
 - `mods.agentRow` (`format` `version`, `label` or `short`; `effort` on): the agents panel under the prompt names each
   subagent's model and effort beside its type, `general-purpose · O5.5(xhigh)  Reading foo.ts  1m 5s · ↓ 58k tokens`
   (`label`: `opus-5-5 (xhigh)`, `short`: `O(xhigh)`; `mods.agentRow.effort false` drops the effort). No mod hook
@@ -1344,6 +1403,7 @@ the config in effect. `doctor` reports a value that does not parse, and the defa
 | `diff.status.modes.snapshot.driver` | `watchman` | The watch driver of the snapshot mode: `watchman`, `parcel`. |
 | `diff.status.modes.snapshot.shadowDrivers` | empty | More drivers that run only in shadow. |
 | `diff.status.modes.snapshot.deadlineMs` / `.fenceMs` | `700` / `500` | Deadline of one service call; the watcher's fence. |
+| `diff.status.modes.snapshot.releaseIdleMinutes` | `360` | The service ends a daemon watch it added (`watch-del`) once no call used it for this long, or at once when its folder is gone; `0` never ends one. A watch another program added or subscribes to stays. Watchman frees the memory only at its next restart. |
 | `diff.harnesses.<harness>.<field>` | | Per-harness diff overrides (`status` is shared, never per harness). |
 | `unpushed.enabled` | `true` | The unpushed reminder. |
 | `unpushed.maxCommits` / `.maxAgeMinutes` | `3` / `60` | When it fires. |

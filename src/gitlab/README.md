@@ -46,6 +46,7 @@ pr <iid> comments delete      delete pending drafts of mine
 pr <iid> comments resolve     resolve or reopen threads
 pr <iid> comments publish     submit my drafts as one review (dry run until --apply)
 pr <iid> comments post        post what the judgements file decided (dry run until --apply)
+pr <iid> fix-link <path>      the link that cites a fix: the MR diff of one file at its commit
 pr <iids> labels              add or remove labels on one MR or a comma list
 pr touching <files...>        open MRs whose diff changes these files
 pr stale <step>               the stale-MR sweep and two-phase cleanup (16 steps)
@@ -140,6 +141,11 @@ tools gitlab pr 57 review --give --mine-only --threads --md  # critique your own
   recently updated first (`--impact-limit <n>` changes that), and warns when the result is partial.
   `--impact-source git` needs a checkout: it fetches every open MR branch into `refs/remotes/origin/*` and
   diffs locally, with no cap and no diff that GitLab collapsed. `--no-impact` skips the scan.
+- **Covered cases.** After the gates, the report lists the `it` and `test` titles of each changed test file and
+  of the test next to a changed source file, each with its `describe` chain, skipped and todo cases marked, then
+  the changed source files with no test next to them (TypeScript and JavaScript files). The titles are read from
+  the worktree, and only when it is at the MR head; else the section says "Not read". The facts JSON holds the
+  section as `testCases`. The `--llm` view does not carry it.
 - **Gates.** The `review.gates` of the config (see [Configuration](#configuration)). With none configured
   there is no gates section. `review.runner: "parallel"` prints one block that starts every gate as a
   background `tools task` session and then prints each exit code. It uses shell arrays, so it needs bash or
@@ -229,6 +235,13 @@ Fixed in the next push.
   differs, and names the line where that text really is.
 - **`check`** also wants a `[NN%]` badge on every verdict, the text each action sends, and the configured
   `review.draftRules`.
+- **Fix links.** `{{fixed <repo path>}}`, `{{test <repo path>}}` and `{{fixed <repo path>@<sha>}}` in a fenced text
+  become `<sup>[[fixed](url)]</sup>` (the MR diff of that file at the newest commit that changes it, or at the
+  sha) in `check`, `render` and `comments post`; the file keeps the tokens. `check` fails, with the line of the
+  token, on a path no commit of the MR changes, a sha that is not a commit of the MR or matches two, a path the
+  commit does not change, `[[fixed]](` (a wiki link) and a fixed or test link to a bare commit page. A re-run of
+  `comments post` after a push does not post a reply again because its link moved to a newer commit: the ledger
+  also records the reply as the file writes it. `pr <iid> fix-link <path> [--commit <sha>] [--test]` prints one link.
 - **`render`** writes the full layout beside the judgements file as `-report.md` (`--out` moves it; a path
   equal to the judgements file is refused), or prints `--digest` (one card per item), `--item T03,D01`, or
   `--proposal` (the proposal JSON for `tools hub proposal push -`). It runs `check` first: warnings go to
@@ -599,6 +612,9 @@ Top level:
 - `draftRules` (default: none): what `review check` enforces in text that goes to the MR. `bannedWords`
   (`[{ "word", "instead" }]`), `forbidDashes`, and `ownThreadForbidden` (empty by default: phrases that address
   nobody in a thread you started; a hit only warns, it never blocks).
+- `hypotheses` (default `off`): with `warn`, the `--give` skeleton carries an empty `# Hypotheses` section before
+  `# Gates` (what the reviewer suspected the change breaks, one bullet for each with its result), and
+  `review check` and `review render` warn while the section is empty and the MR changes a source file.
 
 The file is read once per process and checked strictly: a wrong type, an invalid regular expression, or a
 section that is not an object (`"stale": false`) is an error, never silently ignored.

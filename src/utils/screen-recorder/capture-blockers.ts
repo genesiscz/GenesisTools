@@ -145,9 +145,14 @@ export interface NeverCapturePlan {
 /**
  * What a recording does about the blockers it read. `quit` names the allow-listed apps that can be quit (a pid and a
  * launch time); the caller quits them, reads the blockers again and plans again with what is left.
+ *
+ * `blockers` undefined means the read failed (its deadline cut it while WindowServer was busy): such a window may be
+ * there, so the frames may take screenshots (each capture looks again) and the sound takes the tap, which opens no
+ * stream. A failed read that planned streams kept a 6.5 h meeting on its slowest path on 2026-12-07: the sound
+ * session's display stream never started and the screen pieces failed again and again.
  */
 export function neverCapturePlan(options: {
-    blockers: readonly CaptureBlocker[];
+    blockers: readonly CaptureBlocker[] | undefined;
     action: NeverCaptureAction;
     quitApps: readonly string[];
 }): NeverCapturePlan {
@@ -155,6 +160,10 @@ export function neverCapturePlan(options: {
 
     if (action === "ignore") {
         return { quit: [], frameSource: "stream", preferTap: false };
+    }
+
+    if (!blockers) {
+        return { quit: [], frameSource: "auto", preferTap: true };
     }
 
     const quit =

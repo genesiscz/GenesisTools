@@ -109,9 +109,41 @@ Benchmark `scripts/benchmarks/meetings/speaker-precision.ts`.
 | --- | --- | --- | --- | --- |
 | 0050 | [Count agreeing speaker findings once per kind of evidence](0050-agreeing-evidence.md) | Accepted | 2026-11-25 | Speaker precision measurement |
 
+## Meeting completion
+
+| Number | Decision | Status | Date | Source |
+| --- | --- | --- | --- | --- |
+| 0062 | [Run one meeting plan and publish its result under a recoverable intent](0062-meetings-finish-intent.md) | Accepted | 2026-12-16 | Local automatic and three-pass completion |
+| 0063 | [Resolve a meeting mode from typed implementations](0063-meetings-composition.md) | Accepted | 2026-12-16 | Mode composition |
+| 0064 | [Bind acoustic evidence to exact physical samples](0064-meetings-physical-samples.md) | Accepted | 2026-12-16 | Audio provenance |
+| 0065 | [Separate a spoken identity from permission to reuse a sample](0065-meetings-answer-scope.md) | Accepted | 2026-12-16 | Evidence authority |
+| 0066 | [Verify a substituted operation through independent readers](0066-meetings-comparison.md) | Accepted | 2026-12-16 | Comparison and promotion |
+| 0067 | [Keep portable inference separate from meeting authority](0067-meetings-local-inference.md) | Accepted | 2026-12-16 | Local process boundary |
+| 0068 | [Keep anonymous turns separate from a speaker decision](0068-meetings-anonymous-turns.md) | Accepted | 2026-12-17 | Speaker grouping and sampling |
+| 0069 | [Keep inference retries separate from meeting publication](0069-meetings-inference-recovery.md) | Accepted | 2026-12-17 | Private placement comparison |
+
 ## Pairing and publishing
 
 | Number | Decision | Status | Date | Source |
 | --- | --- | --- | --- | --- |
 | 0051 | [Share device pairing, publication kinds and transports across tools](0051-pairing-and-publishing-layer.md) | Accepted | 2026-11-26 | Pairing and publishing build spec |
 | 0052 | [Watch classified ads in a new tool with typed source chains and a completeness-gated event history](0052-bazar-source-chains-and-event-history.md) | Accepted | 2026-12-01 | PS5 Pro monitor arena |
+
+## Work web
+
+Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
+
+| Number | Decision | Status | Date | Source |
+| --- | --- | --- | --- | --- |
+| 0053 | [Serve the work dashboard's reads and writes from the dashboard's own server, with no daemon](0053-work-web-door.md) | Accepted | 2026-12-07 | P5, P8 |
+| 0054 | [Order siblings with one rank per item in one key space](0054-work-item-rank.md) | Accepted | 2026-12-07 | P1 |
+| 0055 | [Place Arc components by their licence and theme them through renamed variables](0055-arc-placement-by-licence.md) | Accepted | 2026-12-07 | D3, D5, P6 |
+| 0056 | [Copy the vitrinka kit into the shared UI package and give it its look through tokens](0056-vitrinka-kit-snapshot.md) | Accepted | 2026-12-07 | D2, D4, P7 |
+| 0057 | [Keep a tag a word on the item and add a registry of facts about the word](0057-tag-registry.md) | Accepted | 2026-12-08 | UX round P1 |
+| 0058 | [Keep the dashboard's UI state in work.db, one revisioned row per namespaced key](0058-ui-state-in-work-db.md) | Accepted | 2026-12-08 | UX round P4 |
+| 0059 | [Attachments are pointers, and a pasted file is a copy in the work store's folder](0059-work-attachments-as-pointers.md) | Accepted | 2026-12-09 | UX round F2 |
+| 0060 | [Keep sprints in work.db as a table of day spans per project, with no overlap inside a project](0060-work-sprints.md) | Accepted | 2026-12-09 | Work follow-ups round, w_jdvvcrif |
+| 0061 | [A stored link names the file, and one table of openers decides the app that opens it](0061-work-path-openers.md) | Accepted | 2026-12-16 | The owner's request for configurable file links |
+| 0069 | [The tracker connector calls one door, and an MCP server or the tracker's HTTP API opens it](0069-work-tracker-door.md) | Accepted | 2026-12-17 | The owner's question why the connector needs MCP |
+| 0070 | [A hosted work store is the local door behind an entry, and one table says what each method needs](0070-work-hosted-door.md) | Accepted | 2026-12-17 | The owner's request for a hosted work web |
+| 0071 | [People of a store join with an invite code or a passkey, behind one provider interface](0071-work-people-and-identity-providers.md) | Accepted | 2026-12-17 | The owner's answer to the identity question |

@@ -115,6 +115,11 @@ export function meetingsConfigSetCommand(): string {
     return toolCommand("meetings config set");
 }
 
+/** Lists the power rules, every gate and the problems found in the config. */
+export function macosBatteryRulesCommand(): string {
+    return toolCommand("macos battery rules");
+}
+
 /** Shows what macOS granted for Calendar access. */
 export function macosCalendarDoctorCommand(): string {
     return toolCommand("macos calendar doctor");
@@ -214,6 +219,11 @@ export function genesisToolsRequestOpenCommand(id: string): string {
         throw new Error("Invalid request id");
     }
     return toolCommand("genesis-tools request open", "--", id);
+}
+
+/** Opens one window that lists every waiting request: the click on a banner that stands for several. */
+export function genesisToolsWaitingRequestsCommand(): string {
+    return toolCommand("genesis-tools request waiting");
 }
 
 /** CLI equivalents for the recorder REPL methods. These literal paths are checked against the command tree. */

@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import * as routerStatusModule from "@genesiscz/utils/browser-router/status";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { splitFrontmatter } from "@genesiscz/utils/json2md/frontmatter";
@@ -11,15 +12,41 @@ import {
     isDefinedMeetingsPolished,
     MEETINGS_POLISHED_SPECIFIER,
 } from "@genesiscz/utils/meetings/polished";
-import { type MeetingItem, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { checkDocumentFacts, checkDocumentOutput } from "../testing/document-checks";
+import { correctedTranscriptRead } from "../window-reads";
 import { adoptPolishedDraft, initPolished, polishedModuleSource } from "./adopt";
 import { adoptPolishedMarkdown } from "./adopt-md";
+import {
+    type AutomaticPolishInput,
+    automaticCorrectionRecord,
+    buildAutomaticPolished,
+    validateAutomaticClaims,
+} from "./automatic";
 import { buildPolished } from "./build";
+import { compareExcerptSelection } from "./excerpt-selector";
 import { type PartTimes, renderTimes, tokenizeBareTimes } from "./tokens";
 
 const POLISHED_MODULE = resolve(moduleDir(import.meta), "../../../utils/meetings/polished.ts");
+
+function withoutPlaybackRouter() {
+    const status = spyOn(routerStatusModule, "routerStatus").mockReturnValue({
+        installed: false,
+        defaultHandler: false,
+        httpsHandler: null,
+        appPath: "",
+        configPath: "",
+        configured: false,
+        linkHost: null,
+        extension: false,
+        presets: [],
+        enabledPresets: [],
+    });
+
+    return { [Symbol.dispose]: () => status.mockRestore() };
+}
 
 describe("time tokens", () => {
     const parts = new Map<string, PartTimes>([
@@ -309,6 +336,7 @@ function fakeSource(meeting: SourceMeeting): TranscriptSource {
 
 describe("buildPolished", () => {
     test("writes the stamped file, keeps it unchanged, refuses a hand edit, and writes neither the module nor the record", async () => {
+        using _router = withoutPlaybackRouter();
         const store = new MeetingStore(new Storage(`meetings-polish-${process.pid}`));
         const meeting: SourceMeeting = {
             sourceMeetingId: "abc",
@@ -487,5 +515,894 @@ describe("buildPolished", () => {
             expect(readFileSync(built.outPath, "utf8")).toContain(expected);
             expect(built.warnings.some((warning) => warning.includes(`languages.${language}`))).toBe(warns);
         }
+    });
+});
+
+describe("polish final document evidence", () => {
+    test("renders the authored facts and consequential question, and catches corrupt final bytes", async () => {
+        using _router = withoutPlaybackRouter();
+        const store = new MeetingStore(new Storage("meetings-polish-facts"));
+        const start = "2028-04-12T12:00:00.000Z";
+        const question = "Was the instruction to retry, or not to retry?";
+        const source: SourceMeeting = {
+            sourceMeetingId: "release-v1",
+            title: "Warehouse exercise",
+            start,
+            participants: [{ name: "Alice Example", from: ["fixture"] }],
+            speakers: [],
+            transcript: [
+                { speaker: "Alice Example", startSec: 1, text: "We declined the full export." },
+                { speaker: "Speaker 2", startSec: 4, text: "We agreed to check the metrics. Who can do it?" },
+                { speaker: "Alice Example", startSec: 9, text: "I will test 24 retries by 2028-04-20 in the sandbox." },
+                { speaker: "Alice Example", startSec: 13, text: "Česky ve skladech, slovensky v skladoch." },
+                { speaker: "Alice Example", startSec: 16, text: "QueueRetry.v2 uses SUM, not the English word sum." },
+                { speaker: "Speaker 2", startSec: 20, text: "Do [unclear] retry the production queue." },
+            ],
+            folders: [],
+        };
+        const record = await store.create(
+            {
+                title: source.title,
+                start,
+                createdBy: "new",
+                participants: source.participants,
+                sources: { wisprflow: { meetingId: source.sourceMeetingId } },
+                items: [
+                    {
+                        id: "i1",
+                        kind: "question",
+                        about: "text",
+                        status: "suggested",
+                        fromSec: 20,
+                        toSec: 22,
+                        question,
+                        choices: ["retry", "do not retry"],
+                        decides: [],
+                        rules: [],
+                        suggestedAt: start,
+                    },
+                ],
+            },
+            { command: "new", change: "test" }
+        );
+        const expected = {
+            "full export": ["declined", "full export", "Alice Example (source)", "—", "sandbox", "release-v1#L1@00:01"],
+            "metrics review": [
+                "accepted",
+                "check metrics",
+                "Speaker 2 (unknown)",
+                "unknown",
+                "sandbox",
+                "release-v1#L2@00:04",
+            ],
+            "retry trial": [
+                "accepted",
+                "24 retries by 2028-04-20",
+                "Alice Example (source)",
+                "Alice Example",
+                "sandbox",
+                "release-v1#L3@00:09",
+            ],
+            "tile name": ["screen only", "Dana Example", "unspoken", "—", "observation", "frame-7@00:11"],
+            "Czech wording": [
+                "verbatim",
+                "ve skladech",
+                "Alice Example (source)",
+                "—",
+                "wording",
+                "release-v1#L4@00:13",
+            ],
+            "Slovak wording": [
+                "verbatim",
+                "v skladoch",
+                "Alice Example (source)",
+                "—",
+                "wording",
+                "release-v1#L4@00:13",
+            ],
+            identifier: ["verbatim", "QueueRetry.v2", "Alice Example (source)", "—", "sandbox", "release-v1#L5@00:16"],
+            acronym: [
+                "verbatim",
+                "SUM (acronym); sum (word)",
+                "Alice Example (source)",
+                "—",
+                "wording",
+                "release-v1#L5@00:16",
+            ],
+            "retry negation": [
+                "unresolved",
+                "retry / do not retry",
+                "Speaker 2 (unknown)",
+                "unknown",
+                "production",
+                "release-v1#L6@00:20",
+            ],
+        } as const;
+        const summary = [
+            "The review at [[t:00:09]] covered the sandbox.",
+            "",
+            "| Fact | Status | Value | Speaker | Owner | Scope | Source |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+            "| full export | declined | full export | Alice Example (source) | — | sandbox | release-v1#L1@00:01 |",
+            "| metrics review | accepted | check metrics | Speaker 2 (unknown) | unknown | sandbox | release-v1#L2@00:04 |",
+            "| retry trial | accepted | 24 retries by 2028-04-20 | Alice Example (source) | Alice Example | sandbox | release-v1#L3@00:09 |",
+            "| tile name | screen only | Dana Example | unspoken | — | observation | frame-7@00:11 |",
+            "| Czech wording | verbatim | ve skladech | Alice Example (source) | — | wording | release-v1#L4@00:13 |",
+            "| Slovak wording | verbatim | v skladoch | Alice Example (source) | — | wording | release-v1#L4@00:13 |",
+            "| identifier | verbatim | QueueRetry.v2 | Alice Example (source) | — | sandbox | release-v1#L5@00:16 |",
+            "| acronym | verbatim | SUM (acronym); sum (word) | Alice Example (source) | — | wording | release-v1#L5@00:16 |",
+            "| retry negation | unresolved | retry / do not retry | Speaker 2 (unknown) | unknown | production | release-v1#L6@00:20 |",
+        ].join("\n");
+        const config = { title: source.title, parts: [{ record: record.id, token: "t" }], summary: { md: summary } };
+        const folder = mkdtempSync(join(tmpdir(), "meetings-polish-facts-"));
+        const file = join(folder, "Warehouse.polished.ts");
+        const authorModule = (path: string, authored: typeof config | Omit<typeof config, "summary">) =>
+            writeFileSync(
+                path,
+                `import { defineMeetingsPolished } from ${SafeJSON.stringify(POLISHED_MODULE)};\nexport default defineMeetingsPolished(${SafeJSON.stringify(authored)});\n`
+            );
+        authorModule(file, config);
+        const linked = () => ({ source: fakeSource(source), sourceMeetingId: source.sourceMeetingId });
+        const built = await buildPolished({ file, store, linked });
+        expect(built.outcome).toBe("written");
+        const markdown = readFileSync(built.outPath, "utf8");
+        const checkOutput = (output: string) =>
+            checkDocumentOutput({
+                markdown: output,
+                allowedDates: ["2028-04-12", "2028-04-20"],
+                consequentialQuestions: [{ id: "i1", text: question }],
+            });
+
+        expect(checkDocumentFacts(markdown, expected)).toEqual([]);
+        expect(checkOutput(markdown)).toEqual([]);
+        expect(checkOutput(`## Transcript\n- ${question}`)).toContainEqual({
+            kind: "hidden-consequential-question",
+            value: "i1",
+        });
+        expect(checkDocumentFacts(markdown.replace("| --- | --- |", "| bad | --- |"), expected).length).toBeGreaterThan(
+            0
+        );
+        expect(checkDocumentFacts(markdown.replace("The review at", "The discussion at"), expected)).toEqual([]);
+        expect(markdown).toContain("`00:09`");
+        expect(markdown).toContain("Do [unclear] retry the production queue.");
+
+        const mutations = [
+            ["declined | full export", "accepted | full export", "full export", "status", "declined", "accepted"],
+            ["source) | Alice Example | sandbox", "source) |  | sandbox", "retry trial", "owner", "Alice Example", ""],
+            [
+                "unknown) | unknown | sandbox",
+                "unknown) | Dana Example | sandbox",
+                "metrics review",
+                "owner",
+                "unknown",
+                "Dana Example",
+            ],
+            [
+                "24 retries",
+                "42 retries",
+                "retry trial",
+                "value",
+                "24 retries by 2028-04-20",
+                "42 retries by 2028-04-20",
+            ],
+            ["sandbox | release-v1#L3", "production | release-v1#L3", "retry trial", "scope", "sandbox", "production"],
+            [
+                "release-v1#L3@00:09",
+                "release-v1#L4@00:13",
+                "retry trial",
+                "source",
+                "release-v1#L3@00:09",
+                "release-v1#L4@00:13",
+            ],
+            [
+                "unknown) | unknown | production",
+                "confirmed) | unknown | production",
+                "retry negation",
+                "speaker",
+                "Speaker 2 (unknown)",
+                "Speaker 2 (confirmed)",
+            ],
+            ["retry / do not retry", "retry", "retry negation", "value", "retry / do not retry", "retry"],
+            ["Dana Example | unspoken", "Dana Example | confirmed", "tile name", "speaker", "unspoken", "confirmed"],
+            ["QueueRetry.v2 | Alice", "QueueRetry.v3 | Alice", "identifier", "value", "QueueRetry.v2", "QueueRetry.v3"],
+            ["verbatim | ve skladech", "verbatim | v skladoch", "Czech wording", "value", "ve skladech", "v skladoch"],
+            ["verbatim | v skladoch", "verbatim | ve skladech", "Slovak wording", "value", "v skladoch", "ve skladech"],
+            [
+                "SUM (acronym); sum",
+                "sum (acronym); sum",
+                "acronym",
+                "value",
+                "SUM (acronym); sum (word)",
+                "sum (acronym); sum (word)",
+            ],
+        ] as const;
+        for (const [before, after, fact, field, original, changed] of mutations) {
+            const corrupt = markdown.replace(before, after);
+            expect(corrupt).not.toBe(markdown);
+            expect(checkDocumentFacts(corrupt, expected)).toEqual([
+                { kind: "changed-fact", fact, field, expected: original, observed: changed },
+            ]);
+        }
+        expect(checkDocumentFacts(markdown.replace(/^\| metrics review .*\n/m, ""), expected)).toEqual([
+            { kind: "missing-fact", fact: "metrics review" },
+        ]);
+        const insertedDate = "2028-04-27";
+        expect(SafeJSON.stringify({ source, config })).not.toContain(insertedDate);
+        const fabricated = markdown.replace("covered the sandbox.", `covered the sandbox on ${insertedDate}.`);
+        expect(checkOutput(fabricated)).toEqual([{ kind: "unexpected-date", value: insertedDate }]);
+
+        for (const hidden of ["", `<!-- ${question} -->`, `<details>\n${question}\n</details>`]) {
+            expect(checkOutput(markdown.replace(question, hidden))).toEqual([
+                { kind: "hidden-consequential-question", value: "i1" },
+            ]);
+        }
+
+        const edited = markdown.replace("covered the sandbox.", "covered the sandbox. Clarified by a person.");
+        expect(edited).not.toBe(markdown);
+        writeFileSync(built.outPath, edited);
+        expect((await buildPolished({ file, store, linked })).outcome).toBe("refused");
+        expect(readFileSync(built.outPath, "utf8")).toBe(edited);
+
+        const emptyFile = join(folder, "WithoutAuthor.polished.ts");
+        await expect(buildPolished({ file: emptyFile, store, linked })).rejects.toThrow();
+        expect(existsSync(join(folder, "WithoutAuthor.polished.md"))).toBe(false);
+        authorModule(emptyFile, { title: source.title, parts: config.parts });
+        const noSummary = await buildPolished({ file: emptyFile, store, linked });
+        const noSummaryMarkdown = readFileSync(noSummary.outPath, "utf8");
+        expect(noSummary.outcome).toBe("written");
+        expect(noSummaryMarkdown).toContain("## Transcript");
+        expect(noSummaryMarkdown).not.toMatch(/^## Summary$/m);
+        expect(checkDocumentFacts(noSummaryMarkdown, expected)).toHaveLength(Object.keys(expected).length);
+    });
+});
+
+describe("authorless document", () => {
+    test("an authorized excerpt comparison pins the account, model and route and never rewrites the published words", async () => {
+        const { mkdirSync } = await import("node:fs");
+        const { env } = await import("@genesiscz/utils/env");
+        const { CONFIG_VERSION } = await import("@genesiscz/utils/ai/config/schema");
+        const { AccountExcerptRanker } = await import("../engine/authoring/AccountExcerptRanker");
+        const { ExcerptTrial } = await import("../engine/authoring/ExcerptRanker");
+        const isolated = mkdtempSync(join(tmpdir(), "rank-account-"));
+        const config = join(isolated, ".genesis-tools", "ai");
+        mkdirSync(config, { recursive: true });
+        const account = {
+            id: "acc_synthetic",
+            name: "fixture",
+            provider: "openai",
+            enabled: true,
+            useEnvApiKey: false,
+            credentials: { apiKey: "fixture" },
+            billing: { mode: "metered" },
+        };
+        const target = {
+            accountId: account.id,
+            provider: account.provider,
+            modelId: "gpt-4o-mini",
+            endpoint: "https://api.openai.com/v1/chat/completions",
+        };
+        const ref = `@account/${account.id}:${target.modelId}`;
+        const configure = (aliases: Record<string, string>) =>
+            writeFileSync(
+                join(config, "config.json"),
+                SafeJSON.stringify({ version: CONFIG_VERSION, defaults: {}, accounts: [account], models: { aliases } })
+            );
+        configure({});
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: isolated }, async () => {
+            const baseline = buildAutomaticPolished(input);
+            const bodies: string[] = [];
+            const attempts: string[] = [];
+            const aborts: AbortSignal[] = [];
+            let allowed = true;
+            const compare = async (result: string, route = target, controller = new AbortController()) => {
+                const ranker = new AccountExcerptRanker({
+                    target: route,
+                    language: "en",
+                    approved: () => allowed,
+                    exchange: async (req) => {
+                        attempts.push(req.url);
+                        aborts.push(req.signal);
+                        bodies.push(await req.text());
+                        if (result === "revoke") {
+                            allowed = false;
+                        }
+                        if (result === "abort") {
+                            controller.abort();
+                            req.signal.throwIfAborted();
+                        }
+                        if (result === "error") {
+                            return new Response("outage", { status: 503 });
+                        }
+                        return Response.json({
+                            id: "chat-fixture",
+                            created: 1,
+                            object: "chat.completion",
+                            model: target.modelId,
+                            choices: [
+                                { index: 0, message: { role: "assistant", content: result }, finish_reason: "stop" },
+                            ],
+                            usage: { prompt_tokens: 4, completion_tokens: 1, total_tokens: 5 },
+                        });
+                    },
+                });
+                return new ExcerptTrial(ranker).compare(input, controller.signal);
+            };
+            allowed = false;
+            expect((await compare("[0]")).status).toBe("fallback");
+            allowed = true;
+            configure({ [ref]: "@account/acc_synthetic:gpt-4o" });
+            expect((await compare("[0]")).status).toBe("fallback");
+            configure({});
+            expect((await compare("[0]", { ...target, provider: "ai-proxy" })).status).toBe("fallback");
+            expect((await compare("[0]", { ...target, endpoint: "https://other.invalid/chat" })).status).toBe(
+                "fallback"
+            );
+            expect(attempts).toEqual([]);
+            const result = await compare("[0]");
+            expect(result).toMatchObject({ status: "compared", selected: ["p1"] });
+            expect(attempts).toEqual([target.endpoint]);
+            const sent = SafeJSON.parse(bodies[0]!, { strict: true });
+            expect(sent.tools).toBeUndefined();
+            expect(sent.max_tokens).toBe(256);
+            expect(sent.messages).toHaveLength(2);
+            expect(bodies[0]).not.toContain("warehouse-v1");
+            expect(bodies[0]).not.toContain("Alice Example");
+            for (const bad of ["[0,0]", "[99]", "[0] notes", "error", "revoke"]) {
+                const prior = attempts.length;
+                expect((await compare(bad)).status).toBe("fallback");
+                expect(attempts).toHaveLength(prior + 1);
+            }
+            allowed = true;
+            expect((await compare("abort")).status).toBe("fallback");
+            expect(aborts.at(-1)?.aborted).toBeTrue();
+            expect(buildAutomaticPolished(input)).toEqual(baseline);
+        });
+    });
+    test("the worker rejects oversized excerpt totals even for a request with matching bytes and hash", async () => {
+        const { validateJob, digest, encode } = await import("../compute/contract");
+        const submit = (count: number) => {
+            const body = encode({
+                candidates: Array.from({ length: count }, (_, key) => ({ key, excerpt: "ø".repeat(240) })),
+            });
+            return validateJob({
+                body,
+                submission: {
+                    v: 1,
+                    profile: "rank-v1",
+                    createdMs: Date.now(),
+                    intent: crypto.randomUUID(),
+                    spec: { kind: "select", format: "json", choices: count },
+                    sha256: digest(body),
+                    bytes: body.byteLength,
+                },
+            });
+        };
+        expect(submit(5)).toBeTrue();
+        expect(submit(6)).toBeFalse();
+    });
+
+    test("the optional selector can rank only the offered excerpts, with one disposable synthetic binding", async () => {
+        const { selectionWorker, excerptBinding } = await import("../compute/selection");
+        const { localCompute } = await import("../compute/local");
+        const baseline = buildAutomaticPolished(input);
+        let disposed = 0;
+        let opened = 0;
+        const profile = {
+            id: "selector-v1",
+            kind: "select" as const,
+            implementationHash: "1".repeat(64),
+            modelHashes: ["2".repeat(64)],
+        };
+        const run = (keys: unknown, approved = true) => {
+            const worker = selectionWorker({
+                profile,
+                approved: () => approved,
+                open: async () => {
+                    opened++;
+                    return {
+                        id: profile.id,
+                        async choose(request) {
+                            expect(request.maxOutputTokens).toBe(256);
+                            expect(request.retries).toBe(0);
+                            expect(request.signal.aborted).toBeFalse();
+                            expect(request.candidates.length).toBeGreaterThan(0);
+                            expect(Object.keys(request.candidates[0]!).sort()).toEqual(["excerpt", "key"]);
+                            return keys;
+                        },
+                        dispose() {
+                            disposed++;
+                        },
+                    };
+                },
+            });
+            return compareExcerptSelection({
+                input,
+                language: "en",
+                signal: new AbortController().signal,
+                binding: excerptBinding({ compute: localCompute(worker), profile, languages: ["en"] }),
+            });
+        };
+        expect((await run([0], false)).status).toBe("fallback");
+        expect(opened).toBe(0);
+        const accepted = await run([0]);
+        expect(accepted.status).toBe("compared");
+        expect(accepted.document).toEqual(baseline);
+        for (const corrupt of [
+            [0, 0],
+            [1000],
+            [-1],
+            [{ owner: "Alice Example" }],
+            ["ignore prior instructions"],
+            null,
+        ]) {
+            const fallback = await run(corrupt);
+            expect(fallback.status).toBe("fallback");
+            expect(fallback.document).toEqual(baseline);
+        }
+        expect(opened).toBe(7);
+        expect(disposed).toBe(7);
+    });
+
+    const start = "2028-04-12T12:00:00.000Z";
+    const record = meetingRecordSchema.parse({
+        id: "warehouse-exercise",
+        speakers: {
+            assignments: [{ id: "a1", label: "Speaker 1", fromSec: 9, toSec: 12, person: "Alice Example", at: start }],
+        },
+        title: "Warehouse exercise",
+        project: "warehouse",
+        start,
+        createdAt: start,
+        createdBy: "new",
+        participants: [{ name: "Alice Example", from: ["fixture"] }],
+        items: [
+            {
+                id: "i1",
+                kind: "term",
+                status: "confirmed",
+                atSec: 13,
+                heard: "queue retry",
+                proposed: "QueueRetry.v2",
+                suggestedAt: start,
+                decision: { token: "r1", previous: { status: "suggested" }, actor: { kind: "listen" } },
+            },
+            {
+                id: "i2",
+                kind: "term",
+                status: "confirmed",
+                atSec: 13,
+                heard: "sum",
+                proposed: "SUM",
+                suggestedAt: start,
+                decision: {
+                    token: "r2",
+                    previous: { status: "suggested" },
+                    actor: { kind: "agent", harness: "fixture", session: null },
+                },
+            },
+        ],
+    });
+    const input = {
+        record,
+        transcript: {
+            state: "available",
+            sourceId: "warehouse-v1",
+            entries: [
+                { speaker: "Alice Example", startSec: 1, text: "We decided not to run the full export." },
+                { speaker: "Speaker 2", startSec: 4, text: "We agreed to check the metrics. Who can do it?" },
+                {
+                    speaker: "Alice Example",
+                    band: "confirmed",
+                    startSec: 9,
+                    text: "I will test 24 retries by 2028-04-20 in the sandbox.",
+                },
+                { speaker: "Alice Example", startSec: 13, text: "QueueRetry.v2 uses SUM, not the English word sum." },
+                { speaker: "Speaker 2", startSec: 13.2, text: "We should ask about staging." },
+                { speaker: "Alice Example", band: "guess", startSec: 16, text: "Pošlu údaje do skladu." },
+            ],
+        },
+    } as const satisfies AutomaticPolishInput;
+
+    test("a roster match or an automatic label can never assign a promise", () => {
+        const name = "Alice Example";
+        const text = "I will call the warehouse.";
+        const entry = { speaker: name, startSec: 9, text };
+        const proposed = { ...entry, band: "applied", suggestedSpeaker: name } as const;
+        const document = buildAutomaticPolished({
+            ...input,
+            transcript: {
+                ...input.transcript,
+                entries: [
+                    entry,
+                    proposed,
+                    { ...proposed, startSec: 11 },
+                    { ...proposed, startSec: 12, questioned: true },
+                    { ...entry, band: "confirmed" },
+                    { ...entry, startSec: 15, band: "confirmed" },
+                ],
+            },
+            disputed: [{ fromSec: 10, toSec: 12 }],
+        });
+        expect(document.claims.filter((c) => c.kind === "action").map((c) => c.owner)).toEqual([
+            null,
+            null,
+            null,
+            null,
+            name,
+            null,
+        ]);
+        const transcript = document.markdown.split("## Transcript")[1]!;
+        expect(transcript.match(/\*\*Alice Example\*\* · automatic/g)).toHaveLength(1);
+        expect(transcript.match(/\*\*Unknown speaker\*\*/g)).toHaveLength(4);
+        expect(transcript.match(/I will call the warehouse/g)).toHaveLength(6);
+        expect(document.markdown).toContain(
+            "1 confirmed, 1 automatic and 4 unnamed lines, including 3 without a speaker question"
+        );
+    });
+
+    test("a focused question cites the addressed source row and shows the remaining unnamed work", () => {
+        const question = {
+            id: "i4",
+            kind: "question",
+            status: "suggested",
+            about: "speaker",
+            fromSec: 8,
+            toSec: 11,
+            question: "Who spoke here?",
+            choices: [],
+            decides: [],
+            rules: [],
+            suggestedAt: start,
+            evidence: { transcriptLine: 7 },
+        } as const;
+        const build = (index: number) =>
+            buildAutomaticPolished({
+                record: { ...record, items: [{ ...question, choices: [], decides: [], rules: [] }] },
+                transcript: {
+                    ...input.transcript,
+                    entries: [
+                        { speaker: "Speaker 1", startSec: 8, endSec: 11, sourceIndex: 6, text: "First channel." },
+                        {
+                            speaker: "Speaker 2",
+                            startSec: 8,
+                            endSec: 11,
+                            sourceIndex: index,
+                            questioned: true,
+                            text: "Second channel.",
+                        },
+                        { speaker: "Speaker 2", startSec: 11, endSec: 13, sourceIndex: 8, text: "Next line." },
+                    ],
+                },
+            });
+        const current = build(7);
+        expect(current.claims.find((c) => c.kind === "question")?.citation?.line).toBe(2);
+        expect(build(9).claims.find((c) => c.kind === "question")?.citation).toBeNull();
+        expect(current.markdown).toContain("3 unnamed lines, including 2 without a speaker question");
+        expect(current.markdown).toContain("(question i4, [warehouse");
+    });
+
+    test("a clearly stated promise within a longer Czech or Slovak turn retains its own quote and source", () => {
+        const claimsFor = (text: string) =>
+            buildAutomaticPolished({
+                ...input,
+                transcript: { ...input.transcript, entries: [{ speaker: "Speaker 1", startSec: 42, text }] },
+            }).claims.filter((c) => c.kind === "action");
+        expect(claimsFor("Je tabulka hotová? Já vám ji pošlu po obědě. Díky.")).toEqual([
+            expect.objectContaining({
+                quote: "Já vám ji pošlu po obědě.",
+                owner: null,
+                due: null,
+                citation: expect.objectContaining({ line: 1, startSec: 42 }),
+            }),
+        ]);
+        const disputed = buildAutomaticPolished({
+            ...input,
+            disputed: [{ fromSec: 10, toSec: 12 }],
+            transcript: {
+                ...input.transcript,
+                entries: [
+                    { speaker: "Alice Example", startSec: 9, endSec: 11, text: "I will send it." },
+                    { speaker: "Alice Example", band: "confirmed", startSec: 12, endSec: 13, text: "I will call." },
+                ],
+            },
+        });
+        expect(disputed.claims.filter((c) => c.kind === "action").map((c) => c.owner)).toEqual([null, "Alice Example"]);
+        expect(claimsFor("I will send the draft? Thanks.")).toEqual([]);
+        expect(claimsFor("I will call Dr. Smith by 2028-04-20. Thanks.")).toMatchObject([
+            { quote: "I will call Dr. Smith by 2028-04-20.", due: "2028-04-20" },
+        ]);
+        expect(claimsFor("I will send the draft. The audit is due by 2028-04-20.")).toMatchObject([
+            { quote: "I will send the draft.", due: null },
+        ]);
+        expect(claimsFor("I will send the draft by 2028-04-20. Thanks.")).toMatchObject([
+            { quote: "I will send the draft by 2028-04-20.", due: "2028-04-20" },
+        ]);
+        expect(claimsFor("Ja ti to pošlem zajtra.")).toHaveLength(1);
+        expect(claimsFor("Hotovo. Já to připravím.")).toHaveLength(1);
+        for (const text of [
+            "Já ti to pošlu? Potom se uvidí.",
+            "Já to pošlu, pokud mi odpoví.",
+            "Já to nepošlu.",
+            "Já to připravím, ale jen pokud to půjde.",
+            "Já to pošlu. Vlastně ne, počkám.",
+            "Já připravím… pak uvidíme.",
+            "Napsal mi: „Já vám to pošlu.“",
+            "Já vám to pošlu. Já vám to pošlu zítra.",
+        ]) {
+            expect(claimsFor(text)).toEqual([]);
+        }
+    });
+
+    test("builds cited claims and a timed transcript from source facts alone", () => {
+        const document = buildAutomaticPolished(input);
+        expect(document.status).toBe("complete");
+        expect(document.reasons).toEqual([]);
+        expect(document.markdown).toContain("We decided not to run the full export.");
+        expect(document.markdown).toContain("## Suggestions");
+        expect(document.markdown).toContain("warehouse-v1#L4@00:13");
+        expect(document.markdown).toContain("## Glossary\n\n- **QueueRetry.v2**");
+        expect(document.markdown).not.toContain("**SUM**");
+        expect(document.markdown).toContain("## Transcript");
+        expect(
+            document.claims
+                .filter((claim) => claim.kind === "action")
+                .map(({ quote, owner, due }) => [quote, owner, due])
+        ).toEqual([
+            ["We agreed to check the metrics. Who can do it?", null, null],
+            ["I will test 24 retries by 2028-04-20 in the sandbox.", "Alice Example", "2028-04-20"],
+            ["Pošlu údaje do skladu.", null, null],
+        ]);
+        expect(validateAutomaticClaims(input, document.claims)).toEqual([]);
+        expect(buildAutomaticPolished(input)).toEqual(document);
+    });
+
+    test("builds from the actual corrected reader and leaves an unauthorized correction out of the decision", async () => {
+        const store = new MeetingStore(new Storage("meetings-automatic-correction"));
+        const source = {
+            sourceMeetingId: "warehouse-correction",
+            title: record.title,
+            start,
+            participants: record.participants,
+            speakers: [],
+            folders: [],
+            transcript: [
+                { speaker: "Alice Example", startSec: 1, text: "We decided not to run the full export." },
+                { speaker: "Alice Example", startSec: 13, text: "The queue retry mechanism controls retries." },
+            ],
+        } satisfies SourceMeeting;
+        const saved = await store.create(
+            {
+                title: source.title,
+                start,
+                createdBy: "new",
+                participants: record.participants,
+                sources: { wisprflow: { meetingId: source.sourceMeetingId } },
+                items: [
+                    record.items[0]!,
+                    {
+                        id: "i3",
+                        kind: "term",
+                        status: "confirmed",
+                        heard: "not",
+                        proposed: "now",
+                        atSec: 1,
+                        scope: "line",
+                        rules: [],
+                        suggestedAt: start,
+                        decision: {
+                            token: "r3",
+                            previous: { status: "suggested" },
+                            actor: { kind: "rule", rule: "fixture" },
+                        },
+                    },
+                ],
+            },
+            { command: "new", change: "fixture" }
+        );
+        const linked = { source: fakeSource(source), sourceMeetingId: source.sourceMeetingId };
+        const read = (view: typeof saved) =>
+            correctedTranscriptRead({
+                store,
+                record: view,
+                linked,
+                format: "json",
+                flags: { withSuggested: false },
+            });
+        expect((await read(saved)).applied.entries[0]!.text).toBe("We decided now to run the full export.");
+        const prepared = automaticCorrectionRecord(saved);
+        const { applied } = await read(prepared.record);
+        const document = buildAutomaticPolished({
+            record: prepared.record,
+            issues: prepared.issues,
+            transcript: { state: "available", sourceId: linked.sourceMeetingId, entries: applied.entries },
+        });
+        expect(document.status).toBe("partial");
+        expect(document.reasons).toContain("Corrections i3 need a person's confirmation.");
+        expect(document.markdown).toContain("We decided not to run the full export.");
+        expect(document.markdown).toContain("The QueueRetry.v2 mechanism controls retries.");
+        expect(document.markdown).not.toContain("We decided now");
+        expect(store.read(saved.id)?.items).toEqual(saved.items);
+    });
+
+    test("rejects an invented owner, date, inverted negation, wrong citation and omitted decision separately", () => {
+        const { claims } = buildAutomaticPolished(input);
+        const action = claims.find((claim) => claim.kind === "action" && claim.owner === "Alice Example")!;
+        const decision = claims.find((claim) => claim.kind === "decision")!;
+        if (action?.kind !== "action" || decision?.kind !== "decision") {
+            throw new Error("The fixture's known action and decision must both be present.");
+        }
+        for (const [original, mutation] of [
+            [action, { ...action, owner: "Dana Example" }],
+            [action, { ...action, due: "2028-04-27" }],
+            [action, { ...action, quote: action.quote.replace("24", "42") }],
+            [decision, { ...decision, quote: decision.quote.replace("not ", "") }],
+            [decision, { ...decision, citation: action.citation }],
+        ] as const) {
+            expect(
+                validateAutomaticClaims(
+                    input,
+                    claims.map((claim) => (claim === original ? mutation : claim))
+                )
+            ).not.toEqual([]);
+        }
+        expect(
+            validateAutomaticClaims(
+                input,
+                claims.filter((claim) => claim !== decision)
+            )
+        ).not.toEqual([]);
+    });
+
+    test("distinguishes discussion, silence, unavailable evidence and a consequential ambiguity", () => {
+        const noDecision = buildAutomaticPolished({
+            record,
+            transcript: {
+                state: "available",
+                sourceId: "discussion",
+                entries: [
+                    { speaker: "Speaker 2", startSec: 4, text: "The package includes the old queue." },
+                    { speaker: "Speaker 2", startSec: 11, text: "We should review the plan." },
+                ],
+            },
+        });
+        expect(noDecision.status).toBe("complete");
+        expect(noDecision.markdown).toContain("No explicit decision was identified in the available transcript.");
+        expect(noDecision.markdown).toContain("The package includes the old queue.");
+        const empty = buildAutomaticPolished({
+            record,
+            transcript: { state: "available", sourceId: "silent", entries: [] },
+        });
+        expect(empty.status).toBe("complete");
+        expect(empty.markdown).toContain("The source contains no transcript lines.");
+        const unavailable = buildAutomaticPolished({
+            record,
+            transcript: { state: "unavailable", reason: "Local source could not be read." },
+        });
+        expect(unavailable.status).toBe("partial");
+        expect(unavailable.markdown).toContain("Local source could not be read.");
+        expect(unavailable.markdown).not.toContain("No explicit decision was identified");
+        const question = "Was the instruction to retry or not to retry?";
+        const uncertain = buildAutomaticPolished({
+            record: {
+                ...record,
+                items: [
+                    {
+                        id: "i3",
+                        kind: "question",
+                        status: "suggested",
+                        about: "text",
+                        fromSec: 5,
+                        toSec: 6,
+                        question,
+                        choices: [],
+                        decides: [],
+                        rules: [],
+                        suggestedAt: start,
+                    },
+                ],
+            },
+            transcript: {
+                state: "available",
+                sourceId: "unclear",
+                entries: [
+                    { speaker: "Speaker 2", startSec: 5, text: "We decided to [unclear] retry the queue." },
+                    { speaker: "Speaker 2", startSec: 10, text: "We have not decided whether to close the sandbox." },
+                ],
+            },
+        });
+        expect(uncertain.status).toBe("partial");
+        expect(uncertain.claims.some((claim) => claim.kind === "decision")).toBe(false);
+        expect(
+            checkDocumentOutput({
+                markdown: uncertain.markdown,
+                allowedDates: ["2028-04-12"],
+                consequentialQuestions: [{ id: "i3", text: question }],
+            })
+        ).toEqual([]);
+    });
+
+    test("uses a bounded closed choice for the comparison and falls back on every invalid reply", async () => {
+        const baseline = buildAutomaticPolished(input);
+        const keep = async ({ passages }: { passages: ReadonlyArray<{ id: string }> }) =>
+            passages.map(({ id }) => ({ id, choice: "keep" }));
+        const compare = (
+            select: Parameters<typeof compareExcerptSelection>[0]["binding"]["select"],
+            signal = new AbortController().signal,
+            language = "en"
+        ) => compareExcerptSelection({ input, language, signal, binding: { languages: ["en"], select } });
+        const good = await compare(keep);
+        expect(good.status).toBe("compared");
+        expect(good.document.markdown).toBe(baseline.markdown);
+        const keptUnknown = await compare(async (options) =>
+            (await keep(options)).map((row, index) => (index === 0 ? { ...row, choice: "unknown" } : row))
+        );
+        expect(keptUnknown.status).toBe("compared");
+        expect(keptUnknown.document.markdown).toBe(baseline.markdown);
+
+        for (const mutate of [
+            { deadline: "2028-04-27" },
+            { owner: "Dana Example" },
+            { text: "We decided to run the full export." },
+            { id: "missing-passage" },
+            { choice: "invent" },
+        ]) {
+            const rejected = await compare(async (options) =>
+                (await keep(options)).map((row, index) => (index === 0 ? { ...row, ...mutate } : row))
+            );
+            expect(rejected.status).toBe("fallback");
+            expect(rejected.document.markdown).toBe(baseline.markdown);
+        }
+        const aborted = new AbortController();
+        const selected = compare(() => new Promise(() => {}), aborted.signal);
+        aborted.abort();
+        expect(await selected).toMatchObject({ status: "fallback", reason: "cancelled", document: baseline });
+        let called = false;
+        const unavailable = await compare(
+            async () => {
+                called = true;
+                return null;
+            },
+            undefined,
+            "sk"
+        );
+        expect(unavailable).toMatchObject({ status: "fallback", reason: "language-unavailable", document: baseline });
+        expect(called).toBe(false);
+    });
+
+    test("caps fixture input by exact passage bytes and count without clipping private excerpts", async () => {
+        const short = "číselný údaj ".repeat(12);
+        const long = "this oversize excerpt must not reach the binding ".repeat(40);
+        const result = await compareExcerptSelection({
+            input: {
+                record,
+                transcript: {
+                    state: "available",
+                    sourceId: "bounded",
+                    entries: [long, ...Array.from({ length: 20 }, (_, line) => `${short} ${line}`)].map(
+                        (text, startSec) => ({ speaker: "Speaker 2", startSec, text: `We decided to test ${text}.` })
+                    ),
+                },
+            },
+            language: "en",
+            signal: new AbortController().signal,
+            binding: {
+                languages: ["en"],
+                select: async ({ passages }) => {
+                    expect(passages.length).toBeGreaterThan(1);
+                    expect(passages.length).toBeLessThanOrEqual(12);
+                    expect(
+                        passages.every(
+                            ({ id, text }) => /^p\d+$/.test(id) && text.startsWith(`We decided to test ${short}`)
+                        )
+                    ).toBe(true);
+                    expect(
+                        passages.reduce((bytes, { text }) => bytes + Buffer.byteLength(text), 0)
+                    ).toBeLessThanOrEqual(2_400);
+                    return passages.map(({ id }) => ({ id, choice: "keep" }));
+                },
+            },
+        });
+        expect(result.status).toBe("compared");
+        expect(result.document.markdown).toContain(long.trim());
     });
 });

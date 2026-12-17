@@ -7,8 +7,8 @@ import { readJsonlBackward, readJsonlTurnBoundary } from "@genesiscz/utils/agent
 import { readJsonlForward } from "@genesiscz/utils/agent-sessions/read-forward";
 import type { JsonRecord, JsonValue } from "@genesiscz/utils/agent-sessions/source-scan";
 import { asRecord, blocksMetadata, scanJsonlRecords } from "@genesiscz/utils/agent-sessions/source-scan";
-import { isWrapperUserText } from "@genesiscz/utils/agent-sessions/user-text";
-import { eachLine } from "@genesiscz/utils/ai/transcripts/native-scan";
+import { ownSessionText } from "@genesiscz/utils/agent-sessions/user-text";
+import { nonEmptyLines } from "@genesiscz/utils/ai/transcripts/native-scan";
 import { isRecord } from "@genesiscz/utils/ai/usage/transcripts/parse-helpers";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -42,6 +42,7 @@ import {
     projectionFileState,
     sqliteColumns,
 } from "./codex-projection";
+import { codexLastPrompt } from "./codex-prompt";
 import { codexToolCalls } from "./codex-tool-calls";
 import { anchorRecord, anchorStrings, historyEntryBuilder, type ToolContext } from "./history-entry";
 
@@ -815,8 +816,10 @@ function foldProjection(args: {
 }
 
 /** The same bound the rollout fold keeps for its user text. */
-function foldProjectionUserText(fold: ProjectionFold, text: string): void {
-    if (!text || isWrapperUserText(text)) {
+function foldProjectionUserText(fold: ProjectionFold, userText: string): void {
+    const text = ownSessionText(userText);
+
+    if (!text) {
         return;
     }
 
@@ -1046,8 +1049,8 @@ function foldRolloutRow(fold: RolloutMetadataFold, row: JsonRecord): void {
         fold.lastTimestamp = timestamp;
     }
 
-    const text = userMessage(row);
-    if (!text || isWrapperUserText(text)) {
+    const text = ownSessionText(userMessage(row));
+    if (!text) {
         return;
     }
     fold.firstPrompt ??= text;
@@ -1214,6 +1217,7 @@ async function readCodexMetadataUncounted(
     const folded = foldJsonlResumable<RolloutMetadataFold>({
         path: source.filePath,
         storePath: genesisToolsDir("claude-history", "codex-metadata-fold.json"),
+        parserVersion: CODEX_PARSER_VERSION,
         initial: () => ({
             header: null,
             firstPrompt: null,
@@ -1490,9 +1494,18 @@ function codexRowAnchors(): RowAnchorWalk {
     };
 }
 
+/**
+ * The reader's `parserVersion`, which also keys its rollout metadata folds (jsonl-fold.ts). A bump makes every indexed
+ * session read once more, since an unchanged file otherwise keeps its old revision, and folds a large rollout from its
+ * start.
+ * 8: the first prompt skips T3 Code's notices and keeps a task delegated through T3 without T3's label, so a session's
+ * title is read again under that filter.
+ */
+const CODEX_PARSER_VERSION = "8";
+
 export function createCodexHistoryOperations(): CodexHistoryOperations {
     return {
-        parserVersion: "7",
+        parserVersion: CODEX_PARSER_VERSION,
         readMetadata: readCodexMetadata,
         scan: scanCodexRecords,
         readRecords: readCodexRecords,
@@ -1503,12 +1516,15 @@ export function createCodexHistoryOperations(): CodexHistoryOperations {
         // carries no pointer to another session.
         continuedIn: async () => undefined,
         currentModel: codexCurrentModel,
+        lastPrompt: codexLastPrompt,
         readToolCalls: codexToolCalls,
-        scanInsights: (text) => {
+        scanInsights: (lines) => {
             let defaultModel: string | null = null;
-            eachLine(text, (row) => {
+
+            for (const row of nonEmptyLines(lines)) {
                 defaultModel = codexModelOfRow(row)?.model ?? defaultModel;
-            });
+            }
+
             return { native: null, defaultModel };
         },
         rowAnchors: codexRowAnchors,

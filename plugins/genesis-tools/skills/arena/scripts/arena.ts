@@ -11,7 +11,9 @@
  *   arena.ts advise   --dir <d> --topic <T> --seat <n> [--warm-seconds 240] [--fresh-start 66000]
  *   arena.ts snapshot --dir <d> --topic <T> --round <R> [--force]
  *   arena.ts status   --dir <d> --topic <T>
+ *   arena.ts wait     --dir <d> --topic <T> --seat <n> --until <field>=<value> [--max 170]
  *   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds 240]
+ *   arena.ts blocks   --dir <d> --topic <T> --seat <n> [--round <R> | --file <path>] [--json]
  *
  * The event log (<T>.track.jsonl) is the only state this script owns. A seat is a number; a role that is
  * not a seat (a judge) is a word; the orchestrator's own session is the `session` event. `advise` answers
@@ -92,6 +94,9 @@ interface CacheBreak {
 const WARM_SECONDS = 240;
 /** The default prompt-cache lifetime, used to classify a cache break as expiry. */
 const CACHE_TTL_SECONDS = 300;
+/** Under the 180 s after which Claude Code moves a subagent's foreground command to the background. */
+const WAIT_MAX_SECONDS = 170;
+const WAIT_STEP_MS = 5000;
 const ANCHOR_MS = 120_000;
 const MAIN = "main";
 const ARENA = "arena";
@@ -107,7 +112,9 @@ const USAGE = `usage:
   arena.ts advise   --dir <d> --topic <T> --seat <n> [--warm-seconds ${WARM_SECONDS}] [--fresh-start 66000]
   arena.ts snapshot --dir <d> --topic <T> --round <R> [--force]
   arena.ts status   --dir <d> --topic <T>
+  arena.ts wait     --dir <d> --topic <T> --seat <n> --until <field>=<value> [--max ${WAIT_MAX_SECONDS}]
   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds ${WARM_SECONDS}]
+  arena.ts blocks   --dir <d> --topic <T> --seat <n> [--round <R> | --file <path>] [--json]
 `;
 
 function fail(message: string, code = 2): never {
@@ -176,6 +183,17 @@ function positiveNumber(flags: Map<string, string>, name: string, fallback: numb
     return value;
 }
 
+/** The --round operand: a whole number, 0 or more. */
+function roundFlag(flags: Map<string, string>): number {
+    const round = Number(need(flags, "round"));
+
+    if (!Number.isInteger(round) || round < 0) {
+        fail("--round must be a whole number, 0 or more");
+    }
+
+    return round;
+}
+
 /** A seat is a number; any other word is a role (judge, builder). */
 function parseSeat(value: string): SeatKey {
     return /^\d+$/.test(value) ? Number(value) : value;
@@ -198,6 +216,9 @@ function paths(dir: string, topic: string) {
         rounds: join(dir, "rounds"),
         seat: (n: number) => join(dir, `${topic}.${n}.arena.md`),
         snapshot: (n: number, round: number) => join(dir, "rounds", `${topic}.${n}.r${round}.md`),
+        code: (n: number) => join(dir, "code", `seat-${n}`),
+        final: (n: number) => join(dir, "code", `seat-${n}`, "final.ts"),
+        codeSnapshot: (n: number, round: number) => join(dir, "rounds", `${topic}.${n}.r${round}.final.ts`),
     };
 }
 
@@ -315,6 +336,7 @@ function cmdInit(flags: Map<string, string>): void {
 
     for (const [i, seat] of seats.entries()) {
         writeIfMissing(p.seat(i + 1), seatFile(topic, i + 1, seat.model, seat.effort, caseName));
+        mkdirSync(join(p.code(i + 1), "probes"), { recursive: true });
     }
 
     const now = new Date().toISOString();
@@ -794,12 +816,7 @@ function cmdAdvise(flags: Map<string, string>): void {
 function cmdSnapshot(flags: Map<string, string>): void {
     const dir = need(flags, "dir");
     const topic = need(flags, "topic");
-    const round = Number(need(flags, "round"));
-
-    if (!Number.isInteger(round) || round < 0) {
-        fail("--round must be a whole number, 0 or more");
-    }
-
+    const round = roundFlag(flags);
     const p = paths(dir, topic);
     const seats = seatNumbers(readTrack(p.track));
 
@@ -812,15 +829,27 @@ function cmdSnapshot(flags: Map<string, string>): void {
             fail(`seat file ${p.seat(n)} is missing`, 1);
         }
 
-        if (existsSync(p.snapshot(n, round)) && !flags.has("force")) {
-            fail(`${p.snapshot(n, round)} exists; a snapshot is frozen (--force replaces it)`, 1);
+        for (const file of [p.snapshot(n, round), p.codeSnapshot(n, round)]) {
+            if (existsSync(file) && !flags.has("force")) {
+                fail(`${file} exists; a snapshot is frozen (--force replaces it)`, 1);
+            }
         }
     }
 
     mkdirSync(p.rounds, { recursive: true });
+    const frozen: string[] = [];
 
+    // A seat file cites its code as code/seat-<n>/final.ts#<name>, so the code freezes at the same moment.
     for (const n of seats) {
         copyFileSync(p.seat(n), p.snapshot(n, round));
+        frozen.push(p.snapshot(n, round));
+
+        if (existsSync(p.final(n))) {
+            copyFileSync(p.final(n), p.codeSnapshot(n, round));
+            frozen.push(p.codeSnapshot(n, round));
+        } else if (existsSync(p.codeSnapshot(n, round))) {
+            rmSync(p.codeSnapshot(n, round));
+        }
     }
 
     const row: TrackEvent = {
@@ -831,7 +860,7 @@ function cmdSnapshot(flags: Map<string, string>): void {
         note: `snapshot r${round}`,
     };
     appendFileSync(p.track, `${JSON.stringify(row)}\n`);
-    process.stdout.write(`froze round ${round}:\n${seats.map((n) => `  ${p.snapshot(n, round)}`).join("\n")}\n`);
+    process.stdout.write(`froze round ${round}:\n${frozen.map((f) => `  ${f}`).join("\n")}\n`);
 }
 
 /** The body under a `## ` heading, up to the next `## `, with HTML comments removed. */
@@ -915,6 +944,166 @@ function snapshotRounds(p: ReturnType<typeof paths>, topic: string): number[] {
         .map((m) => Number(m[1]));
 
     return [...new Set(rounds)].sort((a, b) => a - b);
+}
+
+/** A frontmatter field of a seat file, or undefined when the file or the field is missing. */
+export function frontmatterField(file: string, key: string): string | undefined {
+    if (!existsSync(file)) {
+        return undefined;
+    }
+
+    const match = /^---\n([\s\S]*?)\n---/.exec(readFileSync(file, "utf8"));
+    const line = match?.[1].split("\n").find((l) => l.startsWith(`${key}:`));
+
+    return line?.slice(key.length + 1).trim();
+}
+
+/** Peers whose seat file does not show `key: value` yet; a numeric value counts as reached at or above it. */
+export function pendingPeers(opts: { files: Map<number, string>; seat: number; key: string; value: string }): {
+    seat: number;
+    has: string | undefined;
+}[] {
+    const target = Number(opts.value);
+    const numeric = opts.value.trim() !== "" && Number.isFinite(target);
+    const pending: { seat: number; has: string | undefined }[] = [];
+
+    for (const [n, file] of opts.files) {
+        if (n === opts.seat) {
+            continue;
+        }
+
+        const has = frontmatterField(file, opts.key);
+        const reached = numeric ? Number(has) >= target : has === opts.value;
+
+        if (!reached) {
+            pending.push({ seat: n, has });
+        }
+    }
+
+    return pending;
+}
+
+/** One `wait` call blocks at most WAIT_MAX_SECONDS, whatever --max asks, so it stays a foreground command. */
+export function waitSeconds(requested: number): number {
+    return Math.min(requested, WAIT_MAX_SECONDS);
+}
+
+async function cmdWait(flags: Map<string, string>): Promise<void> {
+    const dir = need(flags, "dir");
+    const topic = need(flags, "topic");
+    const seat = Number(need(flags, "seat"));
+    const until = need(flags, "until");
+    const eq = until.indexOf("=");
+
+    if (eq <= 0) {
+        fail("--until must be <field>=<value>, e.g. round=1 or status=grounded");
+    }
+
+    const maxSeconds = waitSeconds(positiveNumber(flags, "max", WAIT_MAX_SECONDS));
+    const p = paths(dir, topic);
+    const seats = seatNumbers(readTrack(p.track));
+    const files = new Map(seats.map((n) => [n, p.seat(n)] as [number, string]));
+    const opts = { files, seat, key: until.slice(0, eq), value: until.slice(eq + 1) };
+    const self = pendingPeers({ ...opts, files: new Map([[0, p.seat(seat)]]), seat: -1 });
+
+    if (self.length > 0) {
+        process.stdout.write(
+            `refused: your own seat file has ${opts.key}: ${self[0].has ?? "(none)"}. Finish your step and set ${until} first; waiting before that can deadlock the seats.\n`
+        );
+        process.exit(4);
+    }
+
+    const deadline = Date.now() + maxSeconds * 1000;
+    let pending = pendingPeers(opts);
+
+    while (pending.length > 0 && Date.now() < deadline) {
+        await Bun.sleep(Math.min(WAIT_STEP_MS, Math.max(0, deadline - Date.now())));
+        pending = pendingPeers(opts);
+    }
+
+    if (pending.length === 0) {
+        process.stdout.write(`ready: every other seat shows ${until}\n`);
+        return;
+    }
+
+    const list = pending.map((s) => `seat ${s.seat} has ${opts.key}: ${s.has ?? "(none)"}`).join(", ");
+    process.stdout.write(`waiting: ${list}. Run the same command again now.\n`);
+    process.exit(3);
+}
+
+export interface CodeBlock {
+    name: string;
+    target: string | undefined;
+    start: number;
+    end: number;
+    sha256: string;
+}
+
+/** Blocks between `// @arena-block <name> [-> <repo path>]` and `// @arena-end`; the lines are 1-based and exclude the markers. */
+export function codeBlocks(text: string): CodeBlock[] {
+    const lines = text.split("\n");
+    const blocks: CodeBlock[] = [];
+    let open: { name: string; target: string | undefined; start: number } | undefined;
+
+    for (const [i, line] of lines.entries()) {
+        const begin = /^\s*\/\/\s*@arena-block\s+(\S+)(?:\s*->\s*(\S+))?\s*$/.exec(line);
+
+        if (begin) {
+            if (open) {
+                fail(`block "${open.name}" (line ${open.start - 1}) has no @arena-end before line ${i + 1}`, 1);
+            }
+
+            open = { name: begin[1], target: begin[2], start: i + 2 };
+            continue;
+        }
+
+        if (/^\s*\/\/\s*@arena-end\s*$/.test(line) && open) {
+            const body = lines.slice(open.start - 1, i).join("\n");
+            const sha256 = new Bun.CryptoHasher("sha256").update(body).digest("hex");
+            blocks.push({ name: open.name, target: open.target, start: open.start, end: i, sha256 });
+            open = undefined;
+        }
+    }
+
+    if (open) {
+        fail(`block "${open.name}" (line ${open.start - 1}) has no @arena-end`, 1);
+    }
+
+    return blocks;
+}
+
+function cmdBlocks(flags: Map<string, string>): void {
+    const dir = need(flags, "dir");
+    const topic = need(flags, "topic");
+    const seat = Number(need(flags, "seat"));
+    const p = paths(dir, topic);
+
+    if (flags.has("file") && flags.has("round")) {
+        fail("--file and --round name two different files; pass one of them");
+    }
+
+    const round = flags.has("round") ? roundFlag(flags) : undefined;
+    const file = flags.get("file") ?? (round === undefined ? p.final(seat) : p.codeSnapshot(seat, round));
+
+    if (!existsSync(file)) {
+        const why =
+            round === undefined
+                ? "a seat keeps its compiled design there"
+                : `seat ${seat} had no final.ts when round ${round} was frozen`;
+        fail(`${file} is missing; ${why}`, 1);
+    }
+
+    const blocks = codeBlocks(readFileSync(file, "utf8"));
+
+    if (flags.has("json")) {
+        process.stdout.write(`${JSON.stringify({ file, blocks }, null, 2)}\n`);
+        return;
+    }
+
+    const rows = blocks.map(
+        (b) => `  ${b.name}  L${b.start}-L${b.end}  sha256=${b.sha256.slice(0, 16)}  -> ${b.target ?? "(no target)"}`
+    );
+    process.stdout.write(`${file}\n${rows.join("\n") || "  (no @arena-block markers)"}\n`);
 }
 
 function cmdStatus(flags: Map<string, string>): void {
@@ -1619,12 +1808,14 @@ function cmdUsage(flags: Map<string, string>): void {
 
 if (import.meta.main) {
     const { command, flags } = parseArgs(process.argv.slice(2));
-    const commands: Record<string, (f: Map<string, string>) => void> = {
+    const commands: Record<string, (f: Map<string, string>) => void | Promise<void>> = {
         init: cmdInit,
         track: cmdTrack,
         advise: cmdAdvise,
         snapshot: cmdSnapshot,
         status: cmdStatus,
+        wait: cmdWait,
+        blocks: cmdBlocks,
         usage: cmdUsage,
     };
     const run = commands[command];
@@ -1633,5 +1824,5 @@ if (import.meta.main) {
         fail(USAGE);
     }
 
-    run(flags);
+    await run(flags);
 }

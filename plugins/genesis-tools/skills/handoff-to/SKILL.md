@@ -1,6 +1,6 @@
 ---
 name: handoff-to
-description: Offload work to another model or agent, and pick which one (Codex/GPT-6 Astra, Sol and Luna, grok, sonnet, opus, fable). Triggers on "give this to codex", "let codex implement this", "run codex on this", "codex subagent", "tools codex", "give this to grok", "run grok on this", "offload this", "hand this off", "second opinion from GPT", "second opinion from grok", "parallelize this across models", "which model should do X" — and use it proactively whenever a bounded, well-specified task should go to a worker while this session reviews.
+description: Offload work to another model or agent, and pick which one (Codex/GPT-6.3 Astra, GPT-6.2 Sol and Luna, grok, sonnet, opus, fable). Triggers on "give this to codex", "let codex implement this", "run codex on this", "codex subagent", "tools codex", "give this to grok", "run grok on this", "offload this", "hand this off", "second opinion from GPT", "second opinion from grok", "parallelize this across models", "which model should do X" — and use it proactively whenever a bounded, well-specified task should go to a worker while this session reviews.
 ---
 
 # handoff-to — pick the worker, then dispatch
@@ -9,7 +9,7 @@ This file answers two questions: **who does it**, and **is it ready to leave**. 
 
 | Worker | Dispatch via |
 |---|---|
-| Codex / GPT-6 Astra, Sol, Luna | Read `references/codex.md` — **mandatory**; never hand-roll `tools codex` or `codex exec` from memory |
+| Codex / GPT-6.3 Astra, GPT-6.2 Sol, Luna | Read `references/codex.md` — **mandatory**; never hand-roll `tools codex` or `codex exec` from memory |
 | Grok / grok-4.x | Read `references/grok.md` — never hand-roll a bare `grok -p` (isolation and safety flags are non-obvious) |
 | sonnet / opus / fable executed inside Claude Code | `Agent` with `model:`, or `Workflow` for fan-out — **the default when Claude Code is the host** |
 | Claude executed from Codex, on a **different account**, or as headless `claude -p` | Read `references/claude.md` — a native Codex GPT subagent may drive `tools claude worker`, but `spawn_agent` itself does not select a Claude model |
@@ -25,11 +25,9 @@ Higher = better. **Cost** = what is actually paid (not list price). **Intelligen
 | model | cost | intelligence | taste |
 |---|---|---|---|
 | fable-5-2 | 3 | 10 | 9 |
-| gpt-6.2-astra | 4 | 9 | 7 |
-| gpt-6-astra | 2 | 9 | 7 |
+| gpt-6.3-astra | 4 | 9 | 7 |
 | opus-5-5 | 5 | 9 | 9 |
 | gpt-6.2-sol | 9 | 8 | 7 |
-| gpt-6.1-sol | 9 | 8 | 7 |
 | sonnet-5-5 | 7 | 8 | 8 |
 | gpt-6.1-terra | 10 | 7 | 6 |
 | gpt-6-luna | 10 | 7 | 5 |
@@ -43,7 +41,12 @@ Higher = better. **Cost** = what is actually paid (not list price). **Intelligen
 <!-- updated 2026-11-10 03:51: fable-5-2 replaces fable-5-1 (released 2026-11-09, $8/$40, about 30% faster output) -->
 <!-- updated 2026-11-20 18:12: gpt-6.2-astra and gpt-6.2-sol added from launch data (released 2026-11-17); fable-5-2 and opus-5-5 checked against fable-5-2's own launch data, scores unchanged -->
 
-List prices per MTok (input/output), from the vendor pages on 2026-10-13: gpt-6-astra
+<!-- updated 2026-12-16 05:50: Astra 6.3 and Sol 6.2 are the current Codex family aliases -->
+[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) keeps GPT-6.2 Astra's
+$8 input, $0.40 cached input and $40 output per million tokens. Its ranking carries forward the prior
+Astra scores provisionally. The measurements below describe the versions they name.
+
+Historical list prices per MTok (input/output) include gpt-6-astra
 $10/$50, fable-5-2 $8/$40 (2026-11-10; fast mode $16/$80), opus-5-5 $4/$20, gpt-6.1-sol $2/$10, sonnet-5-5 $2/$10, gpt-6-luna $0.10/$0.50,
 haiku-5-5 $0.10/$0.50 (5x for a prompt over 100K tokens), grok-4.7 $2/$6. Sonnet 5.5 cache reads cost
 $0.10 since 2026-10-07, half the earlier $0.20.
@@ -101,11 +104,11 @@ How to apply:
 
 - Defaults, not limits. Standing permission to override: if a cheaper model's output misses the bar, rerun with a smarter one without asking. **Judge the output, not the price tag. Escalating costs less than shipping mediocre work.**
 - Cost is a tie-breaker only. When axes conflict for anything that ships: intelligence > taste > cost.
-- Codex mechanical work and bounded exploration use Luna, and implementation requiring judgment uses GPT-6.1 Sol (`gpt-6.1-sol`, the `sol` alias). Do not pick `gpt-6-sol`: 6.1 Sol is stronger at the same list price and cheaper on cached input. Use Astra for the difficult cases described below.
+- Codex mechanical work and bounded exploration use Luna, and implementation requiring judgment uses GPT-6.2 Sol (`gpt-6.2-sol`, the `sol` alias). Use GPT-6.3 Astra (`gpt-6.3-astra`, the `astra` alias) for the difficult cases described below.
 - Anything user-facing (UI, copy, API design) needs taste ≥ 7.
-- Claude plan/implementation reviews: opus-5-5 by default, fable-5-2 when the problem needs the deepest reasoning. Codex code-review workers use gpt-6.1-sol unless the user requests another model. For a cheaper Claude worker, use sonnet-5-5.
+- Claude plan/implementation reviews: opus-5-5 by default, fable-5-2 when the problem needs the deepest reasoning. Codex code-review workers use gpt-6.2-sol unless the user requests another model. For a cheaper Claude worker, use sonnet-5-5.
 - Never Haiku 4.5 for work that ships (thin wrapper/relay agents are fine). Haiku 5.5 beats gpt-6-luna on Anthropic's launch benchmarks (Terminal-Bench 4.0 39.2% against 16.4%, OSWorld 2.1 72.4% against 48.9%), so it fits the same mechanical and exploration work Luna does; not design or user-facing work.
-- GPT-6 Astra, Sol and Luna use native Codex collaboration when exposed by the host, or the Codex CLI otherwise. Codex native run aliases include Astra, Sol, Terra (`gpt-6.1-terra`) and Luna; see its reference for named-account launch. Grok supports subscription and explicit API-key worker auth as described in its reference. Claude models use Claude Code's `Agent`/`Workflow`, or the separate process in `references/claude.md`. A native Codex GPT subagent can drive that process, but remains the driver rather than the Claude execution model.
+- GPT-6.3 Astra, GPT-6.2 Sol and Luna use native Codex collaboration when exposed by the host, or the Codex CLI otherwise. Codex native run aliases include Astra, Sol, Terra (`gpt-6.1-terra`) and Luna; see its reference for named-account launch. Grok supports subscription and explicit API-key worker auth as described in its reference. Claude models use Claude Code's `Agent`/`Workflow`, or the separate process in `references/claude.md`. A native Codex GPT subagent can drive that process, but remains the driver rather than the Claude execution model.
 - **Spreading load across Claude accounts is a billing decision, not a quality one.** `references/claude.md` changes who pays; it does not change how good the model is. Pick the model first from this table, then decide which account runs it.
 - Grok's niche: cheap parallel second opinions and bounded fix-it work in a scratch dir or worktree. Its harness has no mid-turn approvals, so route work needing supervised writes in a live checkout to Codex instead.
 
@@ -119,11 +122,11 @@ Set a model explicitly; an Astra parent should not make every worker Astra.
 | Mechanical extraction, formatting, simple lookups, or a fully specified small edit | `gpt-6-luna` | low |
 | Bounded repository exploration, tracing an established call path, or gathering evidence | `gpt-6-luna` | medium |
 | Visual reasoning, computer use, form filling, or drafting internal text (not user-facing copy: taste 6 is below the gate of 7) | `gpt-6.1-terra` | medium |
-| Normal implementation and reproducible debugging | `gpt-6.1-sol` | medium |
-| Code review of a PR or branch | `gpt-6.1-sol` | `--mode review --base <ref>`: high up to 15 files and 800 lines, xhigh above |
-| Difficult cross-system reasoning, ambiguous failures, or an evidence-backed escalation | `gpt-6-astra` | high |
+| Normal implementation and reproducible debugging | `gpt-6.2-sol` | medium |
+| Code review of a PR or branch | `gpt-6.2-sol` | `--mode review --base <ref>`: high up to 15 files and 800 lines, xhigh above |
+| Difficult cross-system reasoning, ambiguous failures, or an evidence-backed escalation | `gpt-6.3-astra` | high |
 
-`gpt-6.1-sol` accepts `low` to `max` effort only; `none` and `minimal` return an error, as on Astra.
+`gpt-6.2-sol` accepts `low` to `max` effort only; `none` and `minimal` return an error, as on Astra.
 
 **Effort is the review's depth: spawn every Codex review with `--mode review --base <ref>`.** Measured on
 2026-10-22 with nine Sol reviews at `medium`: 1 to 4 minutes each, 8 to 26 tool calls, and 358 to 2,399

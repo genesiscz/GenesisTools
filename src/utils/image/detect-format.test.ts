@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { detectImageFormat } from "./detect-format";
+import { encodeWebp, isWebpOfSize, WEBP_LOWEST_QUALITY } from "./webp";
 
 function bytes(...values: number[]): Buffer {
     return Buffer.from(values);
@@ -48,5 +49,60 @@ describe("detectImageFormat", () => {
 
     test("a buffer too short to carry any signature is no image either", () => {
         expect(detectImageFormat(bytes(1, 2, 3))).toBeNull();
+    });
+});
+
+describe("encodeWebp", () => {
+    /** A cwebp whose file grows by 1,000 bytes for each step of quality. */
+    const bytesAt = async ({ quality }: { quality: number }): Promise<Uint8Array> => new Uint8Array(quality * 1000);
+
+    test("the asked quality in one run when its file fits", async () => {
+        const qualities: number[] = [];
+
+        const encoded = await encodeWebp({
+            source: "frame.jpg",
+            quality: 80,
+            maxBytes: 200_000,
+            run: async (input) => {
+                qualities.push(input.quality);
+                return bytesAt(input);
+            },
+        });
+
+        expect(encoded).toMatchObject({ quality: 80, over: false, encodes: 1 });
+        expect(qualities).toEqual([80]);
+    });
+
+    test("the highest quality whose file fits when the asked one is over the ceiling", async () => {
+        const encoded = await encodeWebp({ source: "frame.jpg", quality: 80, maxBytes: 43_500, run: bytesAt });
+
+        expect(encoded).toMatchObject({ quality: 43, over: false });
+        expect(encoded.data.length).toBe(43_000);
+    });
+
+    test("the lowest quality, marked over, when no quality fits", async () => {
+        const encoded = await encodeWebp({ source: "frame.jpg", quality: 80, maxBytes: 5_000, run: bytesAt });
+
+        expect(encoded).toMatchObject({ quality: WEBP_LOWEST_QUALITY, over: true, encodes: 2 });
+    });
+});
+
+describe("isWebpOfSize", () => {
+    test("a whole WebP of exactly that size in pixels, and nothing else", () => {
+        const webp = Buffer.alloc(30);
+        webp.write("RIFF", 0, "ascii");
+        webp.writeUInt32LE(22, 4);
+        webp.write("WEBP", 8, "ascii");
+        webp.write("VP8X", 12, "ascii");
+        webp.writeUInt32LE(10, 16);
+        webp.writeUIntLE(2879, 24, 3);
+        webp.writeUIntLE(1860, 27, 3);
+
+        expect(isWebpOfSize(webp, { width: 2880, height: 1861 })).toBe(true);
+        expect(isWebpOfSize(webp, { width: 2560, height: 1861 })).toBe(false);
+        expect(isWebpOfSize(webp.subarray(0, 24), { width: 2880, height: 1861 })).toBe(false);
+        expect(isWebpOfSize(bytes(0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0), { width: 1, height: 1 })).toBe(
+            false
+        );
     });
 });

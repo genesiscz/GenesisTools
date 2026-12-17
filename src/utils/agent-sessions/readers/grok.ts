@@ -6,7 +6,8 @@ import { readJsonlBackward, readJsonlTurnBoundary } from "@genesiscz/utils/agent
 import { readJsonlForward } from "@genesiscz/utils/agent-sessions/read-forward";
 import type { JsonRecord, JsonValue } from "@genesiscz/utils/agent-sessions/source-scan";
 import { asRecord, blocksMetadata, scanJsonlRecords } from "@genesiscz/utils/agent-sessions/source-scan";
-import { isWrapperUserText } from "@genesiscz/utils/agent-sessions/user-text";
+import { ownSessionText } from "@genesiscz/utils/agent-sessions/user-text";
+import { withoutDelegationLabel } from "@genesiscz/utils/ai/transcripts/prompt-parts";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { profiler } from "@genesiscz/utils/profile";
@@ -19,6 +20,7 @@ import type {
     HistoryReadOptions,
     HistoryRecordRead,
     HistorySourceRecord,
+    LastPromptRead,
     NativeHistoryEntry,
     NativeSessionSource,
     NativeSourceIssue,
@@ -31,6 +33,7 @@ import { grokCurrentModel } from "./grok-model";
 import { grokSessionTitleOf, grokSummaryOf } from "./grok-title";
 import { grokToolCalls } from "./grok-tool-calls";
 import { anchorRecord, anchorStrings, historyEntryBuilder, type ToolContext } from "./history-entry";
+import { type PromptDialect, type PromptRow, readLastPrompt, rowTime } from "./session-prompt";
 
 const USER_QUERY_RE = /<user_query>\s*([\s\S]*?)\s*<\/user_query>/i;
 
@@ -138,17 +141,53 @@ export function extractGrokUserQueriesFromRecord(row: JsonRecord): string[] {
     for (const blob of textBlocks(row.content)) {
         const wrapped = blob.match(USER_QUERY_RE)?.[1]?.trim();
         if (wrapped) {
-            values.push(wrapped);
+            // A query is what the user sent, so only the label of a task delegated through T3 goes.
+            const task = withoutDelegationLabel(wrapped).trim();
+
+            if (task) {
+                values.push(task);
+            }
+
             continue;
         }
-        const text = blob.trim();
+        const text = ownSessionText(blob.trim());
 
-        if (!text || isWrapperUserText(text)) {
+        if (!text) {
             continue;
         }
         values.push(text);
     }
     return values;
+}
+
+/**
+ * What one Grok chat row says about the last prompt. A `user` row with no `synthetic_reason` is what the user sent:
+ * Grok marks every row it wrote itself with one (seen on this Mac on 2026-12-17: `system_reminder`,
+ * `notification_drain`, `project_instructions`, `compaction_meta`, `task_completed`, `stop_hook_feedback`,
+ * `subagent_completed`, `goal_summary`), and `compaction_meta` rows hold the summary that replaces the conversation
+ * after a compaction. The `<user_query>` wrapper goes and a wrapper-only text is skipped
+ * (`extractGrokUserQueriesFromRecord`). Grok's chat rows carry no time, so `at` is null unless a row names one.
+ */
+function grokPromptRow(line: string): PromptRow | undefined {
+    let value: JsonValue;
+
+    try {
+        value = SafeJSON.parse(line, { strict: true });
+    } catch {
+        // A row cut by the read or still being written: it is no part of the answer.
+        return undefined;
+    }
+
+    const row = asRecord(value);
+    const queries = row.synthetic_reason === undefined ? extractGrokUserQueriesFromRecord(row) : [];
+    return { at: rowTime(row.timestamp), typed: queries.at(-1) ?? null };
+}
+
+const GROK_PROMPT: PromptDialect = { row: grokPromptRow, timedRows: false };
+
+/** Grok's `lastPrompt`: {@link grokPromptRow} over the chat history's tail; the clock is null, as its rows carry none. */
+export function grokLastPrompt(transcriptPath: string): LastPromptRead {
+    return readLastPrompt(transcriptPath, GROK_PROMPT);
 }
 
 function stringifyValue(value: JsonValue | undefined): string {
@@ -776,7 +815,9 @@ export function createGrokHistoryOperations(): GrokHistoryOperations {
         // 5: `lastTimestamp` is capped at the last turn-file write. The bump makes every indexed session read once
         // more; an unchanged file is otherwise never read again and kept the old, too-recent activity time.
         // 6: only the summary stamp is capped; a chat row's timestamp raises the result uncapped.
-        parserVersion: "6",
+        // 7: the first prompt skips T3 Code's notices and keeps a task delegated through T3 without T3's label, so a
+        // session's title is read again under that filter.
+        parserVersion: "7",
         readMetadata: readGrokMetadata,
         scan: scanGrokRecords,
         readRecords: readGrokRecords,
@@ -787,6 +828,7 @@ export function createGrokHistoryOperations(): GrokHistoryOperations {
         continuedIn: async () => undefined,
         // Grok's chat history rows name no model: the session's model is `summary.json` `current_model_id`.
         currentModel: grokCurrentModel,
+        lastPrompt: grokLastPrompt,
         readToolCalls: grokToolCalls,
         scanInsights: null,
         rowAnchors: grokRowAnchors,

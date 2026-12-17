@@ -63,8 +63,30 @@ marked.use({
     },
 });
 
-export function renderMarkdown(md: string): string {
-    return marked.parse(md, { async: false });
+export interface RenderMarkdownOptions {
+    /**
+     * Moves every heading this many levels down, at most to h6: with 2, a "#" heading renders as an h3. A host whose
+     * own headings frame the text (a page title in an h1, its parts in h2) passes it, so the text's headings sit below
+     * them in the outline a screen reader walks.
+     */
+    headingOffset?: number;
+}
+
+/** A heading tag as marked writes it; raw HTML in the source is escaped above, so no other heading tag reaches here. */
+const HEADING_TAG = /<(\/?)h([1-6])>/g;
+
+export function renderMarkdown(md: string, options: RenderMarkdownOptions = {}): string {
+    const html = marked.parse(md, { async: false });
+    const offset = options.headingOffset ?? 0;
+
+    if (offset === 0) {
+        return html;
+    }
+
+    return html.replace(
+        HEADING_TAG,
+        (_tag: string, close: string, level: string) => `<${close}h${Math.min(6, Number(level) + offset)}>`
+    );
 }
 
 export interface MarkdownProps {
@@ -72,10 +94,12 @@ export interface MarkdownProps {
     /** Styling hook — the component ships no styles; theme via a prose class (e.g. `yt-md`). */
     className?: string;
     onClick?: React.MouseEventHandler<HTMLDivElement>;
+    /** See {@link RenderMarkdownOptions.headingOffset}. */
+    headingOffset?: number;
 }
 
-export const Markdown = memo(function Markdown({ md, className, onClick }: MarkdownProps) {
-    const html = useMemo(() => renderMarkdown(md), [md]);
+export const Markdown = memo(function Markdown({ md, className, onClick, headingOffset }: MarkdownProps) {
+    const html = useMemo(() => renderMarkdown(md, { headingOffset }), [md, headingOffset]);
     // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized above — raw HTML escaped, hrefs protocol-filtered
     return <div className={className} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />;
 });

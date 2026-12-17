@@ -274,6 +274,15 @@ describe("snapshot and restore", () => {
     });
 });
 
+async function pixelsOf(bytes: Buffer): Promise<number[]> {
+    const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+    const image = await loadImage(bytes);
+    const canvas = createCanvas(image.width, image.height);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    return [image.width, image.height, ...ctx.getImageData(0, 0, image.width, image.height).data];
+}
+
 describe("draw and compare-screenshot", () => {
     const a = join(dir, "a.png");
     const same = join(dir, "same.png");
@@ -311,6 +320,144 @@ describe("draw and compare-screenshot", () => {
         expect(run.code).toBe(0);
         expect(await Bun.file(output).exists()).toBe(true);
         expect(await Bun.file(a).bytes()).toEqual(before);
+    });
+
+    const drawJson = (run: { stdout: string[] }) => SafeJSON.parse(run.stdout[0] ?? "{}");
+    const highlightAt = (rect: { x: number; y: number; w: number; h: number }) =>
+        SafeJSON.stringify([{ kind: "highlight", rect }]);
+
+    test("draw: a rect that ends exactly on the image edge draws with no warning", async () => {
+        const run = await runCli(registerDrawCommand, [
+            "draw",
+            a,
+            "--annotate",
+            highlightAt({ x: 30, y: 30, w: 10, h: 10 }),
+            "--out",
+            join(dir, "edge.png"),
+            "--json",
+        ]);
+
+        expect(run.code).toBe(0);
+        expect(drawJson(run).warnings).toEqual([]);
+    });
+
+    test("draw: a rect past an edge is drawn clipped and warns with its index and the side", async () => {
+        const run = await runCli(registerDrawCommand, [
+            "draw",
+            a,
+            "--annotate",
+            SafeJSON.stringify([
+                { kind: "box", rect: { x: 2, y: 2, w: 10, h: 10 } },
+                { kind: "ellipse", rect: { x: 31, y: 35, w: 10, h: 10 } },
+            ]),
+            "--out",
+            join(dir, "overflow.png"),
+            "--json",
+        ]);
+        const warnings: string[] = drawJson(run).warnings;
+
+        expect(run.code).toBe(0);
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain("annotations[1] (ellipse)");
+        expect(warnings[0]).toContain("right edge by 1 px");
+        expect(warnings[0]).toContain("bottom edge by 5 px");
+    });
+
+    test("draw: a rect wholly outside the image fails with exit 1, names it, and writes no file", async () => {
+        const output = join(dir, "off.png");
+        const run = await runCli(registerDrawCommand, [
+            "draw",
+            a,
+            "--annotate",
+            highlightAt({ x: 400, y: 10, w: 60, h: 10 }),
+            "--out",
+            output,
+            "--json",
+        ]);
+
+        expect(run.code).toBe(1);
+        expect(run.errors.join("\n")).toContain("annotations[0] (highlight)");
+        expect(run.errors.join("\n")).toContain("outside the 40x40 image");
+        expect(await Bun.file(output).exists()).toBe(false);
+    });
+
+    test("draw: --out with .webp writes a lossless WebP of the same size", async () => {
+        const output = join(dir, "drawn.webp");
+        const png = join(dir, "drawn-same.png");
+        const plan = highlightAt({ x: 5, y: 5, w: 20, h: 20 });
+        const run = await runCli(registerDrawCommand, ["draw", a, "--annotate", plan, "--out", output, "--json"]);
+        await runCli(registerDrawCommand, ["draw", a, "--annotate", plan, "--out", png, "--json"]);
+        const bytes = Buffer.from(await Bun.file(output).bytes());
+
+        expect(run.code).toBe(0);
+        expect(drawJson(run).format).toBe("webp");
+        expect(bytes.subarray(0, 4).toString("latin1")).toBe("RIFF");
+        expect(bytes.subarray(8, 12).toString("latin1")).toBe("WEBP");
+        expect(await pixelsOf(bytes)).toEqual(await pixelsOf(Buffer.from(await Bun.file(png).bytes())));
+    });
+
+    test("draw: a plan's output field with .webp writes WebP too", async () => {
+        const output = join(dir, "from-plan.webp");
+        const run = await runCli(registerDrawCommand, [
+            "draw",
+            a,
+            "--annotate",
+            SafeJSON.stringify({ annotations: [{ kind: "box", rect: { x: 2, y: 2, w: 10, h: 10 } }], output }),
+            "--json",
+        ]);
+        const bytes = Buffer.from(await Bun.file(output).bytes());
+
+        expect(run.code).toBe(0);
+        expect(bytes.subarray(8, 12).toString("latin1")).toBe("WEBP");
+    });
+
+    test("draw: an output extension it cannot encode is refused before anything is written", async () => {
+        const output = join(dir, "drawn.jpg");
+        const run = await runCli(registerDrawCommand, [
+            "draw",
+            a,
+            "--annotate",
+            highlightAt({ x: 5, y: 5, w: 10, h: 10 }),
+            "--out",
+            output,
+        ]);
+
+        expect(run.code).toBe(1);
+        expect(run.errors.join("\n")).toContain(".jpg");
+        expect(await Bun.file(output).exists()).toBe(false);
+    });
+
+    test("draw: --in-place on a file it cannot encode leaves the input byte-identical", async () => {
+        const input = join(dir, "in-place.bmp");
+        await Bun.write(input, await Bun.file(a).bytes());
+        const before = await Bun.file(input).bytes();
+        const run = await runCli(registerDrawCommand, [
+            "draw",
+            input,
+            "--annotate",
+            highlightAt({ x: 5, y: 5, w: 10, h: 10 }),
+            "--in-place",
+        ]);
+
+        expect(run.code).toBe(1);
+        expect(await Bun.file(input).bytes()).toEqual(before);
+    });
+
+    test("draw: --in-place on a .png stays PNG", async () => {
+        const input = join(dir, "in-place.png");
+        await Bun.write(input, await Bun.file(a).bytes());
+        const run = await runCli(registerDrawCommand, [
+            "draw",
+            input,
+            "--annotate",
+            highlightAt({ x: 5, y: 5, w: 10, h: 10 }),
+            "--in-place",
+            "--json",
+        ]);
+        const bytes = Buffer.from(await Bun.file(input).bytes());
+
+        expect(run.code).toBe(0);
+        expect(bytes.subarray(1, 4).toString("latin1")).toBe("PNG");
     });
 
     test("--max-mismatch gates exit 1 over the limit and 0 within it", async () => {

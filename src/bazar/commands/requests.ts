@@ -1,5 +1,6 @@
 import { localTime, openReader, parseCount } from "@app/bazar/commands/shared";
 import { readRequestFile, requestStatusLabel } from "@app/bazar/lib/pipeline/request-log";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { requireDuration } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { escapeTerminalControls } from "@genesiscz/utils/string";
@@ -106,7 +107,7 @@ export function registerRequestCommands(program: Command): void {
                     }
 
                     out.println(table.toString());
-                    out.println("Full request and response: tools bazar requests show <id>");
+                    out.println(`Full request and response: ${toolCommand("bazar requests show")} <id>`);
                 } finally {
                     db.close();
                 }

@@ -11019,7 +11019,7 @@ One inbox item of a session: a decision, a form, an answer or a result. It is `I
 - `formItems: [WidgetFormItem]?`: form questions (`id`, `promptMarkdown`, optional `choices` of `WidgetFormChoice(id, label)`, and the flags `allowMultiple`, `allowFreeText`, `allowFileTags`, `allowImagePaste`, `required`).
 - `formAnswers: [String: WidgetFormAnswer]?`: answers by item id (`itemId`, `freeText`, `selectedChoices`, `fileTags`, `mediaContext`).
 - `attachments: [WidgetImageReference]`: images (`id`, `path`, `name`, `width`, `height`, `label`, and `comparison` with `group` and `role`).
-- `refs: [WidgetReference]`: typed references (`type`, `value`).
+- `refs: [WidgetReference]`: typed references (`type`, `value`) with the target the hub found (`shownRefs` in `src/question/lib/ref-links.ts`): `link` (a web page, or the hub at a commit) or `path` and `line` (a file or plan on this Mac). `target` reads them; a ref with neither is drawn as text.
 - `read: Bool`, `entryId: String?`: read state and the transcript entry id.
 - `sourceContext: WidgetSourceContext?`, `transcriptAnchor: WidgetTranscriptAnchor?`: where the card came from (session, agent, project, repo, branch, commit, worktree) and where it sits in the transcript.
 - `needsAnswer: Bool`: true for an open or drafted decision and for a pending form.

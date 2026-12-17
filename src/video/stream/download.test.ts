@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { downloadStream, SegmentQueue } from "./download";
+import { downloadStream, readState, SegmentQueue } from "./download";
 import { headersFor } from "./source";
 
 /** A stream of five 1-second segments; each segment's body is its own number repeated, so the output is checkable. */
@@ -40,6 +40,22 @@ const server = Bun.serve({
     port: 0,
     async fetch(request) {
         const path = new URL(request.url).pathname;
+
+        if (path === "/split/master.m3u8" || path === "/split2/master.m3u8") {
+            return new Response(
+                [
+                    "#EXTM3U",
+                    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Main",DEFAULT=YES,URI="audio.m3u8"',
+                    '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720,AUDIO="a"',
+                    "video.m3u8",
+                    "",
+                ].join("\n")
+            );
+        }
+
+        if (/^\/split2?\/(video|audio)\.m3u8$/.test(path)) {
+            return new Response(playlist(SEGMENTS, true));
+        }
 
         if (path === "/live/media.m3u8") {
             fixture.playlistReads++;
@@ -127,6 +143,68 @@ function expected(): Buffer {
 }
 
 describe("downloadStream", () => {
+    it("downloads a separate audio playlist beside the video and joins both into the output", async () => {
+        reset();
+        const dir = mkdtempSync(join(tmpdir(), "stream-split-"));
+        const output = join(dir, "out.mp4");
+        const joined: { video: string; audio: string; output: string }[] = [];
+        const trashed: string[] = [];
+        const result = await downloadStream({
+            output,
+            source: { playlistUrl: `http://localhost:${server.port}/split/master.m3u8`, headers: {} },
+            concurrency: 3,
+            idleTimeoutMs: 10_000,
+            retryDelayMs: 1,
+            pollIntervalMs: 20,
+            discardParts: (partsDir) => {
+                trashed.push(partsDir);
+                return "batch-split";
+            },
+            joinTracks: async ({ video, audio, output: target }) => {
+                joined.push({ video, audio, output: target });
+            },
+            backfill: false,
+            stitchOnly: false,
+            signal: new AbortController().signal,
+        });
+
+        expect(result.output).toBe(output);
+        expect(result.ended).toBe(true);
+        expect(result.failed).toEqual([]);
+        expect(joined).toEqual([
+            { video: join(`${output}.parts`, "video.ts"), audio: join(`${output}.parts`, "audio.ts"), output },
+        ]);
+        for (const track of ["video.ts", "audio.ts"]) {
+            expect(Buffer.compare(readFileSync(join(`${output}.parts`, track)), expected())).toBe(0);
+        }
+        expect(trashed).toEqual([`${output}.parts`]);
+        expect(result.partsTrashBatch).toBe("batch-split");
+    });
+
+    it("keeps the saved source when the tracks refuse a new stream, so a resume without a source still works", async () => {
+        reset();
+        const dir = mkdtempSync(join(tmpdir(), "stream-split-"));
+        const output = join(dir, "out.mp4");
+        const split = (master: string) =>
+            downloadStream({
+                output,
+                source: { playlistUrl: `http://localhost:${server.port}/${master}/master.m3u8`, headers: {} },
+                concurrency: 3,
+                idleTimeoutMs: 10_000,
+                retryDelayMs: 1,
+                pollIntervalMs: 20,
+                keepParts: true,
+                joinTracks: async () => {},
+                backfill: false,
+                stitchOnly: false,
+                signal: new AbortController().signal,
+            });
+
+        await split("split");
+        await expect(split("split2")).rejects.toThrow("holds another stream");
+        expect((await readState(`${output}.parts`))?.source.playlistUrl).toEndWith("/split/master.m3u8");
+    });
+
     it("downloads a finished stream and stitches the segments in order", async () => {
         reset();
         const output = join(mkdtempSync(join(tmpdir(), "stream-dl-")), "talk.ts");

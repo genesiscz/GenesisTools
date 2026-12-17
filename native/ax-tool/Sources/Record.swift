@@ -59,6 +59,9 @@ struct RecordOptions {
     let maxMb: Double?
     /// `--control-stdin`: JSON-line commands on stdin, JSON-line events on stderr.
     let controlStdin: Bool
+    /// `--until-stop`: the run ends on a `stop` command, not at `--duration`, and `rotate` cuts it into pieces on one
+    /// stream (`untilStopRefusal`).
+    let untilStop: Bool
     /// `--keep-overlays`: a display or area recording keeps the windows of screen dimmers (HazeOver and the like),
     /// which it leaves out by default (`DimmingOverlayRule`).
     let keepOverlays: Bool
@@ -138,6 +141,12 @@ private func recordOptions(startWarnings: [String]) -> RecordOptions {
     let controlStdin = CommandLine.arguments.contains("--control-stdin")
     if controlStdin && mode == "isolated" {
         errorExit("--control-stdin applies to screen, window and region mode", code: "invalid-argument")
+    }
+    let untilStop = CommandLine.arguments.contains("--until-stop")
+    if untilStop, let refusal = untilStopRefusal(controlStdin: controlStdin, mode: mode,
+                                                 movie: argValue("--video-out") != nil,
+                                                 cursorTrack: argValue("--cursor-track") != nil) {
+        errorExit(refusal, code: "invalid-argument")
     }
     var audioSources: [CaptureAudioSource] = []
     if let raw = argValue("--audio") {
@@ -220,6 +229,7 @@ private func recordOptions(startWarnings: [String]) -> RecordOptions {
         heartbeatSec: number("--heartbeat-sec", default: 0, min: 0, max: 3600),
         maxMb: optionalNumber("--max-mb", min: 0.01, max: 1_000_000),
         controlStdin: controlStdin,
+        untilStop: untilStop,
         keepOverlays: CommandLine.arguments.contains("--keep-overlays"),
         frameSource: frameSource,
         audioSources: audioSources,
@@ -496,9 +506,16 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     /// `pause`: frames are counted but neither sampled, kept nor written to the movie.
     private var paused = false
     let stopped = DispatchSemaphore(value: 0)
+    /// The open piece's folder: `--out`, then the folder of each rotate (`--until-stop`). On `queue`.
+    private var outDir: String
+    /// The run's first frame, which a rotate does not move: the frame-rate policy's clock (`streamMs`).
+    private var streamStart: CMTime?
+    /// The events of a piece a rotate opened, held until the closed piece's `piece` event is out; nil while none wait.
+    private var heldEvents: [[String: Any]]?
 
     init(options: RecordOptions, configuration: SCStreamConfiguration, displayID: CGDirectDisplayID? = nil) {
         self.options = options
+        self.outDir = options.outDir
         self.configuration = configuration
         self.policy = KeepPolicy(thresholdPercent: options.threshold, maxFrames: options.maxFrames,
                                  maxBytes: maxBytes(megabytes: options.maxMb))
@@ -540,7 +557,7 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         latestBuffer = nil
         displaySwitches += 1
         policy.restart(reason: "display-switch")
-        CaptureEvents.emit(event)
+        emit(event)
     }
 
     /// A new output size, set on the frame queue that also changes the frame rate. The caller hands the returned
@@ -769,6 +786,9 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     func consume(_ pixelBuffer: CVPixelBuffer, timestamp: CMTime) {
         if firstTimestamp == nil {
             firstTimestamp = timestamp
+            if streamStart == nil {
+                streamStart = timestamp
+            }
             movieStartLock.lock()
             movieStartTime = timestamp
             movieStartLock.unlock()
@@ -800,7 +820,7 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let timestampMs = elapsedMs(timestamp)
         var candidate = policy
         let decision = candidate.consider(signature)
-        if let fps = rate.observe(kept: decision.moved, atMs: timestampMs) {
+        if let fps = rate.observe(kept: decision.moved, atMs: streamMs(timestamp)) {
             applyRate(fps)
         }
 
@@ -832,7 +852,7 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         reservedFrames += 1
         let index = reservedFrames
         let file = String(format: "keep-%04d.png", index)
-        let url = URL(fileURLWithPath: options.outDir).appendingPathComponent(file)
+        let url = URL(fileURLWithPath: outDir).appendingPathComponent(file)
         let frame = KeptFrame(index: index, file: file, timestampMs: timestampMs, changePercent: decision.changePercent,
                               reason: decision.reason, displayID: currentDisplayID, focusedDisplayID: focusedDisplayID,
                               motionBoxes: decision.motionBoxes)
@@ -862,7 +882,7 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
                 event["displayId"] = id
             }
             if let id = frame.focusedDisplayID { event["focusedDisplayId"] = id }
-            CaptureEvents.emit(event)
+            emit(event)
             if let maxMb = options.maxMb, policy.capReached, policy.keptCount < policy.maxFrames, !byteCapWarned {
                 byteCapWarned = true
                 warnings.append("--max-mb \(maxMb) reached after \(kept.count) frames; later frames were measured, not kept")
@@ -893,6 +913,100 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
                 warnings.append("\(encoderBehind) changed frames were not saved as PNG because the encoder fell behind")
             }
         }
+    }
+
+    /// What one piece kept: its frames, counters and warnings, and its time 0.
+    struct PieceTally {
+        let outDir: String
+        let kept: [KeptFrame]
+        let captured: Int
+        let writtenFrames: Int
+        let bytesWritten: Int
+        let displaySwitches: Int
+        let heartbeatFrames: Int
+        let warnings: [String]
+        /// The host time of the piece's time 0; nil before the run's first frame.
+        let origin: CMTime?
+        let firstFrameEpochMs: Double?
+    }
+
+    /// On `queue`.
+    private func currentTally() -> PieceTally {
+        PieceTally(outDir: outDir, kept: kept, captured: captured, writtenFrames: writtenFrames,
+                   bytesWritten: policy.bytesWritten, displaySwitches: displaySwitches, heartbeatFrames: heartbeatFrames,
+                   warnings: warnings, origin: firstTimestamp, firstFrameEpochMs: firstFrameEpoch)
+    }
+
+    /// The open piece as it stands. At the end of a run, read it after `drainFrames` and `finishVideo`.
+    var tally: PieceTally { queue.sync { currentTally() } }
+
+    /// The open piece's folder.
+    var pieceDir: String { queue.sync { outDir } }
+
+    /// `--until-stop`: closes the open piece and opens the next one in `nextDir` on the same stream, between two frames
+    /// on this queue. The next piece counts its time from now, starts with `warnings`, and takes the newest frame as
+    /// its first one, because a still screen sends no new frame. Its events wait for `releaseEvents`, so a reader gets
+    /// the closed piece's `piece` event first. An until-stop run has no movie, so every PNG is written on this queue and
+    /// every frame kept so far is in the closed piece's tally.
+    func rotate(to nextDir: String, warnings next: [String]) -> PieceTally {
+        queue.sync {
+            if encoderBehind > 0 {
+                warnings.append("\(encoderBehind) changed frames were not saved as PNG because the encoder fell behind")
+            }
+            let closed = currentTally()
+            outDir = nextDir
+            kept = []
+            reservedFrames = 0
+            captured = 0
+            writtenFrames = 0
+            encoderBehind = 0
+            displaySwitches = 0
+            heartbeatFrames = 0
+            warnings = next
+            byteCapWarned = false
+            lastKeptMs = nil
+            policy = KeepPolicy(thresholdPercent: policy.thresholdPercent, maxFrames: options.maxFrames,
+                                maxBytes: maxBytes(megabytes: options.maxMb))
+            heldEvents = []
+            // Before the run's first frame there is no time to count from: the next frame sets it, as at the start.
+            guard firstTimestamp != nil else { return closed }
+            let now = CMClockGetTime(CMClockGetHostTimeClock())
+            firstTimestamp = now
+            firstFrameEpoch = Date().timeIntervalSince1970 * 1000
+            lastTimestamp = now
+            if !paused, pendingDisplay == nil, let buffer = latestBuffer, let signature = signature(of: buffer) {
+                var candidate = policy
+                let decision = candidate.consider(signature)
+                if decision.keep {
+                    keep(buffer, timestampMs: 0, decision: decision, candidate: candidate)
+                }
+            }
+            return closed
+        }
+    }
+
+    /// Sends the events the open piece held since `rotate`, after the closed piece's `piece` event.
+    func releaseEvents() {
+        queue.sync {
+            let held = heldEvents ?? []
+            heldEvents = nil
+            held.forEach(CaptureEvents.emit)
+        }
+    }
+
+    /// A frame or display event, held while a rotate's `piece` event is not out yet. On `queue`.
+    private func emit(_ event: [String: Any]) {
+        if heldEvents != nil {
+            heldEvents?.append(event)
+        } else {
+            CaptureEvents.emit(event)
+        }
+    }
+
+    /// Milliseconds since the run's first frame. A rotate restarts `elapsedMs` for the next piece, not this clock, so
+    /// the frame-rate policy's calm time does not jump back.
+    private func streamMs(_ timestamp: CMTime) -> Int {
+        Int((CMTimeGetSeconds(CMTimeSubtract(timestamp, streamStart ?? timestamp)) * 1000).rounded())
     }
 
     // Delegate callbacks are NOT bound to sampleHandlerQueue, so this runs on some other queue.
@@ -978,7 +1092,7 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     /// counts marks in movie time from this moment (src/control/lib/recording-native.ts MOVIE_START_FILE).
     private func noteMovieStart(_ at: Double) {
         guard options.videoOut != nil else { return }
-        let url = URL(fileURLWithPath: options.outDir).appendingPathComponent("movie-start.json")
+        let url = URL(fileURLWithPath: outDir).appendingPathComponent("movie-start.json")
         do {
             var status: [String: Any] = ["firstFrameEpochMs": at]
             if let currentDisplayID, let currentDisplayName {
@@ -1258,23 +1372,23 @@ func cmdCaptureScreen() {
     if let frameSourceNote {
         recorder.warn(frameSourceNote)
     }
-    // The start and a restart on another display make the same kind of feed.
-    let makeFeed: (SCContentFilter) throws -> any CaptureFeed = { filter in
-        if frameSource == .screenshot, #available(macOS 14.0, *) {
+    // The start, a restart on another display and a rotate that chose the frame source again make their feeds here.
+    let makeFeed: (SCContentFilter, FrameSource) throws -> any CaptureFeed = { filter, source in
+        if source == .screenshot, #available(macOS 14.0, *) {
             return ScreenshotFeed(filter: filter, configuration: configuration, recorder: recorder) { pace in
                 CaptureEvents.emit(["event": "screenshot-pace"].merging(pace.row) { first, _ in first })
             }
         }
         let stream = SCStream(filter: filter, configuration: configuration, delegate: recorder)
         try stream.addStreamOutput(recorder, type: .screen, sampleHandlerQueue: recorder.frameQueue)
-        if let audio {
+        if let audio = recorder.audio {
             try addAudioOutputs(audio, to: stream)
         }
         return stream
     }
     let stream: any CaptureFeed
     do {
-        stream = try makeFeed(filter)
+        stream = try makeFeed(filter, frameSource)
         recorder.stream = stream
         try awaitResult { try await stream.startCapture() }
     } catch {
@@ -1285,7 +1399,8 @@ func cmdCaptureScreen() {
     }
     recorder.startHeartbeat()
     let host = ScreenStreamHost(options: options, recorder: recorder, configuration: configuration, indicator: indicator,
-                                stream: stream, makeFeed: makeFeed, display: display, pointSize: pointSize, audio: audio)
+                                stream: stream, filter: filter, frameSource: frameSource, makeFeed: makeFeed,
+                                display: display, pointSize: pointSize, audio: audio)
     // Only a caller that passed the flag knows these fields and this event.
     let reportsFrameSource = argValue("--frame-source") != nil
     if options.controlStdin {
@@ -1332,9 +1447,10 @@ func cmdCaptureScreen() {
         if CommandLine.arguments.contains("--shortcuts") { cursorTrack?.watchShortcuts() }
         if cursorTrack == nil { recorder.warn("the cursor track \(path) could not be created") }
     }
-    // `started` only measures the run's wall time (stats.durationMs). The cursor track counts from the movie's first
+    // `piece.at` only measures the piece's wall time (stats.durationMs). The cursor track counts from the movie's first
     // frame, which came up to 0.18 s before it when the capture records audio.
-    let started = Date()
+    var piece = PieceStart(at: Date(), width: width, height: height, scale: display.scale, displayID: display.id,
+                           frameSource: frameSource, neverCapture: neverCapture)
     host.cursorTrack = cursorTrack
     if options.mode == "screen", sourceRect == nil {
         // Moved when the stream takes the new display, not on a later tick; the next row names the new point width.
@@ -1345,7 +1461,75 @@ func cmdCaptureScreen() {
         }
     }
     cursorTrack?.start { recorder.movieStart }
-    let cancelled = runRecordingLoop(duration: options.duration) {
+    if options.untilStop {
+        /// At a rotate, what a capture of its own would find at its start: the never-capture windows now, and with
+        /// `--frame-source auto` the frame source they call for. A window that came or went moves the next piece to
+        /// screenshots or back to the stream.
+        func chooseFrameSourceAgain() {
+            let blockers: [NeverCaptureApp]
+            do {
+                blockers = try neverCaptureApps(on: options.followFocus ? nil : host.display.id)
+            } catch {
+                FileHandle.standardError.write(Data("record: never-capture probe failed at a rotate, the frame source stays: \(error)\n".utf8))
+                return
+            }
+            piece.neverCapture = blockers
+            guard options.frameSource == .auto, case .use(let source, let note) = chooseFrameSource(.auto, FrameSourceFacts(
+                screenMode: true, movie: false, audio: host.audio != nil, screenshotsAvailable: screenshotsAvailable,
+                blocked: !blockers.isEmpty)) else { return }
+            if let note {
+                recorder.warn("\(blockers.map(\.name).joined(separator: ", ")): \(note)")
+            }
+            guard source != host.frameSource else { return }
+            do {
+                try host.useFrameSource(source)
+            } catch {
+                recorder.warn("could not move the recording to frames by \(source.rawValue): \(error.localizedDescription)")
+            }
+            piece.frameSource = host.frameSource
+        }
+
+        host.onRotate = { next in
+            do {
+                try FileManager.default.createDirectory(atPath: next, withIntermediateDirectories: true)
+            } catch {
+                // The open piece stays whole: the run ends, and its result goes to stdout as at any end.
+                let reason = "could not create the next piece's folder \(next), so the recording ends: \(error.localizedDescription)"
+                recorder.warn(reason)
+                CaptureEvents.error("failed", reason)
+                host.stopRequested = true
+                return
+            }
+            let closedStart = piece
+            let tally = recorder.rotate(to: next, warnings: options.startWarnings)
+            let closedTracks = host.audio?.rotate(sidecarDirectory: URL(fileURLWithPath: next))
+            let rotatedAt = Date()
+            let displaysUsed = host.displaysUsed
+            host.startPiece()
+            let size = recorder.changeConfiguration { _ in }
+            piece = PieceStart(at: rotatedAt, width: size.width, height: size.height, scale: host.display.scale,
+                               displayID: host.display.id, frameSource: host.frameSource,
+                               neverCapture: closedStart.neverCapture)
+            let result = pieceResult(ClosedPiece(
+                tally: tally, start: closedStart,
+                durationMs: Int((rotatedAt.timeIntervalSince(closedStart.at) * 1000).rounded()),
+                cancelled: false, endedEarly: nil, exclusionFailure: nil, streamFailure: nil, displayID: host.display.id,
+                displaysUsed: displaysUsed, tracks: closedTracks.flatMap { host.audio?.closeRotated($0, origin: tally.origin) },
+                movieMs: nil, videoSucceeded: true, cursorTrack: nil, window: nil
+            ), options: options, reportsFrameSource: reportsFrameSource)
+            CaptureEvents.emit(["event": "piece", "out": tally.outDir, "result": result])
+            recorder.releaseEvents()
+            chooseFrameSourceAgain()
+            if reportsFrameSource {
+                CaptureEvents.emit(["event": "frame-source", "source": host.frameSource.rawValue, "displayId": host.display.id,
+                                    "neverCapture": piece.neverCapture.map(\.row)])
+            }
+            if host.frameSource == .screenshot, #available(macOS 14.0, *), options.activeFps > ScreenshotFeed.maxFps {
+                recorder.warn("frames come by screenshot, \(Int(ScreenshotFeed.maxFps)) a second at most (asked: \(options.activeFps))")
+            }
+        }
+    }
+    let cancelled = runRecordingLoop(duration: options.untilStop ? nil : options.duration) {
         if let target = windowTarget,
            let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow], target.id) as? [[CFString: Any]],
            let raw = rows.first?[kCGWindowBounds] as? NSDictionary, let bounds = CGRect(dictionaryRepresentation: raw) {
@@ -1376,19 +1560,68 @@ func cmdCaptureScreen() {
         }
     }
     let stoppedAt = CMClockGetTime(CMClockGetHostTimeClock())
-    let durationMs = Int((Date().timeIntervalSince(started) * 1000).rounded())
+    let durationMs = Int((Date().timeIntervalSince(piece.at) * 1000).rounded())
     if let streamFailure, !host.displayRemoved {
         recorder.warn("recording stopped early: \(streamFailure.localizedDescription)")
     }
     // Drain the frame and encode queues so the last kept frame is on disk before the sheet is built.
     recorder.drainFrames()
-    audio?.close()
+    host.audio?.close()
     recorder.finishVideo(stoppedAt: stoppedAt)
-    let endedEarly = captureEarlyEnd(cancelled: cancelled || host.stopRequested, displayRemoved: host.displayRemoved,
+    // A `stop` is how an --until-stop run ends after its last piece, not a cancel; a signal still cancels it.
+    let stoppedByCaller = cancelled || (host.stopRequested && !options.untilStop)
+    let endedEarly = captureEarlyEnd(cancelled: stoppedByCaller, displayRemoved: host.displayRemoved,
                                      streamFailed: streamFailure != nil, exclusionUnresolved: host.exclusionFailure != nil)
+    let tally = recorder.tally
+    let result = pieceResult(ClosedPiece(
+        tally: tally, start: piece, durationMs: durationMs, cancelled: stoppedByCaller, endedEarly: endedEarly,
+        exclusionFailure: host.exclusionFailure, streamFailure: streamFailure, displayID: host.display.id,
+        displaysUsed: host.displaysUsed, tracks: host.audio?.summaries(origin: tally.origin), movieMs: recorder.movieMs,
+        videoSucceeded: recorder.videoSucceeded, cursorTrack: cursorTrack, window: windowTarget
+    ), options: options, reportsFrameSource: reportsFrameSource)
+    jsonOutput(result)
+    if !recorder.videoSucceeded { exit(1) }
+}
 
-    let outURL = URL(fileURLWithPath: options.outDir)
-    let frames: [[String: Any]] = recorder.kept.map { frame in
+/// How a piece began: the stream size, the display and the frame source then. Its result reports them.
+private struct PieceStart {
+    let at: Date
+    let width: Int
+    let height: Int
+    let scale: CGFloat
+    let displayID: CGDirectDisplayID
+    var frameSource: FrameSource
+    var neverCapture: [NeverCaptureApp]
+}
+
+/// One finished piece: what it kept and how it ended (`pieceResult`).
+@available(macOS 13.0, *)
+private struct ClosedPiece {
+    let tally: NativeRecorder.PieceTally
+    let start: PieceStart
+    let durationMs: Int
+    let cancelled: Bool
+    let endedEarly: CaptureEarlyEnd?
+    let exclusionFailure: String?
+    let streamFailure: Error?
+    /// The display at the piece's end.
+    let displayID: CGDirectDisplayID
+    let displaysUsed: [CGDirectDisplayID]
+    let tracks: [[String: Any]]?
+    let movieMs: Int?
+    let videoSucceeded: Bool
+    let cursorTrack: CursorTrackWriter?
+    let window: (id: CGWindowID, bounds: CGRect)?
+}
+
+/// One piece's result: what ax-tool prints on stdout at its exit, and the `result` of a `piece` event at a rotate
+/// (`--until-stop`). Both build it here, so a rotated piece reads like a piece that was a process of its own. It also
+/// writes the piece's contact sheet and `metadata.json` into the piece's folder.
+@available(macOS 13.0, *)
+private func pieceResult(_ piece: ClosedPiece, options: RecordOptions, reportsFrameSource: Bool) -> [String: Any] {
+    let tally = piece.tally
+    let outURL = URL(fileURLWithPath: tally.outDir)
+    let frames: [[String: Any]] = tally.kept.map { frame in
         var row: [String: Any] = [
             "index": frame.index - 1, "file": frame.file, "path": outURL.appendingPathComponent(frame.file).path,
             "timestampMs": frame.timestampMs, "changePercent": (frame.changePercent * 100).rounded() / 100,
@@ -1402,17 +1635,17 @@ func cmdCaptureScreen() {
     }
     var sheet: [String: Any] = [:]
     let sheetURL = outURL.appendingPathComponent("contact.png")
-    if let layout = writeContactSheet(recorder.kept, in: outURL, to: sheetURL) {
+    if let layout = writeContactSheet(tally.kept, in: outURL, to: sheetURL) {
         sheet = ["path": sheetURL.path, "file": "contact.png", "rows": layout.rows, "columns": layout.columns,
                  "thumbSize": [200, 200], "sampledFrameIndexes": layout.sampled]
     }
     var recordedOptions: [String: Any] = [
         "mode": options.mode, "duration": options.duration, "activeFps": options.activeFps,
         "idleFps": options.idleFps, "changeThresholdPercent": options.threshold, "maxFrames": options.maxFrames,
-        "width": width, "height": height, "scaleFactor": display.scale,
+        "width": piece.start.width, "height": piece.start.height, "scaleFactor": piece.start.scale,
         "transparent": options.selection.transparent, "codec": options.selection.codec,
         "indicator": options.selection.indicator, "indicatorCaptured": false,
-        "displayId": display.id, "followFocus": options.followFocus, "heartbeatSec": options.heartbeatSec,
+        "displayId": piece.start.displayID, "followFocus": options.followFocus, "heartbeatSec": options.heartbeatSec,
         "quietMs": options.quietMs ?? FrameRatePolicy.defaultQuietMs(activeFps: options.activeFps),
         "audio": options.audioSources.map(\.rawValue), "audioSidecar": options.audioSidecar,
     ]
@@ -1426,38 +1659,38 @@ func cmdCaptureScreen() {
         recordedOptions["maxMb"] = maxMb
     }
     var data: [String: Any] = [
-        "source": "native", "captureEngine": "ScreenCaptureKit", "scope": options.mode, "cancelled": cancelled || host.stopRequested,
+        "source": "native", "captureEngine": "ScreenCaptureKit", "scope": options.mode, "cancelled": piece.cancelled,
         "options": recordedOptions,
         "frames": frames,
-        "stats": withMovieLength(["durationMs": durationMs, "capturedFrames": recorder.captured,
-                                  "writtenFrames": recorder.writtenFrames, "keptFrames": recorder.kept.count,
-                                  "droppedFrames": recorder.captured - recorder.kept.count, "bytesWritten": recorder.bytesWritten,
-                                  "displaySwitches": recorder.displaySwitches, "heartbeatFrames": recorder.heartbeatFrames],
-                                 recorder.movieMs),
-        "warnings": recorder.warnings,
-        "sessionDir": options.outDir,
-        "display": ["id": host.display.id],
-        "displays": host.displaysUsed,
+        "stats": withMovieLength(["durationMs": piece.durationMs, "capturedFrames": tally.captured,
+                                  "writtenFrames": tally.writtenFrames, "keptFrames": tally.kept.count,
+                                  "droppedFrames": tally.captured - tally.kept.count, "bytesWritten": tally.bytesWritten,
+                                  "displaySwitches": tally.displaySwitches, "heartbeatFrames": tally.heartbeatFrames],
+                                 piece.movieMs),
+        "warnings": tally.warnings,
+        "sessionDir": tally.outDir,
+        "display": ["id": piece.displayID],
+        "displays": piece.displaysUsed,
     ]
     if reportsFrameSource {
-        data["frameSource"] = frameSource.rawValue
-        if !neverCapture.isEmpty {
-            data["neverCapture"] = neverCapture.map(\.row)
+        data["frameSource"] = piece.start.frameSource.rawValue
+        if !piece.start.neverCapture.isEmpty {
+            data["neverCapture"] = piece.start.neverCapture.map(\.row)
         }
     }
-    if let audio {
-        data["tracks"] = audio.summaries(origin: recorder.origin)
+    if let tracks = piece.tracks {
+        data["tracks"] = tracks
     }
-    if let firstFrameEpochMs = recorder.firstFrameEpochMs {
+    if let firstFrameEpochMs = tally.firstFrameEpochMs {
         data["firstFrameEpochMs"] = firstFrameEpochMs
     }
-    if let endedEarly {
+    if let endedEarly = piece.endedEarly {
         data["endedEarly"] = endedEarly.rawValue
     }
-    if let exclusionFailure = host.exclusionFailure {
+    if let exclusionFailure = piece.exclusionFailure {
         data["endedEarlyReason"] = exclusionFailure
     }
-    if let streamFailure {
+    if let streamFailure = piece.streamFailure {
         data["streamError"] = streamFailure.localizedDescription
     }
     if !sheet.isEmpty {
@@ -1466,21 +1699,20 @@ func cmdCaptureScreen() {
     if let videoOut = options.videoOut {
         data["videoOut"] = videoOut
     }
-    if let cursorTrack {
+    if let cursorTrack = piece.cursorTrack {
         data["cursorTrack"] = ["path": cursorTrack.path, "samples": cursorTrack.samples, "clicks": cursorTrack.clicks,
                                "shapes": cursorTrack.shapeCount, "shortcuts": cursorTrack.shortcuts]
     }
-    if let windowTarget {
-        data["window"] = ["id": windowTarget.id, "x": windowTarget.bounds.minX, "y": windowTarget.bounds.minY,
-                          "width": windowTarget.bounds.width, "height": windowTarget.bounds.height]
+    if let window = piece.window {
+        data["window"] = ["id": window.id, "x": window.bounds.minX, "y": window.bounds.minY,
+                          "width": window.bounds.width, "height": window.bounds.height]
     }
     let metadataURL = outURL.appendingPathComponent("metadata.json")
     if let metadata = try? JSONSerialization.data(withJSONObject: data, options: [.sortedKeys, .prettyPrinted]) {
         try? metadata.write(to: metadataURL, options: .atomic)
         data["metadataFile"] = metadataURL.path
     }
-    jsonOutput(["success": recorder.videoSucceeded, "ok": recorder.videoSucceeded, "data": data])
-    if !recorder.videoSucceeded { exit(1) }
+    return ["success": piece.videoSucceeded, "ok": piece.videoSucceeded, "data": data]
 }
 
 /// The stream output size: the selection's Standard size at the display scale, capped by `--max-long-side`, then
@@ -1541,10 +1773,17 @@ private final class ScreenStreamHost {
     let configuration: SCStreamConfiguration
     let indicator: RecordingIndicator
     private(set) var stream: any CaptureFeed
-    /// Makes the feed of a restart on another display: the kind the recording started with.
-    private let makeFeed: (SCContentFilter) throws -> any CaptureFeed
+    /// Makes the feed of a restart on another display, or of another frame source (`useFrameSource`).
+    private let makeFeed: (SCContentFilter, FrameSource) throws -> any CaptureFeed
+    /// The content filter the feed records now: a live switch or a restart replaces it.
+    private(set) var filter: SCContentFilter
+    /// Where the frames come from now; a rotate can choose again (`useFrameSource`).
+    private(set) var frameSource: FrameSource
     private(set) var display: DisplayGeometry
+    /// The displays the open piece recorded (the whole run without `--until-stop`).
     private(set) var displaysUsed: [CGDirectDisplayID]
+    /// `rotate` (`--until-stop`): closes the open piece and opens the next one in the folder it names.
+    var onRotate: ((String) -> Void)?
     /// The recorded display is gone and the recording ends with `display-removed`.
     var displayRemoved = false
     /// Why a restart could not leave the excluded windows out; it ended the recording (`exclusion-unresolved`).
@@ -1560,7 +1799,8 @@ private final class ScreenStreamHost {
     /// Ticks since the stream reported an error; a removed display can report it before the display list changes.
     private var deadTicks = 0
 
-    let audio: NativeAudio?
+    /// The stream's sound; the `unmute` of a source an `--until-stop` run lacks adds it (`addSource`).
+    private(set) var audio: NativeAudio?
     var cursorTrack: CursorTrackWriter?
     /// Runs on the main thread each time the stream takes another display (a live switch or a restart).
     var onDisplayChange: ((DisplayGeometry) -> Void)?
@@ -1571,9 +1811,9 @@ private final class ScreenStreamHost {
     private var micDevice: String?
 
     init(options: RecordOptions, recorder: NativeRecorder, configuration: SCStreamConfiguration,
-         indicator: RecordingIndicator, stream: any CaptureFeed,
-         makeFeed: @escaping (SCContentFilter) throws -> any CaptureFeed, display: DisplayGeometry, pointSize: CGSize,
-         audio: NativeAudio?) {
+         indicator: RecordingIndicator, stream: any CaptureFeed, filter: SCContentFilter, frameSource: FrameSource,
+         makeFeed: @escaping (SCContentFilter, FrameSource) throws -> any CaptureFeed, display: DisplayGeometry,
+         pointSize: CGSize, audio: NativeAudio?) {
         self.audio = audio
         self.makeFeed = makeFeed
         self.maxLongSide = options.maxLongSide
@@ -1584,6 +1824,8 @@ private final class ScreenStreamHost {
         self.configuration = configuration
         self.indicator = indicator
         self.stream = stream
+        self.filter = filter
+        self.frameSource = frameSource
         self.display = display
         self.displaysUsed = [display.id]
         recorder.focusChanged(to: currentFocusDisplay())
@@ -1632,6 +1874,16 @@ private final class ScreenStreamHost {
         case .mute(let source), .unmute(let source):
             let muted: Bool
             if case .mute = command { muted = true } else { muted = false }
+            if options.untilStop, audio?.sources.contains(source) != true {
+                if muted {
+                    // Nothing of the source is recorded, which is what the mute asks for.
+                    CaptureEvents.emit(["event": "state", "state": recorder.status()["state"] ?? "recording",
+                                        "muted": audio?.mutedState ?? [:]])
+                } else {
+                    addSource(source)
+                }
+                return
+            }
             guard let audio, audio.setMuted(source, muted) else {
                 CaptureEvents.error("invalid-argument", "\(source.rawValue) audio is not recorded; start with --audio \(source.rawValue)")
                 return
@@ -1649,6 +1901,12 @@ private final class ScreenStreamHost {
             setMaxLongSide(px)
         case .stop:
             stopRequested = true
+        case .rotate(let outDir):
+            guard let onRotate else {
+                CaptureEvents.error("invalid-argument", "rotate needs --until-stop")
+                return
+            }
+            onRotate(outDir)
         case .status:
             CaptureEvents.emit(["event": "state"].merging(recorder.status()) { first, _ in first })
         case .switchDisplay(let id):
@@ -1685,13 +1943,122 @@ private final class ScreenStreamHost {
         CaptureEvents.emit(event)
     }
 
+    /// A rotate opened the next piece: so far it recorded the current display.
+    func startPiece() {
+        displaysUsed = [display.id]
+    }
+
+    /// Moves the recording to frames of `source` on the current filter, at a rotate that chose the frame source again.
+    /// The new feed starts before the old one stops, so the recording never goes without frames.
+    func useFrameSource(_ source: FrameSource) throws {
+        guard source != frameSource, !switching, recorder.failure == nil else { return }
+        let next = try makeFeed(filter, source)
+        try awaitResult(timeoutSeconds: streamCallBudget) { try await next.startCapture() }
+        let previous = stream
+        stream = next
+        recorder.stream = next
+        frameSource = source
+        do {
+            try awaitResult(timeoutSeconds: streamCallBudget) { try await previous.stopCapture() }
+        } catch {
+            recorder.warn("the previous frame source did not stop cleanly: \(error.localizedDescription)")
+        }
+    }
+
+    /// Below the 5 s a supervisor waits for the answer to a command (`SETTINGS_TIMEOUT_MS` in
+    /// src/utils/screen-recorder/native.ts).
+    static let addSourceBudget: TimeInterval = 4
+
+    /// The `unmute` of a source an `--until-stop` run was started without: the stream starts to deliver it, and the
+    /// open piece's track of it begins at its first buffer, so the unmute needs no new capture. The answer is a `state`
+    /// event with `muted`, or an `error` event, within `addSourceBudget`.
+    private func addSource(_ source: CaptureAudioSource) {
+        guard let stream = stream as? SCStream else {
+            CaptureEvents.error("unsupported", "sound comes through the stream, and this recording takes screenshots")
+            return
+        }
+        let type: SCStreamOutputType
+        if source == .system {
+            type = .audio
+        } else if #available(macOS 15.0, *) {
+            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+            case .denied, .restricted:
+                CaptureEvents.error("no-permission", "microphone access is not granted to the app that started ax-tool")
+                return
+            default:
+                type = .microphone
+            }
+        } else {
+            CaptureEvents.error("unsupported", "microphone capture needs macOS 15 or newer")
+            return
+        }
+        let created = self.audio == nil
+        let audio = self.audio ?? NativeAudio(sources: [], movieInputs: [:],
+                                             sidecarDirectory: URL(fileURLWithPath: recorder.pieceDir))
+        let micDevice = self.micDevice
+        let recorder = self.recorder
+        func capture(_ on: Bool) -> SCStreamConfiguration {
+            recorder.changeConfiguration { configuration in
+                configuration.sampleRate = 48_000
+                configuration.channelCount = 2
+                if source == .system {
+                    configuration.capturesAudio = on
+                    configuration.excludesCurrentProcessAudio = true
+                } else if #available(macOS 15.0, *) {
+                    configuration.captureMicrophone = on
+                    configuration.microphoneCaptureDeviceID = micDevice
+                }
+            }
+        }
+        func undo() {
+            try? stream.removeStreamOutput(audio, type: type)
+            audio.remove(source)
+            if created {
+                self.audio = nil
+                recorder.audio = nil
+            }
+        }
+        audio.add(source)
+        if created {
+            self.audio = audio
+            recorder.audio = audio
+        }
+        do {
+            try stream.addStreamOutput(audio, type: type, sampleHandlerQueue: audio.queue)
+        } catch {
+            undo()
+            CaptureEvents.error("failed", "the stream refused \(source.rawValue) sound: \(error.localizedDescription)")
+            return
+        }
+        let configuration = capture(true)
+        Task { @MainActor in
+            do {
+                try await answer(within: Self.addSourceBudget) { try await stream.updateConfiguration(configuration) }
+                CaptureEvents.emit(["event": "state", "state": recorder.status()["state"] ?? "recording",
+                                    "muted": audio.mutedState])
+            } catch {
+                undo()
+                let off = capture(false)
+                _ = try? await answer(within: streamCallBudget) { try await stream.updateConfiguration(off) }
+                CaptureEvents.error("failed", "the stream refused \(source.rawValue) sound: \(error.localizedDescription)")
+            }
+        }
+    }
+
     private func setMic(_ deviceId: String) {
-        guard let audio, audio.sources.contains(.mic) else {
+        let recordsMic = audio?.sources.contains(.mic) == true
+        guard recordsMic || options.untilStop else {
             CaptureEvents.error("invalid-argument", "the microphone is not recorded; start with --audio mic")
             return
         }
         guard audioDevices().contains(where: { $0.uid == deviceId && $0.inputChannels > 0 }) else {
             CaptureEvents.error("device-missing", "no input device \(deviceId); run `ax-tool audio-devices`")
+            return
+        }
+        guard recordsMic, let audio else {
+            // An --until-stop run without the microphone opens this one at the unmute that adds it (`addSource`).
+            micDevice = deviceId
+            emitSettings()
             return
         }
         guard #available(macOS 15.0, *) else {
@@ -1857,6 +2224,7 @@ private final class ScreenStreamHost {
                 guard owner.end(token) else { throw LiveSwitchExpired() }
                 recorder.displayChanged(to: target, name: name)
                 DispatchQueue.main.async {
+                    self.filter = filter
                     self.adopt(geometry)
                     self.switching = false
                 }
@@ -1913,9 +2281,10 @@ private final class ScreenStreamHost {
             if let size = outputSize(for: geometry) {
                 _ = recorder.setOutputSize(width: Int(size.width), height: Int(size.height), for: target)
             }
-            let next = try makeFeed(filter)
+            let next = try makeFeed(filter, frameSource)
             try awaitResult { try await next.startCapture() }
             stream = next
+            self.filter = filter
             recorder.stream = next
             recorder.clearFailure()
             recorder.displayChanged(to: target, name: recordingDisplayName(target))

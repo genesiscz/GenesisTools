@@ -37,7 +37,18 @@ describe("port registry", () => {
         expect(WEB_SERVICES["mcp-gateway"].port).toBe(8318);
         expect(WEB_SERVICES["telegram-webhook"].port).toBe(8319);
         expect(WEB_SERVICES["mcp-oauth-callback"].port).toBe(8320);
+        expect(WEB_SERVICES["work-server"].port).toBe(3079);
         expect(registryEntryForPort(9886)?.name).toBe("YouTube Server");
+    });
+
+    test("work-server matches only the work tool's serve command", () => {
+        const entry = WEB_SERVICES["work-server"];
+        const at = (fullCommand: string) =>
+            entry.matchProcess({ port: 3079, command: "bun", fullCommand, cwd: "/tmp" });
+
+        expect(at("bun run /Users/x/GenesisTools/src/work/index.ts serve --port 3079")).toBe(true);
+        expect(at("bun run /Users/x/GenesisTools/src/work/index.ts dashboard")).toBe(false);
+        expect(at("bun run /Users/x/GenesisTools/src/work/index.ts server")).toBe(false);
     });
 
     test("telegram-webhook matches only the telegram-bot tool under the repo", () => {
@@ -66,7 +77,7 @@ describe("port registry", () => {
         const ports = Object.values(DASHBOARDS).map((entry) => entry.port);
 
         expect(ports.toSorted((a, b) => a - b)).toEqual([
-            3000, 3042, 3069, 3071, 3072, 3073, 3074, 3075, 3076, 3077, 3088, 3096, 7243, 7251,
+            3000, 3042, 3069, 3071, 3072, 3073, 3074, 3075, 3076, 3077, 3078, 3088, 3096, 7243, 7251,
         ]);
 
         for (const entry of Object.values(DASHBOARDS)) {

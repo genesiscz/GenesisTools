@@ -114,6 +114,92 @@ final class MarkdownReadingUxTests: XCTestCase {
         XCTAssertEqual(coordinator.currentNotice, .noFileLinks)
     }
 
+    // MARK: A file link's anchor arrives percent-encoded
+
+    private static let czechHeading = "11. Nabídka hodnot pole: `Field.suggestions` (🟡 otevřeno)"
+    /// What a vault tool writes for that heading: the letters kept, the punctuation and the emoji gone.
+    private static let czechAnchor = "11-nabídka-hodnot-pole-fieldsuggestions-otevřeno"
+    private static let czechAnchorEncoded = "11-nab%C3%ADdka-hodnot-pole-fieldsuggestions-otev%C5%99eno"
+
+    /// `[row](Note.md#11-nab%C3%ADdka-…)` in a table: the page hands a file link over as written, so the anchor
+    /// is decoded in Swift, as the page decodes a bare `#anchor` itself. Before, the toast said
+    /// "No heading “11-nab%C3%ADdka-…” in this note". The hover preview resolves the same link through `locate`.
+    func testAFileLinkAnchorWithAPercentEncodedLetterFindsItsHeadingOnTheClickAndTheHover() async throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("md-anchor-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let note = "# Návrhy\n\n## 10. Něco jiného\n\nText.\n\n## \(Self.czechHeading)\n\nText.\n"
+        let source = dir.appendingPathComponent("Source.md")
+        let target = dir.appendingPathComponent("Note.md")
+        try "# Source\n".write(to: source, atomically: true, encoding: .utf8)
+        try note.write(to: target, atomically: true, encoding: .utf8)
+        let domain = "md-anchor-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let model = MarkdownDocumentsModel(defaults: defaults)
+        model.open([source])
+        let doc = try XCTUnwrap(model.selected)
+
+        // The click: the encoded form the page sends, and the plain form a note may carry.
+        var clicked: [String?] = []
+        for anchor in [Self.czechAnchorEncoded, Self.czechAnchor] {
+            model.follow("Note.md#\(anchor)", from: doc)
+            XCTAssertEqual(model.selected?.url.lastPathComponent, "Note.md")
+            clicked.append(model.scrollTarget)
+            model.select(doc.id)
+        }
+        XCTAssertEqual(clicked, [Self.czechAnchor, Self.czechAnchor], "both forms ask for the same heading")
+
+        // The hover: `locate` gives the same decoded fragment, and the preview opens the note.
+        let located = try XCTUnwrap(MarkdownDocumentLinks.locate(
+            "Note.md#\(Self.czechAnchorEncoded)", folder: dir, vaultRoot: dir.path))
+        XCTAssertEqual(located.fragment, Self.czechAnchor)
+        XCTAssertEqual(
+            MarkdownHoverTarget.url(forLink: "Note.md#\(Self.czechAnchorEncoded)", folder: dir, text: "",
+                                    vaultRoot: dir.path)?.standardizedFileURL.path,
+            target.standardizedFileURL.path)
+
+        // The page: the decoded anchor names a heading the note has, and the raw one is the dead anchor of before.
+        let (web, coordinator) = try await page(view())
+        _ = try await render(web, note)
+        coordinator.scrollToHeading(try XCTUnwrap(clicked[0]))
+        try await settle()
+        XCTAssertNil(coordinator.currentNotice, "the heading is found, so no notice")
+        coordinator.scrollToHeading(Self.czechAnchorEncoded)
+        try await settle()
+        XCTAssertEqual(coordinator.currentNotice?.text, "No heading “\(Self.czechAnchorEncoded)” in this note.",
+                       "control: the notice shows in this page, so the nil above is an answer")
+    }
+
+    /// The fragment is decoded once, and what is not a heading reads as it did: lines, a PDF page, a stray `%`.
+    func testAFileLinkFragmentIsDecodedOnceAndLinesAndPagesStayAsTheyWere() {
+        XCTAssertEqual(MarkdownDocumentLinks.fragment(of: "Note.md#nab%C3%ADdka"), "nabídka")
+        XCTAssertEqual(MarkdownDocumentLinks.fragment(of: "Note.md#nabídka"), "nabídka")
+        XCTAssertEqual(MarkdownDocumentLinks.fragment(of: "Note.md#Part%20two"), "Part two")
+        XCTAssertEqual(MarkdownDocumentLinks.fragment(of: "#nab%C3%ADdka"), "nabídka", "a bare anchor of a reference definition")
+        XCTAssertEqual(MarkdownDocumentLinks.fragment(of: "Note.md#L20-L37"), "L20-L37")
+        XCTAssertEqual(MarkdownDocumentLinks.fragment(of: "scan.pdf#page=2"), "page=2")
+        XCTAssertEqual(MarkdownDocumentLinks.fragment(of: "Note.md#100%"), "100%", "a % that is no escape stays as it is")
+        XCTAssertNil(MarkdownDocumentLinks.fragment(of: "Note.md#%20"), "an encoded blank is no fragment")
+
+        let url = URL(fileURLWithPath: "/vault/Note.md")
+        let route = { (ref: String) in
+            MarkdownLinkRoute.decide(url, fragment: MarkdownDocumentLinks.fragment(of: ref),
+                                     isFile: { _ in true }, isFolder: { _ in false })
+        }
+        XCTAssertEqual(route("Note.md#L20-L37"), .note(url, heading: nil, lines: MarkdownLineRange(first: 20, last: 37)))
+        XCTAssertEqual(route("Note.md#L20%2D37"), .note(url, heading: nil, lines: MarkdownLineRange(first: 20, last: 37)),
+                       "an encoded dash still reads as lines")
+        XCTAssertEqual(route("Note.md#nab%C3%ADdka"), .note(url, heading: "nabídka", lines: nil))
+
+        // A `file:` link arrives decoded already (`fileParts`), so `filePath` keeps a literal % encoded for the one decode.
+        XCTAssertEqual(MarkdownDocumentLinks.filePath("file:///vault/Note.md#nab%C3%ADdka")
+            .flatMap(MarkdownDocumentLinks.fragment(of:)), "nabídka")
+        XCTAssertEqual(MarkdownDocumentLinks.filePath("file:///vault/Note.md#100%2541")
+            .flatMap(MarkdownDocumentLinks.fragment(of:)), "100%41", "decoded once, not twice")
+    }
+
     // MARK: P2: a page that fails to draw
 
     func testAFailedRenderKeepsTheLastTextAndOffersRetryWithTheRawErrorBehindDetails() async throws {

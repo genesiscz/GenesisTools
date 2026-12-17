@@ -6,6 +6,16 @@ import type { SessionAnalysisReader } from "./analysis-types";
 import type { DailyStats, HistoryFileStatistics, SessionMetadataRecord, TokenUsage } from "./cache-types";
 import type { SessionWorkflowReader } from "./workflow-types";
 
+/** The records just outside a window of a transcript, oldest first (`NativeSessionReader.windowTurns`). */
+export interface WindowContext {
+    before: readonly Record<string, unknown>[];
+    after: readonly Record<string, unknown>[];
+    /** `before` starts at the file's first record; otherwise what came before it is unknown. */
+    fromFileStart: boolean;
+    /** `after` ends at the file's last record. */
+    toFileEnd: boolean;
+}
+
 /** One session's file changes as its transcript records them (`NativeSessionReader.readChanges`), and that transcript. */
 export interface SessionChangesRead {
     transcriptPath: string;
@@ -16,6 +26,16 @@ export interface ChangesWindowRequest {
     turns: number;
     /** Calls whose final turn must be held. */
     cover?: readonly string[];
+    /**
+     * The window starts at the last turn before this time (epoch ms) at the latest, so one read holds a whole period.
+     * A provider whose ledger keeps no turn times grows the window by `turns` alone.
+     */
+    since?: number;
+    /**
+     * Turns that start after this time (epoch ms) may be left out, and are then named in `laterTurns`. A provider that
+     * cannot bound the end of its window reads to the end and leaves none out.
+     */
+    until?: number;
 }
 
 export interface WindowWriter {
@@ -26,6 +46,8 @@ export interface WindowWriter {
 
 export interface SessionChangesWindow extends SessionChangesRead {
     earlierTurns: ReadonlySet<string>;
+    /** Turns after the window's end (`ChangesWindowRequest.until`): neither read nor computed. */
+    laterTurns: ReadonlySet<string>;
     editedDirs: readonly string[];
     shellCalls: ReadonlySet<string>;
     /** Completed named commands with an explicit result turn. A log-only row for one belongs to that turn. */
@@ -182,6 +204,18 @@ export interface NativeToolCall {
     /** When the call was made (epoch ms); absent where the harness writes no time for it. */
     at?: number;
 }
+
+/** A session whose transcript grew at or after a moment, and the folder it works in (`NativeSessionReader.activeSince`). */
+export interface ActiveSession {
+    sessionId: string;
+    /** Its working folder as the harness recorded it, absolute. */
+    cwd: string;
+    /** When it last worked (its transcript or registry entry last changed), epoch ms. */
+    at: number;
+}
+
+/** What `activeSince` answers: the sessions at work since a moment, or why the provider cannot say. */
+export type ActiveSessionsRead = { supported: true; sessions: ActiveSession[] } | { supported: false; reason: string };
 
 /** What `readToolCalls` answers: the calls since an offset, or why the provider keeps none this way. */
 export type ToolCallsRead =
@@ -486,6 +520,14 @@ export interface RowAnchorIds {
  */
 export type RowAnchorWalk = (row: Record<string, unknown>, gapBefore: boolean) => RowAnchorIds;
 
+/** `NativeSessionReader.lastPrompt`: the newest prompt a person typed, and the time of the newest record. */
+export interface LastPromptRead {
+    /** One line, at most `LAST_PROMPT_MAX_CHARS` characters; null when the bounded tail holds no typed prompt. */
+    prompt: string | null;
+    /** Epoch ms of the newest record of the session's own chain; null when its rows carry no time or none was read. */
+    lastActivityAt: number | null;
+}
+
 export interface ContinuedInOptions {
     /** How many bytes of the end of the source to read; the pointer is its last row. Default 64 KB. */
     maxBytes?: number;
@@ -512,7 +554,18 @@ export interface NativeSessionReader<Kind extends string = AgentKind> {
          */
         pendingCall(records: readonly Record<string, unknown>[]): PendingToolCall | null;
     };
-    windowTurns(values: Record<string, unknown>[]): TranscriptTurn[];
+    /**
+     * A window of native records (oldest first) to turns. `context` holds the records the caller read around the window,
+     * so a reader can complete what the window cuts: a Claude response is one row per content block, and its usage
+     * belongs on its first row with its last row's figures. A reader whose turns need nothing outside the window
+     * ignores it.
+     */
+    windowTurns(values: Record<string, unknown>[], context?: WindowContext): TranscriptTurn[];
+    /**
+     * A line too long for a transcript window (over 64 KB), cut to the record `windowTurns` needs of it without
+     * decoding the whole line, or null when a window loses nothing of a neighbouring turn by skipping it.
+     */
+    windowRow(line: Buffer): Record<string, unknown> | null;
     /**
      * The facts a session analysis reads from one transcript: its model calls, its compactions and the quota
      * readings it carries (`analysis-types.ts`). A harness whose files lack a fact answers `supported: false` with the
@@ -554,6 +607,17 @@ export interface NativeSessionReader<Kind extends string = AgentKind> {
      */
     currentModel(transcriptPath: string): string | null;
     /**
+     * What the user last typed in a session, and when the newest record of its own chain was written, from a bounded
+     * tail of its transcript (`readers/session-prompt.ts`: 64 KiB, doubled up to 1 MiB while an answer is missing; a
+     * cap that hides one is logged). Only the user's own words count: a tool result, a harness notice, injected context
+     * (AGENTS.md, the environment, a skill list) and a compaction summary are skipped, since nobody typed them. The
+     * prompt is cleaned to one line and cut to `LAST_PROMPT_MAX_CHARS`. Claude reads its `user` rows, Codex its
+     * `UserMessage` and `user_message` events, Grok its `user` rows that carry no `synthetic_reason`. Grok's rows
+     * carry no time, so its `lastActivityAt` is null and a caller falls back to the file time. `tools <agent> who`
+     * asks here and never parses a transcript itself.
+     */
+    lastPrompt(transcriptPath: string): LastPromptRead;
+    /**
      * The tool calls a transcript gained since `fromOffset`, each with its tool, input, folder and time, and the
      * offset the next read starts at. Synchronous and bounded (a read that starts far behind takes only the newest
      * 16 MiB and says so in `issues`), so a hook can run it on every call: the Bash pre phase feeds the diff mention
@@ -562,6 +626,14 @@ export interface NativeSessionReader<Kind extends string = AgentKind> {
      */
     readToolCalls(transcriptPath: string, fromOffset: number): ToolCallsRead;
     /**
+     * The sessions that worked at or after `since` (epoch ms), each with its working folder. Cheap and synchronous:
+     * file times, a registry entry or one head record per session, never a whole transcript, so a hook can ask it.
+     * The diff hook asks every harness which agent could have written a file while a command ran, so a writer that
+     * runs no hook (a Codex thread in T3) still counts. The same function is each harness's `HookFacts.activeSince`.
+     * `{ supported: false, reason }` where the harness keeps no such trace.
+     */
+    activeSince(since: number): ActiveSessionsRead;
+    /**
      * Whether the agent was still working when its transcript was last written, from the parsed records of the
      * transcript's tail (oldest first). An empty list counts as working: the file holds only a spawn with no answer
      * yet. Claude reads its last conversation record (`readers/claude-mid-work.ts`; a teammate that approved its
@@ -569,8 +641,13 @@ export interface NativeSessionReader<Kind extends string = AgentKind> {
      * listing asks here and never parses a record itself.
      */
     midWork(records: readonly Record<string, unknown>[]): boolean;
-    /** Native data for session insights, or null when the provider has no additional data. */
-    scanInsights: ((text: string) => { native: NativeScan | null; defaultModel: string | null }) | null;
+    /**
+     * Native data for session insights, or null when the provider has no additional data. It folds the session file's
+     * lines one at a time (a whole text also works), so a multi-GB session is never held as one string.
+     */
+    scanInsights:
+        | ((lines: string | Iterable<string>) => { native: NativeScan | null; defaultModel: string | null })
+        | null;
     /**
      * What a file under one of `roots()` is to this reader, from its path relative to that root: a session's
      * transcript, a sub-agent's, or the metadata beside one; null for a file that `discover` and `read` never read (a
@@ -674,6 +751,7 @@ export type HistoryOperations<Kind extends AgentKind> = Pick<
     | "readForward"
     | "continuedIn"
     | "currentModel"
+    | "lastPrompt"
     | "readToolCalls"
     | "scanInsights"
     | "rowAnchors"

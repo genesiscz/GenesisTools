@@ -1,5 +1,11 @@
 import { IntervalIndex } from "@genesiscz/utils/array";
-import { nameKey, type RoomDevice, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
+import {
+    isRosterControl,
+    nameKey,
+    type RoomDevice,
+    roomDeviceAccountKeys,
+    rosterAccountKey,
+} from "@genesiscz/utils/meetings/people";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { withoutEmptyRemoteSeats } from "@genesiscz/utils/meetings/room-people";
 import {
@@ -33,6 +39,31 @@ export async function applySuggestedSeats(options: {
         action: { kind: "set", seats, ...(replace ? {} : { seatsIfAbsent: true }) },
     });
     return true;
+}
+
+/** One explicit occupancy answer cannot also accept the inference for another person. */
+export function onlyMicrophoneUsers(
+    view: MeetingsResult<"meeting.seats.suggest">,
+    names: readonly string[]
+): MeetingsResult<"meeting.seats.suggest"> {
+    const chosen = new Set(names.map(nameKey));
+    const people = view.suggestion.people.filter((row) => chosen.has(nameKey(row.name)));
+    if (!chosen.size || chosen.has("") || people.length !== names.length || chosen.size !== names.length) {
+        throw new Error("Choose each microphone user once by a name from the seat preview.");
+    }
+    const seats = meetingSeatsSchema.parse({ room: people.map((row) => row.name), remote: [] });
+    return {
+        ...view,
+        suggestion: {
+            seats,
+            people: people.map(({ name }) => ({
+                name,
+                seat: "room" as const,
+                reason: "Explicit microphone user.",
+                confidence: 1,
+            })),
+        },
+    };
 }
 
 type Seat = "room" | "remote" | "unsure";
@@ -190,7 +221,7 @@ export function suggestSeats(options: {
 }): { seats: MeetingSeats; people: SeatPerson[] } {
     const { record, ranges, lines, samePerson } = options;
     const devices = roomDeviceAccountKeys(options.devices);
-    const human = (name: string) => !devices.has(rosterAccountKey(name));
+    const human = (name: string) => !isRosterControl(name) && !devices.has(rosterAccountKey(name));
     const facts = new Map<string, Facts>();
     // The row a name belongs to: its own name key, or the row that already holds another name of this person.
     function keyOf(name: string): string {
@@ -309,6 +340,9 @@ export function suggestSeats(options: {
     for (const seat of ["room", "remote"] as const) {
         for (const entry of options[seat] ?? []) {
             const { name } = seatSpan(entry);
+            if (isRosterControl(name)) {
+                throw new Error("Choose a person's name instead of a call control.");
+            }
             if (!human(name)) {
                 throw new Error(`${name} is a mapped room device. Unmap the account before seating it as a person.`);
             }

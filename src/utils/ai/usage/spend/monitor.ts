@@ -248,13 +248,14 @@ interface AgentCache {
  * Bumped to 10 when GPT-6.1 Terra got catalog prices: a Terra row cached before them holds a $0 cost.
  * Bumped to 11 when a Claude fast-mode call got its fast-tier rates and Fable 5.2 got catalog prices: a fast row
  * cached before holds a standard-rate cost, and a Fable 5.2 row a $0 cost.
+ * Bumped to 12 for GPT-6.3 and GPT-6.2 rates and the end of the GPT-5.6 Sol promotion.
  * Bumped to 5 for Astra context/fast pricing and Codex cache-write tokens.
  * Previously bumped to 4 when file rows gained `accountId`: a v3 row has no account tag,
  * and reporting it under "(unbound)" would be a guess. Discarding the file
  * costs one full re-parse and gets every row tagged from the live root map.
  */
 interface MonitorCache {
-    version: 11;
+    version: 12;
     agents: ByAgent<AgentCache>;
 }
 
@@ -278,7 +279,7 @@ function freshAgentCache(): AgentCache {
 
 function freshCache(): MonitorCache {
     return {
-        version: 11,
+        version: 12,
         agents: byHarness(() => freshAgentCache()),
     };
 }
@@ -327,7 +328,7 @@ function loadCache(storage: Storage): MonitorCache {
     try {
         const raw = SafeJSON.parse(readFileSync(path, "utf8"), { strict: true }) as MonitorCache;
 
-        if (raw?.version === 11 && raw.agents) {
+        if (raw?.version === 12 && raw.agents) {
             const cache = freshCache();
 
             for (const id of AGENT_IDS) {
@@ -482,18 +483,88 @@ export function readTail(path: string, offset: number, size: number): string {
     }
 }
 
+/**
+ * The most one read of a transcript holds. A string cannot pass 2^31 - 1 characters, and a Claude transcript passed
+ * 2.4 GB on 2026-12-09: every monitor run then failed on it and saved nothing.
+ */
+export const TRANSCRIPT_WINDOW_BYTES = 64 * 1024 * 1024;
+/** A line longer than this is skipped (with a warning) instead of read whole. */
+const MAX_LINE_BYTES = 512 * 1024 * 1024;
+
+export interface CompleteLinesInput {
+    file: string;
+    offset: number;
+    size: number;
+    tailReader: typeof readTail;
+    /** Hands over each run of complete lines, at most a window long. */
+    onLines: (lines: string) => void;
+    windowBytes?: number;
+}
+
+/**
+ * Reads `file` from `offset` to `size` in windows that end at a newline, so a file of any size never becomes one
+ * string. Returns the offset after the last complete line: a line the writer has not finished is read again on the
+ * next run. A `.jsonl.zst` (never appended to, its offsets count decompressed bytes) is read in one call.
+ */
+export function readCompleteLines(input: CompleteLinesInput): number {
+    const { file, size, tailReader, onLines } = input;
+    const windowBytes = input.windowBytes ?? TRANSCRIPT_WINDOW_BYTES;
+    let offset = input.offset;
+
+    if (isZstdPath(file)) {
+        const text = tailReader(file, offset, size);
+        const complete = text.slice(0, text.lastIndexOf("\n") + 1);
+        onLines(complete);
+        return offset + Buffer.byteLength(complete, "utf8");
+    }
+
+    let window = windowBytes;
+
+    while (offset < size) {
+        const end = Math.min(size, offset + window);
+        const chunk = tailReader(file, offset, end);
+        const lastNewline = chunk.lastIndexOf("\n");
+
+        if (lastNewline < 0) {
+            if (end === size) {
+                break;
+            }
+
+            if (window < MAX_LINE_BYTES) {
+                window *= 2;
+                continue;
+            }
+
+            logger.warn(
+                { file, offset, skippedBytes: end - offset, maxLineBytes: MAX_LINE_BYTES },
+                "ai-spend: a line longer than the read limit is skipped"
+            );
+            offset = end;
+            continue;
+        }
+
+        const complete = chunk.slice(0, lastNewline + 1);
+        onLines(complete);
+        offset += Buffer.byteLength(complete, "utf8");
+        window = windowBytes;
+    }
+
+    return offset;
+}
+
 interface ParseChunkOptions {
     driver: MonitorDriver;
     file: string;
     entry: FileCacheEntry;
     chunk: string;
     pricing: PricingTable;
+    /** The ids of `entry.events`, built once per file scan: every read window adds to the same set. */
+    seen: Set<string>;
 }
 
 function parseChunk(options: ParseChunkOptions): void {
-    const { driver, entry, chunk, pricing } = options;
+    const { driver, entry, chunk, pricing, seen } = options;
     const parser = driver.createParser({ file: options.file, state: entry.state });
-    const seen = new Set(entry.events.map((event) => event.id));
 
     const emit = (event: DriverUsageEvent): void => {
         const when = new Date(event.timestamp);
@@ -551,6 +622,8 @@ export interface BuildMonitorOptions {
     accountIds?: readonly string[];
     /** Injectable readers (tests spy on which files get opened). */
     readTailFn?: typeof readTail;
+    /** The largest read of one file (tests; default TRANSCRIPT_WINDOW_BYTES). */
+    readWindowBytes?: number;
     /** Full-sweep interval override (tests; 0 = sweep every run). */
     sweepTtlMs?: number;
     /** Subset of agents to read. Defaults to all of them. */
@@ -573,6 +646,7 @@ interface ScanOptions {
     sweepTtlMs: number;
     pricing: PricingTable;
     tailReader: typeof readTail;
+    windowBytes?: number;
     accounts?: readonly AccountEntry[];
     discoveredHomes?: readonly DiscoveredHome[];
 }
@@ -632,16 +706,20 @@ function scanAgent(options: ScanOptions): ScanResult {
             entry = { size: 0, mtimeMs: 0, offset: 0, events: [] };
         }
 
-        const chunk = tailReader(file, entry.offset, stat.size);
         // A live agent appends to these files, so a stat can land mid-line. Parse
         // only through the last newline and leave the offset there: the trailing
         // fragment is re-read whole once the writer finishes it. Advancing to
         // stat.size instead would split that line across two runs, and neither
         // half would parse, so the request would never be counted.
-        const lastNewline = chunk.lastIndexOf("\n");
-        const complete = lastNewline >= 0 ? chunk.slice(0, lastNewline + 1) : "";
-        parseChunk({ driver, file, entry, chunk: complete, pricing });
-        entry.offset += Buffer.byteLength(complete, "utf8");
+        const seen = new Set(entry.events.map((event) => event.id));
+        entry.offset = readCompleteLines({
+            file,
+            offset: entry.offset,
+            size: stat.size,
+            tailReader,
+            windowBytes: options.windowBytes,
+            onLines: (chunk) => parseChunk({ driver, file, entry, chunk, pricing, seen }),
+        });
         entry.size = stat.size;
         entry.mtimeMs = stat.mtimeMs;
         cache.files[file] = entry;
@@ -752,6 +830,7 @@ export function buildMonitorReport(options: BuildMonitorOptions): MonitorReport 
             sweepTtlMs,
             pricing: options.pricing,
             tailReader,
+            windowBytes: options.readWindowBytes,
             accounts: options.accounts,
             discoveredHomes: options.discoveredHomes?.[driver.id],
         });

@@ -1170,6 +1170,58 @@ describe("comments post", () => {
         expect(ran.stdout).toContain("a re-run reads them back again and does not post them twice.");
         expect(process.exitCode).toBe(1);
     });
+
+    test("a reply whose fix link moved to a newer commit is not posted again, and is read back against the text it posted", async () => {
+        const { fake, drafts } = reviewFake(106);
+        const sha = (prefix: string): string => prefix.padEnd(40, "0");
+        const older = sha("f01b5af");
+        const newer = sha("a1a1a1a");
+        let commits = [{ id: older, parent_ids: [sha("9")] }];
+        let hidden = true;
+
+        fake.get(`${PROJECT_API}/merge_requests/106/commits`, () => commits);
+        fake.get(`${PROJECT_API}/repository/commits/${older}/diff`, [{ old_path: "src/a.ts", new_path: "src/a.ts" }]);
+        fake.get(`${PROJECT_API}/repository/commits/${newer}/diff`, [{ old_path: "src/a.ts", new_path: "src/a.ts" }]);
+        // GitLab does not list the new reply yet, so the first run cannot read it back.
+        fake.get(`${PROJECT_API}/merge_requests/106/draft_notes`, () =>
+            hidden ? drafts.filter((draft) => draft.discussion_id !== THREAD) : drafts
+        );
+        const file = join(dir, "j106.md");
+        writeFileSync(
+            file,
+            filled(RECEIVE_FILE, 106).replace("@carol Fixed in the next commit.", "@carol Fixed {{fixed src/a.ts}}.")
+        );
+        const post = async (): Promise<Ran> => {
+            process.exitCode = 0;
+
+            return run(fake, ...POST_BASE, "106", "--receive", "--file", file, "--do", "T01", "--apply", ...TARGET);
+        };
+
+        const first = await post();
+
+        expect(first.stdout).toContain("⛔ read back:\n  T01: no pending reply with this text");
+        expect(fake.writes()).toHaveLength(1);
+        expect(fake.writes()[0]?.body).toMatchObject({ note: expect.stringContaining(`commit_id=${older}`) });
+
+        commits = [{ id: newer, parent_ids: [older] }, ...commits];
+        const stillHidden = await post();
+
+        expect(stillHidden.stdout).toContain("not read back yet: read back against that text, not posted again");
+        expect(stillHidden.stdout).toContain("T01: the pending draft does not hold the text posted");
+        expect(process.exitCode).toBe(1);
+
+        hidden = false;
+        const shown = await post();
+
+        expect(shown.stdout).toContain("✅ 1 step(s) posted as drafts and read back on !106.");
+        expect(process.exitCode).toBe(0);
+
+        const again = await post();
+
+        expect(again.stdout).toContain("with the fix link of an older commit, skipped: the draft keeps that link");
+        expect(again.stdout).toContain("✅ 0 step(s) posted as drafts and read back on !106.");
+        expect(fake.writes()).toHaveLength(1);
+    });
 });
 
 describe("review gaps: uploads, refusals and warnings", () => {
@@ -1579,8 +1631,6 @@ describe("pr <iid> review --give: the command line", () => {
     test("a wrong flag stops before any GitLab request: two outputs, an unknown --format, a --receive flag, a bad number, --repo with --cwd", async () => {
         const fake = giveFake(98);
         const errors = spyOn(out.log, "error").mockImplementation(() => undefined);
-        // The refusal of an enumerated value is pickEnumFlag's, on stderr through out.printlnErr.
-        const refused = spyOn(out, "printlnErr").mockImplementation(() => undefined);
 
         try {
             const both = await runGitlab(fake, "pr", "98", "review", "--give", "--md", "--llm", ...TARGET);
@@ -1594,10 +1644,10 @@ describe("pr <iid> review --give: the command line", () => {
 
             expect(unknown.stdout).toBe("");
             expect(process.exitCode).toBe(1);
-            expect(String(refused.mock.calls.at(-1)?.[0])).toContain("json, md, llm, summary");
+            // The refusal of an enumerated value is pickEnumFlag's, on stderr through out.printlnErr.
+            expect(unknown.stderr).toContain("json, md, llm, summary");
         } finally {
             errors.mockRestore();
-            refused.mockRestore();
         }
 
         await expect(runGitlab(fake, "pr", "98", "review", "--give", "--no-anchors", ...TARGET)).rejects.toThrow(
@@ -1610,5 +1660,96 @@ describe("pr <iid> review --give: the command line", () => {
             runGitlab(fake, "pr", "98", "review", "--give", "--repo", dir, "--cwd", dir, ...TARGET)
         ).rejects.toThrow("--cwd is another name for --repo; give one of them.");
         expect(fake.requests).toEqual([]);
+    });
+});
+
+describe("give review: hypotheses and covered cases", () => {
+    test("with review.hypotheses warn, review check and review render warn while a give file names no hypothesis, and a receive file never warns", async () => {
+        const { fake } = reviewFake(96);
+        const empty = join(dir, "empty.md");
+        const named = join(dir, "named.md");
+        const received = join(dir, "received.md");
+        writeFileSync(empty, filled(GIVE_FILE, 96));
+        writeFileSync(
+            named,
+            `${filled(GIVE_FILE, 96)}# Hypotheses\n\n- H1 a late answer replaces the newer one: holds\n`
+        );
+        writeFileSync(received, filled(RECEIVE_FILE, 96));
+        const warning = "⚠  file: `# Hypotheses` is missing, and the MR changes 1 source file(s)";
+
+        const off = await run(fake, "review", "check", "96", "--give", "--file", empty, ...TARGET);
+        fakeConfig.current = mergeConfig({ review: { hypotheses: "warn" } }, NEUTRAL_CONFIG);
+
+        const warned = await run(fake, "review", "check", "96", "--give", "--file", empty, ...TARGET);
+        const quiet = await run(fake, "review", "check", "96", "--give", "--file", named, ...TARGET);
+        const receive = await run(fake, "review", "check", "96", "--receive", "--file", received, ...TARGET);
+        const rendered = await run(fake, "review", "render", "96", "--give", "--file", empty, "--repo", dir, ...TARGET);
+        const renderedReceive = await run(
+            fake,
+            "review",
+            "render",
+            "96",
+            "--receive",
+            "--file",
+            received,
+            "--repo",
+            dir,
+            ...TARGET
+        );
+
+        expect(off.stdout).not.toContain("Hypotheses");
+        expect(warned.stdout).toContain(warning);
+        expect(warned.stdout).toContain("is ready to render and post");
+        expect(quiet.stdout).not.toContain("Hypotheses");
+        expect(receive.stdout).not.toContain("Hypotheses");
+        expect(rendered.stderr).toContain(warning);
+        expect(renderedReceive.stderr).not.toContain("Hypotheses");
+    });
+
+    test("the facts list the titles of the test next to a changed file when a worktree is at the MR head, and say so when none is", async () => {
+        const git = (...args: string[]): string =>
+            Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@invalid", ...args], {
+                cwd: dir,
+                env: process.env,
+            })
+                .stdout.toString()
+                .trim();
+        await Bun.write(join(dir, "src/a.ts"), "line one\nadded line two\nline three\n");
+        await Bun.write(
+            join(dir, "src/a.test.ts"),
+            'describe("a", () => {\n    it("keeps line one", () => {});\n    it.todo("adds line two");\n});\n'
+        );
+        git("init", "--quiet");
+        git("checkout", "--quiet", "-b", "feature/102");
+        git("add", ".");
+        git("commit", "--quiet", "-m", "the MR head");
+        const head = git("rev-parse", "HEAD");
+        const refs = (head_sha: string) => ({ base_sha: "b".repeat(40), start_sha: "s".repeat(40), head_sha });
+        const flags = ["--give", ...TARGET, "--no-impact", "--repo", dir, "--md"];
+
+        const atHead = await runGitlab(
+            reviewFake(102, { mr: { diff_refs: refs(head) } }).fake,
+            "pr",
+            "102",
+            "review",
+            ...flags,
+            "--out",
+            join(dir, "at-head.md")
+        );
+        const behind = await runGitlab(
+            reviewFake(102, { mr: { diff_refs: refs("h".repeat(40)) } }).fake,
+            "pr",
+            "102",
+            "review",
+            ...flags,
+            "--out",
+            join(dir, "behind.md")
+        );
+
+        expect(head).toMatch(/^[0-9a-f]{40}$/);
+        expect(atHead.stdout).toContain("### `src/a.test.ts` · not changed · 2 case(s)");
+        expect(atHead.stdout).toContain("```text\na › keeps line one\na › adds line two (todo)\n```");
+        expect(atHead.stdout.indexOf("## Covered cases")).toBeLessThan(atHead.stdout.indexOf("## Files"));
+        expect(behind.stdout).toContain("## Covered cases\n\nNot read: the test titles come from a worktree");
     });
 });

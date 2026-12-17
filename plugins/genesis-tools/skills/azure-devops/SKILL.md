@@ -37,7 +37,7 @@ tools azure-devops sprint [nameOrPath]           # Work items of one sprint (def
 tools azure-devops list                          # List cached items (alias: ls)
 tools azure-devops wiki list                     # The project's wikis
 tools azure-devops wiki pages [path] --depth 2   # Page tree under a path
-tools azure-devops wiki get <url|id|path>        # Page details + markdown (--images, --no-content, --wiki, -o, -f json)
+tools azure-devops wiki get <url|id|path>        # Page details + markdown (--images, --no-content, --wiki, --project, -o, -f json); any project: from the URL or --project
 tools azure-devops wiki search "<text>"          # Full-text search over wiki pages
 tools azure-devops wiki history <page>           # Commits that changed a page
 tools azure-devops wiki diff <page> [from] [to]  # What an edit changed (default: the last one)
@@ -425,6 +425,8 @@ tools azure-devops workitem-create --type Task --title X --parent 12345  # Quick
 | `--tags <tags>` | Tags (comma-separated) |
 | `--assignee <email>` | Assignee email |
 | `--parent <id>` | Parent work item ID |
+
+A refused create (TF401320: a field the process requires has no value, or a value outside its list) names each field, its reference name and its allowed values. Put the value in the template's `fields` under that reference name and create again.
 
 ### Creation Modes
 

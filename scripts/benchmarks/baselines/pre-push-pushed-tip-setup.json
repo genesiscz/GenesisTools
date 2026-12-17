@@ -1,0 +1,24 @@
+{
+    "name": "pre-push-pushed-tip-setup",
+    "capturedAt": "2026-12-09T23:23:01.861Z",
+    "commit": "5e22ae10d1",
+    "loadAvg": [
+        6.85302734375,
+        9.40673828125,
+        11.98486328125
+    ],
+    "hostname": "MartasBook.local",
+    "metrics": {
+        "detect.wallMs": 96,
+        "detect.cpuMs": 265,
+        "worktree.setupWallMs": 1733,
+        "worktree.setupCpuMs": 1638,
+        "worktree.removeWallMs": 950,
+        "cloneFresh.removeWallMs": 869,
+        "cloneFresh.wallMs": 2001,
+        "cloneFresh.cpuMs": 2067,
+        "cloneReuse.wallMs": 503,
+        "cloneReuse.cpuMs": 783
+    },
+    "notes": "commits 000fff3bfe and 5e22ae10d1 alternate; load 7.9 9.9 12.3 before, 6.9 9.4 12.0 after | commit 5e22ae10d1 | uptime 0:23  up 12 days, 43 mins, 18 users, load averages: 6.85 9.41 11.98"
+}

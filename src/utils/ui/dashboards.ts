@@ -32,6 +32,8 @@ import {
     taskDashboardOpenCommand,
     telegramBotWebhookStartCommand,
     telegramBotWebhookTunnelCommand,
+    workDashboardCommand,
+    workServeCommand,
     youtubeExtensionDevCommand,
     youtubeServerCommand,
     youtubeUiCommand,
@@ -348,6 +350,22 @@ export const DASHBOARDS = {
         note: "Vite proxies /api to the monitor server (9878). Port sourced from this registry.",
         matchProcess: matchGenesisTool("monitor/ui", "monitor ui", "src/monitor/ui"),
     },
+    work: {
+        key: "work",
+        allowExecuteByPlainBrowserNavigationMightBeDangerous: true,
+        theme: "native",
+        name: "Work",
+        description: "Project manager over the work store: tree, list, board, timeline and item detail.",
+        port: 3078,
+        bindHost: "127.0.0.1",
+        strictPort: true,
+        launch: workDashboardCommand(),
+        portOverride: { env: "WORK_UI_PORT" },
+        tech: "vite+tanstack-start",
+        auth: "none",
+        note: "Reads and writes the work store through the method table the CLI uses. Loopback-bound: no auth, and a write is the owner's. Port sourced from this registry.",
+        matchProcess: matchGenesisTool("work/ui", "work dashboard", "src/work/ui"),
+    },
     "debugging-master": {
         key: "debugging-master",
         allowExecuteByPlainBrowserNavigationMightBeDangerous: true,
@@ -467,6 +485,18 @@ export const WEB_SERVICES = {
         note: `Bind 127.0.0.1 only. The tunnel rule for the webhook path points here (\`${telegramBotWebhookTunnelCommand()}\`).`,
         matchProcess: matchGenesisTool("telegram-bot"),
     },
+    "work-server": {
+        key: "work-server",
+        name: "Work Server",
+        description: "The work store as a server for people: the HTTP door, the people entry and the web client.",
+        port: 3079,
+        launch: workServeCommand(),
+        portOverride: { flag: "--port" },
+        serviceKind: "http-api",
+        note: "The work tool's serve command; --port is saved as listen.port in work/server/config.json. Binds 127.0.0.1 unless the config names another host (put it behind an https proxy).",
+        matchProcess: ({ fullCommand, command }) =>
+            /(?:^|[\s/\\])src[/\\]work[/\\]index\.ts["']?\s+serve(?:\s|$)/i.test(fullCommand ?? command),
+    },
     "mcp-oauth-callback": {
         key: "mcp-oauth-callback",
         name: "MCP OAuth Callback",
@@ -569,4 +599,10 @@ export function findPortConflicts(): ReadonlyArray<{ port: number; keys: string[
     }
 
     return conflicts;
+}
+
+/** The port a dashboard binds: a valid override, else the registry's. `Number`, not `parseInt`: "3075junk" is no port. */
+export function resolveDashboardPort(configured: string | undefined, fallback: number): number {
+    const port = Number(configured ?? "");
+    return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : fallback;
 }

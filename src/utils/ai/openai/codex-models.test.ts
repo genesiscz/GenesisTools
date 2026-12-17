@@ -19,6 +19,20 @@ function record(slug: string, fields: Partial<WhamModelRecord> = {}): WhamModelR
 }
 
 describe("mergeCodexModelRecords", () => {
+    it("knows Astra 6.3 without a live list or native cache", () => {
+        const fallback = mergeCodexModelRecords({ cache: [] });
+        const astra = fallback.get(resolveOpenAiSubModel("astra"));
+        expect(astra).toMatchObject({
+            slug: "gpt-6.3-astra",
+            window: 272_000,
+            defaultEffort: "medium",
+            maxContextWindow: 872_000,
+            inputModalities: ["text", "image", "audio"],
+            efforts: [...SOL_EFFORTS, "persistent"],
+            multiAgentReasoningEffort: "xhigh",
+        });
+    });
+
     it("takes each field from the first source that has it: live, then the CLI cache, then static", () => {
         const merged = mergeCodexModelRecords({
             live: [record("m", { contextWindow: 500_000, supportedEfforts: SOL_EFFORTS })],

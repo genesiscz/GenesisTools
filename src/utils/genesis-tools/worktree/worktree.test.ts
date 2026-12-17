@@ -6,7 +6,7 @@ import type { WatchDriver, WatchOpen } from "../../fs/watch-driver/types";
 import { TestRepo } from "../../git/test-repo";
 import { SafeJSON } from "../../json";
 import { startGenesisToolsService } from "../service/host";
-import { createWorktreeService } from "./service";
+import { createWorktreeService, DEFAULT_RELEASE_IDLE_MS } from "./service";
 import { callWorktreeSnapshot, lineReader, requestServiceStart } from "./thin-client";
 
 describe("the thin client's line reader", () => {
@@ -85,6 +85,7 @@ describe("worktree.snapshot through the service and the thin client", () => {
         const pending: WatchDriver = {
             facts: driver.facts,
             available: driver.available,
+            release: driver.release,
             dispose: async () => {},
             open: () =>
                 new Promise((resolve) => {
@@ -133,6 +134,7 @@ describe("worktree.snapshot through the service and the thin client", () => {
         const failing: WatchDriver = {
             facts: driver.facts,
             available: driver.available,
+            release: driver.release,
             dispose: async () => {},
             open: async () => ({
                 ok: true,
@@ -286,6 +288,35 @@ describe("the worktree service's cooldown and CPU share", () => {
             });
             stuck();
             expect(await service.snapshot(params, live)).toEqual({ state: "unavailable", reason: "fence-timeout" });
+        } finally {
+            await service.dispose();
+        }
+    });
+
+    it("asks the driver to release idle watches after a call, at most once per interval, never at 0", async () => {
+        const driver = fakeDriver();
+        let at = 1_000_000;
+        const service = createWorktreeService({
+            drivers: { watchman: driver },
+            releaseEveryMs: 60_000,
+            now: () => at,
+        });
+
+        try {
+            const params = await ready(service);
+            await service.snapshot(params, live);
+            await Bun.sleep(1);
+            expect(driver.releaseCalls).toEqual([{ idleMs: DEFAULT_RELEASE_IDLE_MS, dryRun: false }]);
+
+            at += 60_001;
+            await service.snapshot({ ...params, releaseIdleMs: 0 }, live);
+            await Bun.sleep(1);
+            expect(driver.releaseCalls.length).toBe(1);
+
+            await service.snapshot({ ...params, releaseIdleMs: 120_000 }, live);
+            await Bun.sleep(1);
+            expect(driver.releaseCalls.at(-1)).toEqual({ idleMs: 120_000, dryRun: false });
+            expect(driver.releaseCalls.length).toBe(2);
         } finally {
             await service.dispose();
         }

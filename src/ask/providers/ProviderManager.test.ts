@@ -1,8 +1,14 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { askChatDefault, chatModelRefWithoutModel, ProviderManager } from "@ask/providers/ProviderManager";
+import { modelSelector } from "@ask/providers/ModelSelector";
+import {
+    askChatDefault,
+    chatModelRefWithoutModel,
+    ProviderManager,
+    providerManager,
+} from "@ask/providers/ProviderManager";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { type AccountEntry, type AiConfigData, CONFIG_VERSION } from "@genesiscz/utils/ai/config/schema";
 import type { BindContext, ProviderBinding, ProviderPlugin } from "@genesiscz/utils/ai/providers/plugin-types";
@@ -110,6 +116,22 @@ afterEach(() => {
 });
 
 describe("ProviderManager.detectProviders", () => {
+    test("an OpenAI family alias selects only its current model on the chosen account", async () => {
+        const providers = await new ProviderManager().detectProviders("openai");
+        const detect = spyOn(providerManager, "detectProviders").mockResolvedValue(providers);
+        try {
+            expect(
+                (await modelSelector.fuzzyMatchModel("astra", "openai")).matches.map(({ model }) => model.id)
+            ).toEqual(["gpt-6.3-astra"]);
+            expect((await modelSelector.selectModelByName("openai", "sol"))?.model.id).toBe("gpt-6.2-sol");
+            providers[0].models = providers[0].models.filter((model) => model.id === "gpt-6.2-astra");
+            expect((await modelSelector.fuzzyMatchModel("astra", "openai")).matches).toEqual([]);
+            expect((await modelSelector.fuzzyMatchModel("gpt-6.2-astra", "openai")).exact).toBe(true);
+        } finally {
+            detect.mockRestore();
+        }
+    });
+
     test("lists one provider per enabled account, named without the -sub suffix", async () => {
         const detected = await new ProviderManager().detectProviders();
 

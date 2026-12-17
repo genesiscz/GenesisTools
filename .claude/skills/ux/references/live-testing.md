@@ -77,6 +77,21 @@
 
 For a window that talks to a service of its own (Meetings), a live check on copied data:
 
+- 🛑 **A live hub on a sandbox home still uses the owner's hub settings** (2026-12-16). `GENESIS_TOOLS_HOME` moves the
+  stores and the service, not `UserDefaults`: the hub's panel widths, its window frame and its last project are per
+  app. A live window (`open -n -g --env GENESIS_TOOLS_HOME=… -a GenesisTools.app --args --hub … --no-activate
+  --headless`) changed `panel.work.inspector.width` and `NSWindow Frame GenesisToolsHub` of the owner's own hub, and
+  `CFFIXED_USER_HOME` did not stop it. Only `--snapshot` and `--bench` runs isolate them (`HubDefaults.isolate()`,
+  `request.isScripted`). So a panel width, a picker or a draft is checked in a live window only with the owner's
+  consent, with the keys read before the run and written back after it. Without that consent, use off-screen
+  `--snapshot` runs and list the rest as not run.
+- 🛑 **A background press can still bring the app to the front.** In the same check a background click on a name in
+  the Work inspector and an accessibility press on a list row each made the live hub the front app
+  (`frontmostChanged: true` in the answer of `tools control act`), and one of them moved the window to another
+  display. Read `frontmostChanged` after every act. At the first `true`, hide the app and stop driving that window.
+- A check that needs the keyboard (a popover picker, an inline edit, Esc in a sheet) or a hover cannot run without
+  the owner's focus or pointer. Plan it as a kit test (the picker's order and keys, the drafts store), and say in the
+  report that the running app did not show it.
 - The home goes through a SHORT path: `GENESIS_TOOLS_HOME` under `/tmp/cc/<project>/<session>/…` gives a service
   socket path over 104 bytes, which a Unix socket cannot hold. The client now connects through a short link, but any
   other tool that opens the socket may not; a symlink such as `/tmp/cc/<project>/lf-<session prefix>` to the home

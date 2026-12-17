@@ -314,6 +314,60 @@ export function registerVoicesCommand(program: Command): void {
         .option("--json", "print people, samples and learnt voices")
         .action((person: string, opts: VoiceOptions) => guarded(() => listPeople({ ...flags(opts), person })));
 
+    voices
+        .command("corrections <meeting>")
+        .description(
+            "Compare stale voice suggestions locally. An explicit withdrawal can be undone in the decision journal."
+        )
+        .option("--item <id>", "suggestion to withdraw", oneSelection)
+        .option("--apply <key>", "apply the selected withdrawal using the displayed comparison key", oneSelection)
+        .option("--json", "print the comparison or the decision receipt")
+        .action((meeting: string, opts: VoiceOptions & { item?: string; apply?: string }) =>
+            guarded(async () => {
+                const { item, apply: key } = opts;
+                if (item !== undefined || key !== undefined) {
+                    if (!item || !key) {
+                        throw new Error("Provide both --item and --apply from a current comparison.");
+                    }
+                    const result = await withMeetingsClient((client) =>
+                        client.call("voices.withdraw", { meeting, item, key })
+                    );
+                    if (flags(opts).json) {
+                        out.result(SafeJSON.stringify(result));
+                    } else if (result.entry) {
+                        out.println(
+                            `Withdrawal recorded. Undo with ${toolCommand("meetings reopen", result.entry.meeting, "--token", result.entry.token)}`
+                        );
+                    } else {
+                        ui.warn("No suggestion was withdrawn.");
+                    }
+                    return;
+                }
+
+                const preview = await withMeetingsClient((client) => client.call("voices.corrections", { meeting }));
+                if (flags(opts).json) {
+                    out.result(SafeJSON.stringify(preview));
+                    return;
+                }
+                if (preview.unavailable.length) {
+                    ui.warn(`Historical voice support unavailable for ${preview.unavailable.join(", ")}.`);
+                }
+                if (!preview.changes.length) {
+                    out.println("No supported withdrawals.");
+                    return;
+                }
+                out.println(
+                    preview.preparedAt
+                        ? `Private correction draft prepared ${preview.preparedAt}`
+                        : "On-demand comparison"
+                );
+                for (const change of preview.changes) {
+                    out.println(`${change.item}  ${change.before} → withdraw this suggestion (${change.reason})`);
+                }
+                out.println(`To withdraw one, repeat with --item <id> --apply ${preview.key}`);
+            })
+        );
+
     scoped(voices.command("quality"))
         .description("Show independent sample counts, similarity and possible outliers")
         .option("--person <name>", "show this person's learnt voices")
@@ -523,6 +577,13 @@ export function registerVoicesCommand(program: Command): void {
                     store: new MeetingStore(),
                     meeting,
                 });
+                if ("refused" in result && result.refused) {
+                    process.exitCode = 1;
+                    if (format !== "json") {
+                        ui.warn([result.refused.reason, ...result.refused.hints].join("\n"));
+                        return;
+                    }
+                }
                 if (format === "json") {
                     out.result(SafeJSON.stringify(result));
                     return;

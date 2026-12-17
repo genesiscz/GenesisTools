@@ -20,6 +20,8 @@ enum HubKeymap {
     static let paletteScope: KeymapScope = "hub.palette"
     /// Panel find, shared by the hub and the review window. Narrower than the window, so ⇧⌘G can also be Glass.
     static let findScope: KeymapScope = "hub.find"
+    /// The Work screen. Narrower than the window, so ⌘N can be New Work Item there and New Agent Session elsewhere.
+    static let workScope: KeymapScope = "hub.work"
 
     static let commandPalette = "hub.find.palette"
     static let promptLibrary = "hub.file.prompts"
@@ -77,6 +79,8 @@ enum HubKeymap {
 
     private static let fileCommands: [KeymapCommand] = [
         KeymapCommand("hub.file.newSession", "New Agent Session", group: "File", keys: [.character("n", .command)]),
+        // The same key while the Work screen is shown: registered after New Agent Session, so it is asked first.
+        KeymapCommand("hub.work.newItem", "New Work Item", group: "File", keys: [.character("n", .command)], scope: workScope),
         KeymapCommand("hub.file.handoff", "New Handoff", group: "File", keys: [.character("h", [.shift, .command])]),
         KeymapCommand(promptLibrary, "Prompt Library", group: "File", keys: [.character("p", [.shift, .command])]),
         KeymapCommand("hub.file.cursor", "Open Project in Cursor", group: "File", keys: []),
@@ -177,7 +181,10 @@ enum HubKeymap {
         HubMenuCommands.windowCommands.compactMap { command in
             // A command with no default key is still registered: the user may bind one later, and a press
             // with no chord matches nothing.
-            guard let id = command.id, id != commandPalette, library.command(id)?.scope == .window
+            // A Work command is enabled only on the Work screen and registers after the window's, so the
+            // dispatcher (newest first) asks it first there.
+            guard let id = command.id, id != commandPalette,
+                  let scope = library.command(id)?.scope, scope == .window || scope == workScope
             else { return nil }
             return dispatcher.register(id, in: keymap, window: window, isEnabled: {
                 liveWhenGreyed.contains(id) || (command.enabled?(model) ?? true)

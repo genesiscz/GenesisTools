@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { toRpcTable } from "@genesiscz/utils/api-descriptor";
 import { withTimeout } from "@genesiscz/utils/async";
 import { env } from "@genesiscz/utils/env";
@@ -50,6 +51,7 @@ import { CallTimeline } from "../call-timeline";
 import { MeetingComments } from "../comments";
 import { DecisionJournal } from "../decision-journal";
 import { findingsFileSchema } from "../findings";
+import { finishMeeting, finishParamsSchema, finishResultSchema } from "../finish";
 import { ocrPath } from "../frame-index";
 import { lookMeeting } from "../look";
 import { screenTextChanges } from "../look-screen";
@@ -61,6 +63,8 @@ import { persistClip } from "../saved-clip";
 import { errorText } from "../shared";
 import type { LinkedSource } from "../sources";
 import { assignmentConflicts } from "../speaker-assign";
+import { isolatedRoutes, publicCall } from "../testing/public-drivers";
+import { makeCall, ordinary } from "../testing/scenarios";
 import { correctTranscript } from "../transcript-corrections";
 import { wordTimingModelFiles } from "../word-timing-worker";
 import { generateWordTimings, type WordTimingGenerateDeps, type WordTimingInput } from "../word-timings";
@@ -3096,6 +3100,52 @@ test("an unreadable config omits the row patch without blocking a decision", asy
     }
 });
 
+test("parallel confirms and their Undo wait through progress and keep separate decision tokens", async () => {
+    const { service, store } = await startService();
+    const sent = spyOn(RpcSocketClient.prototype, "call");
+    try {
+        const receipts = await Promise.all(
+            Array.from({ length: 15 }, async (_, index) => {
+                const id = `parallel-check-${index}`;
+                mkdirSync(store.folder(id), { recursive: true });
+                writeFileSync(store.path(id), SafeJSON.stringify({ ...REVIEW, id, sources: {}, project: undefined }));
+                const client = await SocketMeetingsClient.connect(service.entry, hello);
+                closing.push(() => client.close());
+                const { entry } = await client.call("decision.apply", {
+                    meeting: id,
+                    action: { kind: "confirm", items: ["i1"] },
+                });
+                if (!entry || store.read(id)?.items[0]?.decision?.token !== entry.token) {
+                    throw new Error("Missing or inconsistent receipt");
+                }
+                return { client, id, token: entry.token };
+            })
+        );
+        expect(new Set(receipts.map((row) => row.token)).size).toBe(15);
+        await Promise.all(
+            receipts.map(async ({ client, id, token }) => {
+                const { entry } = await client.call("decision.revert", { meeting: id, token });
+                expect(entry?.action).toEqual({ kind: "revert", token });
+                expect(store.read(id)?.items[0]?.status).toBe("suggested");
+            })
+        );
+        const writes = sent.mock.calls.filter(
+            ([method]) => method === "decision.apply" || method === "decision.revert"
+        );
+        expect(writes).toHaveLength(30);
+        expect(writes.every(([, , opts]) => (opts?.timeoutMs ?? 0) > MEETINGS_CALL_BEAT_MS)).toBe(true);
+        const first = receipts[0]!;
+        await first.client.call(
+            "decision.apply",
+            { meeting: first.id, action: { kind: "confirm", items: ["i1"] } },
+            { timeoutMs: 8000 }
+        );
+        expect(sent.mock.calls.at(-1)?.[2]?.timeoutMs).toBe(8000);
+    } finally {
+        sent.mockRestore();
+    }
+});
+
 test("the last listener's stop leaves the connection subscribed to nothing, not to every event", async () => {
     const { service } = await startService();
     const sent = spyOn(RpcSocketClient.prototype, "call");
@@ -3496,6 +3546,10 @@ describe("the Meetings service's connections", () => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), "mtg-code-")));
         const loaded = join(root, "loaded.ts");
         writeFileSync(loaded, "export const loaded = 1;\n");
+        // File timestamps retain fractions of a millisecond. A just-written file can
+        // otherwise look newer than the integer startup time before we simulate the edit.
+        const earlier = new Date(Date.now() - 60_000);
+        utimesSync(loaded, earlier, earlier);
         await import(loaded);
         const { store, linkedSource } = scratchStore();
         const dir = serviceDir();
@@ -4260,6 +4314,15 @@ async function captureExamples(): Promise<Example[]> {
     });
     await ask(window, "people.devices.decide", { action: "map", account: "Boardroom PC", group: "table" });
     await ask(window, "people.devices.list", {});
+    await ask(window, "meeting.finish", { ref: "nope", intent: "finish-fixture" });
+    seedSuggestedSpeaker(store);
+    await ask(window, "voices.corrections", { meeting: REVIEW.id }, "A presence suggestion has no voice withdrawal.");
+    await ask(
+        window,
+        "voices.withdraw",
+        { meeting: REVIEW.id, item: "i1", key: "0".repeat(64) },
+        "An expired comparison cannot withdraw another suggestion."
+    );
     return examples;
 }
 
@@ -4926,4 +4989,666 @@ test("an assignment conflicts only with the lines whose saved answer is someone 
 
     // Only the first line holds Bob's words; the later lines already carry Alice.
     expect(conflicts.map((conflict) => conflict.lines)).toEqual([1]);
+});
+
+for (const route of ["socket", "in-process"] as const) {
+    test(`real suggestions, transcript and retry after losing the answer on ${route}`, async () => {
+        const { client, store } = await ADAPTERS[route]();
+        using _guard = isolatedRoutes();
+        const target = await publicCall(store);
+        const meeting = target.id;
+        const heard = eventQueue();
+        const stop = await client.subscribe({ meeting, events: ["meeting.changed", "decision.applied"] }, heard.push);
+        try {
+            const suggest = await client.call("meeting.suggest", { meeting });
+            expect(suggest.added).toBe(2);
+            expect(await heard.next()).toMatchObject({
+                method: "meeting.changed",
+                params: { meeting, parts: ["show", "speakers", "transcript"] },
+            });
+            await target.check();
+            const transcript = await client.call("meeting.transcript", { ref: meeting, previewThresholds: [0.7] });
+            expect(transcript.previews?.[0]?.entries.map((e) => e.speaker)).toEqual(["Alex Elm", "Robin Vale"]);
+            const rows = await client.call("meeting.rows", { meeting });
+            expect(rows.rows.map((row) => row.id)).toEqual(["i1", "i2"]);
+            const answer = { meeting, action: { kind: "confirm" as const, items: ["i1"] } };
+            await client.call("decision.apply", answer);
+            expect(await heard.next()).toMatchObject({ method: "decision.applied", params: { meeting } });
+            expect((await client.call("decision.apply", answer)).entry).toBeUndefined();
+            const { entries } = await client.call("journal.read", { meeting });
+            expect(entries).toHaveLength(1);
+            await target.check(true);
+            const revert = { meeting, token: entries[0]!.token };
+            await client.call("decision.revert", revert);
+            expect((await client.call("decision.revert", revert)).entry).toBeUndefined();
+            await target.check();
+        } finally {
+            await stop();
+        }
+    });
+}
+
+describe("recoverable meeting finish", () => {
+    test("only the first successful publication enters an optional private ranking trial", async () => {
+        using _guard = isolatedRoutes();
+        const { ExcerptTrial } = await import("../engine/authoring/ExcerptRanker");
+        const { fixtureSelectionProfile } = await import("../testing/compute");
+        const { store, params, reopen } = await fixture();
+        let calls = 0;
+        const excerptTrial = new ExcerptTrial({
+            profile: fixtureSelectionProfile,
+            language: "en",
+            approved: () => true,
+            async open() {
+                return {
+                    id: fixtureSelectionProfile.id,
+                    async choose() {
+                        calls++;
+                        return [];
+                    },
+                    dispose() {},
+                };
+            },
+        });
+        expect(finishParamsSchema.safeParse({ ...params, excerptTrial }).success).toBeFalse();
+        const reports: unknown[] = [];
+        const onSelection = (report: unknown) => {
+            reports.push(report);
+            throw new Error("comparison sink closed");
+        };
+        const first = await finishMeeting(params, { store, excerptTrial, onSelection });
+        expect(first.committed).toBeTrue();
+        expect(calls).toBe(1);
+        expect(reports[0]).toMatchObject({ status: "compared", selected: [] });
+        expect(readFileSync(first.document!.path, "utf8")).toContain("send the updated notes");
+        expect(await finishMeeting(params, { store: reopen(), excerptTrial, onSelection })).toEqual(first);
+        expect(calls).toBe(1);
+        expect(reports).toHaveLength(1);
+    });
+    test("finish checks the device window before processing and never resends it after a committed reply", async () => {
+        using _guard = isolatedRoutes();
+        const { TurnCheck } = await import("../compute/TurnCheck");
+        const { fixtureWindow, fixtureProfile, fixtureWorker } = await import("../testing/compute");
+        const { localCompute } = await import("../compute/local");
+        const { record, meeting, store } = await makeCall({ scenario: ordinary });
+        const params = { ref: record.id, intent: crypto.randomUUID() };
+        const local = localCompute(fixtureWorker);
+        const run = spyOn(local, "run");
+        const options = {
+            ...fixtureWindow(),
+            record,
+            meeting,
+            compute: local,
+            profile: structuredClone(fixtureProfile),
+        };
+        const check = new TurnCheck(options);
+        expect(finishParamsSchema.safeParse({ ...params, speakerEvidence: check }).success).toBeFalse();
+        await expect(check.forMeeting(record, { ...meeting, transcript: [] })).rejects.toThrow("revision");
+        await expect(check.forMeeting(record, meeting, AbortSignal.abort())).rejects.toThrow();
+        expect(run).not.toHaveBeenCalled();
+        options.profile.id = "different";
+        const done = await finishMeeting(params, { store, speakerEvidence: check });
+        expect(done.committed).toBeTrue();
+        expect(readFileSync(done.document!.path, "utf8")).toContain("Multiple speaker groups");
+        const reopened = new MeetingStore(store.storage);
+        expect(
+            await finishMeeting(params, {
+                store: reopened,
+                speakerEvidence: new TurnCheck({ ...options, profile: fixtureProfile }),
+            })
+        ).toEqual(done);
+        expect((await finishMeeting(params, { store: reopened, speakerEvidence: new TurnCheck(options) })).status).toBe(
+            "conflict"
+        );
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(run.mock.calls[0]![0].body.every((byte) => byte === 0)).toBeTrue();
+    });
+    async function fixture() {
+        const { store, record, meeting } = await makeCall({ scenario: ordinary });
+        const params = { ref: record.id, intent: crypto.randomUUID() };
+        const reopen = () => new MeetingStore(store.storage);
+        const saved = () => readFileSync(store.path(record.id));
+        return { store, params, reopen, saved, record, meeting };
+    }
+
+    test.skipIf(process.platform !== "darwin")(
+        "an interrupted acoustic transfer recovers the original result, fences stale input and never publishes twice",
+        async () => {
+            const { openPipe } = await import("../testing/compute-pipe");
+            await using pipe = openPipe();
+            using _guard = isolatedRoutes();
+            const { fixturePcm, fixtureProfile, fixtureScope, fixtureWorker } = await import("../testing/compute");
+            const { audioJob } = await import("../compute/contract");
+            const { localCompute } = await import("../compute/local");
+            const { delegatedCompute } = await import("../compute/client");
+            const { PendingStore } = await import("../compute/pending");
+            const { record, meeting, params, reopen, saved } = await fixture();
+            const initial = saved();
+            const folder = mkdtempSync(join(tmpdir(), "computeresume-"));
+            const job = audioJob(fixturePcm(), fixtureProfile.id);
+            let uploads = 0;
+            let dropped = false;
+            let connected = true;
+            let allowed = true;
+            const context = { finishIntent: params.intent, revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
+            const options = {
+                profile: fixtureProfile,
+                context,
+                authorize: () => (allowed ? "owner" : undefined),
+                isCurrent: () => saved().equals(initial),
+                exchange: async (req: Request) => {
+                    if (!connected) {
+                        throw new Error("offline");
+                    }
+                    const uploading = req.url.endsWith("/input");
+                    if (uploading) {
+                        uploads++;
+                    }
+                    const reply = await pipe.exchange(req);
+                    if (uploading && !dropped) {
+                        dropped = true;
+                        connected = false;
+                        throw new Error("lost");
+                    }
+                    return reply;
+                },
+            };
+            const resume = () =>
+                delegatedCompute({ ...options, pending: new PendingStore(folder) }).run(job, fixtureScope());
+            expect(await resume()).toMatchObject({ fault: "unknown" });
+            expect(saved()).toEqual(initial);
+            connected = true;
+            const reply = await resume();
+            expect(reply).toEqual(await localCompute(fixtureWorker).run(job, fixtureScope()));
+            expect(uploads).toBe(1);
+            expect(await resume()).toMatchObject({ fault: "expired" });
+            const edited = audioJob(fixturePcm(), fixtureProfile.id);
+            const stale = delegatedCompute({
+                ...options,
+                pending: new PendingStore(folder),
+                exchange: async (req) => {
+                    const response = await pipe.exchange(req);
+                    if (req.url.endsWith("/input")) {
+                        allowed = false;
+                    }
+                    return response;
+                },
+            });
+            expect(await stale.run(edited, fixtureScope())).toMatchObject({ fault: "cancelled" });
+            expect(saved()).toEqual(initial);
+            allowed = true;
+            const { TurnCheck } = await import("../compute/TurnCheck");
+            const { fixtureWindow } = await import("../testing/compute");
+            const commits: string[] = [];
+            const finish = () =>
+                finishMeeting(params, {
+                    store: reopen(),
+                    onCommit: (id) => commits.push(id),
+                    speakerEvidence: new TurnCheck({
+                        ...fixtureWindow(),
+                        record,
+                        meeting,
+                        profile: fixtureProfile,
+                        compute: delegatedCompute({ ...options, pending: new PendingStore(folder) }),
+                    }),
+                });
+            dropped = false;
+            uploads = 0;
+            const interrupted = await finish();
+            expect(interrupted).toMatchObject({ status: "partial", committed: false });
+            expect(uploads).toBe(1);
+            expect(saved()).toEqual(initial);
+            connected = true;
+            const first = await finish();
+            expect(first.committed).toBeTrue();
+            expect(readFileSync(first.document!.path, "utf8")).toContain("Multiple speaker groups");
+            expect(await finish()).toEqual(first);
+            expect(commits).toEqual([params.ref]);
+            expect(await resume()).toMatchObject({ fault: "conflict" });
+            expect(uploads).toBe(1);
+        },
+        15000
+    );
+
+    test("one write across concurrent requests and lost replies, with a pinned payload and no hand edit lost", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, saved } = await fixture();
+        const commits: string[] = [];
+        const onCommit = (id: string) => commits.push(id);
+        const [first, repeated] = await Promise.all([
+            finishMeeting(params, { store, onCommit }),
+            finishMeeting({ ...params, mode: "automatic" }, { store: reopen(), onCommit }),
+        ]);
+        expect(first).toMatchObject({ ...params, mode: "automatic", committed: true, document: { version: 1 } });
+        expect(finishResultSchema.parse(repeated)).toEqual(first);
+        expect(commits).toEqual([params.ref]);
+        expect(
+            reopen()
+                .read(params.ref)!
+                .items.filter((item) => item.kind === "speaker-range")
+        ).toHaveLength(2);
+        const snapshot = saved();
+        const file = first.document!.path;
+        const body = readFileSync(file);
+        expect(body.toString()).toContain("send the updated notes");
+        expect(first.document!.digest).toBe(new Bun.CryptoHasher("sha256").update(body).digest("hex"));
+        expect(await finishMeeting(params, { store: reopen() })).toEqual(first);
+        expect(await finishMeeting({ ...params, mode: "three-pass" }, { store })).toMatchObject({ status: "conflict" });
+        expect(finishParamsSchema.safeParse({ ...params, out: file }).success).toBe(false);
+        expect(finishParamsSchema.safeParse({ ...params, mode: "legacy" }).success).toBe(false);
+        writeFileSync(file, "hand edit\n");
+        expect(await finishMeeting(params, { store: reopen() })).toMatchObject({ status: "conflict", committed: true });
+        expect(readFileSync(file, "utf8")).toBe("hand edit\n");
+        expect(saved()).toEqual(snapshot);
+    });
+
+    test("a cancellation before the write preserves the record, one after it recovers the committed version", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, saved } = await fixture();
+        const before = saved();
+        expect(await finishMeeting(params, { store, signal: AbortSignal.abort() })).toMatchObject({
+            status: "cancelled",
+            committed: false,
+        });
+        expect(saved()).toEqual(before);
+        const early = new AbortController();
+        const lock = store.withRecords.bind(store);
+        const race = spyOn(store, "withRecords").mockImplementationOnce((input) => {
+            early.abort();
+            return lock(input);
+        });
+        try {
+            expect(await finishMeeting(params, { store, signal: early.signal })).toMatchObject({
+                status: "cancelled",
+                committed: false,
+            });
+            expect(race).toHaveBeenCalledTimes(1);
+            expect(saved()).toEqual(before);
+        } finally {
+            race.mockRestore();
+        }
+        const controller = new AbortController();
+        const cancelled = await finishMeeting(params, {
+            store,
+            signal: controller.signal,
+            onCommit: () => controller.abort(),
+        });
+        expect(cancelled).toMatchObject({ status: "cancelled", committed: true });
+        const written = saved();
+        expect(written).not.toEqual(before);
+        const recovered = await finishMeeting(params, { store: reopen() });
+        expect(recovered.committed).toBe(true);
+        expect(existsSync(recovered.document!.path)).toBe(true);
+        expect(saved()).toEqual(written);
+    });
+
+    test("a retry of last keeps the original meeting even after a later call arrives", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen } = await fixture();
+        const input = { ...params, ref: "last" };
+        const receipt = await finishMeeting(input, { store });
+        expect(receipt).toMatchObject({ ref: params.ref, committed: true });
+        const next = await store.create(
+            { title: "Later call", start: "2026-02-02T18:00:00.000Z", createdBy: "new" },
+            { command: "new", change: "fixture" }
+        );
+        expect(store.resolve("last")?.id).toBe(next.id);
+        expect(await finishMeeting(input, { store: reopen() })).toEqual(receipt);
+        expect(await finishMeeting({ ...input, ref: next.id }, { store: reopen() })).toMatchObject({
+            status: "conflict",
+        });
+        expect(reopen().read(next.id)).toEqual(next);
+    });
+
+    test("a crash after the exclusive publish recovers the existing bytes without a second publish", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, saved } = await fixture();
+        const link = atomicFile.atomicWriteIo.linkSync;
+        let published: string | undefined;
+        const crash = spyOn(atomicFile.atomicWriteIo, "linkSync").mockImplementation((from, to) => {
+            link(from, to);
+            if (to.endsWith(".md")) {
+                published = to;
+                throw new Error("lost after publish");
+            }
+        });
+        try {
+            expect(await finishMeeting(params, { store })).toMatchObject({ status: "partial", committed: true });
+            expect(published).toBeDefined();
+            const count = crash.mock.calls.length;
+            const written = saved();
+            const recovered = await finishMeeting(params, { store: reopen() });
+            expect(recovered.document?.path).toBe(published);
+            expect(crash.mock.calls).toHaveLength(count);
+            expect(saved()).toEqual(written);
+        } finally {
+            crash.mockRestore();
+        }
+    });
+
+    test("an intervening user edit invalidates the plan under the existing record lock", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen } = await fixture();
+        const withRecords = store.withRecords.bind(store);
+        const race = spyOn(store, "withRecords").mockImplementationOnce(async (input) => {
+            await reopen().update(params.ref, { command: "edit", change: "new title" }, (current) => {
+                current.title = "My revised title";
+            });
+            return withRecords(input);
+        });
+        try {
+            expect(await finishMeeting(params, { store })).toMatchObject({ status: "conflict", committed: false });
+            expect(reopen().read(params.ref)).toMatchObject({ title: "My revised title", items: [] });
+            expect(race).toHaveBeenCalledTimes(1);
+        } finally {
+            race.mockRestore();
+        }
+    });
+
+    test("an uncopied meeting cannot fall back to a remote transcript or clock", async () => {
+        const store = new MeetingStore(new Storage(`finish-${crypto.randomUUID()}`));
+        const record = await store.create(
+            {
+                title: "Not available",
+                createdBy: "new",
+                start: "2026-02-02T10:00:00.000Z",
+                sources: { wisprflow: { meetingId: "local-only" } },
+            },
+            { command: "new", change: "fixture" }
+        );
+        const load = spyOn(wisprflowSource, "load").mockRejectedValue(new Error("local transcript unavailable"));
+        const clock = spyOn(wisprflowSource, "recordingClock").mockResolvedValue(null);
+        const dictionary = spyOn(wisprflowSource, "dictionary").mockResolvedValue([]);
+        const evidence = spyOn(wisprflowSource, "evidence").mockResolvedValue(null);
+        try {
+            const before = readFileSync(store.path(record.id));
+            const outcome = await finishMeeting({ ref: record.id, intent: crypto.randomUUID() }, { store });
+            expect(outcome).toMatchObject({ status: "partial", committed: false });
+            expect(outcome.reasons.join(" ")).toContain("local transcript unavailable");
+            expect(load.mock.calls).toEqual([["local-only", { remote: false }]]);
+            expect(clock.mock.calls).toEqual([["local-only", { remote: false }]]);
+            expect(readFileSync(store.path(record.id))).toEqual(before);
+        } finally {
+            for (const spy of [load, clock, dictionary, evidence]) {
+                spy.mockRestore();
+            }
+        }
+    });
+
+    test("a destination claimed between staging and publication is never overwritten", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, saved } = await fixture();
+        const link = atomicFile.atomicWriteIo.linkSync;
+        let destination: string | undefined;
+        const race = spyOn(atomicFile.atomicWriteIo, "linkSync").mockImplementation((from, to) => {
+            if (to.endsWith(".md")) {
+                destination = to;
+                writeFileSync(to, "my notes", { flag: "wx" });
+            }
+            link(from, to);
+        });
+        try {
+            expect(await finishMeeting(params, { store })).toMatchObject({ status: "conflict", committed: true });
+            expect(destination).toBeDefined();
+            const written = saved();
+            expect(await finishMeeting(params, { store: reopen() })).toMatchObject({
+                status: "conflict",
+                committed: true,
+            });
+            expect(readFileSync(destination!, "utf8")).toBe("my notes");
+            expect(saved()).toEqual(written);
+        } finally {
+            race.mockRestore();
+        }
+    });
+
+    test("a blind reply cannot apply to edited input, and expert observations never teach a voice", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, saved } = await fixture();
+        await store.update(params.ref, { command: "add", change: "material dispute" }, (record) => {
+            record.items.push({
+                id: "i2",
+                kind: "term",
+                atSec: 0,
+                heard: "notes",
+                proposed: "votes",
+                status: "suggested",
+                rules: [],
+                suggestedAt: record.start,
+            });
+            record.items.push({
+                id: "i1",
+                kind: "question",
+                status: "suggested",
+                rules: [],
+                suggestedAt: record.start,
+                question: "Which term?",
+                about: "term",
+                fromSec: 0,
+                toSec: 10,
+                heard: "notes",
+                choices: ["notes", "votes"],
+                decides: ["i2"],
+            });
+        });
+        const before = saved();
+        const offered = await finishMeeting({ ...params, mode: "three-pass" }, { store });
+        expect(offered).toMatchObject({ status: "review", committed: false });
+        expect(saved()).toEqual(before);
+        const { packetId, sourceRevision, targets } = offered.packet!;
+        expect(targets.length).toBeGreaterThan(0);
+        const review = {
+            packetId,
+            sourceRevision,
+            observations: targets.map(({ targetId }) => ({ targetId, answer: { kind: "unclear" as const } })),
+        };
+        const next = { ref: params.ref, intent: crypto.randomUUID(), mode: "three-pass" as const, review };
+        expect(await finishMeeting({ ...params, mode: "three-pass" }, { store: reopen() })).toEqual(offered);
+        expect(await finishMeeting({ ...next, intent: params.intent }, { store })).toMatchObject({
+            status: "conflict",
+        });
+        const wrong = { ...review, packetId: "stale" };
+        expect(await finishMeeting({ ...next, intent: crypto.randomUUID(), review: wrong }, { store })).toMatchObject({
+            status: "conflict",
+            committed: false,
+        });
+        expect(saved()).toEqual(before);
+        const voices = readVoiceLibrary();
+        const resolved = await finishMeeting(next, { store: reopen() });
+        expect(resolved).toMatchObject({ status: "partial", committed: true });
+        expect(readVoiceLibrary()).toEqual(voices);
+        expect(
+            reopen()
+                .read(params.ref)!
+                .items.find((item) => item.id === "i1")!.status
+        ).toBe("suggested");
+        const after = saved();
+        expect(await finishMeeting(next, { store: reopen() })).toEqual(resolved);
+        expect(await finishMeeting({ ...next, intent: crypto.randomUUID() }, { store })).toMatchObject({
+            status: "conflict",
+            committed: false,
+        });
+        expect(saved()).toEqual(after);
+    });
+});
+
+test("compute receipts fence concurrent claims, forgotten replies, cancellation and restart", async () => {
+    const { Database } = await import("bun:sqlite");
+    const { openLedger } = await import("../compute/ledger");
+    const { audioJob } = await import("../compute/contract");
+    const { fixturePcm, fixtureProfile, fixtureWorker } = await import("../testing/compute");
+    const { ComputeHost } = await import("../compute/jobs");
+    const dir = mkdtempSync(join(tmpdir(), "job-receipts-"));
+    using db = new Database(join(dir, "results.db"));
+    using other = new Database(join(dir, "results.db"));
+    const job = audioJob(fixturePcm(), fixtureProfile.id);
+    let now = job.submission.createdMs;
+    const ledger = openLedger(db, () => now);
+    const peer = openLedger(other, () => now);
+    const owner = "1".repeat(64);
+    const rival = "2".repeat(64);
+    const key = job.submission.intent;
+    const created = ledger.claim(owner, job.submission);
+    expect(created).toMatchObject({ status: { state: "awaiting" }, seq: 0 });
+    expect(peer.claim(owner, job.submission)).toEqual(created);
+    expect(peer.claim(owner, { ...job.submission, sha256: "1".repeat(64) })).toMatchObject({ fault: "conflict" });
+    expect(peer.read(rival, key)).toMatchObject({ fault: "missing" });
+    expect(peer.claim(rival, job.submission)).toMatchObject({ seq: 0 });
+    const change = { owner, intent: key, expectedSeq: 0, next: { state: "queued" as const } };
+    expect(ledger.advance(change)).toMatchObject({ seq: 1 });
+    expect(peer.advance(change)).toMatchObject({ fault: "conflict" });
+    expect(peer.advance({ ...change, expectedSeq: 1, next: { state: "running" } })).toMatchObject({ seq: 2 });
+    ledger.recover();
+    expect(peer.read(owner, key)).toMatchObject({ status: { state: "stopped", fault: "unknown" } });
+    expect(
+        peer.advance({ ...change, expectedSeq: 2, next: { state: "done", resultHash: "a".repeat(64) } })
+    ).toMatchObject({ fault: "conflict" });
+    expect(peer.read(rival, key)).toMatchObject({ status: { state: "stopped" } });
+    now += 300001;
+    expect(ledger.claim(owner, job.submission)).toMatchObject({ fault: "expired" });
+    expect(ledger.read(owner, key)).toMatchObject({ fault: "missing" });
+    now = Date.now();
+    let calls = 0;
+    const gate = Promise.withResolvers<void>();
+    const begun = Promise.withResolvers<void>();
+    using host = new ComputeHost({
+        ledger,
+        clock: () => now,
+        workers: [
+            {
+                profile: fixtureProfile,
+                async execute(job, scope) {
+                    calls++;
+                    begun.resolve();
+                    await withTimeout(gate.promise, 2000);
+                    return fixtureWorker.execute(job, scope);
+                },
+            },
+        ],
+    });
+    const active = audioJob(fixturePcm(), fixtureProfile.id);
+    const id = active.submission.intent;
+    expect(host.submit(owner, active.submission)).toMatchObject({ seq: 0 });
+    expect(host.submit(owner, active.submission)).toMatchObject({ seq: 0 });
+    expect(host.accept(owner, active)).toMatchObject({ seq: 1 });
+    await withTimeout(begun.promise, 2000);
+    expect(host.accept(owner, active)).toMatchObject({ fault: "conflict" });
+    expect(host.cancel(rival, id)).toMatchObject({ fault: "missing" });
+    expect(host.cancel(owner, id)).toMatchObject({ status: { fault: "cancelled" } });
+    const releasing = host.cancelAndWait(owner, id);
+    expect(host.bufferedBytes).toBe(active.body.length);
+    gate.resolve();
+    expect(await releasing).toMatchObject({ status: { fault: "cancelled" } });
+    expect(host.bufferedBytes).toBe(0);
+    await host.settled();
+    expect(calls).toBe(1);
+    expect(host.read(owner, id)).toMatchObject({ status: { fault: "cancelled" } });
+    expect(host.bufferedBytes).toBe(0);
+    const ordinary = audioJob(fixturePcm(), fixtureProfile.id);
+    host.submit(owner, ordinary.submission);
+    host.accept(owner, ordinary);
+    await host.settled();
+    expect(host.result(owner, ordinary.submission.intent)).toMatchObject({ output: { kind: "turns" } });
+    expect(host.result(rival, ordinary.submission.intent)).toMatchObject({ fault: "missing" });
+    now += 60001;
+    expect(host.result(owner, ordinary.submission.intent)).toMatchObject({ fault: "expired" });
+    expect(calls).toBe(2);
+});
+
+test("compute host bounds awaiting uploads, enforces expiry and rejects altered input without dispatch", async () => {
+    const { Database } = await import("bun:sqlite");
+    const { openLedger } = await import("../compute/ledger");
+    const { ComputeHost } = await import("../compute/jobs");
+    const { audioJob } = await import("../compute/contract");
+    const { fixturePcm, fixtureProfile, fixtureWorker } = await import("../testing/compute");
+    using db = new Database(":memory:");
+    const jobs = Array.from({ length: 5 }, () => audioJob(fixturePcm(), fixtureProfile.id));
+    let now = Date.now();
+    const clock = () => now;
+    const owner = "1".repeat(64);
+    using host = new ComputeHost({ ledger: openLedger(db, clock), clock, workers: [fixtureWorker] });
+    for (const j of jobs.slice(0, 4)) {
+        expect(host.submit(owner, j.submission)).toMatchObject({ seq: 0 });
+    }
+    expect(host.submit(owner, jobs[4]!.submission)).toMatchObject({ fault: "limit" });
+    jobs[0]!.body.fill(0);
+    expect(host.accept(owner, jobs[0]!)).toMatchObject({ fault: "invalid" });
+    now += 10001;
+    for (const job of jobs.slice(0, 4)) {
+        expect(host.read(owner, job.submission.intent)).toMatchObject({ status: { fault: "timeout" } });
+    }
+    expect(host.bufferedBytes).toBe(0);
+    expect(host.submit(owner, jobs[4]!.submission)).toMatchObject({ seq: 0 });
+});
+
+test("compute upload leases reserve bytes across owners and cannot outlive cancellation or expiry", async () => {
+    const { Database } = await import("bun:sqlite");
+    const { openLedger } = await import("../compute/ledger");
+    const { ComputeHost } = await import("../compute/jobs");
+    const { audioJob } = await import("../compute/contract");
+    const { fixturePcm, fixtureProfile, fixtureWorker } = await import("../testing/compute");
+    const make = () => audioJob(fixturePcm(), fixtureProfile.id);
+    const first = make();
+    const second = make();
+    const third = make();
+    const fourth = make();
+    const alice = "a".repeat(64);
+    const bob = "b".repeat(64);
+    const carol = "c".repeat(64);
+    using db = new Database(":memory:");
+    let now = Date.now();
+    const clock = () => now;
+    using host = new ComputeHost({
+        ledger: openLedger(db, clock),
+        clock,
+        workers: [fixtureWorker],
+        ownerBytes: first.body.length,
+        totalBytes: 2 * first.body.length,
+    });
+    for (const [owner, job] of [
+        [alice, first],
+        [alice, second],
+        [bob, third],
+        [carol, fourth],
+    ] as const) {
+        expect(host.submit(owner, job.submission)).toMatchObject({ seq: 0 });
+    }
+    const a = host.lease(alice, first.submission.intent);
+    if ("fault" in a) {
+        throw new Error(a.fault);
+    }
+    expect(host.lease(alice, first.submission.intent)).toMatchObject({ fault: "conflict" });
+    expect(host.accept(alice, first)).toMatchObject({ fault: "conflict" });
+    expect(host.lease(alice, second.submission.intent)).toMatchObject({ fault: "limit" });
+    const b = host.lease(bob, third.submission.intent);
+    if ("fault" in b) {
+        throw new Error(b.fault);
+    }
+    expect(host.bufferedBytes).toBe(2 * first.body.length);
+    expect(host.lease(carol, fourth.submission.intent)).toMatchObject({ fault: "limit" });
+    host.cancel(alice, first.submission.intent);
+    expect(a.signal.aborted).toBeTrue();
+    expect(a.accept(first.body)).toMatchObject({ fault: "conflict" });
+    b.release();
+    expect(host.bufferedBytes).toBe(0);
+    expect(host.accept(bob, third)).toMatchObject({ seq: 1 });
+    await host.settled();
+    expect(host.result(bob, third.submission.intent)).toMatchObject({ output: { kind: "turns" } });
+    const c = host.lease(carol, fourth.submission.intent);
+    if ("fault" in c) {
+        throw new Error(c.fault);
+    }
+    now += 10001;
+    expect(c.accept(fourth.body)).toMatchObject({ status: { fault: "timeout" } });
+    const lost = make();
+    expect(host.submit(bob, lost.submission)).toMatchObject({ seq: 0 });
+    const lease = host.lease(bob, lost.submission.intent);
+    if ("fault" in lease) {
+        throw new Error(lease.fault);
+    }
+    now += 300001;
+    expect(host.read(bob, lost.submission.intent)).toMatchObject({ fault: "missing" });
+    expect(lease.signal.aborted).toBeTrue();
+    expect(lease.accept(lost.body)).toMatchObject({ fault: "conflict" });
+    expect(host.bufferedBytes).toBe(0);
 });

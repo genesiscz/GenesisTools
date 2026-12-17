@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { getEventListeners } from "node:events";
 import { mkdtempSync, realpathSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { createConnection, type Socket } from "node:net";
+import { createConnection, createServer as createNetServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Executor } from "@genesiscz/utils/cli";
@@ -12,7 +12,7 @@ import { nativeRootsKey } from "@genesiscz/utils/providers/session-paths";
 import { currentTraceId } from "@genesiscz/utils/trace";
 import { healthDistribution } from "../../../scripts/benchmarks/hub/health-latency";
 import { parseArgv } from "./argv";
-import { askHubServer, callHubServer } from "./client";
+import { askHubServer, callHubServer, subscribeHubServer } from "./client";
 import { enterHubServerWorkingDir } from "./command";
 import {
     answerDoorJob,
@@ -227,6 +227,7 @@ describe("hub server", () => {
         const { socketPath, handle } = await start();
         const client = await connect(socketPath);
         client.send({ id: 7, op: "subscribe", argv: ["ticks", "3"] });
+        expect(await client.next()).toEqual({ id: 7, accepted: true });
         expect(await client.next()).toEqual({ id: 7, lines: ["line 0", "line 1", "line 2"] });
         expect(handle.health().subscriptions).toBe(1);
 
@@ -241,12 +242,14 @@ describe("hub server", () => {
         const closing = await connect(socketPath);
         closing.send({ id: 1, op: "subscribe", argv: ["ticks", "1"] });
         await closing.next();
+        await closing.next();
         closing.socket.destroy();
         await Bun.sleep(100);
         expect(handle.health().subscriptions).toBe(0);
 
         const client = await connect(socketPath);
         client.send({ id: 2, op: "subscribe", argv: ["ticks", "1"] });
+        await client.next();
         await client.next();
         servers.splice(servers.indexOf(handle), 1);
         const drained = handle.drain("test");
@@ -957,6 +960,31 @@ describe("provider roots", () => {
         expect(await call(otherKey)).toBeNull();
         // A caller that names no roots (the app) is answered as before.
         expect(await call()).toEqual({ stdout: "hi\n", stderr: "", exit: 0 });
+
+        // A subscription names its roots too: another home's caller gets no stream of this server's sessions.
+        const client = await connect(socketPath);
+        client.send({ id: 8, op: "subscribe", argv: ["ticks", "1"], rootsKey: otherKey });
+        expect(await client.next()).toEqual({ id: 8, ok: false, code: "other-roots" });
+        client.socket.end();
+    });
+
+    it("a subscription a server takes but never accepts ends at its start deadline, so the caller runs it itself", async () => {
+        const socketPath = join(mkdtempSync(join(tmpdir(), "hubsrv-")), "silent.sock");
+        const silent = createNetServer(() => {});
+        await new Promise<void>((resolve) => silent.listen(socketPath, resolve));
+
+        try {
+            const ended = await subscribeHubServer({
+                argv: ["ticks", "1"],
+                onLine: () => {},
+                signal: new AbortController().signal,
+                startTimeoutMs: 100,
+                socketPath,
+            });
+            expect(ended).toBeNull();
+        } finally {
+            silent.close();
+        }
     });
 });
 
@@ -986,6 +1014,10 @@ describe("askHubServer and ensureHubServer", () => {
         expect(await ensureHubServer({ probe: absent, start: startOne, stampPath })).toBe("started");
         expect(await ensureHubServer({ probe: absent, start: startOne, stampPath })).toBe("started recently");
         expect(starts).toHaveLength(1);
+        // A server that drained on purpose (new code) gets its successor at once; the five minutes hold back crashes.
+        expect(await ensureHubServer({ probe: absent, start: startOne, stampPath, afterDrain: true })).toBe("started");
+        expect(starts).toHaveLength(2);
+        starts.pop();
         expect(await ensureHubServer({ probe: absent, start: startOne, stampPath, now: Date.now() + 6 * 60_000 })).toBe(
             "started"
         );

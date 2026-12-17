@@ -40,6 +40,8 @@ export interface ApiClientErrorDetails {
     status?: number;
     statusText?: string;
     responseData?: unknown;
+    /** The headers of the refusing answer, e.g. its Retry-After. */
+    headers?: Headers;
 }
 
 export interface ApiClientResponse<T> {
@@ -56,6 +58,7 @@ export class ApiClientError extends Error {
     readonly status?: number;
     readonly statusText?: string;
     readonly responseData?: unknown;
+    readonly headers?: Headers;
 
     constructor(message: string, details: ApiClientErrorDetails) {
         super(message);
@@ -65,6 +68,7 @@ export class ApiClientError extends Error {
         this.status = details.status;
         this.statusText = details.statusText;
         this.responseData = details.responseData;
+        this.headers = details.headers;
     }
 }
 
@@ -386,6 +390,7 @@ export class ApiClient {
             status,
             statusText,
             responseData,
+            ...(fetchError.response?.headers !== undefined ? { headers: fetchError.response.headers } : {}),
         });
     }
 }

@@ -16,6 +16,7 @@ import { getFileTools } from "@ask/tools/file-tools";
 import { getLanguageModel } from "@ask/types";
 import { expandAtMentions } from "@ask/utils/at-mentions";
 import { webSearchTool } from "@ask/utils/websearch";
+import { byId } from "@genesiscz/utils/ai/catalog/static";
 import { transcriptionManager } from "@genesiscz/utils/ai/transcription/TranscriptionManager";
 import { watchToolRun } from "@genesiscz/utils/cli/failures/watch";
 import { answerReadmeFlag } from "@genesiscz/utils/cli/readme-flag";
@@ -234,7 +235,13 @@ class ASKTool {
 
     private async exitWithModelHint(provider?: string, model?: string): Promise<never> {
         const missing = !provider && !model ? "provider and model" : !provider ? "provider (-p)" : "model (-m)";
-        out.error(pc.red(`Missing ${missing} for non-interactive mode.`));
+        out.error(
+            pc.red(
+                model && provider
+                    ? `Model "${model}" is unavailable or ambiguous for ${provider} on the selected account.`
+                    : `Missing ${missing} for non-interactive mode.`
+            )
+        );
 
         // Show fuzzy matches if partial model was given
         if (model) {
@@ -284,6 +291,11 @@ class ASKTool {
         if (scoped.exact) {
             const match = scoped.matches[0];
             return { provider: match.provider.name, model: match.model.id };
+        }
+
+        // Keep a known family alias scoped to its account even when the plan lists only older models.
+        if (providerName && byId(query.toLowerCase(), providerName)?.aliases?.includes(query.toLowerCase())) {
+            return null;
         }
 
         // If scoped search failed, try globally (e.g., user passed -m gpt-4o with default provider anthropic)

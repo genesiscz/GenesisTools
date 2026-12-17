@@ -49,9 +49,10 @@ const KEY_BEFORE = new Set(["{", ",", ";", "(", "}"]);
 
 /**
  * Whether `masked` refers to `name`. Property access (`a.name`) and an object or interface key
- * (`{ name: 1 }`, `name?: string`) are not references; a spread (`...name`) is.
+ * (`{ name: 1 }`, `name?: string`) are not references; a spread (`...name`) is. `counts` can turn down a
+ * reference by its offset (one a local of the same spelling hides).
  */
-export const usesName = (masked: string, name: string): boolean => {
+export const usesName = (masked: string, name: string, counts: (at: number) => boolean = () => true): boolean => {
     for (const match of masked.matchAll(new RegExp(identifierPattern(name), "g"))) {
         const at = match.index ?? 0;
         let k = at - 1;
@@ -73,12 +74,18 @@ export const usesName = (masked: string, name: string): boolean => {
         }
 
         const isKey = masked[j] === ":" && masked[j + 1] !== ":" && (k < 0 || KEY_BEFORE.has(masked[k]));
-        if (!isKey) {
+        if (!isKey && counts(at)) {
             return true;
         }
     }
 
     return false;
+};
+
+/** A path as a message shows it: relative to cwd inside it, absolute outside (a seat's scratch file), so a pasted fix works. */
+export const displayPath = (cwd: string, abs: string): string => {
+    const rel = path.relative(cwd, abs);
+    return rel.startsWith("..") || path.isAbsolute(rel) ? toPosix(abs) : toPosix(rel);
 };
 
 export const toPosix = (p: string): string => p.split(path.sep).join("/");

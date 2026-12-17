@@ -16,6 +16,7 @@ export const PROFILER_SCOPE_NAMES = [
     "clones",
     "teams",
     "meetings-suggest",
+    "meetings-parts",
     "hub-agents",
     // One line per call the resident hub server answers: the door, its exit code, wall time and process CPU.
     "hub-server",
@@ -74,6 +75,8 @@ export const PROFILER_SCOPE_NAMES = [
     "control-simulator",
     "stt",
     "tts",
+    // Power signals: one line per reading of the signals a power rule needs (`src/utils/macos/power.ts`).
+    "power",
 ] as const;
 
 export const PROFILING_DETAIL_VALUES = ["phases", "all"] as const;

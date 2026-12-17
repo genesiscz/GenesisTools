@@ -51,6 +51,7 @@ import {
     type SessionCapture,
     type SettingsChange,
     type SettingsScope,
+    type SoundLane,
 } from "./session";
 import type { PieceTarget } from "./targets";
 import {
@@ -59,6 +60,7 @@ import {
     type CaptureRequest,
     type FrameRecorder,
     type FrameSource,
+    type LiveCapture,
     MAX_CAPTURE_SECONDS,
     type ScreenshotPaceEvent,
     type UsedFrameSource,
@@ -82,6 +84,32 @@ export interface ManagedRecordingOptions {
     readiness?: Promise<void>;
     recorder: FrameRecorder;
     session: ConstructorParameters<typeof LiveRecordingServer>[0];
+}
+
+/**
+ * Sends a sound change (a mute, a microphone) to the captures waiting between two pieces, so the next piece still fits
+ * them. One that cannot take it stops: the next piece then starts a new capture with the new sound.
+ */
+async function changeLanes(
+    lanes: readonly SoundLane[],
+    change: (live: LiveCapture) => Promise<void> | undefined
+): Promise<void> {
+    await Promise.all(
+        lanes.map(async (lane) => {
+            try {
+                const sent = change(lane.live);
+
+                if (!sent) {
+                    throw new Error("the waiting capture has no such live command");
+                }
+
+                await sent;
+            } catch (error) {
+                log.debug({ error }, "a waiting capture did not take the sound change; it stops");
+                lane.close();
+            }
+        })
+    );
 }
 
 /** The live socket of a recording and the recorder behind it, prepared once. */
@@ -111,6 +139,14 @@ export class ManagedRecording {
         await this.ready();
         args[1]?.throwIfAborted();
         return this.options.recorder.capture(...args);
+    }
+
+    /** A capture for many pieces, when the recorder keeps its stream across them (`FrameRecorder.startLong`). */
+    async long(...args: Parameters<FrameRecorder["startLong"]>): ReturnType<FrameRecorder["startLong"]> {
+        args[1]?.throwIfAborted();
+        await this.ready();
+        args[1]?.throwIfAborted();
+        return this.options.recorder.startLong(...args);
     }
 }
 
@@ -440,6 +476,9 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         const kind = config.hooks.captures;
         this.captures = new PieceCaptures({
             capture: (request, signal) => this.managed().capture(request, signal),
+            long: (request, signal) => this.managed().long(request, signal),
+            // The last piece stops its long capture instead of rotating it into a folder no piece would take.
+            continues: () => !this.stopRequested && this.remainingMs() > 0,
             pieceDir: config.pieces.dir,
             request: () => ({
                 activeFps: this.current.activeFps,
@@ -450,8 +489,9 @@ export class FrameRecording<S = unknown> extends RecorderControl {
                 ...(this.neverCaptureSetup ? { frameSource: this.neverCaptureSetup.frameSource } : {}),
                 durationSec: this.pieceSec,
             }),
-            // A muted source is left out of a new capture, so its start-up buffers never reach the file; unmuting
-            // restarts the captures with it. A capture without the microphone gets no microphone device either.
+            // A muted source is left out of a new capture, so its start-up buffers never reach the file; an unmute adds
+            // it live where the recorder can (`LiveCapture.addSource`), else it restarts the captures with it. A
+            // capture without the microphone gets no microphone device either.
             audio: () => {
                 if (this.currentSoundPath.path === "session") {
                     return undefined;
@@ -693,6 +733,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             frames: entry.frames,
             ...(entry.lastFrameAt ? { lastFrameAt: entry.lastFrameAt } : {}),
             ...(entry.warning ? { warning: entry.warning } : {}),
+            ...(entry.warnings?.length ? { warnings: entry.warnings } : {}),
             ...(entry.folder ? { folder: entry.folder } : {}),
             ...(this.blockers ? { captureBlockers: this.blockers } : {}),
         };
@@ -944,8 +985,14 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             return applyMute();
         }
 
-        // The running captures were started without the muted source: only new captures can add it.
+        // A capture muted live unmutes live; one started without the source adds it live when its recorder can
+        // (ax-tool --until-stop), so no stream stops or starts. Otherwise new captures add it.
         if (!muted) {
+            if (await this.captures.unmuteLive(source, source === "mic" ? this.sound.micDevice : undefined)) {
+                log.info({ id: this.config.live.id, source }, "audio unmuted live");
+                return applyMute();
+            }
+
             const audio = applyMute();
             log.info({ id: this.config.live.id, source }, "audio unmuted; the piece restarts");
             this.captures.abortAll();
@@ -970,6 +1017,14 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             }
 
             throw new RpcError(RPC_ERRORS.internal, errorText(refused.reason));
+        }
+
+        const lanes = this.captures.soundLanes(source);
+
+        // Awaited only with a lane to reach: the meetings recorder mutes a refused microphone without awaiting it, and
+        // the capture it restarts next must already see the mute.
+        if (lanes.length > 0) {
+            await changeLanes(lanes, (live) => live.mute?.(source, true));
         }
 
         log.info({ id: this.config.live.id, source }, "audio muted");
@@ -1010,15 +1065,20 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             return applyInput();
         }
 
-        if (owners.length > 0 && owners.every((one) => one.live?.setMic)) {
-            await Promise.all(owners.map((one) => one.live?.setMic?.(deviceId))).catch((error: unknown) => {
-                throw new RpcError(RPC_ERRORS.internal, errorText(error));
-            });
-        } else {
+        const lanes = this.captures.soundLanes("mic");
+
+        if ((owners.length === 0 && lanes.length === 0) || !owners.every((one) => one.live?.setMic)) {
             // The captures restart, so those that record the sound again use the new microphone.
             const audio = applyInput();
             this.captures.abortAll();
             return audio;
+        }
+
+        await Promise.all(owners.map((one) => one.live?.setMic?.(deviceId))).catch((error: unknown) => {
+            throw new RpcError(RPC_ERRORS.internal, errorText(error));
+        });
+        if (lanes.length > 0) {
+            await changeLanes(lanes, (live) => live.setMic?.(deviceId));
         }
 
         return applyInput();
@@ -1265,7 +1325,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
 
         this.soundNotes.push(warning);
         log.warn({ id: this.config.live.id, warning }, "recording sound warning");
-        this.update({ warning });
+        this.update({ warnings: [...this.soundNotes] });
         this.config.hooks.onAudioWarning?.(warning);
     }
 
@@ -1303,6 +1363,9 @@ export class FrameRecording<S = unknown> extends RecorderControl {
                 hooks.onError?.(error);
             }
         } finally {
+            // A long capture that waits for a piece the loop will not start stops, and its frames are kept.
+            await this.captures.close();
+
             if (!this.stopRequested) {
                 hooks.onAudioChange?.({ kind: "stop", atMs: Date.now() });
             }

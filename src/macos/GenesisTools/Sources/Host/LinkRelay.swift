@@ -29,10 +29,13 @@ enum LinkRelay {
     }
 
     /// A bare launch may be macOS delivering a banner click to a fresh process, and that click is lost in a
-    /// re-run, so only an explicit window request runs itself again.
+    /// re-run, so only an explicit window request runs itself again: every declared window face named by its flag.
+    /// Until 2026-12-15 this named four faces. A widget that started while a rebuild had the relay stopped then
+    /// started a relay, stayed the older instance, and took every link with no handler for it. A scripted run
+    /// keeps its own process (it ends by itself and its caller reads its output).
     static func mayRunAgain(_ arguments: [String]) -> Bool {
-        let first = arguments.first ?? ""
-        return first == "--hub" || first == "--review" || first == "--window" || first == "--requests"
+        guard let first = arguments.first, first.hasPrefix("--"), !arguments.contains("--headless") else { return false }
+        return FaceRecord.isWindowFace(arguments)
     }
 
     /// Another process holds the relay lock. Asks the kernel, not a pid file.
@@ -61,7 +64,11 @@ enum LinkRelay {
             .contains { $0.processIdentifier == own }
         let relayRunning = start()
         guard registered, mayRunAgain(arguments) else {
-            LinkRelay.note("started before \(arguments.first ?? "the settings window")")
+            LinkRelay.note(
+                registered
+                    ? "started a relay and stays in this instance, which is older than that relay: macOS hands every link to this face until it is opened again"
+                    : "started a relay before its own NSApplication exists, so the relay is the older instance"
+            )
             return
         }
         guard relayRunning else {
@@ -104,7 +111,9 @@ enum LinkRelay {
     /// Through Launch Services (FaceLaunch.swift), never as a plain child: a child outlived the WindowServer crash of
     /// 2026-11-18 as a hub with no screen that kept the hub lock.
     private static func runAgainAsNewInstance(_ arguments: [String]) -> Never {
-        switch FaceLaunch.startAndWait(arguments, timeout: startDeadline) {
+        // A launch that only makes sure the widget runs must not take the focus (WidgetLaunch.start).
+        let activates: Bool? = arguments.contains("--ensure-running") ? false : nil
+        switch FaceLaunch.startAndWait(arguments, activates: activates, timeout: startDeadline) {
         case .success(let pid):
             LinkRelay.note("\(arguments.first ?? "") runs again as pid \(pid), younger than the relay")
             exit(0)
@@ -174,6 +183,7 @@ enum LinkRelay {
             LocalNetworkWatch.start()
         }
         startHeartbeat()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { reportFront() }
         note("running as pid \(getpid()), version \(bundleVersion()), parent pid \(getppid())")
         app.run()
         exit(0)
@@ -186,6 +196,7 @@ enum LinkRelay {
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + heartbeatSeconds, repeating: heartbeatSeconds, leeway: .seconds(5))
         timer.setEventHandler {
+            reportFront()
             guard var current = state else { return }
             current.heartbeatAt = Date()
             state = current
@@ -218,6 +229,38 @@ enum LinkRelay {
             source.resume()
             terminationSources.append(source)
         }
+    }
+
+    /// The instances of the bundle that Launch Services started before `own`, oldest first. macOS hands every link
+    /// to the oldest instance, so each of these takes the links instead of the relay until it exits. An instance
+    /// with no launch date has no place in the order.
+    static func olderInstances(than own: pid_t, among instances: [(pid: pid_t, launched: Date?)]) -> [pid_t] {
+        guard let mine = instances.first(where: { $0.pid == own })?.launched else { return [] }
+        return instances
+            .compactMap { instance in instance.launched.map { (pid: instance.pid, launched: $0) } }
+            .filter { $0.pid != own && $0.launched < mine }
+            .sorted { $0.launched < $1.launched }
+            .map(\.pid)
+    }
+
+    private nonisolated(unsafe) static var reportedOlder: [pid_t] = [] // main queue only
+
+    /// On the main queue, 5 s after the start and with every heartbeat: one journal line when the set of older
+    /// instances changes. Such a face forwards the links it gets (LinkFallback), and this line names it, so a link
+    /// that raised a window or went nowhere can be traced to a process and a time.
+    private static func reportFront() {
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+        let older = olderInstances(than: getpid(), among: apps.map { (pid: $0.processIdentifier, launched: $0.launchDate) })
+        guard older != reportedOlder else { return }
+        reportedOlder = older
+        guard !older.isEmpty else {
+            note("in front again: no older instance of the app runs")
+            return
+        }
+        let named = older.map { pid in
+            "pid \(pid) (\(FaceRecord.recordedArguments(of: pid)?.joined(separator: " ") ?? "no face record"))"
+        }
+        note("not in front: \(named.joined(separator: ", ")) checked in before this relay, and macOS hands every link to the oldest one")
     }
 
     /// A startup probe holds a shared lock briefly. Give it time to release without mistaking it for a relay.

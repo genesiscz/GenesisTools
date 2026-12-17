@@ -523,6 +523,10 @@ describe("collectPrReviewFacts against a fixture GitLab", () => {
           bunx tsgo --noEmit
           \`\`\`
 
+          ## Covered cases
+
+          Not read: the test titles come from a worktree that is at the MR head, and there is none. See the worktree line at the top.
+
           ## Files
 
           Numbers are new-side lines (draft with side \`additions\`). Removed lines carry no number; their old-side line is in the JSON (\`oldLine\`, side \`deletions\`).

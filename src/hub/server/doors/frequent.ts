@@ -1,3 +1,4 @@
+import { windowHours } from "@app/question/lib/inbox/window";
 import { asResult } from "@genesiscz/utils/cli/result";
 import { resolveMaxCacheAge } from "@genesiscz/utils/storage/cache-flag";
 import { currentTraceId } from "@genesiscz/utils/trace";
@@ -70,9 +71,12 @@ export const stuckDoor: CallDoor<string[]> = {
     },
 };
 
-type InboxArgs = { session: string } | { hours: number };
+type InboxArgs = { session: string } | { hours: number; itemsInWindow: boolean };
 
-/** `question inbox --json [--hours N]` (the Inbox mode) and `question inbox --session <id> --json` (Decisions). */
+/**
+ * `question inbox --json [--hours N|20m] [--items-in-window]` (the Inbox mode) and `question inbox --session <id> --json`
+ * (Decisions). The widget never sends `--items-in-window`, so its list stays everything still waiting.
+ */
 export const inboxDoor: CallDoor<InboxArgs> = {
     kind: "call",
     name: "question inbox --json",
@@ -81,7 +85,7 @@ export const inboxDoor: CallDoor<InboxArgs> = {
         const parsed = parseArgv(argv, {
             command: ["question", "inbox"],
             positionals: 0,
-            flags: { "--json": "bool", "--session": "value", "--hours": "value" },
+            flags: { "--json": "bool", "--session": "value", "--hours": "value", "--items-in-window": "bool" },
         });
         if (parsed?.flags.get("--json") !== true) {
             return null;
@@ -92,8 +96,17 @@ export const inboxDoor: CallDoor<InboxArgs> = {
             return parsed.flags.has("--hours") ? null : { session };
         }
 
-        const hours = parsed.flags.has("--hours") ? wholeNumber(parsed.flags.get("--hours")) : 72;
-        return hours === null || hours < 1 ? null : { hours };
+        const raw = parsed.flags.get("--hours");
+        if (parsed.flags.has("--hours") && typeof raw !== "string") {
+            return null;
+        }
+
+        const hours = typeof raw === "string" ? windowHours(raw, 0) : 72;
+        if (!(hours > 0)) {
+            return null;
+        }
+
+        return { hours, itemsInWindow: parsed.flags.get("--items-in-window") === true };
     },
     async run(args, { signal }) {
         try {
@@ -105,7 +118,7 @@ export const inboxDoor: CallDoor<InboxArgs> = {
                 return ok(asResult({ sessionId: args.session, decisions }));
             }
 
-            return ok(asResult(await inbox.loadInbox({ hours: args.hours })));
+            return ok(asResult(await inbox.loadInbox({ hours: args.hours, itemsInWindow: args.itemsInWindow })));
         } catch (error) {
             return failed(error);
         }

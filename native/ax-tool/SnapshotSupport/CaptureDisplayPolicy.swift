@@ -247,6 +247,8 @@ public enum CaptureCommand: Equatable {
     case setThreshold(Double)
     /// nil removes the cap.
     case setMaxLongSide(Int?)
+    /// `--until-stop`: close the open piece and go on with the same stream in this folder.
+    case rotate(outDir: String)
 }
 
 public struct CaptureCommandError: Error, Equatable {
@@ -317,9 +319,33 @@ public func parseCaptureCommand(_ line: String) -> Result<CaptureCommand, Captur
             return fail("set-max-long-side needs integer px between 16 and 16384, or 0 to remove the cap")
         }
         return .success(.setMaxLongSide(px == 0 ? nil : Int(px)))
+    case "rotate":
+        guard let out = object["out"] as? String, out.hasPrefix("/") else {
+            return fail("rotate needs \"out\", the absolute folder of the next piece")
+        }
+        return .success(.rotate(outDir: out))
     default:
-        return fail("unknown cmd \"\(cmd)\"; use switch, pause, resume, stop, status, mute, unmute, set-mic, set-fps, set-threshold or set-max-long-side")
+        return fail("unknown cmd \"\(cmd)\"; use switch, pause, resume, stop, status, mute, unmute, set-mic, set-fps, set-threshold, set-max-long-side or rotate")
     }
+}
+
+/// Why `--until-stop` cannot run with these flags, or nil when it can. The run ends only on a `stop` command, so it
+/// needs the control channel. A rotate cuts a display recording into folders of frames and sound files, while a movie
+/// (`--video-out`) and a cursor track (`--cursor-track`) are one file each for the whole run.
+public func untilStopRefusal(controlStdin: Bool, mode: String, movie: Bool, cursorTrack: Bool) -> String? {
+    if !controlStdin {
+        return "--until-stop needs --control-stdin: the recording ends only on {\"cmd\":\"stop\"}"
+    }
+    if mode != "screen" {
+        return "--until-stop records a display (--mode screen), not \(mode) mode"
+    }
+    if movie {
+        return "--until-stop writes pieces of frames; a movie (--video-out) is one file, so pass only one of them"
+    }
+    if cursorTrack {
+        return "--until-stop writes pieces of frames; a cursor track (--cursor-track) is one file, so pass only one of them"
+    }
+    return nil
 }
 
 /// An audio source `--audio` records.

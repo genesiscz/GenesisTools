@@ -1,0 +1,186 @@
+/**
+ * One event stream per browser, shared by every tab of the dashboard. A browser opens at most six HTTP/1.1
+ * connections to one host, and an open stream holds one of them for good: with one stream per tab, the seventh tab
+ * waited for a free connection and loaded nothing. One tab holds a Web Lock and the stream, and passes each event to
+ * the other tabs over a BroadcastChannel. When that tab closes, the browser releases the lock and the next tab opens
+ * the stream.
+ */
+import { serverBase } from "@app/work/ui/lib/connection";
+
+export type FeedStatus = "open" | "connecting" | "closed";
+
+export type FeedMessage =
+    | { kind: "hello"; data: string }
+    | { kind: "changed"; data: string }
+    /** `failures`: the tries in a row that found no server, since the stream was last open. */
+    | { kind: "status"; status: FeedStatus; failures?: number }
+    | { kind: "ask" }
+    /** A tab asks the tab that holds the stream to connect again now, instead of at the browser's next try. */
+    | { kind: "retry" };
+
+/** The shared stream of this tab: `close` ends this tab's part; `retry` connects the stream again now. */
+export interface WorkFeed {
+    close: () => void;
+    retry: () => void;
+}
+
+const STREAM_URL = "/api/work/events";
+const CHANNEL_NAME = "work-live";
+const LOCK_NAME = "work-live-stream";
+
+function isFeedMessage(value: unknown): value is FeedMessage {
+    if (typeof value !== "object" || value === null) {
+        return false;
+    }
+
+    const kind: unknown = Reflect.get(value, "kind");
+    return kind === "hello" || kind === "changed" || kind === "status" || kind === "ask" || kind === "retry";
+}
+
+function statusOf(source: EventSource): FeedStatus {
+    if (source.readyState === EventSource.OPEN) {
+        return "open";
+    }
+
+    return source.readyState === EventSource.CLOSED ? "closed" : "connecting";
+}
+
+/**
+ * Opens the stream in this tab and sends each event to `emit`. Returns the function that closes it. `failures` is the
+ * count of failed tries so far: a retry that fails again goes on counting.
+ */
+function openStream(emit: (message: FeedMessage) => void, from = 0): () => void {
+    // Another server (a client build) needs its session cookie on the stream; the page's own server needs nothing.
+    const base = serverBase();
+    const source = new EventSource(`${base}${STREAM_URL}`, { withCredentials: base !== "" });
+    const forward = (kind: "hello" | "changed") => (event: Event) => {
+        if (event instanceof MessageEvent && typeof event.data === "string") {
+            emit({ kind, data: event.data });
+        }
+    };
+
+    let failures = from;
+    source.onopen = () => {
+        failures = 0;
+        emit({ kind: "status", status: "open", failures });
+    };
+    // The browser connects again by itself, unless the stream is closed for good; each error is one failed try.
+    source.onerror = () => {
+        failures += 1;
+        emit({ kind: "status", status: statusOf(source), failures });
+    };
+    source.addEventListener("hello", forward("hello"));
+    source.addEventListener("changed", forward("changed"));
+    emit({ kind: "status", status: statusOf(source), failures });
+    return () => source.close();
+}
+
+/** Subscribes this tab to the shared stream. Returns its close and its retry. */
+export function openWorkFeed(onMessage: (message: FeedMessage) => void): WorkFeed {
+    if (typeof BroadcastChannel === "undefined" || typeof navigator === "undefined" || !navigator.locks) {
+        let failures = 0;
+        const emit = (message: FeedMessage): void => {
+            if (message.kind === "status") {
+                failures = message.failures ?? failures;
+            }
+
+            onMessage(message);
+        };
+        let stop = openStream(emit);
+        return {
+            close: () => stop(),
+            retry: () => {
+                stop();
+                stop = openStream(emit, failures);
+            },
+        };
+    }
+
+    const channel = new BroadcastChannel(CHANNEL_NAME);
+    const abort = new AbortController();
+    let leading: { status: FeedStatus; failures: number; stop: () => void; restart: () => void } | null = null;
+
+    channel.onmessage = (event: MessageEvent) => {
+        if (!isFeedMessage(event.data)) {
+            return;
+        }
+
+        if (event.data.kind === "ask") {
+            if (leading !== null) {
+                channel.postMessage({
+                    kind: "status",
+                    status: leading.status,
+                    failures: leading.failures,
+                } satisfies FeedMessage);
+            }
+
+            return;
+        }
+
+        if (event.data.kind === "retry") {
+            leading?.restart();
+            return;
+        }
+
+        if (leading === null) {
+            onMessage(event.data);
+        }
+    };
+
+    navigator.locks
+        .request(LOCK_NAME, { signal: abort.signal }, () => {
+            return new Promise<void>((release) => {
+                if (abort.signal.aborted) {
+                    release();
+                    return;
+                }
+
+                const lead = { status: "connecting" as FeedStatus, failures: 0, stop: () => {}, restart: () => {} };
+                leading = lead;
+                const emit = (message: FeedMessage): void => {
+                    if (message.kind === "status") {
+                        lead.status = message.status;
+                        lead.failures = message.failures ?? lead.failures;
+                    }
+
+                    onMessage(message);
+                    channel.postMessage(message);
+                };
+                let stopStream = openStream(emit);
+                lead.stop = () => {
+                    stopStream();
+                    release();
+                };
+                lead.restart = () => {
+                    stopStream();
+                    stopStream = openStream(emit, lead.failures);
+                };
+            });
+        })
+        .catch((error: unknown) => {
+            // An abort while this tab waits for the lock is the normal end of a follower.
+            if (!(error instanceof DOMException && error.name === "AbortError")) {
+                console.debug("[work] the shared event stream failed", error);
+            }
+        });
+
+    // A follower asks the tab that holds the stream how it is; that tab answers with its status.
+    channel.postMessage({ kind: "ask" } satisfies FeedMessage);
+    onMessage({ kind: "status", status: "connecting" });
+
+    return {
+        close: () => {
+            abort.abort();
+            leading?.stop();
+            leading = null;
+            channel.close();
+        },
+        retry: () => {
+            if (leading !== null) {
+                leading.restart();
+            } else {
+                channel.postMessage({ kind: "retry" } satisfies FeedMessage);
+            }
+        },
+    };
+}

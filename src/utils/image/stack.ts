@@ -2,6 +2,7 @@
  * Finishing an annotated page shot: the overlay's pixels onto the raw image, parts stacked into one image, PNG or
  * WebP out. In-process with @napi-rs/canvas, so a shot needs no ImageMagick and no cwebp.
  */
+import { extname } from "node:path";
 import type { AnnotationRect } from "./annotation-plan";
 import { loadCanvas } from "./canvas";
 
@@ -56,6 +57,41 @@ export async function stackImages(images: readonly Buffer[], background = "#ffff
     return canvas.toBuffer("image/png");
 }
 
+export type ImageFormat = "png" | "webp";
+
+/** The format an output path asks for, by its extension; null for anything but .png and .webp. */
+export function imageFormatOf(path: string): ImageFormat | null {
+    const extension = extname(path).toLowerCase();
+    if (extension === ".png") {
+        return "png";
+    }
+
+    return extension === ".webp" ? "webp" : null;
+}
+
+/**
+ * The format an annotated copy is written in, by its path: .png, .webp, or PNG for a path with no extension. Any other
+ * extension throws before anything is written, so a file never holds another format than its name says.
+ */
+export function annotatedOutputFormat(path: string): ImageFormat {
+    const format = imageFormatOf(path);
+    if (format) {
+        return format;
+    }
+
+    const extension = extname(path);
+    if (extension === "") {
+        return "png";
+    }
+
+    throw new Error(
+        `cannot write ${path}: an annotated image is written as .png or lossless .webp, not ${extension}; nothing was written`
+    );
+}
+
+/** encodeImage's WebP quality that @napi-rs/canvas writes lossless: a decode gives back every pixel (2026-12-17). */
+export const WEBP_LOSSLESS_QUALITY = 100;
+
 export interface EncodeOptions {
     /** WebP quality, 0 to 100 (default 85). */
     quality?: number;
@@ -77,7 +113,13 @@ export async function encodeImage(png: Buffer, format: "png" | "webp", options: 
     const height = Math.max(1, Math.round(image.height * scale));
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext("2d");
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(image, 0, 0, width, height);
+    if (scale === 1) {
+        // A sized drawImage resamples even at 1:1 (it changed white pixels to 251), so a full-size copy is drawn as is.
+        ctx.drawImage(image, 0, 0);
+    } else {
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(image, 0, 0, width, height);
+    }
+
     return canvas.encode("webp", options.quality ?? 85);
 }

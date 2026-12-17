@@ -28,6 +28,9 @@ export function startPrivateWatchman(scratch: string): PrivateWatchman | null {
         `--statefile=${join(scratch, "watchman.state")}`,
         `--logfile=${join(scratch, "watchman.log")}`,
         `--pidfile=${pidFile}`,
+        // Without it, macOS Watchman starts through launchd: it rewrites the user's LaunchAgent with these flags and
+        // reloads it, which kills the user's own daemon and drops every watch it held.
+        "--no-site-spawner",
     ];
     const started = Bun.spawnSync([binary, ...flags, "--no-save-state", "get-sockname"], {
         stdout: "pipe",
@@ -57,7 +60,7 @@ export function startPrivateWatchman(scratch: string): PrivateWatchman | null {
             return Number.isInteger(pid) && pid > 0 ? pid : null;
         },
         stop: () => {
-            Bun.spawnSync([binary, `--sockname=${sock}`, "shutdown-server"], {
+            Bun.spawnSync([binary, `--sockname=${sock}`, "--no-spawn", "shutdown-server"], {
                 stdout: "pipe",
                 stderr: "pipe",
                 timeout: 10_000,

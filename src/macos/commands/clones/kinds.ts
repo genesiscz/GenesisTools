@@ -1,4 +1,5 @@
 import { isInteractive, parseVariadic, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import * as p from "@genesiscz/utils/prompts/p";
 
 /** Resolve an enumerated flag that may arrive empty (`--targets` with no
@@ -21,7 +22,11 @@ export async function resolveKinds(args: {
     }
 
     if (!isInteractive()) {
-        console.error(suggestEnumFlag("tools macos clones", args.flag, args.values, { subcommand: args.subcommand }));
+        console.error(
+            suggestEnumFlag(toolCommand("macos", ...args.subcommand), args.flag, args.values, {
+                subcommand: args.subcommand,
+            })
+        );
         process.exitCode = 1;
         return null;
     }

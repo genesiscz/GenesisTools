@@ -20,13 +20,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { scanComments } from "./comments";
 import {
+    displayPath,
     listProjectFiles,
     literalOpSpec,
     MoveError,
     markerWith,
     type PlanImportFixesParams,
     type PlannedMove,
-    toPosix,
     usesName,
     warnWithFix,
     withFix,
@@ -573,6 +573,234 @@ const memberwiseInit = (lines: string[], declIndex: number): string => {
 const isPrivate = (access: Access): boolean => access === "private" || access === "fileprivate";
 const isPublic = (access: Access): boolean => access === "public" || access === "open";
 
+const SWIFT_KEYWORDS = new Set([
+    "else",
+    "in",
+    "where",
+    "is",
+    "as",
+    "let",
+    "var",
+    "case",
+    "true",
+    "false",
+    "nil",
+    "self",
+]);
+
+/** Each `{` offset of `masked` with the offset of its `}`; an unclosed one runs to the end. */
+const bracePairs = (masked: string): Array<[number, number]> => {
+    const pairs: Array<[number, number]> = [];
+    const open: number[] = [];
+    for (let k = 0; k < masked.length; k++) {
+        if (masked[k] === "{") {
+            open.push(k);
+        } else if (masked[k] === "}") {
+            const at = open.pop();
+            if (at !== undefined) {
+                pairs.push([at, k]);
+            }
+        }
+    }
+
+    for (const at of open) {
+        pairs.push([at, masked.length]);
+    }
+
+    return pairs;
+};
+
+/** The index of the bracket closing the one at `open` (`(` or `[`), or -1. */
+const closingParen = (masked: string, open: number): number => {
+    let depth = 0;
+    for (let k = open; k < masked.length; k++) {
+        if (masked[k] === "(" || masked[k] === "[") {
+            depth++;
+        } else if (masked[k] === ")" || masked[k] === "]") {
+            depth--;
+            if (depth === 0) {
+                return k;
+            }
+        }
+    }
+
+    return -1;
+};
+
+/** `text` cut at each `,` outside nested brackets and generic angles. */
+const splitParameters = (text: string): Array<{ text: string; at: number }> => {
+    const parts: Array<{ text: string; at: number }> = [];
+    let depth = 0;
+    let from = 0;
+    for (let k = 0; k < text.length; k++) {
+        const char = text[k];
+        if ("([{<".includes(char)) {
+            depth++;
+        } else if (")]}".includes(char) || (char === ">" && text[k - 1] !== "-")) {
+            depth--;
+        } else if (char === "," && depth === 0) {
+            parts.push({ text: text.slice(from, k), at: from });
+            from = k + 1;
+        }
+    }
+
+    parts.push({ text: text.slice(from), at: from });
+    return parts;
+};
+
+/**
+ * Where a local of `name` hides an outer declaration of that spelling, in Swift code with comments and strings
+ * masked: a function or closure parameter (the body), a `let` or `var` (from there to the end of its block; in
+ * an `if`, `while`, `for` or `catch` the block it opens; in a `case` up to the next case), a `for` loop
+ * variable, and a nested declaration or member (its whole block). A declaration at the top level, or a member of
+ * a type, hides it everywhere in its block. `bindings` holds the offsets where the name is declared.
+ */
+const swiftLocalScopes = (masked: string, name: string): { bindings: Set<number>; ranges: Array<[number, number]> } => {
+    const bindings = new Set<number>();
+    const ranges: Array<[number, number]> = [];
+    const pairs = bracePairs(masked);
+    const enclosing = (at: number): [number, number] =>
+        pairs
+            .filter(([open, close]) => open < at && at < close)
+            .reduce<[number, number]>((inner, pair) => (pair[0] > inner[0] ? pair : inner), [-1, masked.length]);
+    const nextBlock = (from: number): [number, number] | undefined => {
+        const open = masked.indexOf("{", from);
+        return pairs.find(([at]) => at === open);
+    };
+    // A type's members, like a top-level declaration, are visible across their whole block, whatever their order.
+    const isTypeBody = (open: number): boolean => {
+        const head = masked.slice(
+            Math.max(
+                masked.lastIndexOf("}", open - 1),
+                masked.lastIndexOf("{", open - 1),
+                masked.lastIndexOf(";", open - 1)
+            ) + 1,
+            open
+        );
+        return (
+            /\b(?:struct|class|enum|actor|extension|protocol)\s+[A-Za-z_]/.test(head) &&
+            !/\b(?:func|var|let|init)\b|=/.test(head)
+        );
+    };
+    const wholeBlock = (at: number): [number, number] => {
+        const [open, close] = enclosing(at);
+        return open === -1 ? [0, masked.length] : [open, close];
+    };
+    const bind = (at: number, range: [number, number]): void => {
+        bindings.add(at);
+        ranges.push(range);
+    };
+
+    // Function, initializer and subscript parameters: the internal name is the last word before the type.
+    for (const match of masked.matchAll(/\b(?:func\s+[\w`]+|init[?!]?|subscript)\s*(?:<[^>{]*>)?\s*\(/g)) {
+        const open = (match.index ?? 0) + match[0].length - 1;
+        const close = closingParen(masked, open);
+        const body = close === -1 ? undefined : nextBlock(close);
+        // A requirement without a body is not followed by the next declaration's braces.
+        if (body === undefined || /[};]|\b(?:func|var|let|init|case|subscript)\b/.test(masked.slice(close, body[0]))) {
+            continue;
+        }
+
+        for (const parameter of splitParameters(masked.slice(open + 1, close))) {
+            const label = parameter.text.split(":")[0];
+            const word = /([A-Za-z_]\w*)\s*$/.exec(label);
+            if (word !== null && word[1] === name) {
+                bind(open + 1 + parameter.at + word.index, body);
+            }
+        }
+    }
+
+    // Closure parameters: `{ a, b in`, `{ (a: Int) -> Int in`, `{ [weak self] x in`.
+    for (const [open, close] of pairs) {
+        const head =
+            /^\s*(?:\[[^\]]*\]\s*)?(\([^)]*\)|[A-Za-z_][\w\s,]*?)\s*(?:(?:async\s+)?(?:throws\s+)?->\s*[^{}]*?)?\s+in\b/.exec(
+                masked.slice(open + 1, Math.min(close, open + 400))
+            );
+        if (head === null) {
+            continue;
+        }
+
+        const list = head[1].replace(/^\(|\)$/g, "");
+        const listAt = open + 1 + head[0].indexOf(head[1]) + (head[1].startsWith("(") ? 1 : 0);
+        for (const parameter of splitParameters(list)) {
+            const word = /^\s*([A-Za-z_]\w*)/.exec(parameter.text);
+            if (word !== null && word[1] === name) {
+                bind(listAt + parameter.at + word[0].length - word[1].length, [open, close]);
+            }
+        }
+    }
+
+    // `let` and `var` patterns, `for` loop variables.
+    for (const match of masked.matchAll(/\b(let|var|for)\b/g)) {
+        const keywordAt = match.index ?? 0;
+        let end = keywordAt + match[0].length;
+        let depth = 0;
+        for (; end < masked.length; end++) {
+            const char = masked[end];
+            if (char === "(") {
+                depth++;
+            } else if (char === ")") {
+                if (--depth < 0) {
+                    break;
+                }
+            } else if (depth === 0 && /[=:{,\n;]/.test(char)) {
+                break;
+            }
+        }
+
+        // `for x in xs`: the loop variable ends at `in`; `xs` is a use.
+        const written = masked.slice(keywordAt + match[0].length, end);
+        const pattern = match[1] === "for" ? written.split(/\bin\b/)[0] : written;
+        const statementStart =
+            Math.max(
+                masked.lastIndexOf("{", keywordAt - 1),
+                masked.lastIndexOf("}", keywordAt - 1),
+                masked.lastIndexOf(";", keywordAt - 1),
+                masked.lastIndexOf("\n", keywordAt - 1)
+            ) + 1;
+        const prefix = `${masked.slice(statementStart, keywordAt)}${match[1] === "for" ? "for" : ""}`;
+        const [, blockEnd] = wholeBlock(keywordAt);
+        let range: [number, number] | undefined;
+        if (/\b(?:if|while|for|catch)\b/.test(prefix)) {
+            range = nextBlock(end);
+        } else if (/\bcase\b/.test(prefix) && !/\bguard\b/.test(prefix)) {
+            const nextCase = /\b(?:case|default)\b/.exec(masked.slice(end, blockEnd));
+            range = [keywordAt, nextCase === null ? blockEnd : end + nextCase.index];
+        } else {
+            const [open] = enclosing(keywordAt);
+            range = open === -1 || isTypeBody(open) ? wholeBlock(keywordAt) : [keywordAt, blockEnd];
+        }
+
+        if (range === undefined) {
+            continue;
+        }
+
+        for (const word of pattern.matchAll(/(?<![.\w])([A-Za-z_]\w*)(?!\s*\()/g)) {
+            if (!SWIFT_KEYWORDS.has(word[1]) && word[1] === name) {
+                bind(keywordAt + match[0].length + (word.index ?? 0), range);
+            }
+        }
+    }
+
+    // A nested declaration or member: its whole block (a top-level one: everything).
+    for (const match of masked.matchAll(
+        /\b(?:func|class|struct|enum|actor|protocol|typealias|case)\s+([A-Za-z_]\w*)/g
+    )) {
+        if (match[1] === name) {
+            const at = (match.index ?? 0) + match[0].length - match[1].length;
+            bind(at, wholeBlock(at));
+        }
+    }
+
+    return { bindings, ranges };
+};
+
+/** Whether `masked` (Swift) refers to `name` somewhere no local or member of that spelling hides it. */
+export const usesUnshadowed = (masked: string, name: string): boolean => {
+    const { bindings, ranges } = swiftLocalScopes(masked, name);
+    return usesName(masked, name, (at) => !bindings.has(at) && !ranges.some(([from, to]) => at >= from && at <= to));
+};
+
 export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] => {
     const { moves, cwd, read } = params;
     const fixing = moves.filter((move) => move.fixImports);
@@ -580,7 +808,7 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
         return [];
     }
 
-    const display = (abs: string): string => toPosix(path.relative(cwd, abs));
+    const display = (abs: string): string => displayPath(cwd, abs);
     const plans = new Map<string, SwiftFilePlan>();
     const planFor = (abs: string): SwiftFilePlan => {
         let plan = plans.get(abs);
@@ -598,6 +826,169 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
         replace: decl.withAccess(access),
         label: `imports=fix: ${access === "" ? "internal" : access} ${name}`,
     });
+
+    /**
+     * What copied code names from its source must be reachable from the target. A private name is not, unless the
+     * target declares its own: refused, with the copy that brings it. Across modules, or with a module unknown, the
+     * other names are a warning (a member reached through self cannot be told apart). Inside one module a copied
+     * declaration that is not private is declared twice.
+     */
+    const checkCopies = (
+        copies: PlannedMove[],
+        context: {
+            sourceAbs: string;
+            sourceModule: SwiftModule | null;
+            targetModule: SwiftModule | null;
+            remainingDecls: Map<string, SwiftDeclaration>;
+            target: SwiftFilePlan;
+        }
+    ): void => {
+        const { sourceAbs, sourceModule, targetModule, remainingDecls, target } = context;
+        const copiedRaw = copies.map((move) => move.blockText).join("\n");
+        const copied = maskSwift(copiedRaw);
+        const copiedTop = swiftDeclarations(copied, copiedRaw);
+        // The target's own declarations, without the ones a replace swaps out.
+        let ownText = target.text;
+        for (const move of moves.filter((m) => m.toAbs === target.abs && m.replacedText !== undefined)) {
+            ownText = ownText.replace(move.replacedText ?? "", "");
+        }
+
+        const targetDecls = swiftDeclarations(maskSwift(ownText), ownText);
+        // A parameter or local of the same spelling hides a source name only inside its own scope.
+        const reached = [...remainingDecls].filter(([name]) => !targetDecls.has(name) && usesUnshadowed(copied, name));
+        const copyMarker = (name: string): string => `<<< copy to=${copies[0].to} symbol=${name} imports=fix\n>>>`;
+        const hidden = reached.filter(([, decl]) => isPrivate(decl.access));
+        if (hidden.length > 0) {
+            throw new MoveError(
+                withFix(
+                    `copy: the copied code uses ${hidden.map(([name]) => name).join(", ")}, which is ${hidden[0][1].access} to ${display(sourceAbs)}`,
+                    {
+                        why: "copy it along:",
+                        spec: `@@ ${display(sourceAbs)}\n${hidden.map(([name]) => copyMarker(name)).join("\n")}`,
+                    }
+                ),
+                copies[0].index
+            );
+        }
+
+        const oneModule = sourceModule !== null && targetModule !== null && sameModule(sourceModule, targetModule);
+        // Across modules the copy loses the rest of its source module too: an internal name another file of it
+        // declares is out of scope in the target just the same.
+        const fromModule: Array<{ name: string; file: string }> = [];
+        if (!oneModule && sourceModule !== null) {
+            const seen = new Set(reached.map(([name]) => name));
+            for (const file of swiftFiles) {
+                if (file === sourceAbs || !file.startsWith(`${sourceModule.dir}${path.sep}`)) {
+                    continue;
+                }
+
+                for (const [name, decl] of swiftDeclarations(maskedOf(file), read(file) ?? "")) {
+                    if (isPrivate(decl.access) || seen.has(name) || remainingDecls.has(name) || targetDecls.has(name)) {
+                        continue;
+                    }
+
+                    if (usesUnshadowed(copied, name)) {
+                        seen.add(name);
+                        fromModule.push({ name, file });
+                    }
+                }
+            }
+        }
+
+        const unseen = [...reached.map(([name]) => ({ name, file: sourceAbs })), ...fromModule];
+        if (!oneModule && unseen.length > 0) {
+            const names = unseen.map(({ name }) => name).join(", ");
+            const files = [...new Set(unseen.map(({ file }) => file))];
+            warnWithFix(params, {
+                abs: target.abs,
+                needles: [],
+                message: `imports=fix: the copied code names ${names}, declared in ${files.map(display).join(" and ")}, which ${display(target.abs)} may not see; if ${unseen.length === 1 ? "it is" : "they are"} not a member reached through self, the build fails`,
+                fix: {
+                    why: `if the build names ${unseen.length === 1 ? "it" : "them"}, copy ${unseen.length === 1 ? "it" : "them"} along:`,
+                    spec: files
+                        .map(
+                            (file) =>
+                                `@@ ${display(file)}\n${unseen
+                                    .filter((item) => item.file === file)
+                                    .map(({ name }) => copyMarker(name))
+                                    .join("\n")}`
+                        )
+                        .join("\n"),
+                },
+            });
+        }
+
+        // The target file itself: a copied name it declares already (and no replace swaps out) is there twice. The
+        // name a copy by symbol= names is warned about where the batch expands it (move-blocks), so only the others.
+        const bySymbol = new Set(copies.flatMap((move) => move.marker.match(/\bsymbol=(\S+)/)?.[1] ?? []));
+        const inTarget = [...copiedTop.keys()].filter((name) => targetDecls.has(name) && !bySymbol.has(name));
+        if (inTarget.length > 0) {
+            warnWithFix(params, {
+                abs: target.abs,
+                needles: [],
+                message: `imports=fix: ${inTarget.join(", ")} is now declared twice in ${display(target.abs)}, and the build fails with an invalid redeclaration unless the two are overloads`,
+                fix: {
+                    why: "replace the target's declaration instead of adding a copy (at=replace), or rename one of them.",
+                },
+            });
+        }
+
+        // Any other file of the target's module that declares a copied name (the source among them) clashes with it.
+        if (targetModule !== null) {
+            const moduleFiles = swiftFiles.filter(
+                (file) => file !== target.abs && file.startsWith(`${targetModule.dir}${path.sep}`)
+            );
+            const twice: string[] = [];
+            for (const [name, decl] of copiedTop) {
+                if (isPrivate(decl.access) || targetDecls.has(name)) {
+                    continue;
+                }
+
+                const other = moduleFiles.find((file) => {
+                    const theirs = swiftDeclarations(maskedOf(file), read(file) ?? "").get(name);
+                    return theirs !== undefined && !isPrivate(theirs.access);
+                });
+                if (other !== undefined) {
+                    twice.push(`${name} (${display(other)})`);
+                }
+            }
+
+            if (twice.length > 0) {
+                warnWithFix(params, {
+                    abs: target.abs,
+                    needles: [],
+                    message: `imports=fix: ${twice.join(", ")} is now declared twice in module ${targetModule.name}, and the build fails with an invalid redeclaration`,
+                    fix: { why: "make one of them private, or replace the other one instead of adding a copy." },
+                });
+            }
+        }
+    };
+
+    /** A module whose files gain `import <dependency>` must list it in Package.swift, or the import does not resolve. */
+    const warnDependency = (module: SwiftModule, dependency: string): void => {
+        const key = `${module.packageFile}\u0000${module.name}\u0000${dependency}`;
+        if (module.dependencies.includes(dependency) || dependencyWarned.has(key)) {
+            return;
+        }
+
+        dependencyWarned.add(key);
+        const packageText = fs.readFileSync(module.packageFile, "utf8");
+        const declared = packageText.match(new RegExp(`name:\\s*"${module.name}"\\s*,\\s*dependencies:\\s*\\[`))?.[0];
+        warnWithFix(params, {
+            abs: module.packageFile,
+            needles: declared === undefined ? [] : [declared],
+            message: `imports=fix: target ${module.name} does not list ${dependency} in its dependencies, so its new \`import ${dependency}\` will not resolve`,
+            fix:
+                declared === undefined
+                    ? {
+                          why: `add ${dependency} to the dependencies of target ${module.name} in ${display(module.packageFile)} (as a .product if it lives in another package).`,
+                      }
+                    : {
+                          why: "add it to the target's dependencies:",
+                          spec: literalOpSpec(display(module.packageFile), declared, `${declared}"${dependency}", `),
+                      },
+        });
+    };
 
     const blockEdits = new Map<PlannedMove, Map<number, string>>();
     // One remaining declaration can be widened for moves to several targets; its op goes in once.
@@ -628,19 +1019,16 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
         const sourceModule = swiftModuleOf(sourceAbs);
 
         for (const targetAbs of [...new Set(fixing.filter((m) => m.fromAbs === sourceAbs).map((m) => m.toAbs))]) {
-            const toTarget = fixing.filter((m) => m.fromAbs === sourceAbs && m.toAbs === targetAbs);
-            const first = toTarget[0];
+            const intoTarget = fixing.filter((m) => m.fromAbs === sourceAbs && m.toAbs === targetAbs);
+            // A copy leaves its source whole: it brings imports, and nothing it names is widened or followed.
+            const copies = intoTarget.filter((m) => m.copy);
+            const toTarget = intoTarget.filter((m) => !m.copy);
+            const first = toTarget[0] ?? intoTarget[0];
             const widen = toTarget.some((move) => move.widen);
             const blocksRaw = toTarget.map((move) => move.blockText).join("\n");
             const blocks = maskSwift(blocksRaw);
-            // Members, locals and parameters the moved code declares shadow outer names of the same spelling.
-            const blockDeclares = new Set(
-                [
-                    ...blocks.matchAll(
-                        /\b(?:func|var|let|case|class|struct|enum|actor|protocol|typealias)\s+([A-Za-z_]\w*)/g
-                    ),
-                ].map((match) => match[1])
-            );
+            // Members, locals and parameters the moved code declares shadow outer names of the same spelling,
+            // each inside its own scope (usesUnshadowed).
             const movedDecls = new Map<string, { decl: SwiftDeclaration; move: PlannedMove }>();
             for (const move of toTarget) {
                 for (const [name, decl] of swiftDeclarations(maskSwift(move.blockText), move.blockText)) {
@@ -664,6 +1052,14 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
 
                 // As written: `@testable`, `@preconcurrency` and `import struct …` keep their meaning.
                 target.newImports.set(imported.key, { ...imported, line: imported.line.trim() });
+                // A module of the same package that the target's module does not depend on cannot be imported there.
+                if (
+                    targetModule !== null &&
+                    imported.module !== targetModule.name &&
+                    readPackage(targetModule.packageFile).some((module) => module.name === imported.module)
+                ) {
+                    warnDependency(targetModule, imported.module);
+                }
             }
 
             for (const block of conditional) {
@@ -683,16 +1079,24 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
                         why: "if the moved code needs it, copy the whole block into the target:",
                         spec:
                             lastImport === undefined
-                                ? `@@ ${display(targetAbs)}\n<<< before\n${anchor}\n===\n${block}\n>>>`
+                                ? literalOpSpec(display(targetAbs), anchor, `${block}\n\n${anchor}`)
                                 : `@@ ${display(targetAbs)}\n<<< after\n${lastImport.line}\n===\n${block}\n>>>`,
                     },
                 });
             }
 
+            if (copies.length > 0) {
+                checkCopies(copies, { sourceAbs, sourceModule, targetModule, remainingDecls, target });
+            }
+
+            if (toTarget.length === 0) {
+                continue;
+            }
+
             if (!crossing) {
                 // One module: only file-scoped access can break.
                 for (const [name, decl] of remainingDecls) {
-                    if (isPrivate(decl.access) && !blockDeclares.has(name) && usesName(blocks, name)) {
+                    if (isPrivate(decl.access) && usesUnshadowed(blocks, name)) {
                         if (!widen) {
                             throw new MoveError(
                                 withFix(
@@ -790,9 +1194,7 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
 
             // A name can also be a member reached through implicit `self` (`arguments` inside an
             // `extension Process`), which only the compiler can tell apart, so this is a warning.
-            const reached = [...stays].filter(
-                ([name]) => !movedDecls.has(name) && !blockDeclares.has(name) && usesName(blocks, name)
-            );
+            const reached = [...stays].filter(([name]) => !movedDecls.has(name) && usesUnshadowed(blocks, name));
             if (reached.length > 0) {
                 const names = reached.map(([n]) => n).join(", ");
                 warnWithFix(params, {
@@ -954,37 +1356,8 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
                 }
             }
 
-            for (const [key, module] of userModules) {
-                if (
-                    module.dependencies.includes(targetModule.name) ||
-                    dependencyWarned.has(`${key}\u0000${targetModule.name}`)
-                ) {
-                    continue;
-                }
-
-                dependencyWarned.add(`${key}\u0000${targetModule.name}`);
-                const packageText = fs.readFileSync(module.packageFile, "utf8");
-                const declared = packageText.match(
-                    new RegExp(`name:\\s*"${module.name}"\\s*,\\s*dependencies:\\s*\\[`)
-                )?.[0];
-                warnWithFix(params, {
-                    abs: module.packageFile,
-                    needles: declared === undefined ? [] : [declared],
-                    message: `imports=fix: target ${module.name} does not list ${targetModule.name} in its dependencies, so its new \`import ${targetModule.name}\` will not resolve`,
-                    fix:
-                        declared === undefined
-                            ? {
-                                  why: `add ${targetModule.name} to the dependencies of target ${module.name} in ${display(module.packageFile)} (as a .product if it lives in another package).`,
-                              }
-                            : {
-                                  why: "add it to the target's dependencies:",
-                                  spec: literalOpSpec(
-                                      display(module.packageFile),
-                                      declared,
-                                      `${declared}"${targetModule.name}", `
-                                  ),
-                              },
-                });
+            for (const module of userModules.values()) {
+                warnDependency(module, targetModule.name);
             }
         }
     }

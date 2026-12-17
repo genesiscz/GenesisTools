@@ -35,7 +35,7 @@ enum RecorderHostMethods {
                 let tab = try params.tab()
                 let window = try await face.openEditor(path: try params.path("path"), focus: params.bool("focus") ?? true,
                                                        atSeconds: params.number("atSeconds"), tab: tab)
-                return ["opened": true, "window": window]
+                return ["opened": true, "window": window, "pid": Int(getpid())]
             },
             "window.show": method { request in
                 let params = Params(request)

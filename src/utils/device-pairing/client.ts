@@ -18,7 +18,7 @@ export async function redeemPairingCode(input: {
     code: string;
     deviceName: string;
     fetch?: typeof fetch;
-}): Promise<{ deviceId: string; token: string }> {
+}): Promise<{ deviceId: string; token: string; subject?: string }> {
     const res = await (input.fetch ?? fetch)(new URL("/_api/pair", input.url), {
         method: "POST",
         headers: { "Content-Type": "application/json" },

@@ -6,6 +6,7 @@
 
 import { Api } from "@app/azure-devops/api";
 import { CACHE_TTL, formatJSON, loadGlobalCache, saveGlobalCache, storage } from "@app/azure-devops/cache";
+import { projectScopedKey, scopeConfigToProject } from "@app/azure-devops/lib/project-scope";
 import {
     buildQueryTreeView,
     FALLBACK_QUERY_COLUMNS,
@@ -219,7 +220,9 @@ export type WorkItemHandler = (
     fetchOptions?: { comments?: boolean; updates?: boolean },
     attachmentFilter?: AttachmentFilter,
     downloadImages?: boolean,
-    full?: boolean
+    full?: boolean,
+    /** The config the query ran with, so the items download from the query's project; default: the configured one. */
+    config?: AzureConfig
 ) => Promise<void>;
 
 let workItemHandler: WorkItemHandler | null = null;
@@ -246,6 +249,7 @@ interface QueryOptions {
     taskFolders?: boolean;
     images?: boolean;
     tree?: boolean;
+    project?: string;
 }
 
 /**
@@ -254,6 +258,7 @@ interface QueryOptions {
  * child is the row you still need, or the reverse.
  */
 async function handleQueryTree(
+    config: AzureConfig,
     input: string,
     format: OutputFormat,
     downloadWorkitems: boolean | undefined,
@@ -266,7 +271,6 @@ async function handleQueryTree(
         logger.warn("[query] --tree prints the whole saved query; --state, --severity and --changes-* are not applied");
     }
 
-    const config = requireConfig();
     const api = new Api(config);
     const queryId = await resolveQueryId(input, api, config);
     const saved = await api.getSavedQuery(queryId);
@@ -322,7 +326,9 @@ async function handleQueryTree(
         undefined,
         { comments: true },
         undefined,
-        downloadImages
+        downloadImages,
+        undefined,
+        config
     );
 }
 
@@ -338,12 +344,17 @@ export async function handleQuery(
     category?: string,
     taskFolders?: boolean,
     downloadImages?: boolean,
-    tree = false
+    tree = false,
+    project?: string
 ): Promise<void> {
     silentMode = format === "json"; // Suppress progress messages for JSON output
+    // A saved query of another project is reachable through any project route, but its @project
+    // macro then means the route's project, so the query runs where its URL (or --project) says.
+    const configured = requireConfig();
+    const config = scopeConfigToProject(configured, { input, project });
 
     if (tree) {
-        await handleQueryTree(input, format, downloadWorkitems, category, taskFolders, downloadImages, filters);
+        await handleQueryTree(config, input, format, downloadWorkitems, category, taskFolders, downloadImages, filters);
         return;
     }
 
@@ -354,7 +365,6 @@ export async function handleQuery(
         );
     }
 
-    const config = requireConfig();
     logger.debug(`[query] Config loaded: org=${config.org}, project=${config.project}`);
     const api = new Api(config);
     logger.debug(`[query] Resolving query ID from input...`);
@@ -363,7 +373,9 @@ export async function handleQuery(
 
     // Load old cache
     logger.debug(`[query] Loading cache (force=${forceRefresh})...`);
-    const rawCache = forceRefresh ? null : await loadGlobalCache<QueryCache>("query", queryId);
+    // A saved query's @project means the project it runs in, so each project keeps its own baseline and defaults.
+    const cacheKey = projectScopedKey(queryId, config, configured);
+    const rawCache = forceRefresh ? null : await loadGlobalCache<QueryCache>("query", cacheKey);
     const oldCache = rawCache?.items || null;
     const oldCacheTime = rawCache?.fetchedAt ? new Date(rawCache.fetchedAt) : undefined;
     logger.debug(
@@ -443,7 +455,7 @@ export async function handleQuery(
         category: category ?? rawCache?.category,
         taskFolders: taskFolders ?? rawCache?.taskFolders,
     };
-    await saveGlobalCache("query", queryId, cacheData);
+    await saveGlobalCache("query", cacheKey, cacheData);
 
     // Output
     switch (format) {
@@ -489,7 +501,9 @@ export async function handleQuery(
                 comments: true,
             },
             undefined,
-            downloadImages
+            downloadImages,
+            undefined,
+            config
         );
     }
 }
@@ -514,6 +528,10 @@ export function registerQueryCommand(program: Command): void {
         .option("--task-folders", "Save in tasks/<id>/ subfolder")
         .option("--images", "Download inline images from description and comments")
         .option("--tree", "Print the saved query as a tree, including every column the query shows")
+        .option(
+            "--project <name>",
+            "Project of the query (default: the project in the URL, else the configured project)"
+        )
         .action(async (input: string, options: QueryOptions) => {
             // Parse filters from options
             const filters: QueryFilters = {};
@@ -552,7 +570,8 @@ export function registerQueryCommand(program: Command): void {
                 options.category,
                 options.taskFolders,
                 options.images,
-                options.tree ?? false
+                options.tree ?? false,
+                options.project
             );
         });
 }

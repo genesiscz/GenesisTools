@@ -16,6 +16,7 @@ import type { ContextStamp } from "../model/change";
 import type { Actor } from "../model/item";
 import { isOpenState } from "../model/vocab";
 import { selectClaims, selectItem } from "../store/rows";
+import { claimKeyOf } from "../store/view";
 
 const log = logger.child({ component: "agent-context" });
 
@@ -67,7 +68,10 @@ const claimed: ContextProvider = {
         const facts: ContextFact[] = [];
 
         view.lineage.forEach((session, index) => {
-            for (const claim of selectClaims(view.db, { sessionIds: [session], active: true })) {
+            // A claim is stored under the claim key: an agent of a person claims as "<personId>/<sessionId>".
+            const key = claimKeyOf({ ...view.actor, sessionId: session });
+
+            for (const claim of selectClaims(view.db, { sessionIds: [key], active: true })) {
                 const item = selectItem(view.db, claim.item);
 
                 if (item === null || !isOpenState(item.state)) {

@@ -810,6 +810,22 @@ struct EditRenderer {
 
     static func us(_ value: Int64) -> CMTime { CMTime(value: value, timescale: 1_000_000) }
 
+    /// An HDR source (PQ or HLG) draws the composition as Rec. 709 SDR, for the preview and the still and sheet frames.
+    /// Left unset, the composition's output kept the source's PQ: the preview layer showed it dimmed and a still's
+    /// 8-bit picture came out at about 60% of its brightness (mean luma 18 against 31 at 30 s of a 100-nit iPhone screen
+    /// recording; 32 for a PQ to SDR map with 100 nits as white). The export keeps its own path: H.264 is SDR there
+    /// already, and an HEVC export keeps the HDR.
+    static func drawSDRIfHDR(_ composition: AVMutableVideoComposition, source asset: AVAsset) async {
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let format = try? await track.load(.formatDescriptions).first,
+              let transfer = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String,
+              [kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String,
+               kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String].contains(transfer) else { return }
+        composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+    }
+
     /// The picture's size as it plays: `natural` turned by the track's preferred transform (a phone clip stored 1920×1080
     /// with a 90° turn plays 1080×1920).
     nonisolated static func displaySize(_ natural: CGSize, transform: CGAffineTransform) -> CGSize {
@@ -922,6 +938,8 @@ struct EditRenderer {
                        cards: Bool = false, size fixed: EditProject.OutputSize? = nil,
                        audioFacts: EditProject.AudioFacts? = nil,
                        onWarnings: (@Sendable ([RenderWarnings.Entry]) -> Void)? = nil) async throws -> Rendered {
+        // An ffmpeg-made HEVC movie with open GOPs reads black after its first keyframe until it has its sync group.
+        let asset = await OpenGOPRepair.repaired(asset)
         guard let video = try await asset.loadTracks(withMediaType: .video).first else {
             throw RenderError.noVideoTrack(asset.url.path)
         }

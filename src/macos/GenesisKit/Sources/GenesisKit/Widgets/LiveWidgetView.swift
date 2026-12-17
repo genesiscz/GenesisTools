@@ -786,14 +786,22 @@ public struct LiveWidgetView: View {
             }
             // A file the Code section already shows with its lines is not listed again under the buttons.
             ForEach(Array(Self.listedRefs(card, preferences: preferences).enumerated()), id: \.offset) { _, ref in
-                if ref.value.hasPrefix("/") {
+                switch ref.target {
+                case .file(let path, let line):
                     // A file is the shared path label (short, with reveal, copy and Cursor), never a raw absolute
                     // path. A transcript is named as such: its result is the text above, not raw JSON to open.
-                    PathLabel(path: ref.value, font: .caption,
-                              title: ref.value.hasSuffix(".jsonl") ? "Transcript" : nil)
-                } else {
-                    Button(ref.value) { openReference(ref.value) }.buttonStyle(.link).font(.caption).lineLimit(1)
+                    PathLabel(path: path, font: .caption, line: line,
+                              title: path.hasSuffix(".jsonl") ? "Transcript" : nil)
+                case .link(let url):
+                    // A commit opens the hub at it, a URL its page (Martin, 2026-12-07: a commit ref was dead text).
+                    Button(ref.value) { NSWorkspace.shared.open(url) }.buttonStyle(.link).font(.caption).lineLimit(1)
                         .truncationMode(.middle).pointerCursor()
+                        .instantTooltip(ref.linkTooltip)
+                        .accessibilityHint(ref.linkTooltip)
+                case .text:
+                    // Nothing to open: text, so it never looks like a link that does nothing.
+                    Text(verbatim: ref.value).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .truncationMode(.middle).textSelection(.enabled)
                 }
             }
         }

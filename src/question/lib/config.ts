@@ -46,6 +46,14 @@ export const ASK_VIA_QUESTION_TOOL_DESCRIPTION = [
     "in the agent's chat reply.",
 ].join("\n");
 
+/**
+ * The config a missing file means. A sandbox root (GENESIS_TOOLS_HOME set: tests, a scratch dashboard) starts with the
+ * Obsidian sink off, because the vault path is absolute and its notes would land in the user's real vault.
+ */
+function defaults(): QuestionConfig {
+    return { ...DEFAULT, sinks: { ...DEFAULT.sinks, obsidian: !env.tools.hasExplicitHome() } };
+}
+
 const DEFAULT: QuestionConfig = {
     sinks: { obsidian: true, sound: false, notify: false, notifyPending: true },
     obsidianPathTemplate: "{project}/Questions/{date}.md",
@@ -64,7 +72,7 @@ export function configPath(): string {
  */
 function readConfigForUpdate(path: string): QuestionConfig {
     if (!existsSync(path)) {
-        return DEFAULT;
+        return defaults();
     }
 
     let parsed: unknown;
@@ -81,7 +89,7 @@ function readConfigForUpdate(path: string): QuestionConfig {
         throw new Error(`Invalid question config at ${path}: expected a JSON object, left untouched`);
     }
 
-    return { ...DEFAULT, ...(parsed as Partial<QuestionConfig>) };
+    return { ...defaults(), ...(parsed as Partial<QuestionConfig>) };
 }
 
 export function loadConfig(path = configPath()): QuestionConfig {
@@ -89,7 +97,7 @@ export function loadConfig(path = configPath()): QuestionConfig {
         return readConfigForUpdate(path);
     } catch (err) {
         logger.warn({ err, path }, "question config is unreadable; using defaults until it is fixed");
-        return DEFAULT;
+        return defaults();
     }
 }
 

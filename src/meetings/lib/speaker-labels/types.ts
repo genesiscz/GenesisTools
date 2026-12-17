@@ -1,4 +1,6 @@
 import type { MeetingRule } from "@genesiscz/utils/meetings/rules";
+import type { AttributionMode } from "../engine/evidence/attribution";
+import type { LearningSupport } from "../engine/learning/profile-view";
 import type { MeetingSound, Seat } from "../sound";
 
 export const SPEAKER_LABELER_IDS = ["seat", "voice"] as const;
@@ -29,6 +31,8 @@ export interface LineLabel {
     next?: { person: string; score: number };
     /** A seat label of one person can carry the voice's agreement (`speakerLabels.voice.supportOnSeatLines`). */
     voiceSupport?: VoiceSupport;
+    /** The voice comparison behind this proposal, never a seat or a direct answer. */
+    learning?: LearningSupport;
     reason:
         | "named"
         | "exclusion"
@@ -46,6 +50,7 @@ export interface LineLabel {
 }
 
 export interface LabelContext {
+    attributionMode?: AttributionMode;
     lines: readonly {
         index: number;
         fromSec: number;

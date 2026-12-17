@@ -1,6 +1,6 @@
 import type { AgentRuntimeContext } from "@genesiscz/utils/agent/context";
 import type { ResumeOptions } from "@genesiscz/utils/agent-sessions/resume-argv";
-import type { ToolCallsRead } from "@genesiscz/utils/agent-sessions/types";
+import type { ActiveSessionsRead, ToolCallsRead } from "@genesiscz/utils/agent-sessions/types";
 import type { ApprovalKeyMap } from "@genesiscz/utils/agents/approvals/keys";
 import type { DialogKeyMap } from "@genesiscz/utils/agents/dialogs/keys";
 import type {
@@ -11,7 +11,7 @@ import type {
     TranscriptSource,
 } from "@genesiscz/utils/ai/transcripts/resolve";
 import type { TitledSession, TitleSearch } from "@genesiscz/utils/ai/transcripts/session-title";
-import type { TurnSnapshot, TurnStateInput } from "@genesiscz/utils/ai/transcripts/turn-state-types";
+import type { JsonRecord, TurnSnapshot, TurnStateInput } from "@genesiscz/utils/ai/transcripts/turn-state-types";
 import type { TranscriptTurn } from "@genesiscz/utils/ai/transcripts/types";
 import type { WorkerCapabilities } from "@genesiscz/utils/worker/capabilities";
 
@@ -88,6 +88,13 @@ export interface TranscriptParser {
 /** E: the state of the newest turn, read from a bounded tail of the transcript. */
 export interface TurnStateReader {
     read(input: TurnStateInput): TurnSnapshot;
+    /**
+     * Whether these tail records hold a record of the conversation. A tail of bookkeeping alone says nothing about the
+     * last turn (a Claude session idle for days, while every plugin reload appends a notice), so `readTurnState`
+     * reads a longer tail then. Each harness answers by what its own reader counts as turn evidence: every log also
+     * holds records written after a turn (Codex token counts, Grok `hook_*` updates).
+     */
+    holdsTurn(records: ReadonlyArray<JsonRecord>): boolean;
     /** How many tail bytes the reader needs; `TURN_TAIL_BYTES` when absent. */
     readonly tailBytes?: number;
 }
@@ -134,6 +141,12 @@ export interface LaunchRecipe {
         readonly subcommand: boolean;
         render(sessionId: string): string;
     };
+    /**
+     * The question the launcher of `startArgv` and `resumeArgv` shows in the terminal after the agent quit, as a
+     * plain-text screen reads, and the key that declines it; null when the launcher asks nothing. A tool that quits
+     * the agent to type its own next command (`tools cmux agents restart`) declines it.
+     */
+    readonly quitQuestion: { readonly shows: RegExp; readonly decline: string } | null;
 }
 
 /** D, F, T: static facts about the shape of a harness's transcript, which readers and renderers branch on. */
@@ -164,6 +177,21 @@ export interface TranscriptFacts {
      */
     readonly keepsLiveRegistry: boolean;
 }
+
+/**
+ * The harness's prompt in a terminal pane, for a tool that must not lose what a person typed there: how a draft reads
+ * off the screen and the keys that empty the prompt; or `supported: false` with the reason, and a draft of such a
+ * harness is never taken out of its prompt.
+ */
+export type PromptPane =
+    | {
+          readonly supported: true;
+          /** The prompt's text on a plain-text screen ("" for an empty prompt); null when the screen shows no prompt. */
+          read(screen: string): { text: string } | null;
+          /** The keys that empty the prompt and send nothing. */
+          readonly clearKeys: readonly string[];
+      }
+    | { readonly supported: false; readonly reason: string };
 
 /** H: the slash command that ends an interactive session. */
 export interface ExitCommand {
@@ -267,6 +295,12 @@ export interface HookFacts {
      * (`readers/<harness>-tool-calls.ts`), here so a hook reads it without loading a reader.
      */
     readToolCalls(transcriptPath: string, fromOffset: number): ToolCallsRead;
+    /**
+     * Its sessions that worked at or after `since` (epoch ms), each with its working folder: the very function its
+     * reader carries as `NativeSessionReader.activeSince` (`readers/<harness>-active.ts`), here so the diff hook asks
+     * every harness which agent could have written a file while a command ran, without loading a reader.
+     */
+    activeSince(since: number): ActiveSessionsRead;
     /** The GenesisTools mods plugin runs inside it and draws the full diffs itself. */
     readonly modsDrawDiffs: boolean;
     /**
@@ -396,6 +430,8 @@ export interface EagerPartContracts {
      * approvals), or `supported: false` with the reason, so the phone shows such a call read only.
      */
     approval: ApprovalKeyMap;
+    /** The harness's prompt in a terminal pane (`PromptPane`): a tool that quits the agent keeps a typed draft with it. */
+    prompt: PromptPane;
     /**
      * C: synchronous, because `resolveTranscriptsWith` is; a driver holds a `deferredLocator` (`deferred.ts`) that loads
      * its finders on the first call, so the finders cost the hook path nothing.

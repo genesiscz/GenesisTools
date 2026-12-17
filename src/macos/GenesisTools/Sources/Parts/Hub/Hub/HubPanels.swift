@@ -236,6 +236,8 @@ struct ResizableSidePanel<Content: View>: View {
     /// Controls drawn in the folded rail under its title, live while the panel is folded: the hub's mode
     /// switch, so a narrow window still reaches every mode in one click (H13).
     var railAccessory: AnyView?
+    /// The width a double click on the edge puts back; nil leaves the double click doing nothing.
+    var resetWidth: CGFloat?
     @ViewBuilder let content: () -> Content
 
     @AppStorage private var collapsed: Bool
@@ -250,7 +252,7 @@ struct ResizableSidePanel<Content: View>: View {
 
     init(key: String, edge: Edge, title: String = "panel", defaultWidth: CGFloat = 300, minWidth: CGFloat = 180,
          maxWidth: CGFloat = 900, autoCollapse: Bool = false, fitWidth: CGFloat? = nil,
-         railAccessory: AnyView? = nil, collapsedStore: UserDefaults? = nil,
+         railAccessory: AnyView? = nil, collapsedStore: UserDefaults? = nil, resetWidth: CGFloat? = nil,
          @ViewBuilder content: @escaping () -> Content) {
         self.key = key
         self.edge = edge
@@ -261,6 +263,7 @@ struct ResizableSidePanel<Content: View>: View {
         self.autoCollapse = autoCollapse
         self.fitWidth = fitWidth
         self.railAccessory = railAccessory
+        self.resetWidth = resetWidth
         self.content = content
         _drag = State(wrappedValue: GenResizeDrag(rest: Self.restingWidth(
             key: key, defaultWidth: defaultWidth, minWidth: minWidth, maxWidth: maxWidth, fitWidth: fitWidth)))
@@ -410,9 +413,11 @@ struct ResizableSidePanel<Content: View>: View {
             drag: drag, axis: .horizontal, panelSide: edge == .leading ? .before : .after,
             tint: ReviewPalette.renamed, collapseTint: ReviewPalette.modified, line: ReviewPalette.hairline,
             gripAtRest: resting, throughTitlebar: true,
-            tooltip: "Drag to resize; drag past the minimum to collapse",
+            tooltip: resetWidth == nil ? "Drag to resize; drag past the minimum to collapse"
+                : "Drag to resize; drag past the minimum to collapse; double-click for the default width",
             onChanged: dragChanged,
-            onEnded: dragEnded)
+            onEnded: dragEnded,
+            onReset: resetWidth.map { width in { reset(to: width) } })
         .onReceive(NotificationCenter.default.publisher(for: HubBench.panelDrag)) { note in
             guard let drag = note.object as? HubBench.PanelDrag, drag.key == key else { return }
             switch drag.phase {
@@ -422,6 +427,31 @@ struct ResizableSidePanel<Content: View>: View {
         }
         .accessibilityAction(named: Text("Collapse \(title)")) {
             collapsed = true
+        }
+        .accessibilityAction(named: Text("Reset the width of \(title)")) {
+            if let resetWidth { reset(to: resetWidth) }
+        }
+    }
+
+    /// A double click on the edge: the panel goes back to its default width in one animated reflow, saved like a drag.
+    private func reset(to width: CGFloat) {
+        guard !drag.active else { return }
+        let target = min(max(minWidth, width), room)
+        // The saved width can be wider than the room it shows in: the move on screen starts at the shown width.
+        let shown = min(drag.rest, room)
+        guard abs(target - drag.rest) >= 1 else { return }
+        HubPerf.log("panel.\(key) reset to \(Int(target))")
+        let reduceMotion = GenMotion.systemReduceMotion
+        guard abs(target - shown) >= 1 else {
+            // Nothing moves on screen; the default width is still saved.
+            settle(target)
+            return
+        }
+        let duration = reduceMotion ? 0 : GenMotion.duration(expanding: target >= shown)
+        HubLiveResize.shared.release(of: key, shift: target - shown, edge: edge == .leading ? .leading : .trailing,
+                                     duration: duration)
+        withAnimation(GenMotion.animation(expanding: target >= shown, reduceMotion: reduceMotion)) {
+            settle(target)
         }
     }
 

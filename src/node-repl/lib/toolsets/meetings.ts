@@ -4,6 +4,7 @@ import { attributeByChannel, channelEvidence, lineEligibilityFor } from "@app/me
 import { configValueAt, parseConfigPath, setConfigValue } from "@app/meetings/lib/config-edit";
 import { decideItems, reopenItems } from "@app/meetings/lib/decide";
 import { callerActor, DecisionJournal } from "@app/meetings/lib/decision-journal";
+import { compressFrames } from "@app/meetings/lib/frame-compress";
 import { findingsFromDecisions } from "@app/meetings/lib/from-decisions";
 import { liveMeetingLevels, savedMeetingLevels } from "@app/meetings/lib/levels";
 import { packMeeting, readLineTable } from "@app/meetings/lib/line-table";
@@ -22,7 +23,7 @@ import { rejectFilterIds } from "@app/meetings/lib/reject-filter";
 import { confirmRelayed as askRelayed } from "@app/meetings/lib/relayed";
 import { reviewRow } from "@app/meetings/lib/review-rows";
 import { applySuggestedSeats } from "@app/meetings/lib/seat-suggest";
-import type { MeetingsMethod, MeetingsParams } from "@app/meetings/lib/service/api";
+import { MEETINGS_FINISH_TIMEOUT_MS, type MeetingsMethod, type MeetingsParams } from "@app/meetings/lib/service/api";
 import { withMeetingsClient } from "@app/meetings/lib/service/client";
 import { recordOf } from "@app/meetings/lib/service/handlers";
 import { testDictionaryPhrase } from "@app/meetings/lib/service/library-handlers";
@@ -48,6 +49,7 @@ import {
     editPerson,
     evidence as evidenceMethod,
     exportMethod,
+    framesCompressMethod,
     fromDecisions,
     itemsList,
     itemsRows,
@@ -191,6 +193,12 @@ export class MeetingsToolset extends ReplToolset {
                 voiceJobs: serviceCall("voices.jobs"),
                 cancelVoiceJob: (id: string) =>
                     withMeetingsClient((client) => client.call("voices.jobs.cancel", { id })),
+                finish: async ({ signal, ...params }: MeetingsParams<"meeting.finish"> & { signal?: AbortSignal }) =>
+                    withMeetingsClient(
+                        (client) =>
+                            client.call("meeting.finish", params, { signal, timeoutMs: MEETINGS_FINISH_TIMEOUT_MS }),
+                        { role: "agent" }
+                    ),
                 seats: serviceCall("meeting.seats.suggest"),
                 thresholds: async (params: z.input<typeof thresholds.params> = {}) =>
                     withMeetingsClient((client) => readOrSetThresholds({ client, ...params })),
@@ -312,6 +320,8 @@ export class MeetingsToolset extends ReplToolset {
                             return slice;
                         },
                         apply: serviceCall("voices.apply"),
+                        corrections: serviceCall("voices.corrections"),
+                        withdraw: serviceCall("voices.withdraw"),
                         preview: serviceCall("voices.preview"),
                         move: serviceCall("voices.move"),
                         quality: serviceCall("voices.quality"),
@@ -438,6 +448,29 @@ export class MeetingsToolset extends ReplToolset {
                 captureCost: () => captureCostRead({ store }),
                 captureBlockers: () => captureBlockersRead(),
                 quitCaptureBlockers: () => quitCaptureBlockersNow(),
+                frames: {
+                    compress: async (input: z.input<typeof framesCompressMethod.params> = {}) => {
+                        const parsed = framesCompressMethod.params.parse(input);
+                        const meetings = parsed.meetings?.map((ref) => {
+                            const found = store.resolve(ref);
+
+                            if (!found) {
+                                throw new Error(`No meeting matches "${ref}"`);
+                            }
+
+                            return found.id;
+                        });
+                        const config = await new MeetingsConfigStore().read();
+                        return compressFrames({
+                            store,
+                            settings: config.global.capture.frameCompression,
+                            ...(meetings ? { meetings } : {}),
+                            due: parsed.due ?? false,
+                            dryRun: parsed.dryRun ?? false,
+                            ...(parsed.jobs !== undefined ? { jobs: parsed.jobs } : {}),
+                        });
+                    },
+                },
                 projects: {
                     preview: async (input: z.input<typeof projectsPreview.params> = {}) => {
                         const parsed = projectsPreview.params.parse(input);

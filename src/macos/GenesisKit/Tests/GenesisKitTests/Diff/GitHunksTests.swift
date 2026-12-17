@@ -19,7 +19,7 @@ final class GitHunksTests: XCTestCase {
             started.fulfill()
             _ = gate.wait(timeout: .now() + 5)
             finished.fulfill()
-            return GitHunks.between(old: old, new: new)
+            return GitHunks.compare(old: old, new: new)
         }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("absent-gutter-\(UUID())/note.md")
         model.follow(file, text: "new\n")
@@ -29,12 +29,15 @@ final class GitHunksTests: XCTestCase {
         await fulfillment(of: [finished], timeout: 3)
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertTrue(model.hunks.isEmpty)
-        model.computeHunks = { GitHunks.between(old: $0, new: $1) }
+        // A comparison that could not compare every line says how many, and following nothing clears the count.
+        model.computeHunks = { GitHunks.Comparison(hunks: GitHunks.between(old: $0, new: $1), coarseLines: 7) }
         model.follow(file, text: "new\n")
         let end = Date().addingTimeInterval(3)
         while model.hunks.isEmpty, Date() < end { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(model.hunks.first?.kind, .modified)
+        XCTAssertEqual(model.coarseLines, 7)
         model.follow(nil, text: "")
+        XCTAssertEqual(model.coarseLines, 0)
     }
 
     /// A HEAD read that failed (an index lock, a git that did not start) is no answer: the next repository change reads

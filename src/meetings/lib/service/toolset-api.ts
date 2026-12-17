@@ -22,6 +22,7 @@ import { meetingTimeRangeSchema } from "../moment-schema";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import {
     listenPrepare,
+    meetingFinish,
     meetingPeopleEdit,
     meetingsMethod,
     meetingVoice,
@@ -29,6 +30,7 @@ import {
     voiceBackfill,
     voiceEnrol,
     voicesApply,
+    voicesCorrections,
     voicesDedupe,
     voicesJobs,
     voicesJobsCancel,
@@ -41,6 +43,7 @@ import {
     voicesRename,
     voicesSample,
     voicesUndo,
+    voicesWithdraw,
 } from "./api";
 
 /**
@@ -94,6 +97,11 @@ export const open = defineMethod({
     resultName: "Meeting",
     effect: "read",
     doc: 'Open a stored meeting by id, a unique prefix, "last", or wisprflow:<id>. meetings.open("last").',
+});
+export const finish = defineMethod({
+    ...meetingFinish,
+    name: "finish",
+    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Mode defaults to automatic. Three-pass can return a blind review packet. Submit it with a new intent, the same ref and mode, and review {packetId, sourceRevision, observations}. Return one {targetId, answer} per target. An unclear answer is {kind: "unclear"}. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, and document {path, digest, version} or packet when available. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> --intent <id> [--mode automatic|three-pass] [--review <file>] --json.`,
 });
 export const look = defineMethod({
     name: "look",
@@ -559,9 +567,9 @@ export const locate = defineMethod({
     params: ref,
     positional: ["ref"],
     result: z.unknown(),
-    resultName: "{ store, setting? } | null",
+    resultName: "{ store, setting? } | { stopped: { folders, roots } } | null",
     effect: "read",
-    doc: `Which meetings store holds this exact id: this one (no setting), the ordinary home or an agent scratch home (setting names the GENESIS_TOOLS_HOME to use), or null. A missing meeting never searches the other stores by itself. CLI: ${toolCommand("meetings", "locate")} <id>.`,
+    doc: `Which meetings store holds this exact id: this one (no setting), the ordinary home or an agent scratch home (setting names the GENESIS_TOOLS_HOME to use). { stopped } means the scratch scan stopped at its folder bound before it found the id, so a store past it can still hold it: run it again with GENESIS_TOOLS_AGENT_SCRATCH_ROOT set to a smaller folder. null means no store holds it. A missing meeting never searches the other stores by itself. CLI: ${toolCommand("meetings", "locate")} <id>.`,
 });
 export const overview = defineMethod({
     name: "overview",
@@ -721,6 +729,22 @@ export const quitCaptureBlockersMethod = defineMethod({
     resultName: "{ listed, reason?, quit, stayed, outside, configKey }",
     effect: "reversible",
     doc: `Quits the never-capture apps of the allow list (capture.recorders.native.neverCapture.quitApps) now; an app outside it is never quit and comes back in outside, with configKey naming the list. CLI twin: ${toolCommand("meetings", "record", "blockers", "--quit")}.`,
+});
+export const framesCompressMethod = defineMethod({
+    name: "frames.compress",
+    params: z
+        .object({
+            meetings: z.array(z.string().min(1)).min(1).optional(),
+            due: z.boolean().optional(),
+            dryRun: z.boolean().optional(),
+            jobs: z.number().int().min(1).max(32).optional(),
+        })
+        .strict(),
+    result: z.unknown(),
+    resultName:
+        "{ busy?, dryRun, meetings: { meetingId, skip?, frames, encoded, cloned, finished, over, failed, bytesBefore, bytesAfter, rows }[], plans: { meetingId, frames, bytes, skip? }[] }",
+    effect: "destructive",
+    doc: `Encode the JPEG frames of meetings as WebP of at most capture.frameCompression.maxKb, each at its own size in pixels, point the rows of frames.jsonl, ocr.jsonl and recording.json at them, and remove the JPEGs. A meeting is taken only once its recorder stopped, every kept frame has its OCR row and no failed read has a try left; skip says why one waits (no-frames, recording, ocr-running, ocr-pending, recent). meetings: ids or references (absent: every meeting); due: only meetings whose capture is capture.frameCompression.afterMinutes old; dryRun: plans only, nothing written. Needs cwebp (brew install webp). A JPEG that is gone does not come back. CLI twin: ${toolCommand("meetings", "frames", "compress")} [meetings...] [--due] [--all] [--dry-run].`,
 });
 export const screenTimelineMethod = defineMethod({
     name: "screenTimeline",
@@ -975,9 +999,9 @@ export const play = defineMethod({
         }),
     result: z.unknown(),
     resultName:
-        "{ track, path, channel?, fileFromSec, fileToSec, clock, fromSec, audioPath, startSec, cut, cutParts?, parts, list?, player, argv, pid? }",
+        "{ track, path, channel?, fileFromSec, fileToSec, clock, fromSec, audioPath?, plannedCut?, startSec, cut, cutParts?, parts, list?, player, argv, pid? }",
     effect: "reversible",
-    doc: `Play the meeting's sound from atSec (transcript seconds) in VLC or ffplay, on through the track's later pieces, or with toSec and track that range as one cut. Returns what plays (parts with their file seconds), the player's command line and, once started, its pid; start: false plans only and cuts, writes and starts nothing. CLI twin: ${toolCommand("meetings", "play")} <meeting> <time> [--to <time> --track <kind>] --json [--no-start].`,
+    doc: `Play the meeting's sound from atSec (transcript seconds) in VLC or ffplay, on through the track's later pieces, or with toSec and track that range as one cut. Returns what plays (parts with their file seconds), the player's command line and, once started, its pid; start: false plans only. A future WAV appears under plannedCut with audioPath and cutParts, and cut is false. CLI twin: ${toolCommand("meetings", "play")} <meeting> <time> [--to <time> --track <kind>] --json [--no-start].`,
 });
 
 export const join = defineMethod({
@@ -1093,6 +1117,14 @@ export const voiceLibraryMethods = {
         ...voicesApply,
         doc: `Run the meeting's naming pass (its speaker suggestions from voices and seats) and return { meeting, added, warnings }. Names stay suggested; nothing is confirmed. One pass per meeting runs at a time in every process: this waits for one already running, then runs on what it left. A pass that a newer write overtook plans again from the record as it is now; a pass that changes nothing leaves the record as it was. CLI twin: ${toolCommand("meetings voices apply")} <meeting> --json.`,
     }),
+    corrections: defineMethod({
+        ...voicesCorrections,
+        doc: `Return stale voice suggestions, unavailable items, a comparison key and the current private draft date if prepared. Reads only. CLI twin: ${toolCommand("meetings voices corrections")} <meeting> --json.`,
+    }),
+    withdraw: defineMethod({
+        ...voicesWithdraw,
+        doc: `A person can withdraw one stale voice suggestion. Agents are refused. Returns the decision receipt with entry.token for the meeting's items.reopen({ token }). CLI twin: ${toolCommand("meetings voices corrections")} <meeting> --item <id> --apply <key> --json.`,
+    }),
     undo: defineMethod({
         ...voicesUndo,
         doc: `Undo a correction by token. Return the receipt or refusal from ${toolCommand("meetings voices undo")}.`,
@@ -1131,6 +1163,7 @@ export const meetingsToolsetApi = defineApi({
         levels,
         schemaMethod,
         open,
+        finish,
         look,
         measure,
         locate,
@@ -1151,6 +1184,7 @@ export const meetingsToolsetApi = defineApi({
         captureCostMethod,
         captureBlockersMethod,
         quitCaptureBlockersMethod,
+        framesCompressMethod,
         recordStart,
         autostartMethod,
         watchOnceMethod,

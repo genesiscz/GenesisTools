@@ -28,6 +28,8 @@ export function noticeItem(kind: NoticeItemKind, id: string): string {
 export const NOTICE_IDS = {
     /** One decision: the phone push and the Telegram message. */
     decision: (id: string) => `qa-decision-${id}`,
+    /** One decision's full text on the Telegram notification channel, apart from the bot's message with buttons. */
+    telegram: (id: string) => `qa-telegram-${id}`,
     /** The grouped Mac banner of one post of decisions. */
     post: (firstId: string) => `qa-post-${firstId}`,
     /** The stale reminder of one decision. */

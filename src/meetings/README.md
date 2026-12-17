@@ -46,6 +46,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `screen <meeting> --at 1:23:50 [--window 30s]` | The OCR text of each recorded screen around a transcript time |
 | `screen <meeting> [--at <time>] --boxes [--match <text>] [--level block\|line] --out <dir>` | The OCR boxes of those frames in frame pixels: the ones holding `--match`, or without it the ones that changed since the display's frame before, drawn numbered on each frame (`<frame>.boxes.png`) with a PNG crop of each (`<frame>.<n>.png`). `--match` without `--at` searches every frame (`--limit 5`). REPL: `meetings.open(id).screen({ at, match, boxes: { outDir } })`, and `editorProject()` makes the recording an editor project (`tools recorder proxy <meeting>` does the same) |
 | `ocr <meeting> [--follow] [--retry-failed] [--reread-empty-since <time>] [--json]` | Read the screen text of the meeting's kept frames that have no `ocr.jsonl` row yet (the recorder starts it with `--follow`, and the watcher starts it again for a recent meeting with frames left). `--retry-failed` reads the rows marked `failed` again, `--reread-empty-since 15:56` (local time of the meeting's day, or a full date) the rows with no text from then on; both rewrite `ocr.jsonl` in place, in its order |
+| `frames compress [meetings...] [--due] [--all] [--dry-run] [--jobs <n>] [--background] [--json]` | Encode the JPEG frames of meetings as WebP of at most `capture.frameCompression.maxKb` (400), each at its own size in pixels, point the rows of `frames.jsonl`, `ocr.jsonl` and `recording.json` at them, and remove the JPEGs. A meeting is taken only once its recorder stopped, every kept frame has its OCR row and no failed read has a try left; `--due` also waits `capture.frameCompression.afterMinutes` (60), `--all` does not. `--dry-run` lists each meeting's frames and why one waits. The watcher starts this by itself with `--due --background`. REPL: `meetings.frames.compress({ meetings, due, dryRun })` |
 | `screen-note <meeting> [--out <note.md>]` | Write the screen OCR as a note: one section per frame whose text changed on its display, with its picture and its text (default `<meeting folder>/<id>.ScreenOCR.md`). Each picture is an APFS clone in `<note name>.frames/` beside the note (no extra disk space; a plain copy where the volume cannot clone, and the log says so), linked by a relative path, so Genesis Markdown shows it in a vault note. A second run adds nothing, and an `--out` that is another note is refused |
 | `autostart on\|off\|status` | Record the screen whenever Wispr Flow records a meeting (default off) |
 | `watch [--once]` | The watcher behind autostart and "ask each time"; the daemon starts it at login when autostart is on or a project question waits |
@@ -63,7 +64,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `evidence <meeting> --format tsv [--with-voices] [--from <t>] [--to <t>]` | The line table for a speaker pass: a `# legend` line (each code, the person or label it names, the seat, `self`, the person a label is named as), a header, then one row per transcript line: `idx` (the zero-based line index `items from-decisions` takes), `t` (the line's start), `label`, `mic` (microphone share 0..100, empty when no audio covers the line), `spk` (who the speaking indicator showed, `+` joined, `?` unknown), `voice` (the best voice and its score from `voices preview`, joined by line index: `?` named nobody, `-` no verdict), `next` (the runner-up) and the full text. The people's codes are the initials `items from-decisions` reads back. `--with-voices` measures the voices first, as `voices preview` does; without it every voice cell is `-`. Reads only. REPL: `meeting.lineTable({ from?, to?, withVoices? })` |
 | `pack <meeting> --out <dir> [--chunk-chars 25000] [--no-voices] [--json]` | The line table with its voices in `lines-<n>.tsv` chunks, each with the legend and the header, cut at the last change of label within the size (else the first one up to 120 %, else at the size), and `facts.md`: the seats, each person's stays with their join and leave sources, the absent people, the channel layout and devices, the indicator gaps, the legend and the lines per label. Writes into a new or empty folder only, and nothing into the meeting. REPL: `meeting.pack({ out, chunkChars?, voices? })` |
 | `schema [evidence\|items\|suggest\|rows\|voices-preview\|seats\|show] [--format ts\|json-schema]` | The declared types of a command's JSON output, from the source types (`src/meetings/lib/output-types.ts`), never inferred: TypeScript declarations with each named part (`Line`, `Person`, `Stay`, `Item`, …) once, or JSON Schema. Without a name, the names and the commands they describe. The command tests check that each command's printed JSON has no key its declared type lacks. REPL: `meetings.schema({ name?, format? })` |
-| `play <meeting> [time] \| --at 1:23:50 [--before 5] [--track <kind>] [--player vlc\|ffplay] [--json] [--no-start]` | Play the meeting's audio from a moment in VLC (`playback.player`, ffplay as fallback), to hear a voice before `confirm`. The track is the best one of the line's seat (`--track` names one). A file with one channel opens itself at that second, so the player shows the real file. A native recording is 60 s pieces, and the play goes on through the track's later pieces to its end: VLC gets them as a playlist, each piece from its own second (`:start-time`), and ffplay reads them from a concat list in the clip cache (`<genesis-tools>/meetings-cache/moments/<meeting>/run-<track>-<key>.ffconcat`, one per run, written when the play starts and removed by the cache trim a day later). The pieces play back to back: the time between two pieces (nothing was recorded) is skipped, an overlap plays once, and a muted or lost span plays as the silence the file holds. The track is the one heard at the asked time; a later span that was not heard never switches it. One channel of a stereo source plays in place in ffplay (`-af pan=mono|c0=c<n>`), with no cut. VLC cannot be told to keep one channel (its `--stereo-mode` is not proven without listening), so it plays the first 60 s of that channel as a WAV cut into the clip cache (`<genesis-tools>/meetings-cache/moments/<meeting>/<time>-<track>-<key>.wav`), then the recording itself, both channels, on from there. Cutting the whole rest of a 60 min source took 2.4 s and 288 MB before the play started; the 60 s cut takes about 0.07 s and 5.8 MB. No player reads a pipe. With `--to`, `--track` plays that range of the original track as a WAV cut into the clip cache; a range over a native recording's piece boundary joins the pieces it covers, and a muted or lost span in it plays as silence. `--player` picks the player for one call and is refused when it is not installed (never replaced by another). `--json` prints `{ track, path, channel?, fileFromSec, fileToSec, clock, fromSec, audioPath, startSec, cut, cutParts?, parts, list?, player, argv, pid }` after the player started: `fromSec` is the transcript second the play starts at, `audioPath` and `startSec` are the first file the player opens and its second, `cut` says that file is a WAV cut from `path` (`cutParts`: from that many of the first `parts`, joined), `parts` lists every file the play goes through with its seconds (`{ path, channel?, fileFromSec, fileToSec }`), and `list` is ffplay's concat list (`{ path, text }`); the Meetings window starts ffplay this way (`-nodisp -autoexit`, no window) and pauses, resumes and stops it through `pid`. `--no-start` resolves the file, the start and the player, cuts nothing and starts nothing, so an agent or a test checks a moment without sound (with `--json`: the same object without `pid`). The node-repl `meetings` toolset plays the same way: `meetings.play({ meeting, atSec, toSec?, beforeSec?, track?, player?, start? })` returns this object, and `start: false` is `--no-start`. A time more than 30 s after the end of the last speech the source keeps (its speech segments) is refused with that speech's time. A native recording takes that end from its source too: the recorder's pieces hold sound, not speech, and run on as long as the recorder did, so they never move it. A meeting with no source, or a source that keeps no segments, has no bound. Errors exit 1 with the sentence on stderr |
+| `play <meeting> [time] \| --at 1:23:50 [--before 5] [--track <kind>] [--player vlc\|ffplay] [--json] [--no-start]` | Play the meeting's audio from a moment in VLC (`playback.player`, ffplay as fallback), to hear a voice before `confirm`. The track is the best one of the line's seat (`--track` names one). A file with one channel opens itself at that second, so the player shows the real file. A native recording is 60 s pieces, and the play goes on through the track's later pieces to its end: VLC gets them as a playlist, each piece from its own second (`:start-time`), and ffplay reads them from a concat list in the clip cache (`<genesis-tools>/meetings-cache/moments/<meeting>/run-<track>-<key>.ffconcat`, one per run, written when the play starts and removed by the cache trim a day later). The pieces play back to back: the time between two pieces (nothing was recorded) is skipped, an overlap plays once, and a muted or lost span plays as the silence the file holds. The track is the one heard at the asked time; a later span that was not heard never switches it. One channel of a stereo source plays in place in ffplay (`-af pan=mono|c0=c<n>`), with no cut. VLC cannot be told to keep one channel (its `--stereo-mode` is not proven without listening), so it plays the first 60 s of that channel as a WAV cut into the clip cache (`<genesis-tools>/meetings-cache/moments/<meeting>/<time>-<track>-<key>.wav`), then the recording itself, both channels, on from there. Cutting the whole rest of a 60 min source took 2.4 s and 288 MB before the play started; the 60 s cut takes about 0.07 s and 5.8 MB. No player reads a pipe. With `--to`, `--track` plays that range of the original track as a WAV cut into the clip cache; a range over a native recording's piece boundary joins the pieces it covers, and a muted or lost span in it plays as silence. `--player` picks the player for one call and is refused when it is not installed (never replaced by another). `--json` prints `{ track, path, channel?, fileFromSec, fileToSec, clock, fromSec, audioPath, startSec, cut, cutParts?, parts, list?, player, argv, pid }` after the player started: `fromSec` is the transcript second the play starts at, `audioPath` and `startSec` are the first file the player opens and its second, `cut` says that file is a WAV cut from `path` (`cutParts`: from that many of the first `parts`, joined), `parts` lists every file the play goes through with its seconds (`{ path, channel?, fileFromSec, fileToSec }`), and `list` is ffplay's concat list (`{ path, text }`); the Meetings window starts ffplay this way (`-nodisp -autoexit`, no window) and pauses, resumes and stops it through `pid`. `--no-start` resolves the file, the start and the player. It writes nothing and returns no `pid`. If playback would create a WAV, `cut` is false and the future `audioPath` and `cutParts` are under `plannedCut`. For an existing playable file, `audioPath` stays at the top level. The node-repl `meetings` toolset plays the same way: `meetings.play({ meeting, atSec, toSec?, beforeSec?, track?, player?, start? })` returns this object, and `start: false` is `--no-start`. A time more than 30 s after the end of the last speech the source keeps (its speech segments) is refused with that speech's time. A native recording takes that end from its source too: the recorder's pieces hold sound, not speech, and run on as long as the recorder did, so they never move it. A meeting with no source, or a source that keeps no segments, has no bound. Errors exit 1 with the sentence on stderr |
 | `play <meeting> --item Q12\|i42 \| --at 1:49:48 [--to 1:50:02] \| --target '<json>' [--clip] [--no-start] [--tone <sound>] [--json]` | The Moment of a target: the bounded clip `listen` would play, with its pads and the tone before the asked spot (`playback.listen.padBeforeSec`, `padAfterSec`, `playback.listen.tone`). `--tone` plays this call with another tone: a preset's name (`soft`, `tink`), a sound file's path, or a tone setting as JSON (`{"hz":440,"sec":0.2}`), and it sounds even when `playback.listen.tone.enabled` is off; it needs a Moment, so `--at` alone refuses it. `--item` takes an item id or a question's number, `--at` with `--to` a range, `--at` with `--clip` a time (the rest of its line, 4 to 15 s), and `--target` any target as JSON: `{"kind":"item","id":"Q12"}`, `{"kind":"time","atSec":90}`, `{"kind":"range","fromSec":60,"toSec":75}`, `{"kind":"selection","from":{"atSec":60,"fraction":0.5},"to":{"atSec":70}}` (words picked in the transcript: a line's start and how far into its text) or `{"kind":"stretch","atSec":600}` (one speaker's turn, `speaker` to pick whose). `--clip` cuts it into the clip cache, `<genesis-tools>/meetings-cache/moments/<meeting>/<label>-<key>.wav` (at most 500 MB; the clips used longest ago go first, and the same Moment of the same recording is cut once), and plays nothing; `--no-start` only plans it, and exits 1 with the plan's code as the lead (`[no-audio]`, `[no-ffmpeg]`, `[recording]`) when the Moment cannot play on this Mac now, which is how a request window dims its Play button; without either the clip plays once in `playback.listen.player`. `--json` prints the Moment: `{ meeting, target, label, fromSec, toSec, padSec, padAfterSec?, startSec, endSec, spotSec, tone?: { atSec, sound: { hz, sec, volume, file?, preset? } }, delaySec, repeatGapSec?, screen?: [{ file, path, at, meetingSec, displayId? }], path?, player?, pid? }`; `screen` names the frame on each display at the spot when the screen was recorded then. A target the meeting does not have exits 1 with `[unknown-item]`, `[no-time]`, `[bad-range]`, `[unknown-line]`, `[no-speech]` or `[past-the-end]` leading the sentence |
 | `projects list` | The known projects, with their dictionary size, labels and match rules (`--json`) |
 | `projects add <name>` | Add a known project |
@@ -91,11 +92,220 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `screen <meeting> --timeline --frame <file> [--json]` | One frame of that timeline (its file as the timeline names it), with its changed lines and every line |
 | `record cost [--json]` | The CPU each capture choice costs: 368.6 ms per kept frame (the meetings-ocr bench) and the newest recording's frame rate; then the never-capture windows read now (no recording needed), what they cost the screen and what `capture.recorders.native.neverCapture.action` does about them |
 | `record blockers [--quit] [--json]` | The apps that keep a never-capture window on a display (name, bundle id, displays, whether the allow list holds it). `--quit` quits the allow-listed ones now and prints what it quit and what stayed; an app outside `capture.recorders.native.neverCapture.quitApps` is never quit. Exits 1 when the recorder cannot list them, or when `--quit` leaves an allow-listed app running |
+| `finish <meeting> --intent <id> [--mode automatic\|three-pass] [--review <file>] [--json]` | Finish from local evidence and return a recoverable receipt. See [Finishing a meeting](#finishing-a-meeting). REPL: `meetings.finish({ ref, intent, mode?, review? })` |
 | `polish build <file.polished.ts> [--check] [--dry-run] [--force] [--json]` | The polished meeting file: writes `<name>.polished.md` from the authored `export default defineMeetingsPolished({ … })` in the `.ts` and the live records of its parts (each part's corrected transcript with suggestions applied, speaker and term diffs with confidence and evidence, lines per person by band, open questions as `Q<n>`). `[[<token>:MM:SS]]` in authored text plays that part's record. Its fixed phrases come from `languages.<code>.render.polished` of the meeting's language (the file's `language`, default `global.language`); the file's own `phrases` win. The markdown is stamped: a build refuses to overwrite a hand edit (`--force` overwrites), `--check` reports clean, stale, hand-edited or missing and exits 1 unless clean. Never writes the `.ts` or a record. A file outside this repository imports `@genesiscz/utils/meetings/polished` after `tools link install`. REPL: `meetings.polish.build(file, force?)`, `meetings.polish.check(file)` |
 | `polish init --from <draft.json\|polished.md> [--out <file.ts>] [--record <id...>] [--all-links] [--json]` | Writes a NEW `.polished.ts`, once. From a draft polished JSON every draft field becomes a config field or is kept under `extras` and reported. From a polished markdown that has no `.ts` (written by hand), the front matter and the authored sections (intro, glossary, references, summary, any other `##` section) become config fields, its play links `[[<token>:MM:SS]]` tokens, and each section the build writes from the records (participants, transcript, diffs, unresolved, open questions) keeps the markdown's text in `overrides.sections` (`null` for one it does not have), so the first build writes the same body; delete an override to let the records write that section. `--record` names the parts when the front matter (`meeting_records`, `meeting_record`, `record`) and the play links name none. A play link of an older meeting id or another time form (`6:07`) stays as written, so the first build changes no link; `--all-links` makes it a token too when its meeting resolves to a part's record at its label's second, and the first build then rewrites it to the record id. The first build of an unstamped markdown needs `--force`; it drops the front matter keys the config took over (`adopted.frontmatterKeys`, such as `meeting_record`) and writes its own (`meeting_records`). Refuses an existing file. REPL: `meetings.polish.init(from, out?, records?, allLinks?)` |
 | `export <meeting> [--to <folder>] [--dry-run] [--if-edited beside\|refuse\|replace] [--json]` | The polished transcript (md, play links, dictionary, confirmed items) as `<folder>/<meeting id>.md`; the folder is `projects.<p>.export.folder` unless `--to` names one; the same meeting again replaces its file. When the note holds edits that the last export did not write, `--if-edited` decides (default `global.export.ifEdited`, `beside`): `beside` writes the new note as `<meeting id>.export-<local time>.md` next to it, `refuse` writes nothing and exits 1 with `[export-edited]`, `replace` overwrites the edits |
 | `window [meeting] [--place needs\|all\|<project>] [--tab transcript\|screen\|items\|speakers\|context] [--no-focus] [--no-build]` | Open the Meetings window of GenesisTools.app (the `meetings` app part); Settings → Meetings holds its pages. When the installed app lacks the Meetings part, the command builds it first; `--no-build` fails instead and says how to build it |
 | `config show [path] [--json]` (alias `config get`), `config set <path> <json>`, `config unset <path>`, `config edit '[{"path": …, "value": …, "expect": …}, {"path": …, "unset": true}]'` | Read and write one setting; the path is dotted (`global.capture.activeFps`) or a JSON array of keys (`["projects","a.b","labels"]`); a write that would make the config invalid writes nothing. A path that names no setting (`global.capture.activFps`) is refused by `show` and `set` with the closest setting; `unset` still removes such a key. `config edit` makes several changes in one write: all of them, or none when one is refused |
+
+## Finishing a meeting
+
+Run `finish` with a stored meeting ID and a fresh intent ID. Save the IDs so you can repeat the exact command if the reply is lost. The service method `meeting.finish` and the REPL method `meetings.finish` share the same operation and receipt.
+
+```bash
+intent=$(uuidgen)
+tools meetings finish "$meeting" --intent "$intent" --json
+```
+
+Read `status` in the receipt. `complete` gives the local document path, digest and version. `partial` lists unavailable evidence, unresolved work or publication errors in `reasons`. `committed` says whether the meeting changes were saved. `conflict` means the request no longer matches an existing intent, its source, or the document. Resolve the cause before starting a new intent. If an earlier result was edited by hand, retrying that intent preserves the edited file. On cancellation or a lost transport reply, retry with the same intent and inputs to discover what was saved.
+
+For three-pass review, use `--mode three-pass`. When `status` is `review`, use the neutral timed targets in `packet` to collect independent observations. Save only `packetId`, `sourceRevision`, and `observations` to the review JSON. Each observation names a `targetId` and an `answer` such as `{ "kind": "unclear" }`. Submit the file with a new intent because it adds input to the operation. A stale packet must be requested again.
+
+```bash
+tools meetings finish "$meeting" --intent "$(uuidgen)" --mode three-pass --json
+tools meetings finish "$meeting" --intent "$(uuidgen)" --mode three-pass --review review.json --json
+```
+
+The two modes share the same speaker and term proposals. A three-pass response is independent
+evidence. It does not enroll a voice or silently confirm a proposed owner. Both modes use local
+extracts. A missing owner can leave an action unassigned. A screen spelling is a lead until a
+person confirms the exact occurrence. Ordinary `suggest` and manual polishing remain available.
+
+### What the automatic speaker labels mean
+
+Ordinary `suggest` keeps its existing behavior. The two finish modes analyze local recordings
+when the audio, clock and models are available. They check the microphone and the call separately.
+The receipt and the document count confirmed, automatic and unnamed lines. The last count includes
+unnamed lines without a question. A complete document can still contain unnamed speakers.
+
+A listening question can point to similar passages. A personal answer confirms only the excerpt
+you hear. Related guesses are optional and disappear after Undo or when the supporting evidence
+changes. A participant list, an automatic match and a caption cannot assign an action to someone.
+
+### When a recording has no seats
+
+After enough verified microphone speech, finish asks once who used the microphone.
+A roster identifies the account that joined. It cannot say whether someone else
+was in the room. Check the names with `tools meetings seats "$meeting"`. If the
+same people used the microphone throughout, record just those names and run
+finish with a new intent.
+
+```bash
+tools meetings seats "$meeting" --room-only "Rae Finch" "Alex Reed"
+tools meetings finish "$meeting" --intent "$(uuidgen)" --json
+```
+
+Use one name for a sole occupant. For a changing room use timed seats instead.
+This answer accepts no inferred remote seats. It cannot overwrite existing
+seats, confirm a speaker or teach a voice. Undo the seat decision from the
+journal and re-run finish to reconsider pending proposals. Previous documents
+stay as published.
+
+An old record with a missing recorder can recover a seat suggestion when its saved source
+participant and recorder fields agree. Review the preview before applying it. A roster entry
+alone does not establish a remote seat. `seats --apply` exits with status 1 when it has no
+usable seat to write. Its JSON explains the refusal in `refused`. An existing seat map remains
+untouched unless explicitly replaced.
+
+When `voices preview` cannot produce lines because a prerequisite is missing, it exits with
+status 1. Its JSON includes `lines: []`, `refused.reason` and `refused.hints`. A successful
+preview retains its usual shape. Use one name without commas for each new voice owner.
+
+### After a voice correction
+
+Use `tools meetings voices corrections "$meeting" --json` to compare tentative voice suggestions
+with their recorded support. Older items without that evidence are reported as unavailable. A change
+to a compatible rival can make a suggestion stale even when the displayed person has not changed.
+Use the returned comparison key and item ID to withdraw one stale suggestion through the decision journal.
+
+```bash
+tools meetings voices corrections "$meeting" --item "$item" --apply "$key" --json
+```
+
+By default comparisons run on request. The optional
+`global.speakerLabels.voice.prepareCorrectionDrafts` setting prepares private local proposals during
+job discovery and when learning, withdrawal or a voice edit affects an earlier suggestion.
+The running service refreshes drafts without changing a published document. Without the service,
+an explicit comparison still works locally. Reading ignores an outdated draft.
+
+In the REPL, compare with `await meetings.voices.corrections({ meeting })`. A person can choose a
+specific stale suggestion with `const { entry } = await meetings.voices.withdraw({ meeting, item, key })`.
+Keep the returned token to undo that withdrawal with
+`await (await meetings.open(meeting)).items.reopen({ token: entry.token })` or
+`tools meetings reopen "$meeting" --token "$token" --json`.
+
+### Comparing local implementations
+
+On macOS, `bun scripts/benchmarks/meetings/regression.ts whole --case "$copy" --out "$receipt"`
+runs four separate local processes with networking disabled. Use a private, unreviewed copy.
+The [input schema](../../scripts/benchmarks/meetings/whole-meeting.ts) fixes the file list and SHA-256
+of every file. The directory needs a version 1 manifest with role `unreviewed-copy`, a `files` map,
+the unedited record and three source copies, the original recording copied as `recording.ogg`,
+the frame and OCR indexes, and the original energy and echo caches. Each worker writes to its own
+temporary store. No name, transcript, file path or enrollment leaves the worker in the report.
+A three-pass review packet is pending work. An unchanged provider label is not a verified name.
+The comparison measures queue size and coverage. Verifying accuracy requires separate listening.
+
+Add `--audit "$private_rows"` to save a private scoring key with source ordinals, timing, speaker
+bands and roster positions. Keep that key away from the listener. Missing line ends use the same
+next-line playback bounds as the transcript reader. Use `regression.ts adjudicate --audit "$private_rows"
+--answers "$listened" --out "$receipt"` after listening. The [scorer](../../scripts/benchmarks/meetings/whole-score.ts)
+requires the same case digest and exact intervals. An integer answer is a zero-based roster position.
+Other answers are `other`, `multiple`, `unclear` and `wrong-clip`. An unanswered interval remains unscored.
+No answer enters a meeting record or a voice library.
+
+From the repository root, run `bun scripts/benchmarks/meetings/regression.ts self-test` on macOS.
+The harness runs independent private processes, checks known corruptions and never selects a default.
+Run `bun scripts/benchmarks/meetings/regression.ts probe --out "$new_report"` for a controlled
+overlap. The generated signal checks which samples a selector keeps. It cannot establish how well
+a recognizer identifies a person. A missing reference backend is reported as unavailable.
+
+The private probe runs four sampling controls and five [diarizers](lib/engine/diarization/registry.ts).
+`sherpa` uses the installed segmentation and CAM++ files. `sherpa-wespeaker` changes the clustering
+encoder to the local WeSpeaker ResNet34 LM asset. `constrained` checks exclusive CAM++ speech for
+possible joins while retaining the original time boundaries. `frame-aware` uses the native CAM++ turns
+and checks the same segmentation graph for concurrent speech before grouping. It needs the local
+ONNX Runtime binding already present in the shared package store. A missing binding is reported
+as unavailable. No model is downloaded. A frame warning only excludes audio from the exclusive
+sampler. It cannot change a speaker group or supply another identity vote. Compare `detectionChecks` for repeated outputs in reverse order.
+A repeated failure is unavailable. The synthetic timing mask alone is unsuitable for ranking voices.
+
+The [windowed adapter](lib/engine/diarization/WindowedTurns.ts) anchors each 30-second core
+to the recording clock, with ten seconds of context on either side. It uses shared exclusive
+speech to align the anonymous groups of adjacent windows. Silence and uncertain matches cannot
+carry a group across the boundary. Keep this arm experimental. Changing the real audio context
+can still change the clustering even when moving digital silence has no effect.
+
+Use [comparePlacements](../../scripts/benchmarks/meetings/turn-reference.ts) to check stability
+under both changes. Supply the same clock, the common byte-identical physical span and the same
+nonoverlapping target intervals. Compare which pairs belong together within each run. Keep lost
+coverage and changed speech intervals visible alongside the pair count.
+
+For a real local comparison, pass one verified channel at a time to
+[probeTurnBackends](../../scripts/benchmarks/meetings/turn-reference.ts). Give only the scorer the
+independently reviewed intervals. Compute same-person splits, different-person joins and unresolved
+pairs inside each request. Preserve a separate mixed-voice control. Exporting a roster, switching a
+default or adding a Python fallback is outside this comparison.
+
+To inspect a selected backend and sampler together, supply a verified `pcm`, local `models` and a
+sampling input with independent masks on that same physical clock. The detector replaces the old
+turns. Omit any previous `targetGroup`. This example uses only private engine APIs.
+
+```ts
+const detector = substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" });
+const engine = new MeetingEngine(substitute(detector, { operation: "sample", adapter: "exclusive-turn" }));
+const route = await engine.detectRoute({ request: { pcm, models, timeoutMs: 45000, lines: [] } });
+const selection = engine.sampler.select(route.bind(input));
+```
+
+A sampling preview supplies `resources.turns.request` and `resources.sampling`. Its `onWindows` callback
+can inspect the anonymous evidence. Only a separate, calibrated `resources.turns.project` can offer
+a mapping to the evidence rule. See [the decision](../../docs/adr/0068-meetings-anonymous-turns.md).
+
+### Comparing local and delegated computation
+
+The private `placement` benchmark runs the same invented fixture in the process and across a
+local pipe. It opens no listener. It accepts no meeting ID, recording, account or model URL.
+Use a fresh private home inside a temporary directory. Both the manifest and the receipt are local.
+
+```sh
+run_dir=$(mktemp -d)
+mkdir "$run_dir/fixture"
+for first in local pipe; do
+    printf '{"fixture":"placement-v1","first":"%s"}\n' "$first" > "$run_dir/$first.json"
+    TMPDIR="$run_dir/" HOME="$run_dir/fixture" GENESIS_TOOLS_HOME="$run_dir/fixture" \
+        bun --no-env-file scripts/benchmarks/meetings/regression.ts placement \
+        --manifest "$run_dir/$first.json" --out "$run_dir/$first-result.json"
+done
+```
+
+Compare the semantic hashes and the rollback result before interpreting timings. The byte counts
+cover serialized request and reply payloads. Parent CPU and process peak memory are separate from
+the worker's cumulative CPU and peak memory. A partial document must remain partial. The ranking
+fixture can select supplied excerpts only and cannot invent an action owner or change a citation.
+The normal finish path continues to run locally. See [the decision](../../docs/adr/0069-meetings-inference-recovery.md).
+
+A display change can pass a prior verified analysis and a subrange to the private preview.
+The subrange must match the original samples, recording, piece, track, channel, presentation and clock.
+For an independent comparison across disjoint windows, [RecordingAssignment](lib/engine/diarization/RecordingAssignment.ts)
+keeps competing voices apart and discards temporary vectors on disposal. A refusal to join a
+group is an abstention. Report the refusal reasons alongside any gain in continuity.
+
+### Changing one engine implementation locally
+
+The [mode recipes](lib/engine/modes/index.ts) are immutable selections. The [parts table](lib/engine/modes/parts.ts)
+owns their legal implementations. Keep experimental choices private. A missing model, physical route, verified
+cut or frozen knowledge view is unavailable. The [engine](lib/engine/MeetingEngine.ts) checks for those inputs.
+
+For a new sampler, extend [VoiceSampler](lib/engine/sampling/VoiceSampler.ts) in a PascalCase file beside
+[CleanInteriorSampler](lib/engine/sampling/CleanInteriorSampler.ts). Implement the cut over already verified
+intervals, give the class a unique ID and add its constructor to the [sampling registry](lib/engine/sampling/registry.ts).
+The identifier union follows the registry. The base class checks bounds, computes exclusions and accounts for
+eligibility. Preserve the independent overlap and model checks.
+
+```ts
+const recipe = defineMeetingsMode({ extends: modes.automatic, parts: { sample: "clean-interior" } });
+const engine = new MeetingEngine(recipe);
+const selection = engine.sampler.select(input);
+const result = await previewComparison({ store, record, rules: ["speakers"], recipe, resources: { sampling } });
+```
+
+Here `sampling` supplies the verified audio, clock and encoder. It has no selector. Compare the same input
+under the whole-line control, inspect the encoder's bytes and check the resulting speaker proposal.
+See [the integration test](lib/seat-voice.test.ts) and [the composition decision](../../docs/adr/0063-meetings-composition.md).
+A proposal preview never publishes a document. The finish operation additionally reads the selected context,
+prepares authorized terms and builds the document. Ordinary recording behavior remains unchanged.
 
 ## Permanent source audio
 
@@ -175,7 +385,7 @@ permission window, and without the app it says what to install and grant. Withou
 never prompts and only says what to run.
 
 The recorder is a frame recorder from `src/utils/screen-recorder/` (`capture.backend`: `native`, GenesisTools'
-own `ax-tool capture`, by default; or `peekaboo`). It records in 30 s pieces with the capture policy every recorder follows (`capture.activeFps`,
+own `ax-tool capture`, by default; or `peekaboo`). It records in pieces of `capture.pieceSec` (30 s by default, 5 to 180) with the capture policy every recorder follows (`capture.activeFps`,
 `idleFps`, `threshold`, `resolutionCap`) plus the recorder's own block (`capture.recorders.native`: `quietMs`,
 `heartbeatSec`, `maxMb`, unset keeps ax-tool's own; `capture.recorders.peekaboo` has no keys of its own), converts
 each frame to JPEG under the meeting's `frames/` as `<HH-MM-SS-mmm>-d<displayId>.jpg`, and lists it in the frame
@@ -229,13 +439,36 @@ or a screen index. One display costs one capture; `all` costs one for each displ
 the next piece and one that is removed leaves without an error. When an asked index is not connected, the main
 display stands in and the warning says since when.
 
-Frames stay on this Mac and never go into an export. Once a day the watcher moves the `frames/`, `frames.jsonl`,
-`ocr.jsonl`, `audio/` and `audio.jsonl` of each meeting whose newest capture file (a frame, an OCR line or a sound track) is older
-than `capture.retentionDays` (30) into the GenesisTools trash (`tools rm` rules, restorable with
-`tools rm restore <batch>`), so a recording with sound only expires too. The editor files made from them
-(`recording.json`, `proxy.mp4`, `proxy.transcript.json`) go with them; opening the editor rewrites those files, so it
-never postpones a meeting's retention. The meeting record, its items and the recording block stay. It
-never touches the meeting being recorded, and `retention-last.json` beside the meetings says when it last ran. When a source is linked, `record stop` stores its clock, so
+Kept frames are JPEG while a meeting records. Every 10 minutes the watcher looks for meetings whose recorder stopped,
+whose every kept frame has its OCR row and whose capture is `capture.frameCompression.afterMinutes` (60) old, and starts
+one background pass (`frames compress --due --background`, on wall power only) that encodes their frames as WebP of at
+most `capture.frameCompression.maxKb` (400 KB) with `cwebp` (`brew install webp`), starting at quality
+`capture.frameCompression.quality` (80). A frame keeps its size in pixels, because the OCR boxes are counted in them;
+only the quality drops. The pass writes each WebP whole beside its JPEG, then points the rows of `frames.jsonl`,
+`ocr.jsonl` and `recording.json` at the WebPs, then removes the JPEGs, so a pass that dies is finished by the next
+one. The files keep their times, so retention counts the same days. Identical frames of copied meetings share one WebP
+(an APFS clone) when one pass takes them together. Measured 2026-12-16 on 397 frames of 33 meetings (every 60th frame; a JPEG is
+627 KB on average): at 400 KB a WebP is 238 KB on average (38% of the JPEG), 94% of the frames stay at quality 80, and an
+OCR read of the WebP gives 89% of the words that a read of the JPEG gives. At 200 KB it is 179 KB and 85%; with a top
+quality of 95 at 400 KB it is 349 KB and 91%. A lossless copy is the ceiling, and it is not 100%: a lossless WebP (twice
+the size of the JPEG) gives 94%, and a PNG that `sips` makes from the JPEG gives 93.5% (71 frames of 50 meetings). So
+about 6 points are the reader's own answer to any other encoding of the same picture, and 4 to 5 points are the size
+limit. The same JPEG read twice gives 100%. An earlier run at 200 KB on one meeting (2026-12-15, 763 frames, 2880 px wide):
+520 MB became 145 MB and the read gave 84% of the words (78% for the dense frames, which went to quality 25 to 39); the
+cwebp text preset and method 6 changed that by 1 point at most. That is why the pass waits for the OCR, and why
+`ocr --retry-failed` after it reads a weaker picture. Turn it off with
+`tools meetings config set global.capture.frameCompression.enabled false`.
+
+Frames stay on this Mac and never go into an export. Once a day the watcher moves the pictures (`frames/`) of each
+meeting whose newest capture file (a frame, the frame list or an OCR line) is older than `capture.retentionDays` (365)
+into the GenesisTools trash (`tools rm` rules, restorable with `tools rm restore <batch>`). The screen text
+(`ocr.jsonl`) and the frame list (`frames.jsonl`) stay, as the meeting record, its items and the recording block do. The
+recorded sound (`audio/`, `audio.jsonl`) goes only when `capture.audioRetentionDays` is set, that many days after its
+own newest file. The editor files made from the pictures (`recording.json`, `proxy.mp4`, `proxy.transcript.json`) go
+with them; opening the editor rewrites those files, so it never postpones a meeting's retention. The pass moves only
+what the `tools rm` rules allow without the owner's approval: the day log gets a warning for what stays, and
+`retention-last.json` beside the meetings counts it as `left` and says when the pass last ran. It
+never touches the meeting being recorded. When a source is linked, `record stop` stores its clock, so
 `screen --at` takes transcript times. A frame is taken only when the screen changes, so `screen --at` shows, per
 display, the frame still on that screen; a time outside the recorded spans says so and when the recording ran.
 
@@ -694,7 +927,7 @@ that varies by recorder, source or language sits under that axis:
     "global": {
         "dictionary": { "abbrExpansion": "every", "entries": [] },
         "language": "cs",
-        "capture": { "backend": "native", "activeFps": 1, "retentionDays": 30, "recorders": { "native": { "maxMb": 400 } } },
+        "capture": { "backend": "native", "activeFps": 1, "retentionDays": 365, "recorders": { "native": { "maxMb": 400 } } },
         "playback": { "listen": { "roundCap": 12 } },
         "suggest": { "questionCap": 12 },
         "assign": {

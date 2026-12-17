@@ -1,3 +1,9 @@
+/** Shared by the native launcher, the Codex subscription and the direct API catalog. */
+export const OPENAI_FAMILY_MODELS = {
+    astra: "gpt-6.3-astra",
+    sol: "gpt-6.2-sol",
+} as const;
+
 export interface WhamModelRecord {
     slug: string;
     displayName: string;
@@ -37,15 +43,23 @@ function gpt6(
     slug: string,
     displayName: string,
     contextWindow: number,
-    options: { defaultEffort: string; ultra?: true | string }
+    options: { defaultEffort: string; ultra?: true | string; persistent?: boolean; audio?: boolean }
 ): WhamModelRecord {
     return {
         slug,
         displayName,
         contextWindow,
         visibility: "list",
-        inputModalities: ["text", "image"],
-        supportedEfforts: ["low", "medium", "high", "xhigh", "max", ...(options.ultra ? ["ultra"] : [])],
+        inputModalities: options.audio ? ["text", "image", "audio"] : ["text", "image"],
+        supportedEfforts: [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            ...(options.ultra ? ["ultra"] : []),
+            ...(options.persistent ? ["persistent"] : []),
+        ],
         defaultEffort: options.defaultEffort,
         effectiveContextWindowPercent: 95,
         maxContextWindow: 872_000,
@@ -69,9 +83,15 @@ function gpt6(
  * unsupported ids surface WHAM's own 400 to the caller.
  */
 export const OPENAI_SUB_STATIC_CATALOG: WhamModelRecord[] = [
-    // Metadata from the native Codex model cache, 2026-11-26.
+    // Native Codex model cache, 2026-12-16. The subscription window differs from the direct API's.
+    gpt6(OPENAI_FAMILY_MODELS.astra, "GPT-6.3-Astra", 272_000, {
+        defaultEffort: "medium",
+        ultra: "xhigh",
+        persistent: true,
+        audio: true,
+    }),
     gpt6("gpt-6.2-astra", "GPT-6.2-Astra", 272_000, { defaultEffort: "low", ultra: "xhigh" }),
-    gpt6("gpt-6.2-sol", "GPT-6.2-Sol", 500_000, { defaultEffort: "low", ultra: "xhigh" }),
+    gpt6(OPENAI_FAMILY_MODELS.sol, "GPT-6.2-Sol", 500_000, { defaultEffort: "low", ultra: "xhigh" }),
     gpt6("gpt-6-astra", "GPT-6-Astra", 272_000, { defaultEffort: "medium", ultra: "xhigh" }),
     gpt6("gpt-6.1-sol", "GPT-6.1-Sol", 500_000, { defaultEffort: "low", ultra: "xhigh" }),
     gpt6("gpt-6.1-terra", "GPT-6.1 Terra", 500_000, { defaultEffort: "low", ultra: "xhigh" }),

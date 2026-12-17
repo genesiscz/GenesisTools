@@ -23,6 +23,23 @@ export interface LiteralOp {
     optional?: boolean;
     /** Free-text tag shown in the report instead of a needle preview. */
     label?: string;
+    /** Set by a move or a copy on its paste op (an `at=replace` swap); reported on the op's result. */
+    pasted?: PastedBlock;
+}
+
+/**
+ * Where a move or a copy took the block it pastes, as the op that pastes it reports it: a caller pins the next run with
+ * `sha256` (`sha256=` on the marker) instead of parsing it out of the op's description.
+ */
+export interface PastedBlock {
+    /** `cut`: the block left `from`. `copy`: `from` is untouched. */
+    mode: "cut" | "copy";
+    /** The source file, as the move named it. */
+    from: string;
+    /** 1-based, inclusive: where the block sat in `from` when the batch was planned. */
+    lines: [number, number];
+    /** sha256 hex of the block's lines joined by "\n", what a `sha256=` guard compares with. */
+    sha256: string;
 }
 
 /** Regex find/replace. `find` MUST carry the `g` flag when you expect multiple matches. */
@@ -82,6 +99,8 @@ export interface InsertOp {
     occurrence?: number;
     optional?: boolean;
     label?: string;
+    /** Set by a move or a copy on its paste op (`at=after|before`); reported on the op's result. */
+    pasted?: PastedBlock;
 }
 
 /**
@@ -105,6 +124,8 @@ export interface AppendOp {
     kind: "append";
     text: string;
     label?: string;
+    /** Set by a move or a copy on its paste op (the default, append); reported on the op's result. */
+    pasted?: PastedBlock;
 }
 
 /**
@@ -272,6 +293,8 @@ export interface OpResult {
     lines: number[];
     /** A rewrite MISS: the sha256 of the content on disk, to send back as expectSha256. */
     currentSha256?: string;
+    /** The paste op of a move or a copy: where its block came from and what it hashes to. */
+    pasted?: PastedBlock;
 }
 
 /** What one op's apply function returns: its result before applyOps adds the declared count. */
@@ -363,6 +386,8 @@ export interface RunReportJson {
             reason?: string;
             lines: number[];
             currentSha256?: string;
+            /** The paste op of a move or a copy: `{ mode, from, lines, sha256 }`. Added in place in v1, optional. */
+            pasted?: PastedBlock;
         }>;
         postConditionFailures: string[];
     }>;

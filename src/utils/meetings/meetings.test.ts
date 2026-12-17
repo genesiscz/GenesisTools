@@ -196,7 +196,7 @@ describe("meetings config", () => {
             displays: "follow-focus",
             activeFps: 1,
             idleFps: 0.1,
-            retentionDays: 30,
+            retentionDays: 365,
             soundWithoutScreen: true,
         });
         expect(config.sources.wisprflow.autoRecord).toEqual({
@@ -249,6 +249,15 @@ describe("meetings config", () => {
         ).toBe("frame");
         expect(() => meetingsConfigSchema.parse({ global: { capture: { ocr: { read: true } } } })).toThrow();
         expect(() => meetingsConfigSchema.parse({ global: { capture: { ocr: { region: "crop" } } } })).toThrow();
+    });
+
+    test("a recording's piece length defaults to 30 s and stays within one capture's 5 to 180 s", () => {
+        expect(meetingsConfigSchema.parse({}).global.capture.pieceSec).toBe(30);
+        expect(meetingsConfigSchema.parse({ global: { capture: { pieceSec: 10 } } }).global.capture.pieceSec).toBe(10);
+
+        for (const pieceSec of [4, 181, 10.5]) {
+            expect(meetingsConfigSchema.safeParse({ global: { capture: { pieceSec } } }).success).toBe(false);
+        }
     });
 
     const shipped = (code: string) => ({
@@ -390,6 +399,7 @@ describe("meetings config", () => {
                 minSamples: 2,
                 compute: { priority: "normal", workers: "auto" },
                 sampleScope: "all",
+                prepareCorrectionDrafts: false,
                 outlierBelow: 0.5,
                 supportOnSeatLines: true,
                 skipUnsampledNeverSpeaking: true,
@@ -421,6 +431,7 @@ describe("meetings config", () => {
             minSamples: 2,
             compute: { priority: "normal", workers: "auto" },
             sampleScope: "all",
+            prepareCorrectionDrafts: false,
             outlierBelow: 0.5,
             supportOnSeatLines: true,
             skipUnsampledNeverSpeaking: true,
@@ -428,6 +439,15 @@ describe("meetings config", () => {
         });
         expect(set.capture.audioRetentionDays).toBe(90);
         expect(set.playback.tracks).toBe("source");
+    });
+
+    test("private correction drafts require an explicit boolean and round trip in the existing voice policy", () => {
+        for (const prepareCorrectionDrafts of [true, false]) {
+            const raw = { global: { speakerLabels: { voice: { prepareCorrectionDrafts } } } };
+            const first = meetingsConfigSchema.parse(raw);
+            expect(first.global.speakerLabels.voice.prepareCorrectionDrafts).toBe(prepareCorrectionDrafts);
+            expect(meetingsConfigSchema.parse(first)).toEqual(first);
+        }
     });
 
     test("each new key refuses a value outside its bound", () => {
@@ -439,6 +459,7 @@ describe("meetings config", () => {
             { speakerLabels: { channels: { minSeparation: -0.01 } } },
             { speakerLabels: { channels: { minSeparation: 1.01 } } },
             { speakerLabels: { voice: { enabled: 1 } } },
+            { speakerLabels: { voice: { prepareCorrectionDrafts: "true" } } },
             { speakerLabels: { voice: { gate: { score: -0.1 } } } },
             { speakerLabels: { voice: { gate: { score: 1.1 } } } },
             { speakerLabels: { voice: { gate: { margin: 1.5 } } } },

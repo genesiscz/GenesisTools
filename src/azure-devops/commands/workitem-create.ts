@@ -12,6 +12,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { Api } from "@app/azure-devops/api";
 import { CACHE_TTL, storage } from "@app/azure-devops/cache";
+import { scopeConfigToProject } from "@app/azure-devops/lib/project-scope";
+import { createWorkItemExplained } from "@app/azure-devops/lib/rule-errors";
 import type {
     AzureConfig,
     JsonPatchOperation,
@@ -451,7 +453,7 @@ async function runInteractiveCreate(api: Api, config: AzureConfig): Promise<void
                 out.println("\n⏳ Creating work item...");
                 logger.debug(`[create] Creating ${state.type} with ${operations.length} operations`);
                 logger.debug(`[create] Operations: ${SafeJSON.stringify(operations.map((o) => o.path))}`);
-                const created = await activeApi.createWorkItem(state.type!, operations);
+                const created = await createWorkItemExplained({ api: activeApi, type: state.type!, operations });
                 logger.debug(`[create] Created work item #${created.id}`);
 
                 out.println(`\n✅ Created work item #${created.id}: ${created.title}`);
@@ -664,7 +666,7 @@ async function createFromFile(api: Api, config: AzureConfig, filePath: string): 
 
     // Create the work item
     out.println("⏳ Creating work item...");
-    const created = await api.createWorkItem(template.type, operations);
+    const created = await createWorkItemExplained({ api, type: template.type, operations });
 
     out.println(`\n✅ Created work item #${created.id}: ${created.title}`);
     out.println(`   URL: ${created.url}`);
@@ -754,8 +756,10 @@ Examples:
         out.println(`\n📊 Generating template from query: ${queryId}`);
         out.println(`   Work item type: ${type}\n`);
 
-        // Run query to get items
-        const items = await api.runQuery(queryId);
+        // Run the query in its own project (its @project macro means the route's project); the
+        // template and the type definition stay with the configured project, where the item is created.
+        const queryApi = new Api(scopeConfigToProject(config, { input: options.sourceInput }));
+        const items = await queryApi.runQuery(queryId);
         out.println(`   Found ${items.length} work items to analyze`);
 
         // Get type definition for field hints
@@ -851,7 +855,7 @@ Examples:
         }
 
         out.println("⏳ Creating work item...");
-        const created = await api.createWorkItem(type, operations);
+        const created = await createWorkItemExplained({ api, type, operations });
 
         out.println(`\n✅ Created work item #${created.id}: ${created.title}`);
         out.println(`   URL: ${created.url}`);

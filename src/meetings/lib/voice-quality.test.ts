@@ -1,16 +1,23 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { env } from "@genesiscz/utils/env";
+import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { MeetingStore, meetingItemSchema } from "@genesiscz/utils/meetings/record";
+import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import {
     insertVoiceSample,
+    predictionPrints,
     readVoiceLibrary,
     type SampleId,
     sourceForVoicePrint,
     type VoicePrint,
 } from "@genesiscz/utils/meetings/voice-library";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { DecisionJournal } from "./decision-journal";
+import { editVoice } from "./voices";
 
 let original: string;
 beforeEach(() => {
@@ -116,3 +123,380 @@ test("P2 correction receipts refuse occupied and rejected destinations, preserve
     expect(() => correctVoiceSample({ kind: "revert", correction: transfer.token })).toThrow("Stale");
     expect(readVoiceLibrary().library.samples).toEqual([]);
 });
+
+test("T6 a human correction retires the dependent rival suggestion and leaves direct answers and other projects intact", async () => {
+    const store = new MeetingStore();
+    const start = "2026-10-02T08:00:00Z";
+    const reed = "Reed Example";
+    const vale = "Vale Example";
+    const anchor = add(reed, "previous-a", [1, 0]);
+    add(reed, "previous-b", [1, 0]);
+    const suspect = add(reed, "previous-c", [0, 1]);
+    const prediction = () => predictionPrints({ project: "orchard", scope: "project" }).samples;
+    const stored = prediction();
+    const row = (await quality())
+        .find((group) => group.owner.name === reed)
+        ?.samples.find((sample) => sample.id === suspect);
+    expect(row).toMatchObject({ id: suspect, score: 0, outlier: true });
+    expect(prediction()).toEqual(stored);
+    expect(stored.map((sample) => sample.id)).toContain(suspect);
+
+    const range = (id: string, fromSec: number, speaker: string, rival?: string) =>
+        meetingItemSchema.parse({
+            id,
+            fromSec,
+            toSec: fromSec + 5,
+            speaker,
+            kind: "speaker-range",
+            status: "suggested",
+            label: "Voice",
+            suggestedAt: start,
+            rules: [MeetingRule.VoiceEmbedding],
+            ...(rival ? { evidence: { next: { person: rival } } } : {}),
+        });
+    const create = (project: string) =>
+        store.create(
+            {
+                title: "Field notes",
+                start,
+                createdBy: "new",
+                project,
+                items: [range("i1", 0, vale, reed), range("i2", 10, reed), range("i3", 20, "Fenn Example")],
+            },
+            { command: "fixture", change: "three independently addressed lines" }
+        );
+    const future = await create("orchard");
+    const other = await create("nursery");
+    const journal = new DecisionJournal({ store, now: () => new Date(start) });
+    const direct = await journal.apply({
+        meeting: future.id,
+        actor: { kind: "listen" },
+        action: { kind: "confirm", items: ["i2"] },
+    });
+    const otherBefore = readFileSync(store.path(other.id));
+    const futureBefore = store.read(future.id)!;
+    const config = async () =>
+        meetingsConfigSchema.parse({ global: { speakerLabels: { voice: { sampleScope: "project" } } } });
+    const action = { kind: "reject", id: suspect, reason: "wrong-person", token: "wrong-binding" } as const;
+    const preview = await editVoice({ store, config, action, preview: true });
+    const affected = [{ meeting: future.id, item: "i1", fromSec: 0, toSec: 5 }];
+    expect(preview).toMatchObject({ status: "preview", ids: [suspect], affected });
+    expect(store.read(future.id)).toEqual(futureBefore);
+    expect(prediction()).toEqual(stored);
+    if (preview.status !== "preview") {
+        throw new Error("Expected a persisted voice correction preview");
+    }
+    const applied = await editVoice({ store, config, action, planToken: preview.planToken });
+    expect(applied).toMatchObject({ status: "applied", token: action.token, ids: [suspect], affected });
+    expect(await editVoice({ store, config, action })).toMatchObject({
+        status: "applied",
+        token: action.token,
+        ids: [suspect],
+        affected,
+    });
+    expect(readFileSync(store.path(other.id))).toEqual(otherBefore);
+    expect(prediction()).toEqual(stored.filter((sample) => sample.id !== suspect));
+    expect(prediction().map((sample) => sample.id)).toContain(anchor);
+    const reopened = new MeetingStore();
+    expect(reopened.read(future.id)?.items).toEqual(futureBefore.items.filter((item) => item.id !== "i1"));
+    expect(
+        new DecisionJournal({ store: reopened }).read(future.id).map((entry) => [entry.token, entry.action.kind])
+    ).toEqual([
+        [action.token, "voice-correction"],
+        [direct.entry!.token, "confirm"],
+    ]);
+    expect(readVoiceLibrary().library.receipts.filter((entry) => entry.kind === "correct")).toMatchObject([
+        { token: action.token, before: [{ id: suspect }], after: [], impact: { affected } },
+    ]);
+});
+
+test("X6 never shares a comparison between different model or channel evidence", async () => {
+    const { readLearningSnapshot } = await import("./engine/learning/profile-view");
+    const { compareCorrections } = await import("./engine/learning/correction-draft");
+    const store = new MeetingStore();
+    const project = "orchard";
+    const name = "Orchid Example";
+    const start = "2026-10-02T08:00:00Z";
+    add(name, "early", [1, 0]);
+    const { id: meeting } = await store.create(
+        { title: "One voice", start, createdBy: "new", project },
+        { command: "fixture", change: "meeting" }
+    );
+    const { support } = readLearningSnapshot({
+        store,
+        project,
+        meeting,
+        model: "fixture",
+        policy: "current",
+        owners: [{ name }],
+        proofs: [],
+    });
+    const space = { seat: "mic", track: "source-mic", dimension: 2 };
+    await store.update(meeting, { command: "fixture", change: "same prior digest" }, (record) => {
+        record.items = [
+            { ...support, space },
+            { ...support, space, model: "another-model" },
+            { ...support, space: { ...space, track: "mic-raw" } },
+            { ...support, space, digest: "0".repeat(64) },
+        ].map((learning, index) =>
+            meetingItemSchema.parse({
+                id: `i${index + 1}`,
+                kind: "speaker-range",
+                label: "Voice",
+                fromSec: index * 4,
+                toSec: index * 4 + 3,
+                status: "suggested",
+                speaker: name,
+                suggestedAt: start,
+                rules: [MeetingRule.VoiceEmbedding],
+                evidence: { learning },
+            })
+        );
+    });
+    const preview = compareCorrections({ store, meeting });
+    expect(preview.changes.map((change) => change.item)).toEqual(["i2", "i3"]);
+    expect(preview.unavailable).toEqual(["i4"]);
+});
+
+test("X6 stale profile flags, private preparation, and an explicit current withdrawal through Undo", async () => {
+    const { readLearningSnapshot } = await import("./engine/learning/profile-view");
+    const { applyCorrectionDraft, compareCorrections, prepareCorrectionDraft } = await import(
+        "./engine/learning/correction-draft"
+    );
+    const { MeetingsConfigStore } = await import("@genesiscz/utils/meetings/config");
+    const { setConfigValue } = await import("./config-edit");
+    const { MeetingVoiceJobs } = await import("./service/voice-jobs");
+    const config = new MeetingsConfigStore();
+    const setting = "global.speakerLabels.voice.prepareCorrectionDrafts";
+    const store = new MeetingStore();
+    const project = "orchard";
+    const owner = "Orchid Example";
+    const rival = "Fern Example";
+    const start = "2026-10-02T08:00:00Z";
+    add(owner, "before", [1, 0]);
+    const record = await store.create(
+        { title: "Field notes", start, createdBy: "new", project },
+        { command: "fixture", change: "meeting" }
+    );
+    const meeting = record.id;
+    const support = readLearningSnapshot({
+        store,
+        project,
+        meeting,
+        model: "fixture",
+        policy: "current",
+        owners: [{ name: owner }, { name: rival }],
+        proofs: [],
+    }).support;
+    const inputs = { store, meeting };
+    await store.update(meeting, { command: "fixture", change: "suggest" }, (current) => {
+        current.items = ["i1", "i2"].map((id, index) =>
+            meetingItemSchema.parse({
+                id,
+                kind: "speaker-range",
+                label: "Voice",
+                fromSec: 1 + 4 * index,
+                toSec: 3 + 4 * index,
+                status: "suggested",
+                speaker: owner,
+                suggestedAt: start,
+                rules: [MeetingRule.VoiceEmbedding],
+                evidence: { learning: support },
+            })
+        );
+    });
+    const journal = new DecisionJournal({ store });
+    await journal.apply({ meeting, actor: { kind: "window" }, action: { kind: "confirm", items: ["i2"] } });
+    const file = join(store.folder(meeting), "voice-correction-draft.json");
+    const published = join(store.folder(meeting), "published.md");
+    writeFileSync(published, "Preserve this line.");
+    const before = readFileSync(store.path(meeting));
+    expect(compareCorrections(inputs).changes).toEqual([]);
+    add("Another Example", "unrelated", [0, 1]);
+    expect(compareCorrections(inputs).changes).toEqual([]);
+    add(rival, "new-rival", [0, 1]);
+    expect(await prepareCorrectionDraft(inputs)).toBeUndefined();
+    expect(existsSync(file)).toBe(false);
+    const preview = compareCorrections(inputs);
+    expect(preview.changes).toEqual([{ item: "i1", before: owner, after: null, reason: "Voice support changed" }]);
+    await setConfigValue(config, setting, true);
+    const jobs = new MeetingVoiceJobs({ store, notify: () => {} });
+    try {
+        await jobs.discover(store.read(meeting)!, "answer-samples", "unrelated");
+    } finally {
+        jobs.stop();
+    }
+    const saved = readFileSync(file, "utf8");
+    expect(saved).not.toContain("embedding");
+    expect((await prepareCorrectionDraft(inputs))?.key).toBe(preview.key);
+    expect(readFileSync(file, "utf8")).toEqual(saved);
+    expect(readFileSync(store.path(meeting))).toEqual(before);
+    const { Command } = await import("commander");
+    const { registerVoicesCommand } = await import("../commands/voices");
+    const { out } = await import("@genesiscz/utils/logger");
+    const { spyOn } = await import("bun:test");
+    const clients = await import("./service/client");
+    const { actorOfCall } = await import("./service/decision-handlers");
+    expect(actorOfCall({ caller: { role: "agent", protocol: 1 }, local: true }).kind).toBe("agent");
+    const client = new clients.InProcessMeetingsClient({ hello: { role: "window", protocol: 1 } });
+    const agent = new clients.InProcessMeetingsClient({ hello: { role: "agent", protocol: 1 } });
+    const events: string[] = [];
+    await client.subscribe({ meeting }, (event) => events.push(event.method));
+    const connect = spyOn(clients, "withMeetingsClient").mockImplementation(async (use) => use(client));
+    const printed = spyOn(out, "result").mockImplementation(() => {});
+    try {
+        const program = new Command().exitOverride();
+        registerVoicesCommand(program);
+        await program.parseAsync(["voices", "corrections", meeting, "--json"], { from: "user" });
+        expect(printed.mock.calls[0]?.[0]).toContain(preview.key);
+        expect(connect).toHaveBeenCalledTimes(1);
+        expect(await agent.call("voices.corrections", { meeting })).toMatchObject({ key: preview.key, prepared: true });
+        const request = { meeting, key: preview.key, item: "i1" };
+        await expect(agent.call("voices.withdraw", request)).rejects.toMatchObject({ code: "wrong-actor" });
+        await expect(client.call("voices.withdraw", { ...request, item: "i2" })).rejects.toThrow("Stale");
+        expect(events).toEqual([]);
+        expect(readFileSync(store.path(meeting))).toEqual(before);
+        const withdraw = new Command().exitOverride();
+        registerVoicesCommand(withdraw);
+        await withdraw.parseAsync(
+            ["voices", "corrections", meeting, "--item", "i1", "--apply", preview.key, "--json"],
+            { from: "user" }
+        );
+        const entry = journal.read(meeting)[0]!;
+        expect(entry).toMatchObject({ actor: { kind: "window" }, action: { kind: "reject", items: ["i1"] } });
+        expect(printed.mock.calls[1]?.[0]).toContain(entry.token);
+        await expect(client.call("voices.withdraw", request)).rejects.toThrow("Stale");
+        await client.call("decision.revert", { meeting, token: entry.token });
+        expect(events).toEqual(["decision.applied", "decision.reverted"]);
+        expect(store.read(meeting)!.items.map((i) => i.status)).toEqual(["suggested", "confirmed"]);
+    } finally {
+        printed.mockRestore();
+        connect.mockRestore();
+        agent.close();
+        client.close();
+    }
+    await expect(
+        applyCorrectionDraft({
+            ...inputs,
+            key: preview.key,
+            item: "i1",
+            actor: { kind: "agent", harness: "fixture", session: null },
+        })
+    ).rejects.toThrow("person");
+    const actor = { kind: "cli" as const };
+    const apply = (key: string) => applyCorrectionDraft({ ...inputs, key, item: "i1", actor });
+    add(rival, "another-rival", [1, 0]);
+    await expect(apply(preview.key)).rejects.toThrow("Stale");
+    const second = compareCorrections(inputs);
+    expect(second.prepared).toBe(false);
+    await store.update(meeting, { command: "fixture", change: "hand edit" }, (current) => {
+        current.title = "Updated";
+    });
+    await expect(apply(second.key)).rejects.toThrow("Stale");
+    await setConfigValue(config, setting, false);
+    expect(await prepareCorrectionDraft(inputs)).toBeUndefined();
+    expect(readFileSync(file, "utf8")).toEqual(saved);
+    const current = compareCorrections(inputs);
+    const library = readVoiceLibrary();
+    const items = store.read(meeting)!.items;
+    const applied = await apply(current.key);
+    expect(store.read(meeting)!.items.map((i) => i.status)).toEqual(["rejected", "confirmed"]);
+    await new DecisionJournal({ store: new MeetingStore() }).revert({ meeting, actor, token: applied.entry!.token });
+    expect(store.read(meeting)!.items).toEqual(items);
+    expect(readVoiceLibrary()).toEqual(library);
+    expect(readFileSync(published, "utf8")).toBe("Preserve this line.");
+});
+
+// These are candidate observations. The current matcher exposes neither historical cutoffs nor an exact dependency graph.
+interface LearningObservation {
+    enrolled: Array<{ source: string; owner: string; decision: string }>;
+    nextMatch: { target: string; printIds: string[] };
+    invalidated: string[];
+    historicalAliases: string[];
+    archivedDocument: string;
+    decisionHistory: string[];
+}
+
+function expectedLearning(): LearningObservation {
+    return {
+        enrolled: [{ source: "call-b/line-3", owner: "Vale Example", decision: "direct-3" }],
+        nextMatch: { target: "call-e/line-2", printIds: [] },
+        invalidated: ["call-c/line-4", "call-d/line-7"],
+        historicalAliases: ["Vale Example"],
+        archivedDocument: "Call A: speaker unknown\n",
+        decisionHistory: ["original-claim", "retraction", "direct-3"],
+    };
+}
+
+function learningDifferences(observation: LearningObservation): Array<keyof LearningObservation> {
+    const expected = expectedLearning();
+    return (Object.keys(expected) as Array<keyof LearningObservation>).filter(
+        (field) => !isDeepStrictEqual(observation[field], expected[field])
+    );
+}
+
+test("T6 future-policy detector accepts a verified clean enrollment and a safely abstaining future match", () => {
+    const observed: LearningObservation = {
+        enrolled: [{ source: "call-b/line-3", owner: "Vale Example", decision: "direct-3" }],
+        nextMatch: { target: "call-e/line-2", printIds: [] },
+        invalidated: ["call-c/line-4", "call-d/line-7"],
+        historicalAliases: ["Vale Example"],
+        archivedDocument: "Call A: speaker unknown\n",
+        decisionHistory: ["original-claim", "retraction", "direct-3"],
+    };
+    expect(learningDifferences(observed)).toEqual([]);
+});
+
+test.each([
+    [
+        "a relayed label produces a learning receipt",
+        {
+            enrolled: [
+                { source: "call-b/line-1", owner: "Vale Example", decision: "relay-1" },
+                ...expectedLearning().enrolled,
+            ],
+        },
+        "enrolled",
+    ],
+    [
+        "a guest excluded by elimination produces a receipt",
+        {
+            enrolled: [
+                { source: "call-b/line-2", owner: "Fenn Example", decision: "elimination" },
+                ...expectedLearning().enrolled,
+            ],
+        },
+        "enrolled",
+    ],
+    [
+        "a withdrawn print votes through a cached match",
+        { nextMatch: { target: "call-e/line-2", printIds: ["withdrawn-print"] } },
+        "nextMatch",
+    ],
+    [
+        "the only suggestion that used the withdrawn sample goes unreported",
+        { invalidated: ["call-d/line-7"] },
+        "invalidated",
+    ],
+    [
+        "the first sample for a previously unsampled rival goes unreported",
+        { invalidated: ["call-c/line-4"] },
+        "invalidated",
+    ],
+    [
+        "a later alias leaks into the historical run",
+        { historicalAliases: ["Vale Example", "New alias"] },
+        "historicalAliases",
+    ],
+    [
+        "opening Call A overwrites its published result",
+        { archivedDocument: "Call A: Vale Example\n" },
+        "archivedDocument",
+    ],
+    ["retraction erases its original decision", { decisionHistory: ["retraction", "direct-3"] }, "decisionHistory"],
+] satisfies Array<[string, Partial<LearningObservation>, keyof LearningObservation]>)(
+    "T6 future-policy detector catches when %s",
+    (_, corrupt, field) => {
+        expect(learningDifferences({ ...expectedLearning(), ...corrupt })).toEqual([field]);
+    }
+);

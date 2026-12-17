@@ -239,6 +239,8 @@ export interface LedgerEntry {
     draftId?: number;
     /** False until the read-back saw the effect on GitLab; a re-run reads such a step back again, never posts it twice. */
     verified?: boolean;
+    /** The step as the judgements file writes it, before a fix token became a link. A newer commit moves the link, not the step. */
+    sourceHash?: string;
 }
 
 export type Ledger = Record<string, LedgerEntry>;
@@ -271,7 +273,9 @@ function isStoredLedger(value: unknown): value is Ledger {
                 Number.isFinite(Date.parse(entry.at)) &&
                 (!Object.hasOwn(entry, "draftId") ||
                     (Number.isSafeInteger(entry.draftId) && Number(entry.draftId) > 0)) &&
-                (!Object.hasOwn(entry, "verified") || typeof entry.verified === "boolean")
+                (!Object.hasOwn(entry, "verified") || typeof entry.verified === "boolean") &&
+                (!Object.hasOwn(entry, "sourceHash") ||
+                    (typeof entry.sourceHash === "string" && /^[0-9a-f]{16}$/.test(entry.sourceHash)))
         )
     );
 }
@@ -310,11 +314,35 @@ export function saveLedger(path: string, ledger: Ledger): void {
     atomicWriteFileSync(path, SafeJSON.stringify(ledger, null, 2));
 }
 
-/** The step already landed with the same effect: a re-run does not post it again. */
-export function alreadyPosted(ledger: Ledger, step: PostStep): LedgerEntry | null {
+/**
+ * The step already landed with the same effect: a re-run does not post it again. `written` is the step before
+ * its fix tokens became links, so a step whose link moved to a newer commit still counts as landed.
+ */
+export function alreadyPosted(ledger: Ledger, step: PostStep, written: PostStep = step): LedgerEntry | null {
     const entry = ledger[step.id];
 
-    return entry && entry.kind === step.kind && entry.bodyHash === stepHash(step) ? entry : null;
+    if (!entry || entry.kind !== step.kind) {
+        return null;
+    }
+
+    return entry.bodyHash === stepHash(step) || entry.sourceHash === stepHash(written) ? entry : null;
+}
+
+/** What the dry run says about a step that landed before; empty for a step that did not. */
+export function landedNote(landed: LedgerEntry | null, step: PostStep): string {
+    if (!landed) {
+        return "";
+    }
+
+    if (landed.bodyHash !== stepHash(step)) {
+        return landed.verified === false
+            ? `  (posted ${landed.at} with the fix link of an older commit, not read back yet: read back against that text, not posted again)`
+            : `  (already posted ${landed.at} with the fix link of an older commit, skipped: the draft keeps that link)`;
+    }
+
+    return landed.verified === false
+        ? `  (posted ${landed.at}, not read back yet: read back again, not posted again)`
+        : `  (already posted ${landed.at}, skipped)`;
 }
 
 /**
@@ -362,9 +390,16 @@ export function draftSitsAt(draft: DraftSummary, anchor: ParsedAnchor): boolean 
     return draft.side === "old" ? draft.line === anchor.line : draft.side === "both" && draft.oldLine === anchor.line;
 }
 
-/** Steps that landed but whose read-back has not passed yet: read back again, not posted again. */
-export function unverifiedSteps(ledger: Ledger, steps: PostStep[]): PostStep[] {
-    return steps.filter((step) => alreadyPosted(ledger, step)?.verified === false);
+/**
+ * Steps that landed but whose read-back has not passed yet: read back again, not posted again. `written` maps a
+ * step id to the step before its fix tokens became links, the same lookup `alreadyPosted` skips a moved link by.
+ */
+export function unverifiedSteps(
+    ledger: Ledger,
+    steps: PostStep[],
+    written: ReadonlyMap<string, PostStep> = new Map()
+): PostStep[] {
+    return steps.filter((step) => alreadyPosted(ledger, step, written.get(step.id))?.verified === false);
 }
 
 /**
@@ -418,4 +453,38 @@ export function readBack(step: PostStep, drafts: DraftSummary[], draftIds: Map<s
                 : `the draft sits at ${created.path}:${created.line}, not ${anchorWhere(step.anchor)}`;
         }
     }
+}
+
+/**
+ * Read back a step the ledger holds. A step whose fix link moved to a newer commit after it landed is checked
+ * against the text that was posted (the entry's hash of it), not against the new link, which the draft never held.
+ */
+export function readBackPosted(input: {
+    step: PostStep;
+    entry: LedgerEntry | undefined;
+    drafts: DraftSummary[];
+    draftIds: Map<string, number>;
+}): string | null {
+    const { step, entry, drafts, draftIds } = input;
+
+    if (!entry || step.kind === "delete" || entry.bodyHash === stepHash(step)) {
+        return readBack(step, drafts, draftIds);
+    }
+
+    const note =
+        step.kind === "reply"
+            ? drafts.find((draft) => draft.discussionId === step.discussionId)?.note
+            : drafts.find((draft) => draft.id === draftIds.get(step.id))?.note;
+    const posted =
+        note === undefined
+            ? undefined
+            : [note, exactText(note)]
+                  .map((body) => ({ ...step, body }))
+                  .find((candidate) => stepHash(candidate) === entry.bodyHash);
+
+    if (!posted) {
+        return `the pending draft does not hold the text posted ${entry.at} with the fix link of an older commit`;
+    }
+
+    return readBack(posted, drafts, draftIds);
 }

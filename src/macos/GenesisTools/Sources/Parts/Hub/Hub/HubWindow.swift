@@ -315,9 +315,11 @@ package func runHub(_ args: [String]) -> Never {
 
     let app = NSApplication.shared
     // A snapshot run must never become the active app: it would take the keystrokes of whoever is
-    // typing (their words ended up in the hub's search field, 2026-09-24).
-    app.setActivationPolicy(request.isScripted ? .prohibited : .regular)
+    // typing (their words ended up in the hub's search field, 2026-09-24). A `--no-activate` launch may not become
+    // active until it has launched (Hub/HubLaunchGate.swift).
+    let launchGate = MainActor.assumeIsolated { HubLaunchGate(scripted: request.isScripted, activates: activate) }
     let delegate = HubAppDelegate()
+    delegate.launchGate = launchGate
     app.delegate = delegate
     installBrowserURLForwarder()
     if !request.isScripted {
@@ -363,7 +365,8 @@ package func runHub(_ args: [String]) -> Never {
         backing: .buffered,
         defer: false
     )
-    window.title = "Agents"
+    // The window is named after the mode it shows (the Window menu, Mission Control); the root view follows a switch.
+    window.title = mode.title
     // Hub UX wave 2 (`--sketch transcript=a`): the window's centred title pushes every title bar row into the right
     // half of the window; the option's subject header needs the row from the sidebar's edge
     // (Sketches/TranscriptSketchHubA.swift), so the title is not drawn. The window keeps its name for the system.
@@ -462,6 +465,8 @@ package func runHub(_ args: [String]) -> Never {
         window.makeKeyAndOrderFront(nil)
         if activate {
             app.activate(ignoringOtherApps: true)
+        } else {
+            MainActor.assumeIsolated { model.onSettled = launchGate.releaseOnSettle(model.onSettled) }
         }
         // Polls pause while nobody can see the window (Hub/HubVisibility.swift); scripted runs never pause.
         MainActor.assumeIsolated { HubVisibility.shared.watch(window) }
@@ -477,7 +482,9 @@ package func runHub(_ args: [String]) -> Never {
             }
             window.makeKeyAndOrderFront(nil)
             if later.activate {
-                app.activate(ignoringOtherApps: true)
+                MainActor.assumeIsolated {
+                    launchGate.bringForward("a request asked for the hub") { app.activate(ignoringOtherApps: true) }
+                }
             }
         }
     }
@@ -521,6 +528,8 @@ package func runHub(_ args: [String]) -> Never {
 
 private final class HubAppDelegate: NSObject, NSApplicationDelegate {
     weak var window: NSWindow?
+    /// Holds a `--no-activate` launch back from becoming active (Hub/HubLaunchGate.swift).
+    var launchGate: HubLaunchGate?
     /// The hub window's key handlers. Held here so they last as long as the app does.
     var keymapRegistrations: [KeymapRegistration] = []
 
@@ -537,7 +546,8 @@ private final class HubAppDelegate: NSObject, NSApplicationDelegate {
     /// (Sources/App/AppDock.swift).
     @MainActor
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        AppDock.reopenHub(window)
+        launchGate?.release("a Dock click")
+        return AppDock.reopenHub(window)
     }
 
     @MainActor
@@ -2606,9 +2616,10 @@ struct HubRootView: View {
         .task(id: perfArea) { PerfContext.area = perfArea }
         .measuredWidth("hub.root", $width)
         .onGeometryChange(for: Int.self, of: { $0.frame(in: .global).minX < -0.5 ? 1 : 0 }) { HubBench.note("hub.root.clipped", $0) }
-        .background(HubWindowReader { window in
+        .background(HubWindowReader { [windowTitle = model.mode.title] window in
             let visibility: NSWindow.TitleVisibility = hidesWindowTitle ? .hidden : .visible
             if window.titleVisibility != visibility { window.titleVisibility = visibility }
+            if window.title != windowTitle { window.title = windowTitle }
             // The root hosting view no longer derives the window's minimum from SwiftUI (that cost a
             // full layout per pass); the minimum is this, stated once per change.
             if window.contentMinSize.width != windowMinWidth {

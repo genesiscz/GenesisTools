@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, join } from "node:path";
 import { toFloat32AudioWindow } from "@genesiscz/utils/audio/converter";
 import { isInsideDir } from "@genesiscz/utils/fs/canonical";
+import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
@@ -11,6 +12,9 @@ import { AUDIO_SOURCES, type AudioSource } from "@genesiscz/utils/screen-recorde
 import { z } from "zod";
 import { probeAudio } from "./audio";
 import { CallTimeline } from "./call-timeline";
+import { channelForSeat } from "./engine/signal/channel";
+import { type PieceClockMap, type TranscriptSpan, transcriptToSamples } from "./engine/signal/clock";
+import { type PhysicalSpan, VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import type { OpenedMeeting } from "./opened-meeting";
 import { ALIGN_MATCH_SEC, ALIGN_SEARCH_SEC, alignPiece, alignReferenceFromSec } from "./sound-align";
 import { present, recordSourceAudio } from "./source-audio";
@@ -148,6 +152,11 @@ export interface SoundSlice {
     clock: SoundTrack["clock"];
 }
 
+export interface VerifiedSoundSlice extends SoundSlice {
+    /** The source or measured recorder piece's zero on this presentation clock. */
+    sourceClockZeroSec?: number;
+}
+
 export interface SliceRequest {
     seat: Seat;
     fromSec: number;
@@ -161,6 +170,8 @@ export interface MeetingSound {
     readonly tracks: readonly SoundTrack[];
     /** The best track of the seat for the purpose that covers the span; undefined when none covers it. */
     slice(request: SliceRequest): SoundSlice | undefined;
+    /** A comparison may use only independently routed source channels or measured recorder tracks. */
+    verifiedVoiceSlice?(request: Omit<SliceRequest, "purpose">): VerifiedSoundSlice | undefined;
     /**
      * A play from `span.fromSec` on through the track of this kind; `soundRunOf` reads it, with `soundRun` over
      * `tracks` for a sound that has none (a joined meeting's has one: its tracks' pieces sit on the joined clock).
@@ -306,7 +317,7 @@ function recorderTracks(inputs: SoundInputs): SoundTrack[] {
 }
 
 /** The source's two channels, each a piece per recording: the recordings themselves, never a file put together from them. */
-function sourceTracks(source: NonNullable<SoundInputs["source"]>): SoundTrack[] {
+function sourceTracks(source: NonNullable<SoundInputs["source"]>, verified = false): SoundTrack[] {
     const listed = source.pieces ?? [{ path: source.path, zeroSec: 0, durationSec: source.durationSec }];
     const recordings = listed.map(({ layout, ...one }, index) => ({
         ...one,
@@ -315,13 +326,18 @@ function sourceTracks(source: NonNullable<SoundInputs["source"]>): SoundTrack[] 
         durationSec: Math.min(one.durationSec, (listed[index + 1]?.zeroSec ?? Number.POSITIVE_INFINITY) - one.zeroSec),
         // Each recording's microphone sits on its own channel; one calibrated as unknown takes the record's layout.
         channels: sourceChannels(layout && layout !== "unknown" ? layout : source.layout),
+        verifiedLayout: layout ?? (source.pieces ? "unknown" : source.layout),
     }));
     return SOURCE_TRACK_KINDS.map((kind) => ({
         kind,
         seat: SEAT_OF[kind],
         processing: "unknown",
         from: { kind: "source", source: source.source },
-        pieces: recordings.map(({ channels, ...one }) => ({ ...one, channel: channels[SEAT_OF[kind]] })),
+        pieces: recordings.flatMap(({ channels, verifiedLayout, ...one }) => {
+            const seat = SEAT_OF[kind];
+            const channel = verified ? channelForSeat({ seat, layout: verifiedLayout }) : channels[seat];
+            return channel === undefined ? [] : [{ ...one, channel }];
+        }),
         clock: "source",
     }));
 }
@@ -333,6 +349,7 @@ export function meetingSound(inputs: SoundInputs): MeetingSound {
         ...recorderTracks(inputs),
     ];
 
+    let verifiedTracks: readonly SoundTrack[] | undefined;
     return {
         tracks,
         run(kind, span) {
@@ -340,53 +357,76 @@ export function meetingSound(inputs: SoundInputs): MeetingSound {
             return track ? soundRun(track, span) : [];
         },
         slice(request) {
-            if (request.toSec <= request.fromSec) {
-                return undefined;
-            }
-
-            const order = request.track
-                ? [request.track]
-                : PREFERENCE[request.purpose][request.seat].filter(
-                      (kind) => inputs.tracks === "best" || !FROM_RECORDER[kind]
-                  );
-
-            for (const kind of order) {
-                const track = tracks.find((one) => one.kind === kind && one.seat === request.seat);
-
-                if (!track) {
-                    continue;
-                }
-
-                if (request.purpose === "voice" && track.from.kind === "recorder" && track.clock !== "measured") {
-                    continue;
-                }
-
-                // A muted or lost span is silence in the file: neither listening nor a voice sample may take it.
-                const piece = track.pieces.find(
-                    (one) =>
-                        one.zeroSec <= request.fromSec &&
-                        request.toSec <= one.zeroSec + one.durationSec &&
-                        !one.unheard?.some(
-                            ([fromSec, toSec]) =>
-                                request.fromSec - one.zeroSec < toSec && request.toSec - one.zeroSec > fromSec
-                        )
-                );
-
-                if (piece) {
-                    return {
-                        track: kind,
-                        path: piece.path,
-                        ...(piece.channel !== undefined ? { channel: piece.channel } : {}),
-                        fileFromSec: request.fromSec - piece.zeroSec,
-                        fileToSec: request.toSec - piece.zeroSec,
-                        clock: track.clock,
-                    };
-                }
-            }
-
-            return undefined;
+            return sliceTracks({ request, tracks, preference: inputs.tracks });
+        },
+        verifiedVoiceSlice(request) {
+            verifiedTracks ??= [
+                ...(inputs.source ? sourceTracks(inputs.source, true) : []),
+                ...tracks.filter((track) => track.from.kind === "recorder" && track.clock === "measured"),
+            ];
+            return sliceTracks({
+                request: { ...request, purpose: "voice" },
+                tracks: verifiedTracks,
+                preference: inputs.tracks,
+                verified: true,
+            });
         },
     };
+}
+
+function sliceTracks(options: {
+    request: SliceRequest;
+    tracks: readonly SoundTrack[];
+    preference: SoundInputs["tracks"];
+    verified?: boolean;
+}): VerifiedSoundSlice | undefined {
+    const { request, tracks, preference, verified } = options;
+    if (request.toSec <= request.fromSec) {
+        return undefined;
+    }
+
+    const order = request.track
+        ? [request.track]
+        : PREFERENCE[request.purpose][request.seat].filter((kind) => preference === "best" || !FROM_RECORDER[kind]);
+
+    for (const kind of order) {
+        const track = tracks.find((one) => one.kind === kind && one.seat === request.seat);
+
+        if (!track) {
+            continue;
+        }
+
+        if (request.purpose === "voice" && track.from.kind === "recorder" && track.clock !== "measured") {
+            continue;
+        }
+
+        // A muted or lost span is silence in the file: neither listening nor a voice sample may take it.
+        const covers = (one: SoundPiece) =>
+            one.zeroSec <= request.fromSec &&
+            request.toSec <= one.zeroSec + one.durationSec &&
+            !one.unheard?.some(
+                ([fromSec, toSec]) => request.fromSec - one.zeroSec < toSec && request.toSec - one.zeroSec > fromSec
+            );
+        if (verified && track.pieces.filter(covers).length > 1) {
+            continue;
+        }
+
+        const piece = track.pieces.find(covers);
+
+        if (piece) {
+            return {
+                track: kind,
+                path: piece.path,
+                ...(piece.channel !== undefined ? { channel: piece.channel } : {}),
+                fileFromSec: request.fromSec - piece.zeroSec,
+                fileToSec: request.toSec - piece.zeroSec,
+                clock: track.clock,
+                ...(verified ? { sourceClockZeroSec: piece.zeroSec } : {}),
+            };
+        }
+    }
+
+    return undefined;
 }
 
 /**
@@ -660,4 +700,118 @@ export async function measureSoundClock(
     }
 
     return { clock, pieces: measured };
+}
+
+export interface MeetingPcmDecoder {
+    readonly id: string;
+    readonly sampleRate: number;
+    decode(input: {
+        path: string;
+        channel: 0 | 1;
+        span: PhysicalSpan;
+        signal?: AbortSignal;
+    }): Promise<{ samples: Float32Array; originSample: number }>;
+}
+
+/** An explicit earlier origin exposes seek-dependent PCM as a decoder comparison. */
+export function meetingWindowPcmDecoder(originSample?: number): MeetingPcmDecoder {
+    const sampleRate = 16_000;
+    return {
+        id: "ffmpeg-window/f32le-mono-16k-threads1-bounded/2",
+        sampleRate,
+        async decode({ path, channel, span, signal }) {
+            const origin = originSample ?? span.fromSample;
+            if (!Number.isSafeInteger(origin) || origin < 0 || origin > span.fromSample) {
+                throw new RangeError("PCM decode origin must be at or before the cut");
+            }
+
+            const decoded = await toFloat32AudioWindow(path, {
+                channel,
+                fromSec: origin / sampleRate,
+                toSec: span.toSample / sampleRate,
+                decoderThreads: 1,
+                signal,
+            });
+            // Opus decoding and resampling can overshoot unity. Bound only this comparison
+            // copy before hashing so the diarizer and encoder receive identical samples.
+            const samples = decoded.slice(span.fromSample - origin);
+            for (let i = 0; i < samples.length; i++) {
+                const value = samples[i]!;
+                if (!Number.isFinite(value)) {
+                    throw new RangeError("Non-finite audio in decoded comparison window");
+                }
+                samples[i] = Math.max(-1, Math.min(1, value));
+            }
+            return { samples, originSample: origin };
+        },
+    };
+}
+
+const sampleSeekDecoder = meetingWindowPcmDecoder();
+
+type SoundRegionResult =
+    | { kind: "ok"; value: VerifiedPcm }
+    | { kind: "unavailable" | "failed" | "cancelled"; reason: string };
+
+/** Read one verified region from an immutable recording. A join or hole requires separate requests. */
+export async function decodeSoundRegion(options: {
+    path: string;
+    sourceRevision: string;
+    track: TrackKind;
+    channel: 0 | 1;
+    clock: PieceClockMap;
+    span: TranscriptSpan;
+    decoder?: MeetingPcmDecoder;
+    signal?: AbortSignal;
+}): Promise<SoundRegionResult> {
+    const { path, sourceRevision, track, channel, clock, signal, decoder = sampleSeekDecoder } = options;
+    if (sourceRevision !== clock.sourceRevision) {
+        return { kind: "unavailable", reason: "Recording revision differs from the verified piece clock" };
+    }
+
+    const span = transcriptToSamples(clock, options.span);
+    if (!span || clock.sampleRate !== decoder.sampleRate) {
+        return { kind: "unavailable", reason: "Requested interval or sample rate lacks a verified piece clock" };
+    }
+
+    try {
+        signal?.throwIfAborted();
+        if ((await sha256FileAsync(path, { signal })) !== sourceRevision) {
+            return { kind: "unavailable", reason: "Recording revision differs from the verified source" };
+        }
+
+        const { samples, originSample } = await decoder.decode({ path, channel, span, signal });
+        signal?.throwIfAborted();
+        if (
+            !Number.isSafeInteger(originSample) ||
+            originSample < 0 ||
+            originSample > span.fromSample ||
+            samples.length !== span.toSample - span.fromSample
+        ) {
+            return { kind: "failed", reason: "Decoder did not return the exact physical sample interval" };
+        }
+
+        if ((await sha256FileAsync(path, { signal })) !== sourceRevision) {
+            return { kind: "unavailable", reason: "Recording revision changed during decode" };
+        }
+
+        return {
+            kind: "ok",
+            value: VerifiedPcm.create(samples, {
+                ...span,
+                sourceRevision,
+                track,
+                channel,
+                sampleRate: decoder.sampleRate,
+                pieceId: clock.pieceId,
+                presentationId: clock.presentationId,
+                clockMapId: clock.id,
+                decodeOrigin: `${decoder.id}@${originSample}/${decoder.sampleRate}`,
+            }),
+        };
+    } catch (error) {
+        return signal?.aborted
+            ? { kind: "cancelled", reason: "PCM decode was cancelled" }
+            : { kind: "failed", reason: error instanceof Error ? error.message : String(error) };
+    }
 }

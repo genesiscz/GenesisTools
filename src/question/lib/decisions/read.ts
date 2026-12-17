@@ -376,6 +376,17 @@ const INLINE_CODE = /`[^`\n]*`/g;
 /** Text in quotation marks: a dialog's own question or a tab name the reply quotes, not the reply asking. */
 const QUOTED_TEXT = /"[^"\n]*"|“[^”\n]*”/g;
 const QUESTION_LINE_MAX = 200;
+/** A line that is only bold text, with a colon after it allowed: a label such as `**Are the numbers right?**`. */
+const BOLD_ONLY = /^\s*(?:[-*+]\s+)?(\*\*|__)(?:(?!\1).)+\1\s*:?\s*$/;
+const TABLE_ROW = /^\s*\|/;
+
+/**
+ * A label, not a sentence to the user: a heading, a bold-only line, a table row. A reply that repeats the user's
+ * question as a bold label and answers it below asks nothing (2026-12-09). A `❓` line is always an ask.
+ */
+function isLabelLine(line: string): boolean {
+    return !line.includes("❓") && (isHeadingLine(line) || BOLD_ONLY.test(line) || TABLE_ROW.test(line));
+}
 
 /** A decision named any way a reply names one: `DECISION 21`, `D21`, or a link to `…/decision/21`. */
 const DECISION_REF = /\bDECISION\s*#?(\d+)\b|\bD(\d+)\b|\/decision\/(\d+)\b/g;
@@ -469,8 +480,12 @@ function questionLine(reply: string): { lines: string[]; index: number } | null 
         return null;
     }
 
-    const asks = (line: string) => QUESTION_END.test(own(line));
-    const cued = lines.findIndex((line) => asks(line) && DECISION_CUE.test(own(line)));
+    // A label answered by the lines under it (a bold heading over its answer) asks nothing; a label the reply ends on
+    // is the question itself ("**Should I proceed with this decision?**").
+    const answered = (index: number) => lines.slice(index + 1).some((line) => line.trim() !== "");
+    const asks = (line: string, index: number) =>
+        (!isLabelLine(line) || !answered(index)) && QUESTION_END.test(own(line));
+    const cued = lines.findIndex((line, index) => asks(line, index) && DECISION_CUE.test(own(line)));
     const index = cued >= 0 ? cued : lines.findIndex(asks);
 
     return index >= 0 ? { lines, index } : null;

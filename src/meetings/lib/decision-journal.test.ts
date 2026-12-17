@@ -33,6 +33,7 @@ import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import {
     correctVoiceSample,
     insertVoiceSample,
+    predictionPrints,
     readVoiceLibrary,
     sourceForVoicePrint,
     voiceLineKeys,
@@ -48,7 +49,7 @@ import { Storage } from "@genesiscz/utils/storage/storage";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { SpeakerHint } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
-import { ANSWER_LOG_FILE, readAnswerEvents } from "./answer-log";
+import { ANSWER_LOG_FILE, appendAnswerEvent, readAnswerEvents, subscribeAnswers } from "./answer-log";
 import { MutedCallLines } from "./call-mutes";
 import type { DecisionAction } from "./decision-actions";
 import {
@@ -104,6 +105,7 @@ import { StaleSuggestionError } from "./suggest";
 import { correctTranscript } from "./transcript-corrections";
 import { looksLikeOnePerson } from "./voice-backfill";
 import { enrolRemoteVoices, remoteStays, scoreRemoteLines } from "./voice-enrolment";
+import { nameByVoice } from "./voice-names";
 import { answeredVoiceTargets, replayAnsweredVoiceSamples, transitionAnsweredVoiceSamples } from "./voice-samples";
 
 const now = "2026-11-09T18:00:00.000Z";
@@ -189,6 +191,24 @@ async function fixture(
     const events = () => readAnswerEvents(join(store.folder(meeting.id), ANSWER_LOG_FILE));
     return { store, meeting, journal, ledger, item, events };
 }
+
+test("a live subscriber receives one journal rejection after subscribing and stops at the round end", async () => {
+    const { store, meeting, journal } = await fixture([question("i1")]);
+    const path = join(store.folder(meeting.id), ANSWER_LOG_FILE);
+    appendAnswerEvent(path, { event: "round-start", at: now, pid: process.pid, open: 1 });
+    const seen: string[] = [];
+    const subscribed = subscribeAnswers({
+        path,
+        fromStart: false,
+        timeoutMs: 4000,
+        write: (line) => seen.push(SafeJSON.parse(line).event),
+    });
+    expect(seen).toEqual(["round-start"]);
+    await journal.apply({ meeting: meeting.id, actor: { kind: "cli" }, action: { kind: "reject", items: ["i1"] } });
+    expect(await subscribed).toBe(0);
+    expect(seen).toEqual(["round-start", "questions-rejected", "round-ended"]);
+    expect(new MeetingStore(store.storage).read(meeting.id)?.items[0]?.status).toBe("rejected");
+});
 
 const person = { kind: "listen" } as const;
 
@@ -330,6 +350,653 @@ describe("speaker answers and their project voice prints", () => {
         env.testing.set("GENESIS_TOOLS_HOME", mkdtempSync(join(tmpdir(), "journal-voice-")));
     });
     afterEach(() => env.testing.set("GENESIS_TOOLS_HOME", previousHome));
+
+    test("E9 a retry returns only its original effect, and an unlinked conflict never becomes authority", async () => {
+        const { authorityAt } = await import("./engine/learning/authority");
+        const fx = await fixture(
+            ["i1", "i2"].map((id) =>
+                speakerRange(id, 4, {
+                    speaker: "Alice Example",
+                    rules: [MeetingRule.VoiceEmbedding],
+                })
+            )
+        );
+        const meeting = fx.meeting.id;
+        const request = { meeting, actor: person, action: { kind: "confirm" as const, items: ["i1"] } };
+        const a = (await fx.journal.apply(request)).entry!;
+        const retry = { ...request, retryToken: a.token };
+        const locked = spyOn(fx.store, "withRecords");
+        try {
+            expect((await fx.journal.apply(retry)).entry?.token).toBe(a.token);
+            expect(locked).toHaveBeenCalledWith(expect.objectContaining({ ids: [meeting] }));
+        } finally {
+            locked.mockRestore();
+        }
+        await expect(fx.journal.apply({ ...retry, action: { ...request.action, items: ["i2"] } })).rejects.toThrow(
+            "payload"
+        );
+        await expect(fx.journal.apply({ ...retry, actor: { kind: "window" } })).rejects.toThrow("payload");
+        const current = () => authorityAt({ journal: fx.journal.read(meeting), asOf: now });
+        const past = current();
+        expect(past).toMatchObject([
+            { item: "i1", origin: "direct", disposition: "confirmed", shown: "Alice Example" },
+        ]);
+        const b = (
+            await fx.journal.apply({ ...request, action: { kind: "confirm", items: ["i2"], speaker: "Bob Example" } })
+        ).entry!;
+        expect(current().map((row) => row.disposition)).toEqual(["disputed", "disputed"]);
+        const live = fx.store.read(meeting)!.items.filter((item) => item.id === "i1");
+        expect(
+            authorityAt({
+                journal: fx.journal.read(meeting),
+                asOf: now,
+                liveItems: new Map([[meeting, new Map(live.map((item) => [item.id, item]))]]),
+            })
+        ).toEqual(past);
+        expect(past[0]?.disposition).toBe("confirmed");
+        await fx.journal.revert({ meeting, token: b.token, actor: person });
+        expect(current()).toEqual(past);
+        expect(authorityAt({ journal: fx.journal.read(meeting), asOf: "2026-11-09T17:59:59Z" })).toEqual([]);
+        expect(fx.journal.read(meeting)).toHaveLength(3);
+    });
+
+    test("E9 aliases, seats, and an explicit rejection never supply a substitute speaker", async () => {
+        const { authorityAt } = await import("./engine/learning/authority");
+        const fx = await fixture([
+            speakerRange("i1", 4, { speaker: "Alice Example", rules: [MeetingRule.VoiceEmbedding] }),
+            term("i2", 5, { scope: "line", proposed: "ADA" }),
+        ]);
+        const meeting = fx.meeting.id;
+        const apply = (action: DecisionAction) => fx.journal.apply({ meeting, actor: person, action });
+        await apply({ kind: "rename", label: "Voice", name: "Bob Example" });
+        await apply({ kind: "set", seats: { room: [{ name: "Bob Example", fromSec: 4, toSec: 5 }], remote: [] } });
+        await apply({ kind: "reject", items: ["i1"] });
+        await apply({ kind: "confirm", items: ["i2"] });
+        const journal = fx.journal.read(meeting);
+        const claims = authorityAt({ journal, asOf: now });
+        expect(claims).toMatchObject([
+            { item: "i2", target: { kind: "term", scope: "line", atSec: 5 } },
+            { item: "i1", disposition: "negative", target: { kind: "speaker-range", speaker: "Alice Example" } },
+        ]);
+        expect(journal.flatMap((entry) => answeredVoiceTargets(entry, ["Alice Example", "Bob Example"]))).toEqual([]);
+        expect(
+            authorityAt({
+                journal: journal.map((entry) => ({ ...entry, actor: { kind: "unknown" as const } })),
+                asOf: now,
+            }).map((c) => c.origin)
+        ).toEqual(["unverified", "unverified"]);
+    });
+
+    test("automatic learning needs the exact clean window and never uses an answer from the target family", async () => {
+        const { windowKey } = await import("./engine/learning/material");
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const fx = await voiceAnswerFixture();
+        try {
+            const line = voiceLineKeys(await fx.opened.meeting())[0]!;
+            const hash = await sha256FileAsync(join(fx.store.folder(fx.meeting.id), "voice-fixture.wav"));
+            const cut = { sourceSha: hash, track: "source-mic" as const, seat: "mic" as const, fromSec: 0, toSec: 5 };
+            const key = windowKey(cut, line, 0);
+            expect(windowKey(cut, line, 1)).not.toBe(key);
+            expect(windowKey({ ...cut, toSec: 4 }, line, 0)).not.toBe(key);
+            expect(windowKey(cut, line + "new", 0)).not.toBe(key);
+            expect(windowKey({ ...cut, sourceSha: "a".repeat(64) }, line, 0)).not.toBe(key);
+            await fx.store.update(fx.meeting.id, { command: "test", change: "verified audio" }, (draft) => {
+                const item = draft.items.find((row) => row.id === "i2")!;
+                item.evidence = { ...item.evidence, cleanWindow: key };
+            });
+            const token = (await fx.answer()).entry!.token;
+            await fx.learn(token);
+            // The question addressed two original lines. Only the first has a physical proof.
+            expect(readVoiceLibrary().library.samples.map((s) => s.fromSec)).toEqual([0]);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const view = (record: MeetingRecord) => RecordingProfiles.read(fx.store, record, "verified");
+            expect(view(next)?.view.library.samples).toHaveLength(1);
+            expect(view({ ...next, project: "different" })?.view.library.samples).toHaveLength(0);
+            expect(view({ ...next, start: "2026-11-08T17:00:00Z" })?.view.library.samples).toHaveLength(0);
+            expect(view({ ...next, id: fx.meeting.id })?.view.library.samples).toHaveLength(0);
+            expect(view({ ...next, voiceRootMeeting: fx.meeting.id })?.view.library.samples).toHaveLength(0);
+            expect(view({ ...next, project: undefined })).toBeUndefined();
+            const { captureSuggestionRevision } = await import("./engine/input/snapshot");
+            const guard = captureSuggestionRevision({ store: fx.store, record: next, profileHistory: true });
+            const other = captureSuggestionRevision({
+                store: fx.store,
+                record: { ...next, project: "different" },
+                profileHistory: true,
+            });
+            expect(guard).not.toThrow();
+            appendFileSync(join(fx.store.folder(fx.meeting.id), "voice-backfill.ndjson"), "\n");
+            expect(guard).toThrow(StaleSuggestionError);
+            expect(other).not.toThrow();
+            await fx.journal.revert({ meeting: fx.meeting.id, token, actor: person });
+            expect(view(next)?.view.library.samples ?? []).toHaveLength(0);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a mixed automatic answer can edit the transcript without creating a reusable voice", async () => {
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.store.update(fx.meeting.id, { command: "test", change: "incomplete verification" }, (draft) => {
+                draft.items.find((row) => row.id === "i2")!.evidence = { cleanWindow: false };
+            });
+            const token = (await fx.answer()).entry!.token;
+            await fx.learn(token);
+            expect(fx.item("i2")?.status).toBe("confirmed");
+            expect(readVoiceLibrary().library.samples).toHaveLength(0);
+            expect(fx.embed).not.toHaveBeenCalled();
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("E10 a real queued answer supplies only compatible, proven support until withdrawn", async () => {
+        const { readLearningSnapshot, verifyLearningWindow } = await import("./engine/learning/profile-view");
+        const { VerifiedPcm } = await import("./engine/signal/VerifiedPcm");
+        const { fitPieceClock } = await import("./engine/signal/clock");
+        const fx = await voiceAnswerFixture();
+        try {
+            const token = (await fx.answer()).entry!.token;
+            await fx.learn(token);
+            const [clean, mixed] = readVoiceLibrary().library.samples;
+            const origin = {
+                sampleRate: 100,
+                pieceId: "part",
+                presentationId: "part",
+                sourceRevision: clean!.sourceSha,
+            };
+            const fit = fitPieceClock("fixed-offset", {
+                ...origin,
+                source: "source",
+                maxErrorSec: 0,
+                markers: [0, 5, 10].map((transcriptSec) => ({ sample: transcriptSec * 100, transcriptSec })),
+            });
+            if (fit.kind !== "ok") {
+                throw new Error(fit.reason);
+            }
+            const pcm = VerifiedPcm.create(new Float32Array(1000).fill(0.1), {
+                ...origin,
+                fromSample: 0,
+                channel: 0,
+                track: "source-mic",
+                decodeOrigin: "start",
+                clockMapId: fit.value.id,
+            });
+            const route = { seat: "mic", layout: "left-mic" } as const;
+            const proofs = [clean!, mixed!].map((sample, i) => {
+                const span = { fromSample: 500 * i, toSample: 500 * (i + 1) };
+                const input = {
+                    pcm,
+                    span,
+                    turns: [{ ...span, group: "one" }],
+                    masks: [{ ...span, kind: i === 0 ? ("speech" as const) : ("overlap" as const) }],
+                    upstream: {
+                        line: sample.source.lineKey,
+                        masks: "fixture",
+                        turns: "fixture",
+                        model: "fixture-model",
+                    },
+                };
+                const request = { input, route, sample, clock: fit.value, checkedAt: now };
+                expect(verifyLearningWindow({ ...request, route: { ...route, layout: "unknown" } }).route).toBe(
+                    "unknown"
+                );
+                expect(verifyLearningWindow({ ...request, sample: i === 0 ? mixed! : clean! }).route).toBe("unknown");
+                return verifyLearningWindow(request);
+            });
+            const options = {
+                store: fx.store,
+                project: fx.project,
+                meeting: "later",
+                model: "fixture-model",
+                owners: [{ name: "Alice Example" }, { name: "Bob Example" }],
+                policy: "verified" as const,
+                proofs,
+            };
+            const { learningSnapshot } = await import("./engine/learning/profile-view");
+            const archived = readVoiceLibrary();
+            archived.merges.push({
+                at: "2100-01-01T10:00:00Z",
+                token: "future",
+                name: "Shared Example",
+                people: [{ name: "Alice Example" }, { name: "Bob Example" }],
+            });
+            const historical = learningSnapshot({
+                ...options,
+                view: archived,
+                asOf: now,
+                journals: fx.journal.read(fx.meeting.id),
+            });
+            expect(historical.view.merges).toEqual([]);
+            expect(historical.support.profiles.map((row) => row.ids)).toEqual([[clean!.id], []]);
+            const before = readLearningSnapshot(options);
+            const prediction = voiceLabeler.meetingPredictionVoices({
+                record: fx.meeting,
+                project: fx.project,
+                scope: "project",
+                people: options.owners.map((owner) => owner.name),
+                view: before.voiceLibrary(),
+            });
+            expect(prediction.store.people["Alice Example"]?.samples.map((s) => s.fromSec)).toEqual([0]);
+            before.view.library.samples.length = 0;
+            expect(before.support.profiles.map((row) => row.ids)).toEqual([[clean!.id], []]);
+            expect(before.excluded).toContainEqual({ id: mixed!.id, reason: "mixed" });
+            expect(readLearningSnapshot({ ...options, policy: "meeting-only" }).view.library.samples).toEqual([]);
+            expect(readLearningSnapshot({ ...options, policy: "current" }).view.library.samples).toHaveLength(2);
+            expect(readLearningSnapshot({ ...options, proofs: [] }).view.library.samples).toEqual([]);
+            expect(readLearningSnapshot({ ...options, model: "other" }).view.library.samples).toEqual([]);
+            expect(
+                readLearningSnapshot({
+                    ...options,
+                    proofs: options.proofs.map((row) => ({ ...row, checkedAt: "2100-01-01T10:00:00Z" })),
+                }).view.library.samples
+            ).toEqual([]);
+            await fx.journal.revert({ meeting: fx.meeting.id, token, actor: person });
+            expect(readLearningSnapshot(options).view.library.samples).toEqual([]);
+            expect(before.voiceLibrary().library.samples.map((sample) => sample.id)).toEqual([clean!.id]);
+            expect(readVoiceLibrary().library.receipts).toHaveLength(2);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("T6 a confirmed relay labels its clip, while only the direct clean window supplies a later match", async () => {
+        const fx = await voiceAnswerFixture(undefined, [
+            speakerRange("i4", 0, { toSec: 4 }),
+            ...[5, 10].map((at, i) =>
+                speakerRange(`i${i + 5}`, at, {
+                    speaker: "Alice Example",
+                    rules: [MeetingRule.VoiceEmbedding],
+                })
+            ),
+        ]);
+        const { store, journal, project } = fx;
+        const meeting = fx.meeting.id;
+        const alice = "Alice Example";
+        const bob = "Bob Example";
+        const earlier = await fixture([], {}, { project, start: "2026-11-08T17:00:00Z" }, store);
+        const later = await fixture([], {}, { project, start: "2026-11-10T17:00:00Z" }, store);
+        const other = await fixture([], {}, { project: "separate-project" }, store);
+        const config = meetingsConfigSchema.parse({});
+        const bytes = () => [earlier, later, other].map((call) => readFileSync(store.path(call.meeting.id)));
+        const untouched = bytes();
+        try {
+            const source = await fx.opened.meeting();
+            const predict = (call: MeetingRecord) =>
+                nameByVoice({
+                    lines: [
+                        {
+                            index: 0,
+                            seat: "mic",
+                            track: "source-mic",
+                            fromSec: 20,
+                            toSec: 25,
+                            channels: [
+                                {
+                                    quality: "ready",
+                                    model: "fixture-model",
+                                    embedding: [1, 0],
+                                    fromSec: 20,
+                                    toSec: 25,
+                                    channel: 0,
+                                    track: "raw-mic",
+                                    source: {
+                                        audioPath: join(store.folder(call.id), "prediction.wav"),
+                                        size: 1,
+                                        mtimeMs: 1,
+                                    },
+                                },
+                            ],
+                        },
+                    ],
+                    attended: [alice, bob].map((name) => ({ person: name, seat: "mic", fromSec: 0, toSec: 30 })),
+                    ...config.global.speakerLabels.voice,
+                    minSamples: 1,
+                    exclusion: { ...config.global.speakerLabels.voice.exclusion, enabled: false },
+                    store: readVoiceStore(call.project!),
+                    meeting: call.id,
+                })[0]!;
+            const prior = predict(earlier.meeting);
+            expect(prior.person).toBeUndefined();
+            expect(predict(later.meeting).person).toBeUndefined();
+
+            const relayer = { kind: "agent", harness: "fixture", session: "relay" } as const;
+            const agent = await journal.apply({
+                meeting,
+                actor: relayer,
+                action: { kind: "confirm", items: ["i4"], speaker: alice },
+                reason: 'In chat: "The first clip sounds like Alice."',
+            });
+            const adopted = adoptionAction(agent.entry!, ["i4"]);
+            const row = relayedRowId(meeting, "i4", agent.entry!.token);
+            const relay = relayedActor({
+                request: {
+                    id: "relayed:fixture",
+                    status: "done",
+                    picked: [row],
+                    rows: [{ id: row, title: "First clip", quote: relayedQuote(agent.entry!) }],
+                },
+                meeting,
+                items: ["i4"],
+                earlier: agent.entry!,
+                action: adopted,
+            });
+            const adoption = await journal.apply({ meeting, action: adopted, actor: relay });
+            const relayedEntry = await fx.learn(adoption.entry!.token);
+            expect(relayedEntry).toMatchObject({ actor: { kind: "request", relayedBy: relayer }, decided: ["i4"] });
+            expect(relayedEntry.voices).toBeUndefined();
+            const { authorityAt } = await import("./engine/learning/authority");
+            const state = { asOf: now, journal: journal.read(meeting) };
+            expect(authorityAt(state)[0]?.origin).toBe("unverified");
+            const request = {
+                id: "relayed:fixture",
+                status: "done",
+                picked: [row],
+                rows: [{ id: row, title: "First clip", quote: relayedQuote(agent.entry!) }],
+            };
+            expect(authorityAt({ ...state, ratifications: new Map([[request.id, request]]) })[0]?.origin).toBe(
+                "ratified"
+            );
+            expect(
+                authorityAt({ ...state, ratifications: new Map([[request.id, { ...request, picked: [] }]]) })[0]?.origin
+            ).toBe("unverified");
+            expect(
+                correctTranscript({
+                    record: store.read(meeting)!,
+                    transcript: source.transcript,
+                    config,
+                    format: "json",
+                }).entries[0]
+            ).toMatchObject({ speaker: alice, band: "confirmed" });
+            expect(fx.embed).not.toHaveBeenCalled();
+            expect(readVoiceLibrary().library.receipts).toEqual([]);
+            expect(predict(later.meeting).person).toBeUndefined();
+
+            fx.embed.mockImplementationOnce(async (input) =>
+                (await fx.embedLines(input)).map((line) => ({
+                    ...line,
+                    channels: line.channels.map((channel) =>
+                        line.index === 2
+                            ? { ...channel, quality: "unknown" as const, reason: "overlapping speech" }
+                            : channel
+                    ),
+                }))
+            );
+            const direct = await journal.apply({
+                meeting,
+                actor: person,
+                action: { kind: "confirm", items: ["i5", "i6"] },
+            });
+            const token = direct.entry!.token;
+            const learned = await fx.learn(token);
+            const [print] = readVoiceLibrary().library.samples;
+            expect(learned.actor).toEqual(person);
+            expect(learned.decided).toEqual(["i5", "i6"]);
+            expect(learned.voices).toMatchObject([{ token, item: "i5", id: print!.id }]);
+            expect(readVoiceLibrary().library.samples).toMatchObject([
+                {
+                    owner: { name: alice },
+                    question: "i5",
+                    fromSec: 5,
+                    toSec: 10,
+                    source: { lineKey: voiceLineKeys(source)[1] },
+                },
+            ]);
+            expect(readVoiceLibrary().library.receipts).toMatchObject([
+                { kind: "learn", token, item: "i5", id: print!.id, source: print!.source },
+            ]);
+            expect(fx.item("i6")).toMatchObject({ status: "confirmed", speaker: alice });
+            expect(predict(later.meeting)).toMatchObject({ person: alice, score: 1 });
+            expect(predict(other.meeting).person).toBeUndefined();
+            expect(bytes()).toEqual(untouched);
+
+            const reopened = new DecisionJournal({ store: new MeetingStore(store.storage) });
+            await reopened.revert({ meeting, token, items: ["i5"], actor: person });
+            expect(readVoiceLibrary().library.samples).toEqual([]);
+            expect(readVoiceLibrary().library.receipts).toMatchObject([
+                { kind: "learn", id: print!.id, active: false },
+            ]);
+            expect(predict(later.meeting).person).toBeUndefined();
+            expect(predictionPrints({ project, scope: "project" }).samples).toEqual([]);
+            expect(reopened.read(meeting).find((entry) => entry.token === token)?.voices?.[0]?.id).toBe(print!.id);
+            expect(fx.item("i6")).toMatchObject({ status: "confirmed", decision: { token } });
+            expect(bytes()).toEqual(untouched);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test.each([
+        ["negative", "not Alice Example"],
+        ["uncertain", "I cannot tell whether this is Alice Example"],
+        ["mixed", "Alice Example and Bob Example"],
+    ])("T6 a speaker response with %s testimony creates no print", async (_, answer) => {
+        const fx = await voiceAnswerFixture();
+        try {
+            const meeting = fx.meeting.id;
+            const result = await fx.journal.apply({
+                meeting,
+                actor: person,
+                action: { kind: "answer", question: "i2", answer },
+            });
+            const token = result.entry!.token;
+            const reopened = new MeetingStore(fx.store.storage);
+            const journal = new DecisionJournal({ store: reopened });
+            const learned = await fx.learn(token);
+            expect(learned).toMatchObject({ token, actor: person, action: { kind: "answer", question: "i2", answer } });
+            expect(learned.voices).toBeUndefined();
+            expect(journal.read(meeting).map((entry) => entry.token)).toEqual([token]);
+            expect(fx.embed).not.toHaveBeenCalled();
+            expect(readVoiceLibrary().library).toMatchObject({ samples: [], receipts: [], rejected: [] });
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("T6 a direct correction fences vectors computed for the superseded answer", async () => {
+        const fx = await voiceAnswerFixture();
+        const { MeetingVoiceJobs } = await import("./service/voice-jobs");
+        const jobs = new MeetingVoiceJobs({ store: fx.store, notify: () => {} });
+        const computed = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        fx.embed.mockImplementationOnce(async (input) => {
+            const vectors = await fx.embedLines(input);
+            computed.resolve();
+            await resume.promise;
+            return vectors;
+        });
+        const meeting = fx.meeting.id;
+        const store = new MeetingStore(fx.store.storage);
+        const journal = new DecisionJournal({ store });
+        try {
+            const wrong = await fx.answer();
+            const oldToken = wrong.entry!.token;
+            const oldWork = jobs.discover(store.read(meeting)!, "answer-samples", oldToken);
+            expect(oldWork).toBeDefined();
+            await waitForVoiceJob(computed.promise, "vectors for the first answer");
+            expect(readVoiceLibrary().library).toMatchObject({ samples: [], receipts: [] });
+
+            const corrected = await journal.apply({
+                meeting,
+                actor: person,
+                action: { kind: "answer", question: "i2", answer: "Bob Example", replaces: oldToken },
+            });
+            const newToken = corrected.entry!.token;
+            const currentWork = jobs.discover(store.read(meeting)!, "answer-samples", newToken);
+            expect(currentWork).toBeDefined();
+            resume.resolve();
+            expect(await oldWork).toEqual([
+                {
+                    meeting,
+                    person: "Alice Example",
+                    added: 0,
+                    present: 0,
+                    skipped: { "confirmation undone or replaced": 2 },
+                },
+            ]);
+            expect(await currentWork).toEqual([{ meeting, person: "Bob Example", added: 2, present: 0, skipped: {} }]);
+
+            const { library } = readVoiceLibrary();
+            const expected = library.samples.map((sample) => ({
+                id: sample.id,
+                token: newToken,
+                item: "i2",
+                source: sample.source,
+                owner: { name: "Bob Example" },
+            }));
+            expect(library.samples).toMatchObject([
+                { meeting, question: "i2", owner: { name: "Bob Example" }, fromSec: 0, toSec: 5 },
+                { meeting, question: "i2", owner: { name: "Bob Example" }, fromSec: 5, toSec: 10 },
+            ]);
+            expect(new Set(library.samples.map((sample) => sample.id)).size).toBe(2);
+            expect(library.receipts).toMatchObject(expected.map((print) => ({ ...print, kind: "learn" })));
+            const [live, superseded] = journal.read(meeting);
+            expect(live).toMatchObject({ token: newToken, voices: expected });
+            expect(superseded).toMatchObject({ token: oldToken, revertedBy: newToken });
+            expect(superseded?.voices).toBeUndefined();
+            const { authorityAt } = await import("./engine/learning/authority");
+            const history = journal.read(meeting);
+            expect(authorityAt({ journal: history, asOf: now }).find((row) => row.item === "i2")).toMatchObject({
+                token: oldToken,
+                origin: "direct",
+                target: { answer: "Alice Example" },
+            });
+            expect(authorityAt({ journal: history, asOf: live!.at }).find((row) => row.item === "i2")).toMatchObject({
+                token: newToken,
+                parent: oldToken,
+                origin: "direct",
+                target: { answer: "Bob Example" },
+            });
+            expect(authorityAt({ journal: history, asOf: live!.at }).find((row) => row.item === "i1")).toMatchObject({
+                origin: "derived",
+                parent: newToken,
+            });
+            await expect(journal.revert({ meeting, token: oldToken, actor: person })).rejects.toThrow(
+                "nothing was reopened"
+            );
+            expect(readVoiceLibrary().library).toEqual(library);
+        } finally {
+            resume.resolve();
+            jobs.stop();
+            fx.restore();
+        }
+    });
+
+    test("T6 two joined source lines with the same words and time need an exact address to teach", async () => {
+        const open = OpenedMeeting.of.bind(OpenedMeeting);
+        const inJoinedSource = (id: string, evidence?: Record<string, unknown>) =>
+            question(id, {
+                about: "speaker",
+                fromSec: 0,
+                toSec: 0,
+                choices: ["Alice Example", "Bob Example"],
+                ...(evidence ? { evidence } : {}),
+            });
+        const fx = await voiceAnswerFixture(undefined, [
+            inJoinedSource("i4"),
+            inJoinedSource("i5", { transcriptLine: 1 }),
+        ]);
+        const { MeetingVoiceJobs } = await import("./service/voice-jobs");
+        const jobs = new MeetingVoiceJobs({ store: fx.store, notify: () => {} });
+        try {
+            const meeting = fx.meeting.id;
+            const source = await fx.opened.meeting();
+            source.transcript = ["fixture-part-a", "fixture-part-b"].map((sourceMeetingId) => ({
+                sourceMeetingId,
+                id: "same-line-id",
+                speaker: "Voice",
+                text: "We can start.",
+                startSec: 0,
+                endSec: 5,
+            }));
+            const answer = (id: string) =>
+                fx.journal.apply({
+                    meeting,
+                    actor: person,
+                    action: { kind: "answer", question: id, answer: "Bob Example", lookAlikes: "leave" },
+                });
+            const vague = await answer("i4");
+            expect(await jobs.discover(fx.store.read(meeting)!, "answer-samples", vague.entry!.token)).toMatchObject([
+                { added: 0, skipped: { "two lines start at the decision's second": 1 } },
+            ]);
+            expect(fx.embed).not.toHaveBeenCalled();
+            expect(readVoiceLibrary().library.samples).toEqual([]);
+
+            const precise = await answer("i5");
+            const token = precise.entry!.token;
+            const learn = jobs.discover(fx.store.read(meeting)!, "answer-samples", token);
+            expect(jobs.discover(fx.store.read(meeting)!, "answer-samples", token)).toBeUndefined();
+            expect(await learn).toMatchObject([{ added: 1, person: "Bob Example" }]);
+            const [sample] = readVoiceLibrary().library.samples;
+            const address = '["entry-v1","fixture-part-b","same-line-id"]';
+            expect(sample).toMatchObject({
+                owner: { name: "Bob Example" },
+                question: "i5",
+                fromSec: 0,
+                toSec: 5,
+                source: { rootMeeting: meeting, lineKey: address },
+            });
+            const reopened = new DecisionJournal({ store: new MeetingStore(fx.store.storage) });
+            expect(reopened.read(meeting, { item: "i5" })).toMatchObject([
+                { token, voices: [{ id: sample!.id, token, item: "i5", source: { lineKey: address } }] },
+            ]);
+            expect(readVoiceLibrary().library.receipts).toMatchObject([
+                { kind: "learn", token, item: "i5", id: sample!.id },
+            ]);
+            expect(reopened.read(meeting, { item: "i4" })[0]?.voices).toBeUndefined();
+
+            const { duplicateMeeting } = await import("./duplicate");
+            const { id: copy } = await duplicateMeeting({ store: fx.store, ref: meeting, withoutItems: true });
+            const copyRecord = await fx.store.update(
+                copy,
+                { command: "fixture", change: "address the same source line" },
+                (record) => {
+                    record.items = meetingRecord("fixture", {
+                        items: [inJoinedSource("i5", { transcriptLine: 1 })],
+                    }).items;
+                }
+            );
+            const copyOpened = open(fx.store, copyRecord);
+            const spies = [
+                spyOn(copyOpened, "meeting").mockResolvedValue(source),
+                spyOn(copyOpened, "energy").mockResolvedValue(await fx.opened.energy()),
+                spyOn(copyOpened, "evidence").mockResolvedValue(await fx.opened.evidence()),
+                spyOn(copyOpened, "sound").mockResolvedValue(await fx.opened.sound()),
+            ];
+            const chooseOpened = spyOn(OpenedMeeting, "of").mockImplementation((_store, record) => {
+                if (record.id === copy) {
+                    return copyOpened;
+                }
+                if (record.id === meeting) {
+                    return fx.opened;
+                }
+                throw new Error(`Unexpected source ${record.id} in test fixture`);
+            });
+            try {
+                const copied = await reopened.apply({
+                    meeting: copy,
+                    actor: person,
+                    action: { kind: "answer", question: "i5", answer: "Bob Example", lookAlikes: "leave" },
+                });
+                expect(await jobs.discover(fx.store.read(copy)!, "answer-samples", copied.entry!.token)).toMatchObject([
+                    { added: 0, present: 1 },
+                ]);
+                expect(readVoiceLibrary().library.samples).toEqual([sample!]);
+                expect(reopened.read(copy, { item: "i5" })[0]?.voices).toBeUndefined();
+                await reopened.revert({ meeting: copy, token: copied.entry!.token, actor: person });
+                expect(readVoiceLibrary().library.samples).toEqual([sample!]);
+                expect(fx.store.read(meeting)?.items.find((item) => item.id === "i5")?.decision?.token).toBe(token);
+            } finally {
+                chooseOpened.mockRestore();
+                for (const spy of spies.reverse()) {
+                    spy.mockRestore();
+                }
+            }
+        } finally {
+            jobs.stop();
+            fx.restore();
+        }
+    });
 
     test.each([
         "partial Undo",
@@ -1376,9 +2043,11 @@ describe("speaker answers and their project voice prints", () => {
 
     test("a failed record save rolls the samples and journal back together", async () => {
         const fx = await voiceAnswerFixture();
+        const path = fx.store.path(fx.meeting.id);
+        const before = readFileSync(path);
         const write = atomicFile.atomicWriteFileSync;
         const fail = spyOn(atomicFile, "atomicWriteFileSync").mockImplementation((file, data, options) => {
-            if (file === fx.store.path(fx.meeting.id)) {
+            if (file === path) {
                 throw new Error("fixture save refused");
             }
             return write(file, data, options);
@@ -1387,6 +2056,9 @@ describe("speaker answers and their project voice prints", () => {
             await expect(fx.answer()).rejects.toThrow("fixture save refused");
             expect(fx.embed).not.toHaveBeenCalled();
             expect(readVoiceStore(fx.project).people).toEqual({});
+            expect(readVoiceLibrary().library).toMatchObject({ samples: [], receipts: [] });
+            expect(readFileSync(path)).toEqual(before);
+            expect(fx.events()).toEqual([]);
             expect(
                 new DecisionJournal({ store: new MeetingStore(fx.store.storage), ledger: () => {} }).read(fx.meeting.id)
             ).toEqual([]);

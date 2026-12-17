@@ -141,6 +141,19 @@ describe("ModelResolver", () => {
         });
     });
 
+    it("resolves exact OpenAI family aliases independently of list order", () => {
+        const models = ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.1-sol", "gpt-6.2-sol"].map((id) => ({
+            id,
+            name: id,
+            provider: "openai",
+            capabilities: ["chat"],
+            contextWindow: 1_050_000,
+        }));
+        expect(resolveModel("astra", models).model?.id).toBe("gpt-6.3-astra");
+        expect(resolveModel("sol", models).model?.id).toBe("gpt-6.2-sol");
+        expect(resolveModel("astra", models.slice(0, 2)).model).toBeNull();
+    });
+
     describe("resolveModel() with exact model ID", () => {
         it("finds exact match by ID", () => {
             const result = resolveModel("claude-sonnet-4-6", MOCK_MODELS);

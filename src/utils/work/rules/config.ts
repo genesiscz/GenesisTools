@@ -2,9 +2,11 @@
  * The shapes of the work rules: the machine file `~/.genesis-tools/work/config.json` and the `work` section of a
  * repository's `genesis-tools.config.json`. A shape on disk changes only through a migration of this file.
  */
+import { PATH_KINDS, PATH_OPENER_IDS } from "@genesiscz/utils/app-links/path-links";
 import { z } from "zod";
 import { FIELD_NAMES } from "../model/item";
 import { ITEM_TYPES, type ItemType, ROLES, type Role, SEVERITIES, type Severity } from "../model/vocab";
+import { REMINDER_LIMITS, TRIGGER_BATTERY_MODES, TRIGGER_MINUTES } from "../triggers/types";
 
 export const WORK_CONFIG_VERSION = 2;
 export const REPO_WORK_VERSION = 1;
@@ -33,6 +35,7 @@ export const NOTIFY_ACTIONS = [
     "spotted",
     "accepted",
     "claimed",
+    "fixed",
     "finished",
     "reopened",
     "reopen-undelivered",
@@ -40,6 +43,11 @@ export const NOTIFY_ACTIONS = [
     "commented",
     "sync-held",
     "sync-failed",
+    // Last: the generated Swift enum numbers its cases by position.
+    "triggered",
+    // Reminders (w_q6oyrv10, w_uaw57n2p), appended after triggered for the same reason.
+    "due",
+    "wait-nudge",
 ] as const;
 export type NotifyAction = (typeof NOTIFY_ACTIONS)[number];
 export const NOTIFY_LEVELS = ["off", "list", "inbox", "banner"] as const;
@@ -91,9 +99,49 @@ export const projectRulesSchema = z.object({
 
 const surfaceRulesSchema = projectRulesSchema.pick({ notify: true }).strict();
 
+const triggerMinutesSchema = z.number().int().min(TRIGGER_MINUTES.min).max(TRIGGER_MINUTES.max);
+
+/** How often this Mac polls the triggers of its work items; each key falls back to DEFAULT_TRIGGER_SETTINGS. */
+export const triggerSettingsSchema = z.object({
+    everyMinutes: triggerMinutesSchema.optional(),
+    onBattery: z.enum(TRIGGER_BATTERY_MODES).optional(),
+    batteryEveryMinutes: triggerMinutesSchema.optional(),
+});
+
+/** The reminders this Mac tells (w_q6oyrv10, w_uaw57n2p), one key per reminder; a missing key takes its default. */
+export const reminderSettingsSchema = z.object({
+    due: z
+        .object({
+            enabled: z.boolean().optional(),
+            hour: z.number().int().min(REMINDER_LIMITS.hour.min).max(REMINDER_LIMITS.hour.max).optional(),
+        })
+        .optional(),
+    wait: z
+        .object({
+            enabled: z.boolean().optional(),
+            afterDays: z
+                .number()
+                .int()
+                .min(REMINDER_LIMITS.afterDays.min)
+                .max(REMINDER_LIMITS.afterDays.max)
+                .optional(),
+        })
+        .optional(),
+});
+
 export const workConfigFileSchema = z.object({
     version: z.literal(WORK_CONFIG_VERSION),
-    machine: z.object({ prefix: z.string().optional() }).optional(),
+    machine: z
+        .object({
+            prefix: z.string().optional(),
+            triggers: triggerSettingsSchema.optional(),
+            reminders: reminderSettingsSchema.optional(),
+            /** How a link to a thing of this Mac opens. `paths`: the opener of each kind of path (a note, source, a folder, another file). */
+            links: z
+                .object({ paths: z.partialRecord(z.enum(PATH_KINDS), z.enum(PATH_OPENER_IDS)).optional() })
+                .optional(),
+        })
+        .optional(),
     global: z.object({ rules: projectRulesSchema.optional() }).optional(),
     projects: z
         .record(

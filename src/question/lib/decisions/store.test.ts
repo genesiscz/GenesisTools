@@ -722,6 +722,30 @@ describe("decision store", () => {
         expect(decisionQuestion(`Decide: ${"x".repeat(300)}?`)).toHaveLength(200);
     });
 
+    test("a label that ends in ? is not an ask: a bold-only line, a heading, a table row", () => {
+        const answered = [
+            "**Are the numbers right?**",
+            "- [70%] They agree with my own earlier count.",
+            "- So I asked the stats agent to write down how each number is defined, before any decision.",
+        ].join("\n");
+        expect(decisionQuestion(answered)).toBeNull();
+        expect(decisionQuestion("**Which store?**:\n- sqlite, as decided earlier.")).toBeNull();
+        expect(decisionQuestion("## Which store wins?\nsqlite, the decision from last week.")).toBeNull();
+        expect(decisionQuestion("| Option | Why? |\n| a | decided earlier |")).toBeNull();
+
+        // A real ask below the same label still fires, and a `❓` line counts even when bold.
+        expect(decisionQuestion(`${answered}\n\nShould I keep the cache?`)).toBe("Should I keep the cache?");
+        expect(decisionQuestion("**❓ DECISION 7: Which store?**")).toBe("**❓ DECISION 7: Which store?**");
+
+        // A label the reply ends on is the ask itself: nothing under it answers it.
+        expect(decisionQuestion("Two ways to go.\n\n**Should I proceed with this decision?**")).toBe(
+            "**Should I proceed with this decision?**"
+        );
+        expect(decisionQuestion("Both are ready.\n\n## Which store should I choose?\n")).toBe(
+            "## Which store should I choose?"
+        );
+    });
+
     test("the question nudge is off, allows a turn that logged a decision, warns, or blocks", () => {
         const question = "Should I keep the cache?";
 

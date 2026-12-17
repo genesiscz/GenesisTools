@@ -8,7 +8,7 @@ import { type LiveAgentSurface, tmuxPaneStillShown, ttyName } from "@genesiscz/u
 import { type SurfaceKeyPress, writeSurfaceInput } from "@genesiscz/utils/cmux/surface-input";
 import { cmuxDidNotAnswer, type ReadCmuxTreeOptions, readCmuxTree } from "@genesiscz/utils/cmux/tree-read";
 import { logger } from "@genesiscz/utils/logger";
-import { runsAgent } from "@genesiscz/utils/process/classify";
+import { isAgentProcess, runsAgent } from "@genesiscz/utils/process/classify";
 import { type ProcessEntry, processesOnTty } from "@genesiscz/utils/process/processes";
 import { isShellProgram } from "@genesiscz/utils/shell/programs";
 import { listTmuxClients, listTmuxPanes } from "@genesiscz/utils/tmux/sessions";
@@ -38,6 +38,7 @@ export type SessionInputRefusal =
     | "tmux-hidden"
     | "dialog-open"
     | "draft-present"
+    | "changed"
     | "timeout";
 
 export type SessionInputOutcome =
@@ -76,6 +77,11 @@ export interface SessionInput {
      * `--force`. The tty and tmux guards still apply.
      */
     force?: boolean;
+    /**
+     * The last check, after every guard and right before the write: a dialog answer reads the screen again here, so a
+     * dialog that changed since it was shown gets no key. A refusal (`changed`) sends nothing.
+     */
+    expect?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
     /**
      * Only a surface the hook journal recorded for this session. A surface the locator matched to the session by a
      * unique tab title is skipped, because another session can share that topic: a caller that must not guess
@@ -130,7 +136,8 @@ export function agentsOnTtyNow(tty: string): AccountProviderAlias[] {
 /**
  * One entry per agent session among the processes of one tty. An agent process counts once with the processes that
  * start it: a wrapper (`tools claude resume`) or a launcher of the same agent (Codex's npm script and its native
- * binary) above it, through any process that is not a shell. An agent started from a shell is a session of its own,
+ * binary) above it, through any process that is not a shell, and through the one shell such a launcher starts to run
+ * the agent (`tools claude run` → `zsh -ic exec ccc …` → `claude`). An agent started from any other shell is a session of its own,
  * even when that shell belongs to another agent: a worker started from a Claude tool shell inside another Claude
  * session's tab is the second `claude` here, and input meant for one of them could reach the other.
  */
@@ -156,7 +163,17 @@ export function agentSessionsOf(processes: readonly ProcessEntry[]): AccountProv
             }
 
             if (isShellProgram(parent.command ?? parent.name)) {
-                return false;
+                // The shell that a launcher of this agent started to run it belongs to the launcher's session:
+                // `tools claude run` starts the person's shell function through `zsh -ic exec ccc …`, and a function
+                // leaves that zsh in place between the launcher and the agent. A shell under the agent itself is a
+                // tool shell, and what it starts is another session.
+                const above = byPid.get(parent.ppid);
+
+                return (
+                    above !== undefined &&
+                    agentOf.get(above.pid) === agent &&
+                    !isAgentProcess(above.command ?? "", agent)
+                );
             }
 
             seen.add(parent.pid);
@@ -311,6 +328,14 @@ export async function sendToSession(input: SessionInput, deps: SessionInputDeps 
             if (!again.ok) {
                 return refusal(input, "tmux-hidden", `nothing was sent to ${ref}: ${again.reason}`);
             }
+        }
+    }
+
+    if (input.expect) {
+        const still = await input.expect();
+
+        if (!still.ok) {
+            return refusal(input, "changed", `nothing was sent to ${ref}: ${still.reason}`);
         }
     }
 

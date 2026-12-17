@@ -104,7 +104,7 @@ export async function noteStop(host: Host, input: unknown): Promise<void> {
     }
 
     stall = { sentence, at: Date.now() };
-    host.redraw();
+    host.redraw("stall");
     await logMod(host, "stall", { event: "stall", sentence });
 }
 
@@ -116,7 +116,7 @@ export function clearStall(host: Host, why: string): void {
 
     const held = stall;
     stall = undefined;
-    host.redraw();
+    host.redraw("stall");
     void logMod(host, "stall", { event: "cleared", why, sentence: held.sentence, afterMs: Date.now() - held.at });
 }
 
@@ -134,7 +134,7 @@ export async function pressStall(host: Host, how: "continue" | "auto" | "dismiss
     }
 
     stall = undefined;
-    host.redraw();
+    host.redraw("stall");
     await logMod(host, "stall", { event: how, sentence: held.sentence, afterMs: Date.now() - held.at });
 
     if (how !== "dismiss") {

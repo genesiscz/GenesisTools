@@ -35,7 +35,8 @@ export interface CloseReport {
     tmuxSession: string | null;
     dryRun: boolean;
     steps: CloseSteps;
-    outcome: "closed" | "refused" | "partial" | "planned";
+    /** `quit`: the agent was asked to quit and its tab stays open (`keepOpen`, a restart). */
+    outcome: "closed" | "refused" | "partial" | "planned" | "quit";
     reason: CloseReason | null;
     /** Text for a human: why it refused, or what stays behind (a tmux session). */
     notes: string[];
@@ -155,11 +156,12 @@ function sameTty(left: string | null | undefined, right: string | null | undefin
 }
 
 /**
- * Why the agent's tmux pane is no longer the one the exit command may be typed into, or null when it is. The pane
- * must still belong to the session; for an adopted session it must also still run on the tty adoption saw. tmux
- * pane ids are reused after a tmux server restart, and the cmux surface UUID cannot tell (the client surface stays).
+ * Why the agent's tmux pane is no longer the one anything may be typed into (the exit command, a restart's keys), or
+ * null when it is. The pane must still belong to the session; for an adopted session it must also still run on the
+ * tty adoption saw. tmux pane ids are reused after a tmux server restart, and the cmux surface UUID cannot tell (the
+ * client surface stays).
  */
-async function tmuxPaneProblem(
+export async function tmuxPaneProblem(
     record: CloseSubject,
     io: Pick<SessionCloseIO, "tmuxPanes">
 ): Promise<{ reason: CloseReason; note: string } | null> {
@@ -182,7 +184,7 @@ async function tmuxPaneProblem(
     if (!pane || ttyMoved) {
         return {
             reason: "workspace-moved",
-            note: `tmux pane ${record.tmuxPane} is ${pane ? "now another terminal" : "no longer in"} ${record.tmuxSession}, so the exit command has no safe target`,
+            note: `tmux pane ${record.tmuxPane} is ${pane ? "now another terminal" : "no longer in"} ${record.tmuxSession}, so nothing is typed into it`,
         };
     }
 
@@ -194,7 +196,7 @@ async function tmuxPaneProblem(
  * recorded to compare). A tmux server restart can bring back a session with the same name and pane id; its
  * creation time differs. That is proof of another session, never a judgement call, so `--force` never skips it.
  */
-async function tmuxGenerationProblem(
+export async function tmuxGenerationProblem(
     record: CloseSubject,
     io: Pick<SessionCloseIO, "tmuxPanes">
 ): Promise<{ reason: CloseReason; note: string } | null> {
@@ -310,7 +312,8 @@ export interface SessionCloseIO {
 }
 
 export type TurnLookup =
-    | { kind: "read"; sessionId: string; state: string }
+    /** `error`: what the newest turn ended with instead of its work (a usage limit), else null. */
+    | { kind: "read"; sessionId: string; state: string; error: string | null }
     | { kind: "unreadable"; sessionId: string | null; detail: string };
 
 /**
@@ -321,7 +324,7 @@ export async function readTurnLookup<Agent extends string>(input: {
     sessionId: string;
     agent: Agent;
     transcriptOf: (sessionId: string, agent: Agent) => Promise<{ filePath: string }>;
-    stateOf: (agent: Agent, filePath: string) => { state: string } | null;
+    stateOf: (agent: Agent, filePath: string) => { state: string; turnError: string | null } | null;
 }): Promise<TurnLookup> {
     const { sessionId, agent } = input;
     let filePath: string;
@@ -335,7 +338,7 @@ export async function readTurnLookup<Agent extends string>(input: {
     try {
         const snapshot = input.stateOf(agent, filePath);
         return snapshot
-            ? { kind: "read", sessionId, state: snapshot.state }
+            ? { kind: "read", sessionId, state: snapshot.state, error: snapshot.turnError }
             : { kind: "unreadable", sessionId, detail: `the transcript ${filePath} gives no turn state` };
     } catch (error) {
         return {
@@ -352,6 +355,10 @@ function errorText(error: unknown): string {
 
 export interface CloseOptions {
     force?: boolean;
+    /** An unfinished turn may be quit (`agents restart` after the person accepted it); unlike `force`, every identity check still runs. */
+    allowUnfinishedTurn?: boolean;
+    /** Quit the agent and leave its workspace and surface open: `agents restart` resumes the session in that tab. */
+    keepOpen?: boolean;
     killTmux?: boolean;
     dryRun?: boolean;
     graceMs: number;
@@ -661,7 +668,9 @@ async function closeTarget(input: {
             report.notes.push("no agent session is recorded for this surface; the turn state is unknown");
         }
 
-        if (turn?.kind === "unreadable" && !options.force) {
+        const mayCutTurn = options.force === true || options.allowUnfinishedTurn === true;
+
+        if (turn?.kind === "unreadable" && !mayCutTurn) {
             return refuse(
                 "turn-running",
                 `the ${record.agent} turn state could not be read (${turn.detail}), so a running turn cannot be ruled out; retry, or pass --force`
@@ -670,7 +679,7 @@ async function closeTarget(input: {
 
         // STALLED is an unfinished turn that wrote nothing for a while: a long tool call looks the same, so it
         // is refused like RUNNING. Only --force quits an agent mid-turn.
-        if (turn?.kind === "read" && (turn.state === "RUNNING" || turn.state === "STALLED") && !options.force) {
+        if (turn?.kind === "read" && (turn.state === "RUNNING" || turn.state === "STALLED") && !mayCutTurn) {
             const how =
                 turn.state === "STALLED" ? "has not finished (stalled, possibly a long tool call)" : "is still running";
             return refuse(
@@ -683,11 +692,13 @@ async function closeTarget(input: {
     if (options.dryRun) {
         report.outcome = "planned";
         report.notes.push(
-            adopted && record
-                ? `would quit the agent and close its surface ${record.surface} (the workspace stays)`
-                : listed
-                  ? `would quit the agent and close ${report.workspace}`
-                  : `${report.workspace} is already gone`
+            options.keepOpen && record
+                ? `would quit the agent in ${record.surface} and leave the tab open`
+                : adopted && record
+                  ? `would quit the agent and close its surface ${record.surface} (the workspace stays)`
+                  : listed
+                    ? `would quit the agent and close ${report.workspace}`
+                    : `${report.workspace} is already gone`
         );
         return report;
     }
@@ -721,6 +732,12 @@ async function closeTarget(input: {
         }
     } else if (record) {
         report.steps.agentExited = true;
+    }
+
+    // A restart stops here: the agent quit, or under --force was asked to, and nothing is closed.
+    if (options.keepOpen) {
+        report.outcome = "quit";
+        return report;
     }
 
     if ((adopted && record) || listed) {

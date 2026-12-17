@@ -1,5 +1,6 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { json2md } from "@genesiscz/utils/json2md";
+import { escapeInline, escapeUrl } from "@genesiscz/utils/json2md/escape";
 import {
     type MeetingsPolishedConfig,
     POLISHED_SECTIONS,
@@ -12,6 +13,7 @@ import {
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { formatClock, parseClock } from "@genesiscz/utils/transcribe/render";
 import { DEFAULT_LISTEN_BELOW } from "../questions";
+import type { AutomaticCitation, AutomaticClaim, AutomaticPassage, AutomaticPolishInput } from "./automatic";
 import type { QuestionRow, SpeakerRow, TermRow } from "./rows";
 import { fillPhrase, type PartTimes, percentText, playTime, renderTimes, tokenizeBareTimes } from "./tokens";
 
@@ -533,4 +535,106 @@ function questionsSection(input: {
     }
 
     return blocks.join("\n\n");
+}
+
+function automaticText(value: string): string {
+    return escapeInline(value.trim().replace(/\s+/gu, " "));
+}
+
+function automaticReference(citation: AutomaticCitation, link: boolean): string {
+    const clock = citation.startSec === null ? "time unavailable" : formatClock(citation.startSec);
+    const label = automaticText(`${citation.sourceId}#L${citation.line}@${clock}`);
+    return link ? `[${label}](#transcript-line-${citation.line})` : label;
+}
+
+function automaticRow(claim: AutomaticClaim): string {
+    const quote = automaticText(claim.quote);
+    const link = claim.citation && automaticReference(claim.citation, true);
+    switch (claim.kind) {
+        case "question": {
+            const interval = `${formatClock(claim.fromSec)}–${formatClock(claim.toSec)}`;
+            return `- ${quote} (question ${automaticText(claim.itemId)}, ${link ?? interval})`;
+        }
+        case "action": {
+            const owner = claim.owner === null ? "unassigned" : automaticText(claim.owner);
+            return `- ${quote} (**Owner** ${owner} · **Due** ${claim.due ?? "unassigned"} · ${link})`;
+        }
+        case "glossary": {
+            const meaning = claim.meaning ? ` — ${automaticText(claim.meaning)}` : "";
+            return `- **${automaticText(claim.term)}**${meaning} (${link}, recorded correction ${automaticText(claim.itemId)})`;
+        }
+        default:
+            return `- ${quote} (${link})`;
+    }
+}
+
+/** Portable Markdown with an in-document address and optional playback at each corrected line. */
+export function renderAutomaticPolished(options: {
+    input: AutomaticPolishInput;
+    passages: readonly AutomaticPassage[];
+    claims: readonly AutomaticClaim[];
+    reasons: readonly string[];
+    coverage?: string;
+}): string {
+    const { input, passages, claims, reasons } = options;
+    const { record, transcript, playLink } = input;
+    const unavailable = transcript.state === "unavailable";
+    const lines = [`# ${automaticText(record.title || "Untitled meeting")}`, ""];
+    if (record.project) {
+        lines.push(`**Project** ${automaticText(record.project)}`, "");
+    }
+    const participants = [
+        ...new Set(record.participants.filter(({ from }) => from.length > 0).map(({ name }) => name)),
+    ];
+    if (participants.length > 0) {
+        lines.push(`**Participants listed on the record** ${participants.map(automaticText).join(", ")}`, "");
+    }
+    if (reasons.length > 0) {
+        lines.push("**Partial document**", "", ...reasons.map((reason) => `- ${automaticText(reason)}`), "");
+    }
+
+    if (options.coverage) {
+        lines.push(options.coverage, "");
+    }
+
+    const section = (title: string, kinds: readonly AutomaticClaim["kind"][], empty: string) => {
+        const rows = claims.filter(({ kind }) => kinds.includes(kind)).map(automaticRow);
+        lines.push(
+            `## ${title}`,
+            "",
+            ...(rows.length > 0 ? rows : [unavailable ? "Transcript evidence is unavailable." : empty]),
+            ""
+        );
+    };
+    section("Summary", ["summary"], "No substantive excerpts were identified in the available transcript.");
+    section("Decisions", ["decision"], "No explicit decision was identified in the available transcript.");
+    section("Action items", ["action"], "No explicit commitment was identified in the available transcript.");
+    if (claims.some(({ kind }) => kind === "suggestion")) {
+        section("Suggestions", ["suggestion"], "No suggestions were identified.");
+    }
+    if (claims.some(({ kind }) => kind === "glossary")) {
+        section("Glossary", ["glossary"], "No approved terms were cited.");
+    }
+    if (claims.some(({ kind }) => kind === "uncertainty" || kind === "question")) {
+        section("Uncertainties", ["uncertainty", "question"], "No open questions were identified.");
+    }
+    lines.push("## Transcript", "");
+    if (passages.length === 0) {
+        lines.push(unavailable ? "Transcript evidence is unavailable." : "The source contains no transcript lines.");
+    }
+    for (const { citation, speaker, text, supported } of passages) {
+        const url = citation.startSec === null ? null : playLink?.(citation.startSec);
+        const playback =
+            url && /^(?:https?|genesis-tools):\/\//i.test(url)
+                ? ` · [Play ${formatClock(citation.startSec!)}](${escapeUrl(url)})`
+                : "";
+        lines.push(
+            `<a id="transcript-line-${citation.line}"></a>`,
+            `**${automaticText(speaker)}**${supported ? " · automatic" : ""} · ${automaticReference(citation, false)}${playback}`,
+            "",
+            escapeInline(text),
+            ""
+        );
+    }
+    return `${lines.join("\n").trimEnd()}\n`;
 }

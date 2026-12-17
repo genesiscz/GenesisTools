@@ -17,12 +17,18 @@ import {
 } from "@genesiscz/utils/rm";
 import { RECORDING_MANIFEST } from "@genesiscz/utils/screen-recorder/library";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { frameFiles, OCR_FILE, ocrTextFiles } from "./frame-index";
 
 const { log } = logger.scoped("meetings-retention");
 
 const DAY_MS = 86_400_000;
-/** The capture `capture.retentionDays` removes from a meeting folder, and dates by. The record and its items stay. */
+/** What dates a meeting's capture: its pictures, the frame list and the screen text. */
 const CAPTURE_PATHS = ["frames", "frames.jsonl", "ocr.jsonl"] as const;
+/**
+ * What `capture.retentionDays` removes of them: the pictures. The frame list and the screen text are small and are
+ * what a search reads, so they stay with the record and its items.
+ */
+const PICTURE_PATHS = ["frames"] as const;
 /**
  * The recorded sound: kept for ever, unless `capture.audioRetentionDays` is set (`audioDays`); then it goes that many
  * days after its own newest file. The source's own recording (`source-audio/`) is never a capture.
@@ -51,6 +57,8 @@ export interface PruneResult {
     plans: PrunePlan[];
     /** The trash batch the paths went into, or null when nothing moved. */
     batch: string | null;
+    /** The planned paths still on disk after the pass: the `tools rm` rules move them only with the owner's approval. */
+    left: string[];
 }
 
 /** Moves paths into the GenesisTools trash (`tools rm restore <batch>` brings them back). Returns the batch id. */
@@ -121,16 +129,16 @@ function newestMtime(paths: string[]): number {
 
 /** How long each part of a meeting's capture is kept. */
 export interface RetentionDays {
-    /** The frames, OCR and editor files (`capture.retentionDays`). */
+    /** The pictures (`frames/`) and the editor files made from them (`capture.retentionDays`). */
     days: number;
     /** The recorded sound (`capture.audioRetentionDays`); unset keeps it for ever. */
     audioDays?: number;
 }
 
 /**
- * The meetings whose frames and OCR are older than `days`: their newest capture file changed before the cut-off.
- * Each plan also takes the editor files made from that capture, and the recorded sound when `audioDays` is set and
- * its newest file is older than that.
+ * The meetings whose pictures are older than `days`: their newest capture file (a frame, the frame list or the screen
+ * text) changed before the cut-off. Each plan takes the pictures and the editor files made from them, never the frame
+ * list or the screen text, and the recorded sound when `audioDays` is set and its newest file is older than that.
  * `skip` is the meeting a recorder is recording now.
  */
 export function capturesToPrune(
@@ -152,8 +160,10 @@ export function capturesToPrune(
 
         const folder = store.folder(entry.name);
         const captured = CAPTURE_PATHS.map((name) => join(folder, name)).filter((path) => existsSync(path));
+        const pictures = PICTURE_PATHS.map((name) => join(folder, name)).filter((path) => existsSync(path));
         const derived = DERIVED_PATHS.map((name) => join(folder, name)).filter((path) => existsSync(path));
-        const dated = captured.length > 0 ? captured : derived;
+        // The frame list and the screen text stay for ever, so they date a meeting only while its pictures are there.
+        const dated = pictures.length > 0 ? captured : derived;
         const sound =
             soundCutoff === undefined
                 ? []
@@ -164,7 +174,7 @@ export function capturesToPrune(
             const newest = newestMtime(dated);
 
             if (newest < cutoff) {
-                due.push({ newest, paths: [...captured, ...derived] });
+                due.push({ newest, paths: [...picturesWithText(folder, pictures), ...derived] });
             }
         }
 
@@ -188,6 +198,29 @@ export function capturesToPrune(
     return plans;
 }
 
+/**
+ * The pictures a plan may take: the frames folder when every frame in it has its OCR text, else only the frames that
+ * have it. A frame whose read failed or found nothing keeps its picture: it is all there is of it.
+ */
+function picturesWithText(folder: string, pictures: string[]): string[] {
+    const framesDir = join(folder, "frames");
+
+    if (!pictures.includes(framesDir)) {
+        return pictures;
+    }
+
+    const withText = ocrTextFiles(join(folder, OCR_FILE));
+    const frames = frameFiles(namesOrEmpty(framesDir));
+    const read = frames.filter((name) => withText.has(`frames/${name}`));
+
+    if (read.length === frames.length) {
+        return pictures;
+    }
+
+    log.info({ folder, kept: frames.length - read.length }, "frames without OCR text keep their pictures");
+    return [...pictures.filter((path) => path !== framesDir), ...read.map((name) => join(framesDir, name))];
+}
+
 /** The repository's delete helper: the `tools rm` rules and trash, never a plain unlink. A path the rules deny stays. */
 export const trashWithRm: TrashPaths = (paths) => {
     const config = loadRmConfig();
@@ -209,7 +242,10 @@ export const trashWithRm: TrashPaths = (paths) => {
     return batch?.id ?? null;
 };
 
-/** Moves the frames, OCR and editor files of every meeting past `days`, and its sound past `audioDays`, into the trash. */
+/**
+ * Moves the pictures and editor files of every meeting past `days`, and its sound past `audioDays`, into the trash.
+ * `left` names what the trash did not take, and a warning says so: a pass that moves nothing must not read as done.
+ */
 export function pruneCaptures(
     store: MeetingStore,
     options: RetentionDays & { now?: number; skip?: string; trash?: TrashPaths }
@@ -222,16 +258,28 @@ export function pruneCaptures(
     });
 
     if (plans.length === 0) {
-        return { plans, batch: null };
+        return { plans, batch: null, left: [] };
     }
 
-    const batch = (options.trash ?? trashWithRm)(plans.flatMap((plan) => plan.paths));
-    log.info(
-        { meetings: plans.map((plan) => plan.meetingId), batch, days: options.days, audioDays: options.audioDays },
-        "old captures moved to the trash"
-    );
+    const paths = plans.flatMap((plan) => plan.paths);
+    const batch = (options.trash ?? trashWithRm)(paths);
+    const left = paths.filter((path) => existsSync(path));
 
-    return { plans, batch };
+    if (batch !== null) {
+        log.info(
+            { meetings: plans.map((plan) => plan.meetingId), batch, days: options.days, audioDays: options.audioDays },
+            "old captures moved to the trash"
+        );
+    }
+
+    if (left.length > 0) {
+        log.warn(
+            { left: left.length, sample: left.slice(0, 3), meetings: plans.length, days: options.days },
+            "capture retention left paths in place: the tools rm rules move them only with the owner's approval (tools rm -n <path> names the rule)"
+        );
+    }
+
+    return { plans, batch, left };
 }
 
 function lastPassAt(store: MeetingStore): number {
@@ -261,7 +309,7 @@ export function pruneCapturesDaily(
     const result = pruneCaptures(store, { ...options, now });
     atomicWriteFileSync(
         join(store.root, RETENTION_STAMP_FILE),
-        `${SafeJSON.stringify({ at: new Date(now).toISOString(), meetings: result.plans.length, batch: result.batch })}\n`
+        `${SafeJSON.stringify({ at: new Date(now).toISOString(), meetings: result.plans.length, batch: result.batch, left: result.left.length })}\n`
     );
 
     return result;

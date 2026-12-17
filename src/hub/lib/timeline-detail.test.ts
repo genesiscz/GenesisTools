@@ -327,7 +327,7 @@ beforeAll(async () => {
 function deps(overrides: Partial<TimelineDetailDeps> = {}): TimelineDetailDeps {
     return {
         git: (args, cwd) => git(args, cwd),
-        transcript: async () => ({ resolved: RESOLVED, turns: TURNS }),
+        transcript: async () => ({ resolved: RESOLVED, turns: TURNS.map((turn, index) => ({ turn, index })) }),
         changes: () => CHANGES,
         subagents: () => SUBAGENTS,
         prs: async () => [pr(scratch.root)],
@@ -507,6 +507,24 @@ describe("timeline detail: session", () => {
             { path: "/tmp/scratch.md", via: "write", edits: 1, agents: 1 },
         ]);
         expect(detail.subagents.map((agent) => agent.id)).toEqual(["agent-1"]);
+    });
+
+    test("a session whose turn index is still being built says so and is not cached", async () => {
+        const storage = await scratchStorage();
+        const pending = deps({ transcript: async () => ({ resolved: RESOLVED, turns: [], pending: true }) });
+        const ask = () =>
+            timelineDetail({
+                request: { kind: "session", id: "s-alpha", since: SINCE, until: NOW },
+                deps: pending,
+                storage,
+                now: NOW,
+            });
+        const first = (await ask()) as SessionDetail & { cached: boolean };
+        expect(first).toMatchObject({ turns: 0, turnsPending: true, cached: false });
+        expect(first.warnings).toEqual([
+            "turns: this large session's turn index is still being built; open the detail again in a moment",
+        ]);
+        expect(((await ask()) as SessionDetail & { cached: boolean }).cached).toBe(false);
     });
 
     test("a session without a readable transcript for its changes still answers", async () => {

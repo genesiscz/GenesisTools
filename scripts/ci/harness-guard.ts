@@ -323,8 +323,24 @@ export function updateAllowlist(
     return merged;
 }
 
-function trackedFiles(repoRoot: string): string[] {
-    const proc = spawnWithDeadline(["git", "ls-files", "-z", "--", "src", "scripts", "plugins"], { cwd: repoRoot });
+/**
+ * A pushed commit to scan instead of the disk (lint-rules `--tip`, the pre-push hook): its tree lists the files, and a
+ * file whose disk copy differs from it is read from the commit, so a fix left uncommitted does not pass the push.
+ */
+export interface PushedTip {
+    tip: string;
+    /** The files whose disk copy differs from `tip`. */
+    differing: ReadonlySet<string>;
+}
+
+function trackedFiles(repoRoot: string, tip?: string): string[] {
+    const scope = ["--", "src", "scripts", "plugins"];
+    const proc = spawnWithDeadline(
+        tip === undefined
+            ? ["git", "ls-files", "-z", ...scope]
+            : ["git", "ls-tree", "-r", "-z", "--name-only", tip, ...scope],
+        { cwd: repoRoot }
+    );
 
     if (proc.exitCode !== 0) {
         process.stderr.write(`harness-guard: git ls-files failed (${proc.exitCode}): ${proc.stderr.toString()}\n`);
@@ -334,10 +350,26 @@ function trackedFiles(repoRoot: string): string[] {
     return proc.stdout.toString().split("\0").filter(Boolean);
 }
 
-export function scanRepo(repoRoot: string): HarnessGuardHit[] {
+/** A file's text at a commit; a failure ends the run like a failed listing. */
+function showAt(repoRoot: string, commit: string, file: string): string {
+    const proc = spawnWithDeadline(["git", "show", "--no-textconv", "--no-ext-diff", `${commit}:${file}`], {
+        cwd: repoRoot,
+    });
+
+    if (proc.exitCode !== 0) {
+        process.stderr.write(
+            `harness-guard: git show ${commit}:${file} failed (${proc.exitCode}): ${proc.stderr.toString()}\n`
+        );
+        process.exit(2);
+    }
+
+    return proc.stdout.toString();
+}
+
+export function scanRepo(repoRoot: string, pushed?: PushedTip): HarnessGuardHit[] {
     const hits: HarnessGuardHit[] = [];
 
-    for (const file of trackedFiles(repoRoot)) {
+    for (const file of trackedFiles(repoRoot, pushed?.tip)) {
         if (!inScope(file)) {
             continue;
         }
@@ -345,7 +377,9 @@ export function scanRepo(repoRoot: string): HarnessGuardHit[] {
         let source: string;
 
         try {
-            source = readFileSync(join(repoRoot, file), "utf8");
+            source = pushed?.differing.has(file)
+                ? showAt(repoRoot, pushed.tip, file)
+                : readFileSync(join(repoRoot, file), "utf8");
         } catch (error) {
             if (error instanceof Error && "code" in error && error.code === "ENOENT") {
                 continue;
@@ -403,8 +437,8 @@ function renderAllowlist(counts: ReadonlyMap<string, HarnessGuardCounts>): strin
  * What `--strict` refuses, one line each: a file above its allowance (NEW), an allowance above the file (STALE), and
  * an allowlisted file without a `why` (UNJUSTIFIED). For lint-rules, which runs it only while `HARNESS_GUARD_STRICT`.
  */
-export function strictViolations(repoRoot: string): string[] {
-    const counts = countsOf(scanRepo(repoRoot));
+export function strictViolations(repoRoot: string, pushed?: PushedTip): string[] {
+    const counts = countsOf(scanRepo(repoRoot, pushed));
     const verdict = compare(counts, HARNESS_GUARD_ALLOWLIST);
 
     return [

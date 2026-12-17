@@ -100,6 +100,10 @@ const config = defineConfig({
                 replacement: fileURLToPath(new URL("../../../utils/cli/tool-command.ts", import.meta.url)),
             },
             {
+                find: "@genesiscz/utils/shell/quote",
+                replacement: fileURLToPath(new URL("../../../utils/shell/quote.ts", import.meta.url)),
+            },
+            {
                 find: "@genesiscz/utils/env.client",
                 replacement: fileURLToPath(new URL("../../../utils/env.client.ts", import.meta.url)),
             },

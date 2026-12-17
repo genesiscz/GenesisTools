@@ -23,6 +23,7 @@ import { settingsPatchFromFlags } from "@app/meetings/lib/settings-flags";
 import { meetingSound } from "@app/meetings/lib/sound";
 import * as sourcesModule from "@app/meetings/lib/sources";
 import { deliverStartFailures } from "@app/meetings/lib/start-failures";
+import { compareRoute, isolatedRoutes, publicCall } from "@app/meetings/lib/testing/public-drivers";
 import type { recordingAutostart } from "@app/meetings/lib/watcher";
 import { ReplEngine } from "@app/node-repl/lib/engine";
 import { BrowserToolset } from "@app/node-repl/lib/toolsets/browser";
@@ -270,6 +271,8 @@ interface MeetingHandle {
     readonly title: string;
     readonly record: { items: Array<{ id: string; status: string }> };
     items: {
+        suggest(input: unknown): Promise<{ fresh: unknown[] }>;
+        preview(input: unknown): Promise<{ changes: { fresh: unknown[] } }>;
         add(input: unknown): Promise<unknown>;
         fromDecisions(input: unknown): Promise<unknown>;
         confirm(input: unknown): Promise<{ decided: string[]; token?: string }>;
@@ -293,6 +296,7 @@ type VoiceDoors = {
 
 /** The meetings toolset's global, as the meetings tests call it. */
 interface MeetingsHandle {
+    finish(input: { ref: string; intent: string; signal?: AbortSignal }): Promise<MeetingsResult<"meeting.finish">>;
     dictionary: { test(input: unknown): Promise<unknown> };
     confirmRelayed(input: unknown): Promise<unknown>;
     roomDevices(input?: unknown): Promise<unknown>;
@@ -320,7 +324,7 @@ interface MeetingsHandle {
     measure(input: { meeting: string }): Promise<ReturnType<typeof measureRoomCall>>;
     list(): Array<{ id: string; seconds: number | null }>;
     open(ref: string): MeetingHandle;
-    locate(ref: string): { store: string; setting?: string } | null;
+    locate(ref: string): { store: string; setting?: string } | { stopped: { folders: number; roots: string[] } } | null;
     config: { get(path?: string): Promise<unknown> };
     projects: {
         labels(input: unknown): Promise<string[]>;
@@ -378,7 +382,7 @@ interface WorkGlobal {
 }
 
 describe("work toolset", () => {
-    test("a write takes the MCP call options, and an override of a refused finish reaches the journal", async () => {
+    test("a write takes the MCP call options, and an override of a parked finish reaches the journal", async () => {
         const db = openWorkDb(":memory:");
         const poster: Actor = {
             kind: "agent",
@@ -416,22 +420,30 @@ describe("work toolset", () => {
                     "SELECT stamp FROM changes WHERE item = ? AND kind = 'moved'"
                 )
                 .all(id);
+        const state = () =>
+            db.query<{ state: string }, [string]>("SELECT state FROM items WHERE id = ?").get(id)?.state;
 
         try {
             const { work } = (await new WorkToolset().load(ctx)) as { work: WorkGlobal };
             const finish = { ref: id, proof: "merged" };
-            expect((await work.finish(finish)).diagnostics[0].code).toBe("ROLE_REFUSED");
+            // A finish the role rule refuses parks the item for the owner (state fixed); its move carries no override.
+            expect((await work.finish(finish)).diagnostics[0].code).toBe("AWAITS_OWNER");
+            expect(stamps()).toEqual([{ stamp: null }]);
+            expect(state()).toBe("fixed");
 
             const why = "the owner asked to close it";
             expect((await work.finish({ ...finish, override: why, dryRun: true })).ok).toBe(true);
             expect(open.mock.calls.at(-1)?.[0]).toEqual({ dryRun: true, override: why });
-            expect(stamps()).toEqual([]);
+            expect(stamps()).toEqual([{ stamp: null }]);
+            expect(state()).toBe("fixed");
 
             expect(
                 (await work.finish({ ...finish, override: why, ownerSaid: "yes, finish it", requestId: "r-1" })).ok
             ).toBe(true);
             expect(open.mock.calls.at(-1)?.[0]).toEqual({ request: "r-1", ownerSaid: "yes, finish it", override: why });
-            const stamp = stamps()[0]?.stamp ?? "";
+            expect(state()).toBe("done");
+            expect(stamps()).toHaveLength(2);
+            const stamp = stamps().at(-1)?.stamp ?? "";
             expect(stamp).toContain('"role-override"');
             expect(stamp).toContain(why);
             expect(stamp).toContain("yes, finish it");
@@ -467,6 +479,12 @@ describe("toolset method names", () => {
         expect(api.methods.find((method) => method.name === "quitCaptureBlockers")?.effect).toBe("reversible");
     });
 
+    test("frames.compress names its CLI twin and is destructive", () => {
+        const api = new MeetingsToolset().api;
+        expect(describeMethod([api], "meetings.frames.compress")).toContain("meetings frames compress");
+        expect(api.methods.find((method) => method.name === "frames.compress")?.effect).toBe("destructive");
+    });
+
     test("dedupeVoices names its CLI twin and is destructive", () => {
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.dedupeVoices")).toContain("meetings voices dedupe");
@@ -483,6 +501,8 @@ describe("toolset method names", () => {
             list: { scope },
             samples: { scope, person },
             quality: { person },
+            corrections: { meeting: "fixture" },
+            withdraw: { meeting: "fixture", item: "i1", key: "a".repeat(64) },
             play: { id, person },
             move: { id, person, to: { name: "Wren Example" } },
             reject: { id, person, reason: "wrong-person" },
@@ -496,6 +516,8 @@ describe("toolset method names", () => {
             ["list", "voices.list", () => voices.list(inputs.list)],
             ["samples", "voices.list", () => voices.samples(inputs.samples)],
             ["quality", "voices.quality", () => voices.quality(inputs.quality)],
+            ["corrections", "voices.corrections", () => voices.corrections(inputs.corrections)],
+            ["withdraw", "voices.withdraw", () => voices.withdraw(inputs.withdraw)],
             ["play", "voices.sample", () => voices.play({ ...inputs.play, start: false })],
             ["move", "voices.move", () => voices.move(inputs.move)],
             ["reject", "voices.reject", () => voices.reject(inputs.reject)],
@@ -509,7 +531,8 @@ describe("toolset method names", () => {
         try {
             for (const [name, rpc, invoke] of cases) {
                 const help = describeMethod([api], `meetings.voices.${name}`);
-                expect(help).toContain(name === "list" ? "meetings voices" : `meetings voices ${name}`);
+                const command = name === "withdraw" ? "corrections" : name;
+                expect(help).toContain(name === "list" ? "meetings voices" : `meetings voices ${command}`);
                 call.mockClear();
                 await expect(invoke()).rejects.toThrow("service refusal");
                 expect(call.mock.calls).toEqual([[rpc, inputs[name]]]);
@@ -3191,6 +3214,29 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         expect(meetings.locate("last")).toBeNull();
     });
 
+    test("meetings: locate answers stopped, never null, when the scratch scan stops at its folder bound", async () => {
+        const shared = await import("@app/meetings/lib/shared");
+        const { locateMeeting, SCRATCH_SCAN } = shared;
+        const scratchRoot = mkdtempSync(join(tmpdir(), "repl-locate-bound-"));
+        // One folder past the bound and no store anywhere, so only the bound can end this walk.
+        for (let n = 0; n <= SCRATCH_SCAN.maxFolders; n++) {
+            mkdirSync(join(scratchRoot, "m", String(n)), { recursive: true });
+        }
+
+        // The REPL searches from its active store: the spy makes it the ordinary one and points the scan at the fixture.
+        const redirected = spyOn(shared, "locateMeeting").mockImplementation((options) =>
+            locateMeeting({ ...options, ordinary: options.root, scratchRoots: [scratchRoot] })
+        );
+        try {
+            const meetings = await loadMeetings();
+            expect(meetings.locate("2026-11-02_17-00-past-the-bound")).toEqual({
+                stopped: { folders: SCRATCH_SCAN.maxFolders, roots: [scratchRoot] },
+            });
+        } finally {
+            redirected.mockRestore();
+        }
+    });
+
     test("meetings: a handle names its meeting, a confirm is undone with its token, and an unknown config path is refused", async () => {
         const record = await new MeetingStore().create(
             { title: "Undo", start: "2026-11-02T17:00:00.000Z", createdBy: "new" },
@@ -4191,5 +4237,48 @@ test("waitFor bounds a stalled subscription without closing concurrent waits or 
         subscribe.mockRestore();
         client.close();
         server.close();
+    }
+});
+
+test("real Meetings toolset preview, save, confirm and reopen affect the same addressed turn", async () => {
+    const meetings = await loadMeetings();
+    using _guard = isolatedRoutes();
+    const target = await publicCall();
+    const call = meetings.open(target.id);
+    const options = { rules: ["speakers"] };
+    compareRoute((await call.items.preview(options)).changes.fresh);
+    expect(new MeetingStore().read(target.id)?.items).toEqual([]);
+    expect((await call.items.suggest(options)).fresh).toMatchObject([
+        { id: "i1", what: "Speaker 1 00:00 → Alex Elm" },
+        { id: "i2", what: "Speaker 2 00:10 → Robin Vale" },
+    ]);
+    await target.check();
+    const confirmation = await call.items.confirm({ ids: ["i1"] });
+    expect(confirmation.decided).toEqual(["i1"]);
+    await target.check(true);
+    expect((await call.items.reopen({ ids: ["i1"], token: confirmation.token })).reopened).toEqual(["i1"]);
+    await target.check();
+});
+
+test("Meetings finish uses the same service result and forwards REPL cancellation", async () => {
+    const meetings = await loadMeetings();
+    using _guard = isolatedRoutes();
+    const store = new MeetingStore();
+    const record = await store.create(
+        { title: "Notes without source", start: "2026-02-02T10:00:00Z", createdBy: "new", project: "orchard" },
+        { command: "new", change: "fixture" }
+    );
+    const before = readFileSync(store.path(record.id));
+    const params = { ref: record.id, intent: "notes-without-source" };
+    const { InProcessMeetingsClient } = await import("@app/meetings/lib/service/client");
+    const direct = new InProcessMeetingsClient({ deps: { store: () => store } });
+    try {
+        await expect(meetings.finish({ ...params, signal: AbortSignal.abort() })).rejects.toThrow(/cancelled/i);
+        const reply = await meetings.finish(params);
+        expect(reply).toMatchObject({ ...params, mode: "automatic", status: "partial", committed: false });
+        expect(await direct.call("meeting.finish", params)).toEqual(reply);
+        expect(readFileSync(store.path(record.id))).toEqual(before);
+    } finally {
+        direct.close();
     }
 });

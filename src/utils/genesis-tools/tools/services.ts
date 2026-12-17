@@ -66,6 +66,16 @@ export function monitorUiCommand(): string {
     return toolCommand("monitor ui");
 }
 
+/** Starts the work items dashboard. */
+export function workDashboardCommand(): string {
+    return toolCommand("work dashboard");
+}
+
+/** Runs the work store as a server for people (the HTTP door, the people entry and the web client). */
+export function workServeCommand(): string {
+    return toolCommand("work serve");
+}
+
 /** Serves the live log dashboard of debugging-master and task sessions. */
 export function debuggingMasterDashboardServeCommand(): string {
     return toolCommand("debugging-master dashboard serve");

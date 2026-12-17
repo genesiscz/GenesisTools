@@ -44,15 +44,24 @@ const skipScratchChildren = new Set([
 ]);
 
 /**
- * The scratch scan runs on a miss, also inside the service's request, so it is bounded: a session home sits a few
- * folders deep, and the walk stops after this many folders or milliseconds and reports no store.
+ * The scratch scan behind `meetings locate` is bounded: a session home sits a few folders deep, and the walk stops
+ * after this many folders and reports that it stopped (`ScratchStop`), never that no store holds the id, because the
+ * folders past the bound were not read. The bound counts folders, never time: a clock bound read a busy Mac's stall as
+ * "no store holds it" for a store that was there.
  */
-const SCRATCH_SCAN = { maxDepth: 8, maxFolders: 5000, maxMs: 100 } as const;
+export const SCRATCH_SCAN = { maxDepth: 8, maxFolders: 5000 } as const;
 
-function scratchStoreWith(ref: string, roots: string[]): string | undefined {
-    const deadline = performance.now() + SCRATCH_SCAN.maxMs;
+/** The scratch scan stopped at its folder bound before it found the id. It is not an absence. */
+export interface ScratchStop {
+    stopped: { folders: number; roots: string[] };
+}
+
+/** What `locateMeeting` answers when the id is not absent: the store that holds it, or a stopped scan. */
+export type MeetingLocation = { store: string; setting?: string } | ScratchStop;
+
+function scratchStoreWith(ref: string, roots: string[]): string | ScratchStop | undefined {
     let folders = 0;
-    const spent = () => ++folders > SCRATCH_SCAN.maxFolders || performance.now() > deadline;
+    const spent = () => ++folders > SCRATCH_SCAN.maxFolders;
 
     for (const cwd of roots) {
         if (!existsSync(cwd)) {
@@ -74,9 +83,12 @@ function scratchStoreWith(ref: string, roots: string[]): string | undefined {
         }
     }
 
-    if (folders > SCRATCH_SCAN.maxFolders || performance.now() > deadline) {
-        log.debug({ ref, folders }, "the scratch store scan stopped at its bound");
+    if (folders <= SCRATCH_SCAN.maxFolders) {
+        return undefined;
     }
+
+    log.debug({ ref, folders }, "the scratch store scan stopped at its bound");
+    return { stopped: { folders: SCRATCH_SCAN.maxFolders, roots } };
 }
 
 /** An exact meeting id: never `last` and never a prefix, so a lookup reads one record path and nothing else. */
@@ -107,14 +119,15 @@ export function unknownMeetingText(store: MeetingStore, ref: string): string {
 /**
  * The explicit diagnostic behind `meetings locate` and the REPL's `meetings.locate`: the store that holds this exact
  * id. The active store answers without a `setting`; otherwise a sandboxed store looks in the ordinary home and the
- * ordinary store looks in the agent scratch homes. Reads only the record's path, never the record.
+ * ordinary store looks in the agent scratch homes. Reads only the record's path, never the record. A scratch scan that
+ * reached its folder bound answers `{ stopped }`; undefined means that no store holds the id.
  */
 export function locateMeeting(options: {
     ref: string;
     root: string;
     ordinary?: string;
     scratchRoots?: string[];
-}): { store: string; setting?: string } | undefined {
+}): MeetingLocation | undefined {
     const { ref, root } = options;
     if (!isExactId(ref)) {
         return undefined;
@@ -140,7 +153,11 @@ export function locateMeeting(options: {
         options.scratchRoots ??
         (configured ? [configured] : [...scratchRootNames()].map((dir) => join(sharedTempRoot(), dir)));
     const found = scratchStoreWith(ref, roots);
-    return found ? { store: found, setting: `GENESIS_TOOLS_HOME=${dirname(dirname(found))}` } : undefined;
+    if (typeof found !== "string") {
+        return found;
+    }
+
+    return { store: found, setting: `GENESIS_TOOLS_HOME=${dirname(dirname(found))}` };
 }
 
 /**

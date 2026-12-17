@@ -217,6 +217,8 @@ export function parcelDriver(options: { maxEvents?: number } = {}): WatchDriver 
             }
         },
         open,
+        // A Parcel subscription ends with its process: there is nothing left behind to release.
+        release: async () => ({ ok: true, released: [], kept: [], forgotten: [] }),
         async dispose() {
             const open = [...subscriptions];
             subscriptions.clear();

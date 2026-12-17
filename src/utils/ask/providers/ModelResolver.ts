@@ -1,3 +1,4 @@
+import { byId } from "@genesiscz/utils/ai/catalog/static";
 import type { ModelInfo } from "@genesiscz/utils/ask/types";
 
 export enum AnthropicModelCategory {
@@ -50,7 +51,10 @@ export function resolveModel(
         return { request: input, strategy: "latest", model: matches[0] ?? null };
     }
 
-    const exact = availableModels.find((m) => m.id === input || m.name === input) ?? null;
+    const exact =
+        availableModels.find((m) => m.id === input || m.name === input) ??
+        availableModels.find((m) => byId(input, m.provider)?.id === m.id) ??
+        null;
 
     return { request: input, strategy: "exact", model: exact };
 }

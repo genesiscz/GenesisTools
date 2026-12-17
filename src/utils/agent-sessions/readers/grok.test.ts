@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { grokHistoryReader } from "../compact-readers";
 import type { NativeSessionSource } from "../types";
+import { GROK_LAST_PROMPT, writeTranscript } from "./fixtures/last-prompt";
 import {
     createGrokHistoryOperations,
     extractGrokUserQueriesFromRecord,
@@ -12,6 +13,7 @@ import {
     readGrokRecords,
     scanGrokRecords,
 } from "./grok";
+import { grokActiveSince } from "./grok-active";
 
 const SESSION_ID = "11111111-2222-4333-8444-555555555555";
 const CWD = "/projects/shop";
@@ -433,7 +435,7 @@ test("the operations factory binds metadata, scan, and selected reads", async ()
     }
     const selected = await operations.readRecords(source, { locators: ["jsonl:1"] });
 
-    expect(operations.parserVersion).toBe("6");
+    expect(operations.parserVersion).toBe("7");
     expect(metadata.metadata?.firstPrompt).toBe("factory query");
     expect(metadata.metadata?.boundedFields).toEqual(["firstTimestamp", "lastTimestamp"]);
     expect(scanned.map((record) => record.locator)).toEqual(["jsonl:1"]);
@@ -839,4 +841,70 @@ test("readSpawnLink answers null: a Grok sub-agent's files name no lead session"
     };
 
     expect(await grokHistoryReader.readSpawnLink(source)).toBeNull();
+});
+
+test("activeSince names a Grok session whose updates grew since the moment, in the folder its name encodes", () => {
+    const root = mkdtempSync(join(tmpdir(), "gt-grok-active-"));
+    const since = Date.parse("2026-12-16T20:00:00Z");
+    const session = (id: string, at: number) => {
+        const dir = join(root, encodeURIComponent(CWD), id);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "updates.jsonl"), "{}\n");
+        utimesSync(join(dir, "updates.jsonl"), at / 1000, at / 1000);
+    };
+    session("new", since + 5_000);
+    session("old", since - 5_000);
+
+    const read = grokActiveSince(since, [root]);
+    expect(read.supported ? read.sessions.map((entry) => [entry.sessionId, entry.cwd]) : read).toEqual([["new", CWD]]);
+});
+
+test("lastPrompt is the newest typed query; synthetic rows, the compaction summary included, are none, and rows carry no time", () => {
+    const { lastPrompt } = createGrokHistoryOperations();
+    const { rows, prompt, lastActivityAt, before } = GROK_LAST_PROMPT;
+    expect(lastPrompt(writeTranscript(rows))).toEqual({ prompt, lastActivityAt });
+    expect(lastPrompt(writeTranscript(rows.slice(0, before.rows)))).toEqual({
+        prompt: before.prompt,
+        lastActivityAt: before.lastActivityAt,
+    });
+    // A compacted history with no prompt typed since: the summary row is not taken for one.
+    const synthetic = rows.filter((row) => row.synthetic_reason !== undefined || row.type === "system");
+    expect(lastPrompt(writeTranscript(synthetic))).toEqual({ prompt: null, lastActivityAt: null });
+});
+
+test("a task delegated through T3 is the chat's first prompt without T3's label", async () => {
+    const home = mkdtempSync(join(tmpdir(), "gt-grok-delegated-"));
+    const root = join(home, "sessions");
+    const directory = join(root, encodeURIComponent(CWD), SESSION_ID);
+    mkdirSync(directory, { recursive: true });
+    const chatPath = join(directory, "chat_history.jsonl");
+    writeFileSync(chatPath, GROK_LAST_PROMPT.rows.map((row) => line(row)).join(""));
+    const source: NativeSessionSource<"grok"> = {
+        kind: "grok",
+        root,
+        sourceHome: home,
+        filePath: chatPath,
+        dataPaths: [chatPath],
+        metadataPaths: [],
+    };
+
+    expect((await readGrokMetadata(source)).metadata?.firstPrompt).toBe(GROK_LAST_PROMPT.firstPrompt);
+});
+
+test("activeSince names a Grok session whose folder name encodes a Windows path", () => {
+    const root = mkdtempSync(join(tmpdir(), "gt-grok-active-win-"));
+    const since = Date.parse("2026-12-16T20:00:00Z");
+    const windows = "C:\\proj";
+    const dir = join(root, encodeURIComponent(windows), "win");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "updates.jsonl"), "{}\n");
+    utimesSync(join(dir, "updates.jsonl"), (since + 5_000) / 1000, (since + 5_000) / 1000);
+    // A folder whose name is no path is not a session folder.
+    mkdirSync(join(root, "notes", "x"), { recursive: true });
+    writeFileSync(join(root, "notes", "x", "updates.jsonl"), "{}\n");
+
+    const read = grokActiveSince(since, [root]);
+    expect(read.supported ? read.sessions.map((entry) => [entry.sessionId, entry.cwd]) : read).toEqual([
+        ["win", windows],
+    ]);
 });

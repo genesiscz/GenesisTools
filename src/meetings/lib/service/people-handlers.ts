@@ -104,6 +104,7 @@ export function voicesHandlers(
             planToken: params.planToken,
         });
         if (result.status === "applied") {
+            await deps.voiceJobs?.refreshDrafts(new Set([result.token]));
             context.emit?.("people.changed", {});
             // An undo also changes the meetings whose retired suggestions the journal put back.
             const restored = "restored" in result ? (result.restored ?? []) : [];
@@ -144,6 +145,9 @@ export function voicesHandlers(
         "voices.rename": async (p, context) => {
             const result = await renameVoiceOwner({ ...access, ...p, people: await directoryOf(store, deps) });
             if (result.status === "applied") {
+                if (result.undo?.method === "voices.undo") {
+                    await deps.voiceJobs?.refreshDrafts(new Set([result.undo.token]));
+                }
                 context.emit?.("people.changed", {});
                 for (const meeting of new Set(result.affected.map((row) => row.meeting))) {
                     context.emit?.("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] });
@@ -152,6 +156,23 @@ export function voicesHandlers(
             return result;
         },
         "voices.quality": (p) => voiceQuality({ ...access, ...p }),
+        "voices.corrections": async ({ meeting }) => {
+            const { compareCorrections } = await import("../engine/learning/correction-draft");
+            return compareCorrections({ store, meeting: recordOf(store, meeting).id });
+        },
+        "voices.withdraw": async (params, context) => {
+            const actor = actorOfCall(context);
+            if (actor.kind === "agent") {
+                throw refusal("wrong-actor", "A person must select the correction directly.");
+            }
+            const { applyCorrectionDraft } = await import("../engine/learning/correction-draft");
+            const meeting = recordOf(store, params.meeting).id;
+            const result = await applyCorrectionDraft({ store, ...params, meeting, actor });
+            if (result.entry) {
+                context.emit?.("decision.applied", { meeting, entry: result.entry });
+            }
+            return result;
+        },
         "voices.list": (params) => listProjectVoices({ ...access, ...params }),
         "voice.backfill": async (params, context) => {
             knownMeetings(params.meetings);
@@ -165,9 +186,10 @@ export function voicesHandlers(
             return result;
         },
         // The service writes the repair, so an open Voices pane hears it (people.changed) and refreshes.
-        "voices.dedupe": (params, context) => {
+        "voices.dedupe": async (params, context) => {
             const result = dedupeVoiceLines(params.dryRun ? { dryRun: true } : {});
             if (result.token) {
+                await deps.voiceJobs?.refreshDrafts(new Set([result.token]));
                 context.emit?.("people.changed", {});
                 for (const meeting of new Set(result.rows.map((row) => row.meeting))) {
                     context.emit?.("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] });
@@ -204,6 +226,9 @@ export function voicesHandlers(
             const request = { ...access, ...params, predictionScope };
             const result = params.preview ? planVoiceRemoval(request) : await removeVoice(request);
             if (!params.preview) {
+                if ("token" in result && typeof result.token === "string") {
+                    await deps.voiceJobs?.refreshDrafts(new Set([result.token]));
+                }
                 context.emit?.("people.changed", {});
                 for (const meeting of new Set(result.affected.map((row) => row.meeting))) {
                     context.emit?.("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] });

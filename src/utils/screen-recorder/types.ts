@@ -115,6 +115,36 @@ export interface LiveCapture {
     setMaxLongSide?(px: number): Promise<void>;
     mute?(source: AudioSource, muted: boolean): Promise<void>;
     setMic?(deviceId: string): Promise<void>;
+    /**
+     * Starts to record a sound source the capture was started without (its unmute), from the microphone `micDeviceId`
+     * when given; absent when the recorder cannot add one live (only `ax-tool capture --until-stop` can).
+     */
+    addSource?(source: AudioSource, micDeviceId?: string): Promise<void>;
+}
+
+/**
+ * One capture process for many pieces (`ax-tool capture --until-stop`): at a piece boundary the recording rotates it
+ * into the next piece's folder instead of starting a new process, so no stream stops or starts there.
+ */
+export interface LongCapture {
+    readonly pid: number;
+    /** The piece folder it writes now. */
+    readonly outDir: string;
+    /** Its commands: one channel for every piece. */
+    readonly live: LiveCapture;
+    /** Resolves when the process has ended: by a stop, or by itself (a failed stream, a lost display). */
+    readonly exited: Promise<void>;
+    /** Hands the piece that takes it on its frame, source and pace events, and starts that piece's deadline. */
+    attach(piece: { hooks: CaptureHooks; durationSec: number }): void;
+    /** Whether a piece with this request can go on in this process: the same argv, live settings and sound. */
+    fits(request: CaptureRequest): boolean;
+    /**
+     * Closes the open piece and goes on with the same stream in `outDir`; resolves with the closed piece's result. A
+     * process that ended instead resolves with its last result, and its `outDir` stays the old one.
+     */
+    rotate(outDir: string): Promise<CaptureResult>;
+    /** Ends the process with the open piece's result; `cancelled`: a stop or a restart cut the piece. */
+    stop(options?: { cancelled?: boolean }): Promise<CaptureResult>;
 }
 
 export interface CaptureHooks {
@@ -199,6 +229,14 @@ export abstract class FrameRecorder {
     /** Resolves with the frames kept so far when `signal` aborts; throws CaptureError when nothing was recorded. */
     abstract capture(request: CaptureRequest, signal?: AbortSignal): Promise<CaptureResult>;
 
+    /**
+     * One capture for many pieces, started in `request.outDir`, when this recorder keeps one process and one stream
+     * across them; undefined when it runs one `capture` per piece.
+     */
+    async startLong(_request: CaptureRequest, _signal?: AbortSignal): Promise<LongCapture | undefined> {
+        return undefined;
+    }
+
     /** The audio inputs and outputs, for a recorder with `supports.audio`. */
     async audioDevices(): Promise<AudioDevices> {
         throw new CaptureError("unavailable", `the ${this.id} recorder records no sound`);
@@ -229,6 +267,8 @@ export interface FrameRecorderContext {
     axTool: (options: { signal?: AbortSignal; onBuild?: () => void }) => Promise<string[]>;
     /** How a capture is started; default the GenesisTools.app launcher, so the Screen Recording grant is the app's. */
     launch?: (argv: string[]) => string[];
+    /** How long a rotate may wait past its piece's length for the piece to close; default `CAPTURE_TIMEOUT_GRACE_MS`. */
+    rotateGraceMs?: number;
 }
 
 /** A capture may run this much longer than its duration before it counts as hung. */

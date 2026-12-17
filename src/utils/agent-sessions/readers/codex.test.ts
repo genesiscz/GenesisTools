@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JsonRecord } from "@genesiscz/utils/agent-sessions/source-scan";
@@ -19,9 +19,11 @@ import {
     readCodexRecords,
     scanCodexRecords,
 } from "./codex";
+import { codexActiveSince } from "./codex-active";
 import { CODEX_MODEL_HEAD_BYTES } from "./codex-model";
 import { codexIndexRows } from "./codex-title";
 import { type CodexContext, updateCodexContext } from "./codex-usage-context";
+import { CODEX_LAST_PROMPT, writeTranscript } from "./fixtures/last-prompt";
 import { SESSION_MODEL_TAIL_BYTES } from "./session-model";
 
 const CHILD_ID = "11111111-2222-4333-8444-555555555555";
@@ -1002,7 +1004,7 @@ test("the operations factory binds compact metadata, scan, and selected reads", 
     }
     const selected = await operations.readRecords(source, { locators: ["jsonl:2"] });
 
-    expect(operations.parserVersion).toBe("7");
+    expect(operations.parserVersion).toBe("8");
     expect(metadata.metadata?.firstPrompt).toBe("factory prompt");
     expect(records.map((record) => record.locator)).toEqual(["jsonl:1", "jsonl:2"]);
     expect(selected.records.map((record) => record.original)).toEqual([message]);
@@ -1647,4 +1649,116 @@ test("readToolCalls: timed shell and patch calls from the rollout, in the sessio
     expect(next.supported && next.offset).toBe(readFileSync(file).length - '{"partial'.length);
     const full = codexHistoryReader.readToolCalls(file, 0);
     expect(full.supported && full.calls.at(-1)?.cwd).toBe("/work/lib");
+});
+
+test("activeSince names a Codex thread that wrote since the moment, with the folder of its head record", () => {
+    const home = mkdtempSync(join(tmpdir(), "gt-codex-active-"));
+    const now = Date.parse("2026-12-16T20:00:00Z");
+    const day = new Date(now);
+    const folder = join(
+        home,
+        "sessions",
+        String(day.getFullYear()),
+        String(day.getMonth() + 1).padStart(2, "0"),
+        String(day.getDate()).padStart(2, "0")
+    );
+    mkdirSync(folder, { recursive: true });
+    const rollout = (id: string, cwd: string, at: number) => {
+        const path = join(folder, `rollout-2026-12-16T20-00-00-${id}.jsonl`);
+        writeFileSync(
+            path,
+            `${SafeJSON.stringify({ type: "session_meta", payload: { id, cwd } }, { strict: true })}\n`
+        );
+        utimesSync(path, at / 1000, at / 1000);
+    };
+    rollout("01a2809e-0000-7000-8000-000000000001", "/repo", now - 1_000);
+    rollout("01a2809e-0000-7000-8000-000000000002", "/old", now - 3_600_000);
+
+    const read = codexActiveSince(now - 60_000, [home]);
+    expect(read.supported ? read.sessions.map((session) => [session.sessionId, session.cwd]) : read).toEqual([
+        ["01a2809e-0000-7000-8000-000000000001", "/repo"],
+    ]);
+});
+
+test("activeSince without a thread database: a thread started 10 days ago that wrote now counts, an idle one does not", () => {
+    const home = mkdtempSync(join(tmpdir(), "gt-codex-active-old-"));
+    const now = Date.now();
+    const started = new Date(now - 10 * 86_400_000);
+    const folder = join(
+        home,
+        "sessions",
+        String(started.getFullYear()),
+        String(started.getMonth() + 1).padStart(2, "0"),
+        String(started.getDate()).padStart(2, "0")
+    );
+    mkdirSync(folder, { recursive: true });
+    const rollout = (id: string, cwd: string, at: number) => {
+        const path = join(folder, `rollout-${id}.jsonl`);
+        writeFileSync(
+            path,
+            `${SafeJSON.stringify({ type: "session_meta", payload: { id, cwd } }, { strict: true })}\n`
+        );
+        utimesSync(path, at / 1000, at / 1000);
+    };
+    rollout("01a2809e-0000-7000-8000-000000000003", "/long", now - 1_000);
+    // NEGATIVE CONTROL: started the same day, last written then.
+    rollout("01a2809e-0000-7000-8000-000000000004", "/idle", started.getTime());
+
+    const read = codexActiveSince(now - 60_000, [home]);
+    expect(read.supported ? read.sessions.map((session) => [session.sessionId, session.cwd]) : read).toEqual([
+        ["01a2809e-0000-7000-8000-000000000003", "/long"],
+    ]);
+});
+
+test("activeSince reads the Codex thread database: a thread started weeks ago that writes now counts, an archived one does not", () => {
+    const home = mkdtempSync(join(tmpdir(), "gt-codex-active-db-"));
+    const now = Date.parse("2026-12-16T20:00:00Z");
+    const db = new Database(join(home, "state_5.sqlite"));
+    db.run(
+        "CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, updated_at INTEGER, updated_at_ms INTEGER, archived INTEGER)"
+    );
+    const row = db.query("INSERT INTO threads VALUES (?, ?, ?, ?, ?)");
+    row.run("old-start", "/repo", Math.floor((now - 2_000) / 1000), now - 2_000, 0);
+    row.run("archived", "/repo", Math.floor((now - 2_000) / 1000), now - 2_000, 1);
+    row.run("idle", "/repo", Math.floor((now - 600_000) / 1000), now - 600_000, 0);
+    db.close();
+
+    const read = codexActiveSince(now - 60_000, [home]);
+    expect(read.supported ? read.sessions.map((session) => [session.sessionId, session.cwd]) : read).toEqual([
+        ["old-start", "/repo"],
+    ]);
+});
+
+test("lastPrompt is the newest typed message event; injected context, a handoff summary and a compaction are none", () => {
+    const { lastPrompt } = createCodexHistoryOperations();
+    const { rows, prompt, lastActivityAt, before } = CODEX_LAST_PROMPT;
+    expect(lastPrompt(writeTranscript(rows))).toEqual({ prompt, lastActivityAt });
+    // An older rollout: the prompt is a user_message event, and the one marked as the environment is skipped.
+    expect(lastPrompt(writeTranscript(rows.slice(0, before.rows)))).toEqual({
+        prompt: before.prompt,
+        lastActivityAt: before.lastActivityAt,
+    });
+    // Only the injected context, as in a sub-agent's rollout whose task came from its lead: nobody typed a prompt.
+    expect(lastPrompt(writeTranscript(rows.slice(0, 3)))).toEqual({
+        prompt: null,
+        lastActivityAt: Date.parse("2026-12-16T10:00:00.000Z"),
+    });
+});
+
+test("a task delegated through T3 is the rollout's first prompt without T3's label", async () => {
+    const home = mkdtempSync(join(tmpdir(), "gt-codex-delegated-"));
+    const root = join(home, "sessions");
+    mkdirSync(root);
+    const path = join(root, `rollout-${CHILD_ID}.jsonl`);
+    writeFileSync(path, CODEX_LAST_PROMPT.rows.map((row) => line(row)).join(""));
+    const source: NativeSessionSource<"codex"> = {
+        kind: "codex",
+        root,
+        sourceHome: home,
+        filePath: path,
+        dataPaths: [path],
+        metadataPaths: [],
+    };
+
+    expect((await readCodexMetadata(source)).metadata?.firstPrompt).toBe(CODEX_LAST_PROMPT.firstPrompt);
 });

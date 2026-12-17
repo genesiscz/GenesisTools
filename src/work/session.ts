@@ -1,23 +1,16 @@
-/** Builds the `WorkSession` of one call for a TypeScript door: the store, the caller, the rules and the ports. */
+/** Builds the `WorkSession` of one call for a TypeScript door: the store, the caller, the rules and the host's ports. */
 import type { Database } from "bun:sqlite";
-import { spawnToolDetached } from "@genesiscz/utils/cli/tools";
-import { logger, out } from "@genesiscz/utils/logger";
+import { out } from "@genesiscz/utils/logger";
 import type { CallOptions, WorkSession } from "@genesiscz/utils/work/handlers";
 import type { Actor } from "@genesiscz/utils/work/model/item";
-import { runNotifyOnce } from "@genesiscz/utils/work/notify";
-import { projectRuleLoader } from "@genesiscz/utils/work/rules/load";
+import type { Access } from "@genesiscz/utils/work/people/types";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
 // lint-rules-ignore: work reads the question tool's legacy decision log and todos to adopt them; that log has no other owner
 import { decisionFiles } from "../question/lib/decisions/paths";
 // lint-rules-ignore: the same legacy decision log, read through its own store
 import { readLegacySessionTodo } from "../question/lib/decisions/store";
-import { legacyHandoffs, sessionDelivery, t3Lineage } from "./adapters";
-import { actorHere } from "./adapters/actor";
-import { contextHere } from "./adapters/context";
-import { inboxLine } from "./adapters/notify";
-import { connectorPort, syncNeededAfter } from "./connectors";
-
-const log = logger.child({ component: "work:session" });
+import { actorOf } from "./adapters/actor";
+import { hostHere, type StoreHost } from "./hosts";
 
 export interface OpenedSession {
     session: WorkSession;
@@ -28,12 +21,20 @@ export interface OpenedSession {
 
 export async function openSession(
     call: CallOptions = {},
-    options: { db?: Database; actor?: { actor: Actor; project: string }; quiet?: boolean } = {}
+    options: {
+        db?: Database;
+        /** The caller as `actorOf` builds it; `access` is absent or null for a caller without people. */
+        actor?: { actor: Actor; project: string; access?: Access | null; claimedLineage?: readonly string[] };
+        quiet?: boolean;
+        /** The machine that runs the store; the host of this home when absent. */
+        host?: StoreHost;
+    } = {}
 ): Promise<OpenedSession> {
-    const { actor, project } = options.actor ?? actorHere();
+    const host = options.host ?? hostHere();
+    const { actor, project, access, claimedLineage } = options.actor ?? actorOf({ kind: "here" });
     const db = options.db ?? openWorkDb();
     try {
-        const loadRules = projectRuleLoader({ project, repoRoot: actor.repoRoot });
+        const loadRules = host.ruleLoader({ project, repoRoot: actor.repoRoot });
         const loaded = await loadRules({ project });
 
         if (!options.quiet) {
@@ -42,7 +43,7 @@ export async function openSession(
             }
         }
 
-        const delivery = sessionDelivery();
+        const ports = host.ports(db, loadRules);
         const session: WorkSession = {
             ctx: {
                 db,
@@ -50,36 +51,22 @@ export async function openSession(
                 project,
                 rules: loaded.rules,
                 loadRules,
-                ports: {
-                    legacy: legacyHandoffs(),
-                    delivery,
-                    lineage: t3Lineage(),
-                    connectors: connectorPort(db, loadRules),
-                },
+                ports,
+                ...(claimedLineage === undefined ? {} : { claimedLineage }),
             },
             call,
             loadRules,
-            legacySessionTodo: (ref) => readLegacySessionTodo(decisionFiles().file, ref),
-            alive: async (sessionId, harness) => (await delivery.place(sessionId, harness))?.live ?? null,
-            context: async (network) => (await contextHere({ actor, db, network })).report,
+            ...(host.facts.has.has("legacy")
+                ? { legacySessionTodo: (ref: string) => readLegacySessionTodo(decisionFiles().file, ref) }
+                : {}),
+            alive: async (sessionId, harness) => (await ports.delivery.place(sessionId, harness))?.live ?? null,
+            context: (network) => host.context({ actor, db, network }),
+            host: host.facts,
+            access: access ?? null,
         };
         return {
             session,
-            afterWrite: async (syncSince) => {
-                try {
-                    await runNotifyOnce({ db, loadRules, inbox: inboxLine });
-                } catch (error) {
-                    log.warn({ err: error }, "work notify: the pass failed; the next write runs it again");
-                }
-
-                try {
-                    if (syncSince !== undefined && (await syncNeededAfter({ db, seq: syncSince, loadRules }))) {
-                        spawnToolDetached(["work", "sync"], { reparent: true });
-                    }
-                } catch (error) {
-                    log.warn({ err: error }, "work sync: could not schedule a pass after the write");
-                }
-            },
+            afterWrite: (syncSince) => host.afterWrite({ db, loadRules, syncSince }),
             close: () => {
                 if (options.db === undefined) {
                     db.close();

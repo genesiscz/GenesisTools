@@ -15,6 +15,7 @@ export const remindersSettings = z.object({}).passthrough();
 export const remindersConnector: Connector<unknown> = {
     id: "reminders",
     settings: remindersSettings,
+    needs: ["reminders"],
     can: { create: true, pull: false, labels: false, comments: false, parents: false, links: false },
 
     async status() {

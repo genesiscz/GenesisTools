@@ -48,6 +48,8 @@ export interface SnapshotModeSettings {
     shadowDrivers: WatchDriverId[];
     deadlineMs: number;
     fenceMs: number;
+    /** The service ends a watch it added once no call used it for this long; 0 never ends one. */
+    releaseIdleMinutes: number;
 }
 
 export interface StatusModeSettings {

@@ -93,7 +93,9 @@ export async function recordAnswer(input: RecordInput, deps: RecordDeps = {}): P
         appendEntry(entry, deps.logBase);
     }
 
-    log.info({ id: entry.id, project: entry.project, tag: entry.tag, source: entry.source }, "qa recorded");
+    // A diagnostic, not a result: every inbox sender records through here, so a CLI run that sends several messages
+    // (tools work triggers-run) would print one console line each at info. The day log keeps it at debug.
+    log.debug({ id: entry.id, project: entry.project, tag: entry.tag, source: entry.source }, "qa recorded");
     const sinks = await runFanOut(entry, { ...loadConfig(), ...deps.config }, { interrupt: input.interrupt ?? true });
     return {
         id: entry.id,
