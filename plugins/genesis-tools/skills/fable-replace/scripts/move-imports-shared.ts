@@ -49,9 +49,10 @@ const KEY_BEFORE = new Set(["{", ",", ";", "(", "}"]);
 
 /**
  * Whether `masked` refers to `name`. Property access (`a.name`) and an object or interface key
- * (`{ name: 1 }`, `name?: string`) are not references; a spread (`...name`) is.
+ * (`{ name: 1 }`, `name?: string`) are not references; a spread (`...name`) is. `counts` can turn down a
+ * reference by its offset (one a local of the same spelling hides).
  */
-export const usesName = (masked: string, name: string): boolean => {
+export const usesName = (masked: string, name: string, counts: (at: number) => boolean = () => true): boolean => {
     for (const match of masked.matchAll(new RegExp(identifierPattern(name), "g"))) {
         const at = match.index ?? 0;
         let k = at - 1;
@@ -73,7 +74,7 @@ export const usesName = (masked: string, name: string): boolean => {
         }
 
         const isKey = masked[j] === ":" && masked[j + 1] !== ":" && (k < 0 || KEY_BEFORE.has(masked[k]));
-        if (!isKey) {
+        if (!isKey && counts(at)) {
             return true;
         }
     }
