@@ -101,6 +101,8 @@ export function neverShownSpeaking(options: {
 type Stay = { fromSec: number; toSec?: number };
 type Coverage = "full" | "partial" | "none";
 export interface SpeakerFacts extends Shares, SpeakingFacts {
+    /** Present only on this line. Never creates a confirmed microphone occupant. */
+    localActivity?: string;
     seats?: MeetingSeats;
     selfName?: string;
     /** Meeting-local candidates, including guests with no people-book entry. */
@@ -265,7 +267,8 @@ export function speakersFor(line: LineSpan, facts: SpeakerFacts): Eligibility {
         const remoteCover = remote.get(key);
         const callCover = call.get(key);
         const self = !!selfName && key === nameKey(selfName);
-        const atMic = roomCover === "full" || (self && !room.size && !remoteCover);
+        const observed = !seats && facts.localActivity && key === nameKey(facts.localActivity);
+        const atMic = roomCover === "full" || ((self || observed) && !room.size && !remoteCover);
         const micEligible = atMic && roomInput && (!micMembers || micMembers.has(key));
         const mappedAccount = deviceAccounts.get(rosterAccountKey(person));
         const onlyDevice = mappedAccount && !mappedAccount.people.some((member) => nameKey(member) === key);

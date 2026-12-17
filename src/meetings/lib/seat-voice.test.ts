@@ -1312,6 +1312,11 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     const read = (index: number, fromSec: number, toSec: number, echo = false) =>
         measured.observe({ index, fromSec, toSec }, engine.sampler, echo);
     const clean = read(0, 3, 7);
+    expect(measured.activityAt({ fromSec: 3, toSec: 4 })).toBe("speech");
+    expect(measured.activityAt({ fromSec: 14, toSec: 15 })).toBe("clear");
+    expect(measured.activityAt({ fromSec: 14, toSec: 16 })).toBeUndefined();
+    const provisional = new RecordingObservations({ pcm, clock, route, seat: "mic", verified: false });
+    expect(provisional.activityAt({ fromSec: 14, toSec: 15 })).toBeUndefined();
     expect(clean).toMatchObject({ index: 0, side: "mic", kind: "single", verified: true });
     expect(clean?.samples).toBeGreaterThan(0);
     expect(read(1, 3, 9)?.kind).toBe("multiple");
