@@ -30,7 +30,8 @@ import { sqlView } from "./store/view";
 import type { TriggerPort } from "./triggers/types";
 
 export interface WorkPorts {
-    legacy: LegacyHandoffs;
+    /** The old handoff log; absent on a host without one, where a handoff and its members live in the store alone. */
+    legacy?: LegacyHandoffs;
     delivery: SessionDelivery;
     lineage?: LineageResolver;
     /** The connectors (P5); a door without them answers the connector methods with CONNECTORS_MISSING. */
@@ -69,6 +70,9 @@ export interface WriteData {
     noop?: boolean;
 }
 
+/** What a host without the old handoff log answers for a write meant for it. */
+const NO_LOG = "This host has no old handoff log.";
+
 const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 
 export function randomItemSuffix(): string {
@@ -82,16 +86,30 @@ export function randomItemSuffix(): string {
     return out;
 }
 
+/** The lead sessions a person's caller claims (`ActorClaims.lineage`), by the actor object its entry built. */
+const claimedLeads = new WeakMap<Actor, readonly string[]>();
+
+/**
+ * Records the lead sessions a person's caller claims for the actor `actorOf` built. They are bare session ids of the
+ * caller's machine; `roleAskOf` keys each one with the actor's own person ("<personId>/<sessionId>"), so a claim
+ * reaches only that person's sessions, never another person's. The actor object holds them outside its fields, so
+ * the journal never stores them. An actor without a person ignores them: its leads come from the lineage port.
+ */
+export function claimLeads(actor: Actor, lineage: readonly string[]): void {
+    if (actor.person !== undefined && lineage.length > 0) {
+        claimedLeads.set(actor, lineage);
+    }
+}
+
 async function lineageOf(ctx: WorkContext): Promise<string[]> {
     const own = ctx.actor.sessionId !== null ? [ctx.actor.sessionId] : [];
     const parentThreadId = ctx.actor.host?.parentThreadId ?? null;
-
-    if (ctx.ports.lineage === undefined || (parentThreadId === null && ctx.actor.sessionId === null)) {
-        return own;
-    }
-
-    const leads = await ctx.ports.lineage.leadSessions({ sessionId: ctx.actor.sessionId, parentThreadId });
-    return [...own, ...leads.filter((s) => !own.includes(s))];
+    const claimed = ctx.actor.person !== undefined ? (claimedLeads.get(ctx.actor) ?? []) : [];
+    const leads =
+        ctx.ports.lineage === undefined || (parentThreadId === null && ctx.actor.sessionId === null)
+            ? []
+            : await ctx.ports.lineage.leadSessions({ sessionId: ctx.actor.sessionId, parentThreadId });
+    return [...new Set([...own, ...claimed, ...leads])];
 }
 
 function stampWithOwner(ctx: WorkContext): ContextStamp | undefined {
@@ -112,6 +130,7 @@ export async function envOf(ctx: WorkContext, request?: string): Promise<WriteEn
         project: ctx.project,
         newId: () => newItemId(random),
         lineage: await lineageOf(ctx),
+        ...(ctx.ports.legacy === undefined ? { handoffsInStore: true } : {}),
         ...(request !== undefined ? { request } : {}),
         ...(stampWithOwner(ctx) !== undefined ? { stamp: stampWithOwner(ctx) } : {}),
         ...(ctx.inferred !== undefined ? { inferred: ctx.inferred } : {}),
@@ -183,7 +202,7 @@ export async function write(
     // The check folds in memory; it cannot run inside the store's transaction, because the old executor opens the
     // same database itself.
     const preview = transact(ctx.db, command, env, { dryRun: true, projectItems: options.dryRun === true });
-    const atomic = options.dryRun ? undefined : ctx.ports.legacy.atomic?.(ctx.db);
+    const atomic = options.dryRun ? undefined : ctx.ports.legacy?.atomic?.(ctx.db);
 
     if (
         atomic === undefined &&
@@ -192,7 +211,10 @@ export async function write(
         preview.ok &&
         preview.data.legacy.length > 0
     ) {
-        const answers = await ctx.ports.legacy.check(preview.data.legacy);
+        const answers =
+            ctx.ports.legacy === undefined
+                ? preview.data.legacy.map(() => ({ ok: false, error: NO_LOG }))
+                : await ctx.ports.legacy.check(preview.data.legacy);
         const refused = preview.data.legacy.flatMap((action, index) => {
             const answer = answers[index];
 
@@ -302,7 +324,7 @@ async function completeRequest(
 
     const row = claim.row;
     if (row.outcome.ok && row.completed.length > 0 && row.completed.length === row.outcome.data.legacy.length) {
-        ctx.ports.legacy.atomic?.(ctx.db)?.flush();
+        ctx.ports.legacy?.atomic?.(ctx.db)?.flush();
     }
     const save = (value: Reply<WriteData> | PendingWrite) =>
         ctx.db
@@ -357,10 +379,13 @@ async function finishWrite({
         let written: LegacyWriteResult;
 
         try {
-            written = await ctx.ports.legacy.write(
-                action,
-                operationId !== undefined ? `${operationId}:${index}` : undefined
-            );
+            written =
+                ctx.ports.legacy === undefined
+                    ? { ok: false, error: NO_LOG }
+                    : await ctx.ports.legacy.write(
+                          action,
+                          operationId !== undefined ? `${operationId}:${index}` : undefined
+                      );
         } catch (error) {
             written = { ok: false, error: String(error) };
         }
@@ -386,7 +411,10 @@ async function finishWrite({
         checkpoint?.();
     }
 
-    const handoff = completed.find((action) => action.action === "post")?.handoff;
+    // A handoff kept in the store is the first item of its write; the old log names the one it posted.
+    const handoff =
+        completed.find((action) => action.action === "post")?.handoff ??
+        (ctx.ports.legacy === undefined && result.verb === "handoff" ? outcome.items[0] : undefined);
     return okReply(
         result.verb,
         {

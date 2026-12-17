@@ -30,7 +30,10 @@ export function workServerDevicesPath(): string {
 
 const SERVER_HAS: readonly Capability[] = ["people", "vault"];
 
-/** The old handoff log of a host without one: every write and check answers that it is not there. */
+/**
+ * The old handoff log of a host without one: every write and check answers that it is not there. The server host's
+ * ports carry no `legacy` at all, so its handoffs live in the store; this stand-in is for a door that must carry one.
+ */
 export const NO_LEGACY: LegacyHandoffs = {
     write: async () => ({ ok: false, error: CANNOT.legacy }),
     check: async (actions) => actions.map(() => ({ ok: false, error: CANNOT.legacy })),
@@ -70,7 +73,6 @@ export function serverHost(deps: { devices?: Pick<DeviceStore, "revokeSubject">;
     return {
         facts,
         ports: (db, loadRules) => ({
-            legacy: NO_LEGACY,
             delivery: NO_DELIVERY,
             connectors: connectorPort(db, loadRules, { has: facts.has }),
             people: peoplePort(db, { devices }),

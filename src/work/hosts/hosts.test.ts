@@ -10,9 +10,9 @@ import { CAPABILITIES } from "@genesiscz/utils/work/hosting/needs";
 import { addPerson, admittedOf, listPeople } from "@genesiscz/utils/work/people/store";
 import type { Access, PersonId } from "@genesiscz/utils/work/people/types";
 import { projectRuleLoader } from "@genesiscz/utils/work/rules/load";
-import type { WorkPorts } from "@genesiscz/utils/work/service";
+import { type WorkContext, type WorkPorts, write } from "@genesiscz/utils/work/service";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
-import { claimKeyOf } from "@genesiscz/utils/work/store/view";
+import { claimKeyOf, sqlView } from "@genesiscz/utils/work/store/view";
 import { actorOf } from "../adapters/actor";
 import { peoplePort } from "../adapters/people";
 import { connectorsFor } from "../connectors";
@@ -75,6 +75,37 @@ function personCaller(handle: string, kind: "agent" | "owner"): Caller {
 }
 
 const codes = (reply: { diagnostics: { code: string }[] }) => reply.diagnostics.map((d) => d.code);
+
+/** An agent of a person in one session, with the lead sessions it claims. */
+function agentCaller(handle: string, sessionId: string, lineage?: string[]): Caller {
+    const caller = personCaller(handle, "agent");
+
+    if (caller.kind !== "person") {
+        throw new Error("a person caller");
+    }
+
+    return { ...caller, claims: { ...caller.claims, sessionId, ...(lineage !== undefined ? { lineage } : {}) } };
+}
+
+async function addedOnServer(caller: Caller, params: Record<string, unknown>): Promise<string> {
+    const reply = await callWorkHere("add", params, { caller, host: server });
+
+    if (!reply.ok) {
+        throw new Error(codes(reply).join(", "));
+    }
+
+    return (reply.data as { items: { id: string }[] }).items[0].id;
+}
+
+function memberSlot(handoff: string, item: string): string | null {
+    return (
+        db
+            .query<{ slot: string | null }, [string, string]>(
+                "SELECT slot FROM refs WHERE kind = 'member' AND from_id = ? AND to_id = ?"
+            )
+            .get(handoff, item)?.slot ?? null
+    );
+}
 
 describe("the server host", () => {
     test("add by a person writes a change row that carries the person", async () => {
@@ -191,6 +222,125 @@ describe("the claim key of an agent of a person", () => {
         const tree = claimedHandoffTree(db, new Set(["sess-1"])).find((handoff) => handoff.id === id);
         expect(tree?.claimants.map((claimant) => claimant.sessionId)).toEqual(["sess-1"]);
     });
+});
+
+describe("handoffs on a server host, which has no old handoff log", () => {
+    test("a person claims a handoff member, ticks it and comments on it, and reads them back", async () => {
+        const dana = personCaller("dana", "owner");
+        const agent = agentCaller("dana", "member-worker");
+        const handoff = await addedOnServer(dana, { title: "Shared handoff", type: "handoff" });
+        const member = await addedOnServer(dana, { title: "Member task", type: "task", under: handoff });
+        expect(memberSlot(handoff, member)).toBe("t1");
+
+        const claimed = await callWorkHere("claim", { ref: member }, { caller: agent, host: server });
+        expect({ ok: claimed.ok, codes: codes(claimed) }).toEqual({ ok: true, codes: [] });
+        const claims = db
+            .query<{ session_id: string }, [string]>("SELECT session_id FROM claims WHERE item = ? AND active = 1")
+            .all(member)
+            .map((row) => row.session_id);
+        expect(claims).toEqual([claimKeyOf(actorOf(agent).actor)]);
+
+        const ticked = await callWorkHere(
+            "finish",
+            { ref: member, proof: "bun scripts/test.ts, on the server, abc1234" },
+            { caller: agent, host: server }
+        );
+        expect({ ok: ticked.ok, codes: codes(ticked) }).toEqual({ ok: true, codes: [] });
+
+        for (const ref of [member, handoff]) {
+            const said = await callWorkHere("comment", { ref, text: `seen ${ref}` }, { caller: dana, host: server });
+            expect({ ok: said.ok, codes: codes(said) }).toEqual({ ok: true, codes: [] });
+        }
+
+        const state = db.query<{ state: string }, [string]>("SELECT state FROM items WHERE id = ?").get(member);
+        expect(state?.state).toBe("done");
+        const kinds = (item: string) =>
+            db
+                .query<{ kind: string; actor: string }, [string]>(
+                    "SELECT kind, actor FROM changes WHERE item = ? ORDER BY seq"
+                )
+                .all(item)
+                .map(
+                    (row) =>
+                        `${row.kind}:${(SafeJSON.parse(row.actor) as { person?: { handle: string } }).person?.handle}`
+                );
+        expect(kinds(member)).toEqual(["created:dana", "claimed:dana", "moved:dana", "moved:dana", "commented:dana"]);
+        expect(kinds(handoff)).toEqual(["created:dana", "linked:dana", "commented:dana"]);
+    });
+
+    test("a handoff posted and filled through the store keeps its members in numbered slots", async () => {
+        const dana = personCaller("dana", "owner");
+        const first = await addedOnServer(dana, { title: "First", type: "task" });
+        const second = await addedOnServer(dana, { title: "Second", type: "task" });
+        const { actor, project } = actorOf(dana);
+        const ctx: WorkContext = {
+            db,
+            actor,
+            project,
+            ports: server.ports(db, projectRuleLoader({ project: PROJECT })),
+        };
+        const posted = await write(ctx, { verb: "handoff", title: "Posted here", from: [first], target: "claude" });
+
+        if (!posted.ok) {
+            throw new Error(codes(posted).join(", "));
+        }
+
+        const handoff = posted.data.handoff ?? "";
+        expect(handoff).toMatch(/^h_[a-z0-9]+$/);
+        expect(codes(posted)).toEqual(["TARGET_UNUSED"]);
+        expect(memberSlot(handoff, first)).toBe("t1");
+
+        const filled = await write(ctx, { verb: "add-member", refs: [second], to: handoff });
+        expect({ ok: filled.ok, codes: codes(filled) }).toEqual({ ok: true, codes: [] });
+        expect(memberSlot(handoff, second)).toBe("t2");
+        expect<string | undefined>(sqlView(db).resolve(`${handoff}:t2`)?.item.id).toBe(second);
+    });
+});
+
+describe("the claimed lineage of a person's agent", () => {
+    function spottedIn(item: string): string[] {
+        return db
+            .query<{ to_id: string }, [string]>("SELECT to_id FROM refs WHERE kind = 'spotted-in' AND from_id = ?")
+            .all(item)
+            .map((row) => row.to_id);
+    }
+
+    test("an agent of dana sees the claim of dana's lead session, never a claim of alice's", async () => {
+        const lead = agentCaller("dana", "dana-lead");
+        const leadWork = await addedOnServer(lead, { title: "Lead work", type: "task" });
+        const claimed = await callWorkHere("claim", { ref: leadWork }, { caller: lead, host: server });
+        expect(claimed.ok).toBe(true);
+
+        // alice is a reader and may not claim; her lead's claim row is written as the store keys it.
+        const alice = actorOf(agentCaller("alice", "alice-lead")).actor;
+        const aliceWork = await addedOnServer(personCaller("dana", "owner"), { title: "Alice work", type: "task" });
+        db.query("INSERT INTO claims (item, session_id, by, ts, active) VALUES (?, ?, ?, ?, 1)").run(
+            aliceWork,
+            claimKeyOf(alice),
+            SafeJSON.stringify(alice),
+            "2026-12-17T08:00:00.000Z"
+        );
+
+        const child = agentCaller("dana", "dana-child", ["dana-lead"]);
+        expect(spottedIn(await spotted(child))).toEqual([leadWork]);
+
+        const stray = agentCaller("dana", "dana-stray", ["alice-lead", claimKeyOf(alice)]);
+        expect(spottedIn(await spotted(stray))).toEqual([]);
+    });
+
+    async function spotted(caller: Caller): Promise<string> {
+        const reply = await callWorkHere(
+            "spot",
+            { title: "seen beside the lead", type: "bug" },
+            { caller, host: server }
+        );
+
+        if (!reply.ok) {
+            throw new Error(codes(reply).join(", "));
+        }
+
+        return (reply.data as { items: { id: string }[] }).items[0].id;
+    }
 });
 
 describe("the Mac host", () => {

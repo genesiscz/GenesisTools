@@ -5,6 +5,7 @@ import type { IdentityFacet } from "@genesiscz/utils/agent/identity/types";
 import type { Caller } from "@genesiscz/utils/work/door";
 import type { Actor } from "@genesiscz/utils/work/model/item";
 import type { Access } from "@genesiscz/utils/work/people/types";
+import { claimLeads } from "@genesiscz/utils/work/service";
 
 /**
  * The only place an `Actor` is built for a call: this process, the owner at a surface of this Mac, or a person a
@@ -32,6 +33,8 @@ export function actorOf(
             commitSha: claims.commitSha,
             person: admitted.person,
         };
+        // The claimed lead sessions stay beside the actor, keyed by the person: never another person's claims.
+        claimLeads(actor, claims.lineage ?? []);
         return { actor, project, access: admitted.access };
     }
 
