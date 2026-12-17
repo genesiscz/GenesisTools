@@ -51,7 +51,7 @@ import schemasFixture from "./__fixtures__/service-protocol.schemas.json";
 import * as edits from "./edit";
 import { editProject, type OwnedEdit, readUndoSteps, setEditOwner, withEditCancel } from "./edit";
 import { EditSession, EditSessions, type ProjectChanged, SAVE_DELAY_MS, withEditSession } from "./edit-session";
-import type { HeadlessDeps } from "./host";
+import type { HeadlessDeps, RecorderHost } from "./host";
 import { EDITOR_TABS, editorWindowKeyOf, shortRecordingId } from "./library";
 import { chaptersOfPart } from "./moments";
 import { applyEdit, callerParams, redoLastEdit, sendOnce, serviceRoutedMovie, undoLastEdit } from "./movie-client";
@@ -2969,4 +2969,37 @@ describe("the recorder service's host part", () => {
         expect(launch).toEqual({ status: "running", entry: readLiveService(dir) ?? start.service.entry });
         expect(launch.status === "failed" ? [] : Object.keys(launch.entry)).toEqual(Object.keys(readEntryFile(dir)));
     });
+});
+
+describe("the editor's focus request", () => {
+    test("a request that does not finish ends at its deadline, and the open answer still returns", async () => {
+        const realSpawn = Bun.spawn;
+        const spawn = spyOn(Bun, "spawn").mockImplementation(((
+            _cmd: string[],
+            options: Parameters<typeof Bun.spawn>[1]
+        ) => realSpawn(["sleep", "30"], options)) as unknown as typeof Bun.spawn);
+        const host: RecorderHost = {
+            kind: "service",
+            answers: () => true,
+            call: (async () => ({ opened: true, window: 7, pid: 4242 })) as unknown as RecorderHost["call"],
+        };
+        const deadlineMs = serviceClient.editorFocus.deadlineMs;
+        serviceClient.setRecorderHostResolver(() => host);
+        serviceClient.editorFocus.deadlineMs = 200;
+
+        try {
+            const started = Date.now();
+            expect(await serviceClient.hostOpenEditor("/rec/talk/edit.json")).toEqual({
+                opened: true,
+                window: 7,
+                pid: 4242,
+            });
+            expect(Date.now() - started).toBeLessThan(5_000);
+            expect(spawn.mock.calls[0]?.[0]).toEqual(["osascript", "-e", expect.stringContaining("unix id is 4242")]);
+        } finally {
+            serviceClient.editorFocus.deadlineMs = deadlineMs;
+            serviceClient.setRecorderHostResolver(undefined);
+            spawn.mockRestore();
+        }
+    }, 10_000);
 });

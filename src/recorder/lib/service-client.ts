@@ -211,13 +211,24 @@ export async function hostOpenEditor(path: string, place: EditorPlace = {}): Pro
  */
 const RECORDER_FACE = /MacOS\/GenesisTools --recorder(\s|$)/;
 
+/** How long the request to come to the front may take; past it the request is killed and the window stays where it opened. */
+export const editorFocus = { deadlineMs: 5_000 };
+
 async function bringFaceToFront(pid: number): Promise<void> {
     const script = `tell application id "com.apple.systemevents" to set frontmost of (first process whose unix id is ${pid}) to true`;
-    const child = Bun.spawn(["osascript", "-e", script], { stdout: "ignore", stderr: "pipe" });
+    const child = Bun.spawn(["osascript", "-e", script], {
+        stdout: "ignore",
+        stderr: "pipe",
+        timeout: editorFocus.deadlineMs,
+        killSignal: "SIGKILL",
+    });
     const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
 
     if (code !== 0) {
-        log.debug({ pid, code, stderr: stderr.trim() }, "the editor did not come to the front");
+        log.debug(
+            { pid, code, signal: child.signalCode, deadlineMs: editorFocus.deadlineMs, stderr: stderr.trim() },
+            "the editor did not come to the front"
+        );
     }
 }
 
