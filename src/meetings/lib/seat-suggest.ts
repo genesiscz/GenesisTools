@@ -35,6 +35,31 @@ export async function applySuggestedSeats(options: {
     return true;
 }
 
+/** One explicit occupancy answer cannot also accept the inference for another person. */
+export function onlyMicrophoneUsers(
+    view: MeetingsResult<"meeting.seats.suggest">,
+    names: readonly string[]
+): MeetingsResult<"meeting.seats.suggest"> {
+    const chosen = new Set(names.map(nameKey));
+    const people = view.suggestion.people.filter((row) => chosen.has(nameKey(row.name)));
+    if (!chosen.size || chosen.has("") || people.length !== names.length || chosen.size !== names.length) {
+        throw new Error("Choose each microphone user once by a name from the seat preview.");
+    }
+    const seats = meetingSeatsSchema.parse({ room: people.map((row) => row.name), remote: [] });
+    return {
+        ...view,
+        suggestion: {
+            seats,
+            people: people.map(({ name }) => ({
+                name,
+                seat: "room" as const,
+                reason: "Explicit microphone user.",
+                confidence: 1,
+            })),
+        },
+    };
+}
+
 type Seat = "room" | "remote" | "unsure";
 interface SeatPerson {
     name: string;

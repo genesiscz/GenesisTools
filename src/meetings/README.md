@@ -122,6 +122,25 @@ evidence. It does not enroll a voice or silently confirm a proposed owner. Both 
 extracts. A missing owner can leave an action unassigned. A screen spelling is a lead until a
 person confirms the exact occurrence. Ordinary `suggest` and manual polishing remain available.
 
+### When a recording has no seats
+
+After enough verified microphone speech, finish asks once who used the microphone.
+A roster identifies the account that joined. It cannot say whether someone else
+was in the room. Check the names with `tools meetings seats "$meeting"`. If the
+same people used the microphone throughout, record just those names and run
+finish with a new intent.
+
+```bash
+tools meetings seats "$meeting" --room-only "Rae Finch" "Alex Reed"
+tools meetings finish "$meeting" --intent "$(uuidgen)" --json
+```
+
+Use one name for a sole occupant. For a changing room use timed seats instead.
+This answer accepts no inferred remote seats. It cannot overwrite existing
+seats, confirm a speaker or teach a voice. Undo the seat decision from the
+journal and re-run finish to reconsider pending proposals. Previous documents
+stay as published.
+
 ### After a voice correction
 
 Use `tools meetings voices corrections "$meeting" --json` to compare tentative voice suggestions
