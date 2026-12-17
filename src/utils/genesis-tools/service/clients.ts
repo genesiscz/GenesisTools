@@ -14,6 +14,11 @@ export interface ServiceDoor {
     journal: RequestJournal;
     hasClient(method: ServiceClientMethod): boolean;
     present(request: PersonRequest, timeoutMs: number): Promise<RequestOutcome>;
+    /**
+     * Takes a waiting request's first notification into the service's burst queue; false when it does not wait. Set on
+     * a caller's run; the service's own notification runs have none and post their banner themselves.
+     */
+    queueNotice?(id: string): boolean;
 }
 
 /** The time beyond an action's own budget that a service call gets, so the action's expiry outcome comes back. */

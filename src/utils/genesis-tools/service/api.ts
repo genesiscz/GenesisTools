@@ -4,6 +4,7 @@ import { AREAS } from "@genesiscz/utils/genesis-tools/areas";
 import { requestViewSchema } from "@genesiscz/utils/genesis-tools/areas/person/journal";
 import {
     noticeInputSchema,
+    noticeQueuedSchema,
     requestOutcomeSchema,
     requestSchema,
 } from "@genesiscz/utils/genesis-tools/areas/person/request";
@@ -219,6 +220,14 @@ export const serviceMethods = [
         result: requestOutcomeSchema,
         doc: "Withdraw an unanswered request",
         effect: "reversible",
+    },
+    {
+        name: "requests.notice",
+        params: z.object({ id: z.string() }),
+        result: noticeQueuedSchema,
+        doc: "Show a waiting request's first notification after a short quiet, as one banner with the requests that come with it",
+        effect: "reversible",
+        reaches: ["user"] as const,
     },
     {
         name: "worktree.snapshot",
