@@ -1311,6 +1311,12 @@ test("lastPrompt is the newest prompt a person typed, on one line, and the clock
     expect(claudeHistoryReader.lastPrompt(missing)).toEqual({ prompt: null, lastActivityAt: null });
 });
 
+test("a task delegated through T3 is the session's first prompt without T3's label", async () => {
+    const { path, source } = fixture();
+    writeFileSync(path, jsonl(...CLAUDE_LAST_PROMPT.rows));
+    expect((await readClaudeMetadata(source)).metadata?.firstPrompt).toBe(CLAUDE_LAST_PROMPT.firstPrompt);
+});
+
 test("claudeLastPromptIn walks back past tool results, meta rows, wrapper-only prompts and broken lines", () => {
     const line = (row: Record<string, unknown>) => SafeJSON.stringify(row);
     const user = (minute: string, content: unknown, extra: Record<string, unknown> = {}) =>

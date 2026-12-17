@@ -871,3 +871,22 @@ test("lastPrompt is the newest typed query; synthetic rows, the compaction summa
     const synthetic = rows.filter((row) => row.synthetic_reason !== undefined || row.type === "system");
     expect(lastPrompt(writeTranscript(synthetic))).toEqual({ prompt: null, lastActivityAt: null });
 });
+
+test("a task delegated through T3 is the chat's first prompt without T3's label", async () => {
+    const home = mkdtempSync(join(tmpdir(), "gt-grok-delegated-"));
+    const root = join(home, "sessions");
+    const directory = join(root, encodeURIComponent(CWD), SESSION_ID);
+    mkdirSync(directory, { recursive: true });
+    const chatPath = join(directory, "chat_history.jsonl");
+    writeFileSync(chatPath, GROK_LAST_PROMPT.rows.map((row) => line(row)).join(""));
+    const source: NativeSessionSource<"grok"> = {
+        kind: "grok",
+        root,
+        sourceHome: home,
+        filePath: chatPath,
+        dataPaths: [chatPath],
+        metadataPaths: [],
+    };
+
+    expect((await readGrokMetadata(source)).metadata?.firstPrompt).toBe(GROK_LAST_PROMPT.firstPrompt);
+});

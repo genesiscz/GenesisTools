@@ -1714,3 +1714,21 @@ test("lastPrompt is the newest typed message event; injected context, a handoff 
         lastActivityAt: Date.parse("2026-12-16T10:00:00.000Z"),
     });
 });
+
+test("a task delegated through T3 is the rollout's first prompt without T3's label", async () => {
+    const home = mkdtempSync(join(tmpdir(), "gt-codex-delegated-"));
+    const root = join(home, "sessions");
+    mkdirSync(root);
+    const path = join(root, `rollout-${CHILD_ID}.jsonl`);
+    writeFileSync(path, CODEX_LAST_PROMPT.rows.map((row) => line(row)).join(""));
+    const source: NativeSessionSource<"codex"> = {
+        kind: "codex",
+        root,
+        sourceHome: home,
+        filePath: path,
+        dataPaths: [path],
+        metadataPaths: [],
+    };
+
+    expect((await readCodexMetadata(source)).metadata?.firstPrompt).toBe(CODEX_LAST_PROMPT.firstPrompt);
+});

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cleanSessionTitle, isHarnessDeliveryText, isWrapperUserText } from "./user-text";
+import { cleanSessionTitle, isHarnessDeliveryText, isWrapperUserText, ownSessionText } from "./user-text";
 
 test("a harness delivery is an Esc marker, a peer's message or a task result, never a typed prompt", () => {
     expect(isHarnessDeliveryText("[Request interrupted by user]")).toBe(true);
@@ -33,6 +33,23 @@ test("a harness delivery is an Esc marker, a peer's message or a task result, ne
     expect(isHarnessDeliveryText("/compact")).toBe(false);
     expect(isHarnessDeliveryText("fix the interrupted build")).toBe(false);
     expect(isHarnessDeliveryText("update on pull request 42: rename the export")).toBe(false);
+});
+
+test("a task delegated through T3 is the session's own text without T3's label; a delegated notice is none", () => {
+    const label = "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]";
+    expect(ownSessionText(`${label}\n\nupgrade the invoice library\nand open a pull request`)).toBe(
+        "upgrade the invoice library\nand open a pull request"
+    );
+    expect(
+        ownSessionText(
+            `${label}\n\nUpdate on pull request #42 (https://github.com/example/shop/pull/42), which T3 Code is watching for you:`
+        )
+    ).toBeNull();
+    expect(ownSessionText(label)).toBeNull();
+    expect(ownSessionText("<environment_context>\n  <cwd>/projects/shop</cwd>\n</environment_context>")).toBeNull();
+    // Only a label that opens the text goes; the user's own words are kept as typed.
+    expect(ownSessionText("fix the [T3 Code: x] badge")).toBe("fix the [T3 Code: x] badge");
+    expect(ownSessionText("fix the badge")).toBe("fix the badge");
 });
 
 test("a session title drops harness tags and image marks but keeps the words", () => {

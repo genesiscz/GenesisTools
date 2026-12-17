@@ -35,6 +35,29 @@ export function isHarnessDeliveryText(text: string): boolean {
     return HARNESS_DELIVERY_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
 }
 
+/**
+ * The label an orchestrator puts in front of a task it hands a session through its own tools. Unlike a delivery above,
+ * the text after the label IS the session's own prompt (the task it works on), so session titles, every reader's
+ * `lastPrompt` and {@link ownPromptText} keep the task and drop only the label. T3 Code opens a delegated thread's
+ * assignment with "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]" and a
+ * blank line (read in Claude transcripts of delegated threads on 2026-12-17). The template is not in the T3 source on
+ * this Mac, so any bracketed "T3 Code:" note on the first line counts.
+ */
+const DELEGATION_LABELS: readonly RegExp[] = [/^\s*\[T3 Code: [^\]\n]*\]\s*/];
+
+/** `text` without the label a delegating orchestrator put in front of it ({@link DELEGATION_LABELS}), else unchanged. */
+export function withoutDelegationLabel(text: string): string {
+    for (const label of DELEGATION_LABELS) {
+        const found = label.exec(text);
+
+        if (found) {
+            return text.slice(found[0].length);
+        }
+    }
+
+    return text;
+}
+
 /** The user's own words. `midTurn` when the harness delivered them while the agent was still working. */
 export interface UserPromptPart {
     kind: "user";
@@ -400,11 +423,13 @@ const CONTINUATION_SUMMARY = "This session is being continued from a previous co
 
 /**
  * The user's own words in a prompt, or null when the prompt is a harness delivery (a task result, a peer's message, a
- * notification, a T3 pull-request notice) or the summary that opens a compacted conversation. A reader that shows "the
- * last prompt" uses it.
+ * notification, a T3 pull-request notice) or the summary that opens a compacted conversation. A task delegated through
+ * T3 keeps its words without T3's label ({@link withoutDelegationLabel}). A reader that shows "the last prompt" uses it.
  */
 export function ownPromptText(raw: string): string | null {
-    const words = parsePromptParts(raw).flatMap((part) => (part.kind === "user" ? [part.text.trim()] : []));
+    const words = parsePromptParts(raw).flatMap((part) =>
+        part.kind === "user" ? [withoutDelegationLabel(part.text).trim()] : []
+    );
 
     if (words.some((text) => text.startsWith(CONTINUATION_SUMMARY))) {
         return null;

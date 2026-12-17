@@ -15,7 +15,17 @@ export interface LastPromptFixture {
     lastActivityAt: number | null;
     /** The rows before the newest prompt (an older prompt, then a compaction), and what they answer. */
     before: { rows: number; prompt: string | null; lastActivityAt: number | null };
+    /** What the reader's metadata takes for the session's first prompt, the title of a session nobody named. */
+    firstPrompt: string;
 }
+
+/**
+ * The label T3 Code puts in front of a task that one thread delegates to another through T3's tools (read in Claude
+ * transcripts of delegated threads on 2026-12-17). The task after it is the delegated session's own prompt.
+ */
+const T3_DELEGATION_LABEL =
+    "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]";
+const delegated = (task: string): string => `${T3_DELEGATION_LABEL}\n\n${task}`;
 
 /**
  * What T3 Code's pull-request watch sends when it wakes a thread (`pullRequestWatchMessage`): a notice delivered as a
@@ -28,13 +38,17 @@ const T3_PULL_REQUEST_NOTICE =
 const claudeAt = (time: string): string => `2026-12-15T${time}.000Z`;
 
 /**
- * A prompt with a harness block in front of it, a reply, a tool result, a meta notice, a T3 pull-request notice and a
- * compaction summary (all `user` rows nobody typed), then a sub-agent's row whose later time is not the session's
- * clock.
+ * The task a T3 thread delegated to this session, a reply, then a prompt with a harness block in front of it, a reply,
+ * a tool result, a meta notice, a T3 pull-request notice and a compaction summary (all `user` rows nobody typed), then
+ * a sub-agent's row whose later time is not the session's clock.
  */
 export const CLAUDE_LAST_PROMPT: LastPromptFixture = {
     rows: [
-        { type: "user", timestamp: claudeAt("09:00:00"), message: { content: "older prompt" } },
+        {
+            type: "user",
+            timestamp: claudeAt("09:00:00"),
+            message: { content: delegated("upgrade the invoice library\nand open a pull request") },
+        },
         { type: "assistant", timestamp: claudeAt("09:00:02"), message: { model: "claude-opus-5-5", content: [] } },
         {
             type: "user",
@@ -68,7 +82,12 @@ export const CLAUDE_LAST_PROMPT: LastPromptFixture = {
     ],
     prompt: "fix the drain",
     lastActivityAt: Date.parse(claudeAt("09:30:00")),
-    before: { rows: 2, prompt: "older prompt", lastActivityAt: Date.parse(claudeAt("09:00:02")) },
+    before: {
+        rows: 2,
+        prompt: "upgrade the invoice library and open a pull request",
+        lastActivityAt: Date.parse(claudeAt("09:00:02")),
+    },
+    firstPrompt: "upgrade the invoice library\nand open a pull request",
 };
 
 const codexAt = (minute: number): string => `2026-12-16T10:${String(minute).padStart(2, "0")}:00.000Z`;
@@ -79,8 +98,8 @@ const codexUserItem = (minute: number, text: string): Record<string, unknown> =>
 });
 
 /**
- * The injected context a rollout opens with, an older `user_message` event (one marked as the environment, one
- * typed), a compaction, an app-server `UserMessage` item with its response item, then a T3 context handoff summary
+ * The injected context a rollout opens with, an older `user_message` event (one marked as the environment, one a task
+ * a T3 thread delegated, with its response item), a compaction, an app-server `UserMessage` item with its response item, then a T3 context handoff summary
  * that only exists as a response item, a T3 pull-request notice delivered as a `UserMessage` item, and a token count
  * as the newest row.
  */
@@ -97,8 +116,9 @@ export const CODEX_LAST_PROMPT: LastPromptFixture = {
         {
             timestamp: codexAt(2),
             type: "event_msg",
-            payload: { type: "user_message", message: "fix the invoice export" },
+            payload: { type: "user_message", message: delegated("fix the invoice export") },
         },
+        codexUserItem(2, delegated("fix the invoice export")),
         {
             timestamp: codexAt(3),
             type: "response_item",
@@ -154,11 +174,12 @@ export const CODEX_LAST_PROMPT: LastPromptFixture = {
     ],
     prompt: "now add a test for the export",
     lastActivityAt: Date.parse(codexAt(7)),
-    before: { rows: 8, prompt: "fix the invoice export", lastActivityAt: Date.parse(codexAt(4)) },
+    before: { rows: 9, prompt: "fix the invoice export", lastActivityAt: Date.parse(codexAt(4)) },
+    firstPrompt: "fix the invoice export",
 };
 
 /**
- * Grok's rows: the project instructions, a typed prompt in its `<user_query>` wrapper, the compaction summary
+ * Grok's rows: the project instructions, a task a T3 thread delegated in its `<user_query>` wrapper, the compaction summary
  * (`compaction_meta`), the newest typed prompt, a system reminder, then the turn's reasoning, tool call and result.
  * No row carries a time.
  */
@@ -173,7 +194,7 @@ export const GROK_LAST_PROMPT: LastPromptFixture = {
         {
             type: "user",
             prompt_index: 1,
-            content: [{ type: "text", text: "<user_query>\nrepair the invoices\n</user_query>" }],
+            content: [{ type: "text", text: `<user_query>\n${delegated("repair the invoices")}\n</user_query>` }],
         },
         { type: "assistant", content: "Repaired." },
         {
@@ -198,6 +219,7 @@ export const GROK_LAST_PROMPT: LastPromptFixture = {
     prompt: "now ship it",
     lastActivityAt: null,
     before: { rows: 5, prompt: "repair the invoices", lastActivityAt: null },
+    firstPrompt: "repair the invoices",
 };
 
 /** `rows` written as a transcript in a new temp folder; returns its path. */

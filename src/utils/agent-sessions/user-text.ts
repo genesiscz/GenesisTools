@@ -1,5 +1,5 @@
 import { isBareSlashCommandText } from "@genesiscz/utils/ai/transcripts/clean-text";
-import { HARNESS_DELIVERY_PREFIXES } from "@genesiscz/utils/ai/transcripts/prompt-parts";
+import { HARNESS_DELIVERY_PREFIXES, withoutDelegationLabel } from "@genesiscz/utils/ai/transcripts/prompt-parts";
 
 // It lives beside the prefix list, so `ownPromptText` there reads the same rule; callers keep this import.
 export { isHarnessDeliveryText } from "@genesiscz/utils/ai/transcripts/prompt-parts";
@@ -64,4 +64,14 @@ export function isWrapperUserText(text: string): boolean {
     }
 
     return isBareSlashCommandText(trimmed);
+}
+
+/**
+ * A user-role text as the session's own words, for the first prompt (the title of a session nobody named) and the
+ * search text every reader collects: null for a wrapper ({@link isWrapperUserText}), else the text without the label
+ * in front of a task delegated through T3 (`withoutDelegationLabel`), which is the session's own assignment.
+ */
+export function ownSessionText(text: string): string | null {
+    const own = withoutDelegationLabel(text);
+    return own.trim() && !isWrapperUserText(own) ? own : null;
 }

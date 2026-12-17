@@ -6,7 +6,8 @@ import { readJsonlBackward, readJsonlTurnBoundary } from "@genesiscz/utils/agent
 import { readJsonlForward } from "@genesiscz/utils/agent-sessions/read-forward";
 import type { JsonRecord, JsonValue } from "@genesiscz/utils/agent-sessions/source-scan";
 import { asRecord, blocksMetadata, scanJsonlRecords } from "@genesiscz/utils/agent-sessions/source-scan";
-import { isWrapperUserText } from "@genesiscz/utils/agent-sessions/user-text";
+import { ownSessionText } from "@genesiscz/utils/agent-sessions/user-text";
+import { withoutDelegationLabel } from "@genesiscz/utils/ai/transcripts/prompt-parts";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { profiler } from "@genesiscz/utils/profile";
@@ -140,12 +141,18 @@ export function extractGrokUserQueriesFromRecord(row: JsonRecord): string[] {
     for (const blob of textBlocks(row.content)) {
         const wrapped = blob.match(USER_QUERY_RE)?.[1]?.trim();
         if (wrapped) {
-            values.push(wrapped);
+            // A query is what the user sent, so only the label of a task delegated through T3 goes.
+            const task = withoutDelegationLabel(wrapped).trim();
+
+            if (task) {
+                values.push(task);
+            }
+
             continue;
         }
-        const text = blob.trim();
+        const text = ownSessionText(blob.trim());
 
-        if (!text || isWrapperUserText(text)) {
+        if (!text) {
             continue;
         }
         values.push(text);

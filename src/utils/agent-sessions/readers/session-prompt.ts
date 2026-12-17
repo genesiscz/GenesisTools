@@ -3,7 +3,7 @@
  * the cap. Each harness supplies its row dialect (`claude-prompt.ts`, `codex-prompt.ts`, Grok's in `grok.ts`).
  */
 import { cleanTranscriptText } from "@genesiscz/utils/ai/transcripts/clean-text";
-import { isHarnessDeliveryText } from "@genesiscz/utils/ai/transcripts/prompt-parts";
+import { isHarnessDeliveryText, withoutDelegationLabel } from "@genesiscz/utils/ai/transcripts/prompt-parts";
 import { type EdgeLines, readLastLines } from "@genesiscz/utils/fs/read-lines";
 import { logger } from "@genesiscz/utils/logger";
 import { truncateText } from "@genesiscz/utils/string";
@@ -52,17 +52,19 @@ export function rowTime(value: unknown): number | null {
 }
 
 /**
- * A typed prompt as one line: the harness blocks a prompt carries (a system reminder, a slash command's tags) go, and
- * the whitespace collapses so a table row never wraps. Empty when the text was only such blocks.
+ * A typed prompt as one line: the harness blocks a prompt carries (a system reminder, a slash command's tags) and the
+ * label in front of a task delegated through T3 ({@link withoutDelegationLabel}) go, and the whitespace collapses so a
+ * table row never wraps. Empty when the text was only such blocks.
  */
 export function cleanTypedPrompt(raw: string): string {
-    return cleanTranscriptText(raw, { slashFallback: false });
+    return withoutDelegationLabel(cleanTranscriptText(raw, { slashFallback: false }));
 }
 
 /**
  * The newest typed prompt and the newest row time in `lines` (oldest first), scanned from the end. Not cut. A row whose
  * cleaned text is a harness delivery ({@link isHarnessDeliveryText}: a peer's message, an Esc marker, a T3 pull-request
- * notice) is no prompt in any harness, as in session titles.
+ * notice) is no prompt in any harness, as in session titles. A task delegated through T3 is the session's own prompt,
+ * without T3's label.
  */
 export function lastPromptIn(lines: readonly string[], dialect: PromptDialect): LastPromptRead {
     let prompt: string | null = null;
