@@ -57,8 +57,9 @@ private struct MarkdownGutterLimitNote: View {
             Text("\(lines.formatted()) changed lines marked as one change")
                 .foregroundColor(.genWarning)
                 .instantTooltip(
-                    "A block with \(TextMerge.pieceEditLimit.formatted()) or more changed lines is not compared line by line. "
-                        + "The gutter marks it as one change. The Changes mode shows the exact diff."
+                    "A block that needs \(TextMerge.pieceEditLimit.formatted()) or more inserted and deleted lines, or a change too "
+                        + "large to compare in time, is not compared line by line. The gutter and Changes → Rendered mark it as "
+                        + "one change. Changes → Lines shows the exact source diff."
                 )
                 .accessibilityIdentifier("markdown-gutter-limit")
         }
