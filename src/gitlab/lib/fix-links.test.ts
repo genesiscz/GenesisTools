@@ -81,6 +81,18 @@ describe("fixLink", () => {
         expect(link).toEndWith(")]</sup>");
     });
 
+    test("a parenthesis in the path is encoded, so it cannot close the Markdown destination early", () => {
+        const path = "src/a).ts";
+        const link = fixLink({ host: "gitlab.example.com", project: "a/b", iid: 1, sha: MIDDLE, path, label: "fixed" });
+        const destination = /^<sup>\[\[fixed\]\(([^()]*)\)\]<\/sup>$/.exec(link)?.[1];
+
+        expect(destination).toContain("&file_path=src%2Fa%29.ts#");
+        expect(destination).toEndWith(`#${createHash("sha1").update(path).digest("hex")}`);
+        expect(
+            fixLink({ host: "gitlab.example.com", project: "a/b", iid: 1, sha: MIDDLE, path: "(x).ts", label: "test" })
+        ).toContain("&file_path=%28x%29.ts#");
+    });
+
     test("refuses a short sha", () => {
         expect(() =>
             fixLink({
@@ -114,6 +126,16 @@ describe("findFixTokens", () => {
         expect(found.map((match) => match.text)).toEqual(["{{fixed}}", "{{fixed a.ts@zz}}"]);
         expect(found[0].token).toBeNull();
         expect(found[1].token).toEqual({ label: "fixed", path: "a.ts@zz", sha: null });
+    });
+
+    test("a path with spaces runs to the optional sha and the closing braces", () => {
+        const found = findFixTokens("Done {{fixed src/a b.test.ts}} and {{test src/my dir/a.ts@f01b5af }}.");
+
+        expect(found.map((match) => match.token)).toEqual([
+            { label: "fixed", path: "src/a b.test.ts", sha: null },
+            { label: "test", path: "src/my dir/a.ts", sha: "f01b5af" },
+        ]);
+        expect(findFixTokens("{{fixed   }}")[0].token).toBeNull();
     });
 });
 
@@ -348,6 +370,22 @@ describe("expandJudgementsFixLinks", () => {
         expect(await lines(later)).toEqual([11]);
         expect(await lines(afterBlank)).toEqual([10]);
     });
+
+    test("a text left as plain lines reports its own line, also when it replaces an earlier fenced copy", async () => {
+        const plain = (reply: string) => fileWith("X").replace("```markdown\nX\n```", reply);
+        const lines = async (text: string) =>
+            (await expandJudgementsFixLinks(parseJudgements(text), async () => context())).problems.map(
+                (problem) => problem.line
+            );
+
+        expect(await lines(plain("Fixed {{fixed src/none.ts}}."))).toEqual([8]);
+        expect(await lines(plain("First line.\n\nFixed {{fixed src/none.ts}}."))).toEqual([10]);
+        expect(
+            await lines(
+                `${fileWith("Old {{fixed src/none.ts}}.")}\n- Proposed draft reply:\n\nNew {{fixed src/none.ts}}.`
+            )
+        ).toEqual([13]);
+    });
 });
 
 describe("review check on the hand-made forms", () => {
@@ -368,6 +406,9 @@ describe("review check on the hand-made forms", () => {
             `<sup>[[fixed](${bare})]</sup>`,
             `[test](${bare}?view=parallel)`,
             `[fixed](${bare.replace("/commit/", "/commits/")})`,
+            `[fixed](${bare} "Fix")`,
+            `[test](<${bare}> 'Fix')`,
+            `[fixed](${bare} (Fix))`,
         ]) {
             const result = checkOf(`Done ${text}.`);
 

@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { type GitLabDiff, normalizeHost, type ProjectApi, projectBase, restGetPaginated } from "@app/gitlab/lib/client";
+import {
+    type GitLabDiff,
+    getProject,
+    normalizeHost,
+    type ProjectApi,
+    projectBase,
+    restGetPaginated,
+} from "@app/gitlab/lib/client";
 import { isJudged, type JudgementItem, type Judgements } from "@app/gitlab/lib/judgements";
 import type { CheckProblem } from "@app/gitlab/lib/judgements-check";
 
@@ -16,6 +23,9 @@ export interface FixLinkInput {
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
 
+/** encodeURIComponent leaves `(` and `)` alone, and an unmatched `)` ends a Markdown link's destination. */
+const markdownSafe = (text: string): string => encodeURIComponent(text).replace(/\(/g, "%28").replace(/\)/g, "%29");
+
 export function fixLink(input: FixLinkInput): string {
     if (!FULL_SHA.test(input.sha)) {
         throw new Error(`A fix link needs the full 40-character sha, got "${input.sha}"`);
@@ -25,7 +35,7 @@ export function fixLink(input: FixLinkInput): string {
     const mr = `${normalizeHost(input.host)}/${project}/-/merge_requests/${input.iid}`;
     // GitLab names a file's block on the diffs page by the sha1 of its path.
     const anchor = createHash("sha1").update(input.path).digest("hex");
-    const url = `${mr}/diffs?commit_id=${input.sha}&file_path=${encodeURIComponent(input.path)}#${anchor}`;
+    const url = `${mr}/diffs?commit_id=${input.sha}&file_path=${markdownSafe(input.path)}#${anchor}`;
 
     return `<sup>[[${input.label}](${url})]</sup>`;
 }
@@ -33,7 +43,8 @@ export function fixLink(input: FixLinkInput): string {
 // ─── tokens ────────────────────────────────────────────────────────────────────
 
 const TOKEN = /\{\{\s*(?:fixed|test)(?=[\s}])[^}]*\}\}/g;
-const TOKEN_PARTS = /^\{\{\s*(fixed|test)\s+([^\s{}]+?)(?:@([0-9a-fA-F]{4,40}))?\s*\}\}$/;
+// A path may hold spaces: it runs to the optional @sha and the closing braces.
+const TOKEN_PARTS = /^\{\{\s*(fixed|test)\s+([^\s{}][^{}\r\n]*?)(?:@([0-9a-fA-F]{4,40}))?\s*\}\}$/;
 
 const TOKEN_FORMS = "write {{fixed <repo path>}}, {{test <repo path>}} or {{fixed <repo path>@<sha>}}";
 
@@ -221,7 +232,8 @@ export async function expandJudgementsFixLinks(
 // ─── wrong hand-made forms ─────────────────────────────────────────────────────
 
 const WIKI_FORM = /\[\[(?:fixed|test)\]\]\(/i;
-const LABELLED_LINK = /\[(?:fixed|test)\]\(\s*<?([^)\s>]+)>?\s*\)/gi;
+// The destination, then an optional Markdown title ("t", 't' or (t)) before the closing parenthesis.
+const LABELLED_LINK = /\[(?:fixed|test)\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/gi;
 const BARE_COMMIT_PAGE = /\/-\/commits?\/[0-9a-f]{4,40}\/?(?:[?#]\S*)?$/i;
 
 export function wrongFixLinkForms(text: string): string[] {
@@ -276,5 +288,13 @@ export async function loadMrCommitSource(api: ProjectApi, iid: number): Promise<
 }
 
 export async function loadFixLinkContext(api: ProjectApi, iid: number): Promise<FixLinkContext> {
-    return { host: api.host, project: api.project, iid, source: await loadMrCommitSource(api, iid) };
+    // A numeric --project names the project for the API only; a link a browser opens needs its namespace path.
+    const [project, source] = await Promise.all([
+        /^\d+$/.test(api.project)
+            ? getProject(api, api.project).then((found) => found.path_with_namespace)
+            : api.project,
+        loadMrCommitSource(api, iid),
+    ]);
+
+    return { host: api.host, project, iid, source };
 }
