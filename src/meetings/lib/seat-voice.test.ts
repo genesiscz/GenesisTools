@@ -1267,3 +1267,60 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         expect(await sha256FileAsync(audioPath)).toBe(source);
     }
 );
+
+test("a real recording recipe drives the detector and sampled excerpts from the same clock, including tied starts", async () => {
+    const { RecordingObservations } = await import("./engine/input/RecordingObservations");
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const { sourceClock } = await import("./engine/signal/clock");
+    const signal = noise(12 * DECODE_RATE, 312);
+    const clock = sourceClock({
+        sourceRevision: "a".repeat(64),
+        pieceId: "physical",
+        presentationId: "piece",
+        zeroSec: 3,
+        sampleRate: DECODE_RATE,
+        samples: signal.length,
+    });
+    const pcm = VerifiedPcm.create(signal, {
+        sourceRevision: clock.sourceRevision,
+        pieceId: clock.pieceId,
+        presentationId: clock.presentationId,
+        channel: 0,
+        track: "source-mic",
+        decodeOrigin: "whole:0",
+        fromSample: 0,
+        sampleRate: DECODE_RATE,
+        clockMapId: clock.id,
+    });
+    const base = substitute(modes.guarded, { operation: "sample", adapter: "exclusive-turn" });
+    const engine = new MeetingEngine(base);
+    const route = await engine.detectRoute({
+        request: {
+            pcm,
+            models: { segmentation: "missing", embedding: "missing" },
+            timeoutMs: 1000,
+            lines: [
+                { fromSample: 0, toSample: 4 * DECODE_RATE, group: "1" },
+                { fromSample: 4 * DECODE_RATE, toSample: 8 * DECODE_RATE, group: "2" },
+                { fromSample: 7 * DECODE_RATE, toSample: 11 * DECODE_RATE, group: "3" },
+            ],
+        },
+    });
+    const measured = new RecordingObservations({ pcm, clock, route, seat: "mic", verified: true });
+    const read = (index: number, fromSec: number, toSec: number, echo = false) =>
+        measured.observe({ index, fromSec, toSec }, engine.sampler, echo);
+    const clean = read(0, 3, 7);
+    expect(clean).toMatchObject({ index: 0, side: "mic", kind: "single", verified: true });
+    expect(clean?.samples).toBeGreaterThan(0);
+    expect(read(1, 3, 9)?.kind).toBe("multiple");
+    expect(read(2, 9, 13)?.kind).toBe("overlap");
+    expect(read(3, 3, 7, true)).toMatchObject({ kind: "echo", samples: 0 });
+    expect(read(4, 2, 4)).toBeUndefined();
+    const whole = measured.observe({ index: 0, fromSec: 3, toSec: 7 }, MeetingEngine.named("legacy").sampler, false);
+    expect(whole?.digest).not.toEqual(clean?.digest);
+    expect(whole!.samples).toBeGreaterThan(clean!.samples);
+    expect(
+        () => new RecordingObservations({ pcm, clock: { ...clock, id: "other" }, route, seat: "mic", verified: true })
+    ).toThrow("clock");
+});
