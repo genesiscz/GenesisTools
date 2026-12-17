@@ -37,12 +37,16 @@ export async function observeCall({
     store,
     record,
     warnings = [],
+    linked,
+    withSuggested = true,
 }: {
     store: MeetingStore;
     record: MeetingRecord;
     warnings?: string[];
+    linked?: import("../sources").LinkedSource;
+    withSuggested?: boolean;
 }) {
-    const opened = OpenedMeeting.of(store, record);
+    const opened = OpenedMeeting.of(store, record, linked);
     const meeting = await opened.meeting();
     const config = await opened.config();
     const revision = sha256Json(meeting.transcript);
@@ -51,7 +55,7 @@ export async function observeCall({
         transcript: meeting.transcript,
         config,
         format: "json",
-        withSuggested: true,
+        withSuggested,
     });
     const rows = speakerRows(record, meeting.transcript, { confirmed: "heard" });
     const lines: SemanticLine[] = entries.map((entry, line) => {

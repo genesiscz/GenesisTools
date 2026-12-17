@@ -1,7 +1,7 @@
 // Private harness. Only the scorer opens archives. No manifest-supplied code,
 // source path, names, credentials or user settings enter an inference child.
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -70,7 +70,7 @@ async function executeFixture(mode: z.infer<typeof binding>) {
     };
 }
 
-function policy(scratch: string) {
+function policy(scratch: string, media?: string) {
     // macOS paths are canonicalized before they are handed to sandbox-exec.
     const quote = (s: string) => SafeJSON.stringify(realpathSync(s));
     const reads = ["src", "scripts", "node_modules"].map((d) => `(subpath ${quote(join(root, d))})`).join(" ");
@@ -79,7 +79,7 @@ function policy(scratch: string) {
  (deny network*)
  (deny file-write*)
  (allow file-write* (subpath ${quote(scratch)}) (literal "/dev/null"))
- (deny process-fork)
+ ${media ? `(deny process-exec) (allow process-exec (literal ${quote(process.execPath)}) (literal ${quote(media)}))` : "(deny process-fork)"}
  (deny file-write* (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/metrics"))})
                    (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/bin"))}))
  (deny file-read-data (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))
@@ -88,34 +88,48 @@ function policy(scratch: string) {
    (literal ${quote(join(root, "package.json"))}) (literal ${quote(join(root, "tsconfig.json"))}))`;
 }
 
-async function child({
+async function isolated<T>({
     timeout = 30000,
     checkMutations = false,
     mode = "legacy",
+    folder,
+    read,
 }: {
+    folder?: string;
+    read: (scratch: string, pin?: string) => T;
     timeout?: number;
     checkMutations?: boolean;
     mode?: z.infer<typeof binding>;
-} = {}) {
+}) {
     if (process.platform !== "darwin") {
         throw new Error("unavailable: macOS isolation required");
     }
     const scratch = realpathSync(mkdtempSync(join(tmpdir(), "meeting-replay-")));
     try {
+        let pin: string | undefined;
+        let media: string | undefined;
+        if (folder) {
+            const { stageCase } = await import("./whole-meeting");
+            pin = stageCase(folder, scratch);
+            mkdirSync(join(scratch, "store"), { mode: 0o700 });
+            media = Bun.which("ffmpeg") ?? undefined;
+            assert.ok(media, "A local media decoder is required");
+        }
         const proc = Bun.spawn(
             [
                 "/usr/bin/sandbox-exec",
                 "-p",
-                policy(scratch),
+                policy(scratch, media),
                 process.execPath,
                 "--no-env-file",
                 import.meta.path,
-                checkMutations ? "mutants" : "worker",
+                folder ? "whole-worker" : checkMutations ? "mutants" : "worker",
                 mode,
             ],
             {
                 cwd: root,
                 env: {
+                    ...(media ? { PATH: resolve(media, "..") } : {}),
                     HOME: scratch,
                     TMPDIR: scratch,
                     GENESIS_TOOLS_HOME: join(scratch, "store"),
@@ -139,42 +153,58 @@ async function child({
             throw new Error("worker timed out");
         }
         if (exit !== 0) {
+            if (folder) {
+                const frames = (await err)
+                    .split("\n")
+                    .filter((line) => /\/whole-meeting\.ts:\d+:\d+\)?$/.test(line))
+                    .map((line) => line.match(/whole-meeting\.ts:\d+:\d+/)?.[0]);
+                throw new Error(`Isolated ${mode} replay failed (${exit}). ${frames.join(", ")}`);
+            }
             throw new Error(`isolated worker failed (${exit}): ${(await err).slice(-1200)}`);
         }
-        const files = readdirSync(scratch, { recursive: true, encoding: "utf8" }).sort();
-        const allowed =
-            /^store\/\.genesis-tools\/(?:behavior-[a-f0-9-]+(?:\/[\w-]+(?:\/(?:decisions\.ndjson|meeting\.json|source-copy(?:\/(?:clock|meeting|evidence)\.json)?))?)?|logs(?:\/[.\w-]+)?|rm(?:\/disk-reserve\.bin(?:\.\d+\.tmp)?)?)$/;
-        const unexpected = files.filter(
-            (f) => !allowed.test(f) && !["store", "store/.genesis-tools", "result.json"].includes(f)
-        );
-        if (unexpected.length) {
-            throw new Error(`unexpected worker write: ${unexpected.slice(0, 8).join(",")}`);
-        }
-        const result = readJson(join(scratch, "result.json"));
-        const metrics = z
-            .object({
-                trace: z.record(z.string(), z.unknown()),
-                elapsedMs: z.number(),
-                stageMs: z.record(z.string(), z.number()),
-                cpuMicros: z.number(),
-                maxRSS: z.number(),
-                mutations: z.string().array().optional(),
-            })
-            .parse(result);
-        for (const phase of phases) {
-            const row = z
-                .object({
-                    lines: z.array(z.object({ key: z.object({ line: z.number() }) })),
-                    samples: z.array(z.unknown()),
-                    receipts: z.array(z.unknown()),
-                })
-                .parse(metrics.trace[phase]);
-            assert.equal(row.lines.length, 2);
-        }
-        return { ...metrics, trace: metrics.trace as Trace, files };
+        return read(scratch, pin);
     } finally {
         removeRecursive(scratch);
     }
+}
+
+function child(options: { timeout?: number; checkMutations?: boolean; mode?: z.infer<typeof binding> } = {}) {
+    return isolated({
+        ...options,
+        read(scratch) {
+            const files = readdirSync(scratch, { recursive: true, encoding: "utf8" }).sort();
+            const allowed =
+                /^store\/\.genesis-tools\/(?:behavior-[a-f0-9-]+(?:\/[\w-]+(?:\/(?:decisions\.ndjson|meeting\.json|source-copy(?:\/(?:clock|meeting|evidence)\.json)?))?)?|logs(?:\/[.\w-]+)?|rm(?:\/disk-reserve\.bin(?:\.\d+\.tmp)?)?)$/;
+            const unexpected = files.filter(
+                (f) => !allowed.test(f) && !["store", "store/.genesis-tools", "result.json"].includes(f)
+            );
+            if (unexpected.length) {
+                throw new Error(`unexpected worker write: ${unexpected.slice(0, 8).join(",")}`);
+            }
+            const result = readJson(join(scratch, "result.json"));
+            const metrics = z
+                .object({
+                    trace: z.record(z.string(), z.unknown()),
+                    elapsedMs: z.number(),
+                    stageMs: z.record(z.string(), z.number()),
+                    cpuMicros: z.number(),
+                    maxRSS: z.number(),
+                    mutations: z.string().array().optional(),
+                })
+                .parse(result);
+            for (const phase of phases) {
+                const row = z
+                    .object({
+                        lines: z.array(z.object({ key: z.object({ line: z.number() }) })),
+                        samples: z.array(z.unknown()),
+                        receipts: z.array(z.unknown()),
+                    })
+                    .parse(metrics.trace[phase]);
+                assert.equal(row.lines.length, 2);
+            }
+            return { ...metrics, trace: metrics.trace as Trace, files };
+        },
+    });
 }
 
 // The ordinary-v1 control has two sole occupants and no measured energy.
@@ -312,6 +342,44 @@ async function main() {
         return arg;
     };
     switch (positionals[0]) {
+        case "whole": {
+            const runs = [];
+            const folder = realpathSync(need("case"));
+            const output = need("out");
+            for (const mode of binding.options) {
+                const report = await isolated({
+                    folder,
+                    mode,
+                    timeout: 240000,
+                    read(scratch, pin) {
+                        const row = z
+                            .object({
+                                input: z.literal(pin!),
+                                mode: z.literal(mode),
+                                sourceLines: z.number().int().positive(),
+                                seconds: z.number().positive(),
+                                missingPitch: z.boolean(),
+                            })
+                            .passthrough()
+                            .parse(readJson(join(scratch, "result.json")));
+                        assert.ok(!row.missingPitch, "Pitch unavailable on copied media");
+                        return row;
+                    },
+                });
+                runs.push(report);
+            }
+            assert.equal(new Set(runs.map((r) => r.input)).size, 1);
+            const summary = { version: 1, runs };
+            writeReceipt(output, summary);
+            return summary;
+        }
+        case "whole-worker": {
+            const scratch = homedir();
+            assert.ok(scratch.startsWith("/private/") && scratch.split("/").at(-1)?.startsWith("meeting-replay-"));
+            const { replayWhole } = await import("./whole-meeting");
+            writeReceipt(join(scratch, "result.json"), await replayWhole(scratch, binding.parse(positionals[1])));
+            return;
+        }
         case "placement": {
             const { comparePlacement } = await import("./placement");
             const report = await comparePlacement(readJson(need("manifest")));
@@ -385,7 +453,7 @@ async function main() {
             return { repeats: report.runs.length, hash: report.runs[0]?.semanticHash };
         }
         default:
-            throw new Error("use inspect, freeze, archive, placement, probe, compare or self-test");
+            throw new Error("use inspect, freeze, archive, whole, placement, probe, compare or self-test");
     }
 }
 const result = await main();
