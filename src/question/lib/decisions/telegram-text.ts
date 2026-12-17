@@ -20,10 +20,39 @@ function lettered(options: readonly string[], max: number): string[] {
     });
 }
 
+/** The line that stands for the options no room was left for; their letter buttons still pick them. */
+function moreOptions(count: number): string {
+    return `… ${count} more ${count === 1 ? "option" : "options"} in the hub`;
+}
+
+/** As many whole option lines as fit `room`, then one line that counts the rest. */
+function fitLines(lines: readonly string[], room: number): string[] {
+    if (lines.join("\n").length <= room) {
+        return [...lines];
+    }
+
+    const kept: string[] = [];
+    let used = 0;
+
+    for (const line of lines) {
+        const after = moreOptions(lines.length - kept.length - 1).length;
+
+        if (used + line.length + 1 + after > room) {
+            break;
+        }
+
+        kept.push(line);
+        used += line.length + 1;
+    }
+
+    return [...kept, moreOptions(lines.length - kept.length)];
+}
+
 /**
- * One decision as Telegram text that fits `max`. The head, every option line and the foot are always there; an option
- * is cut only when the options alone would leave the prompt less than `PROMPT_FLOOR`, and then every option gets the
- * same share. The prompt gets what is left and says where the rest is.
+ * One decision as Telegram text that never passes `max`. The head and the foot are always there. An option is cut only
+ * when the options alone would leave the prompt less than `PROMPT_FLOOR`, and then every option gets the same share;
+ * when even that share cannot hold them all (a hundred options), the options that fit are listed and one line counts
+ * the rest. The prompt gets what is left and says where the rest is.
  */
 export function fitDecisionText(
     {
@@ -41,10 +70,11 @@ export function fitDecisionText(
     const fixed = top.length + bottom.length + 6;
     const fullOptions = lettered(options, Number.POSITIVE_INFINITY);
     const optionRoom = Math.max(0, max - fixed - PROMPT_FLOOR);
-    const optionLines =
+    const shared =
         block(fullOptions).length <= optionRoom
             ? fullOptions
             : lettered(options, Math.max(40, Math.floor(optionRoom / Math.max(1, options.length)) - 4));
+    const optionLines = fitLines(shared, optionRoom);
     const middle = block(optionLines);
     const promptRoom = Math.max(0, max - fixed - middle.length);
     const body = clip(prompt.trim(), promptRoom, CUT_MARK);

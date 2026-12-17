@@ -480,8 +480,12 @@ function questionLine(reply: string): { lines: string[]; index: number } | null 
         return null;
     }
 
-    const asks = (line: string) => !isLabelLine(line) && QUESTION_END.test(own(line));
-    const cued = lines.findIndex((line) => asks(line) && DECISION_CUE.test(own(line)));
+    // A label answered by the lines under it (a bold heading over its answer) asks nothing; a label the reply ends on
+    // is the question itself ("**Should I proceed with this decision?**").
+    const answered = (index: number) => lines.slice(index + 1).some((line) => line.trim() !== "");
+    const asks = (line: string, index: number) =>
+        (!isLabelLine(line) || !answered(index)) && QUESTION_END.test(own(line));
+    const cued = lines.findIndex((line, index) => asks(line, index) && DECISION_CUE.test(own(line)));
     const index = cued >= 0 ? cued : lines.findIndex(asks);
 
     return index >= 0 ? { lines, index } : null;

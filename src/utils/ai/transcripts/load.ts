@@ -48,6 +48,12 @@ export interface EnvelopeReadOptions {
     boundedTail?: boolean;
     /** Below this a full parse is cheap and exact (`INDEX_MIN_BYTES`, about 35 ms). */
     tailMinBytes?: number;
+    /**
+     * Never read or build the Claude turn index (`indexedClaudeEnvelope`). For a caller with a deadline that pages by
+     * no session-wide offset (the inbox): a missing or stale index on a 2.2 GB transcript took more than 60 s and
+     * 11 GB to rebuild (2026-12-09), so a call killed at its deadline started the rebuild over every time.
+     */
+    skipTurnIndex?: boolean;
     tailWindows?: readonly number[];
 }
 
@@ -58,7 +64,7 @@ export async function transcriptEnvelope(
 ): Promise<TranscriptEnvelope> {
     // A large Claude session reads only the lines of the requested turns (turn-index.ts); null
     // means small file, other provider, or an index that disagreed: fall through to the full parse.
-    const indexed = indexedClaudeEnvelope(resolved, opts);
+    const indexed = read.skipTurnIndex ? null : indexedClaudeEnvelope(resolved, opts);
     if (indexed) {
         return indexed;
     }
