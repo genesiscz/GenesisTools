@@ -1,5 +1,5 @@
 import { isCodex, resolveCodexContext } from "@genesiscz/utils/agent/hosts/codex";
-import { codexTurnState } from "@genesiscz/utils/agent-sessions/readers/codex-turn-state";
+import { codexHoldsTurn, codexTurnState } from "@genesiscz/utils/agent-sessions/readers/codex-turn-state";
 import { codexCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import { deferredLocator, deferredPeerSession } from "@genesiscz/utils/harness/deferred";
 import { interpreterScriptIndex } from "@genesiscz/utils/harness/interpreter-entry";
@@ -30,8 +30,7 @@ export const codexHarness: HarnessDriver<"codex"> = {
     parts: {
         locate: deferredLocator("codex-locate", "codexLocate"),
         parse: () => import("@genesiscz/utils/agent-sessions/readers/codex-parse").then((m) => m.codexParse),
-        // A rollout holds only the records of its turns.
-        turnState: { read: codexTurnState, holdsTurn: (records) => records.length > 0 },
+        turnState: { read: codexTurnState, holdsTurn: codexHoldsTurn },
         launch: codexLaunch,
         transcript: {
             recordsTerminalEvent: true,

@@ -52,6 +52,15 @@ const GROK_WORK: ReadonlySet<string> = new Set([
     "turn_completed",
 ]);
 
+/** Whether a tail holds an update this reader counts (`GROK_WORK`); the `hook_*` records after a turn do not. */
+export function grokHoldsTurn(records: ReadonlyArray<JsonRecord>): boolean {
+    return records.some((record) => {
+        const parsed = grokUpdateOf(record);
+
+        return parsed !== null && GROK_WORK.has(parsed.kind);
+    });
+}
+
 /** Grok tool-call statuses that end a call. `in_progress` and `pending` are progress, not an answer. */
 const GROK_TERMINAL_STATUSES: ReadonlySet<string> = new Set(["completed", "failed"]);
 

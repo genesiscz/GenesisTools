@@ -706,4 +706,23 @@ describe("parseScreenDialog", () => {
         // A numbered list in a reply, followed by the prompt, is no dialog either.
         expect(parseScreenDialog("Order:\n1. read\n2. fix\n\n────────────\n> \n  ⏵⏵ bypass permissions on")).toBeNull();
     });
+
+    test("an old dialog under newer screen content is gone; a status line under its hints is no reply", () => {
+        expect(parseScreenDialog(`${screen}\n\n● Done, I read it.\n\n───────────────\n> \n───────────────`)).toBeNull();
+        expect(parseScreenDialog(`${screen}\n\n❯ \n`)).toBeNull();
+        expect(parseScreenDialog(`${screen}\n\n`)?.options).toHaveLength(4);
+        expect(parseScreenDialog(`${screen}\n  ⏵⏵ auto mode on`)?.options).toHaveLength(4);
+    });
+
+    test("the fingerprint covers the call the dialog is about, and not the cursor", () => {
+        const dialog = parseScreenDialog(screen);
+        const otherCall = parseScreenDialog(screen.replace("task-editor.ts", "secrets.ts"));
+        const moved = parseScreenDialog(
+            screen.replace(" ❯ 1. Yes", "   1. Yes").replace("   2. No, and block", " ❯ 2. No, and block")
+        );
+
+        expect(otherCall?.fingerprint).not.toBe(dialog?.fingerprint);
+        expect(moved?.selected).toBe(1);
+        expect(moved?.fingerprint).toBe(dialog?.fingerprint);
+    });
 });

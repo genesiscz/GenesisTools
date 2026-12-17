@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveHistoryProvider } from "@genesiscz/utils/agent-sessions/provider";
 import { claudeTurnState } from "@genesiscz/utils/agent-sessions/readers/claude-turn-state";
-import { codexTurnState } from "@genesiscz/utils/agent-sessions/readers/codex-turn-state";
-import { grokTurnState } from "@genesiscz/utils/agent-sessions/readers/grok-turn-state";
+import { codexHoldsTurn, codexTurnState } from "@genesiscz/utils/agent-sessions/readers/codex-turn-state";
+import { grokHoldsTurn, grokTurnState } from "@genesiscz/utils/agent-sessions/readers/grok-turn-state";
 import { compressBytes, SeekableZstdWriter } from "@genesiscz/utils/compress/zstd";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { readHead, readTailAt } from "./native-scan";
@@ -325,6 +325,20 @@ describe("codexTurnState", () => {
         expect(settled.lastEventAt).toBe(T0 + 4000);
         expect(reopened.state).toBe("RUNNING");
         expect(prompted.state).toBe("RUNNING");
+    });
+});
+
+describe("holdsTurn", () => {
+    it("counts only the records each reader reads as a turn, never the bookkeeping after one", () => {
+        const tokens = { type: "event_msg", payload: { type: "token_count" } };
+        const settings = { type: "turn_context", payload: { cwd: "/fixture" } };
+        expect(codexHoldsTurn([tokens, settings])).toBe(false);
+        expect(codexHoldsTurn([{ type: "event_msg", payload: { type: "task_complete" } }, tokens])).toBe(true);
+        expect(codexHoldsTurn([{ type: "response_item", payload: { type: "message" } }])).toBe(true);
+
+        const hook = { params: { update: { sessionUpdate: "hook_completed" } } };
+        expect(grokHoldsTurn([hook])).toBe(false);
+        expect(grokHoldsTurn([hook, { params: { update: { sessionUpdate: "turn_completed" } } }])).toBe(true);
     });
 });
 

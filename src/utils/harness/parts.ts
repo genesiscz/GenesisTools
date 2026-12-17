@@ -91,7 +91,8 @@ export interface TurnStateReader {
     /**
      * Whether these tail records hold a record of the conversation. A tail of bookkeeping alone says nothing about the
      * last turn (a Claude session idle for days, while every plugin reload appends a notice), so `readTurnState`
-     * reads a longer tail then. A harness whose log holds only turn records answers for any record at all.
+     * reads a longer tail then. Each harness answers by what its own reader counts as turn evidence: every log also
+     * holds records written after a turn (Codex token counts, Grok `hook_*` updates).
      */
     holdsTurn(records: ReadonlyArray<JsonRecord>): boolean;
     /** How many tail bytes the reader needs; `TURN_TAIL_BYTES` when absent. */

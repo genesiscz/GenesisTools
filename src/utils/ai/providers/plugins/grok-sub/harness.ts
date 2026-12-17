@@ -1,5 +1,5 @@
 import { isGrok, resolveGrokContext } from "@genesiscz/utils/agent/hosts/grok";
-import { grokTurnState } from "@genesiscz/utils/agent-sessions/readers/grok-turn-state";
+import { grokHoldsTurn, grokTurnState } from "@genesiscz/utils/agent-sessions/readers/grok-turn-state";
 import { deferredLocator } from "@genesiscz/utils/harness/deferred";
 import { interpreterScriptIndex } from "@genesiscz/utils/harness/interpreter-entry";
 import type { HarnessDriver } from "@genesiscz/utils/harness/types";
@@ -29,8 +29,7 @@ export const grokHarness: HarnessDriver<"grok"> = {
     parts: {
         locate: deferredLocator("grok-locate", "grokLocate"),
         parse: () => import("@genesiscz/utils/agent-sessions/readers/grok-parse").then((m) => m.grokParse),
-        // Grok's chat history holds only the records of its turns.
-        turnState: { read: grokTurnState, holdsTurn: (records) => records.length > 0 },
+        turnState: { read: grokTurnState, holdsTurn: grokHoldsTurn },
         launch: grokLaunch,
         transcript: {
             recordsTerminalEvent: true,
