@@ -207,4 +207,71 @@ describe("workServerClient", () => {
         expect(client.eventsUrl()).toBe(`${base}/api/work/events`);
         expect(client.attachmentUrl("w_abc", "a b.png")).toBe(`${base}/api/work/attachment/w_abc/a%20b.png`);
     });
+
+    test("an auth step of two parts keeps its slash; each part is encoded on its own", async () => {
+        const { base, seen } = stub(() => Response.json({ challenge: "c-1" }));
+        const client = workServerClient({ base, auth: { kind: "cookie" } });
+
+        expect(await client.auth<unknown>("passkey", "register/options", {})).toEqual({ challenge: "c-1" });
+        expect(seen[0].method).toBe("POST");
+        expect(seen[0].path).toBe("/api/work/auth/passkey/register/options");
+        expect(seen[0].headers.get("x-work-surface")).toBe("web");
+        expect(WORK_ROUTES.auth.path("a b", "c?d/e")).toBe("/api/work/auth/a%20b/c%3Fd/e");
+    });
+
+    test("mine reads the signed-in person; a 401 is NOT_SIGNED_IN; another shape is refused", async () => {
+        const mine = {
+            person: { id: "p_dana0001", handle: "dana", name: "Dana" },
+            access: "admin" as const,
+            devices: [
+                {
+                    id: "d1",
+                    name: "Chrome on macOS",
+                    createdAt: "2026-12-17T10:00:00Z",
+                    lastUsedAt: null,
+                    current: true,
+                },
+            ],
+            links: [
+                {
+                    provider: "passkey",
+                    subject: "cred-1",
+                    label: "Desk key",
+                    createdTs: "2026-12-17T10:00:00Z",
+                    lastUsedTs: null,
+                },
+            ],
+        };
+        let answer: Response = Response.json(mine);
+        const { base, seen } = stub(() => answer);
+        const client = workServerClient({ base, auth: { kind: "cookie" } });
+
+        expect(await client.mine()).toEqual(mine);
+        expect(seen[0]).toMatchObject({ method: "GET", path: WORK_ROUTES.mine.path });
+
+        answer = Response.json(
+            { error: "NOT_SIGNED_IN", message: "Not signed in to this work server." },
+            { status: 401 }
+        );
+        expect(await client.mine().catch((caught: unknown) => caught)).toMatchObject({
+            name: "WorkCallError",
+            status: 401,
+            diagnostics: [{ code: "NOT_SIGNED_IN" }],
+        });
+
+        answer = Response.json({ person: "dana" });
+        expect(await client.mine().catch((caught: unknown) => caught)).toMatchObject({
+            diagnostics: [{ code: "not-a-reply" }],
+        });
+    });
+
+    test("removeMine deletes one device or link by its encoded kind and id", async () => {
+        const { base, seen } = stub(() => Response.json({ removed: true }));
+        const client = workServerClient({ base, auth: { kind: "cookie" } });
+
+        expect(await client.removeMine("passkey", "cred/1")).toEqual({ removed: true });
+        expect(seen[0].method).toBe("DELETE");
+        expect(seen[0].path).toBe("/api/work/auth/mine/passkey/cred%2F1");
+        expect(seen[0].headers.get("x-work-surface")).toBe("web");
+    });
 });

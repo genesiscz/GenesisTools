@@ -7,61 +7,12 @@
 import { refusalWords } from "@app/work/ui/components/Failure";
 import { CONTROL_CLASS } from "@app/work/ui/features/settings/parts";
 import { type Connection, workClient } from "@app/work/ui/lib/connection";
-import { SafeJSON } from "@genesiscz/utils/json";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
-import { WORK_SURFACE_HEADER } from "@genesiscz/utils/work/remote/client";
-import { refusalSchema, WORK_API_PREFIX, WORK_ROUTES } from "@genesiscz/utils/work/remote/routes";
+import { WORK_ROUTES } from "@genesiscz/utils/work/remote/routes";
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 
 type Way = Connection["identity"][number];
-
-/** A request of the auth routes that the client of the wire has no member for (mine, its removals, ceremony steps). */
-export async function authRequest(verb: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<Response> {
-    const client = await workClient();
-    return fetch(`${client.base}${path}`, {
-        method: verb,
-        headers: {
-            [WORK_SURFACE_HEADER]: "web",
-            ...(body === undefined ? {} : { "content-type": "application/json" }),
-        },
-        body: body === undefined ? undefined : SafeJSON.stringify(body, { strict: true }),
-        credentials: client.base === "" ? "same-origin" : "include",
-        signal: AbortSignal.timeout(30_000),
-    });
-}
-
-/** The server's own words of a refused auth request, else its status. */
-export async function refusalOf(response: Response): Promise<Error> {
-    const text = await response.text();
-
-    try {
-        const body = refusalSchema.safeParse(SafeJSON.parse(text, { strict: true }));
-
-        if (body.success && body.data.message !== undefined) {
-            return new Error(body.data.message);
-        }
-    } catch {
-        // A body that is not JSON: the status says enough.
-    }
-
-    return new Error(`The server answered ${response.status}.`);
-}
-
-/**
- * One step of a provider's routes. The step may have two parts ("register/options"): each part is encoded on its own,
- * because `WORK_ROUTES.auth.path` encodes the step whole and its slash would reach the server as %2F.
- */
-export async function authStep<T>(provider: string, step: string, body: unknown): Promise<T> {
-    const path = `${WORK_API_PREFIX}/auth/${[provider, ...step.split("/")].map(encodeURIComponent).join("/")}`;
-    const response = await authRequest("POST", path, body);
-
-    if (!response.ok) {
-        throw await refusalOf(response);
-    }
-
-    return SafeJSON.parse(await response.text(), { strict: true });
-}
 
 /** The words of a provider the client knows; another one shows its id. */
 const PROVIDER_LABEL: Record<string, string> = { invite: "Invite code", passkey: "Passkey" };
@@ -106,13 +57,14 @@ export function passkeysHere(connection: Pick<Connection, "identity">): boolean 
  * label names this browser, so the list of passkeys tells them apart.
  */
 export async function addPasskey(): Promise<void> {
-    const options = await authStep<Parameters<typeof startRegistration>[0]["optionsJSON"]>(
+    const client = await workClient();
+    const options = await client.auth<Parameters<typeof startRegistration>[0]["optionsJSON"]>(
         "passkey",
         "register/options",
         {}
     );
     const response = await startRegistration({ optionsJSON: options });
-    await authStep("passkey", "register/verify", { response, label: `Passkey on ${deviceNameGuess()}` });
+    await client.auth("passkey", "register/verify", { response, label: `Passkey on ${deviceNameGuess()}` });
 }
 
 /** Words for a failed ceremony: a person who closed the browser's dialog gets no alarm. */
@@ -176,7 +128,7 @@ function WayPart(props: {
         case "code":
             return <CodeForm way={way} connection={connection} onJoined={props.onJoinedByCode} />;
         case "ceremony":
-            return <CeremonyButton way={way} onSignedIn={props.onSignedIn} />;
+            return <CeremonyButton way={way} connection={connection} onSignedIn={props.onSignedIn} />;
         case "redirect":
             return (
                 <a
@@ -278,7 +230,7 @@ function CodeForm({
     );
 }
 
-function CeremonyButton({ way, onSignedIn }: { way: Way; onSignedIn: () => void }) {
+function CeremonyButton({ way, connection, onSignedIn }: { way: Way; connection: Connection; onSignedIn: () => void }) {
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const supported = way.id !== "passkey" || browserSupportsWebAuthn();
@@ -288,13 +240,13 @@ function CeremonyButton({ way, onSignedIn }: { way: Way; onSignedIn: () => void 
         setProblem(null);
 
         try {
-            const options = await authStep<Parameters<typeof startAuthentication>[0]["optionsJSON"]>(
+            const options = await connection.client.auth<Parameters<typeof startAuthentication>[0]["optionsJSON"]>(
                 way.id,
                 "login/options",
                 {}
             );
             const response = await startAuthentication({ optionsJSON: options });
-            await authStep(way.id, "login/verify", {
+            await connection.client.auth(way.id, "login/verify", {
                 response,
                 deviceName: deviceNameGuess(),
                 keep: "cookie",

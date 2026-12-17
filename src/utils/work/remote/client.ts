@@ -4,6 +4,7 @@
  */
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Diagnostic, Reply } from "@genesiscz/utils/output/reply";
+import type { z } from "zod";
 import {
     type ActorClaims,
     type CallExtras,
@@ -12,7 +13,10 @@ import {
     depositAnswerSchema,
     type Healthz,
     healthzSchema,
+    type Mine,
+    mineAnswerSchema,
     refusalSchema,
+    removedAnswerSchema,
     replyEnvelopeSchema,
     type SecretSlot,
     secretQueryOf,
@@ -69,6 +73,11 @@ export class WorkOfflineError extends Error {
 /** The code of a 401: the caller has no live device or session at this server. */
 export const NOT_SIGNED_IN = "NOT_SIGNED_IN";
 
+/** True for the error of a call that has no live device or session at this server: the person must sign in again. */
+export function isNotSignedIn(error: unknown): boolean {
+    return error instanceof WorkCallError && error.diagnostics.some((diagnostic) => diagnostic.code === NOT_SIGNED_IN);
+}
+
 /** The header that marks a write of a page; a form post of another page cannot set it. */
 export const WORK_SURFACE_HEADER = "x-work-surface";
 
@@ -83,6 +92,10 @@ export interface WorkServerClient {
     auth<T>(provider: string, step: string, body: unknown): Promise<T>;
     codes(ask: CodesAsk): Promise<{ code: string; expiresTs: string }>;
     leave(): Promise<void>;
+    /** The signed-in person with their devices and links. Not signed in: a WorkCallError with NOT_SIGNED_IN. */
+    mine(): Promise<Mine>;
+    /** Removes one of mine: a device (`kind` "device") or a way to sign in (`kind` a provider id). */
+    removeMine(kind: string, id: string): Promise<{ removed: boolean }>;
     eventsUrl(): string;
     attachmentUrl(item: string, file: string): string;
 }
@@ -167,6 +180,19 @@ export function workServerClient(options: { base: string; auth: ClientAuth; fetc
                 { code: "not-json", severity: "error", message: "The server answered something that is not JSON." },
             ]);
         }
+    }
+
+    /** The answer parsed by its schema of `WORK_ROUTES`; another shape is a WorkCallError. */
+    function shaped<T>(name: string, text: string, schema: z.ZodType<T>): T {
+        const answer = schema.safeParse(parsed(name, text));
+
+        if (!answer.success) {
+            throw new WorkCallError(name, [
+                { code: "not-a-reply", severity: "error", message: "The server answered another shape." },
+            ]);
+        }
+
+        return answer.data;
     }
 
     function reply(name: string, text: string): Reply<unknown> {
@@ -300,6 +326,26 @@ export function workServerClient(options: { base: string; auth: ClientAuth; fetc
                 verb: WORK_ROUTES.session.verb,
                 path: WORK_ROUTES.session.path,
             });
+        },
+
+        async mine() {
+            const text = await send({
+                name: "mine",
+                kind: "read",
+                verb: WORK_ROUTES.mine.verb,
+                path: WORK_ROUTES.mine.path,
+            });
+            return shaped("mine", text, mineAnswerSchema);
+        },
+
+        async removeMine(kind, id) {
+            const text = await send({
+                name: "mine:remove",
+                kind: "write",
+                verb: WORK_ROUTES.mine.remove.verb,
+                path: WORK_ROUTES.mine.item(kind, id),
+            });
+            return shaped("mine:remove", text, removedAnswerSchema);
         },
 
         eventsUrl() {

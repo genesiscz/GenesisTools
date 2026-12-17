@@ -43,6 +43,11 @@ export interface IdentityProvider {
     readonly id: IdentityProviderId;
     /** What the join screen draws. */
     readonly face: IdentityFace;
+    /**
+     * False when it cannot work on this server (a passkey on plain HTTP away from localhost): healthz leaves it out, so
+     * the join screen draws no way that would only fail. Absent: it can always work.
+     */
+    available?(ctx: Pick<IdentityContext, "publicUrl" | "clientOrigins">): boolean;
     /** Its routes under /api/work/auth/<id>/. null: not mine. A finished proof is Proven; anything else is the Response to send. */
     handle(request: Request, url: URL, ctx: IdentityContext): Promise<Proven | Response | null>;
 }

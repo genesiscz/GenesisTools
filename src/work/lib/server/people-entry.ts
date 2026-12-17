@@ -439,7 +439,12 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
 
     return {
         kind: "people",
-        identity: providers.map((provider) => ({ id: provider.id, face: provider.face.kind })),
+        identity: providers
+            .filter(
+                (provider) =>
+                    provider.available?.({ publicUrl: options.publicUrl, clientOrigins: options.clientOrigins }) ?? true
+            )
+            .map((provider) => ({ id: provider.id, face: provider.face.kind })),
 
         async own(request, url) {
             if (!url.pathname.startsWith(IDENTITY_AUTH_PREFIX)) {

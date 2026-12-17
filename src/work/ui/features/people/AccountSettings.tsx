@@ -4,65 +4,34 @@
  * admin it holds the people of the store too. In local mode (the loopback entry) nothing here shows.
  */
 import { refusalWords } from "@app/work/ui/components/Failure";
-import { addPasskey, authRequest, passkeysHere, providerLabel, refusalOf } from "@app/work/ui/features/join/JoinScreen";
+import { addPasskey, passkeysHere, providerLabel } from "@app/work/ui/features/join/JoinScreen";
 import { OneTimeCode, PeopleSettings } from "@app/work/ui/features/people/PeopleSettings";
 import { useCan } from "@app/work/ui/lib/can";
-import type { Connection } from "@app/work/ui/lib/connection";
+import { type Connection, workClient } from "@app/work/ui/lib/connection";
 import { formatDate } from "@app/work/ui/lib/dates";
-import { workKeys } from "@app/work/ui/lib/hooks";
-import { SafeJSON } from "@genesiscz/utils/json";
+import { MINE_KEY, workKeys } from "@app/work/ui/lib/hooks";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@genesiscz/utils/ui/components/sheet";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
-import { ACCESS_LEVELS } from "@genesiscz/utils/work/people/types";
-import { WORK_ROUTES } from "@genesiscz/utils/work/remote/routes";
+import { isNotSignedIn } from "@genesiscz/utils/work/remote/client";
+import type { Mine } from "@genesiscz/utils/work/remote/routes";
 import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { UserRound } from "lucide-react";
 import { createContext, type ReactNode, useContext, useState } from "react";
-import { z } from "zod";
-
-const mineSchema = z.object({
-    person: z.object({ id: z.string(), handle: z.string(), name: z.string() }),
-    access: z.enum(ACCESS_LEVELS),
-    devices: z.array(
-        z.object({
-            id: z.string(),
-            name: z.string(),
-            createdAt: z.string(),
-            lastUsedAt: z.string().nullable(),
-            current: z.boolean(),
-        })
-    ),
-    links: z.array(
-        z.object({
-            provider: z.string(),
-            subject: z.string(),
-            label: z.string(),
-            createdTs: z.string(),
-            lastUsedTs: z.string().nullable(),
-        })
-    ),
-});
-export type Mine = z.infer<typeof mineSchema>;
-
-/** The key of the signed-in person's own answer; null in it means "not signed in". */
-export const MINE_KEY = ["work-auth", "mine"] as const;
 
 /** The signed-in person with their devices and links, or null when this browser is not signed in. */
 export function mineQuery() {
     return {
         queryKey: MINE_KEY,
         queryFn: async (): Promise<Mine | null> => {
-            const response = await authRequest("GET", WORK_ROUTES.mine.path);
+            try {
+                return await (await workClient()).mine();
+            } catch (error) {
+                if (isNotSignedIn(error)) {
+                    return null;
+                }
 
-            if (response.status === 401) {
-                return null;
+                throw error;
             }
-
-            if (!response.ok) {
-                throw await refusalOf(response);
-            }
-
-            return mineSchema.parse(SafeJSON.parse(await response.text(), { strict: true }));
         },
         retry: false,
     };
@@ -159,12 +128,7 @@ export function AccountSettings({ connection, mine }: SignedIn) {
 
     const remove = useMutation({
         mutationFn: async (target: { kind: string; id: string; current?: boolean }) => {
-            const response = await authRequest("DELETE", WORK_ROUTES.mine.item(target.kind, target.id));
-
-            if (!response.ok) {
-                throw await refusalOf(response);
-            }
-
+            await connection.client.removeMine(target.kind, target.id);
             return target;
         },
         onMutate: () => setProblem(null),

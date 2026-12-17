@@ -449,6 +449,19 @@ describe("passkey provider", () => {
         const asked = post("passkey", "login/options", {});
         expect((await errorOf(await off.handle(asked.request, asked.url, ctx))).error).toBe("PASSKEY_OFF");
     });
+
+    test("it is available only where it can work: HTTPS or localhost, and turned on", () => {
+        const provider = passkey();
+        expect(provider.available?.({ publicUrl: "https://work.example.com" })).toBe(true);
+        expect(provider.available?.({ publicUrl: "http://localhost:3279" })).toBe(true);
+        expect(provider.available?.({ publicUrl: "http://127.0.0.1:3279" })).toBe(false);
+        expect(provider.available?.({ publicUrl: "http://work.example.com" })).toBe(false);
+        expect(provider.available?.({ publicUrl: "not a url" })).toBe(false);
+
+        const off = IDENTITY_PROVIDERS.passkey({ enabled: false, rpName: "Work" }, { devices });
+        expect(off.available?.({ publicUrl: "https://work.example.com" })).toBe(false);
+        expect(IDENTITY_PROVIDERS.invite({ ttlMinutes: 10 }, { devices }).available).toBeUndefined();
+    });
 });
 
 // ---- the contract every provider passes, a future hosted one included ----

@@ -315,6 +315,10 @@ export function passkeyProvider(config: IdentityConfig["passkey"]): IdentityProv
         id: "passkey",
         face: { kind: "ceremony", label: "Passkey" },
 
+        available(ctx) {
+            return config.enabled && !(siteOf(ctx.publicUrl, ctx.clientOrigins) instanceof Response);
+        },
+
         async handle(request, url, ctx) {
             const step = stepOf(url, "passkey");
 

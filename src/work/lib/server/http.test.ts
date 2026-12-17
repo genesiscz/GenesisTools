@@ -410,6 +410,29 @@ describe("the people entry", () => {
         expect(calls).toEqual([]);
     });
 
+    test("healthz leaves out a provider that cannot work on this server", async () => {
+        const plainHttp = "http://127.0.0.1:3279";
+        const unavailable: IdentityProvider = {
+            ...keyProvider,
+            available: (ctx) => ctx.publicUrl !== plainHttp,
+        };
+        const entry = peopleEntry({
+            db: () => db,
+            devices,
+            providers: [invite, unavailable],
+            clientOrigins: [],
+            publicUrl: plainHttp,
+            trustProxy: false,
+        });
+        const health = await createWorkHttpHandler({
+            entry,
+            door: { call: async (method) => okReply(method, {}) },
+            feed,
+        })(new Request(`${plainHttp}/api/work/healthz`));
+
+        expect(await health?.json()).toMatchObject({ entry: "people", identity: [{ id: "invite", face: "code" }] });
+    });
+
     test("a join by code sets the cookie, and the browser is its person at web whatever its body says", async () => {
         const joined = await redeem(invite.codeFor(dana.id).code, "cookie");
         expect(joined.status).toBe(200);

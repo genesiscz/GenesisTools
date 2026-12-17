@@ -6,6 +6,7 @@
 import type { CallerHost } from "@genesiscz/utils/agent/identity/types";
 import { z } from "zod";
 import type { Actor } from "../model/item";
+import { ACCESS_LEVELS } from "../people/types";
 
 export const WORK_API_PREFIX = "/api/work";
 /** The version of this wire. A server answers it in `healthz`. */
@@ -93,6 +94,34 @@ export const codesAnswerSchema = z.object({ code: z.string(), expiresTs: z.strin
 
 export const depositAnswerSchema = z.object({ slot: z.string(), saved: z.boolean() });
 
+/** The signed-in person with their devices and their ways to sign in (`GET mine`). */
+export const mineAnswerSchema = z.object({
+    person: z.object({ id: z.string(), handle: z.string(), name: z.string() }),
+    access: z.enum(ACCESS_LEVELS),
+    devices: z.array(
+        z.object({
+            id: z.string(),
+            name: z.string(),
+            createdAt: z.string(),
+            lastUsedAt: z.string().nullable(),
+            current: z.boolean(),
+        })
+    ),
+    links: z.array(
+        z.object({
+            provider: z.string(),
+            subject: z.string(),
+            label: z.string(),
+            createdTs: z.string(),
+            lastUsedTs: z.string().nullable(),
+        })
+    ),
+});
+export type Mine = z.infer<typeof mineAnswerSchema>;
+
+/** What a removal of one of mine answers (`DELETE mine/<kind>/<id>`). */
+export const removedAnswerSchema = z.object({ removed: z.boolean() });
+
 /** The body of a refusal by the door itself (not by the store): `{ error, message }`. */
 export const refusalSchema = z.object({ error: z.string().optional(), message: z.string().optional() });
 
@@ -136,9 +165,11 @@ export const WORK_ROUTES = {
     },
     /** Query: `name`, the file name; body: the file. */
     attach: { verb: "POST", path: (ref: string) => `${WORK_API_PREFIX}/attach/${enc(ref)}` },
+    /** A step may have parts ("register/options"): each part is encoded on its own, so its slash stays a slash. */
     auth: {
         verb: "POST",
-        path: (provider: string, step: string) => `${WORK_API_PREFIX}/auth/${enc(provider)}/${enc(step)}`,
+        path: (provider: string, step: string) =>
+            `${WORK_API_PREFIX}/auth/${[provider, ...step.split("/")].map(enc).join("/")}`,
     },
     codes: { verb: "POST", path: `${WORK_API_PREFIX}/auth/codes`, body: codesAskSchema, answer: codesAnswerSchema },
     /** Leave: revokes this device and clears the cookie. */
@@ -147,6 +178,8 @@ export const WORK_ROUTES = {
     mine: {
         verb: "GET",
         path: `${WORK_API_PREFIX}/auth/mine`,
+        answer: mineAnswerSchema,
+        remove: { verb: "DELETE", answer: removedAnswerSchema },
         item: (kind: string, id: string) => `${WORK_API_PREFIX}/auth/mine/${enc(kind)}/${enc(id)}`,
     },
 } as const;
