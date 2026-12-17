@@ -20,12 +20,32 @@ interface StoredRow {
     note: string | null;
 }
 
-/** What the config of one project says about the outside items of one connector: the tracker's name, and where one item is. */
-interface ConnectorFace {
-    enabled: boolean;
-    displayName?: string;
-    /** The web address of the outside item with this key; undefined when the config gives no `linkTemplate` for it. */
-    urlOf(remoteKey: string): string | undefined;
+type ConnectorDetails = Pick<PairingRow, "displayName" | "enabled">;
+
+/** The name of the MCP server in a connector's settings: `mcp.server`, or the flat `server` of an older section. */
+function serverNameOf(settings: unknown): string | undefined {
+    if (settings === null || typeof settings !== "object") {
+        return undefined;
+    }
+
+    if ("mcp" in settings && settings.mcp !== null && typeof settings.mcp === "object") {
+        const { mcp } = settings;
+
+        if ("server" in mcp && typeof mcp.server === "string") {
+            return mcp.server;
+        }
+    }
+
+    return "server" in settings && typeof settings.server === "string" ? settings.server : undefined;
+}
+
+export function connectorDetails(layers: readonly RuleLayerInput[], connector: string): ConnectorDetails {
+    const config = connectorConfigOf(layers, connector).config;
+    const enabled = config?.enabled === true;
+    // The section's own name wins: the name of an MCP server is only a stand-in, and the API way has none.
+    const displayName = config?.name ?? serverNameOf(config?.settings);
+
+    return displayName === undefined ? { enabled } : { enabled, displayName };
 }
 
 function connectorFace(layers: readonly RuleLayerInput[], connector: string): ConnectorFace {

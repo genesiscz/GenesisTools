@@ -6,6 +6,7 @@ import { z } from "zod";
 import { callWork, type WorkSession } from "../handlers";
 import type { Actor, ItemId } from "../model/item";
 import { asItemId } from "../model/item";
+import { connectorDetails } from "../pairing-rows";
 import { projectCounts } from "../read";
 import { projectRuleLoader, setWorkConfigValue } from "../rules/load";
 import { type WorkContext, write } from "../service";
@@ -805,42 +806,15 @@ describe("the connector config", () => {
         expect(connectorConfigOf([], "fake").config).toBeNull();
     });
 
-    test("linkTemplate fills the key and the connector's settings into one web address, or gives none", () => {
-        const { config } = connectorConfigOf(
-            [
-                {
-                    layer: "config.global",
-                    rules: {
-                        connectors: {
-                            fake: {
-                                enabled: true,
-                                settings: { project: "a b", workspace: "w" },
-                                linkTemplate: "https://tracker.example/w/{workspace}/p/{project}/t/{key}",
-                            },
-                        },
-                    },
-                },
-            ],
-            "fake"
-        );
-        const template = config?.linkTemplate ?? "";
-        const settings = config?.settings;
-        expect(pairingLinkFor(template, { key: "41/7", settings })).toBe(
-            "https://tracker.example/w/w/p/a%20b/t/41%2F7"
-        );
-        // No key yet, a value the settings lack, and an address that is no web address: each gives no link.
-        expect(pairingLinkFor(template, { key: "", settings })).toBeNull();
-        expect(pairingLinkFor(template, { key: "41", settings: { project: "a" } })).toBeNull();
-        expect(pairingLinkFor("javascript:alert({key})", { key: "41", settings: {} })).toBeNull();
-        expect(pairingLinkFor("/t/{key}", { key: "41", settings: {} })).toBeNull();
-        // A lone half of a surrogate pair cannot be percent-encoded: no link, and no throw.
-        const own = "https://tracker.example/{project}/{key}";
-        expect(pairingLinkFor(own, { key: "41", settings: { project: "a" } })).toBe("https://tracker.example/a/41");
-        expect(pairingLinkFor(own, { key: "41", settings: { project: "\uD800" } })).toBeNull();
-        expect(pairingLinkFor(own, { key: "\uD800", settings: { project: "a" } })).toBeNull();
-        expect(
-            connectorConfigOf([{ layer: "config.global", rules: { connectors: { fake: {} } } }], "fake").config
-        ).not.toHaveProperty("linkTemplate");
+    test("a pairing shows the name its section gives, else the MCP server's name in either spelling", () => {
+        const nameOf = (section: Record<string, unknown>) =>
+            connectorDetails([{ layer: "config.global", rules: { connectors: { tracker: section } } }], "tracker")
+                .displayName;
+
+        expect(nameOf({ name: "Issue desk", settings: { server: "desk-mcp", project: "a" } })).toBe("Issue desk");
+        expect(nameOf({ settings: { mcp: { server: "desk-mcp" }, project: "a" } })).toBe("desk-mcp");
+        expect(nameOf({ settings: { server: "desk-mcp", project: "a" } })).toBe("desk-mcp");
+        expect(nameOf({ settings: { api: { baseUrl: "https://tracker.example" }, project: "a" } })).toBeUndefined();
     });
 });
 
