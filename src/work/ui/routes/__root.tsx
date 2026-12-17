@@ -5,9 +5,17 @@ import { LabelIcon, useLabelsDoc } from "@app/work/ui/components/LabelChip";
 import { NoticeBell } from "@app/work/ui/features/comments/NoticeBell";
 import { CreateAction, CreateHost, NewItemButton } from "@app/work/ui/features/create";
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
+import { JoinFrame, JoinScreen } from "@app/work/ui/features/join/JoinScreen";
 import { orderProjects, projectCounts, titleCount } from "@app/work/ui/features/overview/sidebar-projects";
+import {
+    AccountButton,
+    mineQuery,
+    personChanged,
+    SignedInProvider,
+} from "@app/work/ui/features/people/AccountSettings";
 import { useHandoffsNavGroup } from "@app/work/ui/features/power/handoffs-nav";
 import { ViewsHost, viewsNavGroup } from "@app/work/ui/features/views/ViewsSidebar";
+import { connect, WORK_CLIENT_MODE } from "@app/work/ui/lib/connection";
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { setKnownProjects } from "@app/work/ui/lib/labels";
 import { changedOnScreen, useLiveWork } from "@app/work/ui/lib/live";
@@ -111,8 +119,7 @@ function RootDocument({ children }: { children: ReactNode }) {
 
 function RootComponent() {
     const pathname = useRouterState({ select: (state) => state.location.pathname });
-
-    return (
+    const shell = (
         <WorkSettingsProvider project={projectOf(pathname)}>
             <WorkShell>
                 <ReadFailureScope>
@@ -121,6 +128,46 @@ function RootComponent() {
             </WorkShell>
         </WorkSettingsProvider>
     );
+
+    // The dashboard of this Mac is always the loopback entry: no join screen, and no read before the shell (P15).
+    return import.meta.env.MODE === WORK_CLIENT_MODE ? <SignInGate>{shell}</SignInGate> : shell;
+}
+
+/** The server of this tab and its entry; it changes only with a new page. */
+const CONNECTION_QUERY = {
+    queryKey: ["work-connection"],
+    queryFn: connect,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: 1,
+};
+
+/**
+ * The client build in front of a store: a store with people shows the join screen until this browser is signed in.
+ * A loopback entry, or a server that cannot be reached, draws the shell as before; the shell says it is offline.
+ */
+function SignInGate({ children }: { children: ReactNode }) {
+    const client = useQueryClient();
+    const connection = useQuery(CONNECTION_QUERY);
+    const people = connection.data?.entry === "people";
+    const mine = useQuery({ ...mineQuery(), enabled: people });
+
+    if (connection.data === undefined) {
+        return connection.isError ? children : <JoinFrame title="Connecting to the work store" />;
+    }
+
+    if (!people) {
+        return children;
+    }
+
+    if (mine.data === undefined) {
+        return mine.isError ? children : <JoinFrame title="Connecting to the work store" />;
+    }
+
+    if (mine.data === null) {
+        return <JoinScreen connection={connection.data} onJoined={() => void personChanged(client)} />;
+    }
+
+    return <SignedInProvider value={{ connection: connection.data, mine: mine.data }}>{children}</SignedInProvider>;
 }
 
 function projectUrl(project: string): string {
@@ -545,6 +592,7 @@ function WorkShell({ children }: { children: ReactNode }) {
                 <NewItemButton project={shownProject} />
                 <NoticeBell />
                 <ThemeMenu />
+                <AccountButton />
             </div>
         ),
         [shownProject]
