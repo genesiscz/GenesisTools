@@ -6,6 +6,7 @@ import type { Database } from "bun:sqlite";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import type { Change } from "./model/change";
 import { journalHead, rowToChange } from "./store/rows";
+import type { PairingFace } from "./wire";
 
 export interface ChangeRow {
     seq: number;
@@ -26,6 +27,8 @@ export interface ChangeRow {
     toTitle?: string;
     /** The whole session id when an agent made the change; `actor` is its title when it has one. */
     session?: string;
+    /** The outside item a `paired` change names, with its tracker's name and its address (`pairingsForChanges`). */
+    pairing?: PairingFace;
 }
 
 export interface ChangesQuery {
