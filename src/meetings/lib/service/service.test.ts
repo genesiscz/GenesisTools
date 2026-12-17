@@ -4979,6 +4979,79 @@ describe("recoverable meeting finish", () => {
         return { store, params, reopen, saved };
     }
 
+    test("an interrupted acoustic transfer recovers the original result, fences stale input and never publishes twice", async () => {
+        const { openPipe } = await import("../testing/compute-pipe");
+        await using pipe = openPipe();
+        using _guard = isolatedRoutes();
+        const { fixturePcm, fixtureProfile, fixtureScope, fixtureWorker } = await import("../testing/compute");
+        const { audioJob } = await import("../compute/contract");
+        const { localCompute } = await import("../compute/local");
+        const { delegatedCompute } = await import("../compute/client");
+        const { PendingStore } = await import("../compute/pending");
+        const { store, params, reopen, saved } = await fixture();
+        const initial = saved();
+        const folder = mkdtempSync(join(tmpdir(), "computeresume-"));
+        const job = audioJob(fixturePcm(), fixtureProfile.id);
+        let uploads = 0;
+        let dropped = false;
+        let connected = true;
+        let allowed = true;
+        const context = { finishIntent: params.intent, revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
+        const options = {
+            profile: fixtureProfile,
+            context,
+            authorize: () => (allowed ? "owner" : undefined),
+            isCurrent: () => saved().equals(initial),
+            exchange: async (req: Request) => {
+                if (!connected) {
+                    throw new Error("offline");
+                }
+                const uploading = req.url.endsWith("/input");
+                if (uploading) {
+                    uploads++;
+                }
+                const reply = await pipe.exchange(req);
+                if (uploading && !dropped) {
+                    dropped = true;
+                    connected = false;
+                    throw new Error("lost");
+                }
+                return reply;
+            },
+        };
+        const resume = () =>
+            delegatedCompute({ ...options, pending: new PendingStore(folder) }).run(job, fixtureScope());
+        expect(await resume()).toMatchObject({ fault: "unknown" });
+        expect(saved()).toEqual(initial);
+        connected = true;
+        const reply = await resume();
+        expect(reply).toEqual(await localCompute(fixtureWorker).run(job, fixtureScope()));
+        expect(uploads).toBe(1);
+        expect(await resume()).toMatchObject({ fault: "expired" });
+        const edited = audioJob(fixturePcm(), fixtureProfile.id);
+        const stale = delegatedCompute({
+            ...options,
+            pending: new PendingStore(folder),
+            exchange: async (req) => {
+                const response = await pipe.exchange(req);
+                if (req.url.endsWith("/input")) {
+                    allowed = false;
+                }
+                return response;
+            },
+        });
+        expect(await stale.run(edited, fixtureScope())).toMatchObject({ fault: "cancelled" });
+        expect(saved()).toEqual(initial);
+        allowed = true;
+        const commits: string[] = [];
+        const first = await finishMeeting(params, { store, onCommit: (id) => commits.push(id) });
+        expect(first.committed).toBeTrue();
+        expect(await finishMeeting(params, { store: reopen(), onCommit: (id) => commits.push(id) })).toEqual(first);
+        expect(commits).toEqual([params.ref]);
+        expect(await resume()).toMatchObject({ fault: "conflict" });
+        expect(uploads).toBe(1);
+    }, 15000);
+
     test("one write across concurrent requests and lost replies, with a pinned payload and no hand edit lost", async () => {
         using _guard = isolatedRoutes();
         const { store, params, reopen, saved } = await fixture();
