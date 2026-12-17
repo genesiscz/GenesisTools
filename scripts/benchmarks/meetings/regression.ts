@@ -80,7 +80,8 @@ function policy(scratch: string, media?: string) {
  (deny file-write*)
  (allow file-write* (subpath ${quote(scratch)}) (literal "/dev/null"))
  ${media ? `(deny process-exec) (allow process-exec (literal ${quote(process.execPath)}) (literal ${quote(media)}))` : "(deny process-fork)"}
- (deny file-write* (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/metrics"))})
+ (deny file-write* (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/rm"))})
+                   (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/metrics"))})
                    (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/bin"))}))
  (deny file-read-data (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))
  (allow file-read-data (vnode-type DIRECTORY) (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/dev") (subpath "/private/etc"))
@@ -329,13 +330,14 @@ async function main() {
             inventory: { type: "string" },
             answers: { type: "string" },
             audit: { type: "string" },
+            arm: { type: "string", multiple: true },
             baseline: { type: "string" },
             out: { type: "string" },
             case: { type: "string" },
             manifest: { type: "string" },
         },
     });
-    const need = (name: keyof typeof values) => {
+    const need = (name: Exclude<keyof typeof values, "arm">) => {
         const arg = values[name];
         if (!arg) {
             throw new Error(`missing --${name}`);
@@ -349,7 +351,11 @@ async function main() {
             const output = need("out");
             const { auditArm, scoreAudit } = await import("./whole-score");
             const audit: z.infer<typeof auditArm>[] = [];
-            for (const mode of binding.options) {
+            const modes = values.arm ? binding.array().min(1).max(4).parse(values.arm) : binding.options;
+            if (new Set(modes).size !== modes.length || (values.answers && modes.length !== 4)) {
+                throw new Error("Use unique arms and all four controls for adjudication");
+            }
+            for (const mode of modes) {
                 const report = await isolated({
                     folder,
                     mode,
