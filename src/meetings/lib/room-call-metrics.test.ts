@@ -551,13 +551,270 @@ test("comparison queue keeps its deadline when an in-process arm ignores cancell
     expect(rows[1]!.queueMs).toBeGreaterThan(rows[0]!.queueMs);
 });
 
+test("fragmentation and wrongful joins are scored separately within a single physical route", async () => {
+    const { scoreExcerpts } = await import("../../../scripts/benchmarks/meetings/turn-reference");
+    const references = ["a", "b", "a", null].map((speaker, i) => ({
+        speaker,
+        fromSample: i * 1000,
+        toSample: (i + 1) * 1000,
+    }));
+    const predictions = ["1", "2", "3", "4"].map((group, i) => ({
+        group,
+        fromSample: i * 1000,
+        toSample: (i + 1) * 1000,
+    }));
+    const rate = 1000;
+    const score = (turns: typeof predictions) => scoreExcerpts({ references, turns, rate });
+    expect(score(predictions)).toMatchObject({
+        splits: 1,
+        joins: 0,
+        same: 1,
+        different: 2,
+        unresolved: 0,
+        mixedLost: 1,
+    });
+    expect(score(predictions.map((t) => ({ ...t, group: "1" })))).toMatchObject({ splits: 0, joins: 2 });
+    const overlap = { group: "9", fromSample: 100, toSample: 400 };
+    const partial = score([...predictions, overlap, overlap, { group: "7", fromSample: 3000, toSample: 3400 }]);
+    expect(partial.rows[0]).toMatchObject({ groups: 2, exclusiveGroups: 1, overlapSamples: 300, dominant: "1" });
+    expect(partial.mixedLost).toBe(0);
+    expect(score([])).toMatchObject({ unresolved: 3, joins: 0, splits: 0, same: 0, different: 0, mixedLost: 1 });
+    expect(score([{ group: "1", fromSample: 0, toSample: 399 }]).rows[0]!.dominant).toBeNull();
+    expect(
+        score([
+            { group: "1", fromSample: 0, toSample: 500 },
+            { group: "2", fromSample: 500, toSample: 1000 },
+        ]).rows[0]!.dominant
+    ).toBeNull();
+    expect(() => scoreExcerpts({ references: [...references, references[0]!], turns: [], rate })).toThrow();
+});
+
+test("a verified handoff needs two sequential groups and an interruption needs actual concurrency", async () => {
+    const { scoreExcerpts } = await import("../../../scripts/benchmarks/meetings/turn-reference");
+    const span = { fromSample: 100, toSample: 1100 };
+    const sequential = [
+        { fromSample: 100, toSample: 600, group: "a" },
+        { fromSample: 600, toSample: 1100, group: "b" },
+    ];
+    const concurrent = [{ ...sequential[0]!, toSample: 800 }, sequential[1]!];
+    const score = (turns: typeof sequential, interaction: "handoff" | "overlap") =>
+        scoreExcerpts({
+            references: [{ ...span, speaker: null, interaction }],
+            turns,
+            rate: 1000,
+        });
+    expect(score(sequential, "handoff")).toMatchObject({ handoffs: 1, missedHandoffs: 0, overlaps: 0 });
+    expect(score(concurrent, "handoff").missedHandoffs).toBe(1);
+    expect(
+        score(
+            sequential.map((t) => ({ ...t, group: "a" })),
+            "handoff"
+        ).missedHandoffs
+    ).toBe(1);
+    expect(score(sequential, "overlap")).toMatchObject({ overlaps: 1, missedOverlaps: 1, handoffs: 0 });
+    expect(score(concurrent, "overlap").missedOverlaps).toBe(0);
+    expect(score([], "overlap").missedOverlaps).toBe(1);
+});
+
+test("changing context preserves comparisons only on identical physical samples", async () => {
+    const { comparePlacements } = await import("../../../scripts/benchmarks/meetings/turn-reference");
+    const { VerifiedPcm } = await import("./engine/signal/VerifiedPcm");
+    const origin = {
+        sourceRevision: "a".repeat(64),
+        pieceId: "fixture",
+        channel: 0,
+        track: "source-mic",
+        decodeOrigin: "0",
+        clockMapId: "clock",
+        sampleRate: 1000,
+        fromSample: 100,
+    } as const;
+    const pcm = VerifiedPcm.create(new Float32Array(2200), origin);
+    const span = { fromSample: 200, toSample: 2200 };
+    const shorter = VerifiedPcm.create(pcm.copySamples(span), { ...origin, fromSample: 200 });
+    const probes = [
+        { fromSample: 200, toSample: 1200 },
+        { fromSample: 1200, toSample: 2200 },
+    ];
+    const arm = (signal: typeof pcm, groups: string[]) => ({
+        pcm: signal,
+        result: {
+            kind: "ok" as const,
+            overlap: "unknown" as const,
+            pcmDigest: signal.address.pcmDigest,
+            turns: groups.map((group, i) => ({ ...probes[i]!, group })),
+        },
+    });
+    const left = arm(pcm, ["one", "one"]);
+    const right = arm(shorter, ["4", "4"]);
+    const run = (b: typeof right) => comparePlacements({ left, right: b, span, probes });
+    expect(run(right)).toMatchObject({ changedPairs: 0, comparablePairs: 1, lost: 0, gained: 0, confusionSamples: 0 });
+    expect(run(arm(shorter, ["4", "2"]))).toMatchObject({ changedPairs: 1, confusionSamples: 1000 });
+    expect(run(arm(shorter, ["4"]))).toMatchObject({ lost: 1, comparablePairs: 0, missedSamples: 1000 });
+    const changed = shorter.copySamples();
+    changed[0] = 0.1;
+    expect(() => run(arm(VerifiedPcm.create(changed, shorter.address), ["4", "4"]))).toThrow();
+    expect(() =>
+        run(arm(VerifiedPcm.create(shorter.copySamples(), { ...shorter.address, channel: 1 }), ["4", "4"]))
+    ).toThrow();
+    expect(() =>
+        run(arm(VerifiedPcm.create(shorter.copySamples(), { ...shorter.address, clockMapId: "stale" }), ["4", "4"]))
+    ).toThrow();
+    expect(() => run({ ...right, result: { ...right.result, pcmDigest: "wrong" } })).toThrow();
+    expect(() => comparePlacements({ left, right, span, probes: [span, span] })).toThrow();
+    expect(() => comparePlacements({ left, right, span, probes: [] })).toThrow();
+});
+
 test("the sealed acoustic comparison varies one implementation at a time", async () => {
     const { compareAcoustics } = await import("../../../scripts/benchmarks/meetings/regression-probe");
     const result = await compareAcoustics();
-    expect(result.arms.map((a) => a.name)).toEqual(["D0+S0", "D0+S1", "D0+S2", "D1+S0", "D2+S0"]);
+    expect(result.arms.map((a) => a.name)).toEqual([
+        "D0+S0",
+        "D0+S1",
+        "D0+S2",
+        "D0+S3",
+        "D1+S0",
+        "D2+S0",
+        "D3+S0",
+        "D4+S0",
+        "D5+S0",
+    ]);
     expect(new Set(result.arms.map((a) => a.pcmDigest)).size).toBe(1);
-    expect(result.arms.slice(3).map((a) => a.kind)).toEqual(["unavailable", "unavailable"]);
-    expect(result.arms.slice(0, 3).map((a) => a.contaminatedSamples)).toEqual([8000, 0, 0]);
-    expect(result.arms.slice(0, 3).map((a) => a.keptSamples)).toEqual([96000, 85440, 88000]);
+    expect(result.arms.slice(4).map((a) => a.kind)).toEqual([
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+    ]);
+    expect(result.arms.slice(4).map((a) => a.parts.diarize)).toEqual([
+        "sherpa",
+        "sherpa-wespeaker",
+        "constrained",
+        "frame-aware",
+        "windowed",
+    ]);
+    expect(result.arms.slice(0, 4).map((a) => a.contaminatedSamples)).toEqual([8000, 0, 0, 0]);
+    expect(result.arms.slice(0, 4).map((a) => a.keptSamples)).toEqual([96000, 85440, 88000, 85440]);
     expect(result.repeatable).toBe(true);
+    expect(result.detectionChecks.map((r) => r.status)).toEqual([
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+    ]);
+});
+
+test("detection repeats compare the input, result and models without treating a repeated failure as speech", async () => {
+    const { compareDetections } = await import("../../../scripts/benchmarks/meetings/turn-reference");
+    const result = {
+        kind: "ok" as const,
+        overlap: "unknown" as const,
+        pcmDigest: "a".repeat(64),
+        turns: [{ fromSample: 0, toSample: 4, group: "1" }],
+    };
+    expect(compareDetections(result, { ...result, child: { pid: 2, exit: 0 } })).toBe("stable");
+    expect(compareDetections(result, { ...result, overlapWarnings: [{ fromSample: 1, toSample: 3 }] })).toBe("changed");
+    expect(compareDetections(result, { ...result, pcmDigest: "b".repeat(64) })).toBe("changed");
+    expect(compareDetections(result, { ...result, turns: [{ fromSample: 0, toSample: 3, group: "1" }] })).toBe(
+        "changed"
+    );
+    expect(compareDetections(result, { kind: "unavailable", reason: "missing" })).toBe("changed");
+    expect(
+        compareDetections({ kind: "cancelled", reason: "deadline" }, { kind: "cancelled", reason: "deadline" })
+    ).toBe("unavailable");
+});
+
+describe("frozen listening pages", () => {
+    const pcmDigest = "d".repeat(64);
+    const address = { sampleRate: 1000, fromSample: 1001, toSample: 4001, pcmDigest };
+    const key = "window";
+    const references = [1001, 2001, 3001].map((fromSample) => ({
+        fromSample,
+        toSample: fromSample + 1000,
+        speaker: null,
+    }));
+    const ranges = references.map((r) => [r.fromSample / 1000, r.toSample / 1000] as const);
+
+    async function fixture() {
+        const { scoreListening } = await import("../../../scripts/benchmarks/meetings/listening-score");
+        const { scoreExcerpts } = await import("../../../scripts/benchmarks/meetings/turn-reference");
+        const runs = ["merged", "split"].map((adapter) => {
+            const turns = references.map(({ fromSample, toSample }, i) => ({
+                fromSample,
+                toSample,
+                group: adapter === "merged" ? "x" : String(i),
+            }));
+            return {
+                key,
+                adapter,
+                address: { ...address },
+                result: { kind: "ok" as const, turns, pcmDigest },
+                repeat: { kind: "stable" as const },
+            };
+        });
+        const observations = runs.map(({ adapter, result }) => ({
+            adapter,
+            rows: scoreExcerpts({ references, turns: result.turns, rate: address.sampleRate }).rows,
+        }));
+        const page = { key, code: "A", ranges, observations };
+        return { scoreListening, runs, page };
+    }
+
+    test("counts splits and joins within pages, keeping skips and missing answers out of pairs", async () => {
+        const { scoreListening, runs, page } = await fixture();
+        const listening = [page, { ...page, code: "B" }, { ...page, code: "C" }];
+        const answers = { A: ["1", "2", "1"], B: ["1", "1", null] };
+        const [merged, split] = scoreListening({ listening, runs: [...runs, { ...runs[0]!, key: "other" }], answers });
+        expect(merged!.totals).toMatchObject({ same: 2, different: 2, joins: 2, splits: 0, unresolved: 0 });
+        expect(split!.totals).toMatchObject({ same: 2, different: 2, joins: 0, splits: 2, unresolved: 0 });
+        expect(split!.records.map((r) => r.code)).toEqual(["A", "B"]);
+        expect(split!.records[1]).toMatchObject({ answer: answers.B, splits: 1, rows: page.observations[1]!.rows });
+    });
+
+    test("distinguishes a handoff from simultaneous speech on a single range", async () => {
+        const { scoreListening, runs, page } = await fixture();
+        const { scoreExcerpts } = await import("../../../scripts/benchmarks/meetings/turn-reference");
+        runs[0]!.result.turns[1]!.group = "y";
+        runs[0]!.result.turns[0]!.toSample += 200;
+        const observations = runs.map(({ adapter, result }) => ({
+            adapter,
+            rows: scoreExcerpts({ references: [{ ...address, speaker: null }], turns: result.turns, rate: 1000 }).rows,
+        }));
+        const mixed = { ...page, ranges: [[1.001, 4.001]] as const, overlap: true, observations };
+        const [concurrent, sequential] = scoreListening({
+            listening: [mixed, { ...mixed, code: "B" }],
+            runs,
+            answers: { A: "handoff", B: "overlap" },
+        });
+        expect(concurrent!.totals).toMatchObject({ handoffs: 1, missedHandoffs: 1, overlaps: 1, missedOverlaps: 0 });
+        expect(sequential!.totals).toMatchObject({ handoffs: 1, missedHandoffs: 0, overlaps: 1, missedOverlaps: 1 });
+    });
+
+    test("refuses changed predictions even on unanswered pages and incomplete or mismatched routes", async () => {
+        const { scoreListening, runs, page } = await fixture();
+        const score = () => scoreListening({ listening: [page], runs, answers: {} });
+        const other = runs.pop()!;
+        expect(score).toThrow("adapter set");
+        runs.push(other);
+        other.address.fromSample--;
+        expect(score).toThrow("Unpaired");
+        other.address.fromSample++;
+        other.result.pcmDigest = "e".repeat(64);
+        expect(score).toThrow("Unpaired");
+        other.result.pcmDigest = pcmDigest;
+        other.result.turns[0]!.group = "changed";
+        expect(score).toThrow("Frozen predictions");
+    });
+
+    test("rejects unknown pages, mismatched answers, duplicate codes and out-of-bounds intervals", async () => {
+        const { scoreListening, runs, page } = await fixture();
+        const input = { listening: [page], runs, answers: {} };
+        expect(() => scoreListening({ ...input, answers: { B: ["1"] } })).toThrow("Unknown");
+        expect(() => scoreListening({ ...input, answers: { A: ["1"] } })).toThrow("label");
+        expect(() => scoreListening({ ...input, answers: { A: "overlap" } })).toThrow("label");
+        expect(() => scoreListening({ ...input, listening: [page, page] })).toThrow("duplicate");
+        expect(() => scoreListening({ ...input, listening: [{ ...page, ranges: [[1, 2]] }] })).toThrow("interval");
+    });
 });
