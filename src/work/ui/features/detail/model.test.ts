@@ -21,12 +21,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
     belowWords,
+    childFindOf,
     childTree,
     levelChoice,
     levelChoices,
     levelsBelow,
     siblingRefs,
     type TreeNode,
+    withChildFind,
 } from "./children-model";
 import {
     actorLabel,
@@ -654,19 +656,19 @@ describe("the tree under an item's Children heading", () => {
      * A node by its path from the item ("epic>a>a1"), with its state and the states of what hangs below it, counted
      * as the store's rollup counts them (`total`, `open` and one count per state).
      */
-    const at = (
-        path: string,
-        title: string,
-        {
-            state = "open",
-            below = {},
-            via = "parent",
-        }: {
-            state?: TreeNode["state"];
-            below?: Partial<Record<TreeNode["state"], number>>;
-            via?: TreeNode["via"];
-        } = {}
-    ): TreeNode => {
+    const at = ({
+        path,
+        title,
+        state = "open",
+        below = {},
+        via = "parent",
+    }: {
+        path: string;
+        title: string;
+        state?: TreeNode["state"];
+        below?: Partial<Record<TreeNode["state"], number>>;
+        via?: TreeNode["via"];
+    }): TreeNode => {
         const refs = path.split(">");
         const open = OPEN_STATES.reduce((sum, name) => sum + (below[name] ?? 0), 0);
         const total = Object.values(below).reduce((sum, n) => sum + (n ?? 0), 0);
@@ -683,15 +685,15 @@ describe("the tree under an item's Children heading", () => {
         };
     };
     const nodes: TreeNode[] = [
-        at("epic", "Probe epic", { below: { open: 4, done: 2, dropped: 1 } }),
-        at("epic>a", "Alpha", { below: { open: 2, done: 1 } }),
+        at({ path: "epic", title: "Probe epic", below: { open: 4, done: 2, dropped: 1 } }),
+        at({ path: "epic>a", title: "Alpha", below: { open: 2, done: 1 } }),
         // A closed row with an open item below it.
-        at("epic>a>a1", "Alpha one", { state: "done", below: { open: 1 } }),
-        at("epic>a>a1>x", "Deep leaf"),
-        at("epic>a>a2", "Alpha two"),
-        at("epic>b", "Beta", { state: "done" }),
-        at("epic>c", "Gamma", { below: { dropped: 1 } }),
-        at("epic>c>c1", "Gamma one", { state: "dropped" }),
+        at({ path: "epic>a>a1", title: "Alpha one", state: "done", below: { open: 1 } }),
+        at({ path: "epic>a>a1>x", title: "Deep leaf" }),
+        at({ path: "epic>a>a2", title: "Alpha two" }),
+        at({ path: "epic>b", title: "Beta", state: "done" }),
+        at({ path: "epic>c", title: "Gamma", below: { dropped: 1 } }),
+        at({ path: "epic>c>c1", title: "Gamma one", state: "dropped" }),
     ];
     const ask = { levels: 2, closed: true, find: "", opened: {} } as const;
     /** The shown rows as lines: two spaces per level, then the ref. */
@@ -788,7 +790,7 @@ describe("the tree under an item's Children heading", () => {
         // The store lists the slots of a row before its children.
         const withSlot = [
             ...nodes.slice(0, 2),
-            at("epic>a>t1", "A task in a slot", { via: "member" }),
+            at({ path: "epic>a>t1", title: "A task in a slot", via: "member" }),
             ...nodes.slice(2),
         ];
         expect(siblingRefs(withSlot, "a")).toEqual(["a1", "a2"]);
@@ -798,5 +800,17 @@ describe("the tree under an item's Children heading", () => {
             ["a1", false],
             ["a2", false],
         ]);
+    });
+});
+
+describe("the find of the Children block in the address", () => {
+    test("it belongs to one item: Back to that item finds it, another item starts clean, and empty words leave", () => {
+        const kept = withChildFind({ item: "w_parent", view: "list" }, "w_parent", "beds");
+        expect(kept).toEqual({ item: "w_parent", view: "list", childFind: "beds", childFindOf: "w_parent" });
+        expect(childFindOf(kept, "w_parent")).toBe("beds");
+        expect(childFindOf(kept, "w_child")).toBe("");
+        // The router reads a find of digits only back as a number.
+        expect(childFindOf({ childFind: 12, childFindOf: "w_parent" }, "w_parent")).toBe("12");
+        expect(withChildFind(kept, "w_parent", "")).toEqual({ item: "w_parent", view: "list" });
     });
 });

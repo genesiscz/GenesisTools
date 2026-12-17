@@ -277,7 +277,8 @@ export function parseKeptCreate(raw: string | null, base: CreateDraft): KeptCrea
         measured: words("measured"),
         production: typeof production === "boolean" ? production : base.production,
         state: optional("state"),
-        after: optional("after"),
+        // The kept anchor of the order is an item of the kept project: another project drops it, as it drops the parent.
+        after: keptProject === project ? optional("after") : base.after,
     };
 
     return hasTypedWords(draft) ? { v: 1, ts, draft } : null;

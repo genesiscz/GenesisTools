@@ -86,12 +86,14 @@ function sessionFace(input: {
     title: string | null;
     model: string | null;
     row: SessionRow | undefined;
+    /** `id` is a whole session id (a stamp's, a UUID or a row's), not the short id of a worker label. */
+    whole: boolean;
 }): WorkerFace {
     const { row } = input;
     const harness = input.harness ?? row?.harness ?? null;
     const harnessLabel = row?.harnessLabel ?? harnessName(harness);
     const shortId = input.id.slice(0, 8);
-    const sessionId = row?.sessionId ?? (input.id.length > 8 ? input.id : null);
+    const sessionId = row?.sessionId ?? (input.whole ? input.id : null);
     // A person says the harness by its name ("Claude Code"); the label keeps the store's word, the key of its card.
     const said = harnessLabel ?? harness;
     return {
@@ -137,6 +139,7 @@ export function workerFace(
             title: who.sessionTitle,
             model: who.model,
             row: rows.find((row) => row.sessionId === id),
+            whole: true,
         });
     }
 
@@ -156,7 +159,7 @@ export function workerFace(
     const exact = rows.find((row) => row.sessionId.toLowerCase() === text.toLowerCase());
 
     if (exact !== undefined || SESSION_ID.test(text)) {
-        return sessionFace({ harness: null, id: text, title: null, model: null, row: exact });
+        return sessionFace({ harness: null, id: text, title: null, model: null, row: exact, whole: true });
     }
 
     const label = SESSION_LABEL.exec(text);
@@ -173,6 +176,7 @@ export function workerFace(
             title: null,
             model: null,
             row: matches.length === 1 ? matches[0] : undefined,
+            whole: false,
         });
     }
 

@@ -9,6 +9,7 @@ import { InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { ItemPicker as FindItem } from "@app/work/ui/components/pickers";
 import { openPower } from "@app/work/ui/features/power/open";
 import { LinkGraph } from "@app/work/ui/features/views/LinkGraph";
+import { WorkCallError } from "@app/work/ui/lib/api";
 import { openCreate } from "@app/work/ui/lib/create";
 import { useMove, useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { type ChildLevels, useWorkSettings } from "@app/work/ui/lib/settings";
@@ -18,7 +19,7 @@ import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { Button } from "@ui/vitrinka/atoms/button";
 import {
     DropdownMenu,
@@ -34,11 +35,13 @@ import { type DragEvent, useMemo, useState } from "react";
 import {
     belowWords,
     type ChildRow,
+    childFindOf,
     childTree,
     levelChoice,
     levelChoices,
     siblingRefs,
     type TreeNode,
+    withChildFind,
 } from "./children-model";
 import { useKeptText } from "./drafts";
 import { childMove, childTypes, type Progress, progressOf } from "./model";
@@ -57,12 +60,13 @@ const keptOpen = new Map<string, Record<string, boolean>>();
 type Side = "before" | "after";
 
 /**
- * Every level below one item, the closed rows too: the Children block draws its tree from it. The read walks the
- * store's whole graph, so it runs only where something hangs below the item (`hangsBelow`).
+ * Every level below one item, the closed rows and the snoozed ones too: the Children block draws its tree from it, and
+ * the detail's own read lists a snoozed child as well, so the first rows and the read ones are the same set. The read
+ * walks the store's whole graph, so it runs only where something hangs below the item (`hangsBelow`).
  */
 export function useChildOutline(ref: string | undefined, below: boolean) {
     return useQuery({
-        ...workQuery("outline", { root: ref ?? "", depth: TREE_DEPTH, closed: true }),
+        ...workQuery("outline", { root: ref ?? "", depth: TREE_DEPTH, closed: true, snoozed: "show" }),
         enabled: ref !== undefined && below,
     });
 }
@@ -314,7 +318,14 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
     const prefs = settings.detailChildren;
     const outline = useChildOutline(item.id, hangsBelow(data));
     const read = outline.data?.nodes;
-    const [find, setFind] = useState("");
+    const navigate = useNavigate();
+    // The find is kept in the address with the item it belongs to, so Back from an opened row and a reload bring it back.
+    const keptFind = useRouterState({ select: (state) => childFindOf(state.location.search, item.id) });
+    const [find, setFindNow] = useState(keptFind);
+    const setFind = (text: string): void => {
+        setFindNow(text);
+        void navigate({ to: ".", search: (prev) => withChildFind(prev, item.id, text), replace: true });
+    };
     const [opened, setOpened] = useState<Record<string, boolean>>(() => keptOpen.get(item.id) ?? {});
     const [drag, setDrag] = useState<{ ref: string; above: string } | null>(null);
     const [over, setOver] = useState<{ key: string; side: Side } | null>(null);
@@ -338,6 +349,12 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
     const findShown = below >= FIND_FROM || find !== "";
     // The read stopped at its row limit or its depth: what it shows is part of the tree.
     const partial = outline.data?.truncated === true || outline.data?.deeper === true;
+    // Until every level is read, a find looks through the direct rows only, and its count and its empty line say so.
+    const scope = read === undefined ? " in the direct rows" : partial ? " in the part read" : "";
+    // A move refused because the rows moved meanwhile cannot succeed again: the tree reads again, and no Retry sends it.
+    const staleMove =
+        move.error instanceof WorkCallError &&
+        move.error.diagnostics.some((diagnostic) => diagnostic.code === "MOVE_STALE");
     const setChildren = (change: Partial<typeof prefs>): void =>
         setSettings((now) => ({ detailChildren: { ...now.detailChildren, ...change } }));
 
@@ -400,7 +417,7 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
                             {tree.found !== null && (
                                 <>
                                     <span className="work-count" aria-live="polite">
-                                        {tree.found} found{partial ? " in the part read" : ""}
+                                        {tree.found} found{scope}
                                     </span>
                                     <button
                                         type="button"
@@ -476,7 +493,9 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
             {tree.rows.length === 0 && below > 0 && (
                 <p className="m-0 text-xs text-muted-foreground" data-field="tree-empty">
                     {finding ? (
-                        partial ? (
+                        read === undefined ? (
+                            `No title or ref of the direct rows has "${find.trim()}". The levels below them are not read yet.`
+                        ) : partial ? (
                             `No title or ref in the part of the tree read here has "${find.trim()}".`
                         ) : (
                             `No title or ref below it has "${find.trim()}".`
@@ -505,7 +524,7 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
                     The tree stops {LEVELS_BELOW} levels below the item. The items deeper down are not shown here.
                 </p>
             )}
-            <InlineError error={move.error} onRetry={retryOf(move)} typed={false} />
+            <InlineError error={move.error} onRetry={staleMove ? undefined : retryOf(move)} typed={false} />
             <InlineError error={outline.error} verb="read" typed={false} onRetry={() => void outline.refetch()} />
             {members.length > 0 && (
                 <div className="flex flex-col" data-field="members">
