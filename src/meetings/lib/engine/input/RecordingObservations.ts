@@ -11,6 +11,9 @@ export interface Hearing extends LineSpan {
     verified: boolean;
     /** Absent when the other channel has no independently verified observation. */
     opposite?: "speech" | "clear";
+    /** A usable interior alone never certifies the entire input for reuse. */
+    wholeVoice?: boolean;
+    cleanWindow?: string;
     kind: "single" | "multiple" | "overlap" | "echo" | "uncertain";
     digest: string;
     samples: number;
@@ -123,6 +126,12 @@ export class RecordingObservations {
             ...line,
             side: this.side,
             verified: this.track.verified,
+            wholeVoice:
+                this.track.verified &&
+                kind === "single" &&
+                input.span.toSample - input.span.fromSample >= 1.5 * input.pcm.address.sampleRate &&
+                result.intervals.length > 0 &&
+                result.intervals.every((interval) => interval.reason === "clean"),
             kind,
             digest,
             samples,

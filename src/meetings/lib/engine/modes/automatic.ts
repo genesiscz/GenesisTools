@@ -12,6 +12,7 @@ export const automatic = defineMeetingsMode({
         observe: "stored-ocr",
         terms: "contextual",
         review: "consequential",
+        learn: "verified",
         publish: "extract",
     },
 });

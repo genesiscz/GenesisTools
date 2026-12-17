@@ -8,6 +8,7 @@ import {
 import { toFloat32AudioTrack } from "@genesiscz/utils/audio/converter";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import type { SourceAudioPiece } from "@genesiscz/utils/meetings/record";
+import { voiceLineKeys } from "@genesiscz/utils/meetings/voice-library";
 import { profiler } from "@genesiscz/utils/profile";
 import { probeAudio } from "../../audio";
 import type { OpenedMeeting } from "../../opened-meeting";
@@ -17,6 +18,7 @@ import { channelFor } from "../../speaker-eligibility";
 import type { SamplingEvidence } from "../../speaker-labels/voice";
 import type { SuggestInputs } from "../../suggest";
 import { installedVoiceWindowEncoder } from "../embedding/encode";
+import { windowKey } from "../learning/material";
 import type { MeetingEngine } from "../MeetingEngine";
 import { channelForSeat } from "../signal/channel";
 import { sourceClock, transcriptToSamples } from "../signal/clock";
@@ -31,6 +33,7 @@ const maxSec = 10800;
 export interface RecordingReport {
     detector: string;
     sampler: string;
+    profiles?: { policy: string; eligible: number; excluded: number; cleanWindows: number; voiceLabels: number };
     screen?: {
         frames: number;
         cues: number;
@@ -150,6 +153,8 @@ export class RecordingInputs {
                 layout = declared;
             }
         }
+        const lineKeys = voiceLineKeys(inputs.meeting);
+        const measured = new Map(inputs.measuredLines.map((row) => [row.index, row]));
         const pieces = audio.pieces ?? [{ ...audio, offsetMs: 0, layout }];
         let seconds = 0;
         for (const [index, piece] of pieces.entries()) {
@@ -185,6 +190,33 @@ export class RecordingInputs {
                     const status = opposite.get(row.index);
                     if (status) {
                         row.opposite = status;
+                    }
+                    const key = lineKeys[row.index],
+                        line = measured.get(row.index);
+                    const channel = line && channelFor(line);
+                    const physical = channelForSeat({ seat: row.side, layout: piece.layout });
+                    if (
+                        physical !== undefined &&
+                        row.wholeVoice &&
+                        status === "clear" &&
+                        key &&
+                        line &&
+                        !line.tie &&
+                        channel?.strong &&
+                        channel.source === "both" &&
+                        channel.side === row.side &&
+                        (row.side === "call" || (line.echoOfCall !== undefined && line.echoOfCall <= 0.1))
+                    ) {
+                        row.cleanWindow = windowKey(
+                            {
+                                ...row,
+                                seat: row.side,
+                                track: row.side === "mic" ? "source-mic" : "source-call",
+                                sourceSha: piece.sha256,
+                            },
+                            key,
+                            physical
+                        );
                     }
                 }
                 if ((await sha256FileAsync(piece.path, { signal })) !== piece.sha256) {

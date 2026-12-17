@@ -483,6 +483,9 @@ test("trial selections are ephemeral, sealed to the source and reject missing ac
     const comparison = substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" });
     expect(comparison.parts.speech).toBe("sherpa");
     expect(modes.automatic.parts.speech).toBe("recording");
+    expect(modes.automatic.parts.learn).toBe("verified");
+    expect(modes["three-pass"].parts.learn).toBe("verified");
+    expect(modes.legacy.parts.learn).toBe("current");
     expect(modes.guarded.parts.speech).toBe("captured");
     expect(modes.legacy.parts.assign).toBe("legacy");
     const request = { record, store, rules: ["speakers" as const], recipe: comparison };

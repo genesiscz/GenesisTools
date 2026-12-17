@@ -153,6 +153,10 @@ export class MeetingEngine {
         });
     }
 
+    get requiresProfileHistory() {
+        return this.learning.needsJournal;
+    }
+
     get requiresClockMeasurements() {
         return this.clock.needsMeasurements;
     }
