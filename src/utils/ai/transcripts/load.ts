@@ -5,7 +5,9 @@ import type { TranscriptParser } from "@genesiscz/utils/harness/parts";
 import { logger } from "@genesiscz/utils/logger";
 import type { ResolvedTranscript } from "./resolve";
 import {
+    DEFAULT_BUILD_BUDGET,
     INDEX_MIN_BYTES,
+    type IndexBuildBudget,
     indexedClaudeEnvelope,
     indexedTurnPages,
     indexedTurnsWithin,
@@ -82,27 +84,36 @@ export async function* transcriptTurnPages(resolved: ResolvedTranscript): AsyncG
 
 /**
  * The turns of a transcript with their session-wide index, for a caller that keeps only those in [since, until] (the
- * timeline's session detail). A large Claude session parses only the pages of that period, found by the index's turn
- * times; anything else is the whole parse, every turn returned, and the caller filters.
+ * timeline's session detail, a hot path). A large Claude session parses only the pages of that period, found by the
+ * index's turn times; anything else is the whole parse, every turn returned, and the caller filters. One call builds
+ * the index within `budget` (the hot path's by default). A session too large to parse whole whose index is not
+ * finished answers `pending` with no turn, and the next call goes on building it.
  */
 export async function transcriptTurnsWithin(
     resolved: ResolvedTranscript,
-    range: { since: Date; until: Date }
-): Promise<{ turn: TranscriptTurn; index: number }[]> {
+    range: { since: Date; until: Date },
+    { budget = DEFAULT_BUILD_BUDGET }: { budget?: IndexBuildBudget } = {}
+): Promise<{ turns: { turn: TranscriptTurn; index: number }[]; pending: boolean }> {
     if (usesTurnIndex(resolved) && transcriptByteSize(resolved) >= INDEX_MIN_BYTES) {
         const found = indexedTurnsWithin(
             resolved,
             { sinceMs: range.since.getTime(), untilMs: range.until.getTime() },
-            { budget: UNCAPPED_BUILD }
+            { budget }
         );
         if (found) {
-            return found;
+            return { turns: found, pending: false };
         }
 
-        refuseWholeParse(resolved, "no finished index with turn times");
+        if (transcriptByteSize(resolved) >= FULL_PARSE_MAX_BYTES) {
+            logger.info(
+                { file: resolved.filePath, budget },
+                "transcript period: no finished turn index with turn times yet, so no turn is read instead of a whole parse"
+            );
+            return { turns: [], pending: true };
+        }
     }
 
-    return (await allTranscriptTurns(resolved)).map((turn, index) => ({ turn, index }));
+    return { turns: (await allTranscriptTurns(resolved)).map((turn, index) => ({ turn, index })), pending: false };
 }
 
 /**
