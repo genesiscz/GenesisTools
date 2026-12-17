@@ -975,3 +975,80 @@ test("automatic counts a physical reading once and requires a measured voice riv
     expect(automatic.combine(seat, one).confidence).toBe(0.55);
     expect(automatic.combine(one, seat).confidence).toBe(0.55);
 });
+
+test("the selected term adapter needs a declared and observed acronym and treats a rival spelling as review only", async () => {
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const { correctTranscript } = await import("./transcript-corrections");
+    const { meetingsConfigSchema } = await import("@genesiscz/utils/meetings/config");
+    const start = "2026-02-02T10:00:00.000Z";
+    const original = meetingRecordSchema.parse({
+        id: "fixture",
+        title: "Test",
+        start,
+        createdAt: start,
+        createdBy: "new",
+    });
+    const text = "Do komentu. Feature next je test. Pak merge questy a VQD. VQD.";
+    const make = (rest: string, glossary: string[]): SuggestInputs => ({
+        record: structuredClone(original),
+        now: start,
+        meeting: {
+            sourceMeetingId: "test",
+            title: "Test",
+            start,
+            participants: [],
+            speakers: [],
+            folders: [],
+            transcript: [text, rest].map((line, i) => ({
+                text: line,
+                speaker: "Channel",
+                startSec: 2 * i,
+                endSec: 2 * i + 2,
+            })),
+        },
+        rules: ["terms"],
+        sourceWords: [],
+        dictionary: { abbrExpansion: "every", entries: glossary.map((value) => ({ type: "term", value })) },
+    });
+    const known = ["comments", "Next.js", "merge request", "VQT"];
+    const input = make("VQT.", known);
+    const terms = (engine: InstanceType<typeof MeetingEngine>, source = input) =>
+        engine.plan(source).fresh.filter((item) => item.kind === "term");
+    const control = terms(MeetingEngine.named("legacy"));
+    expect(control.some((item) => item.heard === "komentu")).toBe(true);
+    const alternate = new MeetingEngine(substitute(modes.automatic, { operation: "terms", adapter: "legacy" }));
+    expect(terms(alternate)).toEqual(control);
+    for (const mode of ["automatic", "three-pass"] as const) {
+        const engine = MeetingEngine.named(mode);
+        const facts = terms(engine);
+        expect(facts.some((item) => item.heard === "komentu" || item.heard === "next je")).toBe(false);
+        expect(facts).toContainEqual(expect.objectContaining({ heard: "merge questy", proposed: "merge requesty" }));
+        expect(facts).toContainEqual(expect.objectContaining({ heard: "VQD", proposed: "VQT", confidence: 0.8 }));
+        const absent = make("VXX.", known);
+        const competing = make("VQT. VQK.", [...known, "VQK"]);
+        const kept = make("VQT.", known);
+        kept.dictionary.entries.push({ type: "keep", value: "VQD" });
+        for (const blocked of [absent, competing, kept, make("VQT. VQT. VQT.", [])]) {
+            expect(terms(engine, blocked).some((item) => item.heard === "VQD" && item.proposed)).toBe(false);
+        }
+        const record = structuredClone(original);
+        applySuggestionChanges(record, engine.plan(input));
+        const reloaded = meetingRecordSchema.parse(record);
+        expect(terms(engine, { ...input, record: reloaded })).toHaveLength(0);
+        const render = () =>
+            correctTranscript({
+                record: reloaded,
+                transcript: input.meeting.transcript,
+                config: meetingsConfigSchema.parse({}),
+                format: "json",
+                withSuggested: true,
+                applyAbove: 0,
+            }).entries[0]!.text;
+        expect(render()).toContain("VQD");
+        expect(render()).toContain("merge questy");
+        const hit = reloaded.items.find((item) => item.kind === "term" && item.heard === "VQD")!;
+        hit.status = "confirmed";
+        expect(render()).toContain("VQT");
+    }
+});
