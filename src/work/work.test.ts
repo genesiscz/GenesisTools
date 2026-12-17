@@ -69,6 +69,7 @@ import {
     updateArgs,
     VitrinkaApiClient,
 } from "./connectors/tracker";
+import { mcpTransportWith } from "./connectors/tracker/mcp";
 import { retryAfterSeconds } from "./connectors/tracker/vitrinka-api";
 import { apiTokenPath, saveApiDoor } from "./lib/connector-setup";
 import { TRIGGER_TASK_NAME, triggerPort } from "./triggers";
@@ -1202,6 +1203,20 @@ describe("the tracker connector", () => {
         expect(patch.status).toBe("backlog");
         expect(remoteOf({ id: 3001, status: "backlog" }, "3001", settings).state).toBe("spotted");
         expect(remoteOf({ id: 3002, status: "todo" }, "3002", settings).state).toBe("open");
+    });
+
+    test("the connector's check opens the MCP way read-only, and a pass opens it to persist", async () => {
+        const persisted: (boolean | undefined)[] = [];
+        const transport = mcpTransportWith(async (fn, options) => {
+            persisted.push(options?.persist);
+            const kit = { call: async () => ({ content: [{ type: "text", text: "{}" }] }) };
+            return fn(kit as unknown as Parameters<typeof fn>[0]);
+        });
+        const pass = async () => "done";
+
+        await transport.open({ server: "desk" }, { timeoutMs: 1_000, readOnly: true }, pass);
+        await transport.open({ server: "desk" }, { timeoutMs: 1_000 }, pass);
+        expect(persisted).toEqual([false, true]);
     });
 
     test("a paced call defers a server delay beyond its operation deadline", async () => {

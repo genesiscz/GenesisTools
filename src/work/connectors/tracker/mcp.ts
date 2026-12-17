@@ -39,14 +39,19 @@ export function mcpDoor(call: Kit["call"], server: string): TrackerCall {
     return async (tool, args, what) => answer(await call(server, tool, args), what);
 }
 
-export const mcpTransport: TrackerTransport<McpSettings> = {
-    settings: mcpSettings,
-    describe: ({ server }) => `the MCP server ${server}`,
-    // A read-only open (the connector's check) writes no registry cache and mints no gateway token; a pass does.
-    open: ({ server }, { pacing, timeoutMs, readOnly = false }, pass) =>
-        withKit((kit) => pass(mcpDoor(pacedCall(kit.call.bind(kit), pacing), server)), {
-            servers: [server],
-            timeoutMs,
-            persist: !readOnly,
-        }),
-};
+/** The MCP way over a given kit opener; the connector uses `withKit`, a test passes a fake one. */
+export function mcpTransportWith(open: typeof withKit): TrackerTransport<McpSettings> {
+    return {
+        settings: mcpSettings,
+        describe: ({ server }) => `the MCP server ${server}`,
+        // A read-only open (the connector's check) writes no registry cache and mints no gateway token; a pass does.
+        open: ({ server }, { pacing, timeoutMs, readOnly = false }, pass) =>
+            open((kit) => pass(mcpDoor(pacedCall(kit.call.bind(kit), pacing), server)), {
+                servers: [server],
+                timeoutMs,
+                persist: !readOnly,
+            }),
+    };
+}
+
+export const mcpTransport: TrackerTransport<McpSettings> = mcpTransportWith(withKit);
