@@ -42,6 +42,10 @@ export interface SessionTail {
  * subagent's clock as the session's, which is exactly the mismatch that makes
  * an idle pane look busy. Same rule as the statusline's `@HH:MM:SS`
  * (see lib/usage/session-rows.ts).
+ *
+ * A compaction summary is a user record that nobody typed: Claude Code writes the whole summary of the earlier
+ * conversation into it (11,000 to 24,000 characters in 10 of 26 live sessions on 2026-12-17). It still counts as
+ * activity, but the last message is the newest prompt before or after it.
  */
 export function parseSessionTail(lines: string[]): SessionTail {
     const tail: SessionTail = { lastUserMessage: null, lastActivityAt: null };
@@ -52,6 +56,7 @@ export function parseSessionTail(lines: string[]): SessionTail {
             timestamp?: unknown;
             isSidechain?: unknown;
             isMeta?: unknown;
+            isCompactSummary?: unknown;
             message?: { content?: string | ContentBlock[] };
         };
 
@@ -73,7 +78,12 @@ export function parseSessionTail(lines: string[]): SessionTail {
             }
         }
 
-        if (tail.lastUserMessage === null && obj.type === "user" && obj.isMeta !== true) {
+        if (
+            tail.lastUserMessage === null &&
+            obj.type === "user" &&
+            obj.isMeta !== true &&
+            obj.isCompactSummary !== true
+        ) {
             const text = cleanUserText(humanTextOf(obj.message?.content));
 
             if (text) {

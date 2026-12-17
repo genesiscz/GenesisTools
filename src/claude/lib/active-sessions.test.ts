@@ -1,6 +1,7 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { runWho } from "@app/ai/lib/accounts/run-who";
 import { registerWhoCommand } from "@app/claude/commands/who";
 import {
@@ -15,11 +16,13 @@ import type { AgentSearchFilters, AgentSession } from "@genesiscz/utils/agent-se
 import type { ActiveAgentProcess } from "@genesiscz/utils/ai/active-processes";
 import * as processScan from "@genesiscz/utils/ai/active-processes";
 import {
+    type AgentSessionFacts,
     assignSessionIds,
     buildSessionHints,
     CmuxDidNotAnswerError,
     countSessionInstances,
     invertSurfaceTtys,
+    LAST_USER_MESSAGE_MAX_CHARS,
     listActiveAgentSessions,
     listRunningCmuxSessions,
     parseCmuxTreeTtys,
@@ -327,6 +330,21 @@ describe("parseSessionTail", () => {
         ]);
 
         expect(tail.lastUserMessage).toBe("survived");
+    });
+
+    test("a compaction summary is no prompt: nobody typed it, but it is activity", () => {
+        const tail = parseSessionTail([
+            line({ type: "user", timestamp: "2026-12-15T09:00:00.000Z", message: { content: "fix the drain" } }),
+            line({
+                type: "user",
+                timestamp: "2026-12-15T09:30:00.000Z",
+                isCompactSummary: true,
+                message: { content: "This session is being continued from a previous conversation." },
+            }),
+        ]);
+
+        expect(tail.lastUserMessage).toBe("fix the drain");
+        expect(tail.lastActivityAt).toBe(Date.parse("2026-12-15T09:30:00.000Z"));
     });
 
     test("a transcript with no main-thread turns reports nulls", () => {
@@ -644,14 +662,19 @@ describe("Claude who JSON contract", () => {
         cwd: "/repo/fixture",
     };
 
-    async function jsonOutput(input: { entryPoint: string; args: string; extra?: string }): Promise<unknown> {
+    async function jsonOutput(input: {
+        entryPoint: string;
+        args: string;
+        extra?: string;
+        sessions?: AgentSessionFacts[];
+    }): Promise<unknown> {
         const scanned = [{ ...row, args: input.args, extra: input.extra }];
         const scan = spyOn(processScan, "listActiveAgentProcesses").mockResolvedValue(scanned);
         const capture = spyOn(treeRead, "readCmuxTree").mockResolvedValue({
             ok: true,
             tree: { caller: null, windows: [] },
         });
-        const sessions = spyOn(CLAUDE_WHO_SOURCE, "activeSessions").mockResolvedValue([]);
+        const sessions = spyOn(CLAUDE_WHO_SOURCE, "activeSessions").mockResolvedValue(input.sessions ?? []);
         const result = spyOn(out, "result").mockImplementation(() => {});
 
         try {
@@ -696,6 +719,7 @@ describe("Claude who JSON contract", () => {
                     cwd: row.cwd,
                     resumeId: sessionId,
                     model: null,
+                    launchModel: null,
                     sessionId,
                     sessionCandidates: 1,
                     sessionSource: "resume-arg",
@@ -723,6 +747,64 @@ describe("Claude who JSON contract", () => {
             }
         );
     }
+
+    /** `who --json` for one session that resumes `sessionId` and whose transcript holds `rows`. */
+    async function transcriptOutput(args: string, rows: Array<Record<string, unknown>>): Promise<unknown> {
+        const filePath = join(mkdtempSync(join(tmpdir(), "gt-who-tail-")), `${sessionId}.jsonl`);
+        writeFileSync(filePath, `${rows.map((record) => SafeJSON.stringify(record)).join("\n")}\n`);
+        return jsonOutput({
+            entryPoint: "claude",
+            args: `claude --resume ${sessionId} ${args}`,
+            sessions: [{ sessionId, cwd: row.cwd, filePath }],
+        });
+    }
+
+    const prompt = { type: "user", timestamp: "2026-12-15T10:00:00.000Z", message: { content: "fix the drain" } };
+    const turn = (model: string, timestamp: string) => ({
+        type: "assistant",
+        timestamp,
+        message: { model, content: [] },
+    });
+
+    test("who reports the model of the newest turn after a /model switch, and the launch model beside it", async () => {
+        const output = await transcriptOutput("--model opus", [
+            prompt,
+            turn("claude-opus-5-5", "2026-12-15T10:00:05.000Z"),
+            turn("claude-fable-5-2", "2026-12-15T10:05:00.000Z"),
+        ]);
+
+        expect(output).toEqual({
+            sessions: [expect.objectContaining({ model: "claude-fable-5-2", launchModel: "opus" })],
+        });
+    });
+
+    test("who does not report a compaction summary as the last message", async () => {
+        const output = await transcriptOutput("", [
+            prompt,
+            turn("claude-opus-5-5", "2026-12-15T10:00:05.000Z"),
+            {
+                type: "user",
+                timestamp: "2026-12-15T11:00:00.000Z",
+                isCompactSummary: true,
+                message: { content: `This session is being continued. ${"summary ".repeat(3_000)}` },
+            },
+        ]);
+
+        expect(output).toEqual({ sessions: [expect.objectContaining({ lastUserMessage: "fix the drain" })] });
+    });
+
+    test(`who cuts a long last message to ${LAST_USER_MESSAGE_MAX_CHARS} characters`, async () => {
+        const output = await transcriptOutput("", [
+            { ...prompt, message: { content: "a".repeat(5_000) } },
+            turn("claude-opus-5-5", "2026-12-15T10:00:05.000Z"),
+        ]);
+
+        expect(output).toEqual({
+            sessions: [
+                expect.objectContaining({ lastUserMessage: `${"a".repeat(LAST_USER_MESSAGE_MAX_CHARS - 3)}...` }),
+            ],
+        });
+    });
 });
 
 describe("running session resume selection", () => {

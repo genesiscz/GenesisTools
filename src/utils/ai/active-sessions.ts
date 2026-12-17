@@ -1,3 +1,4 @@
+import { resolveHistoryProvider } from "@genesiscz/utils/agent-sessions/provider";
 import type { AgentSessionAdapter } from "@genesiscz/utils/agent-sessions/types";
 import { type ActiveAgentProcess, listActiveAgentProcesses } from "@genesiscz/utils/ai/active-processes";
 import type { AccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-list";
@@ -5,6 +6,7 @@ import { readSessionCmuxRecords, type SessionCmuxRefs } from "@genesiscz/utils/c
 import { cmuxDidNotAnswer, cmuxTreeFromJson, type ParsedCmuxTree, readCmuxTree } from "@genesiscz/utils/cmux/tree-read";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { truncateText } from "@genesiscz/utils/string";
 
 /**
  * `tools <agent> who` for every coding agent: live processes, the account each bills, the session each runs, the
@@ -59,6 +61,15 @@ export interface AgentWhoSource {
 const ACTIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 /**
+ * The longest `lastUserMessage` `who` reports, in characters; a longer one is cut and ends in "...". Measured on
+ * 2026-12-17 over 26 live Claude sessions: the typed prompts were 14 to 480 characters long, while a pasted log or a
+ * transcript can be any size (10 rows then held a compaction summary of 11,000 to 24,000 characters, and
+ * `who --json` was 166 KB). 1,000 keeps every typed prompt measured whole for a script that matches on it and bounds
+ * the JSON at about 1 KB per session. The table shows the first 38 characters either way.
+ */
+export const LAST_USER_MESSAGE_MAX_CHARS = 1_000;
+
+/**
  * An agent's sessions from its history adapter (the shared index, read only): each name, folder and transcript
  * clock. The default `activeSessions` for an agent whose plugin has no richer reader.
  */
@@ -83,7 +94,16 @@ export async function sessionsFromAdapter(
 
 export interface ActiveAgentSession extends Omit<ActiveAgentProcess, "args"> {
     resumeId: string | null;
+    /**
+     * The model the session's newest turn ran, from its transcript (`NativeSessionReader.currentModel`, a bounded
+     * tail read), so a `/model` switch shows; the launch model when the transcript names none or is not read.
+     */
     model: string | null;
+    /**
+     * The model the process was launched with (`--model`). A `/model` switch inside the session does not change it,
+     * and it keeps a suffix the transcript drops (`[1m]`).
+     */
+    launchModel: string | null;
     /** Resolved session id, or null when it cannot be told without guessing. */
     sessionId: string | null;
     /** How many active sessions were candidates (for the "? (n)" cell). */
@@ -95,6 +115,7 @@ export interface ActiveAgentSession extends Omit<ActiveAgentProcess, "args"> {
     /** How many live processes resolved to the same session (two panes on one session). */
     sessionInstances: number;
     sessionTitle: string | null;
+    /** What the user last typed, at most {@link LAST_USER_MESSAGE_MAX_CHARS} characters. */
     lastUserMessage: string | null;
     lastActivityAt: number | null;
 }
@@ -396,7 +417,8 @@ async function readCmuxContext(
 export async function listActiveAgentSessions(
     source: AgentWhoSource,
     /**
-     * `tails: false` skips reading each session's last message and turn clock, for a caller that shows neither.
+     * `tails: false` skips the transcript reads (each session's last message, turn clock and current model), for a
+     * caller that shows none of them.
      * `onCmuxUnanswered` hears why cmux did not answer the tree read: every surface is then unknown, not absent.
      */
     deps: {
@@ -414,7 +436,7 @@ export async function listActiveAgentSessions(
     const procs = scanned.map((row) => ({
         ...row,
         resumeId: source.resumeIdFromArgs?.(row.args) ?? null,
-        model: source.modelFromArgs?.(row.args) ?? null,
+        launchModel: source.modelFromArgs?.(row.args) ?? null,
     }));
     let active: AgentSessionFacts[] = [];
 
@@ -445,15 +467,21 @@ export async function listActiveAgentSessions(
     // Only resolved sessions get a tail read: an unresolved pid has no single transcript to quote,
     // and guessing one would attribute another session's prompt to this process.
     const tails = new Map<string, AgentSessionTail>();
+    const models = new Map<string, string>();
     const resolved = [...new Set([...assignments.values()].map((a) => a.sessionId))].filter(
         (id): id is string => id !== null
     );
     await Promise.all(
         (deps.tails === false ? [] : resolved).map(async (sessionId) => {
             const facts = factsById.get(sessionId);
+            const model = facts?.filePath ? currentModelOf(source.alias, facts.filePath) : null;
+
+            if (model) {
+                models.set(sessionId, model);
+            }
 
             if (facts && source.tail) {
-                tails.set(sessionId, await source.tail(facts));
+                tails.set(sessionId, capTail(sessionId, await source.tail(facts)));
             } else if (facts?.mtimeMs !== undefined) {
                 tails.set(sessionId, { lastUserMessage: null, lastActivityAt: facts.mtimeMs });
             }
@@ -484,7 +512,8 @@ export async function listActiveAgentSessions(
             cwd: proc.cwd,
             host: proc.host,
             resumeId: proc.resumeId,
-            model: proc.model,
+            model: (assignment.sessionId ? models.get(assignment.sessionId) : undefined) ?? proc.launchModel,
+            launchModel: proc.launchModel,
             sessionId: assignment.sessionId,
             sessionCandidates: assignment.candidates,
             sessionSource: assignment.source,
@@ -496,6 +525,31 @@ export async function listActiveAgentSessions(
             lastActivityAt: tail?.lastActivityAt ?? null,
         };
     });
+}
+
+/** The model a session's newest turn ran, through its provider's transcript reader, or null when it names none. */
+function currentModelOf(alias: AccountProviderAlias, transcriptPath: string): string | null {
+    try {
+        return resolveHistoryProvider(alias).reader.currentModel(transcriptPath);
+    } catch (error) {
+        logger.debug({ error, alias, transcriptPath }, "[who] current model read failed; the launch model stands");
+        return null;
+    }
+}
+
+/** The tail with its last message cut to {@link LAST_USER_MESSAGE_MAX_CHARS}; the cut copy does not keep the long text. */
+function capTail(sessionId: string, tail: AgentSessionTail): AgentSessionTail {
+    const message = tail.lastUserMessage;
+
+    if (message === null || message.length <= LAST_USER_MESSAGE_MAX_CHARS) {
+        return tail;
+    }
+
+    logger.debug(
+        { sessionId, chars: message.length, cap: LAST_USER_MESSAGE_MAX_CHARS },
+        "[who] last user message cut to the cap"
+    );
+    return { ...tail, lastUserMessage: truncateText(message, LAST_USER_MESSAGE_MAX_CHARS) };
 }
 
 /** A session of this agent that runs right now in a cmux tab: what the resume picker offers to focus. */
