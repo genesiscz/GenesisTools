@@ -465,6 +465,10 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
         });
         const indices = ranges.flatMap((r) => speakers.linesFor(r).map((row) => row.index));
         if (
+            (context.materialReview &&
+                reviewEvidenceOf(question) &&
+                ranges.length > 0 &&
+                ranges.every((r) => r.evidence?.callActivity === "current" && !needsSpeakerReview(r))) ||
             ranges.some((r) => r.status === "rejected" && r.evidence?.retired) ||
             (new Set(indices.map((i) => speakers.key(i))).size > 1 && ranges.length > 1)
         ) {
