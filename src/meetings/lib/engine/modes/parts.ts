@@ -1,23 +1,16 @@
-import type { AutomaticPolishInput } from "../../polish/automatic";
-import { buildAutomaticPolished } from "../../polish/automatic";
-import type { MeetingContextResult } from "../context/observations";
+import { publications } from "../authoring/Publication";
 import { readers } from "../context/registry";
+import { termSelectors } from "../context/TermSelection";
 import { diarizers } from "../diarization/registry";
-import { embedVoiceWindows } from "../embedding/encode";
-import type { AttributionMode } from "../evidence/attribution";
+import { encodings } from "../embedding/WindowEncoding";
 import { assignments } from "../evidence/registry";
-import type { IdentityMatcher } from "../identity/matching";
-import { matchers } from "../identity/registry";
+import { identities } from "../identity/registry";
 import { libraries } from "../learning/registry";
 import { reviewPolicies } from "../review/registry";
 import { samplers } from "../sampling/registry";
 import { channels } from "../signal/ChannelEvidence";
 import { clocks } from "../signal/clock";
-import { defineMeetingPart } from "./defineMeetingPart";
 
-type Identity = { kind: "label"; policy: AttributionMode } | { kind: "comparison"; matcher: IdentityMatcher };
-type Publication = { build(input: AutomaticPolishInput): ReturnType<typeof buildAutomaticPolished> };
-type Terms = { select(context: MeetingContextResult): MeetingContextResult["terms"] };
 type OperationName =
     | "clock"
     | "channel"
@@ -46,27 +39,12 @@ export const meetingParts = defineMeetingParts({
     speech: diarizers,
     diarize: diarizers,
     sample: samplers,
-    embed: defineMeetingPart<typeof embedVoiceWindows>()({ current: () => embedVoiceWindows }),
-    identity: defineMeetingPart<Identity>()({
-        legacy: () => ({ kind: "label", policy: "legacy" }),
-        guarded: () => ({ kind: "label", policy: "guarded" }),
-        independent: () => ({ kind: "comparison", matcher: matchers.create("independent") }),
-        "group-supported": () => ({ kind: "comparison", matcher: matchers.create("group-supported") }),
-    }),
+    embed: encodings,
+    identity: identities,
     observe: readers,
     assign: assignments,
-    terms: defineMeetingPart<Terms>()({
-        legacy: () => ({ select: () => [] }),
-        contextual: () => ({ select: (context) => context.terms }),
-    }),
+    terms: termSelectors,
     review: reviewPolicies,
     learn: libraries,
-    publish: defineMeetingPart<Publication>()({
-        authored: () => ({
-            build() {
-                throw new Error("An authored document requires the manual polish command");
-            },
-        }),
-        extract: () => ({ build: buildAutomaticPolished }),
-    }),
+    publish: publications,
 });

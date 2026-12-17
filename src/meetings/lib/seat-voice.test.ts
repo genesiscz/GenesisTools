@@ -1335,3 +1335,25 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
         () => new RecordingObservations({ pcm, clock: { ...clock, id: "other" }, route, seat: "mic", verified: true })
     ).toThrow("clock");
 });
+
+test("every registered part resolves to an instance and a selected encoder owns the model space", async () => {
+    const { meetingParts } = await import("./engine/modes/parts");
+    const { modes, substitute } = await import("./engine/modes");
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const entries: { ids: readonly string[]; create(id: string): object }[] = Object.values(meetingParts);
+    for (const entry of entries) {
+        for (const id of entry.ids) {
+            const part = entry.create(id);
+            expect(typeof part).toBe("object");
+            expect(Object.getPrototypeOf(part)).not.toBe(Object.prototype);
+        }
+    }
+    const base = MeetingEngine.named("automatic");
+    const other = new MeetingEngine(substitute(modes.automatic, { operation: "embed", adapter: "wespeaker" }));
+    expect(other.embedding.id).toBe("wespeaker");
+    expect(base.embedding.id).toBe("current");
+    expect(other.embedding.open("absent-test-model.onnx")).toMatchObject({ kind: "unavailable" });
+    expect(other.embedding.accepts({ model: "campplus:" + "0".repeat(64), id: "other" })).toBeFalse();
+    expect(base.embedding.accepts({ model: "wespeaker:" + "0".repeat(64), id: "other" })).toBeFalse();
+    expect(base.diarizer.id).toBe(other.diarizer.id);
+});

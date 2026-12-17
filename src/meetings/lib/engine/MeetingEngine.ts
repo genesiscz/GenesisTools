@@ -36,7 +36,7 @@ export class MeetingEngine {
     private readonly identity;
     readonly channel;
     private readonly learning;
-    private readonly embed;
+    readonly embedding;
 
     constructor(mode: MeetingsMode) {
         this.mode = defineMeetingsMode(mode);
@@ -57,7 +57,7 @@ export class MeetingEngine {
         this.observation = meetingParts.observe.create(parts.observe);
         this.terms = meetingParts.terms.create(parts.terms);
         this.publisher = meetingParts.publish.create(parts.publish);
-        this.embed = meetingParts.embed.create(parts.embed);
+        this.embedding = meetingParts.embed.create(parts.embed);
     }
 
     static named(name: ModeName) {
@@ -80,7 +80,7 @@ export class MeetingEngine {
         }
         const matcher = new RecordingMatcher({
             sampler: this.sampler,
-            embed: this.embed,
+            embed: this.embedding.encode,
             matcher: this.identity.matcher,
         });
         const frozen = {
@@ -141,7 +141,7 @@ export class MeetingEngine {
             signal,
             sampling: {
                 sampler: this.sampler,
-                embed: this.embed,
+                embed: this.embedding.encode,
                 clock: this.mode.parts.clock,
                 encoder: evidence.encoder,
                 onWindows: evidence.onWindows?.bind(evidence),
@@ -186,7 +186,7 @@ export class MeetingEngine {
             sampling: {
                 ...evidence,
                 sampler: this.sampler,
-                embed: this.embed,
+                embed: this.embedding.encode,
                 clock: this.mode.parts.clock,
                 matchOnly: true,
             },
