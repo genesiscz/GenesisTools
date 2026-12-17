@@ -29,6 +29,7 @@ interface NativeModule {
 if (parentPort && workerData?.guard === "meeting-turns") {
     const check = () => {
         if (process.ppid !== workerData.parentPid || Date.now() >= workerData.deadline) {
+            // pid-verified: process.pid identifies this running worker process, independent of the supplied parent pid.
             process.kill(process.pid, "SIGKILL");
         }
     };
