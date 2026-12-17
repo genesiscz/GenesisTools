@@ -24,6 +24,8 @@ const trace = z.strictObject({
     shown: z.array(ordinal.nullable()),
     ignored: z.boolean(),
     indicatorUnknown: z.boolean(),
+    playedByRequest: z.boolean().optional(),
+    represented: z.boolean().optional(),
     hearing: z
         .strictObject({
             side: z.enum(["mic", "call"]),

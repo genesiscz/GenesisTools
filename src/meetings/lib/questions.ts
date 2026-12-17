@@ -56,6 +56,11 @@ export interface QuestionContext {
     listenBelow: number;
     /** The opt-in policy preserves short uncertainty that can change a decision or its owner. */
     materialReview?: boolean;
+    /** Internal, opt-in observation index. No voice vector or identity travels with a group. */
+    recording?: {
+        record: MeetingRecord;
+        heard: ReadonlyMap<number, import("./engine/input/RecordingObservations").Hearing>;
+    };
     callMutes?: MutedCallLines;
     speakers?: LineSpeakers;
     /** Canonical candidate names from the meeting roster and people added to this meeting. */
@@ -174,6 +179,20 @@ const reviewEvidence = z.object({
     rank: z.number(),
     consequential: z.boolean(),
     versions: z.record(z.string(), z.string()).optional(),
+    voice: z
+        .object({
+            scope: z.string().length(64),
+            group: z.string().length(64),
+            side: z.enum(["mic", "call"]),
+            related: z.array(
+                reviewSpan.extend({
+                    targetId: z.string(),
+                    index: z.number().int().nonnegative(),
+                    version: z.string().length(64),
+                })
+            ),
+        })
+        .optional(),
     representative: reviewSpan.optional(),
     context: reviewSpan.optional(),
     counterexample: reviewSpan.extend({ targetIds: z.array(z.string()) }).optional(),

@@ -1520,6 +1520,7 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
     const policy = reviewPolicies.create(options.reviewPolicy ?? "ordinary");
     const context = {
         materialReview: policy.material,
+        ...(policy.material && attribution.heard?.size ? { recording: { record, heard: attribution.heard } } : {}),
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
         speakers,
         presence: options.presence,
@@ -1539,7 +1540,7 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
     if (options.rules.some((rule) => rule !== "terms")) {
         refreshSpeakerQuestions(record.items, context);
     }
-    const askedItems = policy.asked(record.items, taken);
+    const askedItems = policy.asked(record.items, taken, context);
     const voiceQuestions = groupSpeakerQuestions(taken, askedItems, context);
     const candidates = taken
         .filter(
