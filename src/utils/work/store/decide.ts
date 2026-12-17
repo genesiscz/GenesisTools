@@ -1176,7 +1176,7 @@ function decideMove(cmd: Extract<WorkCommand, { verb: "move" }>, view: StoreView
 
     const item = resolved.item;
     const changes: NewChange[] = [];
-    const stale = staleMove(cmd, view, item.id);
+    const stale = staleMove({ cmd, view, id: item.id });
 
     if (stale !== null) {
         return stale;
@@ -1285,7 +1285,16 @@ function decideMove(cmd: Extract<WorkCommand, { verb: "move" }>, view: StoreView
 }
 
 /** The refusal of a move whose rows no longer sit under the parent the caller saw (`ifParent`), else null. */
-function staleMove(cmd: Extract<WorkCommand, { verb: "move" }>, view: StoreView, id: ItemId): Decision | null {
+function staleMove({
+    cmd,
+    view,
+    id,
+}: {
+    cmd: Extract<WorkCommand, { verb: "move" }>;
+    view: StoreView;
+    /** The moved item, already resolved from `cmd.ref`. */
+    id: ItemId;
+}): Decision | null {
     if (cmd.ifParent === undefined) {
         return null;
     }

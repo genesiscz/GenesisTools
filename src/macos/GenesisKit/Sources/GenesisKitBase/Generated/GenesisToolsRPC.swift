@@ -11265,23 +11265,27 @@ public struct WorkOutlineResultOption0ValueData: Codable, Sendable {
     public var `project`: String?
     public var `nodes`: [WorkOutlineResultOption0ValueDataNodesItem]
     public var `truncated`: Bool
-    public init(`project`: String? = nil, `nodes`: [WorkOutlineResultOption0ValueDataNodesItem], `truncated`: Bool) {
+    public var `deeper`: Bool?
+    public init(`project`: String? = nil, `nodes`: [WorkOutlineResultOption0ValueDataNodesItem], `truncated`: Bool, `deeper`: Bool? = nil) {
         self.`project` = `project`
         self.`nodes` = `nodes`
         self.`truncated` = `truncated`
+        self.`deeper` = `deeper`
     }
-    private enum CodingKeys: String, CodingKey { case `project`; case `nodes`; case `truncated` }
+    private enum CodingKeys: String, CodingKey { case `project`; case `nodes`; case `truncated`; case `deeper` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
         self.`nodes` = try box.decode([WorkOutlineResultOption0ValueDataNodesItem].self, forKey: .`nodes`)
         self.`truncated` = try box.decode(Bool.self, forKey: .`truncated`)
+        self.`deeper` = try box.decodeIfPresent(Bool.self, forKey: .`deeper`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encodeIfPresent(`project`, forKey: .`project`)
         try box.encode(`nodes`, forKey: .`nodes`)
         try box.encode(`truncated`, forKey: .`truncated`)
+        try box.encodeIfPresent(`deeper`, forKey: .`deeper`)
     }
 }
 
