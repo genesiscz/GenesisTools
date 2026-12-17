@@ -1074,6 +1074,12 @@ struct WorkInlineText: View {
             let saved = await save(text)
             saving = false
             if saved {
+                // Text typed in this field while the save ran is newer than the saved text: the field stays open
+                // with it, and its draft stays.
+                if draft != sent {
+                    kept = nil
+                    return
+                }
                 // A draft typed again while the save ran (the inspector closed and opened again) is newer than the
                 // saved text: it stays.
                 if let ref, let waiting = drafts?.inline(ref, identifier), waiting != sent {
