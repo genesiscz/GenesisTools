@@ -313,11 +313,6 @@ export function readHead(path: string): string | null {
 }
 
 /**
- * The rendered block for one changed file, or `null` when the diff turned out empty. A
- * DELETED file always renders: its block is the header alone when git has no patch for it.
- */
-
-/**
  * Columns a band leaves free: Claude Code draws a hook message 6 columns in (under its `⎿`), so a
  * row filled to the full terminal width wraps and leaves an empty band row under every changed row
  * (seen in cmux on 2026-10-14 23:30 with a margin of 2). One more column keeps it clear of the edge.
