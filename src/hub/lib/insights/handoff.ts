@@ -87,6 +87,15 @@ export function selectRange(
     range: HandoffRange,
     offset = 0
 ): { start: number; end: number; prompts: number[] } {
+    // An invalid range throws from any window, one without a prompt included.
+    if ("last" in range && (!Number.isInteger(range.last) || range.last < 1)) {
+        throw new HandoffRangeError(`--last takes a positive whole number, got ${range.last}`);
+    }
+
+    if (!("last" in range) && range.from > range.to) {
+        throw new HandoffRangeError(`--from ${range.from} comes after --to ${range.to}`);
+    }
+
     const prompts = promptIndices(turns);
 
     if (prompts.length === 0) {
@@ -96,16 +105,8 @@ export function selectRange(
     let picked: number[];
 
     if ("last" in range) {
-        if (!Number.isInteger(range.last) || range.last < 1) {
-            throw new HandoffRangeError(`--last takes a positive whole number, got ${range.last}`);
-        }
-
         picked = prompts.slice(-range.last);
     } else {
-        if (range.from > range.to) {
-            throw new HandoffRangeError(`--from ${range.from} comes after --to ${range.to}`);
-        }
-
         picked = prompts.filter((index) => offset + index + 1 >= range.from && offset + index + 1 <= range.to);
 
         if (picked.length === 0) {
