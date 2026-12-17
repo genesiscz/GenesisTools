@@ -7,7 +7,8 @@
 //  Creating one runs on the main thread (140 ms median, up to 1.2 s measured in the hub) and the new page stays blank
 //  until the template has loaded. A page that leaves a pane can become the spare again (`recycle`): the pane's own
 //  state (marks, line highlight, column width, scroll, magnification, drop handler) is cleared first, because a page
-//  keeps that state until something clears it. The next spare is made 1.5 s after one is taken, when none is waiting.
+//  keeps that state until something clears it. The next spare is made once tab switching has been quiet for 1.5 s,
+//  when none is waiting.
 //
 
 import AppKit
@@ -37,10 +38,20 @@ final class MarkdownWebSpare: NSObject, WKScriptMessageHandler, WKNavigationDele
     static let resetScript = "window.gnDiff([]);window.gnGitMarks([]);window.gnHighlightLines(null);window.gnWidth(null);window.scrollTo(0,0);"
         + "document.documentElement.removeAttribute('style');"
 
+    /// The clock and the timer of `prepareSoon`, injectable so a test can step through a burst of tab switches.
+    typealias Clock = () -> CFAbsoluteTime
+    typealias After = (TimeInterval, @escaping @MainActor () -> Void) -> Void
+    private let now: Clock
+    private let after: After
+
     init(resetPage: @escaping ResetPage = { page, completion in
         page.evaluateJavaScript(MarkdownWebSpare.resetScript) { _, error in completion(error) }
+    }, now: @escaping Clock = CFAbsoluteTimeGetCurrent, after: @escaping After = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
     }) {
         self.resetPage = resetPage
+        self.now = now
+        self.after = after
         super.init()
     }
 
@@ -104,16 +115,21 @@ final class MarkdownWebSpare: NSObject, WKScriptMessageHandler, WKNavigationDele
 
     /// Makes the next spare a moment from now, once.
     func prepareSoon(after delay: TimeInterval = 1.5) {
+        prepareSoon(after: delay, quiet: delay)
+    }
+
+    /// The reader is still switching tabs: a web view made now runs on the main thread (35 ms and more) in the middle
+    /// of the next switch. It waits until the switching has been quiet for `quiet`, the whole interval each time: a
+    /// timer that fired early waits out the rest, and a switch meanwhile starts the interval again.
+    private func prepareSoon(after wait: TimeInterval, quiet: TimeInterval) {
         guard Self.enabled, web == nil, resetting == nil, !scheduled else { return }
         scheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+        after(wait) { [weak self] in
             guard let self else { return }
             self.scheduled = false
-            // The reader is still switching tabs: a web view made now runs on the main thread (35 ms and more) in the
-            // middle of the next switch. It waits until the switching has been quiet for `delay`.
-            let quiet = CFAbsoluteTimeGetCurrent() - self.lastUse
-            if quiet < delay {
-                self.prepareSoon(after: delay - quiet + 0.05)
+            let still = self.now() - self.lastUse
+            if still < quiet {
+                self.prepareSoon(after: quiet - still + 0.05, quiet: quiet)
                 return
             }
             self.prepare()
@@ -122,13 +138,17 @@ final class MarkdownWebSpare: NSObject, WKScriptMessageHandler, WKNavigationDele
 
     /// A pane took a page (the spare or a kept one) just now.
     func touched() {
-        lastUse = CFAbsoluteTimeGetCurrent()
+        lastUse = now()
     }
 
     private var lastUse: CFAbsoluteTime = 0
 
+    /// Pages made by `prepare` (tests read it).
+    private(set) var made = 0
+
     private func prepare() {
         guard Self.enabled, web == nil, resetting == nil else { return }
+        made += 1
         let media = MarkdownMediaRegistry()
         let controller = WKUserContentController()
         controller.add(self, name: "bridge")
