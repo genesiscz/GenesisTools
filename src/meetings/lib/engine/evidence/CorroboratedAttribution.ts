@@ -89,6 +89,10 @@ export class CorroboratedAttribution extends GuardedAttribution {
         const row = lines.length === 1 && item.fromSec === item.toSec ? lines[0] : undefined;
         const clip = row && heard?.get(row.index);
         const { recordingClip: previous, ...facts } = item.evidence ?? {};
+        if (item.rules.includes(MeetingRule.VoiceEmbedding)) {
+            facts.cleanWindow = clip?.cleanWindow ?? false;
+            item = { ...item, evidence: facts };
+        }
         if (
             row &&
             clip?.verified &&

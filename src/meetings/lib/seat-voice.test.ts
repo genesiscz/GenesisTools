@@ -1319,6 +1319,11 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     expect(provisional.activityAt({ fromSec: 14, toSec: 15 })).toBeUndefined();
     expect(clean).toMatchObject({ index: 0, side: "mic", kind: "single", verified: true });
     expect(clean?.samples).toBeGreaterThan(0);
+    expect(clean?.wholeVoice).toBe(true);
+    expect(read(1, 3, 9)?.wholeVoice).not.toBe(true);
+    expect(read(2, 3, 3.8)?.wholeVoice).not.toBe(true);
+    expect(read(3, 3, 7, true)?.wholeVoice).not.toBe(true);
+    expect(read(4, 13, 15)?.wholeVoice).not.toBe(true);
     expect(read(1, 3, 9)?.kind).toBe("multiple");
     expect(read(2, 9, 13)?.kind).toBe("overlap");
     expect(read(3, 3, 7, true)).toMatchObject({ kind: "echo", samples: 0 });

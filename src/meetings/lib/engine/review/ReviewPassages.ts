@@ -74,6 +74,7 @@ export class ReviewPassages {
                 evidence: {
                     ...question.evidence,
                     transcriptLine: line.index,
+                    cleanWindow: context.recording?.heard.get(line.index)?.cleanWindow ?? false,
                     labels: [target.label],
                     review: {
                         ...review,

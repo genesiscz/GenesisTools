@@ -228,7 +228,12 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
 
         signal?.throwIfAborted();
         const engine = MeetingEngine.named(mode);
-        const guard = captureSuggestionRevision({ store, record, screen: engine.observation.screen });
+        const guard = captureSuggestionRevision({
+            store,
+            record,
+            screen: engine.observation.screen,
+            profileHistory: engine.requiresProfileHistory,
+        });
         const source = await sourceSnapshot(store, record);
         const mixed = context.speakerEvidence?.forMeeting(record, source.meeting) ?? [];
         const disputed = [...mixed];

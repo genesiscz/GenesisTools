@@ -31,6 +31,7 @@ import { loadMeetingContext, type MeetingContextResult } from "./engine/context/
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
 import { RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
+import { RecordingProfiles } from "./engine/learning/RecordingProfiles";
 import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
 import type { ModeName } from "./engine/modes";
 import type { MeetingsMode } from "./engine/modes/catalog";
@@ -244,6 +245,7 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
         store: options.store,
         record: snapshot,
         screen: engine.observation.screen,
+        profileHistory: engine.requiresProfileHistory,
     });
     const warnings: string[] = [];
     const config = await prof.measureAsync("config", () => opened.config());
@@ -357,6 +359,7 @@ async function readSuggestInputs(
         signal?: AbortSignal;
         projection?: TurnProjection;
         localRecording?: boolean;
+        learning?: ComparisonInputs["learning"];
         meetingContext?: MeetingContextResult;
         capture?: import("./engine/diarization/RecordingCapture").RecordingCapture;
     },
@@ -591,8 +594,21 @@ async function readSuggestInputs(
                 status: observed.screen.kind === "unavailable" ? observed.screen.reason : observed.screen.kind,
             };
         }
-        const settings = config.global.speakerLabels;
+        const enabled = config.global.speakerLabels.voice.enabled;
+        const profiles = options.learning
+            ? await options.engine.knowledge(options.learning)
+            : enabled
+              ? RecordingProfiles.read(store, record, options.engine.mode.parts.learn)
+              : undefined;
+        const settings = profiles
+            ? {
+                  ...config.global.speakerLabels,
+                  voice: { ...config.global.speakerLabels.voice, sampleScope: profiles.support.scope },
+              }
+            : config.global.speakerLabels;
         const score = await preparePreviewLabels({
+            voiceLibrary: profiles?.voiceLibrary,
+            learningSupport: profiles?.support.model ? profiles.support : undefined,
             opened,
             settings,
             presence,
@@ -604,6 +620,13 @@ async function readSuggestInputs(
         });
         inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
         inputs.hearings = recording.report.hearings;
+        recording.report.profiles = {
+            policy: enabled ? (profiles?.support.policy ?? "no-project") : "disabled",
+            eligible: profiles?.view.library.samples.length ?? 0,
+            excluded: profiles?.excluded.length ?? 0,
+            cleanWindows: inputs.hearings.filter((row) => row.cleanWindow).length,
+            voiceLabels: inputs.labels.filter((row) => row.labeler === "voice").length,
+        };
         for (const reason of new Set(recording.report.unavailable)) {
             warnings.push(`Recording analysis unavailable (${reason}). No acoustic group was inferred for that input.`);
         }
@@ -784,7 +807,11 @@ export async function previewComparison({
         throw new Error("A voice comparison requires speaker inputs");
     }
     const engine = new MeetingEngine(recipe);
-    const revision = captureSuggestionRevision({ ...options, screen: engine.observation.screen });
+    const revision = captureSuggestionRevision({
+        ...options,
+        screen: engine.observation.screen,
+        profileHistory: engine.requiresProfileHistory && !resources.learning,
+    });
     const result = await previewWithInputs(options, engine, resources, true);
     revision();
     // A proposal preview never runs the document steps. Preserve their configuration separately.
@@ -805,7 +832,7 @@ async function previewWithInputs(
     resources: ComparisonInputs,
     trial = false
 ) {
-    const localRecording = engine.needsRecording && !resources.sampling && !resources.turns && !resources.learning;
+    const localRecording = engine.needsRecording && !resources.sampling && !resources.turns;
     if (!localRecording) {
         engine.requireInputs(resources);
     }
@@ -827,7 +854,13 @@ async function previewWithInputs(
         opened,
         options.record,
         config,
-        { ...options, engine, localRecording, projection: route && resources.turns?.project?.(route.result) },
+        {
+            ...options,
+            engine,
+            localRecording,
+            learning: resources.learning,
+            projection: route && resources.turns?.project?.(route.result),
+        },
         warnings,
         true
     );
