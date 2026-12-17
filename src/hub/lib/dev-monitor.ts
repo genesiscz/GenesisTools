@@ -253,13 +253,28 @@ export function classifyPerfLine(
     return null;
 }
 
+/**
+ * The relay journal's messages that say the relay is not doing its job, each matched from the start of the message
+ * (LinkRelay.swift, LinkRelayJournal.swift, BrowserURL.swift), so a file name or a link inside another message never
+ * matches.
+ */
+const RELAY_PROBLEMS = [
+    /^[a-z][a-z ]* FAILED\b/,
+    /^previous relay pid=\d+ ended without a clean exit/,
+    /^this window face is older than the running relay/,
+    /^no relay runs;/,
+    /^not running after \d+ s;/,
+    /^not in front:/,
+    /^started a relay and stays in this instance/,
+    /^(?:\S+ )?stays in this instance: no relay holds the lock/,
+];
+
 /** A link-relay.log line as an event: only what says the relay is not doing its job. */
 export function classifyRelayLine(line: string): DevEvent | null {
-    if (
-        !/FAILED|without a clean exit|older than the running relay|no relay runs|not running after|not in front|stays in this instance/.test(
-            line
-        )
-    ) {
+    // "<time> pid=<pid> <role> <message>"
+    const message = line.match(/^\S+\s+pid=\d+\s+\S+\s+(.*)$/)?.[1] ?? "";
+
+    if (!RELAY_PROBLEMS.some((problem) => problem.test(message))) {
         return null;
     }
 
