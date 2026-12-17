@@ -574,6 +574,7 @@ export function renderAutomaticPolished(options: {
     passages: readonly AutomaticPassage[];
     claims: readonly AutomaticClaim[];
     reasons: readonly string[];
+    coverage?: string;
 }): string {
     const { input, passages, claims, reasons } = options;
     const { record, transcript, playLink } = input;
@@ -590,6 +591,10 @@ export function renderAutomaticPolished(options: {
     }
     if (reasons.length > 0) {
         lines.push("**Partial document**", "", ...reasons.map((reason) => `- ${automaticText(reason)}`), "");
+    }
+
+    if (options.coverage) {
+        lines.push(options.coverage, "");
     }
 
     const section = (title: string, kinds: readonly AutomaticClaim["kind"][], empty: string) => {

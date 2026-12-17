@@ -1085,6 +1085,50 @@ describe("authorless document", () => {
         expect(transcript.match(/\*\*Alice Example\*\* · automatic/g)).toHaveLength(1);
         expect(transcript.match(/\*\*Unknown speaker\*\*/g)).toHaveLength(4);
         expect(transcript.match(/I will call the warehouse/g)).toHaveLength(6);
+        expect(document.markdown).toContain(
+            "1 confirmed, 1 automatic and 4 unnamed lines, including 3 without a speaker question"
+        );
+    });
+
+    test("a focused question cites the addressed source row and shows the remaining unnamed work", () => {
+        const question = {
+            id: "i4",
+            kind: "question",
+            status: "suggested",
+            about: "speaker",
+            fromSec: 8,
+            toSec: 11,
+            question: "Who spoke here?",
+            choices: [],
+            decides: [],
+            rules: [],
+            suggestedAt: start,
+            evidence: { transcriptLine: 7 },
+        } as const;
+        const build = (index: number) =>
+            buildAutomaticPolished({
+                record: { ...record, items: [{ ...question, choices: [], decides: [], rules: [] }] },
+                transcript: {
+                    ...input.transcript,
+                    entries: [
+                        { speaker: "Speaker 1", startSec: 8, endSec: 11, sourceIndex: 6, text: "First channel." },
+                        {
+                            speaker: "Speaker 2",
+                            startSec: 8,
+                            endSec: 11,
+                            sourceIndex: index,
+                            questioned: true,
+                            text: "Second channel.",
+                        },
+                        { speaker: "Speaker 2", startSec: 11, endSec: 13, sourceIndex: 8, text: "Next line." },
+                    ],
+                },
+            });
+        const current = build(7);
+        expect(current.claims.find((c) => c.kind === "question")?.citation?.line).toBe(2);
+        expect(build(9).claims.find((c) => c.kind === "question")?.citation).toBeNull();
+        expect(current.markdown).toContain("3 unnamed lines, including 2 without a speaker question");
+        expect(current.markdown).toContain("(question i4, [warehouse");
     });
 
     test("a clearly stated promise within a longer Czech or Slovak turn retains its own quote and source", () => {
