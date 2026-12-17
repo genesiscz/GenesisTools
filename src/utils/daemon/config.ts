@@ -7,6 +7,7 @@ import {
     createPowerStore,
     type GateId,
     type GateKey,
+    type GateKeyCheck,
     type GateRule,
     type PowerPolicy,
     type PowerStore,
@@ -344,9 +345,26 @@ export function daemonGateId(taskName: string): GateId {
     return `daemon.${taskName}`;
 }
 
-/** The task's gate as a key the rules may hold; throws for a gate that is never held (`daemon.power-sample`). */
+/**
+ * The task's gate as a rule key. Refused for a gate that is never held (`daemon.power-sample`), and for a task name
+ * that makes the key a pattern (`*`, `group.*`): a rule there would hold every task the pattern covers.
+ */
+export function checkDaemonGateKey(taskName: string): GateKeyCheck {
+    const gate = daemonGateId(taskName);
+    const check = checkGateKey(gate);
+    if (check.ok && check.pattern) {
+        return {
+            ok: false,
+            message: `"${gate}" would be a pattern over other tasks; give the task a name without "*"`,
+        };
+    }
+
+    return check;
+}
+
+/** The task's gate as a key the rules may hold; throws where `checkDaemonGateKey` refuses it. */
 function daemonGateKey(taskName: string): GateKey {
-    const check = checkGateKey(daemonGateId(taskName));
+    const check = checkDaemonGateKey(taskName);
     if (!check.ok) {
         throw new Error(`Task "${taskName}" takes no power rule: ${check.message}`);
     }
@@ -398,7 +416,7 @@ export function legacyPowerEntries(tasks: readonly DaemonTask[]): LegacyPowerEnt
             continue;
         }
 
-        const check = checkGateKey(daemonGateId(task.name));
+        const check = checkDaemonGateKey(task.name);
         entries.push(
             check.ok
                 ? { task: task.name, min, seed: { key: check.key, rule: batteryMinimumRule(min) } }
