@@ -611,3 +611,96 @@ test("detection repeats compare the input, result and models without treating a 
         compareDetections({ kind: "cancelled", reason: "deadline" }, { kind: "cancelled", reason: "deadline" })
     ).toBe("unavailable");
 });
+
+describe("frozen listening pages", () => {
+    const pcmDigest = "d".repeat(64);
+    const address = { sampleRate: 1000, fromSample: 1001, toSample: 4001, pcmDigest };
+    const key = "window";
+    const references = [1001, 2001, 3001].map((fromSample) => ({
+        fromSample,
+        toSample: fromSample + 1000,
+        speaker: null,
+    }));
+    const ranges = references.map((r) => [r.fromSample / 1000, r.toSample / 1000] as const);
+
+    async function fixture() {
+        const { scoreListening } = await import("../../../scripts/benchmarks/meetings/listening-score");
+        const { scoreExcerpts } = await import("../../../scripts/benchmarks/meetings/turn-reference");
+        const runs = ["merged", "split"].map((adapter) => {
+            const turns = references.map(({ fromSample, toSample }, i) => ({
+                fromSample,
+                toSample,
+                group: adapter === "merged" ? "x" : String(i),
+            }));
+            return {
+                key,
+                adapter,
+                address: { ...address },
+                result: { kind: "ok" as const, turns, pcmDigest },
+                repeat: { kind: "stable" as const },
+            };
+        });
+        const observations = runs.map(({ adapter, result }) => ({
+            adapter,
+            rows: scoreExcerpts({ references, turns: result.turns, rate: address.sampleRate }).rows,
+        }));
+        const page = { key, code: "A", ranges, observations };
+        return { scoreListening, runs, page };
+    }
+
+    test("counts splits and joins within pages, keeping skips and missing answers out of pairs", async () => {
+        const { scoreListening, runs, page } = await fixture();
+        const listening = [page, { ...page, code: "B" }, { ...page, code: "C" }];
+        const answers = { A: ["1", "2", "1"], B: ["1", "1", null] };
+        const [merged, split] = scoreListening({ listening, runs: [...runs, { ...runs[0]!, key: "other" }], answers });
+        expect(merged!.totals).toMatchObject({ same: 2, different: 2, joins: 2, splits: 0, unresolved: 0 });
+        expect(split!.totals).toMatchObject({ same: 2, different: 2, joins: 0, splits: 2, unresolved: 0 });
+        expect(split!.records.map((r) => r.code)).toEqual(["A", "B"]);
+        expect(split!.records[1]).toMatchObject({ answer: answers.B, splits: 1, rows: page.observations[1]!.rows });
+    });
+
+    test("distinguishes a handoff from simultaneous speech on a single range", async () => {
+        const { scoreListening, runs, page } = await fixture();
+        const { scoreExcerpts } = await import("../../../scripts/benchmarks/meetings/turn-reference");
+        runs[0]!.result.turns[1]!.group = "y";
+        runs[0]!.result.turns[0]!.toSample += 200;
+        const observations = runs.map(({ adapter, result }) => ({
+            adapter,
+            rows: scoreExcerpts({ references: [{ ...address, speaker: null }], turns: result.turns, rate: 1000 }).rows,
+        }));
+        const mixed = { ...page, ranges: [[1.001, 4.001]] as const, overlap: true, observations };
+        const [concurrent, sequential] = scoreListening({
+            listening: [mixed, { ...mixed, code: "B" }],
+            runs,
+            answers: { A: "handoff", B: "overlap" },
+        });
+        expect(concurrent!.totals).toMatchObject({ handoffs: 1, missedHandoffs: 1, overlaps: 1, missedOverlaps: 0 });
+        expect(sequential!.totals).toMatchObject({ handoffs: 1, missedHandoffs: 0, overlaps: 1, missedOverlaps: 1 });
+    });
+
+    test("refuses changed predictions even on unanswered pages and incomplete or mismatched routes", async () => {
+        const { scoreListening, runs, page } = await fixture();
+        const score = () => scoreListening({ listening: [page], runs, answers: {} });
+        const other = runs.pop()!;
+        expect(score).toThrow("adapter set");
+        runs.push(other);
+        other.address.fromSample--;
+        expect(score).toThrow("Unpaired");
+        other.address.fromSample++;
+        other.result.pcmDigest = "e".repeat(64);
+        expect(score).toThrow("Unpaired");
+        other.result.pcmDigest = pcmDigest;
+        other.result.turns[0]!.group = "changed";
+        expect(score).toThrow("Frozen predictions");
+    });
+
+    test("rejects unknown pages, mismatched answers, duplicate codes and out-of-bounds intervals", async () => {
+        const { scoreListening, runs, page } = await fixture();
+        const input = { listening: [page], runs, answers: {} };
+        expect(() => scoreListening({ ...input, answers: { B: ["1"] } })).toThrow("Unknown");
+        expect(() => scoreListening({ ...input, answers: { A: ["1"] } })).toThrow("label");
+        expect(() => scoreListening({ ...input, answers: { A: "overlap" } })).toThrow("label");
+        expect(() => scoreListening({ ...input, listening: [page, page] })).toThrow("duplicate");
+        expect(() => scoreListening({ ...input, listening: [{ ...page, ranges: [[1, 2]] }] })).toThrow("interval");
+    });
+});
