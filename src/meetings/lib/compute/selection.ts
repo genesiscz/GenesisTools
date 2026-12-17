@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { withTimeout } from "@genesiscz/utils/async";
+import { untilAborted, withTimeout } from "@genesiscz/utils/async";
 import { z } from "zod";
 import type { compareExcerptSelection } from "../polish/excerpt-selector";
 import {
@@ -34,11 +34,26 @@ export interface SelectionOptions {
 }
 const keys = z.array(z.number().int().nonnegative()).max(12);
 
+/** A pending provider teardown must not consume the host's execution slot indefinitely. */
+async function release(selector: Selector, deadlineMs: number) {
+    const remaining = Math.max(1, Math.min(500, deadlineMs - Date.now()));
+    const expired = new Error("Excerpt release deadline");
+    try {
+        await withTimeout(Promise.resolve(selector.dispose()), remaining, expired);
+        return true;
+    } catch (error) {
+        if (error !== expired) {
+            throw error;
+        }
+        return false;
+    }
+}
+
 /** The owner supplies a single bounded binding. There is no automatic provider fallback. */
 export function selectionWorker({ profile, approved, open }: SelectionOptions): WorkerBinding {
     return {
         profile,
-        async execute({ body, submission }, { signal }) {
+        async execute({ body, submission }, { signal, deadlineMs }) {
             if (!approved() || submission.spec.kind !== "select") {
                 return fail("unavailable");
             }
@@ -46,24 +61,30 @@ export function selectionWorker({ profile, approved, open }: SelectionOptions): 
             signal.throwIfAborted();
             const selector = await open(signal);
             let selected: number[];
+            let released = false;
             try {
                 if (!approved() || selector.id !== profile.id) {
                     return fail("unavailable");
                 }
                 signal.throwIfAborted();
                 const response = keys.safeParse(
-                    await selector.choose({ candidates, signal, maxOutputTokens: 256, retries: 0 })
+                    await untilAborted(
+                        selector.choose({ candidates, signal, maxOutputTokens: 256, retries: 0 }),
+                        signal
+                    )
                 );
                 if (!approved() || !response.success) {
                     return fail("invalid");
                 }
                 selected = response.data;
             } finally {
-                // A teardown that never settles would keep the host's job slot until the process restarts.
-                await withTimeout(Promise.resolve(selector.dispose()), disposeMs, new Error("selector teardown stuck"));
+                released = await release(selector, deadlineMs);
             }
 
             signal.throwIfAborted();
+            if (!released) {
+                return fail("timeout");
+            }
             return approved() ? { kind: "select", keys: selected } : fail("unavailable");
         },
     };

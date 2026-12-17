@@ -1621,6 +1621,130 @@ test("a worker cannot publish after its deadline even if processing delayed the 
     expect(await thrown.run(job, scope)).toMatchObject({ fault: "timeout" });
 });
 
+test("overlap in the verified portion of a clipped line withholds attribution without claiming full coverage", async () => {
+    const { fixtureWindow } = await import("./testing/compute");
+    const { makeCall, ordinary } = await import("./testing/scenarios");
+    const { DetectedRoute } = await import("./engine/diarization/DetectedRoute");
+    const { RecordingEvidence } = await import("./engine/diarization/RecordingEvidence");
+    const { VerifiedPcm } = await import("./engine/signal/VerifiedPcm");
+    const { pcm: full, clock } = fixtureWindow();
+    const pcm = VerifiedPcm.create(full.copySamples({ fromSample: 80000, toSample: 160000 }), {
+        ...full.address,
+        fromSample: 80000,
+    });
+    const request = { pcm, lines: [], models: { embedding: "", segmentation: "" }, timeoutMs: 2000 };
+    const stop = new AbortController();
+    const detector = {
+        id: "portable" as const,
+        needsProjection: true,
+        async detect() {
+            stop.abort();
+            return {
+                kind: "ok" as const,
+                pcmDigest: pcm.address.pcmDigest,
+                overlap: "unknown" as const,
+                turns: [{ fromSample: 80000, toSample: 160000, group: "0" }],
+                overlapWarnings: [
+                    { fromSample: 80000, toSample: 88000 },
+                    { fromSample: 152000, toSample: 160000 },
+                ],
+            };
+        },
+    };
+    const route = await DetectedRoute.detect(detector, request);
+    const during = new AbortController();
+    await expect(
+        DetectedRoute.detect(
+            {
+                ...detector,
+                async detect() {
+                    during.abort();
+                    return detector.detect();
+                },
+            },
+            request,
+            during.signal
+        )
+    ).rejects.toThrow();
+    const { record, meeting: source } = await makeCall({ scenario: ordinary });
+    const check = (windows: number[][]) => {
+        const transcript = windows.map(([startSec, endSec]) => ({
+            startSec,
+            endSec,
+            speaker: "Voice",
+            text: "I will call.",
+        }));
+        const meeting = { ...source, transcript };
+        return RecordingEvidence.bind({ record, meeting, pcm, clock, route, model: "fixture" }).forMeeting(
+            record,
+            meeting
+        );
+    };
+    expect(
+        check([
+            [2, 5],
+            [4, 6],
+            [6, 8],
+            [9, 11],
+            [10, 12],
+        ])
+    ).toEqual([
+        { fromSec: 4, toSec: 6 },
+        { fromSec: 9, toSec: 11 },
+    ]);
+    expect(() => check([[4, 6]])).toThrow("No complete transcript line");
+    await expect(DetectedRoute.detect(detector, request, stop.signal)).rejects.toThrow();
+});
+
+test("a stuck selection release cannot hold the compute slot and revocation during release discards the reply", async () => {
+    const { selectionWorker } = await import("./compute/selection");
+    const { digest, encode, submissionSchema } = await import("./compute/contract");
+    const { fixtureSelectionProfile: profile, fixtureScope } = await import("./testing/compute");
+    const { withTimeout } = await import("@genesiscz/utils/async");
+    const body = encode({ candidates: [{ key: 0, excerpt: "Example" }] });
+    const submission = submissionSchema.parse({
+        v: 1,
+        profile: profile.id,
+        intent: crypto.randomUUID(),
+        createdMs: Date.now(),
+        bytes: body.length,
+        sha256: digest(body),
+        spec: { kind: "select", format: "json", choices: 1 },
+    });
+    let approved = true;
+    let releasing = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const worker = selectionWorker({
+        profile,
+        approved: () => approved,
+        async open() {
+            return {
+                id: profile.id,
+                async choose() {
+                    return [0];
+                },
+                dispose() {
+                    releasing.resolve();
+                    return gate.promise;
+                },
+            };
+        },
+    });
+    try {
+        const first = worker.execute({ submission, body }, { ...fixtureScope(), deadlineMs: Date.now() + 120 });
+        await withTimeout(releasing.promise, 500);
+        expect(await withTimeout(first, 900)).toMatchObject({ fault: "timeout" });
+        releasing = Promise.withResolvers<void>();
+        const second = worker.execute({ submission, body }, fixtureScope());
+        await withTimeout(releasing.promise, 500);
+        approved = false;
+        gate.resolve();
+        expect(await second).toMatchObject({ fault: "unavailable" });
+    } finally {
+        gate.resolve();
+    }
+});
+
 test("synthetic excerpt selection releases its binding on error, cancellation and revocation", async () => {
     const { digest, encode, submissionSchema } = await import("./compute/contract");
     const { localCompute } = await import("./compute/local");
