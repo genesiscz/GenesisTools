@@ -1552,3 +1552,20 @@ test("portable inference validates exact bytes, model lineage and the answer bef
     job.body[0]! ^= 1;
     expect(await run()).toMatchObject({ fault: "invalid" });
 });
+
+test("a native profile pins the executable and model settings independently of detected speech", async () => {
+    const { nativeProfile } = await import("./compute/local");
+    const run = {
+        backend: "sherpa",
+        version: "fixture",
+        nativeDigest: "a".repeat(64),
+        embeddingDigest: "b".repeat(64),
+        segmentationDigest: "c".repeat(64),
+        settings: { threads: 1 },
+    };
+    const other = { ...run, nativeDigest: "d".repeat(64) };
+    expect(nativeProfile(run)).toEqual(nativeProfile(other));
+    expect(nativeProfile({ ...run, version: "other" })).not.toEqual(nativeProfile(other));
+    expect(nativeProfile({ ...run, settings: { threads: 2 } })).not.toEqual(nativeProfile(other));
+    expect(nativeProfile({ ...run, embeddingDigest: run.segmentationDigest })).not.toEqual(nativeProfile(other));
+});
