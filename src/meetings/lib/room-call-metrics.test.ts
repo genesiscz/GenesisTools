@@ -962,3 +962,59 @@ test("a listening question only covers the same label and source index at a time
     expect(rangeCovers({ ...range, toSec: 4 }, 3, "speaker", 4)).toBe(true);
     expect(rangeCovers({ ...range, toSec: 4 }, 3, "speaker", 5)).toBe(false);
 });
+
+test("a listening reference is local to one addressed line and a grouped answer has a different grade", async () => {
+    const { referenceRows } = await import("../../../scripts/benchmarks/meetings/whole-references");
+    const { meetingItemSchema } = await import("@genesiscz/utils/meetings/record");
+    const at = "2026-02-02T10:00:00Z";
+    const transcript = [0, 1, 2].map((startSec) => ({
+        startSec,
+        endSec: startSec + 1,
+        speaker: "Speaker",
+        text: "OK",
+    }));
+    const base = { label: "Speaker", status: "confirmed", suggestedAt: at, fromSec: 0, toSec: 0 };
+    const range = meetingItemSchema.parse({ ...base, id: "i1", kind: "speaker-range", speaker: owner });
+    const question = meetingItemSchema.parse({
+        ...base,
+        id: "i3",
+        kind: "question",
+        question: "Who?",
+        about: "speaker",
+        answer: owner,
+        choices: [owner, guest],
+        decides: ["i1"],
+    });
+    const claim = {
+        at,
+        meeting: "garden",
+        token: "x",
+        actor: { kind: "listen" as const },
+        origin: "direct" as const,
+        disposition: "confirmed" as const,
+    };
+    const answered = { ...claim, item: question.id, target: question };
+    const target = { ...claim, item: range.id, target: range, origin: "derived" as const };
+    const read = (claims: Parameters<typeof referenceRows>[0]["claims"], roster = [owner, guest]) =>
+        referenceRows({ claims, roster, transcript });
+    expect(read([answered, target]).listen).toEqual([{ index: 0, from: 0, to: 1, answer: 0 }]);
+    expect(read([answered, target], [guest, owner]).listen[0]?.answer).toBe(1);
+    expect(read([answered, target], [guest]).listen).toEqual([]);
+    expect(read([answered, target], [owner, owner]).listen).toEqual([]);
+    expect(read([answered, { ...target, token: "older" }]).listen).toEqual([]);
+    expect(read([{ ...answered, origin: "unverified" }, target]).listen).toEqual([]);
+    expect(read([{ ...answered, actor: { kind: "window" } }, target]).listen).toEqual([]);
+    const several = meetingItemSchema.parse({ ...range, toSec: 2 });
+    const grouped = read([answered, { ...target, target: several }]);
+    expect(grouped.listen).toEqual([]);
+    expect(grouped.grouped).toHaveLength(3);
+    const contrary = {
+        ...claim,
+        item: "i2",
+        target: meetingItemSchema.parse({ ...range, id: "i2", speaker: guest }),
+        actor: { kind: "window" as const },
+    };
+    expect(read([answered, target, contrary]).listen).toEqual([]);
+    expect(read([contrary]).window).toHaveLength(1);
+    expect(read([{ ...contrary, origin: "agent" }]).window).toEqual([]);
+});
