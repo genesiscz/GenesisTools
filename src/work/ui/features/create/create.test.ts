@@ -199,12 +199,14 @@ describe("the kept dialog", () => {
         const placed = SafeJSON.stringify({
             v: 1,
             ts: "x",
-            draft: { ...typed, project: "kept-project", parent: "w_kept0001" },
+            draft: { ...typed, project: "kept-project", parent: "w_kept0001", after: "w_kept0002" },
         });
         const elsewhere = parseKeptCreate(placed, { ...base, project: "other-project", parent: undefined });
         expect(elsewhere?.draft).toMatchObject({ text: typed.text, project: "other-project", parent: undefined });
+        // The kept place in the order is an item of the kept project too.
+        expect(elsewhere?.draft.after).toBeUndefined();
         const same = parseKeptCreate(placed, { ...base, project: "kept-project", parent: undefined });
-        expect(same?.draft).toMatchObject({ project: "kept-project", parent: "w_kept0001" });
+        expect(same?.draft).toMatchObject({ project: "kept-project", parent: "w_kept0001", after: "w_kept0002" });
         const under = parseKeptCreate(placed, { ...base, project: "kept-project", parent: "w_page0001" });
         expect(under?.draft.parent).toBe("w_page0001");
         expect(parseKeptCreate(SafeJSON.stringify({ v: 2, ts: "x", draft: typed }), base)).toBeNull();
