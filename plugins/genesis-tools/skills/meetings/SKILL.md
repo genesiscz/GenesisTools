@@ -17,6 +17,18 @@ Start capture with `tools meetings record start` or `meetings.recordStart({ meet
 `meetings.config.get("global.capture.soundWithoutScreen")` reads the sound-only fallback setting (default on).
 `tools meetings watch --once` or `meetings.watchOnce()` runs a watcher tick, including the permission preflight.
 
+## Explicit local finish
+
+When asked to run the local finish operation on an existing meeting, use `tools meetings finish <meeting> --intent <id> --json`
+or `await meetings.finish({ ref, intent })`. Generate one intent per logical request and repeat the same inputs after a lost
+response. Read `status`, `reasons` and `committed` from the receipt. Open the document at `document.path` when provided.
+If the receipt is partial, report its reasons and leave the unsupported claims open. On conflict, report the cause and preserve
+the previous output, including any hand edits.
+
+For `--mode three-pass`, a `review` receipt provides a blind packet. Collect observations against its timed targets. Send
+`{ packetId, sourceRevision, observations }` with `--mode three-pass --review <file>` or the REPL `review` argument, using a
+fresh intent for the submission. Request a fresh packet if its source changed.
+
 ## Two modes
 
 - **Three-pass, the default when an agent runs this skill.** The tool gathers the facts and judges nothing; the agent

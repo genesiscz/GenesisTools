@@ -22,6 +22,7 @@ import { meetingTimeRangeSchema } from "../moment-schema";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import {
     listenPrepare,
+    meetingFinish,
     meetingPeopleEdit,
     meetingsMethod,
     meetingVoice,
@@ -94,6 +95,11 @@ export const open = defineMethod({
     resultName: "Meeting",
     effect: "read",
     doc: 'Open a stored meeting by id, a unique prefix, "last", or wisprflow:<id>. meetings.open("last").',
+});
+export const finish = defineMethod({
+    ...meetingFinish,
+    name: "finish",
+    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Mode defaults to automatic. Three-pass can return a blind review packet. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, and document {path, digest, version} or packet when available. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> --intent <id> [--mode automatic|three-pass] [--review <file>] --json.`,
 });
 export const look = defineMethod({
     name: "look",
@@ -1131,6 +1137,7 @@ export const meetingsToolsetApi = defineApi({
         levels,
         schemaMethod,
         open,
+        finish,
         look,
         measure,
         locate,

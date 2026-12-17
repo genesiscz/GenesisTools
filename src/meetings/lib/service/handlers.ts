@@ -368,6 +368,15 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 ...(result.deviceOffers ? { deviceOffers: result.deviceOffers } : {}),
             };
         },
+        "meeting.finish": async (params, context) => {
+            const { finishMeeting } = await import("../finish");
+            return finishMeeting(params, {
+                store: storeOf(),
+                signal: context.signal,
+                onCommit: (meeting) =>
+                    context.emit?.("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] }),
+            });
+        },
         "meeting.listen.prepare": async (params, context) => {
             const store = storeOf();
             const record = recordOf(store, params.meeting);

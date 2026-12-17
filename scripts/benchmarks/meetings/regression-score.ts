@@ -74,7 +74,9 @@ export function scoreSynthetic(result: Observation) {
             id: sha256Json(line.key),
             answer: answers[i]!,
             named: ["confirmed", "supported"].includes(line.disposition) ? line.name : null,
-            choices: line.choices.map((person) => ({ person })),
+            choices: ["confirmed", "supported"].includes(line.disposition)
+                ? []
+                : line.choices.map((person) => ({ person })),
         }))
     );
     return {

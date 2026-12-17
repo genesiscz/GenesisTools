@@ -22,7 +22,7 @@ import { rejectFilterIds } from "@app/meetings/lib/reject-filter";
 import { confirmRelayed as askRelayed } from "@app/meetings/lib/relayed";
 import { reviewRow } from "@app/meetings/lib/review-rows";
 import { applySuggestedSeats } from "@app/meetings/lib/seat-suggest";
-import type { MeetingsMethod, MeetingsParams } from "@app/meetings/lib/service/api";
+import { MEETINGS_FINISH_TIMEOUT_MS, type MeetingsMethod, type MeetingsParams } from "@app/meetings/lib/service/api";
 import { withMeetingsClient } from "@app/meetings/lib/service/client";
 import { recordOf } from "@app/meetings/lib/service/handlers";
 import { testDictionaryPhrase } from "@app/meetings/lib/service/library-handlers";
@@ -191,6 +191,12 @@ export class MeetingsToolset extends ReplToolset {
                 voiceJobs: serviceCall("voices.jobs"),
                 cancelVoiceJob: (id: string) =>
                     withMeetingsClient((client) => client.call("voices.jobs.cancel", { id })),
+                finish: async ({ signal, ...params }: MeetingsParams<"meeting.finish"> & { signal?: AbortSignal }) =>
+                    withMeetingsClient(
+                        (client) =>
+                            client.call("meeting.finish", params, { signal, timeoutMs: MEETINGS_FINISH_TIMEOUT_MS }),
+                        { role: "agent" }
+                    ),
                 seats: serviceCall("meeting.seats.suggest"),
                 thresholds: async (params: z.input<typeof thresholds.params> = {}) =>
                     withMeetingsClient((client) => readOrSetThresholds({ client, ...params })),
