@@ -833,6 +833,25 @@ test("a frame warning excludes only its own interval without creating speech, a 
     const warning = { fromSample: 6000, toSample: 9000 };
     const control = (await detect([])).bind(input);
     const selected = await detect([warning]);
+    const view = VerifiedPcm.create(pcm.copySamples({ fromSample: 7000, toSample: 12000 }), {
+        ...pcm.address,
+        fromSample: 7000,
+    });
+    const sliced = selected.view(view);
+    expect(sliced.result.turns).toEqual([{ fromSample: 7000, toSample: 12000, group: "7" }]);
+    expect(sliced.overlapWarnings).toEqual([{ fromSample: 7000, toSample: 9000 }]);
+    expect(sliced.result.pcmDigest).toBe(view.address.pcmDigest);
+    const changed = view.copySamples();
+    changed[0] = 0.123;
+    expect(() => selected.view(VerifiedPcm.create(changed, view.address))).toThrow();
+    for (const diff of [
+        { channel: 0 as const },
+        { clockMapId: "other" },
+        { pieceId: "other" },
+        { presentationId: "other" },
+    ]) {
+        expect(() => selected.view(VerifiedPcm.create(view.copySamples(), { ...view.address, ...diff }))).toThrow();
+    }
     const revised = selected.bind(input);
     expect(revised.masks).toEqual([...input.masks, { ...warning, kind: "overlap" }]);
     expect(revised.upstream.masks).not.toBe(control.upstream.masks);
@@ -1069,7 +1088,8 @@ test("the selected window reaches the speaker labeler with its ordinary library 
         resources: {
             sampling: evidence,
             turns: {
-                request: { ...request, lines: input.turns },
+                analysis: apparentlySolo,
+                view: pcm,
             },
         },
     });
