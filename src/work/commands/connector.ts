@@ -14,6 +14,7 @@ import type { Command } from "commander";
 import type { ZodType } from "zod";
 import { actorHere } from "../adapters/actor";
 import { callWorkHere, depositWorkHere } from "../doors/service";
+import { hasApiToken } from "../lib/connector-setup";
 import { cliDoor } from "./emit";
 
 interface ApiDeposited {
@@ -177,7 +178,8 @@ export function registerConnectorCommand(program: Command): void {
             }
 
             const use = opts.use === true;
-            const token = await readToken(savedApi.saved);
+            // Enter keeps a token only when the vault has one for this address; another host has its own.
+            const token = await readToken(await hasApiToken(id, baseUrl));
             const deposited = await depositWorkHere(
                 { kind: "connector-api-token", connector: id, project, baseUrl, use },
                 token
