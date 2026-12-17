@@ -2,6 +2,7 @@
 import { runTool } from "@genesiscz/utils/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { Command } from "commander";
+import { exportCommand } from "./commands/export";
 import { listCommand } from "./commands/list";
 import { showCommand } from "./commands/show";
 
@@ -15,8 +16,9 @@ program
         `
 Why not osascript: "plaintext of note" gives one U+FFFC character where each image was, so an agent
 never sees the screenshots. "show" prints the note text with each one replaced by
-  [image N: <absolute path>]
-and copies the original image files into --out. The order comes from the note body itself.
+  [image N: <absolute path of the original file>]
+and writes nothing. "export" prints the same text and copies the files into --out, so each
+marker names the copy. The order comes from the note body itself.
 It reads NoteStore.sqlite read-only and never changes Notes.app.`
     );
 
@@ -30,12 +32,21 @@ program
 
 program
     .command("show")
-    .description("Print a note with [image N: path] markers and export its images")
+    .description("Print a note with [image N: path] markers that name the original files (writes nothing)")
     .argument("<note>", "title (exact, any case), numeric id from list, or note UUID")
-    .option("-o, --out <dir>", "folder for the exported images (default: a new temp folder)")
     .option("--since <date>", "print only the part with attachments created on or after YYYY-MM-DD")
     .option("--from-line <n>", "print only from this line (1-based) of the note text")
     .option("--json", "print JSON with the text and the image list")
     .action(showCommand);
+
+program
+    .command("export")
+    .description("Copy the images of a note into a folder and print the note with markers that name the copies")
+    .argument("<note>", "title (exact, any case), numeric id from list, or note UUID")
+    .option("-o, --out <dir>", "folder for the copies (default: a new temp folder)")
+    .option("--since <date>", "export only the part with attachments created on or after YYYY-MM-DD")
+    .option("--from-line <n>", "export only from this line (1-based) of the note text")
+    .option("--json", "print JSON with the text and the image list")
+    .action(exportCommand);
 
 await runTool(program, { tool: "notes" });

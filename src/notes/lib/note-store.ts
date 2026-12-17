@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { MacDatabase } from "@genesiscz/utils/macos/MacDatabase";
@@ -51,16 +52,24 @@ function escapeLike(value: string): string {
     return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
-const NOTE_SELECT = `
+/**
+ * Picks the notes first (the filter and the limit run inside), then joins the folder and counts the attachments of
+ * those notes only. The filter names columns of ZICCLOUDSYNCINGOBJECT without an alias.
+ */
+function noteQuery(filter: string, limit = ""): string {
+    return `
     SELECT n.Z_PK AS id, n.ZIDENTIFIER AS identifier, n.ZTITLE1 AS title, f.ZTITLE2 AS folder,
-           f.ZFOLDERTYPE AS folderType, n.ZMODIFICATIONDATE1 AS modified,
-           n.ZISPASSWORDPROTECTED AS locked, ac.c AS attachments
-    FROM ZICCLOUDSYNCINGOBJECT n
+           f.ZFOLDERTYPE AS folderType, n.ZMODIFICATIONDATE1 AS modified, n.ZISPASSWORDPROTECTED AS locked,
+           (SELECT count(*) FROM ZICCLOUDSYNCINGOBJECT a WHERE a.ZNOTE = n.Z_PK AND a.ZMEDIA IS NOT NULL) AS attachments
+    FROM (
+        SELECT Z_PK, ZIDENTIFIER, ZTITLE1, ZFOLDER, ZMODIFICATIONDATE1, ZISPASSWORDPROTECTED
+        FROM ZICCLOUDSYNCINGOBJECT
+        WHERE ZNOTEDATA IS NOT NULL AND coalesce(ZMARKEDFORDELETION, 0) = 0${filter}
+        ORDER BY ZMODIFICATIONDATE1 DESC${limit}
+    ) n
     LEFT JOIN ZICCLOUDSYNCINGOBJECT f ON f.Z_PK = n.ZFOLDER
-    LEFT JOIN (
-        SELECT ZNOTE AS note, count(*) AS c FROM ZICCLOUDSYNCINGOBJECT WHERE ZMEDIA IS NOT NULL GROUP BY ZNOTE
-    ) ac ON ac.note = n.Z_PK
-    WHERE n.ZNOTEDATA IS NOT NULL AND coalesce(n.ZMARKEDFORDELETION, 0) = 0`;
+    ORDER BY n.ZMODIFICATIONDATE1 DESC`;
+}
 
 /** Read-only view of NoteStore.sqlite. Nothing here writes to the database or to Notes. */
 export class NoteStore extends MacDatabase {
@@ -68,29 +77,44 @@ export class NoteStore extends MacDatabase {
     protected readonly dbLabel = "Apple Notes database";
     protected readonly fullDiskAccess = { reason: "read your Apple Notes", feature: "notes" } as const;
     protected readonly notFoundMessage = "Make sure Notes.app has been used on this Mac.";
-    readonly mediaRoot: string;
+    readonly container: string;
+    private accountMediaRoots: string[] | null = null;
 
     constructor(container: string = NOTES_CONTAINER) {
         super();
+        this.container = container;
         this.dbPath = join(container, "NoteStore.sqlite");
-        this.mediaRoot = join(container, "Media");
+    }
+
+    /** Where original files live: the container's Media folder first, then Accounts/<account>/Media of each account. */
+    mediaRoots(): string[] {
+        if (this.accountMediaRoots === null) {
+            const accounts = join(this.container, "Accounts");
+            this.accountMediaRoots = existsSync(accounts)
+                ? readdirSync(accounts)
+                      .sort()
+                      .map((account) => join(accounts, account, "Media"))
+                      .filter((folder) => existsSync(folder))
+                : [];
+        }
+
+        return [join(this.container, "Media"), ...this.accountMediaRoots];
     }
 
     listNotes(options: { query?: string; limit?: number } = {}): NoteSummary[] {
         const db = this.getDb();
         const params: (string | number)[] = [];
-        let sql = NOTE_SELECT;
+        let filter = "";
 
         if (options.query) {
             const pattern = `%${escapeLike(options.query)}%`;
-            sql += " AND (n.ZTITLE1 LIKE ? ESCAPE '\\' OR n.ZSNIPPET LIKE ? ESCAPE '\\')";
+            filter = " AND (ZTITLE1 LIKE ? ESCAPE '\\' OR ZSNIPPET LIKE ? ESCAPE '\\')";
             params.push(pattern, pattern);
         }
 
-        sql += " ORDER BY n.ZMODIFICATIONDATE1 DESC LIMIT ?";
         params.push(options.limit ?? 50);
         return db
-            .query<NoteRow, (string | number)[]>(sql)
+            .query<NoteRow, (string | number)[]>(noteQuery(filter, " LIMIT ?"))
             .all(...params)
             .map(toSummary);
     }
@@ -100,22 +124,14 @@ export class NoteStore extends MacDatabase {
         const db = this.getDb();
 
         if (/^\d+$/.test(ref)) {
-            return db.query<NoteRow, [number]>(`${NOTE_SELECT} AND n.Z_PK = ?`).all(Number(ref)).map(toSummary);
+            return db.query<NoteRow, [number]>(noteQuery(" AND Z_PK = ?")).all(Number(ref)).map(toSummary);
         }
 
         if (UUID.test(ref)) {
-            return db
-                .query<NoteRow, [string]>(`${NOTE_SELECT} AND n.ZIDENTIFIER = ?`)
-                .all(ref.toUpperCase())
-                .map(toSummary);
+            return db.query<NoteRow, [string]>(noteQuery(" AND ZIDENTIFIER = ?")).all(ref.toUpperCase()).map(toSummary);
         }
 
-        return db
-            .query<NoteRow, [string]>(
-                `${NOTE_SELECT} AND lower(n.ZTITLE1) = lower(?) ORDER BY n.ZMODIFICATIONDATE1 DESC`
-            )
-            .all(ref)
-            .map(toSummary);
+        return db.query<NoteRow, [string]>(noteQuery(" AND lower(ZTITLE1) = lower(?)")).all(ref).map(toSummary);
     }
 
     readBody(noteId: number): Uint8Array | null {
