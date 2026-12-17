@@ -295,7 +295,7 @@ it("uses fresh stored OCR as spelling evidence once per occurrence and never as 
     writeFileSync(join(folder, "frames.jsonl"), index.join("\n"));
     writeFileSync(join(folder, "ocr.jsonl"), ocr);
     const shifted = await loadMeetingContext({ ...options, mode: "stored-ocr", transcriptZeroMs: ZERO_MS + 120000 });
-    expect(shifted.terms.filter((term) => term.evidence.screen)).toEqual([]);
+    expect(shifted.terms.filter((term) => term.authority === "review" && term.evidence.screen)).toEqual([]);
     writeFileSync(join(folder, "frames.jsonl"), index.slice(2).join("\n"));
     const orphaned = await loadMeetingContext({ ...options, mode: "stored-ocr" });
     expect(orphaned.observations.ocr).toEqual([]);

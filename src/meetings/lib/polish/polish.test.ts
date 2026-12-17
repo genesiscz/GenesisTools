@@ -928,6 +928,18 @@ describe("authorless document", () => {
                 citation: expect.objectContaining({ line: 1, startSec: 42 }),
             }),
         ]);
+        const disputed = buildAutomaticPolished({
+            ...input,
+            disputed: [{ fromSec: 10, toSec: 12 }],
+            transcript: {
+                ...input.transcript,
+                entries: [
+                    { speaker: "Alice Example", startSec: 9, endSec: 11, text: "I will send it." },
+                    { speaker: "Alice Example", startSec: 12, endSec: 13, text: "I will call." },
+                ],
+            },
+        });
+        expect(disputed.claims.filter((c) => c.kind === "action").map((c) => c.owner)).toEqual([null, "Alice Example"]);
         expect(claimsFor("I will send the draft? Thanks.")).toEqual([]);
         expect(claimsFor("I will call Dr. Smith by 2028-04-20. Thanks.")).toMatchObject([
             { quote: "I will call Dr. Smith by 2028-04-20.", due: "2028-04-20" },
