@@ -346,6 +346,7 @@ async function readSuggestInputs(
         attendance?: string;
         attendanceId?: string;
         engine?: MeetingEngine;
+        signal?: AbortSignal;
         projection?: TurnProjection;
     },
     warnings: string[],
@@ -383,13 +384,28 @@ async function readSuggestInputs(
     const layout = energy?.calibration?.layout;
     const echo =
         rules.includes("evidence") && audioPath && layout && layout !== "unknown"
-            ? await prof.measureAsync("evidence.echo", () =>
-                  (preview ? readEchoCache : collectEcho)({
+            ? await prof.measureAsync("evidence.echo", async () => {
+                  const input = {
                       audioPath,
                       cachePath: join(store.folder(record.id), "evidence", "echo.json"),
                       layout,
-                  })
-              )
+                  };
+                  if (!preview) {
+                      return collectEcho({ ...input, signal: options.signal });
+                  }
+                  try {
+                      return options.engine
+                          ? await options.engine.channel.preview(input, options.signal)
+                          : await readEchoCache(input);
+                  } catch (error) {
+                      options.signal?.throwIfAborted();
+                      if (error instanceof StaleSuggestionError) {
+                          throw error;
+                      }
+                      warnings.push("Playback estimation failed. Raw levels cannot establish the speaker.");
+                      return undefined;
+                  }
+              })
             : undefined;
     if (preview && audioPath && layout && layout !== "unknown" && !echo) {
         warnings.push(
