@@ -147,6 +147,9 @@ enum TextMerge {
         var inserted = Set<Int>()
         var coarseRemoved = 0
         var coarseInserted = 0
+        /// The steps the searches took together (`workLimit`): one per diagonal of each round, and one per line an
+        /// anchor scan read.
+        var work = 0
 
         var isCoarse: Bool { coarseRemoved + coarseInserted > 0 }
     }
@@ -157,6 +160,11 @@ enum TextMerge {
     /// The last search of a piece that has no line to split at gives up at this many edits (67 MB of trace at
     /// most, about 0.1 s). A piece past it is marked whole, and the caller can say so (`EditScript.isCoarse`).
     static let pieceEditLimit = 4096
+    /// All searches of one comparison stop together at this many steps (`EditScript.work`), about two searches that
+    /// reach `pieceEditLimit`. Each limit above bounds one search, not their number: a change whose every split
+    /// shows only the next anchor ran one failed first search per piece (201 searches, 105 million steps for 1,112
+    /// against 912 lines), on the main thread of a merge. What is left when they run out is marked whole.
+    static let workLimit = pieceEditLimit * pieceEditLimit
 
     /// The old indexes an edit script from `a` to `b` removes and the new indexes it inserts (`editScript`).
     static func edits<T: Hashable>(from a: [T], to b: [T]) -> (removed: Set<Int>, inserted: Set<Int>) {
@@ -168,7 +176,8 @@ enum TextMerge {
     /// change is split at the lines that occur exactly once in both texts (patience diff's anchors), and each piece
     /// between two anchors is searched by itself, so a note with 1,900 new lines in three places keeps exact hunks
     /// (2026-12-07: the gutter marked a 12,000-line note as one change at 1,024 changed lines). Only a piece with
-    /// no such line and `pieceEditLimit` edits or more is replaced whole.
+    /// no such line and `pieceEditLimit` edits or more is replaced whole, and so is every piece left once the searches
+    /// together reach `workLimit`.
     static func editScript<T: Hashable>(from a: [T], to b: [T]) -> EditScript {
         var script = EditScript()
         if shortest(a, 0..<a.count, b, 0..<b.count, limit: directEditLimit, into: &script) { return script }
@@ -199,6 +208,11 @@ enum TextMerge {
         }
         // Cutting equal ends off leaves the number of edits as it was, so a piece that failed is not searched again.
         if !searched, shortest(a, aLow..<aHigh, b, bLow..<bHigh, limit: directEditLimit, into: &script) { return }
+        guard script.work < workLimit else {
+            replaceWhole(aLow..<aHigh, bLow..<bHigh, in: &script)
+            return
+        }
+        script.work += (aHigh - aLow) + (bHigh - bLow)
         let splits = anchors(a, aLow..<aHigh, b, bLow..<bHigh)
         if !splits.isEmpty {
             var aNext = aLow, bNext = bLow
@@ -211,10 +225,15 @@ enum TextMerge {
             return
         }
         if shortest(a, aLow..<aHigh, b, bLow..<bHigh, limit: pieceEditLimit, into: &script) { return }
-        script.removed.formUnion(aLow..<aHigh)
-        script.inserted.formUnion(bLow..<bHigh)
-        script.coarseRemoved += aHigh - aLow
-        script.coarseInserted += bHigh - bLow
+        replaceWhole(aLow..<aHigh, bLow..<bHigh, in: &script)
+    }
+
+    /// A piece not compared line by line: every old line removed, every new line inserted, and counted as such.
+    private static func replaceWhole(_ aRange: Range<Int>, _ bRange: Range<Int>, in script: inout EditScript) {
+        script.removed.formUnion(aRange)
+        script.inserted.formUnion(bRange)
+        script.coarseRemoved += aRange.count
+        script.coarseInserted += bRange.count
     }
 
     /// The lines that occur exactly once in each range and are equal, as the longest run that keeps their order
@@ -253,8 +272,9 @@ enum TextMerge {
     }
 
     /// The shortest edit script between two ranges by Myers' greedy forward search (1986), written into `script`.
-    /// False, with `script` untouched, when it needs `limit` edits or more: the retained trace holds the square of
-    /// the edit count, so the limit bounds both memory and search time. Where several scripts are equally short,
+    /// False, with only `script.work` changed, when it needs `limit` edits or more, or when its rounds would take the
+    /// comparison past `workLimit`: the retained trace holds the square of the edit count, so the limit bounds both
+    /// memory and search time. Where several scripts are equally short,
     /// the textbook rule picks one; it keeps the blank line after a changed paragraph matched, so "one paragraph
     /// changed, the next one removed" stays two hunks and the rendered diff can pair the changed paragraph word by
     /// word. Not the standard library's `difference(from:)`: its pick among equally short scripts is unspecified,
@@ -273,8 +293,11 @@ enum TextMerge {
         var v = [Int](repeating: 0, count: 2 * mid + 1)
         // trace[d] is v[k] for k in -d...d after round d, at index k + d.
         var trace: [[Int32]] = []
+        var steps = 0
+        defer { script.work += steps }
         search: for d in 0...(n + m) {
-            if d >= limit { return false }
+            if d >= limit || script.work + steps + d + 1 > workLimit { return false }
+            steps += d + 1
             for k in stride(from: -d, through: d, by: 2) {
                 var x = k == -d || (k != d && v[mid + k - 1] < v[mid + k + 1]) ? v[mid + k + 1] : v[mid + k - 1] + 1
                 var y = x - k
