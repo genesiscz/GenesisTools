@@ -46,6 +46,7 @@ export type { ScratchContext } from "./backup-and-rollback";
 export {
     backupDirInUse,
     pruneScratch,
+    recordCreatedDirs,
     recordGitMove,
     recordPostWriteHashes,
     removeEmptyDir,

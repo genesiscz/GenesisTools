@@ -21,7 +21,14 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { backupDirInUse, recordGitMove, recordPostWriteHashes, rollback, writeBackup } from "./backup-and-rollback";
+import {
+    backupDirInUse,
+    recordCreatedDirs,
+    recordGitMove,
+    recordPostWriteHashes,
+    rollback,
+    writeBackup,
+} from "./backup-and-rollback";
 import { scanComments } from "./comments";
 import { applyOps } from "./edit-one-file";
 import { COLORS, changedOnDisk, FableReplaceError, paint, preview } from "./internal";
@@ -676,6 +683,9 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         }
     }
     const seen = new Set<string>();
+    // Two paths of one file (a hard link, a symlink, a case-folded spelling): the second write would find the first
+    // one's bytes and refuse as "changed on disk", and a re-run fails the same way.
+    const inodes = new Map<string, { abs: string; file: string }>();
     const renameTargets = new Map<string, string>();
     for (const edit of allEdits) {
         const abs = resolve(edit.file);
@@ -686,6 +696,20 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             );
         }
         seen.add(abs);
+        // BigInt: a device or inode number past 2^53 (NTFS, some network file systems) would round into another's.
+        const stat = fs.statSync(abs, { throwIfNoEntry: false, bigint: true });
+        if (stat !== undefined) {
+            const key = `${stat.dev}:${stat.ino}`;
+            const other = inodes.get(key);
+            if (other !== undefined && other.abs !== abs) {
+                refuseFile(
+                    edit.file,
+                    `is the same file as ${other.file} (a hard link or a symlink); edit it through one path`
+                );
+            }
+
+            inodes.set(key, { abs, file: edit.file });
+        }
         if (!opts.allowNodeModules && abs.includes(`${path.sep}node_modules${path.sep}`)) {
             refuseFile(edit.file, "refusing to edit inside node_modules (set allowNodeModules to override)");
         }
@@ -726,6 +750,25 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
                 refuseFile(edit.file, `renames to ${edit.renameTo}, which ${claimedBy} also claims`);
             }
             renameTargets.set(target, edit.file);
+            // An existing destination that is another path of a file this batch edits (a hard link) would be written
+            // twice. A destination that is the source itself (a case-only rename) is not.
+            const targetStat =
+                target === abs ? undefined : fs.statSync(target, { throwIfNoEntry: false, bigint: true });
+            if (
+                targetStat !== undefined &&
+                !(stat !== undefined && stat.dev === targetStat.dev && stat.ino === targetStat.ino)
+            ) {
+                const key = `${targetStat.dev}:${targetStat.ino}`;
+                const other = inodes.get(key);
+                if (other !== undefined) {
+                    refuseFile(
+                        edit.file,
+                        `renames onto ${edit.renameTo}, which is the same file as ${other.file} (a hard link or a symlink); edit it through one path`
+                    );
+                }
+
+                inodes.set(key, { abs: target, file: edit.renameTo });
+            }
             // The destination is a write to a protected path as much as the source is.
             if (!opts.allowNodeModules && target.includes(`${path.sep}node_modules${path.sep}`)) {
                 refuseFile(
@@ -1167,7 +1210,11 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
                 // A rename used to write a fresh 644 file, so a 750 script came back
                 // world-readable and no longer executable. Carry the source's mode over.
                 const sourceMode = fs.existsSync(plan.abs) ? fs.statSync(plan.abs).mode : undefined;
-                fs.mkdirSync(path.dirname(target), { recursive: true });
+                const madeDir = fs.mkdirSync(path.dirname(target), { recursive: true });
+                // A rollback removes a folder this write made, or the failed batch leaves an empty folder behind.
+                if (madeDir !== undefined && opts.backupDir !== undefined) {
+                    recordCreatedDirs(opts.backupDir, { top: madeDir, leaf: path.dirname(target) });
+                }
                 // A git move runs before the content write, so git shows the rename and the content change (RM).
                 let gitMoved = false;
                 if (plan.edit.gitMove === true && target !== plan.abs) {

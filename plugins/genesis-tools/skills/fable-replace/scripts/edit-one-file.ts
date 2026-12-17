@@ -695,7 +695,11 @@ export const applyOps = (content: string, ops: Op[]): { content: string; results
         }
 
         current = outcome.content;
-        results.push({ ...outcome.result, expected: declaredCount(op) });
+        results.push({
+            ...outcome.result,
+            expected: declaredCount(op),
+            ...("pasted" in op && op.pasted !== undefined ? { pasted: op.pasted } : {}),
+        });
     }
     return { content: current, results };
 };
