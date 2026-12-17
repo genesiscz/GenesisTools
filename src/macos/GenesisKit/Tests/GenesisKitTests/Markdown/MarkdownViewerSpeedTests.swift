@@ -170,6 +170,30 @@ final class MarkdownViewerSpeedTests: XCTestCase {
         finish?(NSError(domain: "reset-fixture", code: 2))
     }
 
+    /// Tab switches at 1, 2 and 3 s hold the next spare back until the switching has been quiet for the whole 1.5 s.
+    /// Each early timer used to shrink the interval to what was left of it, and the page was made at 3.6 s, in the
+    /// middle of the burst.
+    func testTheNextSpareWaitsForAWholeQuietInterval() {
+        var clock: CFAbsoluteTime = 0
+        var timers: [(at: CFAbsoluteTime, work: @MainActor () -> Void)] = []
+        let spare = MarkdownWebSpare(resetPage: { _, completion in completion(nil) }, now: { clock },
+                                     after: { delay, work in timers.append((clock + delay, work)) })
+        var switches: [CFAbsoluteTime] = [1, 2, 3]
+        spare.prepareSoon()
+        while spare.made == 0, let next = timers.indices.min(by: { timers[$0].at < timers[$1].at }), timers[next].at < 10 {
+            let timer = timers.remove(at: next)
+            while let at = switches.first, at <= timer.at {
+                clock = at
+                spare.touched()
+                switches.removeFirst()
+            }
+            clock = timer.at
+            timer.work()
+        }
+        XCTAssertEqual(spare.made, 1)
+        XCTAssertGreaterThanOrEqual(clock, 4.5, "1.5 s after the last switch at 3 s")
+    }
+
     /// Dismantling a web view clears the prior render-ready callback.
     func testDismantlingClearsTheOldReadinessSignal() {
         let view = MarkdownWebView(
