@@ -878,6 +878,13 @@ describe("authorless document", () => {
                 citation: expect.objectContaining({ line: 1, startSec: 42 }),
             }),
         ]);
+        expect(claimsFor("I will send the draft? Thanks.")).toEqual([]);
+        expect(claimsFor("I will send the draft. The audit is due by 2028-04-20.")).toMatchObject([
+            { quote: "I will send the draft.", due: null },
+        ]);
+        expect(claimsFor("I will send the draft by 2028-04-20. Thanks.")).toMatchObject([
+            { quote: "I will send the draft by 2028-04-20.", due: "2028-04-20" },
+        ]);
         expect(claimsFor("Ja ti to pošlem zajtra.")).toHaveLength(1);
         expect(claimsFor("Hotovo. Já to připravím.")).toHaveLength(1);
         for (const text of [

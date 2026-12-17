@@ -223,6 +223,7 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     const action = ((individual || WE_WILL.test(text)) && !FUTURE_STATE.test(text)) || ACTION_AGREEMENT.test(text);
     const suggestion = SUGGESTION.test(text);
     const nearCommitment = decision || action || importanceOf(text).decision;
+    const statement = text.split(/(?<=[.!?])\s+/u, 1)[0]!;
     const evidence = { quote, citation };
     if (
         NO_DECISION.test(text) ||
@@ -230,7 +231,7 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     ) {
         return [{ kind: "uncertainty", ...evidence }];
     }
-    if (suggestion || ((decision || action) && /\?$/.test(text) && !/[.!]\s/u.test(text))) {
+    if (suggestion || ((decision || action) && /\?$/.test(statement))) {
         return [{ kind: "suggestion", ...evidence }];
     }
     if (!action && !decision) {
@@ -247,8 +248,9 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
         claims.push({
             kind: "action",
             ...evidence,
+            ...(individual ? { quote: statement } : {}),
             owner: individual ? passage.owner : null,
-            due: explicitDeadline(text),
+            due: explicitDeadline(statement),
         });
     }
     return claims;
