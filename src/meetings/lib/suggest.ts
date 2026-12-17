@@ -21,6 +21,7 @@ import type { SummaryPoint } from "@genesiscz/utils/transcribe/summary";
 import { arrivalItems } from "./arrival";
 
 import { identifiedDepartures, matchedCallVoices } from "./departure";
+import { type TermSelection, termSelectors } from "./engine/context/TermSelection";
 import { type AttributionPolicy, tiedSpeakerRows } from "./engine/evidence/AttributionPolicy";
 import type { AttributionMode } from "./engine/evidence/attribution";
 import { labeledItems } from "./engine/evidence/label-proposals";
@@ -57,13 +58,7 @@ import { assessIndicator } from "./speaker-indicator";
 import { ATTENDANCE_CONFIDENCE } from "./speaker-labels/seat";
 import type { LineLabel } from "./speaker-labels/types";
 import { type CandidateTallies, lineTallies, rosterTallies, type SamePerson, scoreCandidates } from "./speaker-scores";
-import {
-    knownWord,
-    restoreThresholdRetirements,
-    settledTermItems,
-    type TermThresholds,
-    termItems,
-} from "./suggest-terms";
+import { knownWord, restoreThresholdRetirements, settledTermItems, type TermThresholds } from "./suggest-terms";
 import { unlabeledStretches, unlabeledView } from "./unlabeled";
 
 const prof = profiler.scope("meetings-suggest");
@@ -364,7 +359,8 @@ export interface SuggestInputs {
 function buildSuggestions(
     options: SuggestInputs,
     assignment: AttributionPolicy,
-    reserved: MeetingItem[]
+    reserved: MeetingItem[],
+    terms: TermSelection
 ): SuggestChanges["review"] {
     const { record } = options;
     // A label item says the label tracks no one person in its stretch: the speaker rules see those lines unlabeled.
@@ -757,7 +753,7 @@ function buildSuggestions(
 
     if (options.rules.includes("terms")) {
         using _terms = prof.section("rule.terms");
-        found.push(...termItems(options));
+        found.push(...terms.propose(options));
     }
 
     // Recheck, combine and address proposals before the review policy chooses its targets.
@@ -921,7 +917,8 @@ export interface SuggestChanges {
 
 export function planSuggestions(
     inputs: SuggestInputs,
-    assignment = assignments.create(inputs.attributionMode ?? "legacy")
+    assignment = assignments.create(inputs.attributionMode ?? "legacy"),
+    terms = termSelectors.create("legacy")
 ): SuggestChanges {
     const source = inputs.record;
     // Only these two collections have writers in the rules. Large saved evidence stays shared and read-only.
@@ -957,7 +954,7 @@ export function planSuggestions(
         assignment.addressParts && inputs.rules.includes("speakers") && inputs.rules.includes("evidence")
             ? new OccupancyDraft(draft)
             : undefined;
-    const review = buildSuggestions({ ...inputs, record: draft }, assignment, source.items);
+    const review = buildSuggestions({ ...inputs, record: draft }, assignment, source.items, terms);
     occupancy?.finish();
     return {
         ...(review ? { review } : {}),
