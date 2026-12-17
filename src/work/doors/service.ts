@@ -3,7 +3,7 @@
  * library, runs the notifier after a write, and closes. It never spawns a CLI. The actions registry's `work` area
  * reaches it through the registered door (`registerWorkDoor`).
  */
-import type { Reply } from "@genesiscz/utils/output/reply";
+import { errorDiagnostic, failReply, type Reply } from "@genesiscz/utils/output/reply";
 import { type WorkMethodName, workMethods } from "@genesiscz/utils/work/api";
 import { registerWorkDoor, type WorkDoor, type WorkDoorCall } from "@genesiscz/utils/work/door";
 import { callWork } from "@genesiscz/utils/work/handlers";
@@ -20,6 +20,15 @@ export async function callWorkHere(
     options: WorkDoorCall & { quiet?: boolean } = {}
 ): Promise<Reply<unknown>> {
     const read = workMethods[method].effect === "read";
+    const caller = options.caller ?? { kind: "here" };
+
+    // A person caller needs a host with people (P7); this door is the owner's Mac and never writes as someone else.
+    if (caller.kind === "person") {
+        return failReply(method, [
+            errorDiagnostic("NO_CAPABILITY", "This door has no people; a person calls a store through its server."),
+        ]);
+    }
+
     const opened = await openSession(
         {
             ...(options.request !== undefined ? { request: options.request } : {}),
@@ -30,8 +39,8 @@ export async function callWorkHere(
         // A read records no actor, so it skips the transcript read of the model facet (about 400 ms).
         {
             actor:
-                options.atSurface !== undefined
-                    ? ownerAtSurface(options.atSurface.project, options.atSurface.surface ?? "hub")
+                caller.kind === "surface"
+                    ? ownerAtSurface(caller.project, caller.surface)
                     : actorHere({ model: !read }),
             quiet: options.quiet ?? true,
         }

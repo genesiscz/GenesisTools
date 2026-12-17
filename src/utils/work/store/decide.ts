@@ -35,7 +35,7 @@ import { roleAskOf, rolesOf } from "../rules/roles";
 import { SNOOZE_WHO } from "../snooze";
 import { retagged } from "../tags";
 import type { ReminderId, TriggerDef } from "../triggers/types";
-import type { Membership, Resolved, StoreView } from "./view";
+import { claimKeyOf, type Membership, type Resolved, type StoreView } from "./view";
 
 /** The wait params of add and edit. The store builds WaitingFor from them and stamps `since`; null clears a part. */
 export interface WaitPatch {
@@ -352,7 +352,8 @@ function pairSpot(
         return { to: resolved.item.id, diagnostics: [], next: [] };
     }
 
-    for (const session of env.lineage) {
+    // The claims are stored under their keys (claimKeyOf): an actor of a person keys its lineage with its person.
+    for (const session of roleAskOf(env.actor, env.lineage).lineage) {
         const live = view
             .claims({ sessionIds: [session], active: true })
             .map((claim) => view.item(claim.item))
@@ -1856,14 +1857,14 @@ function decideClaim(
     let to = TRANSITIONS[cmd.verb][item.state];
 
     if (cmd.verb === "release") {
-        const session = env.actor.sessionId ?? `${env.actor.harness}:unknown`;
+        const session = claimKeyOf(env.actor);
         const own = view.claims({ item: item.id, sessionIds: [session], active: true });
         const held = view.claims({ item: item.id, active: true });
 
         // The owner frees an item other sessions hold (a gone session's claim, M3-11): every claim ends, the item is open.
         if (own.length === 0 && identityOf(env.actor).ownerKind && held.length > 0) {
             const payload: ReleasedPayload = {
-                sessions: held.map((claim) => claim.by.sessionId ?? `${claim.by.harness}:unknown`),
+                sessions: held.map((claim) => claimKeyOf(claim.by)),
             };
             const freed: NewChange[] = [{ ...base(env, item.id), kind: "released", payload }];
             const back = TRANSITIONS.release[item.state];

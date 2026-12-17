@@ -9,6 +9,7 @@ import type {
     LegacyHandoffs,
     LegacyWriteResult,
     LineageResolver,
+    PeoplePort,
     SessionDelivery,
 } from "./ports";
 import { type LoadProjectRules, loadWorkRules, type ProjectLocation } from "./rules/load";
@@ -36,6 +37,8 @@ export interface WorkPorts {
     connectors?: ConnectorPort;
     /** The trigger kinds; a door without them answers trigger, untrigger, triggers and triggersRun with TRIGGERS_MISSING. */
     triggers?: TriggerPort;
+    /** The people of the store; a host without people answers people, peopleAdd and peopleSet with PEOPLE_MISSING. */
+    people?: PeoplePort;
 }
 
 export interface WorkContext {

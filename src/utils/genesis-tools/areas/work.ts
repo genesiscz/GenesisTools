@@ -68,7 +68,9 @@ function actionOf(name: WorkMethodName) {
             const project = surfaceProject ?? (typeof own === "string" ? own : "unknown");
             const reply = await door.call(name, params, {
                 ...options,
-                ...(ctx.service !== null && !ctx.facts.isAgent() ? { atSurface: { project } } : {}),
+                ...(ctx.service !== null && !ctx.facts.isAgent()
+                    ? { caller: { kind: "surface" as const, project, surface: "hub" } }
+                    : {}),
             });
 
             if (reply.ok && write && call?.dryRun !== true) {

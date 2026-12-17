@@ -162,7 +162,7 @@ async function attachFile(request: Request, ref: string, name: string, call: Wor
             label: name,
             ...(mime !== null && mime.length > 0 ? { mime } : {}),
         },
-        { atSurface: { project, surface: WORK_SURFACE } }
+        { caller: { kind: "surface", project, surface: WORK_SURFACE } }
     );
 
     if (!reply.ok) {
@@ -306,7 +306,7 @@ export function createWorkHttpHandler(options: WorkHttpOptions): (request: Reque
             ...(asked.request !== undefined ? { request: asked.request } : {}),
             ...(asked.dryRun === true ? { dryRun: true } : {}),
             ...(asked.ownerSaid !== undefined ? { ownerSaid: asked.ownerSaid } : {}),
-            atSurface: { project, surface: WORK_SURFACE },
+            caller: { kind: "surface", project, surface: WORK_SURFACE },
         };
         // The raw params go on, so the method table's door warns about a key its schema drops (PARAM_IGNORED).
         return json(200, await call(method, body.data.params ?? {}, doorCall));

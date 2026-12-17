@@ -19,6 +19,7 @@ import type {
 import { rankBetween } from "../model/rank";
 import { tagsForState } from "../model/vocab";
 import { selectItem, selectLastRank } from "./rows";
+import { claimKeyOf } from "./view";
 
 function json(value: unknown): string {
     return SafeJSON.stringify(value, { strict: true });
@@ -145,7 +146,7 @@ function applyClaim(db: Database, change: NewChange, active: boolean): void {
         return;
     }
 
-    const session = change.actor.sessionId ?? `${change.actor.harness}:unknown`;
+    const session = claimKeyOf(change.actor);
     db.run(
         `INSERT INTO claims (item, session_id, by, ts, active) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (item, session_id) DO UPDATE SET by = excluded.by, ts = excluded.ts, active = excluded.active`,

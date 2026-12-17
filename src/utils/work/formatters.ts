@@ -21,6 +21,8 @@ import type { ContextFact } from "./context";
 import type { ConfigResult, ContextResult, ListResult, TreeResult, WorkResults } from "./handlers";
 import type { CloseCheck, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
 import type { RowPairings } from "./pairing-rows";
+import type { Person } from "./people/types";
+import type { ConnectorShown } from "./ports";
 import type { ItemRow, ShowResult, TriageRow } from "./read";
 import type { ReopenData } from "./reopen";
 import type { WriteData } from "./service";
@@ -28,6 +30,20 @@ import type { SessionRow, SessionsResult } from "./sessions";
 import type { SprintRow } from "./sprints";
 import type { Facets, OutlineResult } from "./tree";
 import type { TriggerDef, TriggerRunReport, TriggersResult } from "./triggers/types";
+
+function personLine(person: Person): string {
+    return `${person.handle}  ${person.name}  ${person.access}  ${person.id}${person.revokedTs !== null ? "  revoked" : ""}`;
+}
+
+function connectorShownLines(d: ConnectorShown): string[] {
+    return [
+        `${d.enabled ? "on" : "off"}  ${d.status}`,
+        ...d.ways.map(
+            (way) =>
+                `${way.inUse ? "*" : " "} ${way.id}  ${way.label}  ${way.ready ? "ready" : "not ready"}${way.detail !== undefined ? `  ${way.detail}` : ""}`
+        ),
+    ];
+}
 
 const ROW_COLUMNS: TableShape["columns"] = [
     { key: "slot", title: "Slot" },
@@ -781,6 +797,60 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 ),
         }),
         uiSet: defineFormatter<WorkResults["uiSet"]>({ text: (d) => [`rev ${d.rev}`] }),
+        // Hosted mode (w_ht2rt8jm).
+        about: defineFormatter<WorkResults["about"]>({
+            text: (d) => [
+                d.store.kind === "local" ? "store: local" : `store: ${d.store.url}`,
+                d.person === null ? "person: none" : `person: ${d.person.handle} (${d.person.access})`,
+                ...Object.entries(d.cannot).map(([capability, why]) => `cannot ${capability}: ${why}`),
+                ...(Object.keys(d.refused).length > 0
+                    ? [
+                          `refused: ${Object.entries(d.refused)
+                              .map(([method, code]) => `${method} (${code})`)
+                              .join(", ")}`,
+                      ]
+                    : []),
+            ],
+        }),
+        people: defineFormatter<WorkResults["people"]>({
+            text: (d) => (d.people.length === 0 ? ["(no people)"] : d.people.map(personLine)),
+            table: (d) => ({
+                columns: [
+                    { key: "id", title: "Id" },
+                    { key: "handle", title: "Handle" },
+                    { key: "name", title: "Name" },
+                    { key: "access", title: "Access" },
+                    { key: "revoked", title: "Revoked" },
+                ],
+                rows: d.people.map((person) => ({ ...person, revoked: person.revokedTs ?? "" })),
+            }),
+        }),
+        peopleAdd: defineFormatter<WorkResults["peopleAdd"]>({ text: (d) => [personLine(d.person)] }),
+        peopleSet: defineFormatter<WorkResults["peopleSet"]>({ text: (d) => [personLine(d.person)] }),
+        connectorShow: defineFormatter<WorkResults["connectorShow"]>({ text: connectorShownLines }),
+        connectorCheck: defineFormatter<WorkResults["connectorCheck"]>({
+            text: (d) => [
+                `${d.enabled ? "on" : "off"}  way ${d.way}  ${d.status}`,
+                ...(d.reached !== undefined ? [`reached: ${d.reached}`] : []),
+            ],
+        }),
+        connectorUse: defineFormatter<WorkResults["connectorUse"]>({ text: connectorShownLines }),
+        outside: defineFormatter<WorkResults["outside"]>({
+            text: (d) =>
+                d.pairings.length === 0
+                    ? ["(no pairings)"]
+                    : d.pairings.map(
+                          (row) =>
+                              `${row.connector} ${row.remoteKey}  ${row.problem ?? (row.remote === null ? "gone outside" : `${row.remote.state ?? row.remote.status ?? ""}  ${row.remote.title ?? ""}`)}${row.url !== undefined ? `  ${row.url}` : ""}`
+                      ),
+        }),
+        myGet: defineFormatter<WorkResults["myGet"]>({
+            text: (d) =>
+                Object.entries(d.values).map(([key, entry]) =>
+                    entry === null ? `${key}  (none)` : `${key}  rev ${entry.rev}  ${SafeJSON.stringify(entry.value)}`
+                ),
+        }),
+        mySet: defineFormatter<WorkResults["mySet"]>({ text: (d) => [`rev ${d.rev}`] }),
         batch: defineFormatter<Reply<unknown>[]>({
             text: (replies) => replies.map((r, i) => `${i + 1}. ${r.verb}: ${r.ok ? "ok" : "failed"}`),
         }),

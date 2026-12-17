@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { mentionName } from "../mentions";
 import type { Change } from "../model/change";
+import { type IdentitySource, identityOf } from "../model/identity";
 import type { Claim, Item, ItemId, Pointer, Reference } from "../model/item";
 import { OPEN_STATES } from "../model/vocab";
 import { localMinute } from "../snooze";
@@ -65,11 +66,23 @@ export function normalizeRef(ref: string): string {
 }
 
 /**
- * The role evidence key of a claim and of an item's creator, as identityOf(...).session computes it: the session id, and
- * "<personId>/<sessionId>" for an actor of a person, so two people with one session id never share a role.
+ * The key a claim row is stored under (claims.session_id), as identityOf(...).session computes it: the session id, and
+ * "<personId>/<sessionId>" for an actor of a person, so two people with one session id never share a claim or a role.
+ * An actor with no session keys by its harness, as before people.
  */
-const CLAIM_KEY =
-    "CASE WHEN json_extract(c.by, '$.person.id') IS NULL THEN c.session_id ELSE json_extract(c.by, '$.person.id') || '/' || c.session_id END";
+export function claimKeyOf(actor: IdentitySource): string {
+    const session = identityOf(actor).session;
+
+    if (session !== null) {
+        return session;
+    }
+
+    return actor.person === undefined ? `${actor.harness}:unknown` : `${actor.person.id}/${actor.harness}:unknown`;
+}
+
+/** The role evidence key of a claim: the stored key itself (claimKeyOf). */
+const CLAIM_KEY = "c.session_id";
+/** The role evidence key of an item's creator, as identityOf(...).session computes it from the journal actor. */
 const CREATOR_KEY =
     "CASE WHEN json_extract(i.created_by, '$.person.id') IS NULL THEN json_extract(i.created_by, '$.sessionId') ELSE json_extract(i.created_by, '$.person.id') || '/' || json_extract(i.created_by, '$.sessionId') END";
 
@@ -154,6 +167,8 @@ export function sqlView(db: Database): StoreView {
 export interface WorkerMatch {
     session?: string;
     kind?: "owner";
+    /** With session or kind: only the writes of this person. */
+    person?: string;
     none?: boolean;
 }
 
@@ -175,6 +190,8 @@ export interface AssigneeMatch {
 export interface CreatorMatch {
     session?: string;
     kind?: "owner" | "agent";
+    /** With session or kind: only the writes of this person. */
+    person?: string;
 }
 
 export interface ListFilter {
@@ -367,12 +384,26 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
         for (const worker of filter.workers) {
             if (worker.none === true) {
                 any.push("worker IS NULL");
-            } else if (worker.kind !== undefined) {
-                any.push("json_extract(worker, '$.kind') = ?");
+                continue;
+            }
+
+            const all: string[] = [];
+
+            if (worker.kind !== undefined) {
+                all.push("json_extract(worker, '$.kind') = ?");
                 params.push(worker.kind);
             } else if (worker.session !== undefined) {
-                any.push("json_extract(worker, '$.sessionId') = ?");
+                all.push("json_extract(worker, '$.sessionId') = ?");
                 params.push(worker.session);
+            }
+
+            if (all.length > 0 && worker.person !== undefined) {
+                all.push("json_extract(worker, '$.person.id') = ?");
+                params.push(worker.person);
+            }
+
+            if (all.length > 0) {
+                any.push(all.join(" AND "));
             }
         }
 
@@ -405,12 +436,23 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
         const any: string[] = [];
 
         for (const creator of filter.creators) {
+            const all: string[] = [];
+
             if (creator.kind !== undefined) {
-                any.push("json_extract(created_by, '$.kind') = ?");
+                all.push("json_extract(created_by, '$.kind') = ?");
                 params.push(creator.kind);
             } else if (creator.session !== undefined) {
-                any.push("json_extract(created_by, '$.sessionId') = ?");
+                all.push("json_extract(created_by, '$.sessionId') = ?");
                 params.push(creator.session);
+            }
+
+            if (all.length > 0 && creator.person !== undefined) {
+                all.push("json_extract(created_by, '$.person.id') = ?");
+                params.push(creator.person);
+            }
+
+            if (all.length > 0) {
+                any.push(all.join(" AND "));
             }
         }
 

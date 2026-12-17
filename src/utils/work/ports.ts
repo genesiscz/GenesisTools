@@ -3,7 +3,10 @@
  */
 import type { Database } from "bun:sqlite";
 import type { SyncDeps } from "./connectors/sync";
+import type { RemoteItem } from "./connectors/types";
+import type { Capability } from "./hosting/needs";
 import type { WorkerStamp } from "./model/item";
+import type { Access, Person, PersonId } from "./people/types";
 
 export interface DeliveryReceipt {
     outcome: "delivered" | "queued" | "nobody-alive" | "unknown";
@@ -80,4 +83,74 @@ export interface LineageResolver {
  */
 export interface ConnectorPort {
     syncDeps(): SyncDeps;
+    /** The connector's settings for a project, each secure reference as `{ type: "secure", saved }`. */
+    show?(ask: ConnectorAsk): Promise<ConnectorShown>;
+    /** One read of the outside system, on the machine that runs the store. Writes nothing. */
+    check?(ask: ConnectorAsk): Promise<ConnectorCheck>;
+    /** Switches the way or turns the connector on or off; a PortRefusal NO_TOKEN when the API way has no saved token. */
+    use?(ask: ConnectorAsk & { way?: string; enabled?: boolean }): Promise<ConnectorShown>;
+    /** One read of each pairing of an item in its outside system. Writes nothing. */
+    outside?(ref: string): Promise<OutsideFacts[]>;
+}
+
+export interface ConnectorAsk {
+    connector: string;
+    project: string;
+}
+
+/** One way a connector reaches its outside system (the tracker: its MCP server, or its HTTP API with a token). */
+export interface ConnectorWay {
+    id: string;
+    label: string;
+    detail?: string;
+    ready: boolean;
+    inUse: boolean;
+    needs: readonly Capability[];
+}
+
+export interface ConnectorShown {
+    enabled: boolean;
+    status: string;
+    ways: ConnectorWay[];
+    settings: Record<string, unknown>;
+}
+
+export interface ConnectorCheck {
+    way: string;
+    enabled: boolean;
+    status: string;
+    /** What one read of the outside system answered; absent for a connector with no such read. */
+    reached?: string;
+}
+
+export interface OutsideFacts {
+    connector: string;
+    remoteKey: string;
+    url?: string;
+    fetchedTs: string;
+    remote: RemoteItem | null;
+    problem?: string;
+}
+
+/** The people of a store. Only a host with people has one; a revoke also ends every device of the person. */
+export interface PeoplePort {
+    list(): Person[];
+    add(input: { handle: string; name: string; access: Access }): Person;
+    set(
+        id: PersonId,
+        patch: { name?: string; access?: Access; revoked?: boolean }
+    ): Promise<Person | { refused: "LAST_ADMIN" } | null>;
+}
+
+/** A port's refusal: the handler answers it as a failed reply with this code, never as a crash. */
+export class PortRefusal extends Error {
+    readonly code: string;
+    readonly field?: string;
+
+    constructor(input: { code: string; message: string; field?: string }) {
+        super(input.message);
+        this.name = "PortRefusal";
+        this.code = input.code;
+        this.field = input.field;
+    }
 }

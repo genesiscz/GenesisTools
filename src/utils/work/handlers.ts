@@ -40,8 +40,9 @@ import {
 } from "./connectors/sync";
 import { originFor, type Pairing } from "./connectors/types";
 import { type ContextReport, stampOf } from "./context";
+import { type About, aboutOf, type HostFacts, MAC_HOST_FACTS, refusalOf } from "./hosting/needs";
 import { legacySessionTodoItem, SESSION_TODO_POINTER, type SessionTodoRow } from "./legacy/session-todos";
-import { OWNER_NAMES } from "./mentions";
+import { identityOf } from "./model/identity";
 import { type Actor, type Item, type ItemPlan, waitingRowOf } from "./model/item";
 import {
     ITEM_TYPES,
@@ -54,6 +55,9 @@ import {
 } from "./model/vocab";
 import { defaultNotify, type ResolvedNotify, resolveNotify } from "./notify";
 import { pairingsForChanges, pairingsForRows, type RowPairings } from "./pairing-rows";
+import { PeopleError, type PeopleErrorCode } from "./people/store";
+import type { Access, Person, PersonId } from "./people/types";
+import { type ConnectorCheck, type ConnectorShown, type OutsideFacts, type PeoplePort, PortRefusal } from "./ports";
 import {
     countListItems,
     type ItemRow,
@@ -86,7 +90,7 @@ import {
 } from "./rules/load";
 import { setMachineSetting } from "./rules/machine";
 import type { Resolved } from "./rules/resolve";
-import type { RoleAsk } from "./rules/roles";
+import { type RoleAsk, roleAskOf } from "./rules/roles";
 import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from "./service";
 import { historySessionIndex, namedSessions, type SessionIndex, type SessionsResult, sessionHarness } from "./sessions";
 import { isCalendarDay, isSnoozeUntil, localMinute } from "./snooze";
@@ -146,7 +150,7 @@ import type {
     TriggerTask,
     TriggerTaskRemoval,
 } from "./triggers/types";
-import { type UiStateEntry, uiGet, uiSet } from "./ui-state";
+import { personUiGet, personUiSet, type UiSetOutcome, type UiStateEntry, uiGet, uiSet } from "./ui-state";
 import { setWatch, watchedItems, watcherOf } from "./watch";
 
 export interface CallOptions {
@@ -173,6 +177,13 @@ export interface WorkSession {
     legacySessionTodo?(ref: string): SessionTodoRow | undefined;
     /** The preflight context; the door builds it (git, the forge, T3 state). */
     context(network: boolean): Promise<ContextReport>;
+    /**
+     * The machine that runs the store. Absent (every caller of today): callWork refuses nothing, and about answers
+     * the facts of a Mac.
+     */
+    host?: HostFacts;
+    /** The caller's access in a store with people; absent or null in a store without people. */
+    access?: Access | null;
 }
 
 export interface TreeContainer extends RowPairings {
@@ -298,6 +309,16 @@ export interface WorkResults {
         file: string;
     };
     batch: Reply<unknown>[];
+    about: About;
+    people: { people: Person[] };
+    peopleAdd: { person: Person };
+    peopleSet: { person: Person };
+    connectorShow: ConnectorShown;
+    connectorCheck: ConnectorCheck;
+    connectorUse: ConnectorShown;
+    outside: { pairings: OutsideFacts[] };
+    myGet: { values: Record<string, UiStateEntry | null> };
+    mySet: { rev: number };
 }
 
 export interface PairData {
@@ -443,9 +464,9 @@ function waitingFilter(values: string | string[] | undefined): WaitMatch[] | und
 }
 
 // Assignee (w_vzmvwho2).
-/** The caller as an assignee: the owner is "owner", an agent its session id; null when the caller has neither. */
+/** The caller as an assignee: the owner is "owner" (a person: the handle), an agent its session id; null for neither. */
 function selfAssignee(actor: Actor): string | null {
-    return actor.kind === "owner" ? "owner" : actor.sessionId;
+    return identityOf(actor).assignee;
 }
 
 /** The assignee filter of list and outline: `me`, `any` and `none` are reserved words, as they are for the worker. */
@@ -468,7 +489,7 @@ function aboutFilter(values: string | string[] | undefined, actor: Actor): strin
             return [value];
         }
 
-        return actor.kind === "owner" ? [...OWNER_NAMES] : [selfAssignee(actor) ?? "-"];
+        return [...identityOf(actor).names];
     });
 }
 
@@ -577,9 +598,15 @@ function workerFilter(worker: string | string[] | undefined, actor: Actor): Pick
                 return { session: value };
             }
 
-            return actor.kind === "owner" ? { kind: "owner" as const } : { session: actor.sessionId ?? "-" };
+            return selfWorker(actor);
         }),
     };
+}
+
+/** "me" as a worker: an owner at any surface (a person: their own human writes), else this session. */
+function selfWorker(actor: Actor): { kind: "owner"; person?: string } | { session: string; person?: string } {
+    const person = actor.person === undefined ? {} : { person: actor.person.id };
+    return identityOf(actor).ownerKind ? { kind: "owner", ...person } : { session: actor.sessionId ?? "-", ...person };
 }
 
 /** One value or a comma list, or an array of them, as a list; absent stays absent. */
@@ -647,7 +674,7 @@ function readFilterOf(
                 return { session: value };
             }
 
-            return actor.kind === "owner" ? { kind: "owner" } : { session: actor.sessionId ?? "-" };
+            return selfWorker(actor);
         }),
     });
 }
@@ -846,7 +873,7 @@ function syncOf(session: WorkSession, verb: string): { deps: SyncDeps } | { refu
 /** The caller's roles question for a hand push: its own session, its leads and whether it is the owner. */
 async function callerAsk(session: WorkSession): Promise<RoleAsk> {
     const env = await envOf(session.ctx);
-    return { lineage: env.lineage, ownerKind: env.actor.kind === "owner", sessionId: env.actor.sessionId };
+    return roleAskOf(env.actor, env.lineage);
 }
 
 function itemOf(session: WorkSession, verb: string, ref: string): { item: Item } | { refused: Reply<never> } {
@@ -1086,6 +1113,99 @@ const TITLE_SOFT_LIMIT = 200;
 
 function withWarnings<T>(reply: Reply<T>, warnings: readonly Diagnostic[]): Reply<T> {
     return warnings.length === 0 ? reply : { ...reply, diagnostics: [...reply.diagnostics, ...warnings] };
+}
+
+// Hosted mode (w_ht2rt8jm): a handler of a new method calls a port; a host without the port refuses.
+const PEOPLE_FIELDS: Record<PeopleErrorCode, string> = {
+    BAD_HANDLE: "handle",
+    HANDLE_TAKEN: "handle",
+    BAD_ACCESS: "access",
+};
+
+function peopleOf(session: WorkSession, verb: string): { port: PeoplePort } | { refused: Reply<never> } {
+    const port = session.ctx.ports.people;
+
+    if (port === undefined) {
+        return { refused: failReply(verb, [peopleMissing()]) };
+    }
+
+    return { port };
+}
+
+function peopleMissing(): Diagnostic {
+    return errorDiagnostic("PEOPLE_MISSING", "This store has no people: it is the store of one Mac.");
+}
+
+/** The refusal of a connector method whose port member this host lacks. */
+function connectorsMissing(verb: string, member: string): Reply<never> {
+    return failReply(verb, [
+        errorDiagnostic("NO_CAPABILITY", `This store's connectors cannot ${member} a connector here.`),
+    ]);
+}
+
+/** Runs a port call; a PortRefusal or a PeopleError becomes a failed reply with its code. */
+async function viaPort<T>(verb: string, call: () => Promise<T> | T): Promise<{ value: T } | { refused: Reply<never> }> {
+    try {
+        return { value: await call() };
+    } catch (error) {
+        if (error instanceof PortRefusal) {
+            return { refused: failReply(verb, [errorDiagnostic(error.code, error.message, error.field)]) };
+        }
+
+        if (error instanceof PeopleError) {
+            return {
+                refused: failReply(verb, [errorDiagnostic(error.code, error.message, PEOPLE_FIELDS[error.code])]),
+            };
+        }
+
+        throw error;
+    }
+}
+
+/** A write of a port has no rollback, so a dry run of it is refused before the port runs. */
+function noDryRun(session: WorkSession, verb: string): Reply<never> | null {
+    return session.call.dryRun === true
+        ? failReply(verb, [errorDiagnostic("NO_DRY_RUN", `${verb} has no dry run; nothing was written.`)])
+        : null;
+}
+
+function personNamed(people: readonly Person[], wanted: string): Person | undefined {
+    const lower = wanted.toLowerCase();
+    return people.find((person) => person.id === wanted || person.handle.toLowerCase() === lower);
+}
+
+/** The answer of uiSet and mySet. */
+function uiSetReply(input: {
+    verb: "uiSet" | "mySet";
+    p: { key: string; ifRev?: number };
+    outcome: UiSetOutcome;
+    dryRun: boolean;
+}): Reply<{ rev: number }> {
+    const { verb, p, outcome, dryRun } = input;
+    if (outcome.ok) {
+        return okReply(verb, { rev: outcome.rev }, dryRun ? { dryRun } : {});
+    }
+
+    if (outcome.code !== "REV_CONFLICT") {
+        return failReply(verb, [
+            errorDiagnostic(outcome.code, outcome.message, outcome.code === "BAD_KEY" ? "key" : "value"),
+        ]);
+    }
+
+    return failReply(verb, [
+        {
+            ...errorDiagnostic(
+                "REV_CONFLICT",
+                `${p.key} is at revision ${outcome.rev}, not ${p.ifRev}; read it again. Nothing was written.`,
+                "ifRev"
+            ),
+            data: {
+                rev: outcome.rev,
+                ...(outcome.changedTs !== undefined ? { changedTs: outcome.changedTs } : {}),
+                fields: ["value"],
+            },
+        },
+    ]);
 }
 
 export const workHandlers: WorkHandlers = {
@@ -2090,31 +2210,7 @@ export const workHandlers: WorkHandlers = {
             now: nowOf(session),
             dryRun,
         });
-
-        if (outcome.ok) {
-            return okReply("uiSet", { rev: outcome.rev }, dryRun ? { dryRun } : {});
-        }
-
-        if (outcome.code !== "REV_CONFLICT") {
-            return failReply("uiSet", [
-                errorDiagnostic(outcome.code, outcome.message, outcome.code === "BAD_KEY" ? "key" : "value"),
-            ]);
-        }
-
-        return failReply("uiSet", [
-            {
-                ...errorDiagnostic(
-                    "REV_CONFLICT",
-                    `${p.key} is at revision ${outcome.rev}, not ${p.ifRev}; read it again. Nothing was written.`,
-                    "ifRev"
-                ),
-                data: {
-                    rev: outcome.rev,
-                    ...(outcome.changedTs !== undefined ? { changedTs: outcome.changedTs } : {}),
-                    fields: ["value"],
-                },
-            },
-        ]);
+        return uiSetReply({ verb: "uiSet", p, outcome, dryRun });
     },
 
     async trigger(p, session) {
@@ -2708,6 +2804,183 @@ export const workHandlers: WorkHandlers = {
 
         return okReply("batch", replies);
     },
+
+    async about(_p, session) {
+        const person = session.ctx.actor.person;
+        const access = session.access ?? null;
+        return okReply(
+            "about",
+            aboutOf({
+                host: session.host ?? MAC_HOST_FACTS,
+                person: person !== undefined && access !== null ? { ...person, access } : null,
+                human: identityOf(session.ctx.actor).ownerKind,
+            })
+        );
+    },
+
+    async people(_p, session) {
+        const people = peopleOf(session, "people");
+
+        if ("refused" in people) {
+            return people.refused;
+        }
+
+        return okReply("people", { people: people.port.list() });
+    },
+
+    async peopleAdd(p, session) {
+        const people = peopleOf(session, "peopleAdd");
+
+        if ("refused" in people) {
+            return people.refused;
+        }
+
+        const dry = noDryRun(session, "peopleAdd");
+
+        if (dry !== null) {
+            return dry;
+        }
+
+        const added = await viaPort("peopleAdd", () =>
+            people.port.add({ handle: p.handle, name: p.name ?? p.handle, access: p.access ?? "member" })
+        );
+        return "refused" in added ? added.refused : okReply("peopleAdd", { person: added.value });
+    },
+
+    async peopleSet(p, session) {
+        const people = peopleOf(session, "peopleSet");
+
+        if ("refused" in people) {
+            return people.refused;
+        }
+
+        const dry = noDryRun(session, "peopleSet");
+
+        if (dry !== null) {
+            return dry;
+        }
+
+        const target = personNamed(people.port.list(), p.person);
+
+        if (target === undefined) {
+            return failReply("peopleSet", [errorDiagnostic("NOT_FOUND", `No person ${p.person}.`, "person")]);
+        }
+
+        const id: PersonId = target.id;
+        const set = await viaPort("peopleSet", () =>
+            people.port.set(id, strip({ name: p.name, access: p.access, revoked: p.revoked }))
+        );
+
+        if ("refused" in set) {
+            return set.refused;
+        }
+
+        if (set.value === null) {
+            return failReply("peopleSet", [errorDiagnostic("NOT_FOUND", `No person ${p.person}.`, "person")]);
+        }
+
+        if ("refused" in set.value) {
+            return failReply("peopleSet", [
+                errorDiagnostic(
+                    "LAST_ADMIN",
+                    `${target.handle} is the last admin of this store; make another person admin first.`,
+                    "person"
+                ),
+            ]);
+        }
+
+        return okReply("peopleSet", { person: set.value });
+    },
+
+    async connectorShow(p, session) {
+        const port = session.ctx.ports.connectors;
+
+        if (port?.show === undefined) {
+            return connectorsMissing("connectorShow", "show");
+        }
+
+        const show = port.show.bind(port);
+        const shown = await viaPort("connectorShow", () => show({ connector: p.connector, project: p.project }));
+        return "refused" in shown ? shown.refused : okReply("connectorShow", shown.value);
+    },
+
+    async connectorCheck(p, session) {
+        const port = session.ctx.ports.connectors;
+
+        if (port?.check === undefined) {
+            return connectorsMissing("connectorCheck", "check");
+        }
+
+        const check = port.check.bind(port);
+        const checked = await viaPort("connectorCheck", () => check({ connector: p.connector, project: p.project }));
+        return "refused" in checked ? checked.refused : okReply("connectorCheck", checked.value);
+    },
+
+    async connectorUse(p, session) {
+        const port = session.ctx.ports.connectors;
+
+        if (port?.use === undefined) {
+            return connectorsMissing("connectorUse", "use");
+        }
+
+        const dry = noDryRun(session, "connectorUse");
+
+        if (dry !== null) {
+            return dry;
+        }
+
+        const use = port.use.bind(port);
+        const used = await viaPort("connectorUse", () =>
+            use(strip({ connector: p.connector, project: p.project, way: p.way, enabled: p.enabled }))
+        );
+        return "refused" in used ? used.refused : okReply("connectorUse", used.value);
+    },
+
+    async outside(p, session) {
+        const port = session.ctx.ports.connectors;
+
+        if (port?.outside === undefined) {
+            return connectorsMissing("outside", "read the outside of");
+        }
+
+        const found = itemOf(session, "outside", p.ref);
+
+        if ("refused" in found) {
+            return found.refused;
+        }
+
+        const outside = port.outside.bind(port);
+        const read = await viaPort("outside", () => outside(found.item.id));
+        return "refused" in read ? read.refused : okReply("outside", { pairings: read.value });
+    },
+
+    async myGet(p, session) {
+        const person = session.ctx.actor.person;
+
+        if (person === undefined) {
+            return failReply("myGet", [peopleMissing()]);
+        }
+
+        return okReply("myGet", { values: personUiGet(session.ctx.db, person.id, p.keys) });
+    },
+
+    async mySet(p, session) {
+        const person = session.ctx.actor.person;
+
+        if (person === undefined) {
+            return failReply("mySet", [peopleMissing()]);
+        }
+
+        const dryRun = session.call.dryRun === true;
+        const outcome = personUiSet(session.ctx.db, person.id, {
+            key: p.key,
+            value: p.value,
+            ifRev: p.ifRev,
+            now: nowOf(session),
+            dryRun,
+        });
+        return uiSetReply({ verb: "mySet", p, outcome, dryRun });
+    },
 };
 
 /** The params of a batch call that name items: there "$<n>" stands for the first item that call n (1-based) made. */
@@ -2777,6 +3050,14 @@ export async function callWork(method: string, params: unknown, session: WorkSes
         ]);
     }
 
+    if (session.host !== undefined) {
+        const refused = refusalOf(method, session.host, standingOf(session));
+
+        if (refused !== null) {
+            return failReply(method, [refused]);
+        }
+    }
+
     const parsed = workMethods[method].params.safeParse(params ?? {});
 
     if (!parsed.success) {
@@ -2801,6 +3082,17 @@ export async function callWork(method: string, params: unknown, session: WorkSes
         data: { keys: ignored },
     };
     return { ...reply, diagnostics: [...reply.diagnostics, warning] };
+}
+
+/** The caller's standing for the gate: null in a store without people, where only the capability check runs. */
+function standingOf(session: WorkSession): { access: Access; human: boolean } | null {
+    const access = session.access ?? null;
+
+    if (access === null || session.ctx.actor.person === undefined) {
+        return null;
+    }
+
+    return { access, human: identityOf(session.ctx.actor).ownerKind };
 }
 
 function ignoredKeys(params: unknown, known: readonly string[]): string[] {

@@ -7,6 +7,19 @@
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { z } from "zod";
 import type { WorkMethodName } from "./api";
+import type { AdmittedPerson } from "./people/types";
+import type { ActorClaims, SecretSlot } from "./remote/routes";
+
+export type { ActorClaims, SecretSlot } from "./remote/routes";
+
+/** Who calls a door. Absent from a call: `{ kind: "here" }`. */
+export type Caller =
+    /** This process: the CLI, an MCP tool, the REPL. */
+    | { kind: "here" }
+    /** The owner at a surface of this Mac: "hub" for the actions service, "web" for the dashboard. */
+    | { kind: "surface"; project: string; surface: string }
+    /** A person a server entry admitted; only an entry can build it. */
+    | { kind: "person"; admitted: AdmittedPerson; project: string; claims: ActorClaims };
 
 /** The per-call options every door takes beside the params. */
 export interface WorkDoorCall {
@@ -15,12 +28,10 @@ export interface WorkDoorCall {
     ownerSaid?: string;
     /** Why this session does a write that a role rule refuses. */
     override?: string;
-    /**
-     * Set by the `work` area when the call came through the actions service from a person at a surface (the hub):
-     * the write is the owner's, in this project. Absent: the caller is this process, as for the CLI. `surface` names
-     * where the person sits ("web" for the dashboard); "hub" when absent.
-     */
-    atSurface?: { project: string; surface?: string };
+    /** Who calls; absent: `{ kind: "here" }`, this process, as for the CLI. */
+    caller?: Caller;
+    /** "local" or a name of stores.json; it wins over the project's store. CLI flag --store. */
+    store?: string;
 }
 
 /**
@@ -38,7 +49,7 @@ export const workCallEnvelope = z.object({
 });
 
 /** The door options of the envelope keys in `args`; a key of another type counts as not given. */
-export function callOptionsOf(args: Record<string, unknown>): Omit<WorkDoorCall, "atSurface"> {
+export function callOptionsOf(args: Record<string, unknown>): Omit<WorkDoorCall, "caller" | "store"> {
     return {
         ...(typeof args.requestId === "string" ? { request: args.requestId } : {}),
         ...(args.dryRun === true ? { dryRun: true } : {}),
@@ -55,6 +66,15 @@ export function withoutCallOptions(args: Record<string, unknown>): Record<string
 
 export interface WorkDoor {
     call(method: WorkMethodName, params: unknown, options?: WorkDoorCall): Promise<Reply<unknown>>;
+    /**
+     * One secret into the vault of the machine that runs the store. Not a method: a method's params reach logs, the
+     * journal and transcripts. A repeat changes nothing. Optional until the doors of P7 to P9 implement it.
+     */
+    deposit?(
+        slot: SecretSlot,
+        secret: string,
+        options?: Pick<WorkDoorCall, "caller" | "store">
+    ): Promise<Reply<{ slot: SecretSlot["kind"]; saved: boolean }>>;
 }
 
 let registered: WorkDoor | null = null;
