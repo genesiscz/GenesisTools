@@ -328,6 +328,7 @@ async function main() {
         options: {
             inventory: { type: "string" },
             answers: { type: "string" },
+            audit: { type: "string" },
             baseline: { type: "string" },
             out: { type: "string" },
             case: { type: "string" },
@@ -346,6 +347,8 @@ async function main() {
             const runs = [];
             const folder = realpathSync(need("case"));
             const output = need("out");
+            const { auditArm, scoreAudit } = await import("./whole-score");
+            const audit: z.infer<typeof auditArm>[] = [];
             for (const mode of binding.options) {
                 const report = await isolated({
                     folder,
@@ -363,14 +366,29 @@ async function main() {
                             .passthrough()
                             .parse(readJson(join(scratch, "result.json")));
                         assert.ok(!row.missingPitch, "Pitch unavailable on copied media");
-                        return row;
+                        const { observations, ...summary } = row;
+                        audit.push(auditArm.parse({ mode, input: pin, observations, rosterSize: row.rosterSize }));
+                        return summary;
                     },
                 });
                 runs.push(report);
             }
             assert.equal(new Set(runs.map((r) => r.input)).size, 1);
-            const summary = { version: 1, runs };
+            const summary = {
+                version: 1,
+                runs,
+                ...(values.answers ? { adjudication: scoreAudit(audit, readJson(values.answers)) } : {}),
+            };
+            if (values.audit) {
+                writeReceipt(values.audit, audit);
+            }
             writeReceipt(output, summary);
+            return summary;
+        }
+        case "adjudicate": {
+            const { scoreAudit } = await import("./whole-score");
+            const summary = scoreAudit(readJson(need("audit")), readJson(need("answers")));
+            writeReceipt(need("out"), summary);
             return summary;
         }
         case "whole-worker": {
@@ -453,7 +471,7 @@ async function main() {
             return { repeats: report.runs.length, hash: report.runs[0]?.semanticHash };
         }
         default:
-            throw new Error("use inspect, freeze, archive, whole, placement, probe, compare or self-test");
+            throw new Error("use inspect, freeze, archive, whole, adjudicate, placement, probe, compare or self-test");
     }
 }
 const result = await main();

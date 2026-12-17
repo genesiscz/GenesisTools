@@ -157,6 +157,14 @@ temporary store. No name, transcript, file path or enrollment leaves the worker 
 A three-pass review packet is pending work. An unchanged provider label is not a verified name.
 The comparison measures queue size and coverage. Verifying accuracy requires separate listening.
 
+Add `--audit "$private_rows"` to save a private scoring key with source ordinals, timing, speaker
+bands and roster positions. Keep that key away from the listener. Missing line ends use the same
+next-line playback bounds as the transcript reader. Use `regression.ts adjudicate --audit "$private_rows"
+--answers "$listened" --out "$receipt"` after listening. The [scorer](../../scripts/benchmarks/meetings/whole-score.ts)
+requires the same case digest and exact intervals. An integer answer is a zero-based roster position.
+Other answers are `other`, `multiple`, `unclear` and `wrong-clip`. An unanswered interval remains unscored.
+No answer enters a meeting record or a voice library.
+
 From the repository root, run `bun scripts/benchmarks/meetings/regression.ts self-test` on macOS.
 The harness runs independent private processes, checks known corruptions and never selects a default.
 Run `bun scripts/benchmarks/meetings/regression.ts probe --out "$new_report"` for a controlled
