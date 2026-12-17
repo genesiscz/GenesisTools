@@ -1267,6 +1267,38 @@ test("room-only records only the stated microphone users, refuses to replace oth
     }
 });
 
+test("a platform control is never seated and an empty seat write reports why nothing was saved", async () => {
+    const store = new MeetingStore();
+    const record = await store.create(
+        {
+            title: "Empty seats",
+            start: "2026-01-01T12:00:00Z",
+            createdBy: "new",
+            participants: [{ name: "Has control of production tools", self: true, from: ["platform-roster"] }],
+        },
+        { command: "test", change: "room fixture" }
+    );
+    const before = readFileSync(store.path(record.id));
+    const output = spyOn(out, "result").mockImplementation(() => {});
+    try {
+        process.exitCode = 0;
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "seats" });
+        await program.parseAsync(["seats", record.id, "--apply", "--json"], { from: "user" });
+        const result = SafeJSON.parse(String(output.mock.calls.at(-1)?.[0]), { strict: true });
+        expect(result).toMatchObject({
+            saved: false,
+            suggestion: { people: [] },
+            refused: expect.stringContaining("--room"),
+        });
+        expect(process.exitCode).toBe(1);
+        expect(readFileSync(store.path(record.id))).toEqual(before);
+    } finally {
+        output.mockRestore();
+        process.exitCode = 0;
+    }
+});
+
 test("seats JSON previews, applies once, omits unsure people and replaces only by request", async () => {
     const store = new MeetingStore();
     const record = await store.create(
