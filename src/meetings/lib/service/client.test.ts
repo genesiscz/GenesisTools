@@ -426,3 +426,50 @@ test("a second process accepts only invented requests and survives a lost respon
     ).toEqual({ v: 1, fault: "missing" });
     expect(pipe.bytes).toBeGreaterThan(job.body.length);
 }, 15000);
+
+test("a private acoustic adapter accepts only the pinned route and falls back only before upload", async () => {
+    const { fixturePcm, fixtureProfile, fixtureWorker, fixtureScope } = await import("../testing/compute");
+    const { delegatedCompute } = await import("../compute/client");
+    const { localCompute } = await import("../compute/local");
+    const { audioJob } = await import("../compute/contract");
+    const { BoundDiarizer } = await import("../compute/BoundDiarizer");
+    const { PendingStore } = await import("../compute/pending");
+    const pcm = fixturePcm();
+    const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
+    const pending = new PendingStore(mkdtempSync(join(tmpdir(), "local-only-")));
+    let sent = 0;
+    const options = {
+        profile: fixtureProfile,
+        context,
+        pending,
+        isCurrent: () => true,
+        authorize: () => "owner",
+        offline: localCompute(fixtureWorker),
+        exchange: async () => {
+            sent++;
+            throw new Error("offline");
+        },
+    };
+    const adapter = new BoundDiarizer({ pcm, compute: delegatedCompute(options), profile: fixtureProfile });
+    const request = { pcm, lines: [], models: { embedding: "missing", segmentation: "missing" }, timeoutMs: 1000 };
+    expect(await adapter.detect({ ...request, pcm: fixturePcm(true) })).toMatchObject({ kind: "unavailable" });
+    expect(sent).toBe(0);
+    expect(await adapter.detect(request)).toMatchObject({
+        kind: "ok",
+        turns: [
+            { fromSample: 1001, toSample: 1003 },
+            { fromSample: 1002, toSample: 1004 },
+        ],
+    });
+    expect(sent).toBe(2);
+    expect(await adapter.detect(request)).toMatchObject({ kind: "unavailable" });
+    expect(sent).toBe(2);
+    const damaged = delegatedCompute({
+        ...options,
+        exchange: async () => new Response('{"status":"done"}', { headers: { "content-type": "application/json" } }),
+    });
+    expect(await damaged.run(audioJob(pcm, fixtureProfile.id), fixtureScope())).toMatchObject({ fault: "invalid" });
+    const denied = delegatedCompute({ ...options, authorize: () => undefined });
+    expect(await denied.run(audioJob(pcm, fixtureProfile.id), fixtureScope())).toMatchObject({ fault: "cancelled" });
+    expect(sent).toBe(2);
+});
