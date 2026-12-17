@@ -15,7 +15,7 @@ import {
 } from "./contract";
 import type { WorkerBinding } from "./local";
 
-interface Selector {
+export interface Selector {
     id: string;
     choose(request: {
         candidates: z.infer<typeof choices>["candidates"];
@@ -25,7 +25,7 @@ interface Selector {
     }): Promise<unknown>;
     dispose(): void | Promise<void>;
 }
-interface Options {
+export interface SelectionOptions {
     profile: Profile;
     approved: () => boolean;
     open: (signal: AbortSignal) => Promise<Selector>;
@@ -34,8 +34,8 @@ interface Options {
 }
 const keys = z.array(z.number().int().nonnegative()).max(12);
 
-/** There is no ambient provider resolver. The fixture owns the binding and grants one bounded call. */
-export function selectionWorker({ profile, approved, open, disposeMs = 5000 }: Options): WorkerBinding {
+/** The owner supplies a single bounded binding. There is no automatic provider fallback. */
+export function selectionWorker({ profile, approved, open }: SelectionOptions): WorkerBinding {
     return {
         profile,
         async execute({ body, submission }, { signal }) {
@@ -100,7 +100,7 @@ export function excerptBinding({
                 );
                 const result = validateResult({ raw, submission, profile });
                 if (result?.output.kind !== "select") {
-                    return null;
+                    throw new Error("Excerpt comparison unavailable");
                 }
                 const selected = new Set(result.output.keys);
                 return passages.map(({ id }, index) => ({ id, choice: selected.has(index) ? "keep" : "unknown" }));

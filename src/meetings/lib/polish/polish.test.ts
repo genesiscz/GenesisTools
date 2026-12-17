@@ -807,6 +807,130 @@ describe("polish final document evidence", () => {
 });
 
 describe("authorless document", () => {
+    test("an authorized excerpt comparison pins the account, model and route and never rewrites the published words", async () => {
+        const { mkdirSync } = await import("node:fs");
+        const { env } = await import("@genesiscz/utils/env");
+        const { CONFIG_VERSION } = await import("@genesiscz/utils/ai/config/schema");
+        const { AccountExcerptRanker } = await import("../engine/authoring/AccountExcerptRanker");
+        const { ExcerptTrial } = await import("../engine/authoring/ExcerptRanker");
+        const isolated = mkdtempSync(join(tmpdir(), "rank-account-"));
+        const config = join(isolated, ".genesis-tools", "ai");
+        mkdirSync(config, { recursive: true });
+        const account = {
+            id: "acc_synthetic",
+            name: "fixture",
+            provider: "openai",
+            enabled: true,
+            useEnvApiKey: false,
+            credentials: { apiKey: "fixture" },
+            billing: { mode: "metered" },
+        };
+        const target = {
+            accountId: account.id,
+            provider: account.provider,
+            modelId: "gpt-4o-mini",
+            endpoint: "https://api.openai.com/v1/chat/completions",
+        };
+        const ref = `@account/${account.id}:${target.modelId}`;
+        const configure = (aliases: Record<string, string>) =>
+            writeFileSync(
+                join(config, "config.json"),
+                SafeJSON.stringify({ version: CONFIG_VERSION, defaults: {}, accounts: [account], models: { aliases } })
+            );
+        configure({});
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: isolated }, async () => {
+            const baseline = buildAutomaticPolished(input);
+            const bodies: string[] = [];
+            const attempts: string[] = [];
+            const aborts: AbortSignal[] = [];
+            let allowed = true;
+            const compare = async (result: string, route = target, controller = new AbortController()) => {
+                const ranker = new AccountExcerptRanker({
+                    target: route,
+                    language: "en",
+                    approved: () => allowed,
+                    exchange: async (req) => {
+                        attempts.push(req.url);
+                        aborts.push(req.signal);
+                        bodies.push(await req.text());
+                        if (result === "revoke") {
+                            allowed = false;
+                        }
+                        if (result === "abort") {
+                            controller.abort();
+                            req.signal.throwIfAborted();
+                        }
+                        if (result === "error") {
+                            return new Response("outage", { status: 503 });
+                        }
+                        return Response.json({
+                            id: "chat-fixture",
+                            created: 1,
+                            object: "chat.completion",
+                            model: target.modelId,
+                            choices: [
+                                { index: 0, message: { role: "assistant", content: result }, finish_reason: "stop" },
+                            ],
+                            usage: { prompt_tokens: 4, completion_tokens: 1, total_tokens: 5 },
+                        });
+                    },
+                });
+                return new ExcerptTrial(ranker).compare(input, controller.signal);
+            };
+            allowed = false;
+            expect((await compare("[0]")).status).toBe("fallback");
+            allowed = true;
+            configure({ [ref]: "@account/acc_synthetic:gpt-4o" });
+            expect((await compare("[0]")).status).toBe("fallback");
+            configure({});
+            expect((await compare("[0]", { ...target, provider: "ai-proxy" })).status).toBe("fallback");
+            expect((await compare("[0]", { ...target, endpoint: "https://other.invalid/chat" })).status).toBe(
+                "fallback"
+            );
+            expect(attempts).toEqual([]);
+            const result = await compare("[0]");
+            expect(result).toMatchObject({ status: "compared", selected: ["p1"] });
+            expect(attempts).toEqual([target.endpoint]);
+            const sent = SafeJSON.parse(bodies[0]!, { strict: true });
+            expect(sent.tools).toBeUndefined();
+            expect(sent.max_tokens).toBe(256);
+            expect(sent.messages).toHaveLength(2);
+            expect(bodies[0]).not.toContain("warehouse-v1");
+            expect(bodies[0]).not.toContain("Alice Example");
+            for (const bad of ["[0,0]", "[99]", "[0] notes", "error", "revoke"]) {
+                const prior = attempts.length;
+                expect((await compare(bad)).status).toBe("fallback");
+                expect(attempts).toHaveLength(prior + 1);
+            }
+            allowed = true;
+            expect((await compare("abort")).status).toBe("fallback");
+            expect(aborts.at(-1)?.aborted).toBeTrue();
+            expect(buildAutomaticPolished(input)).toEqual(baseline);
+        });
+    });
+    test("the worker rejects oversized excerpt totals even for a request with matching bytes and hash", async () => {
+        const { validateJob, digest, encode } = await import("../compute/contract");
+        const submit = (count: number) => {
+            const body = encode({
+                candidates: Array.from({ length: count }, (_, key) => ({ key, excerpt: "ø".repeat(240) })),
+            });
+            return validateJob({
+                body,
+                submission: {
+                    v: 1,
+                    profile: "rank-v1",
+                    createdMs: Date.now(),
+                    intent: crypto.randomUUID(),
+                    spec: { kind: "select", format: "json", choices: count },
+                    sha256: digest(body),
+                    bytes: body.byteLength,
+                },
+            });
+        };
+        expect(submit(5)).toBeTrue();
+        expect(submit(6)).toBeFalse();
+    });
+
     test("the optional selector can rank only the offered excerpts, with one disposable synthetic binding", async () => {
         const { selectionWorker, excerptBinding } = await import("../compute/selection");
         const { localCompute } = await import("../compute/local");
