@@ -23,12 +23,13 @@ function escapeHtml(value: string): string {
  * own, because no paste target knows the callout syntax. A callout without a title shows its kind.
  */
 export function calloutsAsQuotes(markdown: string): string {
-    return mapOutsideCode(markdown, (prose) =>
+    return mapOutsideCode(markdown, (prose, { endsLine }) =>
         prose.replace(CALLOUT_RE, (_match, quote: string, kind: string, _gap: string, title: string, tail: string) => {
             const label = title || kind.charAt(0).toUpperCase() + kind.slice(1);
 
-            // Text after the title fragment (trailing space) means inline code follows, so no line break there.
-            return tail ? `${quote}**${label}**${tail}` : `${quote}**${label}**\n${quote.trimEnd()}`;
+            // A title fragment that stops before inline code keeps that code on its line; one that ends the line
+            // (trailing spaces included) gets the body on a line of its own.
+            return endsLine ? `${quote}**${label}**\n${quote.trimEnd()}` : `${quote}**${label}**${tail}`;
         })
     );
 }
@@ -61,6 +62,52 @@ function styleTables(html: string, profile: RichProfile): string {
 
 function isInlineBlock(token: Token): token is Tokens.Text | Tokens.Paragraph {
     return token.type === "text" || token.type === "paragraph";
+}
+
+function isList(token: Token): token is Tokens.List {
+    return token.type === "list";
+}
+
+/**
+ * Splits a list item's blocks at its first code block, also one inside a nested list, so the code can leave every
+ * list around it. The blocks before stay in the item (a nested list keeps the items before the code); the code and
+ * everything after it come out in order, the rest of a nested list as a list of its own.
+ */
+function splitAtCode(tokens: Token[]): { inside: Token[]; after: Token[] } {
+    for (let index = 0; index < tokens.length; index++) {
+        const token = tokens[index];
+
+        if (token.type === "code") {
+            return { inside: tokens.slice(0, index), after: tokens.slice(index) };
+        }
+
+        if (!isList(token)) {
+            continue;
+        }
+
+        for (let at = 0; at < token.items.length; at++) {
+            const split = splitAtCode(token.items[at].tokens);
+
+            if (split.after.length === 0) {
+                continue;
+            }
+
+            const head = [
+                ...token.items.slice(0, at),
+                ...(split.inside.length > 0 ? [{ ...token.items[at], tokens: split.inside }] : []),
+            ];
+            const rest = token.items.slice(at + 1);
+            const first = token.start === "" ? 1 : token.start;
+            const tail: Tokens.List = { ...token, items: rest, start: token.ordered ? first + at + 1 : token.start };
+
+            return {
+                inside: [...tokens.slice(0, index), ...(head.length > 0 ? [{ ...token, items: head }] : [])],
+                after: [...split.after, ...(rest.length > 0 ? [tail] : []), ...tokens.slice(index + 1)],
+            };
+        }
+    }
+
+    return { inside: tokens, after: [] };
 }
 
 function richRenderer(profile: RichProfile): RendererObject {
@@ -121,9 +168,9 @@ function richRenderer(profile: RichProfile): RendererObject {
             let open = false;
 
             token.items.forEach((item, index) => {
-                const cut = rewrites.codeOutOfLists ? item.tokens.findIndex((block) => block.type === "code") : -1;
-                const inside = cut === -1 ? item.tokens : item.tokens.slice(0, cut);
-                const after = cut === -1 ? [] : item.tokens.slice(cut);
+                const { inside, after } = rewrites.codeOutOfLists
+                    ? splitAtCode(item.tokens)
+                    : { inside: item.tokens, after: [] };
 
                 if (numbersAsText) {
                     const content = inside.filter((block) => block.type !== "checkbox" && block.type !== "space");
@@ -131,7 +178,11 @@ function richRenderer(profile: RichProfile): RendererObject {
                     const box = item.task ? (item.checked ? "☑ " : "☐ ") : "";
 
                     if (lead && isInlineBlock(lead)) {
-                        html += `<p>${first + index}. ${box}${inline(lead)}</p>\n${blocks(content.slice(1))}`;
+                        // A loose task item keeps its checkbox inside its first paragraph; the box above replaces it.
+                        const text = lead.tokens
+                            ? { ...lead, tokens: lead.tokens.filter((inner) => inner.type !== "checkbox") }
+                            : lead;
+                        html += `<p>${first + index}. ${box}${inline(text)}</p>\n${blocks(content.slice(1))}`;
                     } else {
                         html += `<p>${first + index}. ${box}</p>\n${blocks(content)}`;
                     }

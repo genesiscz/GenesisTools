@@ -47,7 +47,8 @@ export function listHeadings(markdown: string): MarkdownHeading[] {
 
 /** The markdown without its frontmatter, cut to one section and without the excluded ones. */
 export function cutSections(markdown: string, cut: SectionCut = {}): string {
-    let tokens = lex(markdown);
+    const all = lex(markdown);
+    let tokens = all;
 
     if (cut.section) {
         const at = findHeading(tokens, cut.section, markdown);
@@ -59,10 +60,33 @@ export function cutSections(markdown: string, cut: SectionCut = {}): string {
         tokens = [...tokens.slice(0, at), ...tokens.slice(sectionEnd(tokens, at))];
     }
 
-    return `${tokens
+    // Only blank lines go at the edges: the first line's indent can make it a code block.
+    const body = tokens
         .map((token) => token.raw)
         .join("")
-        .trim()}\n`;
+        .replace(/^(?:[ \t]*\r?\n)+/, "")
+        .trimEnd();
+    // A reference link or image resolves through a definition anywhere in the document, so the ones the kept text
+    // uses come along, after it.
+    const definitions = all.filter(
+        (token) => isDefinition(token) && !tokens.includes(token) && mentions(body, token.tag)
+    );
+
+    if (definitions.length === 0) {
+        return `${body}\n`;
+    }
+
+    return `${body}\n\n${definitions.map((token) => token.raw.trim()).join("\n")}\n`;
+}
+
+function isDefinition(token: Token): token is Tokens.Def {
+    return token.type === "def";
+}
+
+/** Whether markdown names a reference label as `[label]`, matched as marked matches labels: case and spacing aside. */
+function mentions(markdown: string, label: string): boolean {
+    const normal = (text: string) => text.toLowerCase().replace(/\s+/g, " ");
+    return normal(markdown).includes(`[${normal(label)}]`);
 }
 
 function lex(markdown: string): Token[] {
