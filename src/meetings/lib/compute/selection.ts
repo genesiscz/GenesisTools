@@ -42,21 +42,25 @@ export function selectionWorker({ profile, approved, open }: Options): WorkerBin
             const { candidates } = choices.parse(parse(body));
             signal.throwIfAborted();
             const selector = await open(signal);
+            let selected: number[];
             try {
                 if (!approved() || selector.id !== profile.id) {
                     return fail("unavailable");
                 }
                 signal.throwIfAborted();
-                const selected = keys.safeParse(
+                const response = keys.safeParse(
                     await selector.choose({ candidates, signal, maxOutputTokens: 256, retries: 0 })
                 );
-                if (!approved() || !selected.success) {
+                if (!approved() || !response.success) {
                     return fail("invalid");
                 }
-                return { kind: "select", keys: selected.data };
+                selected = response.data;
             } finally {
                 await selector.dispose();
             }
+
+            signal.throwIfAborted();
+            return approved() ? { kind: "select", keys: selected } : fail("unavailable");
         },
     };
 }
