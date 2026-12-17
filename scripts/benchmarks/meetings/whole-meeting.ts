@@ -300,6 +300,10 @@ export async function replayWhole(scratch: string, mode: ModeName) {
             assert.equal(sha256File(result.document.path), result.document.digest);
             documentBytes = statSync(result.document.path).size;
             actions = publishedActions(readFileSync(result.document.path, "utf8"));
+            // This run starts with no human corrections. A raw provider name or
+            // automatic prediction must never make that person own a commitment.
+            assert.equal(actions.count, actions.unassigned, "Unconfirmed action owner");
+            assert.equal(actions.headings, source.transcript.length, "Published transcript lost a line");
         }
         assert.deepEqual(await finishMeeting(params, { store }), result);
     } else {

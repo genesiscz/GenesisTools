@@ -27,7 +27,7 @@ import { errorText } from "./shared";
 import { localCompletionSource } from "./sources";
 import { applySuggestionChanges, StaleSuggestionError, SUGGEST_RULES, type SuggestChanges } from "./suggest";
 import { previewForFinish } from "./suggest-run";
-import { correctedTranscriptRead } from "./window-reads";
+import { correctTranscript } from "./transcript-corrections";
 
 type Request = FinishParams & Pick<FinishResult, "mode">;
 
@@ -337,12 +337,23 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             count ? [`Review deferred ${count} ${count === 1 ? "target" : "targets"} (${reason}).`] : []
         );
         const corrections = automaticCorrectionRecord(proposed);
-        const { applied } = await correctedTranscriptRead({
-            store,
-            record: corrections.record,
-            opened: source.opened,
+        // Use the reader's real speaker thresholds, but never let a proposed
+        // replacement, removal or join change the words of a cited passage.
+        const applied = correctTranscript({
+            record: {
+                ...corrections.record,
+                items: corrections.record.items.filter(
+                    (item) =>
+                        item.status === "confirmed" ||
+                        item.kind === "speaker-range" ||
+                        (item.kind === "question" && item.about === "speaker")
+                ),
+            },
+            transcript: source.meeting.transcript,
+            config: source.config,
+            merges: source.opened.peopleMerges,
             format: "json",
-            flags: { withSuggested: false },
+            withSuggested: true,
         });
 
         // Screen text is a lead only. Do not copy it into a claim, user

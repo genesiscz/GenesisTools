@@ -617,7 +617,7 @@ export function renderAutomaticPolished(options: {
     if (passages.length === 0) {
         lines.push(unavailable ? "Transcript evidence is unavailable." : "The source contains no transcript lines.");
     }
-    for (const { citation, speaker, text } of passages) {
+    for (const { citation, speaker, text, supported } of passages) {
         const url = citation.startSec === null ? null : playLink?.(citation.startSec);
         const playback =
             url && /^(?:https?|genesis-tools):\/\//i.test(url)
@@ -625,7 +625,7 @@ export function renderAutomaticPolished(options: {
                 : "";
         lines.push(
             `<a id="transcript-line-${citation.line}"></a>`,
-            `**${automaticText(speaker)}** · ${automaticReference(citation, false)}${playback}`,
+            `**${automaticText(speaker)}**${supported ? " · automatic" : ""} · ${automaticReference(citation, false)}${playback}`,
             "",
             escapeInline(text),
             ""
