@@ -2,13 +2,15 @@
  * Claude's 'activeSince': the live-session registry ('<claude home>/sessions/<pid>.json') names each running
  * session's id, working folder, status and last update. A session counts when it is busy now or changed its entry at
  * or after 'since', and its process is alive; a parked entry (its conversation moved to a background job under a new
- * id) is frozen and never counts. Hook path: no logger, a file it cannot read is skipped.
+ * id) is frozen and never counts. A file it cannot read is skipped; a failure other than a missing file is logged.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import { nativeHomePath } from "@genesiscz/utils/providers/session-paths";
+import { isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
 import type { ActiveSession, ActiveSessionsRead } from "../types";
 
 function field(entry: Record<string, unknown>, key: string): string | null {
@@ -24,8 +26,12 @@ export function claudeActiveSince(
 
     try {
         names = readdirSync(dir);
-    } catch {
-        // No registry folder: no Claude session runs on this machine.
+    } catch (err) {
+        // No registry folder: no Claude session runs on this machine. Any other failure hides sessions, so it is logged.
+        if (!isMissingFileError(err)) {
+            logger.debug({ err, dir }, "[active] the Claude session registry is not readable");
+        }
+
         return { supported: true, sessions: [] };
     }
 
@@ -40,8 +46,12 @@ export function claudeActiveSince(
 
         try {
             entry = SafeJSON.parse(readFileSync(join(dir, name), "utf8"), { strict: true });
-        } catch {
+        } catch (err) {
             // The process exited between the listing and the read, or is writing its entry now.
+            if (!isMissingFileError(err)) {
+                logger.debug({ err, path: join(dir, name) }, "[active] a Claude session entry is not readable");
+            }
+
             continue;
         }
 

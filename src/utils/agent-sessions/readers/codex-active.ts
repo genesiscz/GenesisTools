@@ -3,13 +3,15 @@
  * and every turn appends to it, so a rollout written at or after 'since' is a thread at work. Its first record
  * ('session_meta') names the thread id and its working folder. A thread can run for days, so the folders of the last
  * 'LOOKBACK_DAYS' days are listed; one 'stat' per rollout there, and a head read only for the active ones.
- * Hook path: no logger, a file it cannot read is skipped.
+ * A file it cannot read is skipped; a failure other than a missing file is logged.
  */
 import { Database } from "bun:sqlite";
 import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { codexHomesWithLegacy } from "@genesiscz/utils/providers/session-paths";
+import { isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
 import type { ActiveSession, ActiveSessionsRead } from "../types";
 
 const LOOKBACK_DAYS = 7;
@@ -58,8 +60,12 @@ function headOf(path: string): { id: string; cwd: string } | null {
         }
 
         return { id: payload.id, cwd: payload.cwd };
-    } catch {
+    } catch (err) {
         // A head cut mid-record (a first record over HEAD_BYTES) or a file that went away: no folder to report.
+        if (!isMissingFileError(err)) {
+            logger.debug({ err, path }, "[active] a Codex rollout head is not readable");
+        }
+
         return null;
     } finally {
         if (fd !== undefined) {
@@ -74,8 +80,12 @@ function stateDbOf(home: string): string | null {
 
     try {
         names = readdirSync(home);
-    } catch {
+    } catch (err) {
         // No such home on this Mac.
+        if (!isMissingFileError(err)) {
+            logger.debug({ err, home }, "[active] a Codex home is not readable");
+        }
+
         return null;
     }
 
@@ -109,8 +119,10 @@ function fromStateDb(path: string, since: number): ActiveSession[] | null {
             const at = row.at ?? row.updated * 1000;
             return at >= since ? [{ sessionId: row.id, cwd: row.cwd, at }] : [];
         });
-    } catch {
+    } catch (err) {
         // An older layout without these columns, or a database the app holds locked: the folder scan answers.
+        logger.debug({ err, path }, "[active] the Codex thread database is not readable; the folders answer");
+
         return null;
     } finally {
         db?.close();
@@ -145,8 +157,12 @@ export function codexActiveSince(
 
             try {
                 names = readdirSync(folder);
-            } catch {
+            } catch (err) {
                 // No thread started on that day in this home.
+                if (!isMissingFileError(err)) {
+                    logger.debug({ err, folder }, "[active] a Codex day folder is not readable");
+                }
+
                 continue;
             }
 
@@ -160,8 +176,12 @@ export function codexActiveSince(
 
                 try {
                     mtime = statSync(path).mtimeMs;
-                } catch {
+                } catch (err) {
                     // Archived or removed between the listing and the stat.
+                    if (!isMissingFileError(err)) {
+                        logger.debug({ err, path }, "[active] a Codex rollout is not readable");
+                    }
+
                     continue;
                 }
 

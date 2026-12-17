@@ -890,3 +890,21 @@ test("a task delegated through T3 is the chat's first prompt without T3's label"
 
     expect((await readGrokMetadata(source)).metadata?.firstPrompt).toBe(GROK_LAST_PROMPT.firstPrompt);
 });
+
+test("activeSince names a Grok session whose folder name encodes a Windows path", () => {
+    const root = mkdtempSync(join(tmpdir(), "gt-grok-active-win-"));
+    const since = Date.parse("2026-12-16T20:00:00Z");
+    const windows = "C:\\proj";
+    const dir = join(root, encodeURIComponent(windows), "win");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "updates.jsonl"), "{}\n");
+    utimesSync(join(dir, "updates.jsonl"), (since + 5_000) / 1000, (since + 5_000) / 1000);
+    // A folder whose name is no path is not a session folder.
+    mkdirSync(join(root, "notes", "x"), { recursive: true });
+    writeFileSync(join(root, "notes", "x", "updates.jsonl"), "{}\n");
+
+    const read = grokActiveSince(since, [root]);
+    expect(read.supported ? read.sessions.map((entry) => [entry.sessionId, entry.cwd]) : read).toEqual([
+        ["win", windows],
+    ]);
+});
