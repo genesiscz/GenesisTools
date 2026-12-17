@@ -7,7 +7,8 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { isObject } from "@genesiscz/utils/object";
 import { transcriptAround } from "./around";
-import { allTranscriptTurns, transcriptEnvelope } from "./load";
+import * as load from "./load";
+import { allTranscriptTurns, FULL_PARSE_MAX_BYTES, transcriptEnvelope } from "./load";
 import type { ResolvedTranscript } from "./resolve";
 import { searchTranscript } from "./search";
 import { indexedClaudeEnvelope, indexedTurnPages, indexedTurnsWithin, turnIndexFor } from "./turn-index";
@@ -266,6 +267,28 @@ describe("a build in pages", () => {
         await expectSameAsFullParse(resolved, dir);
     });
 
+    test("a line longer than the budget is scanned across calls, so the build still moves on", async () => {
+        const { resolved, dir, file } = setup(
+            conversation(3) + user(`long prompt ${"x".repeat(20_000)}`) + conversation(3, "more ")
+        );
+        const whole = turnIndexFor(file, { minBytes: 0, dir: `${dir}-whole`, budget: UNLIMITED });
+
+        // Each call reads 1 KiB in pages of 256 bytes: the scan of the long line goes on from where the last call stopped.
+        const step = { minBytes: 0, dir, pageBytes: 256, budget: { ms: 60_000, bytes: 1024 } };
+        let calls = 1;
+        let index = turnIndexFor(file, step);
+        while (!index && calls < 200) {
+            calls += 1;
+            index = turnIndexFor(file, step);
+        }
+
+        expect(calls).toBeGreaterThan(20_000 / 1024);
+        expect(index?.lineScanned).toBeUndefined();
+        expect(index?.turnOffsets).toEqual(whole?.turnOffsets ?? []);
+        expect(index?.totals).toEqual(whole?.totals ?? { modelCalls: 0 });
+        await expectSameAsFullParse(resolved, dir);
+    });
+
     test("an append extends the index from its saved end, never from byte 0", async () => {
         const { resolved, dir, file } = setup(conversation(200));
         expect(turnIndexFor(file, { minBytes: 0, dir, budget: UNLIMITED })).not.toBeNull();
@@ -420,6 +443,32 @@ describe("searchTranscript", () => {
             expect(debug.mock.calls.some((call) => call[1] === "transcript search via turn index pages")).toBe(true);
         } finally {
             debug.mockRestore();
+        }
+    });
+
+    test("a session too large to parse whole says why it was not searched", async () => {
+        const { resolved, dir } = setup(content());
+        const size = spyOn(load, "transcriptByteSize").mockReturnValue(FULL_PARSE_MAX_BYTES);
+        try {
+            // One small page per call leaves the index unfinished.
+            const building = { minBytes: 0, dir, pageBytes: 64, budget: { ms: 60_000, bytes: 1 } };
+            expect((await searchTranscript(resolved, { query: "answer" }, building)).incomplete).toBe("index-building");
+            expect((await searchTranscript(resolved, { query: "ť" }, building)).incomplete).toBe("index-building");
+
+            const finished = { minBytes: 0, dir };
+            expect(await searchTranscript(resolved, { query: "answer" }, finished)).not.toHaveProperty("incomplete");
+            // The first turn's offset no longer points at its line.
+            const indexFile = join(dir, readdirSync(dir)[0] ?? "");
+            const saved: unknown = SafeJSON.parse(readFileSync(indexFile, "utf8"), { strict: true });
+            if (!isObject(saved) || !Array.isArray(saved.turnOffsets)) {
+                throw new Error("expected a saved turn index");
+            }
+            saved.turnOffsets[0] += 1;
+            writeFileSync(indexFile, SafeJSON.stringify(saved, { strict: true }));
+            expect((await searchTranscript(resolved, { query: "prompt" }, finished)).incomplete).toBe("index-mismatch");
+            expect((await searchTranscript(resolved, { query: "ť" }, finished)).incomplete).toBe("index-mismatch");
+        } finally {
+            size.mockRestore();
         }
     });
 
