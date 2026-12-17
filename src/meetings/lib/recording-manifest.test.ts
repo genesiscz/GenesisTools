@@ -380,8 +380,8 @@ describe("the frame index and the OCR worker (two phases)", () => {
         }
     });
 
-    it("waits out an OCR outage on the same frame, says so once and again on recovery, and writes no failed row", async () => {
-        for (const failureNotices of ["failing-and-recovered", "failing", "off"] as const) {
+    for (const failureNotices of ["failing-and-recovered", "failing", "off"] as const) {
+        it(`waits out an OCR outage on the same frame with notices ${failureNotices} and writes no failed row`, async () => {
             const meeting = await meetingWith([
                 { name: "f1-d1.jpg", at: "2026-11-11T14:00:01.000Z" },
                 { name: "f2-d1.jpg", at: "2026-11-11T14:00:02.000Z" },
@@ -429,8 +429,8 @@ describe("the frame index and the OCR worker (two phases)", () => {
                     off: [],
                 }[failureNotices]
             );
-        }
-    });
+        });
+    }
 
     it("gives a bad frame at most 3 rounds of reads, each after reads worked again, and a frame that reads on a later round gets its text", async () => {
         const meeting = await meetingWith([
