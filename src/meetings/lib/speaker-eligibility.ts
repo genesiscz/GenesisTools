@@ -1,4 +1,4 @@
-import { nameKey, type RoomDevice, rosterAccountKey } from "@genesiscz/utils/meetings/people";
+import { isRosterControl, nameKey, type RoomDevice, rosterAccountKey } from "@genesiscz/utils/meetings/people";
 import { mappedMicrophone, withoutEmptyRemoteSeats } from "@genesiscz/utils/meetings/room-people";
 import { type MeetingSeats, microphoneSide, type SeatSpan, seatSpan } from "@genesiscz/utils/meetings/seats";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
@@ -173,7 +173,7 @@ export function speakersFor(line: LineSpan, facts: SpeakerFacts): Eligibility {
     const speaking = speakingStateFor(facts);
     const shown = speaking.kind === "speaking" ? speaking.names : [];
     const mappings = new Map(facts.devices?.map((row) => [rosterAccountKey(row.account), row]));
-    const human = (name: string) => !mappings.has(rosterAccountKey(name));
+    const human = (name: string) => !isRosterControl(name) && !mappings.has(rosterAccountKey(name));
     const roomSeats = (seats?.room ?? []).filter((row) => human(seatSpan(row).name));
     const room = coverageByPerson(line, roomSeats);
     const remote = coverageByPerson(
@@ -251,7 +251,12 @@ export function speakersFor(line: LineSpan, facts: SpeakerFacts): Eligibility {
             const id = rosterAccountKey(name);
             if (!listedDevices.has(id)) {
                 listedDevices.add(id);
-                excluded.push({ person: name, reason: "Mapped room device account." });
+                excluded.push({
+                    person: name,
+                    reason: isRosterControl(name)
+                        ? "The platform reported a call control."
+                        : "Mapped room device account.",
+                });
             }
             continue;
         }
