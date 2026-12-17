@@ -24,6 +24,7 @@ import { identifiedDepartures, matchedCallVoices } from "./departure";
 import { type AttributionPolicy, tiedSpeakerRows } from "./engine/evidence/AttributionPolicy";
 import type { AttributionMode } from "./engine/evidence/attribution";
 import { labeledItems } from "./engine/evidence/label-proposals";
+import { OccupancyDraft } from "./engine/evidence/OccupancyDraft";
 import { ProposalReconciler } from "./engine/evidence/ProposalReconciler";
 import { supportForRecord } from "./engine/evidence/RecordingSupport";
 import { assignments } from "./engine/evidence/registry";
@@ -360,7 +361,11 @@ export interface SuggestInputs {
     retireTerms?: boolean;
 }
 
-function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy): SuggestChanges["review"] {
+function buildSuggestions(
+    options: SuggestInputs,
+    assignment: AttributionPolicy,
+    reserved: MeetingItem[]
+): SuggestChanges["review"] {
     const { record } = options;
     // A label item says the label tracks no one person in its stretch: the speaker rules see those lines unlabeled.
     const indicated: NewItem[] = options.rules.some((rule) => rule === "speakers" || rule === "evidence")
@@ -391,7 +396,7 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
         : [];
     // A stretch a person rejected (or any decision already made on it) is never manufactured again for this run.
     const ties = assignment.addressParts ? tiedSpeakerRows(options.meeting.transcript) : undefined;
-    const proposals = new ProposalReconciler(record.items, options.now, ties);
+    const proposals = new ProposalReconciler(record.items, options.now, ties, reserved);
     const prehistory = indicated.filter((item) => !proposals.has(item));
     const unlabeled = unlabeledView(
         options.meeting,
@@ -944,7 +949,12 @@ export function planSuggestions(
             unknownCandidate: inputs.termThresholds.unknownCandidate,
         });
     }
-    const review = buildSuggestions({ ...inputs, record: draft }, assignment);
+    const occupancy =
+        assignment.addressParts && inputs.rules.includes("speakers") && inputs.rules.includes("evidence")
+            ? new OccupancyDraft(draft)
+            : undefined;
+    const review = buildSuggestions({ ...inputs, record: draft }, assignment, source.items);
+    occupancy?.finish();
     return {
         ...(review ? { review } : {}),
         meeting: source.id,

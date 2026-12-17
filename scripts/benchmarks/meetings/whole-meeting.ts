@@ -30,6 +30,7 @@ import { localCompletionSource, sourceRefOf } from "../../../src/meetings/lib/so
 import { applySuggestionChanges, SUGGEST_RULES } from "../../../src/meetings/lib/suggest";
 import { previewSuggestions } from "../../../src/meetings/lib/suggest-run";
 import { observeCall } from "../../../src/meetings/lib/testing/behavior-driver";
+import { MICROPHONE_QUESTION } from "../../../src/meetings/lib/voice-readiness";
 import { readJson, writeReceipt } from "./regression-inputs";
 import { blindSourceRecord, priorHistory, replayLayout } from "./replay-source";
 import { observeSpeakers, publishedActions } from "./whole-observations";
@@ -175,7 +176,7 @@ async function exerciseContinuation(store: MeetingStore, meeting: string, packet
     };
 }
 
-export async function replayWhole(scratch: string, mode: ModeName) {
+export async function replayWhole(scratch: string, mode: ModeName, seatDrill = false) {
     const data = join(scratch, "case");
     const pin = manifest.parse(readJson(join(data, "manifest.json")));
     const input = sha256Json(pin);
@@ -286,6 +287,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     let status: string = "planned";
     let packet: number | undefined;
     let pending: FinishResult["packet"];
+    let originalDocument: FinishResult["document"];
     let documentBytes: number | undefined;
     let actions: ReturnType<typeof publishedActions> | undefined;
     let warnings: readonly string[];
@@ -330,6 +332,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
         } else {
             assert.ok(result.document && result.committed, "No local publication");
             assert.equal(sha256File(result.document.path), result.document.digest);
+            originalDocument = result.document;
             documentBytes = statSync(result.document.path).size;
             actions = publishedActions(readFileSync(result.document.path, "utf8"));
             // This run starts with no human corrections. A raw provider name or
@@ -376,6 +379,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     const proposedEdits = observed.lines.filter((l, i) => l.text !== initial.lines[i]?.text).length;
     assert.equal(sha256File(path), audio.sha256);
     const open = observed.questions.filter((q) => q.state === "suggested");
+    const occupancyQuestions = warnings.filter((w) => w.startsWith(MICROPHONE_QUESTION)).length;
     const count = (kind: string) => observed.lines.filter((l) => l.disposition === kind).length;
     const audit =
         packet === undefined ? await observeSpeakers({ opened, record, saved, observed, hearings }) : undefined;
@@ -383,6 +387,62 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     const usage = process.resourceUsage();
     const elapsedMs = performance.now() - start;
     const drill = pending && (await exerciseContinuation(reopened, id, pending));
+    async function checkOccupancy() {
+        assert.ok(mode === "automatic" && !history && !before.seats && occupancyQuestions === 1 && originalDocument);
+        const users = before.participants.filter((p) => p.self);
+        assert.equal(users.length, 1);
+        const { DecisionJournal } = await import("../../../src/meetings/lib/decision-journal");
+        const journal = new DecisionJournal({ store: reopened, ledger: () => {} });
+        const actor = { kind: "cli" as const };
+        const { entry } = await journal.apply({
+            meeting: id,
+            actor,
+            action: { kind: "set", seatsIfAbsent: true, seats: { room: [users[0]!.name], remote: [] } },
+        });
+        assert.ok(entry);
+        const again = async (reverted: boolean) => {
+            const next = await finishMeeting(
+                { ref: id, intent: crypto.randomUUID(), mode },
+                {
+                    store: reopened,
+                    capture: RecordingCapture.read(readJson(join(scratch, "turns.json"))),
+                }
+            );
+            assert.ok(next.document && next.committed);
+            assert.equal(sha256File(originalDocument!.path), originalDocument!.digest);
+            const view = await observeCall({ store: reopened, record: reopened.read(id)!, linked });
+            assert.equal(view.library, initial.library);
+            assert.deepEqual(
+                view.receipts.map(({ action, undo, items }) => [action, undo, items]),
+                reverted
+                    ? [
+                          ["set", null, []],
+                          ["revert", 0, []],
+                      ]
+                    : [["set", null, []]]
+            );
+            const claims = publishedActions(readFileSync(next.document.path, "utf8"));
+            assert.equal(claims.count, claims.unassigned);
+            return {
+                supported: view.lines.filter((l) => l.disposition === "supported").length,
+                questions: view.questions.filter((q) => q.state === "suggested").length,
+                setup: next.reasons.filter((r) => r.startsWith(MICROPHONE_QUESTION)).length,
+                projection: sha256Json(view.lines.map((l) => [l.disposition, l.name])),
+            };
+        };
+        const solo = await again(false);
+        assert.equal(solo.setup, 0);
+        await journal.revert({ meeting: id, actor, token: entry.token });
+        assert.equal(reopened.read(id)?.seats, undefined);
+        const undone = await again(true);
+        assert.equal(undone.setup, 1);
+        const original = sha256Json(observed.lines.map((l) => [l.disposition, l.name]));
+        assert.equal(undone.projection, original, "Undo changed labels after planning");
+        assert.equal(undone.questions, open.length, "Undo changed the number of open questions");
+        assert.equal(sha256File(path), pin.files["recording.ogg"]);
+        return { solo, undone, original };
+    }
+    const seatRehearsal = seatDrill ? await checkOccupancy() : undefined;
     if (drill) {
         const after = await observeCall({ store: reopened, record: reopened.read(id)!, linked });
         assert.equal(after.library, initial.library);
@@ -391,6 +451,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     }
     return {
         ...(drill ? { drill } : {}),
+        ...(seatRehearsal ? { seatRehearsal } : {}),
         version: 1,
         observations,
         rosterSize: record.participants.length,
@@ -418,7 +479,8 @@ export async function replayWhole(scratch: string, mode: ModeName) {
         ...(packet === undefined
             ? {
                   openQuestions: open.length,
-                  perHour: (open.length * 3600) / seconds,
+                  occupancyQuestions,
+                  perHour: ((open.length + occupancyQuestions) * 3600) / seconds,
                   targets: new Set(open.flatMap((q) => q.targets)).size,
                   supported: count("supported"),
                   confirmed: count("confirmed"),

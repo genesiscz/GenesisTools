@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { MeetingItem } from "@genesiscz/utils/meetings/record";
-import { MeetingStore, meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
@@ -632,6 +632,82 @@ test("automatic requests measured recording turns even without a voice library, 
     expect(legacy.warnings.some((w) => w.startsWith("Recording analysis unavailable"))).toBe(false);
     expect(automatic.warnings.some((w) => w.startsWith("Recording analysis unavailable"))).toBe(true);
     expect(store.read(record.id)).toEqual(record);
+});
+
+test("automatic re-plans its own unresolved suggestions after a seat answer and Undo without accumulating copies", async () => {
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { makeCall } = await import("./testing/scenarios");
+    const { meeting, record: saved } = await makeCall({ scenario: ordinary });
+    const now = saved.start;
+    const person = saved.participants[0]!.name;
+    const rows = Array.from({ length: 14 }, (_, index) => ({
+        index,
+        label: "Voice",
+        startSec: index * 6,
+        endSec: index * 6 + 4,
+        text: "The service has a daily limit.",
+        micShare: 1,
+        energyMicRaw: 0.99,
+        energyMic: 0.99,
+        echoOfCall: 0,
+        speaking: {},
+    }));
+    const transcript = rows.map(({ startSec, endSec, text, label }) => ({ speaker: label, startSec, endSec, text }));
+    const engine = MeetingEngine.named("automatic");
+    const run = (source: MeetingRecord, seated: boolean) => {
+        const record = structuredClone(source);
+        record.seats = seated ? { room: [person], remote: [] } : undefined;
+        const changes = engine.plan({
+            record,
+            meeting: { ...meeting, participants: record.participants, transcript },
+            measuredLines: rows,
+            evidence: {
+                speaking: [],
+                segments: rows.map((r) => ({ channel: "mic" as const, startSec: r.startSec, endSec: r.endSec })),
+                files: [],
+                selfName: person,
+            },
+            labels: seated
+                ? rows.map((r) => ({
+                      index: r.index,
+                      labeler: "seat" as const,
+                      reason: "seat-of-one" as const,
+                      seat: "mic" as const,
+                      score: 0.95,
+                      person,
+                  }))
+                : [],
+            rules: ["speakers", "evidence"],
+            now,
+            sourceWords: [],
+            questionBudget: 5,
+            dictionary: { abbrExpansion: "every", entries: [] },
+        });
+        applySuggestionChanges(record, changes);
+        return record;
+    };
+    const pending = (record: MeetingRecord) => record.items.filter((item) => item.status === "suggested");
+    const counts = (record: MeetingRecord) =>
+        pending(record).map((item) => [
+            item.kind,
+            "fromSec" in item && item.fromSec,
+            item.kind === "speaker-range" && item.speaker,
+        ]);
+    const no = run(saved, false);
+    const yes = run(no, true);
+    expect(counts(yes)).toEqual(counts(run(saved, true)));
+    expect(counts(no)).not.toEqual(counts(yes));
+    const undone = run(yes, false);
+    expect(counts(undone)).toEqual(counts(no));
+    expect(new Set(undone.items.map((row) => row.id)).size).toBe(undone.items.length);
+    const twice = run(run(undone, true), false);
+    expect(twice.items).toHaveLength(undone.items.length);
+    expect(counts(twice)).toEqual(counts(no));
+    const corrected = structuredClone(no);
+    const row = corrected.items.find((item) => item.kind === "speaker-range")!;
+    row.status = "confirmed";
+    row.decision = { token: "kept", previous: { status: "suggested" }, actor: { kind: "listen" } };
+    expect(run(corrected, true).items.find((item) => item.id === row.id)).toEqual(row);
 });
 
 test("automatic recognizes current call activity without a recorder account and marks a carried name as a guess", async () => {
