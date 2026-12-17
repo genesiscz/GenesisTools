@@ -12,6 +12,7 @@ import { transcriptEnvelope, transcriptParser, transcriptSnapshot, transcriptTai
 import { readRecordsAppendOnly } from "./record-cache";
 import type { ResolvedTranscript } from "./resolve";
 import { foldTurnsAppendOnly } from "./turn-fold-cache";
+import * as turnIndex from "./turn-index";
 
 function fixtureRoot(): string {
     return mkdtempSync(join(tmpdir(), "gt-load-"));
@@ -206,6 +207,34 @@ describe("transcriptEnvelope", () => {
             expect(await transcriptTailEnvelope(resolved, 0, { ...windows, since: start })).toBeNull();
         } finally {
             window.mockRestore();
+        }
+    });
+
+    test("a read that skips the turn index never asks for one", async () => {
+        const file = join(fixtureRoot(), "skip.jsonl");
+        const line = SafeJSON.stringify({
+            type: "response_item",
+            timestamp: "2026-09-01T10:00:00.000Z",
+            payload: { type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] },
+        });
+        writeFileSync(file, `${line}\n`);
+        const resolved: ResolvedTranscript = {
+            provider: "codex",
+            source: "native",
+            sessionId: "fixture",
+            filePath: file,
+        };
+        const index = spyOn(turnIndex, "indexedClaudeEnvelope");
+
+        try {
+            const read = await transcriptEnvelope(resolved, { limit: 2 }, { skipTurnIndex: true });
+            expect(read.turns.map((turn) => turn.text)).toEqual(["hi"]);
+            expect(index).not.toHaveBeenCalled();
+
+            await transcriptEnvelope(resolved, { limit: 2 });
+            expect(index).toHaveBeenCalledTimes(1);
+        } finally {
+            index.mockRestore();
         }
     });
 
