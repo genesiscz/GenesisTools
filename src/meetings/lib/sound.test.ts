@@ -1662,3 +1662,28 @@ test("synthetic excerpt selection releases its binding on error, cancellation an
         expect("fault" in result).toBe(stage !== "ok");
     }
 });
+
+test.skipIf(!Bun.which("ffmpeg"))(
+    "whole-channel decoding keeps the physical side, refuses excess duration and preserves the short-window cap",
+    async () => {
+        const { writePcm16, noise, DECODE_RATE } = await import("./testing/signals");
+        const files = new TemporaryArtifacts({ prefix: "recording-channel", maxFiles: 1 });
+        try {
+            const path = files.allocate("wav");
+            const frames = DECODE_RATE * 2;
+            await writePcm16(path, [noise(frames, 23), new Float32Array(frames)]);
+            const left = await converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 2 });
+            const right = await converter.toFloat32AudioTrack(path, { channel: 1, maxSec: 2 });
+            expect(left.length).toBe(frames);
+            expect(right.length).toBe(frames);
+            expect(left.some((value) => value !== 0)).toBe(true);
+            expect(right.every((value) => value === 0)).toBe(true);
+            await expect(converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 1 })).rejects.toThrow("budget");
+            await expect(converter.toFloat32AudioWindow(path, { channel: 0, fromSec: 0, toSec: 61 })).rejects.toThrow(
+                "60 seconds"
+            );
+        } finally {
+            files.dispose();
+        }
+    }
+);
