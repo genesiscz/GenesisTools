@@ -1230,10 +1230,12 @@ describe("the tracker connector", () => {
         expect(remoteOf({ id: 3002, status: "todo" }, "3002", settings).state).toBe("open");
     });
 
-    test("the connector's check opens the MCP way read-only, and a pass opens it to persist", async () => {
+    test("the connector's check opens the MCP way read-only and as a diagnostic, and a pass opens it to persist", async () => {
         const persisted: (boolean | undefined)[] = [];
+        const diagnostic: (boolean | undefined)[] = [];
         const transport = mcpTransportWith(async (fn, options) => {
             persisted.push(options?.persist);
+            diagnostic.push(options?.diagnostic);
             const kit = { call: async () => ({ content: [{ type: "text", text: "{}" }] }) };
             return fn(kit as unknown as Parameters<typeof fn>[0]);
         });
@@ -1242,6 +1244,28 @@ describe("the tracker connector", () => {
         await transport.open({ server: "desk" }, { timeoutMs: 1_000, readOnly: true }, pass);
         await transport.open({ server: "desk" }, { timeoutMs: 1_000 }, pass);
         expect(persisted).toEqual([false, true]);
+        // The diagnostic header keeps the gateway from refreshing (and so spending) a stored login during the check.
+        expect(diagnostic).toEqual([true, false]);
+    });
+
+    test("a rate limit on the last allowed attempt still makes the next call wait out the server's delay", async () => {
+        const at: number[] = [];
+        const call = pacedCall(
+            async () => {
+                at.push(Date.now());
+
+                if (at.length === 1) {
+                    throw new Error("rate_limited Retry-After: 0.06");
+                }
+
+                return { content: [{ type: "text", text: "{}" }] };
+            },
+            { maxAttempts: 1, deadlineMs: 5_000, baseMs: 1, maxMs: 1 }
+        );
+        // One attempt only: the refusal goes back at once, but its 60 ms wait is kept.
+        await expect(call("tracker", "update", {})).rejects.toThrow("Retry-After: 0.06");
+        expect(await call("tracker", "update", {})).toEqual({ content: [{ type: "text", text: "{}" }] });
+        expect(at[1] - at[0]).toBeGreaterThanOrEqual(50);
     });
 
     test("a paced call defers a server delay beyond its operation deadline", async () => {

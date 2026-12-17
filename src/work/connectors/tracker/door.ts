@@ -90,6 +90,17 @@ export function paced<A extends unknown[], R>(
             await Bun.sleep(wait);
         }
 
+        // Every rate-limit refusal keeps its wait, the last allowed attempt's too: `retry` gives up on that one before
+        // it asks `shouldRetry`, and the next call must still wait out what the server named.
+        const coolDown = (error: unknown): void => {
+            const message = messageOf(error);
+
+            if (RATE_LIMITED.test(message)) {
+                const next = rateLimitPause(message, pace, { baseMs, maxMs });
+                pace = Math.min(next, maxMs);
+                coolUntil = Date.now() + next;
+            }
+        };
         const result = await retry(
             async () => {
                 // Checked right before the call, not once per item: a pacing delay or a slow call before it may have
@@ -98,26 +109,30 @@ export function paced<A extends unknown[], R>(
                     throw new Error("the sync lease was lost; the next pass pushes it");
                 }
 
-                const answer = await call(...args);
+                let answer: R;
+
+                try {
+                    answer = await call(...args);
+                } catch (error) {
+                    coolDown(error);
+                    throw error;
+                }
+
                 const refusal = refusalOf(answer);
 
                 if (refusal !== undefined && RATE_LIMITED.test(refusal)) {
-                    throw new Error(refusal);
+                    const error = new Error(refusal);
+                    coolDown(error);
+                    throw error;
                 }
 
                 return answer;
             },
             {
                 maxAttempts,
-                shouldRetry: (error) => {
-                    if (!RATE_LIMITED.test(messageOf(error)) || keepAlive?.() === false) {
-                        return false;
-                    }
-                    const next = rateLimitPause(messageOf(error), pace, { baseMs, maxMs });
-                    pace = Math.min(next, maxMs);
-                    coolUntil = Date.now() + next;
-                    return coolUntil < deadline;
-                },
+                // The wait is already kept; an earlier attempt tries again only when that wait ends before the deadline.
+                shouldRetry: (error) =>
+                    RATE_LIMITED.test(messageOf(error)) && keepAlive?.() !== false && coolUntil < deadline,
                 getDelay: () => Math.max(coolUntil - Date.now(), 0),
             }
         );
