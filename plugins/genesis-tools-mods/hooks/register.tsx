@@ -98,6 +98,8 @@ import {
     NOTE_LIST_MS,
     noteIndex,
     noteReader,
+    type OmittedCall,
+    omittedLine,
     openByDefault,
     sectionsOfCalls,
 } from "./sections";
@@ -136,12 +138,17 @@ import { drawsMessage, messageRow, sendRow, view, viewChip } from "./view";
 // One drawing may hold 100,000 characters in all (CodeProps.source); stay well inside it.
 const MAX_CHARS = 60_000;
 
+/** A call the view does not draw whole, with the path of its note. */
+interface OmittedNote extends OmittedCall {
+    note: string;
+}
+
 interface Diffs {
     sections: CallSection[];
     /** The calls that run a git sync (`git pull`, …), each with that command, while `mods.diff.collapseGitSync` is on. */
     syncs: Map<string, string>;
-    /** The notes of the calls past `MAX_CHARS` (`sectionsOfCalls`), named under the diffs so none goes without a trace. */
-    omitted: string[];
+    /** The calls past `MAX_CHARS` or the hook's file cap (`sectionsOfCalls`), named under the diffs with their notes. */
+    omitted: OmittedNote[];
     /** `mods.diff.bottomRow`: the second row of buttons under an open diff. */
     bottomRow: boolean;
     /** `mods.diff.filesOnly`: every block starts as its file names, until the session's own answer (`foldAll`). */
@@ -382,7 +389,12 @@ async function fullDiffs(host: Host, calls: readonly { id: string; input: unknow
         }
     }
 
-    return { sections, syncs, omitted: omitted.map(note), ...diffRowSettings(hooksFile) };
+    return {
+        sections,
+        syncs,
+        omitted: omitted.map((call) => ({ ...call, note: note(call.call) })),
+        ...diffRowSettings(hooksFile),
+    };
 }
 
 // The idle-compaction mod. Claude Code's own idle compaction fires once, 54 minutes after the last
@@ -642,9 +654,9 @@ async function drawDiffs(
                         {everywhereButton(`${row}:everywhere-below`)}
                     </Box>
                 ) : null}
-                {diffs.omitted.map((path) => (
-                    <Text key={`${row}|${path}:omitted`} dimColor>
-                        past the view's budget, full diff: {path}
+                {diffs.omitted.map((omitted) => (
+                    <Text key={`${row}|${omitted.note}:omitted`} dimColor>
+                        {omittedLine(omitted, omitted.note)}
                     </Text>
                 ))}
             </Box>

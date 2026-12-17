@@ -96,14 +96,28 @@ export function openByDefault(sections: readonly Section[]): boolean[] {
     });
 }
 
+/** A file the view leaves out, as its note heads it: its path and its line counts. */
+export type FileCounts = Pick<Section, "path" | "added" | "removed">;
+
+/**
+ * A call the view does not draw whole. Only the view knows what it left out, since the calls of a group share one
+ * budget, so the view names these files itself and the diff hook's message names none of them.
+ */
+export interface OmittedCall {
+    call: string;
+    /** Its files past the budget, in the note's order. */
+    pastBudget: FileCounts[];
+    /** The files its note lists past the hook's file cap: the hook kept no patch of them, so they have no counts. */
+    pastFileCap: string[];
+}
+
 export interface CallSections {
     sections: CallSection[];
     /**
-     * The calls with a file past the budget, drawn in part or not at all. The hook checks each call's size on its own
-     * and drops its full-diff link when that fits, so a group of two 40,000-character calls lost the second one
-     * without a trace; the mod names these calls' notes instead.
+     * The calls with a file past the budget (drawn in part or not at all) or past the hook's file cap. A group of two
+     * 40,000-character calls drew the second one as the path of its note alone, with no file name and no counts.
      */
-    omitted: string[];
+    omitted: OmittedCall[];
 }
 
 /** A missing note is asked for again this long after its first miss, and twice as long after each next one. */
@@ -358,6 +372,30 @@ export function heldByKey<T>({
     return Object.assign(ask, { peek: (key: string) => values.get(key)?.value });
 }
 
+/** The list of files past the hook's file cap in a note (`writeFullDiff` in src/agents/lib/hooks/diff/full.ts). */
+const PAST_FILE_CAP = /^## Changed, past the file cap\n\n((?:- .*(?:\n|$))+)/m;
+
+/** The files a note lists past the hook's file cap, which it holds no patch of. */
+export function pastFileCapOf(text: string): string[] {
+    const list = text.match(PAST_FILE_CAP)?.[1] ?? "";
+
+    return list.split("\n").flatMap((line) => (line.startsWith("- ") ? [line.slice(2)] : []));
+}
+
+/**
+ * The line under a row for a call it does not draw whole: each file it leaves out, headed `<path> (+a -b)` as the note
+ * heads it, then the note, which holds every line.
+ */
+export function omittedLine(omitted: Omit<OmittedCall, "call">, note: string): string {
+    const counted = omitted.pastBudget.map((file) => `${file.path} (+${file.added} -${file.removed})`);
+
+    return [
+        ...(counted.length > 0 ? [`past the view's budget: ${counted.join(", ")}`] : []),
+        ...(omitted.pastFileCap.length > 0 ? [`past the file cap: ${omitted.pastFileCap.join(", ")}`] : []),
+        `full diff: ${note}`,
+    ].join(" · ");
+}
+
 /**
  * The sections of several calls' notes, in call order, while their patches fit `maxChars` together.
  * A call with no note (the hook did not cut its message, or it changed nothing) adds nothing. The notes are read
@@ -373,7 +411,7 @@ export async function sectionsOfCalls({
     maxChars: number;
 }): Promise<CallSections> {
     const sections: CallSection[] = [];
-    const omitted: string[] = [];
+    const omitted: OmittedCall[] = [];
     let spent = 0;
     let full = false;
 
@@ -389,6 +427,9 @@ export async function sectionsOfCalls({
                 continue;
             }
 
+            const pastBudget: FileCounts[] = [];
+
+            // From the first file that does not fit, no file of this call or a later one is drawn.
             for (const section of sectionsOf(note)) {
                 if (!full && spent + section.patch.length <= maxChars) {
                     spent += section.patch.length;
@@ -397,8 +438,13 @@ export async function sectionsOfCalls({
                 }
 
                 full = true;
-                omitted.push(call);
-                break;
+                pastBudget.push({ path: section.path, added: section.added, removed: section.removed });
+            }
+
+            const pastFileCap = pastFileCapOf(note);
+
+            if (pastBudget.length > 0 || pastFileCap.length > 0) {
+                omitted.push({ call, pastBudget, pastFileCap });
             }
         }
     }

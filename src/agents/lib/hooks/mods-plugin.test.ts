@@ -24,7 +24,7 @@ import {
 } from "../../../../plugins/genesis-tools-mods/hooks/sections";
 import { MODS_DEFAULTS, modsSettings } from "../../../../plugins/genesis-tools-mods/hooks/settings";
 import { overflowPart } from "./diff/full";
-import { MOD_MAX_PATCH_CHARS, MODS_SCRIPT_ROWS_VAR, MODS_SESSION_VAR } from "./diff/run";
+import { MODS_SCRIPT_ROWS_VAR, MODS_SESSION_VAR } from "./diff/run";
 import { MOD_SWITCHES, modSwitchKeys } from "./mods";
 import { HARNESS_HOOK_FACTS } from "./payload";
 
@@ -86,15 +86,6 @@ describe("the mod's session mark", () => {
         expect(source).toContain(`$.env.set("${MODS_SCRIPT_ROWS_VAR}", id)`);
         expect(source).toContain(`const SCRIPT_CALL_PREFIX = "${HARNESS_HOOK_FACTS.claude.scriptCalls?.prefix}";`);
     });
-
-    it("shares the hook's patch budget, so a call the mod cannot draw keeps its full-diff link", () => {
-        const source = readFileSync(
-            join(import.meta.dir, "../../../../plugins/genesis-tools-mods/hooks/register.tsx"),
-            "utf8"
-        );
-        const budget = source.match(/const MAX_CHARS = ([\d_]+);/)?.[1]?.replaceAll("_", "");
-        expect(Number(budget)).toBe(MOD_MAX_PATCH_CHARS);
-    });
 });
 
 describe("the full-diff mod's note reader", () => {
@@ -154,14 +145,19 @@ describe("the full-diff mod's note reader", () => {
     });
 
     it("names every call of a group whose files went past the shared budget", async () => {
-        // Each call fits alone, so the hook dropped both links; together the second one was not drawn at all.
+        // Each call fits alone; together the second one was not drawn at all.
         const read = async () => NOTE;
         const one = (await sectionsOfCalls({ ids: ["first"], read, maxChars: 1_000 })).sections;
         const each = one.reduce((total, section) => total + section.patch.length, 0);
         const group = await sectionsOfCalls({ ids: ["first", "second", "third"], read, maxChars: each + 10 });
 
         expect(group.sections.map((section) => section.call)).toEqual(["first", "first"]);
-        expect(group.omitted).toEqual(["second", "third"]);
+        expect(group.omitted.map((omitted) => omitted.call)).toEqual(["second", "third"]);
+        // Each names its files with the counts its note heads them with.
+        expect(group.omitted[0]?.pastBudget).toEqual([
+            { path: "/repo/src/a.ts", added: 1, removed: 1 },
+            { path: "/repo/src/b.ts", added: 0, removed: 1 },
+        ]);
     });
 
     it("draws a file the note holds twice once", () => {

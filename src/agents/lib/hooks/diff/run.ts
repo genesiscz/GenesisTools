@@ -72,7 +72,7 @@ import { claimChange } from "./claim";
 import { classifyChange, type DiffCategory } from "./classify";
 import { type ChangedFile, changedFiles } from "./collect";
 import { namedArguments, workDirs } from "./command-paths";
-import { type FullDiffPart, fullDiffLine, overflowPart, partsPastBudget, writeFullDiff } from "./full";
+import { type FullDiffPart, fullDiffLine, overflowPart, writeFullDiff } from "./full";
 import {
     activeSessions,
     appendMentions,
@@ -316,8 +316,6 @@ export function readHead(path: string): string | null {
  * The rendered block for one changed file, or `null` when the diff turned out empty. A
  * DELETED file always renders: its block is the header alone when git has no patch for it.
  */
-/** The patch characters the full-diff mod draws per view (`MAX_CHARS` in plugins/genesis-tools-mods/hooks/register.tsx). */
-export const MOD_MAX_PATCH_CHARS = 60_000;
 
 /**
  * Columns a band leaves free: Claude Code draws a hook message 6 columns in (under its `⎿`), so a
@@ -2147,28 +2145,15 @@ export function runDiffPost({
         });
 
         if (path) {
-            // The mod draws only the patches that fit its budget, and nothing of a call past the file cap: keep
-            // the link then, or such a diff has no visible trace at all.
-            const undrawn =
-                unpatched.length > 0 ||
-                parts.reduce((total, part) => total + part.patch.length, 0) > MOD_MAX_PATCH_CHARS;
             // The mod draws a file from its first `@@` hunk (`sectionsOf`); a file with none (an empty file deleted
             // or created, a binary, a mode change) keeps its own header line here, or it vanished from the view.
             const hunkless = blocks
                 .filter((block) => !/^@@ /m.test(block.source?.patch ?? ""))
                 .map((block) => block.head);
-            // A file past the mod's budget is not drawn at all: it keeps its header line with its counts here, or
-            // a 2,000-line rewrite left only the link, and the next call's small change to that file read as its whole
-            // change.
-            const heads = new Map(
-                blocks.flatMap(
-                    (block): Array<[FullDiffPart, string]> => (block.source ? [[block.source, block.head]] : [])
-                )
-            );
-            const pastBudget = partsPastBudget(parts, MOD_MAX_PATCH_CHARS).map((part) => heads.get(part) ?? part.label);
-            const message = [...hunkless, ...pastBudget, ...notes, ...(undrawn ? [`Full diff: ${path}`] : [])].join(
-                "\n"
-            );
+            // A file the mod does not draw (past its budget, which the calls of a group share, or past the file cap) is
+            // named by the mod with its counts beside the link to this note (`omittedLine`), so this message holds
+            // neither: a call's row showed the link twice, and only the mod knows what a group of calls left out.
+            const message = [...hunkless, ...notes].join("\n");
 
             return {
                 decision: message ? "noted" : "silent",

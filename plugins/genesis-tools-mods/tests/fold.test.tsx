@@ -874,6 +874,78 @@ test("a group's notes are read together and their sections stay in call order", 
     expect(most).toBe(16);
 });
 
+/** A note of one file whose one hunk adds a line of `chars` characters, and the files it lists past the file cap. */
+function wideNote(path: string, chars: number, pastFileCap: readonly string[] = []): string {
+    return [
+        `## ${path} (+1 -0)`,
+        "",
+        "```diff",
+        "@@ -0,0 +1 @@",
+        `+${"x".repeat(chars)}`,
+        "```",
+        "",
+        ...(pastFileCap.length > 0
+            ? ["## Changed, past the file cap", "", ...pastFileCap.map((file) => `- ${file}`), ""]
+            : []),
+    ].join("\n");
+}
+
+const NOTES = "/home/test/.genesis-tools/agents/hook-diffs";
+
+test("a group's call past the shared budget names its file with its counts beside its note", async ($, on) => {
+    // Two calls of 40,000 characters each: each fits the budget alone, so the hook's message names neither, and the
+    // row drew the second one as the path of its note alone.
+    engine(on, {
+        [`${NOTES}/toolu_wide_a.md`]: wideNote("/repo/src/a.ts", 40_000),
+        [`${NOTES}/toolu_wide_b.md`]: wideNote("/repo/src/b.ts", 40_000),
+    });
+    const calls = ["toolu_wide_a", "toolu_wide_b"].map((id) => ({ ...CALL, tool_use_id: id }));
+
+    const ui = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolGroup",
+        props: { ...GROUP, calls },
+        requestId: "group-wide",
+        viewport: { columns: 160, rows: 40 },
+    });
+
+    expect((await codeSources(ui)).map((source) => source.length)).toEqual(["@@ -0,0 +1 @@\n+".length + 40_000]);
+    // The line named the note alone, as `past the view's budget, full diff: <note>`.
+    expect(
+        await ui.findAll({
+            type: "Text",
+            text: `past the view's budget: /repo/src/b.ts (+1 -0) · full diff: ${NOTES}/toolu_wide_b.md`,
+        })
+    ).toHaveLength(1);
+    await ui.unmount();
+});
+
+test("a call past the budget alone names each file it leaves out, those past the file cap too, in one line", async ($, on) => {
+    engine(on, {
+        [`${NOTES}/toolu_huge.md`]: [
+            wideNote("/repo/src/small.ts", 10),
+            wideNote("/repo/src/huge.ts", 70_000),
+            wideNote("/repo/src/after.ts", 10, ["/repo/assets/logo.bin"]),
+        ].join("\n"),
+    });
+
+    const ui = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolGroup",
+        props: { ...GROUP, calls: [{ ...CALL, tool_use_id: "toolu_huge" }] },
+        requestId: "group-huge",
+        viewport: { columns: 160, rows: 40 },
+    });
+    const line = `past the view's budget: /repo/src/huge.ts (+1 -0), /repo/src/after.ts (+1 -0) · past the file cap: /repo/assets/logo.bin · full diff: ${NOTES}/toolu_huge.md`;
+
+    // The small file before the cut draws; nothing after it does, not even a small one.
+    expect(await codeSources(ui)).toHaveLength(1);
+    expect(await ui.findAll({ type: "Text", text: line })).toHaveLength(1);
+    await ui.unmount();
+});
+
 test("a diff with a control character is drawn with its control picture, since the engine refuses the row's tree for one", () => {
     expect(drawable("a\tb\r\n\u001b[31mred\u0000\u007f\u0085")).toBe("a\tb\u240d\n\u241b[31mred\u2400\u2421\ufffd");
 

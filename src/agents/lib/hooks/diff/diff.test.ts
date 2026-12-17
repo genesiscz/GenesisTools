@@ -65,7 +65,7 @@ import { claimChange, claimFileName } from "./claim";
 import { classifyChange, type DiffCategory } from "./classify";
 import { changedFiles } from "./collect";
 import { commandDirs, namedArguments, programDirs, workDirs } from "./command-paths";
-import { partsPastBudget, writeFullDiff } from "./full";
+import { writeFullDiff } from "./full";
 import { activeSessions, covers, fileTimesOf, mentionsFrom, mentionsOf, textPaths } from "./mentions";
 import {
     assembleMessage,
@@ -5401,29 +5401,7 @@ describe("the claude theme: Claude Code's own Bash diff, drawn by the hook", () 
         }
     });
 
-    it("keeps the full-diff link when the mod cannot draw the patch: past its budget", () => {
-        const current = begin({ command: "perl -pi -e 1 huge.ts", toolUseId: `call-mod-big-${calls}` }, quiet);
-        writeFileSync(
-            join(repo, "huge.ts"),
-            `${Array.from({ length: 4_000 }, (_, i) => `row ${i} ${"y".repeat(20)}`).join("\n")}\n`
-        );
-        const decision = runDiffPost({
-            payload: current,
-            config: { ...DEFAULT_HOOKS_CONFIG, diff: { ...quiet, fullDiff: "path" } },
-            drawnByMod: true,
-        });
-        const path = decision.stats?.fullDiff ?? "";
-
-        try {
-            expect(decision.decision).toBe("noted");
-            expect(decision.message).toContain(`Full diff: ${path}`);
-        } finally {
-            rmSync(join(repo, "huge.ts"), { force: true });
-            rmSync(path, { force: true });
-        }
-    });
-
-    it("names each file past the mod's budget with its counts, and not the files the mod draws", () => {
+    it("leaves a file past the mod's budget to the mod, which names it beside the link: the message holds neither", () => {
         const current = begin(
             { command: "perl -pi -e 1 a-drawn.ts b-past.ts", toolUseId: `call-mod-past-${calls}` },
             quiet
@@ -5439,36 +5417,18 @@ describe("the claude theme: Claude Code's own Bash diff, drawn by the hook", () 
             drawnByMod: true,
         });
         const path = decision.stats?.fullDiff ?? "";
-        const message = stripAnsi(decision.message ?? "");
 
         try {
-            expect(decision.decision).toBe("noted");
-            // A 2,000-line rewrite left only the link (w_aontdji7): the next call's small change to that file then read
-            // as its whole change.
-            expect(message).toContain("b-past.ts (+4000 -0)");
-            expect(message).toContain(`Full diff: ${path}`);
-            expect(message).not.toContain("a-drawn.ts");
+            // The message named the file and linked the note while the mod's line under the row linked it again; the
+            // mod names it from the note, where it keeps its counts.
+            expect(decision.decision).toBe("silent");
+            expect(decision.message).toBeUndefined();
+            expect(readFileSync(path, "utf8")).toContain("b-past.ts (+4000 -0)");
         } finally {
             rmSync(join(repo, "a-drawn.ts"), { force: true });
             rmSync(join(repo, "b-past.ts"), { force: true });
             rmSync(path, { force: true });
         }
-    });
-
-    it("counts the mod's budget as the mod does: in order, hunks only, none after the first that does not fit", () => {
-        const hunk = (body: string) => `diff --git a/x b/x\nindex 1..2 100644\n@@ -0,0 +1 @@\n+${body}\n`;
-        const small = { label: "small.ts (+1 -0)", patch: hunk("s") };
-        const large = { label: "large.ts (+1 -0)", patch: hunk("L".repeat(100)) };
-        const after = { label: "after.ts (+1 -0)", patch: hunk("a") };
-        const hunkless = {
-            label: "gone.txt (+0 -0)",
-            patch: "diff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\n",
-        };
-
-        // Every part fits: none is left out.
-        expect(partsPastBudget([small, large], 1_000)).toEqual([]);
-        // A hunkless part never spends, a part held twice is drawn once, and the small file after the cut is not drawn.
-        expect(partsPastBudget([hunkless, small, small, large, after], 60)).toEqual([large, after]);
     });
 
     it("keeps the header of a file the mod cannot draw: an empty file deleted has no hunk", () => {
