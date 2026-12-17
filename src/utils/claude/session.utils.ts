@@ -117,6 +117,14 @@ export async function readTailBytes(filePath: string, bytes = 8192): Promise<str
     }
 }
 
+/**
+ * The text a HUMAN typed, ignoring tool results.
+ *
+ * Every tool return is also recorded as a `type: "user"` record whose content is
+ * `tool_result` blocks, so a plain text extraction reports the last command's stdout
+ * ("Bash completed with no output") as the user's last message — which is exactly
+ * backwards for a column meant to answer "who asked this session to do something" (`tools claude who`).
+ */
 export function humanTextOf(content: string | ContentBlock[] | undefined): string {
     if (typeof content === "string") {
         return content;
