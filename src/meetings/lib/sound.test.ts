@@ -1546,6 +1546,7 @@ test("portable inference validates exact bytes, model lineage and the answer bef
         { profile: "wrong" },
         { implementationHash: "a".repeat(64) },
         { modelHashes: [] },
+        { modelHashes: ["b".repeat(64)] },
         { output: { kind: "turns", overlap: "unknown", turns: [{ first: 0, end: 5, group: 1 }] } },
         { output: { kind: "select", keys: [1] } },
     ]) {
@@ -1577,4 +1578,92 @@ test("a native profile pins the executable and model settings independently of d
     expect(nativeProfile({ ...run, version: "other" })).not.toEqual(nativeProfile(other));
     expect(nativeProfile({ ...run, settings: { threads: 2 } })).not.toEqual(nativeProfile(other));
     expect(nativeProfile({ ...run, embeddingDigest: run.segmentationDigest })).not.toEqual(nativeProfile(other));
+});
+
+test("a worker cannot publish after its deadline even if processing delayed the timer", async () => {
+    const { audioJob } = await import("./compute/contract");
+    const { localCompute } = await import("./compute/local");
+    const { fixturePcm, fixtureProfile, fixtureScope } = await import("./testing/compute");
+    const job = audioJob(fixturePcm(), fixtureProfile.id);
+    let now = Date.now();
+    const scope = fixtureScope();
+    const worker = localCompute(
+        {
+            profile: fixtureProfile,
+            async execute() {
+                now = scope.deadlineMs + 1;
+                return { kind: "silence" };
+            },
+        },
+        () => now
+    );
+    expect(await worker.run(job, scope)).toMatchObject({ fault: "timeout" });
+});
+
+test("synthetic excerpt selection releases its binding on error, cancellation and revocation", async () => {
+    const { digest, encode, submissionSchema } = await import("./compute/contract");
+    const { localCompute } = await import("./compute/local");
+    const { selectionWorker } = await import("./compute/selection");
+    const { fixtureScope, fixtureProfile } = await import("./testing/compute");
+    const profile = { ...fixtureProfile, id: "selector", kind: "select" as const };
+    const body = encode({ candidates: [{ key: 0, excerpt: "An invented excerpt" }] });
+    const submission = submissionSchema.parse({
+        v: 1,
+        profile: profile.id,
+        intent: crypto.randomUUID(),
+        createdMs: Date.now(),
+        bytes: body.length,
+        sha256: digest(body),
+        spec: { kind: "select", format: "json", choices: 1 },
+    });
+    for (const stage of ["ok", "bind", "call", "throw", "abort", "dispose", "after"]) {
+        const cancel = new AbortController();
+        let approved = true;
+        let calls = 0;
+        let disposals = 0;
+        let aborted = false;
+        const worker = selectionWorker({
+            profile,
+            approved: () => approved,
+            async open() {
+                if (stage === "bind") {
+                    approved = false;
+                }
+                return {
+                    id: profile.id,
+                    async choose({ signal }) {
+                        calls++;
+                        if (stage === "throw") {
+                            throw new Error("unavailable");
+                        }
+                        if (stage === "abort") {
+                            cancel.abort();
+                            aborted = signal.aborted;
+                        }
+                        if (stage === "call") {
+                            approved = false;
+                        }
+                        return [0];
+                    },
+                    dispose() {
+                        disposals++;
+                        if (stage === "dispose") {
+                            throw new Error("release failed");
+                        }
+                        if (stage === "after") {
+                            approved = false;
+                        }
+                    },
+                };
+            },
+        });
+        const result = await localCompute(worker).run(
+            { submission, body },
+            { ...fixtureScope(), signal: cancel.signal }
+        );
+        expect(disposals).toBe(1);
+        expect(calls).toBe(stage === "bind" ? 0 : 1);
+        expect(aborted).toBe(stage === "abort");
+        expect("fault" in result).toBe(stage !== "ok");
+    }
 });

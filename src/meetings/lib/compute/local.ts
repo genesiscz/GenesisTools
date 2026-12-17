@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { untilAborted } from "@genesiscz/utils/async";
 import { sha256File } from "@genesiscz/utils/fs/hash";
 import { sha256Json } from "@genesiscz/utils/hash";
 import type { Detection, TurnModels } from "../engine/diarization/Diarizer";
@@ -9,6 +10,7 @@ import {
     type Failure,
     fail,
     type Job,
+    limits,
     type Profile,
     type Result,
     type Scope,
@@ -23,7 +25,10 @@ export interface WorkerBinding {
 }
 
 class LocalCompute implements Compute {
-    constructor(private readonly worker: WorkerBinding) {}
+    constructor(
+        private readonly worker: WorkerBinding,
+        private readonly now: () => number
+    ) {}
     async run(input: Job, scope: Scope): Promise<Result | Failure> {
         if (!validateJob(input)) {
             return fail("invalid");
@@ -33,20 +38,30 @@ class LocalCompute implements Compute {
         if (profile.id !== submission.profile || profile.kind !== submission.spec.kind) {
             return fail("unavailable");
         }
-        const remaining = scope.deadlineMs - Date.now();
-        if (!Number.isFinite(remaining) || remaining <= 0) {
+        const start = this.now();
+        const deadlineMs = Math.min(scope.deadlineMs, start + limits.lifetime);
+        const remaining = deadlineMs - start;
+        if (!Number.isFinite(scope.deadlineMs) || !Number.isFinite(remaining) || remaining <= 0) {
             return fail("timeout");
         }
-        const signal = AbortSignal.any([scope.signal, AbortSignal.timeout(Math.ceil(Math.min(remaining, 30000)))]);
+        const signal = AbortSignal.any([scope.signal, AbortSignal.timeout(Math.ceil(remaining))]);
         const body = Uint8Array.from(input.body);
         try {
             signal.throwIfAborted();
             const requestHash = sha256Json(submission);
-            const output = await this.worker.execute(
-                { submission: structuredClone(submission), body },
-                { ...scope, signal }
+            const output = await untilAborted(
+                this.worker.execute(
+                    { submission: structuredClone(submission), body },
+                    { ...scope, deadlineMs, signal }
+                ),
+                signal
             );
             signal.throwIfAborted();
+
+            // A synchronous worker can finish after the deadline before the timer gets a turn.
+            if (this.now() >= deadlineMs) {
+                return fail("timeout");
+            }
             if ("fault" in output) {
                 return output;
             }
@@ -72,8 +87,8 @@ class LocalCompute implements Compute {
         }
     }
 }
-export function localCompute(worker: WorkerBinding): Compute {
-    return new LocalCompute(worker);
+export function localCompute(worker: WorkerBinding, now = Date.now): Compute {
+    return new LocalCompute(worker, now);
 }
 
 /** nativeDigest describes the detected turns and varies with every input. */
