@@ -280,6 +280,7 @@ export function correctionsOf(
         (opts.withSuggested === true &&
             item.status === "suggested" &&
             !needsSpeakerReview(item) &&
+            !(item.kind === "term" && item.evidence?.reviewOnly === true) &&
             !(item.kind === "speaker-range" && questionOwned.has(item.id)) &&
             (item.confidence === undefined ||
                 (confidenceOf(item) ?? 1) >= (item.kind === "term" ? termApplyAbove : applyAbove) ||

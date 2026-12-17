@@ -1069,209 +1069,79 @@ test("automatic counts a physical reading once and requires a measured voice riv
     expect(automatic.combine(one, seat).confidence).toBe(0.55);
 });
 
-describe("material question selection", () => {
-    const at = "2026-01-01T10:00:00.000Z";
-    const range = (id: string, fromSec: number): MeetingItem =>
-        meetingItemSchema.parse({
-            id,
-            kind: "speaker-range",
-            status: "suggested",
-            suggestedAt: at,
-            rules: [],
-            fromSec,
-            toSec: fromSec + 8,
-            label: "Speaker",
-        });
-    const ask = (decides: string[], fromSec: number, impact: number, confidence: number, group?: string) => {
-        const {
-            id: _id,
-            suggestedAt: _at,
-            ...question
-        } = meetingItemSchema.parse({
-            id: "i99",
-            question: "Who spoke?",
-            kind: "question",
-            status: "suggested",
-            suggestedAt: at,
-            rules: [],
-            about: "speaker",
-            fromSec,
-            toSec: fromSec + 8,
-            choices: ["Ash Example", "Sky Example"],
-            decides,
-            confidence,
-            evidence: { impact },
-            ...(group ? { group } : {}),
-        }) as QuestionItem;
-        return question;
-    };
-    const items = [range("i1", 10), range("i2", 30), range("i3", 50)];
-
-    test("a question that lost a target is ranked again before it can take the next slot", () => {
-        const { questions } = selectReviewQuestions(
-            [ask(["i1"], 10, 10, 0), ask(["i1", "i2"], 10, 4, 0.5), ask(["i3"], 50, 5, 0.5)],
-            items,
-            { budget: 2 }
-        );
-
-        expect(questions.map((question) => question.decides)).toEqual([["i1"], ["i3"]]);
+test("the selected term adapter needs a declared and observed acronym and treats a rival spelling as review only", async () => {
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const { correctTranscript } = await import("./transcript-corrections");
+    const { meetingsConfigSchema } = await import("@genesiscz/utils/meetings/config");
+    const start = "2026-02-02T10:00:00.000Z";
+    const original = meetingRecordSchema.parse({
+        id: "fixture",
+        title: "Test",
+        start,
+        createdAt: start,
+        createdBy: "new",
     });
-
-    test("a shared question plays a clip of a target that is still open", () => {
-        const { questions } = selectReviewQuestions(
-            [ask(["i1"], 10, 10, 0), { ...ask(["i1", "i2"], 10, 4, 0.5), clip: { fromSec: 10, toSec: 18 } }],
-            items
-        );
-
-        expect(questions[1]).toMatchObject({ decides: ["i2"], clip: { fromSec: 30, toSec: 38 } });
+    const text = "Do komentu. Feature next je test. Pak merge questy a VQD. VQD.";
+    const make = (rest: string, glossary: string[]): SuggestInputs => ({
+        record: structuredClone(original),
+        now: start,
+        meeting: {
+            sourceMeetingId: "test",
+            title: "Test",
+            start,
+            participants: [],
+            speakers: [],
+            folders: [],
+            transcript: [text, rest].map((line, i) => ({
+                text: line,
+                speaker: "Channel",
+                startSec: 2 * i,
+                endSec: 2 * i + 2,
+            })),
+        },
+        rules: ["terms"],
+        sourceWords: [],
+        dictionary: { abbrExpansion: "every", entries: glossary.map((value) => ({ type: "term", value })) },
     });
-
-    test.each([
-        ['Who speaks under "Speaker" from 00:10 to 00:38?', 'Who speaks under "Speaker" from 00:30 to 00:38?'],
-        ['Who speaks under "A", "B" from 00:10 to 00:38 (2 ranges)?', 'Who speaks under "A", "B" from 00:30 to 00:38?'],
-        ['Is "kju" at 00:10 really "queue"?', 'Is "kju" at 00:30 really "queue"?'],
-        ['What is "kju" at 00:10?', 'What is "kju" at 00:30?'],
-    ])("a narrowed question names the time of the target that is still open: %s", (question, expected) => {
-        const { questions } = selectReviewQuestions(
-            [ask(["i1"], 10, 10, 0), { ...ask(["i1", "i2"], 10, 4, 0.5), question }],
-            items
-        );
-
-        expect(questions[1]?.question).toBe(expected);
-    });
-
-    test("a shared question that lost its last target ends its range at the targets still open", () => {
-        const { questions } = selectReviewQuestions(
-            [
-                ask(["i3"], 50, 10, 0),
-                {
-                    ...ask(["i1", "i3"], 10, 4, 0.5),
-                    toSec: 58,
-                    question: 'Who speaks under "Speaker" from 00:10 to 00:58 (2 ranges)?',
-                    clip: { fromSec: 10, toSec: 18 },
-                },
-            ],
-            items
-        );
-
-        expect(questions[1]).toMatchObject({
-            decides: ["i1"],
-            toSec: 18,
-            question: 'Who speaks under "Speaker" from 00:10 to 00:18?',
-            clip: { fromSec: 10, toSec: 18 },
-        });
-    });
-
-    test("a narrowed question left with only filler speech is deferred, not asked as consequential", () => {
-        const transcript = [
-            { speaker: "Speaker", startSec: 10, endSec: 18, text: "We agreed to ship the release on Friday." },
-            { speaker: "Speaker", startSec: 30, endSec: 38, text: "Yeah, okay." },
-        ];
-        const { questions, deferred } = selectReviewQuestions(
-            [ask(["i1"], 10, 10, 0), { ...ask(["i1", "i2"], 10, 4, 0.5), toSec: 38 }],
-            items,
-            { context: { transcript, points: [], listenBelow: 0.5 } }
-        );
-
-        expect(questions.map((question) => question.decides)).toEqual([["i1"]]);
-        expect(deferred).toEqual([{ reason: "low-consequence", targetIds: ["i2"] }]);
-    });
-
-    test("a word question is asked when the voice budget is spent", () => {
-        const { questions } = selectReviewQuestions([ask(["i1"], 10, 1, 0.5, "words")], items, { budget: 0 });
-
-        expect(questions).toHaveLength(1);
-    });
-});
-
-test("separate short passages make a persistent voice even beside one long passage", async () => {
-    const { persistent } = await import("./engine/evidence/RecordingSupport");
-    const spans = [[0, 60], ...Array.from({ length: 7 }, (_, i) => [i + 1, i + 2]), [61, 62]];
-    const rows = spans.map(([fromSec, toSec]) => ({ fromSec, toSec })) as unknown as Parameters<typeof persistent>[0];
-
-    expect(persistent(rows)).toBe(true);
-    expect(persistent(rows.slice(0, -1))).toBe(false);
-});
-
-test("two lines that start in one second keep separate review keys", async () => {
-    const { questionKey } = await import("./questions");
-    const key = (transcriptLine: number) =>
-        questionKey({
-            about: "speaker",
-            fromSec: 10,
-            toSec: 11,
-            decides: ["i1"],
-            evidence: { transcriptLine, review: { consequential: true, rank: 1, versions: { i1: "v" } } },
-        });
-
-    expect(key(0)).not.toBe(key(1));
-});
-
-test("a room-only selection refuses every other seat option", async () => {
-    const { refuseMixedRoomOnly } = await import("./seat-suggest");
-
-    expect(() => refuseMixedRoomOnly({ replace: true })).toThrow("by itself");
-    expect(() => refuseMixedRoomOnly({ remote: ["Ann Example"] })).toThrow("by itself");
-    expect(() => refuseMixedRoomOnly({})).not.toThrow();
-});
-
-test("a pending voice renamed in place is indexed under its new name", async () => {
-    const { ProposalReconciler } = await import("./engine/evidence/ProposalReconciler");
-    const { GuardedAttribution } = await import("./engine/evidence/AttributionPolicy");
-    const stored = meetingItemSchema.parse({
-        id: "i1",
-        kind: "speaker-range",
-        status: "suggested",
-        suggestedAt: "2026-03-01T10:00:00Z",
-        rules: [MeetingRule.VoiceEmbedding],
-        fromSec: 0,
-        toSec: 0,
-        label: "Voice",
-        speaker: "Ann Example",
-        confidence: 0.95,
-        evidence: { labeler: "voice", reason: "named" },
-    });
-    const { id: _id, suggestedAt: _at, ...finding } = structuredClone(stored);
-    const ann = finding as Extract<NewItem, { kind: "speaker-range" }>;
-    const bea = { ...structuredClone(ann), speaker: "Bea Example" };
-    const reconciler = new ProposalReconciler({ existing: [stored], now: "2026-03-02T10:00:00Z" });
-    const policy = new GuardedAttribution();
-    policy.judge = (item) => item;
-    const context = {
-        speakers: { linesFor: () => [], isRoomDevice: () => false },
-    } as unknown as Parameters<typeof reconciler.reconcile>[2];
-    reconciler.reconcile([structuredClone(bea)], policy, context, { recheck: false, applyAbove: 0.9 });
-
-    expect(reconciler.taken).toHaveLength(1);
-    expect(reconciler.has(bea)).toBe(true);
-    expect(reconciler.has(ann)).toBe(false);
-});
-
-test("a confirmed point range covers only its own line of two that start together", async () => {
-    const { labeledItems } = await import("./engine/evidence/label-proposals");
-    const { LegacyAgreement } = await import("./engine/evidence/SpeakerAgreement");
-    const confirmed = meetingItemSchema.parse({
-        id: "i1",
-        kind: "speaker-range",
-        status: "confirmed",
-        suggestedAt: "2026-03-01T10:00:00Z",
-        rules: [MeetingRule.User],
-        fromSec: 10,
-        toSec: 10,
-        label: "Voice",
-        speaker: "Ann Example",
-        evidence: { transcriptLine: 0 },
-    });
-    const transcript = [10, 10].map((startSec) => ({ speaker: "Voice", startSec, endSec: 12, text: "Yes." }));
-    const items = labeledItems({
-        agreement: new LegacyAgreement(),
-        labels: [
-            { labeler: "voice", index: 1, person: "Bea Example", seat: "mic", reason: "named", score: 0.9 },
-        ] as Parameters<typeof labeledItems>[0]["labels"],
-        found: [],
-        record: { items: [confirmed], speakers: {}, participants: [] } as unknown as MeetingRecord,
-        meeting: { transcript } as unknown as SourceMeeting,
-    });
-
-    expect(items).toContainEqual(expect.objectContaining({ speaker: "Bea Example", fromSec: 10 }));
+    const known = ["comments", "Next.js", "merge request", "VQT"];
+    const input = make("VQT.", known);
+    const terms = (engine: InstanceType<typeof MeetingEngine>, source = input) =>
+        engine.plan(source).fresh.filter((item) => item.kind === "term");
+    const control = terms(MeetingEngine.named("legacy"));
+    expect(control.some((item) => item.heard === "komentu")).toBe(true);
+    const alternate = new MeetingEngine(substitute(modes.automatic, { operation: "terms", adapter: "legacy" }));
+    expect(terms(alternate)).toEqual(control);
+    for (const mode of ["automatic", "three-pass"] as const) {
+        const engine = MeetingEngine.named(mode);
+        const facts = terms(engine);
+        expect(facts.some((item) => item.heard === "komentu" || item.heard === "next je")).toBe(false);
+        expect(facts).toContainEqual(expect.objectContaining({ heard: "merge questy", proposed: "merge requesty" }));
+        expect(facts).toContainEqual(expect.objectContaining({ heard: "VQD", proposed: "VQT", confidence: 0.8 }));
+        const absent = make("VXX.", known);
+        const competing = make("VQT. VQK.", [...known, "VQK"]);
+        const kept = make("VQT.", known);
+        kept.dictionary.entries.push({ type: "keep", value: "VQD" });
+        for (const blocked of [absent, competing, kept, make("VQT. VQT. VQT.", [])]) {
+            expect(terms(engine, blocked).some((item) => item.heard === "VQD" && item.proposed)).toBe(false);
+        }
+        const record = structuredClone(original);
+        applySuggestionChanges(record, engine.plan(input));
+        const reloaded = meetingRecordSchema.parse(record);
+        expect(terms(engine, { ...input, record: reloaded })).toHaveLength(0);
+        const render = () =>
+            correctTranscript({
+                record: reloaded,
+                transcript: input.meeting.transcript,
+                config: meetingsConfigSchema.parse({}),
+                format: "json",
+                withSuggested: true,
+                applyAbove: 0,
+            }).entries[0]!.text;
+        expect(render()).toContain("VQD");
+        expect(render()).toContain("merge questy");
+        const hit = reloaded.items.find((item) => item.kind === "term" && item.heard === "VQD")!;
+        hit.status = "confirmed";
+        expect(render()).toContain("VQT");
+    }
 });

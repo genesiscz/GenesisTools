@@ -120,7 +120,8 @@ export class MeetingEngine {
                 attributionMode: this.assignment.labelMode,
                 reviewPolicy: this.mode.parts.review,
             },
-            this.assignment
+            this.assignment,
+            this.terms
         );
     }
 
