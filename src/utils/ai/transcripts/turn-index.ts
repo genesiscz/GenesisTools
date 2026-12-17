@@ -89,6 +89,11 @@ export interface TurnIndex {
     messageUsage?: Record<string, TranscriptUsage>;
     /** Set while a build stopped at its budget before the end of the file; the index is not usable until it is gone. */
     building?: true;
+    /**
+     * Set while the line at `indexedBytes` is longer than a page: the offset up to which it holds no newline, so the
+     * next call scans on from there instead of from the line's start.
+     */
+    lineScanned?: number;
 }
 
 /** The assistant message id of a raw line, when it has one. */
@@ -205,7 +210,9 @@ function* linesOf(buffer: Buffer, base: number): Generator<{ offset: number; lin
  * Adds the turns of the bytes from `index.indexedBytes` to `size`, one page of the file at a time, and calls `save`
  * after each page that leaves bytes for later. Only a page's own lines and turns are held, so memory stays at a page
  * (a single read of the whole 2.2 GB session took 11.8 GB, 2026-12-09). False when `budget` ran out first: the index
- * then ends at a line boundary, and the next call continues from there.
+ * then ends at a line boundary, and the next call continues from there. A line longer than a page is scanned for its
+ * end a page at a time and the scan is saved (`lineScanned`), so a record longer than the budget still moves on
+ * across calls; once its end is found, that one line is read whole, past the budget when it is longer.
  */
 function extend(input: {
     index: TurnIndex;
@@ -218,28 +225,49 @@ function extend(input: {
     const { index, path, size, budget, pageBytes, save } = input;
     const started = Date.now();
     let spent = 0;
-    let page = pageBytes;
     while (index.indexedBytes < size) {
         if (spent >= budget.bytes || Date.now() - started >= budget.ms) {
             return false;
         }
 
         const from = index.indexedBytes;
-        const end = Math.min(size, from + page);
-        spent += end - from;
-        indexPage({ index, buffer: readRange(path, from, end), base: from });
+        const scanned = index.lineScanned ?? from;
+        if (scanned > from) {
+            const end = Math.min(size, scanned + pageBytes);
+            spent += end - scanned;
+            const newline = readRange(path, scanned, end).indexOf(NEWLINE);
+            if (newline === -1 && end < size) {
+                index.lineScanned = end;
+                save();
+                continue;
+            }
 
-        if (index.indexedBytes === from) {
-            // No whole line in the page: at the end of the file a writer is mid-line; before it, the line is longer.
-            if (end === size) {
+            // Its end is found, or the file ends: read the line whole once and index it as any other line.
+            const lineEnd = newline === -1 ? size : scanned + newline + 1;
+            spent += lineEnd - from;
+            indexPage({ index, buffer: readRange(path, from, lineEnd), base: from });
+            if (index.indexedBytes === from) {
+                // A writer is mid-line at the end of the file: the next call scans on from there.
+                index.lineScanned = size;
                 return true;
             }
 
-            page *= 2;
-            continue;
-        }
+            delete index.lineScanned;
+        } else {
+            const end = Math.min(size, from + pageBytes);
+            spent += end - from;
+            indexPage({ index, buffer: readRange(path, from, end), base: from });
+            if (index.indexedBytes === from) {
+                // No whole line in the page: at the end of the file a writer is mid-line; before it, the line is longer.
+                if (end === size) {
+                    return true;
+                }
 
-        page = pageBytes;
+                index.lineScanned = end;
+                save();
+                continue;
+            }
+        }
 
         if (index.indexedBytes < size) {
             save();
