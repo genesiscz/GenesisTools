@@ -258,7 +258,14 @@ describe("optional review policy", () => {
             speaker("i2", 12, "Bob Example", { status: "confirmed", rules: [MeetingRule.User] }),
             term("i3", 20, { proposed: "QueueRetry", scope: "line" }),
             question("i4", { question: "The model chose Alice Example", decides: ["i1", "i2"], priority: 3 }),
-            question("i5", { about: "term", heard: "queue retry", decides: ["i3"], fromSec: 20, toSec: 24 }),
+            question("i5", {
+                about: "term",
+                heard: "queue retry",
+                decides: ["i3"],
+                fromSec: 18,
+                toSec: 27,
+                clip: { fromSec: 19, toSec: 24 },
+            }),
         ]);
         const { packet, sealed } = prepareMeetingReview({ record: meeting, sourceRevision: "revision-one" });
         const original = structuredClone(meeting.items);
