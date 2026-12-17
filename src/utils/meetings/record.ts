@@ -87,6 +87,11 @@ const participantSchema = z.object({
                 toSec: z.number().nonnegative().optional(),
                 source: staySourceSchema,
                 leaveSource: staySourceSchema.optional(),
+                /** Evidence binding for a provisional sign-off that needs a recording to reproduce. */
+                recordingProof: z
+                    .string()
+                    .regex(/^[a-f0-9]{64}$/)
+                    .optional(),
                 confidence: z.number().min(0).max(1).optional(),
             })
         )

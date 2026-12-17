@@ -474,6 +474,7 @@ function buildSuggestions(
     const departures =
         selfNameForDeparture && initialStats && departureLines.length
             ? identifiedDepartures({
+                  hearings: assignment.activity && deriveStays ? options.hearings : undefined,
                   devices: options.devices,
                   record,
                   hints: initialStats.hints,
@@ -520,6 +521,9 @@ function buildSuggestions(
     }
     if (options.rules.includes("speakers") || options.rules.includes("evidence")) {
         for (const departure of departures) {
+            if (departure.reason === "recorded-farewell") {
+                continue;
+            }
             const line = departureLines.find((line) =>
                 departure.lineIndex === undefined
                     ? line.startSec === departure.atSec
