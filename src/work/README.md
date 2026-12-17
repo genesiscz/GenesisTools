@@ -199,6 +199,39 @@ The code is `src/work/ui/` (routes, `lib/` for the client data layer, one folder
 a scratch HOME folder before `./tools work dashboard dev`; the store is then
 `$GENESIS_TOOLS_HOME/.genesis-tools/work/work.db`. The decisions are in `docs/adr/0053` to `0056`.
 
+## A store with people: `tools work serve`
+
+`tools work serve` runs the work store as a server for people, on port 3079 by default (`--port`, `--host`,
+`--public-url`, `--client <dir>`; the flags are saved in `work/server/config.json` of the host). It is the same
+method table behind one HTTP handler (`src/work/lib/server/http.ts`), so a route never holds a behaviour the CLI
+lacks. The loopback dashboard runs the same handler with the loopback entry. The decisions are in
+`docs/adr/0070-work-hosted-door.md` and `docs/adr/0071-work-people-and-identity-providers.md`.
+
+- **First start**: `serve` adds a first admin (`admin`) when the store has none, and prints one invite code for
+  that admin while no admin has a device. It never logs the code.
+- **People**: an admin adds a person with an access level (reader, member, admin) and makes an invite code for
+  them (`peopleAdd`, `peopleSet`, the code from an auth route, never from a method). A person joins with the code,
+  and can then add a passkey. The browser keeps an HttpOnly cookie; a machine keeps a bearer token. Over plain http
+  the cookie is `Secure` unless the host is a loopback address, so put a non-local server behind https
+  (`tools work serve proxy caddy` prints a Caddy site).
+- **Who did what**: an actor carries its person, so the journal, the watchers, the mentions and the item roles
+  name the person, and two people never share a role through an equal session id.
+- **What a host can do**: `tools work about` names the host kind and what it can and cannot do. A server has no
+  session delivery, no triggers, no repository rules and no Reminders, and it has a vault only when its key comes
+  from the environment or the opt-in key file. The method table refuses a method the host cannot run, and the web
+  client hides the control.
+- **The web client** is a static build of its own: `tools work client build --out <dir>`. A
+  `work-client.json` beside its `index.html` names the server; without one, the page's origin is the server, and
+  `serve --client <dir>` serves the build beside the API.
+- **Settings of a person**: the web reads the store's settings, then the person's own (`mySet`), each with a project
+  part. A person's change writes only their own.
+- **The tracker token from the web**: an admin saves the token on the Settings page. It goes to the secret route
+  (`PUT /api/work/secret/<kind>`) as the body, never as a method parameter, and lands in the vault of the machine
+  that runs the store. An empty body keeps the saved token.
+
+Not built yet: a Mac that sends a project to a hosted store (`stores.json`, `tools work store join|use`). It waits
+for the owner's decision on where the store lives when the work web is hosted.
+
 ## Batch
 
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
