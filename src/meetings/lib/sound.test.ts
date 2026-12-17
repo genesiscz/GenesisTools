@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { speakerEmbeddingOf } from "@genesiscz/utils/ai/local/runtimes/sherpa/speaker-embedding";
 import * as converter from "@genesiscz/utils/audio/converter";
+import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { TemporaryArtifacts } from "@genesiscz/utils/fs/temporary-artifacts";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -23,6 +24,9 @@ import {
     FrameRecorder,
 } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { channelForSeat, observeChannels } from "./engine/signal/channel";
+import { fitPieceClock, transcriptToSamples } from "./engine/signal/clock";
+import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import { MeetingRun } from "./meeting-run";
 import { runRecorder } from "./recorder";
 import { meetingLiveId } from "./recorder-shared";
@@ -1280,4 +1284,217 @@ test.skipIf(missingDecoder)(
         }
     },
     30_000
+);
+
+test("piece clocks measure a resumed piece and refuse stamps, unsupported tails, and a bad middle marker", () => {
+    const evidence = {
+        sourceRevision: "a".repeat(64),
+        presentationId: "resumed",
+        pieceId: "piece-b",
+        sampleRate: DECODE_RATE,
+        source: "measured",
+        maxErrorSec: 0.0001,
+        markers: [
+            { sample: 0, transcriptSec: 6 },
+            { sample: 32000, transcriptSec: 8.002 },
+            { sample: 64000, transcriptSec: 10.004 },
+        ],
+    } as const;
+
+    expect(fitPieceClock("fixed-offset", evidence)).toMatchObject({ kind: "unavailable" });
+    expect(fitPieceClock("piece-drift", { ...evidence, source: "stamp" })).toMatchObject({ kind: "unavailable" });
+    expect(
+        fitPieceClock("piece-drift", {
+            ...evidence,
+            markers: [evidence.markers[0], { sample: 32000, transcriptSec: 8.1 }, evidence.markers[2]],
+        })
+    ).toMatchObject({ kind: "unavailable" });
+
+    const fitted = fitPieceClock("piece-drift", evidence);
+    expect(fitted.kind).toBe("ok");
+    if (fitted.kind !== "ok") {
+        throw new Error(fitted.reason);
+    }
+    expect(transcriptToSamples(fitted.value, { fromSec: 8.002, toSec: 10.004 })).toEqual({
+        fromSample: 32000,
+        toSample: 64000,
+    });
+    expect(transcriptToSamples(fitted.value, { fromSec: 5.99, toSec: 6.05 })).toBeUndefined();
+    expect(transcriptToSamples(fitted.value, { fromSec: 10.003, toSec: 10.005 })).toBeUndefined();
+});
+
+test("copies of a recording keep physical lineage and retain separate immutable PCM addresses", () => {
+    const samples = new Float32Array([0.125, -0.5, 0.25]);
+    const origin = {
+        sourceRevision: "a".repeat(64),
+        pieceId: "one",
+        track: "source-mic",
+        channel: 1,
+        sampleRate: 16_000,
+        fromSample: 40,
+        decodeOrigin: "ffmpeg:0",
+        clockMapId: "map-one",
+        presentationId: "one",
+    } as const;
+    const one = VerifiedPcm.create(samples, origin);
+    const two = VerifiedPcm.create(samples, {
+        ...origin,
+        pieceId: "copy",
+        clockMapId: "map-two",
+        presentationId: "copy",
+    });
+    const derived = one.copySamples({ fromSample: 41, toSample: 43 });
+    samples[1] = 0;
+    derived[0] = 0;
+    expect(one.copySamples({ fromSample: 41, toSample: 43 })).toEqual(new Float32Array([-0.5, 0.25]));
+    expect(one.address.pcmDigest).toBe(two.address.pcmDigest);
+    expect(one.address.lineageId).toBe(two.address.lineageId);
+    expect(one.address.presentationId).not.toBe(two.address.presentationId);
+    expect(one.address.clockMapId).not.toBe(two.address.clockMapId);
+    expect(() => one.copySamples({ fromSample: 41, toSample: 44 })).toThrow();
+});
+
+test("decoded overshoot cannot discard the rest of a verified comparison window", async () => {
+    const source = Float32Array.of(0, 1.01778, -1.04578, 0.875, -0.5);
+    const decode = spyOn(converter, "toFloat32AudioWindow").mockResolvedValue(source);
+    try {
+        const decoder = soundModule.meetingWindowPcmDecoder(0);
+        const request = { path: "speaker.wav", channel: 0 as const, span: { fromSample: 1, toSample: 5 } };
+        const result = await decoder.decode(request);
+        expect(result.samples).toEqual(Float32Array.of(1, -1, 0.875, -0.5));
+        expect(result.originSample).toBe(0);
+        expect(source[1]).toBeGreaterThan(1);
+        for (const invalid of [NaN, Infinity, -Infinity]) {
+            decode.mockResolvedValueOnce(Float32Array.of(0, invalid, 0, 0, 0));
+            await expect(decoder.decode(request)).rejects.toThrow("finite");
+        }
+    } finally {
+        decode.mockRestore();
+    }
+});
+
+test("verified channel observations preserve independent activity and refuse missing layout", () => {
+    expect(channelForSeat({ seat: "mic", layout: "right-mic" })).toBe(1);
+    expect(channelForSeat({ seat: "call", layout: "right-mic" })).toBe(0);
+    expect(channelForSeat({ seat: "mic", layout: "unknown" })).toBeUndefined();
+    const samples = noise(4000, 661);
+    const mic = VerifiedPcm.create(samples, {
+        sourceRevision: "a".repeat(64),
+        pieceId: "one",
+        track: "source-mic",
+        channel: 1,
+        sampleRate: 2000,
+        fromSample: 0,
+        decodeOrigin: "fixture:0",
+        clockMapId: "map-one",
+    });
+    const observation = observeChannels({
+        pcm: mic,
+        activity: {
+            id: "fixture-mask",
+            spans: [
+                { fromSample: 1600, toSample: 2200 },
+                { fromSample: 2000, toSample: 2600 },
+            ],
+        },
+    });
+    expect(observation.activity).toEqual({ kind: "observed", id: "fixture-mask", durationSamples: 1000 });
+    expect(observation.rms).toBeGreaterThan(0.1);
+    expect(observation.echo).toMatchObject({ kind: "unavailable" });
+    expect(observeChannels({ pcm: mic }).activity).toMatchObject({ kind: "unavailable" });
+});
+
+test.skipIf(missingDecoder)(
+    `verified resumed route decodes exact marker samples, file revision and origin${decoderPrerequisite}`,
+    async () => {
+        const files = new TemporaryArtifacts({ prefix: "verified-routes", maxFiles: 1 });
+        try {
+            const path = files.allocate("wav");
+            const room = new Float32Array(DECODE_RATE * 4);
+            const remote = new Float32Array(room.length);
+            room[DECODE_RATE * 2.25] = 0.875;
+            remote[DECODE_RATE * 2.5] = -0.875;
+            await writePcm16(path, [remote, room]);
+            const source = {
+                path,
+                source: "wisprflow",
+                layout: "left-mic",
+                durationSec: 4,
+                pieces: [
+                    { path, durationSec: 4, zeroSec: 0 },
+                    { path, durationSec: 4, zeroSec: 6, layout: "right-mic" },
+                ],
+            } as const;
+            const sound = meetingSound({
+                folder: join(path, ".."),
+                timelineZeroMs: 0,
+                rows: [],
+                source,
+                tracks: "best",
+            });
+            expect(sound.slice({ seat: "mic", fromSec: 2, toSec: 3, purpose: "voice" })?.channel).toBe(0);
+            expect(sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 2, toSec: 3 })).toBeUndefined();
+            expect(sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 3, toSec: 7 })).toBeUndefined();
+            const span = { fromSec: 8, toSec: 9 };
+            const route = sound.verifiedVoiceSlice?.({ ...span, seat: "mic" });
+            expect(route).toMatchObject({ channel: 1, sourceClockZeroSec: 6, path, track: "source-mic" });
+            if (route?.channel === undefined) {
+                throw new Error("Missing verified source channel");
+            }
+
+            const sourceRevision = await sha256FileAsync(path);
+            const fitted = fitPieceClock("fixed-offset", {
+                sourceRevision,
+                presentationId: "resumed",
+                pieceId: "physical-recording",
+                source: "source",
+                sampleRate: DECODE_RATE,
+                maxErrorSec: 0,
+                markers: [
+                    { sample: 0, transcriptSec: 6 },
+                    { sample: 32000, transcriptSec: 8 },
+                    { sample: 64000, transcriptSec: 10 },
+                ],
+            });
+            if (fitted.kind !== "ok") {
+                throw new Error(fitted.reason);
+            }
+
+            const request = {
+                path,
+                span,
+                track: route.track,
+                channel: route.channel,
+                clock: fitted.value,
+                sourceRevision,
+            };
+            const target = await soundModule.decodeSoundRegion(request);
+            const repeat = await soundModule.decodeSoundRegion(request);
+            const fromFileStart = await soundModule.decodeSoundRegion({
+                ...request,
+                decoder: soundModule.meetingWindowPcmDecoder(0),
+            });
+            if (target.kind !== "ok" || repeat.kind !== "ok" || fromFileStart.kind !== "ok") {
+                throw new Error("The generated marker recording failed to decode");
+            }
+
+            expect(target.value.address).toMatchObject({
+                fromSample: 32000,
+                toSample: 48000,
+                sourceRevision: request.sourceRevision,
+                clockMapId: fitted.value.id,
+            });
+            expect(repeat.value.address).toEqual(target.value.address);
+            expect(target.value.copySamples().indexOf(0.875)).toBe(4000);
+            expect(fromFileStart.value.address.pcmDigest).toBe(target.value.address.pcmDigest);
+            expect(fromFileStart.value.address.decodeOrigin).not.toBe(target.value.address.decodeOrigin);
+            expect(await soundModule.decodeSoundRegion({ ...request, sourceRevision: "e".repeat(64) })).toMatchObject({
+                kind: "unavailable",
+                reason: "Recording revision differs from the verified piece clock",
+            });
+        } finally {
+            files.dispose();
+        }
+    },
+    20_000
 );
