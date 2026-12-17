@@ -66,7 +66,9 @@ export async function decodeTrack(
         toFloat32AudioTrack(piece.path, { channel, maxSec, signal })
     );
     let clamped = 0;
-    for (const [i, value] of samples.entries()) {
+    const sampleCount = samples.length;
+    for (let i = 0; i < sampleCount; i++) {
+        const value = samples[i]!;
         if (Math.abs(value) > 1) {
             samples[i] = Math.sign(value);
             clamped++;
@@ -80,7 +82,7 @@ export async function decodeTrack(
         zeroSec,
         samples: samples.length,
     });
-    const pcm = VerifiedPcm.create(samples, {
+    const pcm = VerifiedPcm.take(samples, {
         sourceRevision: piece.sha256,
         pieceId: clock.pieceId,
         presentationId: clock.presentationId,
@@ -92,7 +94,7 @@ export async function decodeTrack(
         clockMapId: clock.id,
     });
 
-    return { pcm, clock, clamped, sampleCount: samples.length };
+    return { pcm, clock, clamped, sampleCount };
 }
 
 /** The service derives the inputs from the approved local copy. No request can inject a

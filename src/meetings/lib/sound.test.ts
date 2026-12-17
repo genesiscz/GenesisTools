@@ -1345,6 +1345,15 @@ test("copies of a recording keep physical lineage and retain separate immutable 
         clockMapId: "map-one",
         presentationId: "one",
     } as const;
+    const privateCopy = samples.slice();
+    const alias = privateCopy.subarray(1);
+    const owned = VerifiedPcm.take(privateCopy, origin);
+    expect(privateCopy.byteLength).toBe(0);
+    expect(alias.byteLength).toBe(0);
+    expect(owned.copySamples()).toEqual(samples);
+    expect(() => VerifiedPcm.take(samples.subarray(1), origin)).toThrow("whole buffer");
+    expect(() => VerifiedPcm.take(new Float32Array([0, Number.NaN]), origin)).toThrow("non-finite");
+    expect(samples).toHaveLength(3);
     const one = VerifiedPcm.create(samples, origin);
     const two = VerifiedPcm.create(samples, {
         ...origin,
@@ -1725,6 +1734,14 @@ test.skipIf(!Bun.which("ffmpeg"))(
             await writePcm16(path, [noise(frames, 23), new Float32Array(frames)]);
             const left = await converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 2 });
             const right = await converter.toFloat32AudioTrack(path, { channel: 1, maxSec: 2 });
+            const streamed = await converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 61 });
+            expect(streamed).toEqual(left);
+            expect(streamed.buffer.byteLength).toBe(left.byteLength);
+            const abort = new AbortController();
+            abort.abort();
+            await expect(
+                converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 61, signal: abort.signal })
+            ).rejects.toThrow();
             expect(left.length).toBe(frames);
             expect(right.length).toBe(frames);
             expect(left.some((value) => value !== 0)).toBe(true);

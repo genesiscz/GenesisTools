@@ -150,7 +150,10 @@ async function decodeFloat32(
     // ffmpeg has an output duration cap; also cap retained output independently.
     const maxBytes = Math.ceil(duration * 16_000) * 4;
     const read = async () => {
+        // A long track can be hundreds of megabytes. Release each pipe chunk as it
+        // arrives instead of keeping a second recording until Buffer.concat finishes.
         const chunks: Uint8Array[] = [];
+        const track = duration > 60 ? new ArrayBuffer(0, { maxByteLength: maxBytes }) : undefined;
         let total = 0;
         for await (const chunk of proc.stdout) {
             total += chunk.byteLength;
@@ -158,9 +161,20 @@ async function decodeFloat32(
                 proc.kill("SIGKILL");
                 throw new Error("Audio window exceeded its PCM byte budget");
             }
-            chunks.push(chunk);
+            if (track) {
+                if (total > track.byteLength) {
+                    track.resize(Math.min(maxBytes, Math.ceil(total / 1048576) * 1048576));
+                }
+                new Uint8Array(track, total - chunk.byteLength, chunk.byteLength).set(chunk);
+            } else {
+                chunks.push(chunk);
+            }
         }
-        return Buffer.concat(chunks);
+        if (!track) {
+            return Buffer.concat(chunks);
+        }
+        track.resize(total);
+        return Buffer.from(track);
     };
     const [bytes, stderr, code] = await Promise.all([read(), new Response(proc.stderr).text(), proc.exited]);
     options.signal?.throwIfAborted();
