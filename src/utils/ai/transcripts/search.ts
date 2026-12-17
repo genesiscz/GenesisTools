@@ -11,6 +11,7 @@ import { allTranscriptTurns, FULL_PARSE_MAX_BYTES, transcriptByteSize } from "./
 import type { ResolvedTranscript } from "./resolve";
 import {
     indexedTurnAt,
+    indexedTurnPages,
     MAX_RESULT_REACH,
     readRange,
     type TurnIndex,
@@ -22,6 +23,8 @@ import type { TranscriptTurn } from "./types";
 
 export const DEFAULT_SEARCH_LIMIT = 500;
 const SCAN_CHUNK_BYTES = 16 * 1024 * 1024;
+/** Turns per page when a query without a byte needle reads every turn (the fold of `transcriptTurnPages` uses 500). */
+const SEARCH_PAGE_TURNS = 500;
 
 export interface TranscriptSearchOptions {
     query: string;
@@ -222,6 +225,46 @@ function indexedMatches(input: {
     return matches;
 }
 
+/**
+ * The matching turn indices read through the finished turn index a page at a time, for a query the byte scan cannot
+ * narrow (no run of printable ASCII, such as "你好"). Pages are built as the full parse builds them, so the answer is
+ * the same. Null without a finished index (each call builds a part) or when a page disagrees with the index.
+ */
+function pagedMatches(input: {
+    resolved: ResolvedTranscript;
+    lowerQuery: string;
+    options: TurnIndexOptions;
+}): number[] | null {
+    const { resolved, lowerQuery, options } = input;
+    const pages = indexedTurnPages(resolved, SEARCH_PAGE_TURNS, options);
+    if (!pages) {
+        return null;
+    }
+
+    const matches: number[] = [];
+    let position = 0;
+    try {
+        for (const page of pages) {
+            for (const turn of page) {
+                if (turnMatches(turn, lowerQuery)) {
+                    matches.push(position);
+                }
+
+                position += 1;
+            }
+        }
+    } catch (error) {
+        logger.debug({ error, path: resolved.filePath, position }, "transcript search: a turn index page disagreed");
+        return null;
+    }
+
+    logger.debug(
+        { path: resolved.filePath, turns: position, matches: matches.length },
+        "transcript search via turn index pages"
+    );
+    return matches;
+}
+
 /** Every turn of the session that shows `query`, case-insensitively; see the file header for what counts. */
 export async function searchTranscript(
     resolved: ResolvedTranscript,
@@ -234,7 +277,9 @@ export async function searchTranscript(
         return resultOf({ sessionId: resolved.sessionId, matches: [], limit });
     }
 
-    const indexed = indexedMatches({ resolved, lowerQuery, options: indexOptions });
+    const indexed = rawNeedleOf(lowerQuery)
+        ? indexedMatches({ resolved, lowerQuery, options: indexOptions })
+        : pagedMatches({ resolved, lowerQuery, options: indexOptions });
     if (indexed) {
         return resultOf({ sessionId: resolved.sessionId, matches: indexed, limit });
     }
