@@ -1,5 +1,5 @@
 import { GROK_STATIC_CATALOG } from "../grok/models-static";
-import { OPENAI_SUB_STATIC_CATALOG, type WhamModelRecord } from "../openai/sub-models-static";
+import { OPENAI_FAMILY_MODELS, OPENAI_SUB_STATIC_CATALOG, type WhamModelRecord } from "../openai/sub-models-static";
 import type { Capability } from "../providers/capabilities";
 import { withCacheRateDefaults } from "./cache-rates";
 import type { CatalogEntry, CatalogSource, ModelFamily, ModelPricing, PricingRule } from "./types";
@@ -510,6 +510,13 @@ const XAI_ENTRIES: CatalogEntry[] = XAI_IDS.map((id) => ({
     source: "static" as const,
 }));
 
+function openAiAliases(id: string): string[] | undefined {
+    const aliases = Object.entries(OPENAI_FAMILY_MODELS)
+        .filter(([, slug]) => slug === id)
+        .map(([name]) => name);
+    return aliases.length ? aliases : undefined;
+}
+
 /**
  * Derived from `OPENAI_SUB_STATIC_CATALOG`, which is the authoritative WHAM list
  * (its records also carry visibility and modality fields this generic view has
@@ -522,6 +529,8 @@ const XAI_ENTRIES: CatalogEntry[] = XAI_IDS.map((id) => ({
 export function openAiSubCatalogEntry(record: WhamModelRecord, source: CatalogSource = "static"): CatalogEntry {
     return {
         id: record.slug,
+        aliases: openAiAliases(record.slug),
+        inputModalities: record.inputModalities,
         displayName: record.displayName,
         contextWindow: record.contextWindow,
         provider: "openai-sub",
@@ -552,7 +561,11 @@ interface ApiModelSeed {
     contextWindow: number;
     pricing: ModelPricing;
     thinking: CatalogEntry["thinking"];
-    /** Absent means text-only; the catalog states modalities rather than guessing from the id. */
+    aliases?: string[];
+    releasedAt?: string;
+    maxOutput?: number;
+    inputModalities?: string[];
+    /** Absent means text-only unless inputModalities is set. */
     vision?: boolean;
 }
 
@@ -570,46 +583,113 @@ function apiEntries(provider: string, seeds: ApiModelSeed[], flags?: CatalogEntr
 /** Tool support matches what `KNOWN_MODELS` claimed for these two providers. */
 const TOOL_CAPABLE = { tools: true };
 
+// OpenAI pricing and model pages, verified 2026-12-16: https://developers.openai.com/api/docs/pricing
+// Reprice the whole prompt above 272K, including cache tokens. GPT-5.4 and 5.5 fall back to
+// Standard on long Fast requests and bill a cache write as ordinary input.
+function openAiPricing(options: {
+    input: number;
+    output: number;
+    cached: number;
+    /** GPT-5.4 and 5.5 have standard processing above 272K even when Fast was requested. */
+    shortFastMultiplier?: number;
+    writeAtInputRate?: boolean;
+    ultrafast?: "standard" | "promotional";
+    promo?: { from: string; to: string; input: number; output: number; cached: number };
+}): ModelPricing {
+    const rules: PricingRule[] = [];
+    const rates = (multiplier: number, long: boolean) => {
+        const input = options.input * multiplier * (long ? 2 : 1);
+        return {
+            inputPer1M: input,
+            outputPer1M: options.output * multiplier * (long ? 1.5 : 1),
+            // Scale in mills so the 3× rate for $0.10 is exactly $0.30.
+            cachedReadPer1M: (options.cached * 1000 * multiplier * (long ? 2 : 1)) / 1000,
+            cachedCreatePer1M: options.writeAtInputRate ? input : input * 1.25,
+        };
+    };
+    const long = { ctxFrom: 272_001 };
+
+    if (options.shortFastMultiplier) {
+        rules.push({ serviceTier: "priority", ...rates(options.shortFastMultiplier, false) });
+    }
+
+    rules.push({ ...long, ...rates(1, true) });
+    const addTier = (tier: { serviceTier: string; from?: string }, multiplier: number) => {
+        rules.push({ ...tier, ...rates(multiplier, false) }, { ...tier, ...long, ...rates(multiplier, true) });
+    };
+
+    for (const serviceTier of ["batch", "flex"]) {
+        addTier({ serviceTier }, 0.5);
+    }
+
+    if (!options.shortFastMultiplier) {
+        addTier({ serviceTier: "priority" }, 2);
+    }
+
+    if (options.ultrafast) {
+        const tier = { serviceTier: "ultrafast" };
+        if (options.ultrafast === "promotional") {
+            addTier(tier, 3);
+            // March 1 at midnight Pacific, before daylight saving time begins.
+            addTier({ ...tier, from: "2027-03-01T08:00:00.000Z" }, 6);
+        } else {
+            addTier(tier, 6);
+        }
+    }
+
+    if (options.promo) {
+        const { from, to, ...discount } = options.promo;
+        const { promo: _promo, ...parent } = options;
+        // Keep the parent's Fast, ultrafast and cache-write options; replace only the three rates.
+        const { rules: tiers, ...standard } = openAiPricing({ ...parent, ...discount });
+        rules.push({ from, to, ...standard }, ...(tiers ?? []).map((rule) => ({ from, to, ...rule })));
+    }
+
+    return { ...rates(1, false), rules };
+}
+
 const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
     "openai",
     [
+        {
+            // https://developers.openai.com/api/docs/models/gpt-6.3-astra (2026-12-16)
+            id: OPENAI_FAMILY_MODELS.astra,
+            aliases: openAiAliases(OPENAI_FAMILY_MODELS.astra),
+            displayName: "GPT-6.3 Astra",
+            releasedAt: "2026-12-11",
+            contextWindow: 1_050_000,
+            maxOutput: 128_000,
+            thinking: "reasoning",
+            inputModalities: ["text", "image", "audio"],
+            pricing: openAiPricing({ input: 8, output: 40, cached: 0.4 }),
+        },
+        {
+            id: "gpt-6.2-astra",
+            displayName: "GPT-6.2 Astra",
+            releasedAt: "2026-11-17",
+            contextWindow: 1_050_000,
+            maxOutput: 128_000,
+            thinking: "reasoning",
+            pricing: openAiPricing({ input: 8, output: 40, cached: 0.4, ultrafast: "promotional" }),
+            vision: true,
+        },
+        {
+            id: OPENAI_FAMILY_MODELS.sol,
+            aliases: openAiAliases(OPENAI_FAMILY_MODELS.sol),
+            displayName: "GPT-6.2 Sol",
+            releasedAt: "2026-11-17",
+            contextWindow: 1_050_000,
+            maxOutput: 128_000,
+            thinking: "reasoning",
+            pricing: openAiPricing({ input: 2, output: 10, cached: 0.1, ultrafast: "promotional" }),
+            vision: true,
+        },
         {
             id: "gpt-6-astra",
             displayName: "GPT-6 Astra",
             contextWindow: 1_050_000,
             thinking: "reasoning",
-            // Verified 2026-09-30: https://developers.openai.com/api/docs/models/gpt-6-astra
-            // The full request is re-rated above 272K INPUT tokens, including cache.
-            pricing: {
-                inputPer1M: 10,
-                outputPer1M: 50,
-                cachedReadPer1M: 1,
-                cachedCreatePer1M: 12.5,
-                rules: [
-                    {
-                        ctxFrom: 272_001,
-                        inputPer1M: 20,
-                        outputPer1M: 75,
-                        cachedReadPer1M: 2,
-                        cachedCreatePer1M: 25,
-                    },
-                    {
-                        serviceTier: "priority",
-                        inputPer1M: 20,
-                        outputPer1M: 100,
-                        cachedReadPer1M: 2,
-                        cachedCreatePer1M: 25,
-                    },
-                    {
-                        serviceTier: "priority",
-                        ctxFrom: 272_001,
-                        inputPer1M: 40,
-                        outputPer1M: 150,
-                        cachedReadPer1M: 4,
-                        cachedCreatePer1M: 50,
-                    },
-                ],
-            },
+            pricing: openAiPricing({ input: 10, output: 50, cached: 1, ultrafast: "standard" }),
             vision: true,
         },
         {
@@ -617,38 +697,7 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
             displayName: "GPT-6.1 Terra",
             contextWindow: 1_050_000,
             thinking: "reasoning",
-            // Verified 2026-10-27: https://developers.openai.com/api/docs/models/gpt-6.1-terra (released 2026-10-26).
-            // Half of 6.1 Sol's rates; the whole request bills 2x input and cache, 1.5x output above 272K input.
-            pricing: {
-                inputPer1M: 1,
-                outputPer1M: 5,
-                cachedReadPer1M: 0.05,
-                cachedCreatePer1M: 1.25,
-                rules: [
-                    {
-                        ctxFrom: 272_001,
-                        inputPer1M: 2,
-                        outputPer1M: 7.5,
-                        cachedReadPer1M: 0.1,
-                        cachedCreatePer1M: 2.5,
-                    },
-                    {
-                        serviceTier: "priority",
-                        inputPer1M: 2,
-                        outputPer1M: 10,
-                        cachedReadPer1M: 0.1,
-                        cachedCreatePer1M: 2.5,
-                    },
-                    {
-                        serviceTier: "priority",
-                        ctxFrom: 272_001,
-                        inputPer1M: 4,
-                        outputPer1M: 15,
-                        cachedReadPer1M: 0.2,
-                        cachedCreatePer1M: 5,
-                    },
-                ],
-            },
+            pricing: openAiPricing({ input: 1, output: 5, cached: 0.05 }),
             vision: true,
         },
         {
@@ -656,38 +705,7 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
             displayName: "GPT-6.1 Sol",
             contextWindow: 1_050_000,
             thinking: "reasoning",
-            // Verified 2026-09-30: https://developers.openai.com/api/docs/models/gpt-6.1-sol
-            // GPT-6 Sol's rates, except cached input at 5% of input instead of 10%.
-            pricing: {
-                inputPer1M: 2,
-                outputPer1M: 10,
-                cachedReadPer1M: 0.1,
-                cachedCreatePer1M: 2.5,
-                rules: [
-                    {
-                        ctxFrom: 272_001,
-                        inputPer1M: 4,
-                        outputPer1M: 15,
-                        cachedReadPer1M: 0.2,
-                        cachedCreatePer1M: 5,
-                    },
-                    {
-                        serviceTier: "priority",
-                        inputPer1M: 4,
-                        outputPer1M: 20,
-                        cachedReadPer1M: 0.2,
-                        cachedCreatePer1M: 5,
-                    },
-                    {
-                        serviceTier: "priority",
-                        ctxFrom: 272_001,
-                        inputPer1M: 8,
-                        outputPer1M: 30,
-                        cachedReadPer1M: 0.4,
-                        cachedCreatePer1M: 10,
-                    },
-                ],
-            },
+            pricing: openAiPricing({ input: 2, output: 10, cached: 0.1, ultrafast: "standard" }),
             vision: true,
         },
         {
@@ -695,38 +713,7 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
             displayName: "GPT-6 Sol",
             contextWindow: 1_050_000,
             thinking: "reasoning",
-            // Verified 2026-09-30: https://developers.openai.com/api/docs/models/gpt-6-sol (superseded by 6.1 Sol)
-            // Whole-request rates above 272K input; priority (fast) is 2x the applicable rate.
-            pricing: {
-                inputPer1M: 2,
-                outputPer1M: 10,
-                cachedReadPer1M: 0.2,
-                cachedCreatePer1M: 2.5,
-                rules: [
-                    {
-                        ctxFrom: 272_001,
-                        inputPer1M: 4,
-                        outputPer1M: 15,
-                        cachedReadPer1M: 0.4,
-                        cachedCreatePer1M: 5,
-                    },
-                    {
-                        serviceTier: "priority",
-                        inputPer1M: 4,
-                        outputPer1M: 20,
-                        cachedReadPer1M: 0.4,
-                        cachedCreatePer1M: 5,
-                    },
-                    {
-                        serviceTier: "priority",
-                        ctxFrom: 272_001,
-                        inputPer1M: 8,
-                        outputPer1M: 30,
-                        cachedReadPer1M: 0.8,
-                        cachedCreatePer1M: 10,
-                    },
-                ],
-            },
+            pricing: openAiPricing({ input: 2, output: 10, cached: 0.2 }),
             vision: true,
         },
         {
@@ -734,38 +721,7 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
             displayName: "GPT-6 Luna",
             contextWindow: 1_050_000,
             thinking: "reasoning",
-            // Verified 2026-09-30: https://developers.openai.com/api/docs/models/gpt-6-luna
-            // Whole-request rates above 272K input; priority (fast) is 2x the applicable rate.
-            pricing: {
-                inputPer1M: 0.1,
-                outputPer1M: 0.5,
-                cachedReadPer1M: 0.01,
-                cachedCreatePer1M: 0.125,
-                rules: [
-                    {
-                        ctxFrom: 272_001,
-                        inputPer1M: 0.2,
-                        outputPer1M: 0.75,
-                        cachedReadPer1M: 0.02,
-                        cachedCreatePer1M: 0.25,
-                    },
-                    {
-                        serviceTier: "priority",
-                        inputPer1M: 0.2,
-                        outputPer1M: 1,
-                        cachedReadPer1M: 0.02,
-                        cachedCreatePer1M: 0.25,
-                    },
-                    {
-                        serviceTier: "priority",
-                        ctxFrom: 272_001,
-                        inputPer1M: 0.4,
-                        outputPer1M: 1.5,
-                        cachedReadPer1M: 0.04,
-                        cachedCreatePer1M: 0.5,
-                    },
-                ],
-            },
+            pricing: openAiPricing({ input: 0.1, output: 0.5, cached: 0.01 }),
             vision: true,
         },
         {
@@ -773,32 +729,13 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
             displayName: "GPT-5.6 Sol",
             contextWindow: 1_050_000,
             thinking: "reasoning",
-            // Published Sol promotion, verified 2026-09-30; available at least through 2026-11-21.
-            // https://developers.openai.com/api/docs/pricing
-            pricing: {
-                inputPer1M: 4,
-                outputPer1M: 20,
-                cachedReadPer1M: 0.4,
-                cachedCreatePer1M: 5,
-                rules: [
-                    { ctxFrom: 272_001, inputPer1M: 8, outputPer1M: 30, cachedReadPer1M: 0.8, cachedCreatePer1M: 10 },
-                    {
-                        serviceTier: "priority",
-                        inputPer1M: 8,
-                        outputPer1M: 40,
-                        cachedReadPer1M: 0.8,
-                        cachedCreatePer1M: 10,
-                    },
-                    {
-                        serviceTier: "priority",
-                        ctxFrom: 272_001,
-                        inputPer1M: 16,
-                        outputPer1M: 60,
-                        cachedReadPer1M: 1.6,
-                        cachedCreatePer1M: 20,
-                    },
-                ],
-            },
+            pricing: openAiPricing({
+                input: 5,
+                output: 30,
+                cached: 0.5,
+                // OpenAI's Aug 21 promotion ended when regular rates resumed on Nov 30.
+                promo: { from: "2026-08-21", to: "2026-11-29", input: 4, output: 20, cached: 0.4 },
+            }),
             vision: true,
         },
         {
@@ -806,32 +743,7 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
             displayName: "GPT-5.6 Terra",
             contextWindow: 1_050_000,
             thinking: "reasoning",
-            // Verified 2026-09-08: https://developers.openai.com/api/docs/models/gpt-5.6-terra
-            // Whole-request rates above 272K input, including cached input.
-            pricing: {
-                inputPer1M: 2,
-                outputPer1M: 12,
-                cachedReadPer1M: 0.2,
-                cachedCreatePer1M: 2.5,
-                rules: [
-                    { ctxFrom: 272_001, inputPer1M: 4, outputPer1M: 18, cachedReadPer1M: 0.4, cachedCreatePer1M: 5 },
-                    {
-                        serviceTier: "priority",
-                        inputPer1M: 4,
-                        outputPer1M: 24,
-                        cachedReadPer1M: 0.4,
-                        cachedCreatePer1M: 5,
-                    },
-                    {
-                        serviceTier: "priority",
-                        ctxFrom: 272_001,
-                        inputPer1M: 8,
-                        outputPer1M: 36,
-                        cachedReadPer1M: 0.8,
-                        cachedCreatePer1M: 10,
-                    },
-                ],
-            },
+            pricing: openAiPricing({ input: 2, output: 12, cached: 0.2 }),
             vision: true,
         },
         {
@@ -839,37 +751,7 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
             displayName: "GPT-5.6 Luna",
             contextWindow: 1_050_000,
             thinking: "reasoning",
-            // Verified 2026-09-08: https://developers.openai.com/api/docs/models/gpt-5.6-luna
-            pricing: {
-                inputPer1M: 0.2,
-                outputPer1M: 1.2,
-                cachedReadPer1M: 0.02,
-                cachedCreatePer1M: 0.25,
-                rules: [
-                    {
-                        ctxFrom: 272_001,
-                        inputPer1M: 0.4,
-                        outputPer1M: 1.8,
-                        cachedReadPer1M: 0.04,
-                        cachedCreatePer1M: 0.5,
-                    },
-                    {
-                        serviceTier: "priority",
-                        inputPer1M: 0.4,
-                        outputPer1M: 2.4,
-                        cachedReadPer1M: 0.04,
-                        cachedCreatePer1M: 0.5,
-                    },
-                    {
-                        serviceTier: "priority",
-                        ctxFrom: 272_001,
-                        inputPer1M: 0.8,
-                        outputPer1M: 3.6,
-                        cachedReadPer1M: 0.08,
-                        cachedCreatePer1M: 1,
-                    },
-                ],
-            },
+            pricing: openAiPricing({ input: 0.2, output: 1.2, cached: 0.02 }),
             vision: true,
         },
         {
@@ -885,7 +767,13 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
             displayName: "GPT-5.5",
             contextWindow: 1_050_000,
             thinking: "reasoning",
-            pricing: { inputPer1M: 5, outputPer1M: 30, cachedReadPer1M: 0.5 },
+            pricing: openAiPricing({
+                input: 5,
+                output: 30,
+                cached: 0.5,
+                writeAtInputRate: true,
+                shortFastMultiplier: 2.5,
+            }),
             vision: true,
         },
         {
@@ -893,13 +781,19 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
             displayName: "GPT-5.4",
             contextWindow: 1_050_000,
             thinking: "reasoning",
-            pricing: { inputPer1M: 2.5, outputPer1M: 15, cachedReadPer1M: 0.25 },
+            pricing: openAiPricing({
+                input: 2.5,
+                output: 15,
+                cached: 0.25,
+                writeAtInputRate: true,
+                shortFastMultiplier: 2,
+            }),
             vision: true,
         },
         {
             id: "gpt-5.4-mini",
             displayName: "GPT-5.4 Mini",
-            contextWindow: 1_050_000,
+            contextWindow: 400_000,
             thinking: "reasoning",
             pricing: { inputPer1M: 0.75, outputPer1M: 4.5, cachedReadPer1M: 0.075 },
             vision: true,
@@ -907,7 +801,7 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
         {
             id: "gpt-5.4-nano",
             displayName: "GPT-5.4 Nano",
-            contextWindow: 1_050_000,
+            contextWindow: 400_000,
             thinking: "reasoning",
             pricing: { inputPer1M: 0.2, outputPer1M: 1.25, cachedReadPer1M: 0.02 },
             vision: true,
@@ -915,7 +809,7 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
         {
             id: "gpt-5.2",
             displayName: "GPT-5.2",
-            contextWindow: 272_000,
+            contextWindow: 400_000,
             thinking: "reasoning",
             pricing: { inputPer1M: 1.75, outputPer1M: 14, cachedReadPer1M: 0.175 },
             vision: true,
@@ -923,7 +817,7 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
         {
             id: "gpt-5.1",
             displayName: "GPT-5.1",
-            contextWindow: 272_000,
+            contextWindow: 400_000,
             thinking: "reasoning",
             pricing: { inputPer1M: 1.25, outputPer1M: 10, cachedReadPer1M: 0.125 },
             vision: true,
@@ -931,7 +825,7 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
         {
             id: "gpt-5",
             displayName: "GPT-5",
-            contextWindow: 272_000,
+            contextWindow: 400_000,
             thinking: "reasoning",
             pricing: { inputPer1M: 1.25, outputPer1M: 10, cachedReadPer1M: 0.125 },
             vision: true,
@@ -939,7 +833,7 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
         {
             id: "gpt-5-mini",
             displayName: "GPT-5 Mini",
-            contextWindow: 272_000,
+            contextWindow: 400_000,
             thinking: "reasoning",
             pricing: { inputPer1M: 0.25, outputPer1M: 2, cachedReadPer1M: 0.025 },
             vision: true,
@@ -947,7 +841,7 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
         {
             id: "gpt-5-nano",
             displayName: "GPT-5 Nano",
-            contextWindow: 272_000,
+            contextWindow: 400_000,
             thinking: "reasoning",
             pricing: { inputPer1M: 0.05, outputPer1M: 0.4, cachedReadPer1M: 0.005 },
             vision: true,

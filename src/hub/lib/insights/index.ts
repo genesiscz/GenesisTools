@@ -59,8 +59,9 @@ const STUCK_SCAN_CONCURRENCY = 4;
  * Bump when the cached JSON's shape, the cache key or the pricing behind its costs changes. 4: a Claude fast-mode
  * call got its fast-tier rates and Fable 5.2 got catalog prices, so a v3 entry holds standard-rate and $0 costs.
  * 5: the hub prices through `priceUsage`, which adds one-hour writes and the recorded-cost rule.
+ * 6: refresh costs for missing GPT-6.2/6.3 prices and the expired GPT-5.6 Sol discount.
  */
-const CACHE_VERSION = 5;
+const CACHE_VERSION = 6;
 /** How old a heavy part a library caller gets when it does not say; the key already names the file state. */
 const CACHE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 /** The stuck detector reads this much of the file's end for full tool inputs. */

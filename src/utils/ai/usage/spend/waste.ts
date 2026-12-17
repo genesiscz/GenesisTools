@@ -67,9 +67,9 @@ function isWasteItems(value: unknown): value is WasteItem[] {
  * is priced at its service tier. Version 3: a call is priced through its harness's candidate ladder and recorded-cost
  * rule (`CallPricing`), so a Grok `-build` model is priced and Grok's plan metering is no longer its cost. Version 4:
  * a Claude fast-mode call got its fast-tier rates and Fable 5.2 got catalog prices. A file of an older version is
- * ignored, so every transcript is scanned again.
+ * ignored, so every transcript is scanned again. Version 5 corrects OpenAI list prices.
  */
-export const WASTE_CACHE_VERSION = 4;
+export const WASTE_CACHE_VERSION = 5;
 
 const wasteCache = new FileIdentityCache<WasteItem[]>({
     limit: 20_000,

@@ -110,10 +110,10 @@ workers.
 
 Model aliases resolve centrally:
 
-- `astra` is `gpt-6-astra`
+- `astra` is `gpt-6.3-astra`
 - `terra` is `gpt-6.1-terra`
 - `luna` is `gpt-6-luna`
-- `sol` is `gpt-6.1-sol`
+- `sol` is `gpt-6.2-sol`
 - `sol6` is `gpt-6-sol`
 
 Full ids and the model aliases of the shared config are accepted. A model alias cannot switch the selected account

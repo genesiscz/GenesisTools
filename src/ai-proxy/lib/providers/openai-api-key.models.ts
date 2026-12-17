@@ -1,8 +1,13 @@
 import { OPENAI_API_BASE_URL } from "@app/ai-proxy/lib/providers/endpoints";
 import { providerKey } from "@app/ai-proxy/lib/providers/provider-key";
 import type { AiProxyAccountConfig, ProxyModelMeta } from "@app/ai-proxy/lib/types";
+import { byId } from "@genesiscz/utils/ai/catalog";
 import { toProxyId } from "@genesiscz/utils/ai/grok";
 import { logger } from "@genesiscz/utils/logger";
+
+export function resolveOpenAiApiModel(id: string): string {
+    return byId(id, "openai")?.id ?? id;
+}
 
 /**
  * OpenAI ids a chat client can actually call.
@@ -41,11 +46,8 @@ function isOpenAiChatModelId(id: string): boolean {
 /**
  * The OpenAI api-key catalog, from the provider's own live `GET /v1/models`.
  *
- * No static fallback, deliberately: this provider has been catalog-blind since it
- * was added (it exists mainly for the realtime voice tunnel), so there is no
- * curated OpenAI list in this repo to fall back TO. An empty result therefore
- * means "the key could not list models", which is the honest answer, and it is
- * what the account already reported before this branch existed.
+ * The live list determines access. Use the catalog only to describe returned models,
+ * since a platform key may have access to a subset of the curated models.
  *
  * Model listing authenticates, so it goes through `createProvider` rather than
  * reaching for the key itself — that is where `assertApiKeySourceAllowed` lives.
@@ -70,10 +72,7 @@ export async function listOpenAiProxyModels(account: AiProxyAccountConfig): Prom
                 baseUrl,
                 visibility: "medium" as const,
                 speed: "medium" as const,
-                // The list endpoint says nothing about reasoning, and this repo has
-                // no curated OpenAI entries to read it from; "not stated" beats a
-                // guess from the id.
-                thinking: "none" as const,
+                thinking: byId(upstreamId, "openai")?.thinking ?? ("none" as const),
                 supportsTools: true,
                 billingPlane: "api-key" as const,
                 source: "api-catalog" as const,

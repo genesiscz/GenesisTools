@@ -530,7 +530,8 @@ describe("insights cache identity", () => {
         const dir = mkdtempSync(join(tmpdir(), "hub-insights-"));
         const key = insightsCacheKey(resolved("claude", transcript(dir, "session.jsonl", "aaaa\n")));
 
-        expect(key.endsWith("-v5.json")).toBe(true);
+        expect(key.endsWith("-v6.json")).toBe(true);
+        expect(key.endsWith("-v5.json")).toBe(false);
         expect(key.endsWith("-v4.json")).toBe(false);
         expect(key.endsWith("-v3.json")).toBe(false);
     });

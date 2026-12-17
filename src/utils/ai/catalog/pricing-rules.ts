@@ -9,11 +9,6 @@ export interface PricingContext {
     contextTokens?: number;
 }
 
-/** ISO dates compare correctly as strings, and UTC keeps the boundary reproducible. */
-function utcDay(at: Date): string {
-    return at.toISOString().slice(0, 10);
-}
-
 /**
  * An absent condition is open-ended; an absent INPUT fails the condition.
  *
@@ -37,9 +32,13 @@ function ruleApplies(rule: PricingRule, context: PricingContext): boolean {
             return false;
         }
 
-        const day = utcDay(context.at);
+        // A day-only start sorts before every instant on that day. Ends include the entire UTC day.
+        const instant = context.at.toISOString();
 
-        if ((rule.from !== undefined && day < rule.from) || (rule.to !== undefined && day > rule.to)) {
+        if (
+            (rule.from !== undefined && instant < rule.from) ||
+            (rule.to !== undefined && instant.slice(0, 10) > rule.to)
+        ) {
             return false;
         }
     }
