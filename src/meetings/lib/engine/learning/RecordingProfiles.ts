@@ -85,10 +85,9 @@ export class RecordingProfiles {
             }
             const items = new Map(prior.items.map((item) => [item.id, item]));
             for (const sample of samples) {
-                const target = sample.question && items.get(sample.question);
+                const target = sample.question ? items.get(sample.question) : undefined;
                 if (
-                    !target ||
-                    target.status !== "confirmed" ||
+                    target?.status !== "confirmed" ||
                     !([0, 1] as const).some(
                         (channel) => target.evidence?.cleanWindow === windowKey(sample, sample.source.lineKey, channel)
                     )
