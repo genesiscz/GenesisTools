@@ -194,11 +194,15 @@ public final class WidgetModel: ObservableObject {
     @Published public var error: String? {
         didSet {
             guard error != oldValue else { return }
+            errorOccurrence &+= 1
             errorDetail = nil
             errorReport = nil
             if let error { GenAnnounce.post(error, priority: .high) }
         }
     }
+    /// Counts the errors put on screen, so a later error with the same sentence is told apart from an earlier one
+    /// (`settingsReadErrorOccurrence`).
+    private var errorOccurrence = 0
     /// The raw text behind `error` (a process's stderr), shown only behind a "Details" disclosure.
     @Published public var errorDetail: String?
     /// `error` as a report for the failure window ("Details": the error, the calls of the minute before, Report a bug),
@@ -484,7 +488,10 @@ public final class WidgetModel: ObservableObject {
 
     /// An error in one sentence, with the raw text behind it for "Details".
     public func fail(_ message: String, detail: String? = nil) {
+        let before = errorOccurrence
         error = message
+        // The same sentence again is still a new error: a settings read that answers must not take it away.
+        if errorOccurrence == before { errorOccurrence &+= 1 }
         let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines)
         errorDetail = trimmed?.isEmpty == false ? trimmed : nil
     }
@@ -850,7 +857,7 @@ public final class WidgetModel: ObservableObject {
             } catch {
                 if !Task.isCancelled {
                     self.report(error)
-                    self.settingsReadError = self.error
+                    self.settingsReadErrorOccurrence = self.errorOccurrence
                 }
             }
             guard !Task.isCancelled else { return }
@@ -859,20 +866,22 @@ public final class WidgetModel: ObservableObject {
         }
     }
 
-    /// The sentence a failed settings read put on screen, kept until a later read answers. A read error says the
+    /// The error a failed settings read put on screen, kept until a later read answers. A read error says the
     /// hub did not answer then; once a read answers it is no longer true, so that read takes it away. Before
     /// 2026-12-09 it stayed: a snapshot killed at 30 s at 23:53 showed as "A widget setting failed" the next morning,
     /// after the settings window had read the settings again three times without a fault. An error of any other call
-    /// (a write that failed) is not touched: it stays until the user closes it.
-    public private(set) var settingsReadError: String?
+    /// (a write that failed) is not touched: it stays until the user closes it. The error is held by its
+    /// `errorOccurrence`, not by its sentence: an error of another call with the same words, after the user closed
+    /// the read's, is that call's and stays.
+    private var settingsReadErrorOccurrence: Int?
 
     /// True while the error on screen is the one a settings read left.
-    public var errorIsSettingsRead: Bool { settingsReadError != nil && error == settingsReadError }
+    public var errorIsSettingsRead: Bool { error != nil && settingsReadErrorOccurrence == errorOccurrence }
 
     private func clearSettingsReadError() {
-        guard let shown = settingsReadError else { return }
-        settingsReadError = nil
-        if error == shown { error = nil }
+        guard let shown = settingsReadErrorOccurrence else { return }
+        settingsReadErrorOccurrence = nil
+        if errorOccurrence == shown { error = nil }
     }
 
     /// `state.json` of this model's widget root, the file `hub widget` reads preferences from
