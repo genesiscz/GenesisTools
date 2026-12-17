@@ -108,6 +108,9 @@ describe("path links", () => {
         expect(absolutePath("/a/b.md", {})).toBe("/a/b.md");
         expect(absolutePath("~/Notes/a.md", { home: "/Users/alice" })).toBe("/Users/alice/Notes/a.md");
         expect(absolutePath("~/Notes/a.md", {})).toBeNull();
+        expect(absolutePath("~\\Notes\\a.md", { home: "C:\\Users\\alice\\" })).toBe("C:\\Users\\alice\\Notes\\a.md");
+        expect(absolutePath("~", { home: "/Users/alice" })).toBe("/Users/alice");
+        expect(absolutePath("~someone/a.md", { home: "/Users/alice" })).toBeNull();
         expect(absolutePath("./src/a.ts", { root: "/repo/" })).toBe("/repo/src/a.ts");
         expect(absolutePath("src/a.ts", {})).toBeNull();
     });
