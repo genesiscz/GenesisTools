@@ -83,11 +83,13 @@ export function registerRequestCommand(program: Command): void {
     request.command("run-waiting", { hidden: true }).action(async () => {
         const client = await ensureGenesisToolsService();
         try {
-            const views = requestViewSchema.array().parse(await client.call("requests.list", { limit: 100 }));
+            // Every waiting request, whatever its age: `requests.list` returns the newest 100 of any state, so an older
+            // request that still waits was missing from the list once 100 newer ones were posted.
+            const journal = createRequestJournal();
             out.result(
                 await presentWaitingRequests({
-                    views,
-                    journal: createRequestJournal(),
+                    views: journal.pending(),
+                    journal,
                     show: async (request) => {
                         const shown = await client.call<ActionOutcome<unknown>>(
                             "actions.run",
