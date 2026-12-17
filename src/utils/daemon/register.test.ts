@@ -148,6 +148,37 @@ describe("registerTask power rule", () => {
         expect(store.read().policy.tooling.gates["daemon.reg-power"]).toEqual({ preset: "off" });
     });
 
+    test("a rule the store refuses leaves no task behind, so the next ensure registers it again", async () => {
+        const { registerTask } = await import("./register");
+        const { getTask } = await import("./config");
+
+        await expect(
+            registerTask({
+                name: "reg-refused-rule",
+                command: "true",
+                every: "every 1 hour",
+                power: { preset: "no-such-preset" },
+            })
+        ).rejects.toThrow("no preset");
+        expect(await getTask("reg-refused-rule")).toBeUndefined();
+    });
+
+    test("a task name that would make its gate a pattern takes no power rule", async () => {
+        const { registerTask } = await import("./register");
+        const { checkDaemonGateKey, getTask, updateTask } = await import("./config");
+        const rule = { holdWhen: [{ batteryBelow: 50 }] };
+
+        expect(checkDaemonGateKey("*")).toMatchObject({ ok: false, message: expect.stringContaining("pattern") });
+        expect(checkDaemonGateKey("group.*").ok).toBe(false);
+        await expect(
+            registerTask({ name: "group.*", command: "true", every: "every 1 hour", power: rule })
+        ).rejects.toThrow("pattern");
+        expect(await getTask("group.*")).toBeUndefined();
+
+        await registerTask({ name: "*", command: "true", every: "every 1 hour", overwrite: true });
+        await expect(updateTask("*", { minBatteryPercent: 40 })).rejects.toThrow("pattern");
+    });
+
     test("re-registering a task that still carries a battery minimum moves the minimum into the rules first", async () => {
         const { registerTask } = await import("./register");
         const { getTask, hasLegacyPower, upsertTask } = await import("./config");

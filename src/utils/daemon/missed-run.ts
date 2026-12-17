@@ -93,7 +93,8 @@ export function planDueRun(input: { task: DaemonTask; state: TaskState; now: Dat
         return { action: "run", reason, priority, scheduledFor: slot };
     }
 
-    if (reason === "scheduled" && now.getTime() - slot.getTime() <= MISSED_GRACE_MS) {
+    // A run the power rules held is late by their recheck, not missed: it runs as scheduled once they let it.
+    if (reason === "scheduled" && (state.powerHeld === true || now.getTime() - slot.getTime() <= MISSED_GRACE_MS)) {
         return { action: "run", reason, priority, scheduledFor: slot };
     }
 

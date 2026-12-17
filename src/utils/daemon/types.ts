@@ -115,6 +115,11 @@ export interface TaskState {
     slotAt?: Date;
     /** `retry-at` tasks: retry times (epoch ms) still open for this slot. */
     retryQueue?: number[];
+    /**
+     * The pending run waits for the power rules (`holdRun`): its slot is not a missed run, so the recheck runs it as
+     * scheduled once the rules let it. In memory only; set again by every hold, cleared when the run starts.
+     */
+    powerHeld?: boolean;
 }
 
 /** One run as the scheduler starts it. */

@@ -1,6 +1,6 @@
-import { checkGateKey, createPowerStore, type GateRule } from "@genesiscz/utils/power";
+import { createPowerStore, type GateRule } from "@genesiscz/utils/power";
 import {
-    daemonGateId,
+    checkDaemonGateKey,
     ensureStorage,
     getTask,
     hasLegacyPower,
@@ -50,7 +50,7 @@ export async function registerTask(opts: RegisterTaskOptions): Promise<boolean> 
         throw new Error(`Invalid timeoutMs "${String(opts.timeoutMs)}". Must be a finite number greater than 0.`);
     }
 
-    const powerKey = opts.power ? checkGateKey(daemonGateId(opts.name)) : null;
+    const powerKey = opts.power ? checkDaemonGateKey(opts.name) : null;
     if (powerKey !== null && !powerKey.ok) {
         throw new Error(`Task "${opts.name}" takes no power rule: ${powerKey.message}`);
     }
@@ -88,7 +88,8 @@ export async function registerTask(opts: RegisterTaskOptions): Promise<boolean> 
         ...(existing?.missedRun ? { missedRun: existing.missedRun } : {}),
     };
 
-    await upsertTask(task);
+    // The rule first: a failed write then leaves no runnable task without it, and the next ensure registers again.
+    // A rule without its task holds nothing, and `seed-gates` keeps a rule the user already set.
     if (opts.power && powerKey?.ok) {
         await createPowerStore().apply(
             [{ op: "seed-gates", rules: [{ key: powerKey.key, rule: opts.power }] }],
@@ -96,6 +97,7 @@ export async function registerTask(opts: RegisterTaskOptions): Promise<boolean> 
         );
     }
 
+    await upsertTask(task);
     return true;
 }
 
