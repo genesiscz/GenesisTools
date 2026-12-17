@@ -8,12 +8,12 @@ const frames = 589;
 const { stride, receptiveField } = frameGeometry;
 const classes = 7;
 
-interface FrameScores {
+export interface FrameScores {
     readonly dims: readonly number[];
     readonly data: Float32Array;
 }
 
-function markPairs({ dims, data }: FrameScores, offset: number, mask: Uint8Array) {
+export function frameStates({ dims, data }: FrameScores) {
     if (
         dims.length !== 3 ||
         dims[0] !== 1 ||
@@ -24,6 +24,7 @@ function markPairs({ dims, data }: FrameScores, offset: number, mask: Uint8Array
     ) {
         throw new Error("Unexpected overlap tensor");
     }
+    const states = new Uint8Array(frames);
     for (let frame = 0; frame < frames; frame++) {
         const start = frame * classes;
         let best = 0;
@@ -44,7 +45,14 @@ function markPairs({ dims, data }: FrameScores, offset: number, mask: Uint8Array
 
         // State 0 is quiet, 1..3 represent individual local speakers and 4..6 represent pairs.
         // Which two speakers won is meaningless outside this window.
-        if (best >= 4) {
+        states[frame] = best;
+    }
+    return states;
+}
+
+function markPairs(scores: FrameScores, offset: number, mask: Uint8Array) {
+    for (const [frame, state] of frameStates(scores).entries()) {
+        if (state >= 4) {
             const from = offset + frame * stride;
             mask.fill(1, from, from + receptiveField);
         }
