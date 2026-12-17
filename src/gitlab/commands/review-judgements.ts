@@ -32,7 +32,7 @@ import {
     type PostStep,
     pendingDraftFor,
     planPost,
-    readBack,
+    readBackPosted,
     saveLedger,
     stepHash,
     unverifiedSteps,
@@ -567,7 +567,7 @@ async function runPost(iid: string, opts: PostOptions): Promise<void> {
     const ledgerFile = ledgerPath({ host: api.host, project: api.project, iid: Number(iid) });
     const ledger = loadLedger(ledgerFile);
     const todo = plan.steps.filter((step) => !alreadyPosted(ledger, step, writtenSteps.get(step.id)));
-    const recheck = unverifiedSteps(ledger, plan.steps);
+    const recheck = unverifiedSteps(ledger, plan.steps, writtenSteps);
 
     for (const step of plan.steps) {
         const landed = alreadyPosted(ledger, step, writtenSteps.get(step.id));
@@ -631,7 +631,7 @@ async function runPost(iid: string, opts: PostOptions): Promise<void> {
     const mismatches: string[] = [];
 
     for (const step of checked) {
-        const problem = readBack(step, after, draftIds);
+        const problem = readBackPosted({ step, entry: ledger[step.id], drafts: after, draftIds });
 
         if (problem) {
             mismatches.push(`${step.id}: ${problem}`);

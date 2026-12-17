@@ -16,6 +16,7 @@ import {
     pendingDraftFor,
     planPost,
     readBack,
+    readBackPosted,
     saveLedger,
     stepHash,
     unverifiedSteps,
@@ -302,7 +303,7 @@ describe("comments post plan", () => {
         expect(unverifiedSteps(ledger, [reply, reword]).map((step) => step.id)).toEqual(["T01"]);
     });
 
-    test("a reply whose fix link moved to a newer commit is skipped, and a changed text is posted", () => {
+    test("a reply whose fix link moved to a newer commit is skipped, read back if it was not, and a changed text is posted", () => {
         const [reply] = plan(["T01"]).steps;
 
         if (reply.kind !== "reply") {
@@ -326,10 +327,12 @@ describe("comments post plan", () => {
         const landed = alreadyPosted(ledger, later, written);
 
         expect(landed).not.toBeNull();
-        expect(landedNote(landed, later)).toContain("fix link of an older commit");
+        expect(landedNote(landed, later)).toContain("fix link of an older commit, not read back yet");
+        expect(landedNote({ ...ledger.T01, verified: true }, later)).toContain("skipped: the draft keeps that link");
         expect(landedNote(alreadyPosted(ledger, first, written), first)).toContain("not read back yet");
         expect(landedNote(null, later)).toBe("");
         expect(unverifiedSteps(ledger, [later])).toEqual([]);
+        expect(unverifiedSteps(ledger, [later], new Map([["T01", written]]))).toEqual([later]);
         expect(alreadyPosted(ledger, later)).toBeNull();
         expect(alreadyPosted(ledger, later, { ...written, body: "Fixed for good {{fixed src/b.ts}}." })).toBeNull();
     });
@@ -487,6 +490,38 @@ describe("comments post plan", () => {
         } finally {
             server.stop(true);
         }
+    });
+
+    test("a landed step whose fix link moved is read back against the text it posted, not the new link", () => {
+        const [reply] = plan(["T01"]).steps;
+
+        if (reply.kind !== "reply") {
+            throw new Error("expected a reply step");
+        }
+
+        const first = {
+            ...reply,
+            body: "Fixed <sup>[[fixed](https://gitlab.example.com/acme/widgets/-/merge_requests/42/diffs?commit_id=aaaa)]</sup>.",
+        };
+        const later = { ...first, body: first.body.replace("aaaa", "bbbb") };
+        const entry = { kind: reply.kind, bodyHash: stepHash(first), at: "2026-10-07T05:00:00Z", verified: false };
+        const draftsWith = (note: string) => [
+            { id: 1, discussionId: reply.discussionId, path: null, line: null, side: null, note },
+        ];
+        const ids = new Map<string, number>();
+        const check = (step: typeof first, note: string | null) =>
+            readBackPosted({ step, entry, drafts: note === null ? [] : draftsWith(note), draftIds: ids });
+
+        expect(check(later, first.body)).toBeNull();
+        expect(check(later, `${first.body}\r\n`)).toBeNull();
+        expect(check(first, first.body)).toBeNull();
+        expect(check(later, later.body)).toBe(
+            "the pending draft does not hold the text posted 2026-10-07T05:00:00Z with the fix link of an older commit"
+        );
+        expect(check(later, null)).toContain("does not hold the text posted");
+        expect(readBackPosted({ step: later, entry: undefined, drafts: draftsWith(first.body), draftIds: ids })).toBe(
+            readBack(later, draftsWith(first.body), ids)
+        );
     });
 
     test("read back checks the effect GitLab shows, not the call's answer", () => {
