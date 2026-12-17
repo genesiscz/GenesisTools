@@ -577,6 +577,13 @@ export function registerVoicesCommand(program: Command): void {
                     store: new MeetingStore(),
                     meeting,
                 });
+                if ("refused" in result && result.refused) {
+                    process.exitCode = 1;
+                    if (format !== "json") {
+                        ui.warn([result.refused.reason, ...result.refused.hints].join("\n"));
+                        return;
+                    }
+                }
                 if (format === "json") {
                     out.result(SafeJSON.stringify(result));
                     return;
