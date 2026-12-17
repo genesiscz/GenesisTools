@@ -177,6 +177,39 @@ describe("optional review policy", () => {
         ...extra,
     });
 
+    test("only the exact speaker's commitment bypasses the review budget, including on a time tie", async () => {
+        const statements = [
+            "The calendar shows tomorrow, right?",
+            "I will send the report.",
+            "Takže já to pošlu ještě dnes.",
+            "We agreed to roll back.",
+            "The discussion about the deadline continued.",
+            "We decided to test it again.",
+            "The same topic comes up in another conversation.",
+        ];
+        const { meeting } = await fixture(
+            statements.map((_, i) =>
+                speaker("i" + (i + 1), i * 5, "Alice Example", {
+                    evidence: { transcriptLine: i, endSec: i * 5 + 4, ...(i === 6 ? { labelConflict: true } : {}) },
+                })
+            )
+        );
+        const entries = statements.map((text, i) => ({
+            speaker: "Host channel",
+            text,
+            startSec: i * 5,
+            endSec: i * 5 + 4,
+        }));
+        entries.push({ speaker: "Other", text: "I will send it.", startSec: 1, endSec: 2 });
+        entries.push({ speaker: "Host channel", text: "I will deliver the order.", startSec: 20, endSec: 21 });
+        const context = { listenBelow: 0.6, transcript: entries, points: [], materialReview: true };
+        const requests = statements.map((_, i) => candidate("i" + (i + 1), i * 5, { evidence: { reviewOnly: true } }));
+        const result = selectReviewQuestions(requests, meeting.items, { budget: 0, context });
+        expect(result.questions.map((q) => q.decides[0]).sort()).toEqual(["i2", "i3", "i4", "i6", "i7"]);
+        expect(result.deferred.flatMap((d) => d.targetIds).sort()).toEqual(["i1", "i5"]);
+        expect(selectReviewQuestions(requests, meeting.items, { budget: 7, context }).questions).toHaveLength(7);
+    });
+
     test("a second question plays a remaining target when a higher-priority question consumed its clip", async () => {
         const { meeting } = await fixture([speaker("i1", 10, "Alice Example"), speaker("i2", 30, "Bob Example")]);
         const selected = selectReviewQuestions(
