@@ -118,7 +118,11 @@ const RESOLVED_COMMAND_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
  * wins again within a minute, while one that never answers costs its probe timeouts once a minute, not on every launch.
  */
 const UNSETTLED_COMMAND_CACHE_TTL_MS = 60 * 1000;
-const RESOLVED_COMMAND_CACHE_VERSION = 2;
+/**
+ * 2: a pick made while a wrapper did not answer (2026-11-16). 3: a pick made while the probe read only "Claude Code",
+ * which held bare `claude` for a week when the wrapper's patched build printed `(Claude Mod)` (2026-12-17).
+ */
+const RESOLVED_COMMAND_CACHE_VERSION = 3;
 
 function resolvedCommandCachePath(): string {
     return toolDataDir("claude", "resolved-command.json");
