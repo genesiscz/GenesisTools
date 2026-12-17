@@ -64,6 +64,15 @@ export function normalizeRef(ref: string): string {
     return ref.trim();
 }
 
+/**
+ * The role evidence key of a claim and of an item's creator, as identityOf(...).session computes it: the session id, and
+ * "<personId>/<sessionId>" for an actor of a person, so two people with one session id never share a role.
+ */
+const CLAIM_KEY =
+    "CASE WHEN json_extract(c.by, '$.person.id') IS NULL THEN c.session_id ELSE json_extract(c.by, '$.person.id') || '/' || c.session_id END";
+const CREATOR_KEY =
+    "CASE WHEN json_extract(i.created_by, '$.person.id') IS NULL THEN json_extract(i.created_by, '$.sessionId') ELSE json_extract(i.created_by, '$.person.id') || '/' || json_extract(i.created_by, '$.sessionId') END";
+
 export function sqlView(db: Database): StoreView {
     const view: StoreView = {
         item: (id) => selectItem(db, id),
@@ -113,16 +122,16 @@ export function sqlView(db: Database): StoreView {
                 )
                 SELECT EXISTS (
                     SELECT 1 FROM claims c
-                    WHERE c.session_id = ? AND c.active = 1
+                    WHERE ${CLAIM_KEY} = ? AND c.active = 1
                       AND (c.item = start.id OR c.item IN (SELECT from_id FROM refs WHERE kind = 'member' AND to_id = start.id))
                 ) AS worker,
                 EXISTS (
                     SELECT 1 FROM ancestors a JOIN items i ON i.id = a.id
                     WHERE a.id <> ? AND (
-                        json_extract(i.created_by, '$.sessionId') IN (SELECT value FROM leads)
+                        ${CREATOR_KEY} IN (SELECT value FROM leads)
                         OR EXISTS (
                             SELECT 1 FROM claims c WHERE c.item = a.id AND c.active = 1
-                               AND c.session_id IN (SELECT value FROM leads)
+                               AND ${CLAIM_KEY} IN (SELECT value FROM leads)
                         )
                     )
                 ) AS lead

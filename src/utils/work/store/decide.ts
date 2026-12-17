@@ -3,6 +3,7 @@ import type { Diagnostic, NextAction } from "@genesiscz/utils/output/reply";
 import { errorDiagnostic, infoDiagnostic, warningDiagnostic } from "@genesiscz/utils/output/reply";
 import { mentionsOf } from "../mentions";
 import type { Change, ContextStamp, ContextStampFact, NewChange } from "../model/change";
+import { identityOf } from "../model/identity";
 import type {
     Actor,
     CloseCheck,
@@ -30,7 +31,7 @@ import { isDerivedTag, isOpenState, tagsForState } from "../model/vocab";
 import type { DeliveryReceipt, LegacyAction } from "../ports";
 import { RULE_FIELDS, type RuleField, type WriteVerb } from "../rules/config";
 import { allows, DEFAULT_RULES, type ResolvedRules } from "../rules/resolve";
-import { rolesOf } from "../rules/roles";
+import { roleAskOf, rolesOf } from "../rules/roles";
 import { SNOOZE_WHO } from "../snooze";
 import { retagged } from "../tags";
 import type { ReminderId, TriggerDef } from "../triggers/types";
@@ -1623,13 +1624,16 @@ function decideLog(cmd: Extract<WorkCommand, { verb: "log" }>, view: StoreView, 
     return { ok: true, changes, legacy: [], items: [resolved.item.id], diagnostics, next: [] };
 }
 
-/** The same writer: the owner on any surface, else the same session (and the same subagent of it). */
+/** The same writer: the owner (or the same person) on any surface, else the same keyed session and subagent. */
 function sameAuthor(a: Actor, b: Actor): boolean {
-    if (a.kind === "owner" || b.kind === "owner") {
-        return a.kind === b.kind;
+    const left = identityOf(a);
+    const right = identityOf(b);
+
+    if (left.ownerKind || right.ownerKind) {
+        return left.ownerKind && right.ownerKind && a.person?.id === b.person?.id;
     }
 
-    return a.sessionId !== null && a.sessionId === b.sessionId && a.subagentId === b.subagentId;
+    return left.session !== null && left.session === right.session && a.subagentId === b.subagentId;
 }
 
 /**
@@ -1676,7 +1680,7 @@ function decideCommentEdit(
         }
     }
 
-    if (env.actor.kind !== "owner" && !sameAuthor(comment.actor, env.actor)) {
+    if (!identityOf(env.actor).ownerKind && !sameAuthor(comment.actor, env.actor)) {
         return fail(
             "NOT_YOUR_COMMENT",
             `Comment ${cmd.comment} on ${id} is another writer's; only its writer or the owner may change it.`,
@@ -1741,7 +1745,7 @@ function decideProofEdit(cmd: Extract<WorkCommand, { verb: "proof-edit" }>, view
         return fail("NO_PROOF", `${id} has no proof to edit: nobody finished it in the store yet.`, "ref");
     }
 
-    if (env.actor.kind !== "owner" && !sameAuthor(finish.actor, env.actor)) {
+    if (!identityOf(env.actor).ownerKind && !sameAuthor(finish.actor, env.actor)) {
         return fail(
             "NOT_YOUR_PROOF",
             `The proof of ${id} is another writer's; only the session that finished it or the owner may change it.`,
@@ -1857,7 +1861,7 @@ function decideClaim(
         const held = view.claims({ item: item.id, active: true });
 
         // The owner frees an item other sessions hold (a gone session's claim, M3-11): every claim ends, the item is open.
-        if (own.length === 0 && env.actor.kind === "owner" && held.length > 0) {
+        if (own.length === 0 && identityOf(env.actor).ownerKind && held.length > 0) {
             const payload: ReleasedPayload = {
                 sessions: held.map((claim) => claim.by.sessionId ?? `${claim.by.harness}:unknown`),
             };
@@ -2123,7 +2127,7 @@ function decideAddMember(cmd: Extract<WorkCommand, { verb: "add-member" }>, view
                 action: "add_tasks",
                 handoff: handoff.id,
                 tasks,
-                ...(env.actor.kind === "owner" ? { asOwner: true } : {}),
+                ...(identityOf(env.actor).ownerKind ? { asOwner: true } : {}),
             },
         ],
         items: [handoff.id, ...items],
@@ -2320,7 +2324,7 @@ function guardRoles(input: {
     waits: OwnerWait[];
 }): Decision | null {
     const { command, view, env, uses, waits } = input;
-    const ask = { lineage: env.lineage, ownerKind: env.actor.kind === "owner", sessionId: env.actor.sessionId };
+    const ask = roleAskOf(env.actor, env.lineage);
     const why = env.override?.trim() ?? "";
     const check = (
         ref: string,
@@ -2601,8 +2605,8 @@ function revConflict(command: WorkCommand, view: StoreView): Decision | null {
     const by =
         last === undefined
             ? undefined
-            : last.actor.kind === "owner"
-              ? "the owner"
+            : identityOf(last.actor).ownerKind
+              ? (last.actor.person?.name ?? "the owner")
               : (last.actor.sessionTitle ?? last.actor.harness);
     const data = {
         rev: item.rev,

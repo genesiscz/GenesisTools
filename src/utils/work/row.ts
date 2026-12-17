@@ -1,4 +1,5 @@
 /** The row that a list, a tree and an outline give for one item. */
+import { identityOf } from "./model/identity";
 import type { Item, WorkerStamp } from "./model/item";
 import type { ItemState, ItemType, Severity } from "./model/vocab";
 
@@ -27,8 +28,9 @@ export function workerLabel(worker: WorkerStamp | undefined): string | undefined
     }
 
     // The owner is a person at a surface, not a session: "Owner · web", as the detail names it, never "web ?" (W1-21).
-    if (worker.kind === "owner") {
-        return worker.harness.length > 0 ? `Owner · ${worker.harness}` : "Owner";
+    if (identityOf(worker).ownerKind) {
+        const who = worker.person?.name ?? "Owner";
+        return worker.harness.length > 0 ? `${who} · ${worker.harness}` : who;
     }
 
     const session = worker.sessionId ? worker.sessionId.slice(0, 8) : "?";

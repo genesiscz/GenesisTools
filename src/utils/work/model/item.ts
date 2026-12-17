@@ -158,7 +158,7 @@ export interface PersonStamp {
     name: string;
 }
 
-export type WorkerStamp = Pick<Actor, "kind" | "harness" | "sessionId" | "sessionTitle" | "model" | "host">;
+export type WorkerStamp = Pick<Actor, "kind" | "harness" | "sessionId" | "sessionTitle" | "model" | "host" | "person">;
 
 export function stampOf(actor: Actor): WorkerStamp {
     return {
@@ -168,6 +168,7 @@ export function stampOf(actor: Actor): WorkerStamp {
         sessionTitle: actor.sessionTitle,
         model: actor.model,
         host: actor.host,
+        ...(actor.person !== undefined ? { person: actor.person } : {}),
     };
 }
 

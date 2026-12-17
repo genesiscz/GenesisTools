@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { actorLabel, changeSummary } from "./changes";
 import { MENTION_KEY_PREFIX, mentionsOf, OWNER_NAMES } from "./mentions";
 import type { Change } from "./model/change";
+import { identityOf } from "./model/identity";
 import type {
     DeliveredPayload,
     MovedPayload,
@@ -219,7 +220,7 @@ const NOTICE_WORDS: Record<OwnerNotice, string> = {
 
 /** The owner's own notice for a change, when its switch is on; none for the owner's own changes. */
 export function ownerNoticeOf(db: Database, change: Change, switches: NoticeSwitches): OwnerNotice | null {
-    if (change.actor.kind === "owner") {
+    if (identityOf(change.actor).ownerKind) {
         return null;
     }
 

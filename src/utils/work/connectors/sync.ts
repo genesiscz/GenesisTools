@@ -15,7 +15,7 @@ import type { EditedPayload, ItemPatch, LinkPayload } from "../model/payloads";
 import type { ItemType, Role } from "../model/vocab";
 import { type LoadProjectRules, loadRulesForItems } from "../rules/load";
 import { allows, defaultWrite, type RuleLayerInput } from "../rules/resolve";
-import { type RoleAsk, rolesOf } from "../rules/roles";
+import { type RoleAsk, roleAskOf, rolesOf } from "../rules/roles";
 import { applyChange } from "../store/apply";
 import { journalHead, selectChangesAfter, selectItem, selectPairings, selectRefsFrom } from "../store/rows";
 import { sqlView } from "../store/view";
@@ -366,11 +366,7 @@ function planPushes(input: {
                 (actor) =>
                     !allows(
                         rule,
-                        rolesOf(view, item, {
-                            lineage: actor.sessionId !== null ? [actor.sessionId] : [],
-                            ownerKind: actor.kind === "owner",
-                            sessionId: actor.sessionId,
-                        })
+                        rolesOf(view, item, roleAskOf(actor, actor.sessionId !== null ? [actor.sessionId] : []))
                     )
             );
 

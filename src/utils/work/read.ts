@@ -4,6 +4,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import type { NextAction } from "@genesiscz/utils/output/reply";
 import { type ChecklistCount, checklistCount } from "./checklist";
 import type { Change } from "./model/change";
+import { identityOf } from "./model/identity";
 import type { Item, ItemId, Pointer, Reference, WorkerStamp } from "./model/item";
 import { asItemId, stampOf } from "./model/item";
 import type { ItemState, ItemType, Severity, TriageGroup } from "./model/vocab";
@@ -497,7 +498,7 @@ export async function triage(db: Database, project: string | undefined, alive: L
             // The owner is a person at a surface (the board, the widget), never a session that can die: a claim
             // of the owner is live, so a drag to Active is not "worker gone" a moment later (W1-20).
             const live =
-                worker?.kind === "owner"
+                worker !== undefined && worker !== null && identityOf(worker).ownerKind
                     ? true
                     : worker?.sessionId
                       ? await probeOnce(worker.sessionId, worker.harness)
