@@ -25,6 +25,7 @@ counts the orchestrator; for an arena that already runs, add it with `track --ev
 | `<Topic>.brief.2.md` | orchestrator | The real case: data, diffs, past failures. Read only after the blind draft. |
 | `<Topic>.<n>.arena.md` | seat n | Frontmatter (seat, model, effort, round, status). Sections: 1 Original design (blind, frozen), 2 Design with the case in consideration (frozen), 3 Current design (rewritten each round), 4 Round log (appended), 5 Sign-off. |
 | `rounds/<Topic>.<n>.r<R>.md` | `arena.ts snapshot` | A frozen copy of seat n's file after round R closed. Peers read these, never the live file. |
+| `rounds/<Topic>.<n>.r<R>.final.ts` | `arena.ts snapshot` | A frozen copy of seat n's `code/seat-<n>/final.ts`, taken with its file (none while the seat has no `final.ts`). Peers read its blocks with `blocks --round <R>`, never the live file. |
 | `<Topic>.ledger.md` | orchestrator | One row per question the seats answer differently: each seat's position, status `open`/`settled`/`decided`/`dropped`, the round that settled it. |
 | `<Topic>.master.arena.md` | orchestrator | The agreed design. |
 | `<Topic>.track.jsonl` | `arena.ts track` | Every spawn, resume, fresh start and done, with time, phase and agent id. |
@@ -99,8 +100,9 @@ parts and implement it right away when the arena settles".
     declaration's name as the body swaps it; `imports=fix` only adds target imports). Dry-run first: the op prints the
     hash to put into `sha256=`. In a script: `moves: [{ mode: "copy", from, to, lines, sha256 }]`;
   - A sha256 that no longer matches means the seat changed the block after the master: read it again.
-- **Read by section, never whole:** `rg -n '^## |^### ' <file>` first, then the line range. A peer's
-  `final.ts` is read by block (`arena.ts blocks --seat <k> --json`, then the range).
+- **Read by section, never whole:** `rg -n '^## |^### ' <file>` first, then the line range. In a round, a peer's
+  `final.ts` is read by block from its frozen copy of the previous round (`arena.ts blocks --seat <k> --round <R-1>
+  --json`, then the range of `rounds/<Topic>.<k>.r<R-1>.final.ts`), never from the live file the peer may be rewriting.
 - **Compile once, cite the command:** a claim about types names the probe file and the command with its exit
   code; a peer reruns that file instead of writing its own copy.
 
@@ -136,8 +138,9 @@ the check that the design did not overfit. When every seat is grounded, run `are
 ### 3. Review rounds
 
 Start round R for all seats in one message (`advise` first for each seat). Each seat reads the
-peers' snapshots of the previous round, `rounds/<Topic>.<k>.r<R-1>.md`, never their live files:
-a peer may be rewriting its section 3 at the same moment. It appends `### Round R` to its round
+peers' snapshots of the previous round, `rounds/<Topic>.<k>.r<R-1>.md`, and the code frozen with them,
+`rounds/<Topic>.<k>.r<R-1>.final.ts`, never their live files: a peer may be rewriting its section 3 or its
+`final.ts` at the same moment. It appends `### Round R` to its round
 log (per peer: agree, disagree with evidence, adopt), rewrites section 3, and ends with its
 position on every question where the seats differ.
 
@@ -215,7 +218,7 @@ sections, rounds, snapshots and sign-offs exist.
   writes the briefs, the ledger and the master; the script writes the snapshots. Nobody edits a
   peer's file.
 - **Read frozen copies.** In a round, seats read the snapshots of the previous round, so every seat
-  argues against the same text.
+  argues against the same text and the same code.
 - **The ledger is the truth.** The master may not contain a decision that is not a settled or decided
   row, and every settled row must be in the master.
 - **General, then specific.** The case grounds the design; it does not define it. The master says

@@ -6,6 +6,7 @@ import {
     mkdirSync,
     mkdtempSync,
     readFileSync,
+    rmSync,
     symlinkSync,
     writeFileSync,
 } from "node:fs";
@@ -542,6 +543,37 @@ describe("cli", () => {
         expect(status).toContain("judge: last spawn judge");
         expect(status).toContain("seat 1: confirmed");
         expect(status).toContain("seat 2: missing");
+    });
+
+    test("snapshot freezes each seat's final.ts with its file, and blocks --round reads that frozen copy", () => {
+        const dir = scratch();
+        const base = ["--dir", dir, "--topic", "T"];
+        const final = join(dir, "code", "seat-1", "final.ts");
+        const frozen = join(dir, "rounds", "T.1.r0.final.ts");
+        const design = (value: number) =>
+            ["// @arena-block row -> src/row.ts", `export const row = ${value};`, "// @arena-end", ""].join("\n");
+        const blocks = (...extra: string[]) =>
+            JSON.parse(cli("blocks", ...base, "--seat", "1", "--json", ...extra).out);
+
+        expect(cli("init", ...base, "--seats", "opus:xhigh,fable:xhigh").code).toBe(0);
+        writeFileSync(final, design(1));
+        expect(cli("snapshot", ...base, "--round", "0").code).toBe(0);
+        expect(readFileSync(frozen, "utf8")).toBe(design(1));
+        expect(existsSync(join(dir, "rounds", "T.2.r0.final.ts"))).toBe(false);
+
+        writeFileSync(final, design(2));
+        expect(blocks("--round", "0")).toMatchObject({
+            file: frozen,
+            blocks: [{ sha256: codeBlocks(design(1))[0].sha256 }],
+        });
+        expect(blocks()).toMatchObject({ file: final, blocks: [{ sha256: codeBlocks(design(2))[0].sha256 }] });
+        expect(cli("blocks", ...base, "--seat", "2", "--round", "0").code).toBe(1);
+        expect(cli("blocks", ...base, "--seat", "1", "--round", "0", "--file", final).code).toBe(2);
+        expect(cli("snapshot", ...base, "--round", "0").code).toBe(1);
+
+        rmSync(final);
+        expect(cli("snapshot", ...base, "--round", "0", "--force").code).toBe(0);
+        expect(existsSync(frozen)).toBe(false);
     });
 
     test("keeps reading an existing track with numeric seats and no new fields", () => {

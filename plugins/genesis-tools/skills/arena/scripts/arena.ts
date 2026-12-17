@@ -13,7 +13,7 @@
  *   arena.ts status   --dir <d> --topic <T>
  *   arena.ts wait     --dir <d> --topic <T> --seat <n> --until <field>=<value> [--max 170]
  *   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds 240]
- *   arena.ts blocks   --dir <d> --topic <T> --seat <n> [--file <path>] [--json]
+ *   arena.ts blocks   --dir <d> --topic <T> --seat <n> [--round <R> | --file <path>] [--json]
  *
  * The event log (<T>.track.jsonl) is the only state this script owns. A seat is a number; a role that is
  * not a seat (a judge) is a word; the orchestrator's own session is the `session` event. `advise` answers
@@ -114,7 +114,7 @@ const USAGE = `usage:
   arena.ts status   --dir <d> --topic <T>
   arena.ts wait     --dir <d> --topic <T> --seat <n> --until <field>=<value> [--max ${WAIT_MAX_SECONDS}]
   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds ${WARM_SECONDS}]
-  arena.ts blocks   --dir <d> --topic <T> --seat <n> [--file <path>] [--json]
+  arena.ts blocks   --dir <d> --topic <T> --seat <n> [--round <R> | --file <path>] [--json]
 `;
 
 function fail(message: string, code = 2): never {
@@ -183,6 +183,17 @@ function positiveNumber(flags: Map<string, string>, name: string, fallback: numb
     return value;
 }
 
+/** The --round operand: a whole number, 0 or more. */
+function roundFlag(flags: Map<string, string>): number {
+    const round = Number(need(flags, "round"));
+
+    if (!Number.isInteger(round) || round < 0) {
+        fail("--round must be a whole number, 0 or more");
+    }
+
+    return round;
+}
+
 /** A seat is a number; any other word is a role (judge, builder). */
 function parseSeat(value: string): SeatKey {
     return /^\d+$/.test(value) ? Number(value) : value;
@@ -206,6 +217,8 @@ function paths(dir: string, topic: string) {
         seat: (n: number) => join(dir, `${topic}.${n}.arena.md`),
         snapshot: (n: number, round: number) => join(dir, "rounds", `${topic}.${n}.r${round}.md`),
         code: (n: number) => join(dir, "code", `seat-${n}`),
+        final: (n: number) => join(dir, "code", `seat-${n}`, "final.ts"),
+        codeSnapshot: (n: number, round: number) => join(dir, "rounds", `${topic}.${n}.r${round}.final.ts`),
     };
 }
 
@@ -803,12 +816,7 @@ function cmdAdvise(flags: Map<string, string>): void {
 function cmdSnapshot(flags: Map<string, string>): void {
     const dir = need(flags, "dir");
     const topic = need(flags, "topic");
-    const round = Number(need(flags, "round"));
-
-    if (!Number.isInteger(round) || round < 0) {
-        fail("--round must be a whole number, 0 or more");
-    }
-
+    const round = roundFlag(flags);
     const p = paths(dir, topic);
     const seats = seatNumbers(readTrack(p.track));
 
@@ -821,15 +829,27 @@ function cmdSnapshot(flags: Map<string, string>): void {
             fail(`seat file ${p.seat(n)} is missing`, 1);
         }
 
-        if (existsSync(p.snapshot(n, round)) && !flags.has("force")) {
-            fail(`${p.snapshot(n, round)} exists; a snapshot is frozen (--force replaces it)`, 1);
+        for (const file of [p.snapshot(n, round), p.codeSnapshot(n, round)]) {
+            if (existsSync(file) && !flags.has("force")) {
+                fail(`${file} exists; a snapshot is frozen (--force replaces it)`, 1);
+            }
         }
     }
 
     mkdirSync(p.rounds, { recursive: true });
+    const frozen: string[] = [];
 
+    // A seat file cites its code as code/seat-<n>/final.ts#<name>, so the code freezes at the same moment.
     for (const n of seats) {
         copyFileSync(p.seat(n), p.snapshot(n, round));
+        frozen.push(p.snapshot(n, round));
+
+        if (existsSync(p.final(n))) {
+            copyFileSync(p.final(n), p.codeSnapshot(n, round));
+            frozen.push(p.codeSnapshot(n, round));
+        } else if (existsSync(p.codeSnapshot(n, round))) {
+            rmSync(p.codeSnapshot(n, round));
+        }
     }
 
     const row: TrackEvent = {
@@ -840,7 +860,7 @@ function cmdSnapshot(flags: Map<string, string>): void {
         note: `snapshot r${round}`,
     };
     appendFileSync(p.track, `${JSON.stringify(row)}\n`);
-    process.stdout.write(`froze round ${round}:\n${seats.map((n) => `  ${p.snapshot(n, round)}`).join("\n")}\n`);
+    process.stdout.write(`froze round ${round}:\n${frozen.map((f) => `  ${f}`).join("\n")}\n`);
 }
 
 /** The body under a `## ` heading, up to the next `## `, with HTML comments removed. */
@@ -1057,10 +1077,20 @@ function cmdBlocks(flags: Map<string, string>): void {
     const topic = need(flags, "topic");
     const seat = Number(need(flags, "seat"));
     const p = paths(dir, topic);
-    const file = flags.get("file") ?? join(p.code(seat), "final.ts");
+
+    if (flags.has("file") && flags.has("round")) {
+        fail("--file and --round name two different files; pass one of them");
+    }
+
+    const round = flags.has("round") ? roundFlag(flags) : undefined;
+    const file = flags.get("file") ?? (round === undefined ? p.final(seat) : p.codeSnapshot(seat, round));
 
     if (!existsSync(file)) {
-        fail(`${file} is missing; a seat keeps its compiled design there`, 1);
+        const why =
+            round === undefined
+                ? "a seat keeps its compiled design there"
+                : `seat ${seat} had no final.ts when round ${round} was frozen`;
+        fail(`${file} is missing; ${why}`, 1);
     }
 
     const blocks = codeBlocks(readFileSync(file, "utf8"));
