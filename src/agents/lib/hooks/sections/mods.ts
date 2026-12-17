@@ -184,7 +184,12 @@ function mergeMods(stored: unknown, problems: string[]): ModsConfig {
             hint: oneOf(code.hint, ["once", "off"], base.codemode.hint),
             errors: oneOf(code.errors, ["line", "full"], base.codemode.errors),
             // `mods.diff.scriptWrites` until 2026-12-07: a file that still holds it keeps its value until the next write.
-            writes: oneOf(code.writes ?? diff.scriptWrites, ["full", "line"], base.codemode.writes),
+            // The first valid one wins, so a broken new value does not hide a valid old one.
+            writes: oneOf(
+                code.writes,
+                ["full", "line"],
+                oneOf(diff.scriptWrites, ["full", "line"], base.codemode.writes)
+            ),
             breaks: oneOf(code.breaks, ["shown", "writes", "none"], base.codemode.breaks),
             results: oneOf(code.results, ["line", "full"], base.codemode.results),
             openResult: oneOf(code.openResult, ["click", "off"], base.codemode.openResult),

@@ -276,6 +276,9 @@ describe("the mods section", () => {
         expect(modSwitchKeys(["git", "hooks", "git"]).keys).toEqual(["mods.git.enabled", "mods.hooks.tokens"]);
         expect(modSwitchKeys(["all"]).keys).toHaveLength(Object.keys(MOD_SWITCHES).length);
         expect(modSwitchKeys(["gti"]).unknown).toEqual(["gti"]);
+        // Each mod with an `enabled` switch is named, code mode too: `all` alone would not catch a missing one.
+        expect(modSwitchKeys(["codemode"])).toEqual({ keys: ["mods.codemode.enabled"], unknown: [] });
+        expect(modSwitchKeys(["all"]).keys).toContain("mods.codemode.enabled");
     });
 
     it("the plugin reads the nested keys, and the flat keys of before where the object leaves a field out", () => {
@@ -296,6 +299,9 @@ describe("the mods section", () => {
         // Out of range keeps the default; the old `mods.diff.scriptWrites` key is read too.
         expect(read.codemode).toMatchObject({ enabled: true, side: "all", foldAt: 5, writes: "full" });
         expect(modsSettings('{"mods":{"diff":{"scriptWrites":"line"}}}').codemode.writes).toBe("line");
+        expect(modsSettings('{"mods":{"diff":{"scriptWrites":"line"},"codemode":{"writes":3}}}').codemode.writes).toBe(
+            "line"
+        );
 
         expect(read.diff).toEqual({
             fullDiff: false,
