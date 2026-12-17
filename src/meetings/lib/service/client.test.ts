@@ -454,3 +454,133 @@ test("a private acoustic adapter accepts only the pinned route and falls back on
     expect(await denied.run(audioJob(pcm, fixtureProfile.id), fixtureScope())).toMatchObject({ fault: "cancelled" });
     expect(sent).toBe(2);
 });
+
+test("a verified result survives a lost cleanup receipt without claiming a purge or replaying the job", async () => {
+    const { openPipe } = await import("../testing/compute-pipe");
+    const { fixturePcm, fixtureProfile, fixtureScope, fixtureWorker } = await import("../testing/compute");
+    const { delegatedCompute } = await import("../compute/client");
+    const { localCompute } = await import("../compute/local");
+    const { audioJob } = await import("../compute/contract");
+    const { PendingStore } = await import("../compute/pending");
+    await using pipe = openPipe();
+    const folder = mkdtempSync(join(tmpdir(), "pipe-resume-"));
+    for (const drop of ["create", "result", "delete", "corrupt", "none"]) {
+        const job = audioJob(fixturePcm(), fixtureProfile.id);
+        const context = {
+            finishIntent: crypto.randomUUID(),
+            revisionHash: "2".repeat(64),
+            principalKey: "3".repeat(64),
+        };
+        const requests: string[] = [];
+        const cleanup: string[] = [];
+        const run = () =>
+            delegatedCompute({
+                context,
+                profile: fixtureProfile,
+                pending: new PendingStore(folder),
+                authorize: () => "owner",
+                isCurrent: () => true,
+                onCleanup: (state) => cleanup.push(state),
+                async exchange(request) {
+                    const operation = request.url.endsWith("/input")
+                        ? "input"
+                        : request.url.endsWith("/result")
+                          ? "result"
+                          : request.method === "PUT"
+                            ? "create"
+                            : request.method.toLowerCase();
+                    requests.push(operation);
+                    const reply = await pipe.exchange(request);
+                    if (operation === drop && requests.indexOf(drop) === requests.length - 1) {
+                        throw new Error("invented disconnect");
+                    }
+                    if (operation === "delete" && drop === "corrupt") {
+                        return Response.json(
+                            { ...(await reply.json()), intent: crypto.randomUUID() },
+                            { headers: { "content-type": "application/json" } }
+                        );
+                    }
+                    return reply;
+                },
+            }).run(job, fixtureScope());
+        const first = await run();
+        const recovered = "fault" in first && first.fault === "unknown" && drop === "result" ? await run() : first;
+        expect(recovered).toEqual(await localCompute(fixtureWorker).run(job, fixtureScope()));
+        expect(cleanup).toEqual([["delete", "corrupt"].includes(drop) ? "unconfirmed" : "confirmed"]);
+        const before = requests.length;
+        expect(await run()).toMatchObject({ fault: "expired" });
+        expect(requests).toHaveLength(before);
+        for (const name of ["create", "input", "delete"]) {
+            expect(requests.filter((op) => op === name)).toHaveLength(1);
+        }
+    }
+}, 15000);
+
+test("revoking a device grant interrupts an outstanding reply and fences the original attempt", async () => {
+    const { fixturePcm, fixtureProfile, fixtureScope } = await import("../testing/compute");
+    const { delegatedCompute } = await import("../compute/client");
+    const { audioJob } = await import("../compute/contract");
+    const { PendingStore } = await import("../compute/pending");
+    const job = audioJob(fixturePcm(), fixtureProfile.id);
+    const revoked = new AbortController();
+    const pending = new PendingStore(mkdtempSync(join(tmpdir(), "revoked-")));
+    const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
+    const requests: string[] = [];
+    const cleanup: string[] = [];
+    const client = delegatedCompute({
+        context,
+        profile: fixtureProfile,
+        pending,
+        authorize: () => "owner",
+        isCurrent: () => true,
+        revoked: revoked.signal,
+        onCleanup: (result) => cleanup.push(result),
+        async exchange(request) {
+            requests.push(request.method);
+            if (request.method === "DELETE") {
+                throw new Error("offline cleanup");
+            }
+            revoked.abort();
+            throw new Error("revoked");
+        },
+    });
+    expect(await client.run(job, fixtureScope())).toMatchObject({ fault: "cancelled" });
+    expect(cleanup).toEqual(["unconfirmed"]);
+    expect(requests).toEqual(["PUT", "DELETE"]);
+});
+
+test("reopening a pending creation checks the original attempt before sending more material", async () => {
+    const { fixturePcm, fixtureProfile, fixtureScope } = await import("../testing/compute");
+    const { delegatedCompute } = await import("../compute/client");
+    const { audioJob } = await import("../compute/contract");
+    const { PendingStore } = await import("../compute/pending");
+    const job = audioJob(fixturePcm(), fixtureProfile.id);
+    const folder = mkdtempSync(join(tmpdir(), "uncertain-"));
+    const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
+    const requests: string[] = [];
+    let reachable = false;
+    const run = () =>
+        delegatedCompute({
+            context,
+            profile: fixtureProfile,
+            pending: new PendingStore(folder),
+            authorize: () => "owner",
+            isCurrent: () => true,
+            async exchange(request) {
+                requests.push(request.method);
+                if (reachable) {
+                    return Response.json(
+                        { v: 1, fault: "missing" },
+                        { status: 404, headers: { "content-type": "application/json" } }
+                    );
+                }
+                throw new Error("offline");
+            },
+        }).run(job, fixtureScope());
+    expect(await run()).toMatchObject({ fault: "unknown" });
+    expect(await run()).toMatchObject({ fault: "unknown" });
+    expect(requests).toEqual(["PUT", "GET", "GET"]);
+    reachable = true;
+    expect(await run()).toMatchObject({ fault: "missing" });
+    expect(requests).toEqual(["PUT", "GET", "GET", "GET", "PUT"]);
+});
