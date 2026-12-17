@@ -5,7 +5,7 @@ import { sha256File } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { acousticDigest, pcmDigest } from "../signal/VerifiedPcm";
 import { ConstrainedGrouping } from "./ConstrainedGrouping";
-import { groupingMethod, localTurns, segments as segmentSchema, settings } from "./native-protocol";
+import { frameModelDigest, groupingMethod, localTurns, segments as segmentSchema, settings } from "./native-protocol";
 
 interface NativeModule {
     OfflineSpeakerDiarization: new (
@@ -93,11 +93,25 @@ if (parentPort && workerData?.guard === "meeting-turns") {
         }
     }
 
+    const frames = grouping === "frame-aware" ? await readOverlapFrames() : undefined;
+    async function readOverlapFrames() {
+        if (segmentationDigest !== frameModelDigest) {
+            throw new Error("Unsupported segmentation model");
+        }
+        const { runFrameModel } = await import("./run-frame-model");
+        const observation = await runFrameModel(segmentation, samples);
+        if (sha256File(segmentation) !== segmentationDigest || pcmDigest(samples) !== digest) {
+            throw new Error("Frame inputs changed");
+        }
+        return observation;
+    }
+
     // Private parent/worker protocol. Never forward diagnostics, paths or PCM.
     const wire = SafeJSON.stringify({
         segments,
         grouping,
         nativeDigest,
+        frames,
         version,
         segmentationDigest,
         embeddingDigest,

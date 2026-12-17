@@ -2230,7 +2230,7 @@ describe("anonymous turns on one measured route", () => {
         }
         const models = { segmentation: "/missing/segmentation", embedding: "/missing/embedding" };
         const request = { pcm, models, timeoutMs: 1000, lines: [turn("0", 80, 400)] };
-        for (const adapter of ["captured", "sherpa", "sherpa-wespeaker", "constrained"] as const) {
+        for (const adapter of ["captured", "sherpa", "sherpa-wespeaker", "constrained", "frame-aware"] as const) {
             const engine = new MeetingEngine(substitute(modes.automatic, { operation: "diarize", adapter }));
             expect(engine.mode.parts.speech).toBe(adapter);
             expect(engine.diarizer.id).toBe(adapter);

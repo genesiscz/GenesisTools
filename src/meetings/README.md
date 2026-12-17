@@ -145,11 +145,14 @@ Run `bun scripts/benchmarks/meetings/regression.ts probe --out "$new_report"` fo
 overlap. The generated signal checks which samples a selector keeps. It cannot establish how well
 a recognizer identifies a person. A missing reference backend is reported as unavailable.
 
-The private probe runs four sampling controls and three [diarizers](lib/engine/diarization/registry.ts).
+The private probe runs four sampling controls and four [diarizers](lib/engine/diarization/registry.ts).
 `sherpa` uses the installed segmentation and CAM++ files. `sherpa-wespeaker` changes the clustering
 encoder to the local WeSpeaker ResNet34 LM asset. `constrained` checks exclusive CAM++ speech for
-possible joins while retaining the original time boundaries. All three use the same local ONNX
-runtime. No model is downloaded. Compare `detectionChecks` for repeated outputs in reverse order.
+possible joins while retaining the original time boundaries. `frame-aware` uses the native CAM++ turns
+and checks the same segmentation graph for concurrent speech before grouping. It needs the local
+ONNX Runtime binding already present in the shared package store. A missing binding is reported
+as unavailable. No model is downloaded. A frame warning only excludes audio from the exclusive
+sampler. It cannot change a speaker group or supply another identity vote. Compare `detectionChecks` for repeated outputs in reverse order.
 A repeated failure is unavailable. The synthetic timing mask alone is unsuitable for ranking voices.
 
 For a real local comparison, pass one verified channel at a time to

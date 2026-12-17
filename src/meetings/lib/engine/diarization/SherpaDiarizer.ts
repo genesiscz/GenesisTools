@@ -1,11 +1,13 @@
 import { realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { sha256File } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { packageStoreDir } from "@genesiscz/utils/package-store";
 import { z } from "zod";
 import type { VerifiedPcm } from "../signal/VerifiedPcm";
 import type { Detection, Diarizer, TurnModels, TurnRequest } from "./Diarizer";
-import { groupingMethod, segments, settings } from "./native-protocol";
+import { frameModelDigest, groupingMethod, segments, settings } from "./native-protocol";
 import { capturedTurns, type TurnResult } from "./turns";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -13,6 +15,14 @@ const receipt = z.object({
     segments,
     grouping: groupingMethod,
     nativeDigest: digest,
+    frames: z
+        .object({
+            runtime: z.string().min(1),
+            warnings: z
+                .array(z.object({ fromSample: z.number().int().nonnegative(), toSample: z.number().int().positive() }))
+                .max(5000),
+        })
+        .optional(),
     version: z.string().min(1),
     embeddingDigest: digest,
     segmentationDigest: digest,
@@ -49,9 +59,20 @@ function modelPath(file: string) {
     return actual;
 }
 
-function readOnlyPolicy(segmentation: string, embedding: string) {
+function readOnlyPolicy(segmentation: string, embedding: string, frameCheck: boolean) {
     const root = resolve(import.meta.dir, "../../../../../");
     const quote = (file: string) => SafeJSON.stringify(realpathSync(file));
+    const packages = frameCheck
+        ? ["onnxruntime-common", "onnxruntime-node"]
+              .map((pkg) => {
+                  const dir = join(realpathSync(packageStoreDir()), "node_modules", pkg);
+                  if (realpathSync(dir) !== dir) {
+                      throw new Error("Unexpected runtime package location");
+                  }
+                  return `(subpath ${quote(dir)})`;
+              })
+              .join(" ")
+        : "";
     return `(version 1)
         (allow default)
         (deny network*) (deny process-fork) (deny file-write*)
@@ -59,6 +80,7 @@ function readOnlyPolicy(segmentation: string, embedding: string) {
         (deny file-read-data)
         (allow file-read-data (vnode-type DIRECTORY)
             (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/dev") (subpath "/private/etc")
+            ${packages}
             (literal ${quote(process.execPath)}) (literal ${quote(segmentation)}) (literal ${quote(embedding)})
             (subpath ${quote(join(root, "src"))}) (subpath ${quote(join(root, "node_modules"))})
             (literal ${quote(join(root, "package.json"))}) (literal ${quote(join(root, "tsconfig.json"))}))`;
@@ -108,12 +130,16 @@ export class SherpaDiarizer implements Diarizer {
                 return { kind: "unavailable", reason: "incompatible embedding model" };
             }
             const expectedSegmentation = sha256File(segmentation);
-            stage = "native worker unavailable";
+            const frameCheck = this.grouping === "frame-aware";
+            if (frameCheck && expectedSegmentation !== frameModelDigest) {
+                return { kind: "unavailable", reason: "incompatible frame model" };
+            }
+            stage = frameCheck ? "frame runtime or native worker unavailable" : "native worker unavailable";
             const proc = Bun.spawn(
                 [
                     "/usr/bin/sandbox-exec",
                     "-p",
-                    readOnlyPolicy(segmentation, embedding),
+                    readOnlyPolicy(segmentation, embedding, frameCheck),
                     process.execPath,
                     "--no-install",
                     "--no-env-file",
@@ -128,6 +154,7 @@ export class SherpaDiarizer implements Diarizer {
                     cwd: import.meta.dir,
                     env: {
                         HOME: "/var/empty",
+                        ...(frameCheck ? { GENESIS_TOOLS_HOME: env.tools.getHome() } : {}),
                         TMPDIR: "/var/empty",
                         BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
                         OMP_NUM_THREADS: "1",
@@ -163,16 +190,38 @@ export class SherpaDiarizer implements Diarizer {
                     !result.success ||
                     result.data.pcmDigest !== pcm.address.pcmDigest ||
                     result.data.grouping !== this.grouping ||
+                    Boolean(result.data.frames) !== frameCheck ||
                     result.data.embeddingDigest !== expectedEmbedding ||
                     result.data.segmentationDigest !== expectedSegmentation
                 ) {
                     return { kind: "unavailable", reason: stage, child };
                 }
 
-                const { segments, nativeDigest, version, embeddingDigest, segmentationDigest } = result.data;
+                const { segments, nativeDigest, version, embeddingDigest, segmentationDigest, frames } = result.data;
+                const origin = pcm.address.fromSample;
+                let end = 0;
+                const overlapWarnings = frames?.warnings.map((span) => {
+                    if (
+                        span.fromSample < end ||
+                        span.fromSample >= span.toSample ||
+                        origin + span.toSample > pcm.address.toSample
+                    ) {
+                        throw new Error("Invalid frame clock");
+                    }
+                    end = span.toSample;
+                    return Object.freeze({ fromSample: origin + span.fromSample, toSample: origin + span.toSample });
+                });
                 return {
                     ...nativeSegments(pcm, segments),
-                    runtime: { backend: this.id, nativeDigest, version, embeddingDigest, segmentationDigest, settings },
+                    ...(overlapWarnings ? { overlapWarnings: Object.freeze(overlapWarnings) } : {}),
+                    runtime: {
+                        backend: this.id,
+                        nativeDigest,
+                        version,
+                        embeddingDigest,
+                        segmentationDigest,
+                        settings: frames ? { ...settings, frameRuntime: frames.runtime } : settings,
+                    },
                     child,
                 };
             } finally {

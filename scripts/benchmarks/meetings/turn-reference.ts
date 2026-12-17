@@ -4,7 +4,7 @@ import { MeetingEngine } from "../../../src/meetings/lib/engine/MeetingEngine";
 import { modes, substitute } from "../../../src/meetings/lib/engine/modes";
 import { type PhysicalSpan, validPhysicalSpan } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
 
-const backends = ["sherpa", "sherpa-wespeaker", "constrained"] as const;
+const backends = ["sherpa", "sherpa-wespeaker", "constrained", "frame-aware"] as const;
 
 /** A single request fixes the physical route. No references or captured labels enter inference. */
 export async function probeTurnBackends(
@@ -28,18 +28,22 @@ export async function probeTurnBackends(
     }
 
     const ordered = reverse ? rows.reverse() : rows;
-    const [control, other, constrained] = ordered.map((r) => r.result.runtime);
-    if (
-        control &&
-        ((other &&
-            (other.embeddingDigest === control.embeddingDigest ||
-                other.segmentationDigest !== control.segmentationDigest)) ||
-            (constrained &&
-                (control.nativeDigest !== constrained.nativeDigest ||
-                    control.segmentationDigest !== constrained.segmentationDigest ||
-                    control.embeddingDigest !== constrained.embeddingDigest)))
-    ) {
-        throw new Error("Unexpected acoustic comparison inputs");
+    const control = ordered.find((row) => row.adapter === "sherpa")?.result.runtime;
+    for (const { adapter, result } of ordered) {
+        const runtime = result.runtime;
+        if (!runtime || !control) {
+            continue;
+        }
+        const sameEncoder = control.embeddingDigest === runtime.embeddingDigest;
+        if (
+            control.segmentationDigest !== runtime.segmentationDigest ||
+            (adapter === "sherpa-wespeaker"
+                ? sameEncoder
+                : !sameEncoder || control.nativeDigest !== runtime.nativeDigest) ||
+            (adapter === "frame-aware") !== (result.overlapWarnings !== undefined)
+        ) {
+            throw new Error("Unexpected acoustic comparison inputs");
+        }
     }
     return ordered;
 }

@@ -558,14 +558,38 @@ test("a verified handoff needs two sequential groups and an interruption needs a
 test("the sealed acoustic comparison varies one implementation at a time", async () => {
     const { compareAcoustics } = await import("../../../scripts/benchmarks/meetings/regression-probe");
     const result = await compareAcoustics();
-    expect(result.arms.map((a) => a.name)).toEqual(["D0+S0", "D0+S1", "D0+S2", "D0+S3", "D1+S0", "D2+S0", "D3+S0"]);
+    expect(result.arms.map((a) => a.name)).toEqual([
+        "D0+S0",
+        "D0+S1",
+        "D0+S2",
+        "D0+S3",
+        "D1+S0",
+        "D2+S0",
+        "D3+S0",
+        "D4+S0",
+    ]);
     expect(new Set(result.arms.map((a) => a.pcmDigest)).size).toBe(1);
-    expect(result.arms.slice(4).map((a) => a.kind)).toEqual(["unavailable", "unavailable", "unavailable"]);
-    expect(result.arms.slice(4).map((a) => a.parts.diarize)).toEqual(["sherpa", "sherpa-wespeaker", "constrained"]);
+    expect(result.arms.slice(4).map((a) => a.kind)).toEqual([
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+    ]);
+    expect(result.arms.slice(4).map((a) => a.parts.diarize)).toEqual([
+        "sherpa",
+        "sherpa-wespeaker",
+        "constrained",
+        "frame-aware",
+    ]);
     expect(result.arms.slice(0, 4).map((a) => a.contaminatedSamples)).toEqual([8000, 0, 0, 0]);
     expect(result.arms.slice(0, 4).map((a) => a.keptSamples)).toEqual([96000, 85440, 88000, 85440]);
     expect(result.repeatable).toBe(true);
-    expect(result.detectionChecks.map((r) => r.status)).toEqual(["unavailable", "unavailable", "unavailable"]);
+    expect(result.detectionChecks.map((r) => r.status)).toEqual([
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+    ]);
 });
 
 test("detection repeats compare the input, result and models without treating a repeated failure as speech", async () => {
@@ -577,6 +601,7 @@ test("detection repeats compare the input, result and models without treating a 
         turns: [{ fromSample: 0, toSample: 4, group: "1" }],
     };
     expect(compareDetections(result, { ...result, child: { pid: 2, exit: 0 } })).toBe("stable");
+    expect(compareDetections(result, { ...result, overlapWarnings: [{ fromSample: 1, toSample: 3 }] })).toBe("changed");
     expect(compareDetections(result, { ...result, pcmDigest: "b".repeat(64) })).toBe("changed");
     expect(compareDetections(result, { ...result, turns: [{ fromSample: 0, toSample: 3, group: "1" }] })).toBe(
         "changed"
