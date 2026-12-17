@@ -545,13 +545,18 @@ retyping it. It goes through the same locate, paste, backup and syntax check as 
   importer, and `visibility=widen` is refused with a copy.
   - A name the block uses that stays in the source must be exported there, or copied along
     (`<<< copy … symbol=<helper> imports=fix`); the refusal prints that marker. In Swift a `private`
-    helper is refused the same way, and a name of another or unknown module is a warning with that marker.
+    helper is refused the same way, and a name of another or unknown module is a warning with that marker. A
+    parameter or local of the same spelling hides a source name only inside its own scope. Across modules the
+    warning also names the internal declarations of the source module's other files.
   - The target's own import of a copied name from the source is dropped (TS `import { walk } from "./src"`,
     PHP `use App\Values\Money;`); an import of that name from anywhere else is refused.
   - A Swift copy whose name another file of the target's module already declares (the source among them), or a
-    PHP copy inside one namespace, declares the same thing twice: a warning.
+    PHP copy inside one namespace, declares the same thing twice: a warning. So is a Swift copy by `lines=` of a
+    declaration the target file itself holds (by `symbol=` the batch warns about it already).
   - A PHP name the block uses bare, from the source's own namespace, gets a `use` line when its class is found (in
     the source, or by the target's PSR-4 map). Found nowhere, it is a warning: in the target it means another class.
+    A function or constant of the source's namespace that the block names bare gets `use function` or `use const`.
+    A PHP constant keeps the case of its name: `use const A\mode;` is not the copied `const MODE`.
   - A relative import of the source (`./types` beside a scratch file) is re-pointed at the source's
     folder. When that path lands outside the project, the run warns: copy that file too, or point the
     import at the project's own module.
@@ -621,9 +626,13 @@ the spec is no longer printed, so a clean run means every case was handled.
   `visibility=widen`, or move it along); `imports=fix` on some moves out of a file but not all.
 - An import whose bindings all leave goes, unless its module runs code when it loads (a top-level
   `register();`, `if (…) {…}`, `module.exports = …`, a decorator, `export default make()`, a top-level
-  `await`, or a stylesheet): then it stays as `import "./register";`, so the code still runs. A type
-  import, a package and a module of declarations only are dropped. A declaration's initializer
-  (`export const x = make();`) does not count, so check such a module by hand.
+  `await`, a variable whose initializer calls something such as `export const installed =
+  registry.set("ready", true);`, or a stylesheet): then it stays as `import "./register";`, so the code
+  still runs. A project module it loads in turn counts too (`facade.ts` importing a `setup.ts` that runs
+  `register();`). A bare line keeps its attributes (`with { type: "css" }`). A type import, a JSON
+  module, a package imported by name and a module of declarations, literals and inline functions only
+  are dropped. An importer re-pointed to a module that imports the old one itself gets no bare line: the
+  new module loads the old one.
 - Warned, with the op: a name reached through a namespace import (`U.moved`: a second namespace
   import plus a `regex` op), a string path in a call (`import("…")`, `jest.mock("…")`), two files
   that now import each other (moves into a third file).
@@ -649,7 +658,9 @@ ones it no longer needs. A class that changes namespace (PSR-4 from `composer.js
 everywhere: `use` lines re-pointed, group `use A\{B, C}` split, same-namespace users given a `use`
 line, `\Old\Ns\Class` in code rewritten, and a class name in a string (a config) warned with its
 op. A moved `function` or top-level `const` is followed the same way through `use function` and
-`use const`. A new file starts with `<?php`, the source's `declare(strict_types=1)` and its PSR-4
+`use const`. Classes, functions and constants are separate PHP namespaces: when the source namespace keeps
+another kind by the moved name, only `\Old\Ns\Name` in a position of the moved kind is rewritten, and the
+other spellings are a warning. A new file starts with `<?php`, the source's `declare(strict_types=1)` and its PSR-4
 namespace; a class in a file of another name is warned (PSR-4 would not load it).
 
 **How it reads the code.** TypeScript and JavaScript go through the TypeScript compiler's parser
