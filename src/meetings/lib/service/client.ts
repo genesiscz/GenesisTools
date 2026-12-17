@@ -33,6 +33,8 @@ import {
     refusalCode,
 } from "./handlers";
 
+import { MEETINGS_CALL_BEAT_MS, progressBeat } from "./progress";
+
 const { log } = logger.scoped("meetings-client");
 
 /**
@@ -172,6 +174,7 @@ export class InProcessMeetingsClient implements MeetingsClient {
             hello?: MeetingsHello;
             deps?: MeetingsHandlerDeps;
             events?: LocalMeetingsEvents;
+            beatMs?: number;
         } = {}
     ) {
         this.table = meetingsTable(options.deps);
@@ -213,7 +216,11 @@ export class InProcessMeetingsClient implements MeetingsClient {
                       progress: (update) => {
                           if (!signal?.aborted) {
                               renew();
-                              onProgress?.(update);
+                              try {
+                                  onProgress?.(update);
+                              } catch {
+                                  log.debug("local progress observer failed");
+                              }
                           }
                       },
                   }
@@ -226,20 +233,29 @@ export class InProcessMeetingsClient implements MeetingsClient {
             emit: (event, params) => (this.options.events ?? localMeetingsEvents).emit(event, params),
         };
 
+        // A cold recording can outlast the silence deadline even without a socket.
+        const beat =
+            method === "meeting.finish" && context.progress
+                ? progressBeat(context.progress, this.options.beatMs ?? MEETINGS_CALL_BEAT_MS)
+                : undefined;
+        if (beat) {
+            context.progress = beat.progress;
+        }
         try {
             // The socket's answer is this value as JSON, so a command prints the same bytes from either.
             renew();
-            return (await untilAborted(
-                this.table.call(method, params, context),
-                deadline?.signal
-            )) as MeetingsResult<M>;
+            return (await untilAborted(this.table.call(method, params, context), signal)) as MeetingsResult<M>;
         } catch (error) {
             // As the service answers it (`asRefusal`), then as the socket adapter throws it.
             if (deadline?.signal.aborted) {
                 throw deadline.signal.reason;
             }
+            if (options.signal?.aborted) {
+                throw clientError(new RpcError(RPC_CANCELLED, `${method}: cancelled`));
+            }
             throw clientError(asRefusal(error));
         } finally {
+            beat?.stop();
             clearTimeout(timer);
         }
     }
