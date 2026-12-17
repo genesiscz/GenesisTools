@@ -126,6 +126,7 @@ async function isolated<T>({
     checkMutations = false,
     acoustics = false,
     capture,
+    history,
     mode = "legacy",
     folder,
     read,
@@ -133,6 +134,7 @@ async function isolated<T>({
     folder?: string;
     acoustics?: boolean;
     capture?: string;
+    history?: string;
     read: (scratch: string, pin?: string) => T;
     timeout?: number;
     checkMutations?: boolean;
@@ -147,10 +149,12 @@ async function isolated<T>({
         let media: string | undefined;
         if (folder) {
             const { stageCase } = await import("./whole-meeting");
-            pin = stageCase(folder, scratch);
+            pin = stageCase(folder, scratch, history);
             mkdirSync(join(scratch, "store"), { mode: 0o700 });
-            if (acoustics) {
+            if (acoustics || history) {
                 await stageModels(scratch);
+            }
+            if (acoustics) {
                 const { replayTurns } = await import("./replay-turns");
                 await replayTurns(scratch, capture);
             }
@@ -368,6 +372,7 @@ async function main() {
             arm: { type: "string", multiple: true },
             acoustics: { type: "boolean" },
             capture: { type: "string" },
+            history: { type: "string" },
             baseline: { type: "string" },
             out: { type: "string" },
             case: { type: "string" },
@@ -402,6 +407,7 @@ async function main() {
                     acoustics:
                         (values.acoustics || !!values.capture) && (mode === "automatic" || mode === "three-pass"),
                     capture: values.capture,
+                    history: values.history,
                     read(scratch, pin) {
                         const row = z
                             .object({

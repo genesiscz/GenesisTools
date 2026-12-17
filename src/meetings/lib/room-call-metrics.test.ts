@@ -1194,3 +1194,65 @@ test("the historical comparison can explain a unique account alias without mergi
     expect(rosterLinks([guest, guest, account])).toEqual([]);
     expect(rosterLinks([owner, account])).toEqual([]);
 });
+
+test("a private history arm cannot borrow a later sample, target family or scorer payload", async () => {
+    const { priorHistory } = await import("../../../scripts/benchmarks/meetings/replay-source");
+    const { sourceForVoicePrint } = await import("@genesiscz/utils/meetings/voice-library");
+    const target = { id: "target", start: "2026-03-05T00:00:00Z", project: "alpha" };
+    const sample = {
+        meeting: "earlier",
+        sourceSha: "2".repeat(64),
+        seat: "call" as const,
+        track: "source-call" as const,
+        fromSec: 3,
+        toSec: 5,
+        embedding: [1, 0],
+        confirmedAt: "2026-03-04T00:00:00Z",
+        question: "i2",
+        project: "alpha",
+        id: "vs_a",
+        origin: "answer",
+        acquiredBy: "live",
+        owner: { name: "Willow Example" },
+    };
+    const source = sourceForVoicePrint(sample);
+    const receipt = {
+        kind: "learn",
+        token: "t1",
+        item: "i2",
+        project: "alpha",
+        owner: sample.owner,
+        source,
+        id: sample.id,
+        revision: 1,
+        requestDigest: "signed",
+    };
+    const bank = {
+        version: 2,
+        model: "fixture",
+        revision: 1,
+        receipts: [receipt],
+        samples: [{ ...sample, source }],
+        imports: [],
+        rejected: [],
+    };
+    const stage = (raw: unknown) => priorHistory(raw, target, "3".repeat(64));
+    expect(stage(bank).samples).toHaveLength(1);
+    expect(stage(bank).receipts).toHaveLength(0);
+    expect(() => stage({ ...bank, answers: ["do not copy"] })).toThrow();
+    expect(() => stage({ ...bank, receipts: [] })).toThrow();
+    for (const patch of [
+        { confirmedAt: target.start },
+        { sourceSha: "3".repeat(64) },
+        { meeting: "target" },
+        { source: { ...source, rootMeeting: "target" } },
+        { project: "other" },
+        { transferred: true },
+        { acquiredBy: "migration" },
+    ]) {
+        expect(() => stage({ ...bank, samples: [{ ...sample, source, ...patch }] })).toThrow();
+    }
+    expect(() =>
+        stage({ ...bank, rejected: [{ at: target.start, source, token: "t2", reason: "bad-audio" }] })
+    ).toThrow();
+});
