@@ -213,9 +213,9 @@ function ApiDoor({
                 )
             );
         },
-        onSuccess: (_answer, ask) =>
+        onSuccess: (answer, ask) =>
             setDone(
-                `Token saved ${formatDate(new Date().toISOString(), "dayTime")}${ask.use ? ", and the HTTP API is the way in use" : ""}.`
+                `${answer.saved ? "Token saved" : "Saved with the token the vault holds"} ${formatDate(new Date().toISOString(), "dayTime")}${ask.use ? ", and the HTTP API is the way in use" : ""}.`
             ),
         onSettled: () => client.invalidateQueries({ queryKey: workKeys.of("connectorShow") }),
     });
@@ -235,7 +235,7 @@ function ApiDoor({
                 onSubmit={(submitted) => {
                     submitted.preventDefault();
 
-                    if (!addressOk || !typed || deposit.isPending) {
+                    if (!addressOk || !(typed || saved.tokenSaved) || deposit.isPending) {
                         return;
                     }
 
@@ -258,6 +258,15 @@ function ApiDoor({
                         aria-invalid={address.trim() !== "" && !addressOk}
                     />
                 </label>
+                {/* A password form without a user name makes the browser warn and guess; this names the account it saves. */}
+                <input
+                    type="text"
+                    name="username"
+                    autoComplete="username"
+                    value={`${TRACKER} ${project}`}
+                    readOnly
+                    hidden
+                />
                 <label className="flex flex-col gap-1 text-[0.75rem]" htmlFor={`${ids}-token`}>
                     Token
                     <input
@@ -286,7 +295,7 @@ function ApiDoor({
                             ? "Saving…"
                             : !addressOk
                               ? "Type the tracker's address first"
-                              : !typed
+                              : !typed && !saved.tokenSaved
                                 ? "Paste the token first"
                                 : undefined
                     }

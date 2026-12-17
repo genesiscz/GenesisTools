@@ -806,6 +806,8 @@ describe("the connector config", () => {
         expect(nameOf({ settings: { mcp: { server: "desk-mcp" }, project: "a" } })).toBe("desk-mcp");
         expect(nameOf({ settings: { server: "desk-mcp", project: "a" } })).toBe("desk-mcp");
         expect(nameOf({ settings: { api: { baseUrl: "https://tracker.example" }, project: "a" } })).toBeUndefined();
+        // The HTTP API in use: the MCP server's name would name a way the connector does not take.
+        expect(nameOf({ settings: { transport: "api", mcp: { server: "desk-mcp" }, project: "a" } })).toBeUndefined();
     });
 
     test("linkTemplate fills the key and the connector's settings into one web address, or gives none", () => {

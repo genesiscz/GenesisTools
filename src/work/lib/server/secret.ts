@@ -68,11 +68,9 @@ export async function secretRoute(input: {
         return authRefuse(413, "too-large", "A secret over 8 KB is not taken.");
     }
 
+    // An empty body keeps the secret the slot already has (the deposit answers NO_TOKEN when there is none), so a
+    // client can save the slot's other fields, or switch to it, without pasting the secret again.
     const secret = new TextDecoder().decode(bytes).trim();
-
-    if (secret.length === 0) {
-        return authRefuse(400, "body", "The secret is empty.");
-    }
 
     if (door.deposit === undefined) {
         return authRefuse(501, "no-deposit", "This door takes no secret.");

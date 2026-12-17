@@ -426,7 +426,9 @@ function OutsideDetails({ itemRef }: { itemRef: string }) {
                             {remote !== null && (
                                 <span className="text-xs text-muted-foreground">
                                     {[
-                                        remote.status !== undefined ? `Status there: ${remote.status}` : undefined,
+                                        remote.status !== undefined
+                                            ? `Status there: ${remote.status.replaceAll("_", " ")}`
+                                            : undefined,
                                         remote.state !== undefined ? `state ${remote.state}` : undefined,
                                         remote.severity !== undefined ? `severity ${remote.severity}` : undefined,
                                     ]

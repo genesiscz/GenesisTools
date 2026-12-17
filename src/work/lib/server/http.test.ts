@@ -299,7 +299,8 @@ describe("the people entry", () => {
 
                 if (caller?.kind === "person" && caller.admitted.access === "admin") {
                     deposits.push({ slot, secret });
-                    return okReply("deposit", { slot: slot.kind, saved: true });
+                    // As the real deposit does: an empty secret keeps the saved one and reports no new one.
+                    return okReply("deposit", { slot: slot.kind, saved: secret !== "" });
                 }
 
                 // Anyone else meets the real gate of the slot, which refuses before the vault.
@@ -510,6 +511,11 @@ describe("the people entry", () => {
                 secret: SECRET,
             },
         ]);
+
+        // An empty body keeps the saved token: the deposit saves the slot again and reports no new token.
+        const kept = await send(path, { ...put, bearer: admin, text: "" });
+        expect(SafeJSON.parse(await kept.text(), { strict: true })).toMatchObject({ ok: true, data: { saved: false } });
+        expect(deposits.at(-1)?.secret).toBe("");
 
         expect((await send(path, { ...put, bearer: admin, text: "x".repeat(8_193) })).status).toBe(413);
         expect((await send(path, { ...put, bearer: admin, method: "POST" })).status).toBe(405);
