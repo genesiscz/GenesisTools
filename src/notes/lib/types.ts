@@ -39,13 +39,15 @@ export interface ExportedItem {
     identifier: string;
     typeUti: string | null;
     createdAt: Date | null;
+    /** The original file in the Notes container, null when it is not on disk. */
     sourcePath: string | null;
+    /** The copy "export" writes, null for "show" and for a missing file. */
     exportPath: string | null;
 }
 
 export interface ComposedNote {
     text: string;
-    /** Only the items inside the printed part. */
+    /** Only the items listed in the printed part. With --since, an older attachment there is not listed. */
     items: ExportedItem[];
     totalItems: number;
 }

@@ -1,42 +1,18 @@
 import { logger, out } from "@genesiscz/utils/logger";
-import { parseDateOption } from "../lib/dates";
 import { NoteStore } from "../lib/note-store";
 import { readNote } from "../lib/read-note";
+import { parseWindow, type WindowFlags } from "./options";
 
-export interface ShowOptions {
-    out?: string;
-    since?: string;
-    fromLine?: string;
+export interface ShowOptions extends WindowFlags {
     json?: boolean;
 }
 
-function parseLine(value: string | undefined): number | undefined {
-    if (value === undefined) {
-        return undefined;
-    }
-
-    const line = Number(value);
-
-    if (!Number.isInteger(line) || line < 1) {
-        throw new Error(`--from-line must be a whole number of 1 or more, got "${value}".`);
-    }
-
-    return line;
-}
-
+/** Read-only: prints the note with markers that name the original files. "export" copies them. */
 export function showCommand(ref: string, options: ShowOptions): void {
     const store = new NoteStore();
 
     try {
-        const result = readNote(store, {
-            ref,
-            outDir: options.out,
-            window: {
-                since: options.since ? parseDateOption(options.since) : undefined,
-                fromLine: parseLine(options.fromLine),
-            },
-        });
-        const { note, composed } = result;
+        const { note, composed, missing } = readNote(store, { ref, window: parseWindow(options) });
 
         if (options.json) {
             out.result({
@@ -44,7 +20,6 @@ export function showCommand(ref: string, options: ShowOptions): void {
                 title: note.title,
                 folder: note.folder,
                 modifiedAt: note.modifiedAt,
-                outDir: result.outDir,
                 totalImages: composed.totalItems,
                 images: composed.items,
                 text: composed.text,
@@ -53,7 +28,7 @@ export function showCommand(ref: string, options: ShowOptions): void {
         }
 
         out.log.info(
-            `"${note.title}": ${composed.items.length} of ${composed.totalItems} files exported to ${result.outDir}${result.missing ? `, ${result.missing} missing on disk` : ""}`
+            `"${note.title}": ${composed.items.length} of ${composed.totalItems} files listed${missing ? `, ${missing} missing on disk` : ""}`
         );
         out.print(`${composed.text}\n`);
     } catch (err) {
