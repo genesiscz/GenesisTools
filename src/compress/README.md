@@ -51,7 +51,8 @@ tools compress transparent apply --preset agents --max-load 4 --max-gb 20
 A path is a folder or one regular file. A file is not walked: its record is read from the file itself, then the same
 filters (age, size, type, hard links, open files) and the same recovery apply as for a file found in a folder. The
 leftovers of a killed run (`.cold-<pid>-<name>`, `.cold-old-<pid>-<name>`) are recovered when they sit beside that file,
-or beside its `--mirror` counterpart. A path that does not exist, or is a symbolic link, is refused by name. A clone
+or beside its `--mirror` counterpart. A path that does not exist, or is a symbolic link (to a file or a folder), is
+refused by name. A clone
 partner of a single file is found through the clone index and the `--mirror` hints, as a partner outside a folder is.
 
 `apply` takes a budget, so a scheduled run ends in time and leaves the rest for the next run:
@@ -59,9 +60,10 @@ partner of a single file is found through the clone index and the `--mirror` hin
 | Flag | What it does |
 |---|---|
 | `--max-load <n>` | Reads the 1-minute load average once, before any walk. Above `n`, nothing is walked or changed, and `budget.skippedLoad` is `true`. |
-| `--max-gb <n>` | Stops starting files once `n` GiB of allocated input has started, biggest files first. The last file can pass the limit. What did not start is `deferred: { files, bytes }`. |
+| `--max-gb <n>` | Stops starting files once `n` GiB of allocated input has started, biggest files first. The clone partners of a started file count as input, and they finish with it, so the last family can pass the limit. What did not start is `deferred: { files, bytes }`. |
 
-`--json` carries `budget: { maxLoad, load, skippedLoad, maxInputBytes }` in plan and apply, and `deferred` in apply.
+`--json` carries `budget: { maxLoad, load, skippedLoad, maxInputBytes }` in plan and apply, and `deferred` in apply
+(`{ files: 0, bytes: 0 }` when `--max-load` skipped the run, since nothing was walked).
 The engine runs one file at a time, so it needs no `--jobs`: a parallel run would raise the load that `--max-load` guards.
 
 The measured default is `afsctool -c -T LZFSE` when installed, with a verified maximum input size of

@@ -2979,6 +2979,23 @@ describe.skipIf(process.platform !== "darwin")("transparent APFS compression", (
         expect(result.files).toBe(2);
         expect(result.deferred).toEqual({ files: 0, bytes: 0 });
     });
+    it("counts the clone partners of a started file against the budget, so the next file waits", async () => {
+        const a = fixture("budget-partner-a");
+        const partner = `${a.path}.partner`;
+        expect(Bun.spawnSync(["/bin/cp", "-c", "-p", a.path, partner], { env: process.env }).exitCode).toBe(0);
+        const b = fixture("budget-partner-b");
+        const result = await applyTransparent({
+            candidates: [{ ...a, partners: [partner] }, b],
+            stale: [],
+            writer: DITTO_WRITER,
+            onBattery: true,
+            maxInputBytes: a.alloc + 1,
+        });
+        expect(result.files).toBe(1);
+        expect(result.outcomes.map((outcome) => outcome.path)).toEqual([a.path, partner]);
+        expect(result.deferred).toEqual({ files: 1, bytes: b.alloc });
+        expect(statSync(b.path).ino).toBe(b.ino);
+    });
     it("preserves both open inodes even before the new descriptor has appended", async () => {
         const c = fixture("two-open-inodes");
         const original = openSync(c.path, "a");
