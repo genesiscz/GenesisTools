@@ -5,6 +5,7 @@ import { DetectedRoute } from "./diarization/DetectedRoute";
 import type { TurnRequest } from "./diarization/Diarizer";
 import type { TurnProjection, TurnResult } from "./diarization/turns";
 import type { IdentityRequest } from "./identity/matching";
+import { type RecordingComparison, RecordingMatcher } from "./identity/RecordingMatcher";
 import type { learningSnapshot } from "./learning/profile-view";
 import { type ModeName, namedMode } from "./modes";
 import { defineMeetingsMode, type MeetingsMode } from "./modes/catalog";
@@ -65,6 +66,35 @@ export class MeetingEngine {
 
     fitClock(input: PieceClockInput) {
         return fitPieceClock(this.mode.parts.clock, input);
+    }
+
+    /** Private comparison. Resolve once, then carry each physical excerpt through the selected matcher. */
+    async compareRecording(
+        input: RecordingComparison & {
+            turns: NonNullable<ComparisonInputs["turns"]>;
+            signal?: AbortSignal;
+        }
+    ) {
+        if (this.identity.kind !== "comparison" || this.mode.parts.clock !== input.clock.binding) {
+            throw new Error("A comparison matcher and the selected recording clock are required");
+        }
+        const matcher = new RecordingMatcher({
+            sampler: this.sampler,
+            embed: this.embed,
+            matcher: this.identity.matcher,
+        });
+        const frozen = {
+            pcm: input.pcm,
+            encoder: input.encoder,
+            ...structuredClone({
+                clock: input.clock,
+                lines: input.lines,
+                masks: input.masks,
+                evidence: input.evidence,
+            }),
+        };
+        const route = await this.resolveRoute(input.turns, input.signal);
+        return matcher.compare(frozen, route, input.signal);
     }
 
     match(request: IdentityRequest) {
