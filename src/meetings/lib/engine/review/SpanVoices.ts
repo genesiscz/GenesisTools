@@ -12,10 +12,10 @@ import { reviewTargetVersion, voiceReviewScope } from "./RecurringReview";
 import type { ReviewRequest } from "./ReviewPolicy";
 
 type Voice = NonNullable<ReviewQuestionEvidence["voice"]>;
-type Clip = Voice["related"][number] & { group: string; material: boolean };
+type Clip = Voice["related"][number] & { group: string; side: Voice["side"]; material: boolean };
 type Source = { line: ReturnType<typeof rangeLines>[number]; target: RangeItem };
 
-/** Index clean passages within broad room proposals. The saved proposal remains a single
+/** Index clean passages within broad proposals on one physical input. The saved proposal remains a single
  * range, and a related reading always addresses one line, never every line in that range. */
 export class SpanVoices {
     private readonly clips = new Map<number, Clip>();
@@ -102,7 +102,7 @@ export class SpanVoices {
         const related = rows
             .filter((other) => other !== clip && !other.material)
             .map(({ index, fromSec, toSec, targetId, version }) => ({ index, fromSec, toSec, targetId, version }));
-        return related.length ? { scope: this.scope, group: clip.group, side: "mic", related } : undefined;
+        return related.length ? { scope: this.scope, group: clip.group, side: clip.side, related } : undefined;
     }
 
     mark(voice: Voice) {
@@ -120,6 +120,8 @@ function eligible(target: RangeItem) {
         evidence?.recordingClip &&
         !target.voices &&
         !target.segments &&
+        evidence.callActivity !== "stale" &&
+        evidence.callActivity !== "disputed" &&
         !evidence.channelConflict &&
         !evidence.labelConflict &&
         evidence.strangerStretch === undefined &&
@@ -136,7 +138,7 @@ function observe(context: QuestionContext, { target, line }: Source, version: st
     if (
         !speakers ||
         !heard?.verified ||
-        heard.side !== "mic" ||
+        (heard.side === "call" && speakers.assessment.ignored.has(line.index)) ||
         heard.kind !== "single" ||
         !heard.group ||
         heard.samples < 16000 ||
@@ -144,7 +146,7 @@ function observe(context: QuestionContext, { target, line }: Source, version: st
         heard.toSec !== line.endSec ||
         line.endSec - line.startSec > 15 ||
         !seat?.channel.strong ||
-        seat.channel.side !== "mic" ||
+        seat.channel.side !== heard.side ||
         seat.choices.length < 2 ||
         importanceOf(line.text).fillersOnly
     ) {
@@ -152,6 +154,7 @@ function observe(context: QuestionContext, { target, line }: Source, version: st
     }
     const group = sha256Json([
         heard.group,
+        heard.side,
         speakers.key(line.index),
         target.label,
         target.evidence?.reason,
@@ -159,6 +162,7 @@ function observe(context: QuestionContext, { target, line }: Source, version: st
     ]);
     return {
         group,
+        side: heard.side,
         index: line.index,
         targetId: target.id,
         version,
