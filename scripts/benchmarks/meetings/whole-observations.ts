@@ -43,7 +43,17 @@ export function publishedActions(markdown: string) {
         ),
         "Action lacks a source or ownership field"
     );
-    return { count: rows.length, unassigned: rows.filter((row) => row.includes("(**Owner** unassigned · ")).length };
+    const transcript = markdown.split("\n## Transcript\n")[1];
+    assert.ok(transcript, "Missing published transcript");
+    const headings = transcript.split("\n").filter((line) => /^\*\*.+\*\* · /.test(line));
+    const unassigned = rows.filter((row) => row.includes("(**Owner** unassigned · ")).length;
+    return {
+        count: rows.length,
+        unassigned,
+        headings: headings.length,
+        automatic: headings.filter((line) => line.includes("** · automatic · ")).length,
+        unknown: headings.filter((line) => line.startsWith("**Unknown speaker**")).length,
+    };
 }
 
 const knownRules = new Set<string>(Object.values(MeetingRule));

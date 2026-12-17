@@ -810,6 +810,8 @@ test("a guess under the threshold for the person a line's label names keeps the 
         });
     }
 
+    expect(shown([range("Carol Example")])[2]?.band).toBeUndefined();
+
     // A rename names the label's lines as the label does.
     const renamed = shown([range("Alice Example", { label: "Speaker 2", atSec: 30 })], {
         "Speaker 2": "Alice Example",
@@ -963,6 +965,7 @@ describe("question-owned transcript uncertainty", () => {
                 dictionary: false,
             }).entries[0];
         expect(render("suggested", applyAbove, false)?.speaker).toBe("Voice");
+        expect(render("suggested", applyAbove, false)?.band).toBeUndefined();
         expect(render("suggested", applyAbove, true)).toMatchObject({ speaker: "B Example", band: "applied" });
         expect(render("suggested", 0.65, true)).toMatchObject({ speaker: "B Example", band: "applied" });
         const belowPercent = applyAbove * 100 - 1;
@@ -1228,6 +1231,44 @@ test("a marked term anchors on its literal heard word, as its mark applies", () 
     expect(
         correctTranscript({ record, transcript: literal, config, format: "txt", dictionary: false }).outcomes
     ).toMatchObject([{ status: "applied" }]);
+});
+
+test("an addressed speaker question never marks another voice at the same time", () => {
+    const correct = (decides: string[]) =>
+        correctTranscript({
+            record: meetingRecordSchema.parse({
+                ...base,
+                items: [
+                    item({
+                        id: "i1",
+                        kind: "speaker-range",
+                        label: "Voice A",
+                        status: "suggested",
+                        fromSec: 10,
+                        toSec: 10,
+                        speaker: "Alice Example",
+                        evidence: { transcriptLine: 1 },
+                    }),
+                    item({
+                        id: "i2",
+                        kind: "question",
+                        status: "suggested",
+                        about: "speaker",
+                        fromSec: 9,
+                        toSec: 11,
+                        question: "Who spoke?",
+                        decides,
+                    }),
+                ],
+            }),
+            transcript: [line("Voice B", 10, "One"), line("Voice A", 10, "Two"), line("Voice A", 10, "Three")],
+            config,
+            format: "json",
+            dictionary: false,
+            withSuggested: true,
+        }).entries.map((entry) => Boolean(entry.questioned));
+    expect(correct(["i1"])).toEqual([false, true, false]);
+    expect(correct([])).toEqual([true, true, true]);
 });
 
 test("only an open speaker question marks its lines questioned", () => {

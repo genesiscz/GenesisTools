@@ -46,6 +46,7 @@ export interface AutomaticPassage {
     citation: AutomaticCitation;
     text: string;
     speaker: string;
+    supported?: boolean;
     owner: string | null;
 }
 
@@ -108,10 +109,6 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
         return [];
     }
 
-    const participants = new Set(input.record.participants.map((person) => person.name.normalize("NFC")));
-    const confirmedNames = new Set(
-        Object.values(input.record.speakers.labels).map((person) => person.normalize("NFC"))
-    );
     const decisions = input.record.items.filter(
         (item) =>
             item.kind === "speaker-range" && item.status === "confirmed" && isPersonActor(item.decision?.actor?.kind)
@@ -120,15 +117,6 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
     return entries.map((entry, index) => {
         const startSec = nonnegative(entry.startSec);
         const endSec = nonnegative(entry.endSec);
-        const provisional =
-            entry.questioned ||
-            entry.guess ||
-            entry.unclear ||
-            entry.voices?.length ||
-            entry.nameSource === "voice" ||
-            entry.band === "guess" ||
-            entry.band === "open" ||
-            entry.band === "applied";
         const label = entry.speaker.trim().normalize("NFC");
         const human =
             startSec !== null &&
@@ -151,13 +139,19 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
                     (startSec >= fromSec && startSec < toSec) ||
                     (endSec !== null && startSec <= fromSec && fromSec < endSec)
             );
-        const known =
+        const readable =
             !disputed &&
-            !provisional &&
-            label &&
+            !entry.questioned &&
+            !entry.guess &&
+            !entry.unclear &&
+            !entry.voices?.length &&
+            label.length > 0 &&
             !label.startsWith("[") &&
-            !ANONYMOUS.test(label) &&
-            (confirmedNames.has(label) || human || (entry.band === undefined && participants.has(label)));
+            !ANONYMOUS.test(label);
+        // A provider can give a roster name to a different participant. An applied
+        // proposal can label the transcript but cannot assign the person's work.
+        const known = readable && human && entry.nameSource !== "voice";
+        const supported = readable && entry.band === "applied" && entry.suggestedSpeaker?.normalize("NFC") === label;
 
         return {
             citation: {
@@ -169,7 +163,8 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
                 endSec: startSec !== null && endSec !== null && endSec >= startSec ? endSec : null,
             },
             text: entry.text,
-            speaker: known ? label : ANONYMOUS.test(label) ? label : "Unknown speaker",
+            speaker: known || supported ? label : ANONYMOUS.test(label) ? label : "Unknown speaker",
+            ...(supported ? { supported: true } : {}),
             owner: known ? label : null,
         };
     });

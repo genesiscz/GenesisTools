@@ -505,7 +505,13 @@ export function correctTranscript(options: {
         (item.line === undefined || item.line === sourceIndex);
     // Only a question still open about a voice leaves a line's speaker uncertain; an answered one or a term question
     // does not.
-    const speakerQuestions = openQuestions(record).filter((question) => question.about === "speaker");
+    const rangesById = new Map(speakerRanges.map((range) => [range.id, range]));
+    const speakerQuestions = openQuestions(record)
+        .filter((question) => question.about === "speaker")
+        .map((question) => ({
+            question,
+            targets: question.decides.flatMap((id) => rangesById.get(id) ?? []),
+        }));
     const unclearLabel = languageSettings(config).render.unclearLabel;
     // The corrected lines whose speaker a correction or an answer gave, whatever the name.
     const attributed = new Set<TranscriptEntry>();
@@ -577,7 +583,13 @@ export function correctTranscript(options: {
             } else if (proposal?.status === "confirmed") {
                 band = "confirmed";
             } else if (proposal) {
-                band = entry.guess ? "guess" : "applied";
+                // A coincident provider name can stay visible below threshold. Only a
+                // range that actually supplied the name counts as automatic support.
+                if (entry.guess) {
+                    band = "guess";
+                } else if (named.has(rawEntry)) {
+                    band = "applied";
+                }
             }
 
             const line: TranscriptEntry = {
@@ -588,7 +600,13 @@ export function correctTranscript(options: {
                     ? entry.speaker.normalize("NFC")
                     : nameOf(entry.speaker.normalize("NFC")),
                 ...(atSec !== undefined &&
-                speakerQuestions.some((question) => atSec >= question.fromSec && atSec <= question.toSec)
+                speakerQuestions.some(({ question, targets }) =>
+                    targets.length
+                        ? targets.some((target) => covers(target, { atSec, sourceIndex }))
+                        : atSec >= question.fromSec &&
+                          atSec <= question.toSec &&
+                          (lineOf(question) === undefined || lineOf(question) === sourceIndex)
+                )
                     ? { questioned: true }
                     : {}),
                 ...(proposal && !assigned
@@ -603,7 +621,7 @@ export function correctTranscript(options: {
                               : {}),
                       }
                     : {}),
-                ...(band ? { band, guess: band === "guess" } : {}),
+                ...(band ? { band, guess: band === "guess" } : proposal ? { guess: false } : {}),
             };
             if (named.has(rawEntry)) {
                 attributed.add(line);
