@@ -17,6 +17,8 @@ import type { VerifiedPcm } from "./signal/VerifiedPcm";
 /** Local evidence capabilities. There is deliberately no implementation selector here. */
 export interface ComparisonInputs {
     sampling?: SamplingEvidence;
+    /** Independent timing marks for a particular physical piece in a private comparison. */
+    measurements?: readonly PieceClockInput[];
     learning?: Omit<Parameters<typeof learningSnapshot>[0], "policy">;
     turns?: ({ request: TurnRequest } | { analysis: DetectedRoute; view: VerifiedPcm }) & {
         /** Omit for anonymous sampling only. A mapping must be calibrated independently. */
