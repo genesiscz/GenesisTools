@@ -10,6 +10,7 @@ import { matchers } from "../identity/registry";
 import { libraries } from "../learning/registry";
 import { reviewPolicies } from "../review/registry";
 import { samplers } from "../sampling/registry";
+import { channels } from "../signal/ChannelEvidence";
 import { clocks } from "../signal/clock";
 import { defineMeetingPart } from "./defineMeetingPart";
 
@@ -40,10 +41,7 @@ function defineMeetingParts<
 // The two acoustic operations own one backend. Never instantiate it twice or count it as two votes.
 export const meetingParts = defineMeetingParts({
     clock: clocks,
-    channel: defineMeetingPart<{ requiresVerifiedInput: boolean }>()({
-        recorded: () => ({ requiresVerifiedInput: false }),
-        verified: () => ({ requiresVerifiedInput: true }),
-    }),
+    channel: channels,
     speech: diarizers,
     diarize: diarizers,
     sample: samplers,

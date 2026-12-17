@@ -73,13 +73,14 @@ async function executeFixture(mode: z.infer<typeof binding>) {
 function policy(scratch: string, media?: string) {
     // macOS paths are canonicalized before they are handed to sandbox-exec.
     const quote = (s: string) => SafeJSON.stringify(realpathSync(s));
+    const probe = media && Bun.which("ffprobe", { PATH: resolve(media, "..") });
     const reads = ["src", "scripts", "node_modules"].map((d) => `(subpath ${quote(join(root, d))})`).join(" ");
     return `(version 1)
  (allow default)
  (deny network*)
  (deny file-write*)
  (allow file-write* (subpath ${quote(scratch)}) (literal "/dev/null"))
- ${media ? `(deny process-exec) (allow process-exec (literal ${quote(process.execPath)}) (literal ${quote(media)}))` : "(deny process-fork)"}
+ ${media ? `(deny process-exec) (allow process-exec (literal ${quote(process.execPath)}) (literal ${quote(media)}) ${probe ? `(literal ${quote(probe)})` : ""})` : "(deny process-fork)"}
  (deny file-write* (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/rm"))})
                    (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/metrics"))})
                    (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/bin"))}))

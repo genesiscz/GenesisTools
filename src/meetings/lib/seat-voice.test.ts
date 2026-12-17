@@ -1151,3 +1151,30 @@ test("bounded cuts cap one long clean run and preserve useful speech on both sid
     expect(otherOrigin.address.pcmDigest).toBe(input.pcm.address.pcmDigest);
     expect(selection.upstreamDigest).not.toBe(bounded.upstreamDigest);
 });
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+    "only measured previews recover missing echo on a copy and leave the meeting cache untouched",
+    async () => {
+        const { MeetingEngine } = await import("./engine/MeetingEngine");
+        const { echoForRange } = await import("@genesiscz/utils/meetings/echo");
+        const folder = mkdtempSync(join(tmpdir(), "preview-playback-"));
+        const audioPath = join(folder, "recording.wav");
+        const cachePath = join(folder, "echo.json");
+        const call = noise(2 * DECODE_RATE, 11);
+        await writePcm16(audioPath, [Float32Array.from(call, (_, i) => (call[i - 672] ?? 0) * 0.7), call]);
+        const source = await sha256FileAsync(audioPath);
+        const input = { audioPath, cachePath, layout: "left-mic" as const };
+        expect(await MeetingEngine.named("legacy").channel.preview(input)).toBeUndefined();
+        expect(await MeetingEngine.named("guarded").channel.preview(input)).toBeUndefined();
+        for (const mode of ["automatic", "three-pass"] as const) {
+            const measured = await MeetingEngine.named(mode).channel.preview(input);
+            expect(echoForRange(measured!, 0, 2)?.echoOfCall).toBeGreaterThan(0.9);
+            expect(await MeetingEngine.named(mode).channel.preview({ ...input, layout: "unknown" })).toBeUndefined();
+            expect(readdirSync(folder)).toEqual(["recording.wav"]);
+        }
+        const stop = new AbortController();
+        stop.abort();
+        await expect(MeetingEngine.named("automatic").channel.preview(input, stop.signal)).rejects.toThrow();
+        expect(await sha256FileAsync(audioPath)).toBe(source);
+    }
+);
