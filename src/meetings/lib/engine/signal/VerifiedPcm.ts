@@ -64,6 +64,19 @@ export class VerifiedPcm {
     }
 
     static create(samples: Float32Array, origin: PcmOrigin): VerifiedPcm {
+        return VerifiedPcm.seal(new Float32Array(samples), origin);
+    }
+
+    /** Consume a decoder's private full-track buffer. Detach every other view before hashing. */
+    static take(samples: Float32Array, origin: PcmOrigin): VerifiedPcm {
+        const { buffer, byteOffset, byteLength } = samples;
+        if (!(buffer instanceof ArrayBuffer) || byteOffset !== 0 || byteLength !== buffer.byteLength) {
+            throw new RangeError("Taking PCM requires an unshared whole buffer");
+        }
+        return VerifiedPcm.seal(new Float32Array(buffer.transferToFixedLength()), origin);
+    }
+
+    private static seal(samples: Float32Array, origin: PcmOrigin): VerifiedPcm {
         if (
             !/^[0-9a-f]{64}$/.test(origin.sourceRevision) ||
             !origin.pieceId ||
@@ -78,12 +91,13 @@ export class VerifiedPcm {
             throw new RangeError("Invalid physical PCM origin");
         }
 
-        const privateSamples = new Float32Array(samples);
-        if (!privateSamples.every(Number.isFinite)) {
-            throw new RangeError("Physical PCM contains non-finite samples");
+        for (let i = 0; i < samples.length; i++) {
+            if (!Number.isFinite(samples[i])) {
+                throw new RangeError("Physical PCM contains non-finite samples");
+            }
         }
 
-        return new VerifiedPcm(privateSamples, origin);
+        return new VerifiedPcm(samples, origin);
     }
 
     copySamples(span: PhysicalSpan = this.address): Float32Array {
