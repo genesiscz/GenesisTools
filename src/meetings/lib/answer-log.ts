@@ -195,7 +195,8 @@ export async function subscribeAnswers(options: {
             options.path,
             {
                 onLine: (entry) => {
-                    if (!isAnswerEvent(entry)) {
+                    // One read can hold lines past the round's end: a subscription that ended prints none of them.
+                    if (done || !isAnswerEvent(entry)) {
                         return;
                     }
 
