@@ -379,11 +379,32 @@ test("private inference routes authenticate every operation, enforce byte leases
     };
     expect((await request("/input", { ...upload, body: new Uint8Array(18) })).status).toBe(413);
     expect((await request("/input", { ...upload, body: job.body.slice(0, 2) })).status).toBe(400);
+    const aborted = new AbortController();
+    const partial = new ReadableStream<Uint8Array>({
+        start(controller) {
+            controller.enqueue(job.body.slice(0, 2));
+        },
+    });
+    const sending = request("/input", { ...upload, body: partial, signal: aborted.signal });
+    expect(host.bufferedBytes).toBe(job.body.length);
+    expect((await request("/input", upload)).status).toBe(409);
+    expect((await request("")).status).toBe(409);
+    aborted.abort();
+    expect((await sending).ok).toBeFalse();
+    expect(host.bufferedBytes).toBe(0);
+    expect((await (await request("")).json()).status.state).toBe("awaiting");
+    const abandoned = await request("/events");
+    await abandoned.body?.cancel();
     const events = await request("/events");
     expect((await request("/events")).status).toBe(429);
     expect((await request("/input", upload)).status).toBe(202);
     await host.settled();
+    // The unread stream cannot pin a terminal subscription or queue a stale snapshot.
+    const reconnected = await request("/events");
+    expect(reconnected.status).toBe(200);
+    expect(await reconnected.text()).toContain('"done"');
     const stream = await events.text();
+    expect(stream).not.toContain('"awaiting"');
     expect(stream).toContain('"done"');
     expect(stream).not.toContain("PRIVATE");
     expect((await request("/result")).status).toBe(200);
@@ -602,4 +623,71 @@ test("reopening a pending creation checks the original attempt before sending mo
     reachable = true;
     expect(await run()).toMatchObject({ fault: "missing" });
     expect(requests).toEqual(["PUT", "GET", "GET", "GET", "PUT"]);
+});
+
+test("live grant revocation cancels the worker and prevents slow readers from receiving earlier snapshots", async () => {
+    const { withTimeout } = await import("@genesiscz/utils/async");
+    const { Database } = await import("bun:sqlite");
+    const { ComputeExchange } = await import("../compute/exchange");
+    const { ComputeHost } = await import("../compute/jobs");
+    const { openLedger } = await import("../compute/ledger");
+    const { fixtureProfile, fixturePcm, fixtureWorker, fixturePrincipal } = await import("../testing/compute");
+    const { audioJob, encode } = await import("../compute/contract");
+    const revoked = new AbortController();
+    const started = Promise.withResolvers<AbortSignal>();
+    const gate = Promise.withResolvers<void>();
+    using db = new Database(":memory:");
+    using host = new ComputeHost({
+        ledger: openLedger(db),
+        workers: [
+            {
+                profile: fixtureProfile,
+                async execute(job, scope) {
+                    started.resolve(scope.signal);
+                    await withTimeout(gate.promise, 2000);
+                    return fixtureWorker.execute(job, scope);
+                },
+            },
+        ],
+    });
+    const exchange = new ComputeExchange({
+        host,
+        secret: crypto.getRandomValues(new Uint8Array(32)),
+        authenticate(token) {
+            const principal = fixturePrincipal(token);
+            return principal ? { ...principal, revoked: revoked.signal } : undefined;
+        },
+    });
+    const job = audioJob(fixturePcm(), fixtureProfile.id);
+    const url = `https://compute.invalid/v1/jobs/${job.submission.intent}`;
+    const request = (suffix: string, options: RequestInit = {}) =>
+        exchange.handle(
+            new Request(url + suffix, {
+                ...options,
+                headers: { authorization: "owner", ...options.headers },
+            })
+        );
+    const response = await request("", {
+        method: "PUT",
+        body: encode(job.submission),
+        headers: { "content-type": "application/json" },
+    });
+    const row = await response.json();
+    const events = await request("/events");
+    const upload = await request("/input", {
+        method: "PUT",
+        body: Uint8Array.from(job.body),
+        headers: { "content-type": "application/octet-stream", "if-match": row.requestHash },
+    });
+    expect(upload.status).toBe(202);
+    const worker = await withTimeout(started.promise, 2000);
+    revoked.abort();
+    gate.resolve();
+    await host.settled();
+    expect(worker.aborted).toBeTrue();
+    expect(await withTimeout(events.text(), 2000)).toBe("");
+    expect(host.bufferedBytes).toBe(0);
+    for (const suffix of ["", "/result", "/events"]) {
+        expect((await request(suffix)).status).toBe(401);
+    }
 });
