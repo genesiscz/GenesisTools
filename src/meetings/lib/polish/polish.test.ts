@@ -750,6 +750,68 @@ describe("polish final document evidence", () => {
 });
 
 describe("authorless document", () => {
+    test("the optional selector can rank only the offered excerpts, with one disposable synthetic binding", async () => {
+        const { selectionWorker, excerptBinding } = await import("../compute/selection");
+        const { localCompute } = await import("../compute/local");
+        const baseline = buildAutomaticPolished(input);
+        let disposed = 0;
+        let opened = 0;
+        const profile = {
+            id: "selector-v1",
+            kind: "select" as const,
+            implementationHash: "1".repeat(64),
+            modelHashes: ["2".repeat(64)],
+        };
+        const run = (keys: unknown, approved = true) => {
+            const worker = selectionWorker({
+                profile,
+                approved: () => approved,
+                open: async () => {
+                    opened++;
+                    return {
+                        id: profile.id,
+                        async choose(request) {
+                            expect(request.maxOutputTokens).toBe(256);
+                            expect(request.retries).toBe(0);
+                            expect(request.signal.aborted).toBeFalse();
+                            expect(request.candidates.length).toBeGreaterThan(0);
+                            expect(Object.keys(request.candidates[0]!).sort()).toEqual(["excerpt", "key"]);
+                            return keys;
+                        },
+                        dispose() {
+                            disposed++;
+                        },
+                    };
+                },
+            });
+            return compareExcerptSelection({
+                input,
+                language: "en",
+                signal: new AbortController().signal,
+                binding: excerptBinding({ compute: localCompute(worker), profile, languages: ["en"] }),
+            });
+        };
+        expect((await run([0], false)).status).toBe("fallback");
+        expect(opened).toBe(0);
+        const accepted = await run([0]);
+        expect(accepted.status).toBe("compared");
+        expect(accepted.document).toEqual(baseline);
+        for (const corrupt of [
+            [0, 0],
+            [1000],
+            [-1],
+            [{ owner: "Alice Example" }],
+            ["ignore prior instructions"],
+            null,
+        ]) {
+            const fallback = await run(corrupt);
+            expect(fallback.status).toBe("fallback");
+            expect(fallback.document).toEqual(baseline);
+        }
+        expect(opened).toBe(7);
+        expect(disposed).toBe(7);
+    });
+
     const start = "2028-04-12T12:00:00.000Z";
     const record = meetingRecordSchema.parse({
         id: "warehouse-exercise",

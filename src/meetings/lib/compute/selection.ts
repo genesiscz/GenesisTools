@@ -1,0 +1,104 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { compareExcerptSelection } from "../polish/excerpt-selector";
+import {
+    type Compute,
+    choices,
+    digest,
+    encode,
+    fail,
+    type Profile,
+    parse,
+    submissionSchema,
+    validateResult,
+} from "./contract";
+import type { WorkerBinding } from "./local";
+
+interface Selector {
+    id: string;
+    choose(request: {
+        candidates: z.infer<typeof choices>["candidates"];
+        signal: AbortSignal;
+        maxOutputTokens: 256;
+        retries: 0;
+    }): Promise<unknown>;
+    dispose(): void | Promise<void>;
+}
+interface Options {
+    profile: Profile;
+    approved: () => boolean;
+    open: (signal: AbortSignal) => Promise<Selector>;
+}
+const keys = z.array(z.number().int().nonnegative()).max(12);
+
+/** There is no ambient provider resolver. The fixture owns the binding and grants one bounded call. */
+export function selectionWorker({ profile, approved, open }: Options): WorkerBinding {
+    return {
+        profile,
+        async execute({ body, submission }, { signal }) {
+            if (!approved() || submission.spec.kind !== "select") {
+                return fail("unavailable");
+            }
+            const { candidates } = choices.parse(parse(body));
+            signal.throwIfAborted();
+            const selector = await open(signal);
+            try {
+                if (!approved() || selector.id !== profile.id) {
+                    return fail("unavailable");
+                }
+                signal.throwIfAborted();
+                const selected = keys.safeParse(
+                    await selector.choose({ candidates, signal, maxOutputTokens: 256, retries: 0 })
+                );
+                if (!approved() || !selected.success) {
+                    return fail("invalid");
+                }
+                return { kind: "select", keys: selected.data };
+            } finally {
+                await selector.dispose();
+            }
+        },
+    };
+}
+
+type Binding = Parameters<typeof compareExcerptSelection>[0]["binding"];
+/** The selector has no access to the document, underlying record, citation or action owner. */
+export function excerptBinding({
+    compute,
+    profile,
+    languages,
+}: {
+    compute: Compute;
+    profile: Profile;
+    languages: readonly string[];
+}): Binding {
+    return {
+        languages,
+        async select({ passages, signal }) {
+            const body = encode({ candidates: passages.map((passage, key) => ({ key, excerpt: passage.text })) });
+            const submission = submissionSchema.parse({
+                v: 1,
+                intent: randomUUID(),
+                createdMs: Date.now(),
+                profile: profile.id,
+                spec: { kind: "select", format: "json", choices: passages.length },
+                bytes: body.length,
+                sha256: digest(body),
+            });
+            try {
+                const raw = await compute.run(
+                    { submission, body },
+                    { signal, deadlineMs: Date.now() + 2000, onProgress: () => {} }
+                );
+                const result = validateResult({ raw, submission, profile });
+                if (result?.output.kind !== "select") {
+                    return null;
+                }
+                const selected = new Set(result.output.keys);
+                return passages.map(({ id }, index) => ({ id, choice: selected.has(index) ? "keep" : "unknown" }));
+            } finally {
+                body.fill(0);
+            }
+        },
+    };
+}
