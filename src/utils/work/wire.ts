@@ -145,6 +145,8 @@ export const outlineResultSchema = z.object({
     project: z.string().optional(),
     nodes: z.array(outlineNodeSchema),
     truncated: z.boolean(),
+    /** True when items lie below the deepest level that came back: `depth` cut the tree. Absent otherwise. */
+    deeper: z.boolean().optional(),
 });
 
 const counts = z.record(z.string(), z.number().int());
