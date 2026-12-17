@@ -815,7 +815,9 @@ export function createGrokHistoryOperations(): GrokHistoryOperations {
         // 5: `lastTimestamp` is capped at the last turn-file write. The bump makes every indexed session read once
         // more; an unchanged file is otherwise never read again and kept the old, too-recent activity time.
         // 6: only the summary stamp is capped; a chat row's timestamp raises the result uncapped.
-        parserVersion: "6",
+        // 7: the first prompt skips T3 Code's notices and keeps a task delegated through T3 without T3's label, so a
+        // session's title is read again under that filter.
+        parserVersion: "7",
         readMetadata: readGrokMetadata,
         scan: scanGrokRecords,
         readRecords: readGrokRecords,

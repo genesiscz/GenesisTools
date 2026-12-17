@@ -150,6 +150,7 @@ function resumedFold(path: string, storePath: string): { rows: unknown[]; issues
         foldJsonlResumable<unknown[]>({
             path,
             storePath,
+            parserVersion: "1",
             initial: () => [],
             validState: (state): state is unknown[] => Array.isArray(state),
             copy: (list) => [...list],
@@ -213,6 +214,7 @@ test("a small file resumes in this process without writing the store, and starts
             foldJsonlResumable<unknown[]>({
                 path,
                 storePath,
+                parserVersion: "1",
                 initial: () => [],
                 validState: (state): state is unknown[] => Array.isArray(state),
                 copy: (list) => [...list],
@@ -248,6 +250,7 @@ test("a file that grows during a fold leaves no persisted partial snapshot", asy
     foldJsonlResumable<unknown[]>({
         path,
         storePath,
+        parserVersion: "1",
         initial: () => [],
         copy: (list) => [...list],
         resumeMinBytes: 0,
@@ -267,6 +270,7 @@ test("a file that grows during a fold leaves no persisted partial snapshot", asy
     const rows = foldJsonlResumable<unknown[]>({
         path,
         storePath,
+        parserVersion: "1",
         initial: () => [],
         validState: (state): state is unknown[] => Array.isArray(state),
         copy: (list) => [...list],
@@ -342,6 +346,7 @@ test("a head fold stops at its bound, and a file that only grew past it parses n
         foldJsonlResumable<unknown[]>({
             path,
             storePath,
+            parserVersion: "1",
             initial: () => [],
             validState: (state): state is unknown[] => Array.isArray(state),
             copy: (list) => [...list],
@@ -359,4 +364,47 @@ test("a head fold stops at its bound, and a file that only grew past it parses n
     appendFileSync(path, '{"n":5}\n');
     expect(head()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
     expect(ranges.at(-1)).toEqual({ from: 25, to: 25 });
+});
+
+test("a fold kept under another parser version, or stored before versions were kept, is folded again from the start", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gt-jsonl-fold-version-"));
+    const path = join(root, "rollout.jsonl");
+    const storePath = join(root, "store.json");
+    const ranges: Array<{ from: number; to: number }> = [];
+    const fold = (target: string, parserVersion: string, scale: number) =>
+        foldJsonlResumable<number[]>({
+            path: target,
+            storePath,
+            parserVersion,
+            initial: () => [],
+            validState: (state): state is number[] => Array.isArray(state),
+            copy: (list) => [...list],
+            apply: (list, row) => list.push(Number(row.n) * scale),
+            onIssue: () => {},
+            onFolded: (range) => ranges.push(range),
+            resumeMinBytes: 0,
+        });
+    writeFileSync(path, '{"n":1}\n{"n":2}\n');
+
+    expect(fold(path, "1", 1)).toEqual([1, 2]);
+    expect(fold(path, "1", 1)).toEqual([1, 2]);
+    expect(ranges.at(-1)).toEqual({ from: 16, to: 16 });
+    // New reader code over an unchanged file: the state is folded again, never the one the old code left.
+    expect(fold(path, "2", 10)).toEqual([10, 20]);
+    expect(ranges.at(-1)).toEqual({ from: 0, to: 16 });
+    expect(fold(path, "2", 10)).toEqual([10, 20]);
+    expect(ranges.at(-1)).toEqual({ from: 16, to: 16 });
+
+    const stored = SafeJSON.parse(await Bun.file(storePath).text(), { strict: true }) as {
+        files: Record<string, Record<string, unknown>>;
+    };
+    const entry = stored.files[path] ?? {};
+    expect(entry.parserVersion).toBe("2");
+    // The same entry as a store written before this field existed: another path to the file, so no fold in memory.
+    const alias = join(root, "alias.jsonl");
+    symlinkSync(path, alias);
+    const unversioned = Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "parserVersion"));
+    writeFileSync(storePath, SafeJSON.stringify({ version: 1, files: { [alias]: unversioned } }, { strict: true }));
+    expect(fold(alias, "2", 10)).toEqual([10, 20]);
+    expect(ranges.at(-1)).toEqual({ from: 0, to: 16 });
 });
