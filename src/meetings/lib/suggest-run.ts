@@ -584,6 +584,9 @@ async function readSuggestInputs(
             recording.report.screen = {
                 frames: observed.screen.kind === "omitted" ? 0 : observed.screen.frames,
                 cues: observed.speakerCues.length,
+                regions: observed.observations.ocr.length,
+                spellings: observed.terms.filter((term) => term.authority === "review" && term.evidence.screen).length,
+                unbound: "unbound" in observed.screen ? observed.screen.unbound : 0,
                 bounded: observed.speakerCues.filter((c) => c.bounded).length,
                 status: observed.screen.kind === "unavailable" ? observed.screen.reason : observed.screen.kind,
             };
