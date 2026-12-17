@@ -10,6 +10,7 @@ import {
     frameModelDigest,
     groupingMethod,
     localTurns,
+    sampleLimit,
     segments as segmentSchema,
     settings,
 } from "./native-protocol";
@@ -61,7 +62,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     await new Promise<void>((resolve) => guard.once("message", () => resolve()));
     guard.unref();
     const samples = new Float32Array(await Bun.stdin.arrayBuffer());
-    if (!samples.length || samples.length > 300 * 16000 || !samples.every((value) => Math.abs(value) <= 1)) {
+    if (!samples.length || samples.length > sampleLimit(grouping) || !samples.every((value) => Math.abs(value) <= 1)) {
         throw new Error("Invalid PCM");
     }
 
@@ -70,68 +71,112 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     const local = createRequire(import.meta.url);
     const native: NativeModule = local("sherpa-onnx-node");
     const { version } = local("sherpa-onnx-node/package.json");
-    const diarizer = new native.OfflineSpeakerDiarization({
-        ...settings,
-        segmentation: { pyannote: { model: segmentation }, numThreads: 1 },
-        embedding: { model: embedding, numThreads: 1 },
-    });
-    if (
-        diarizer.sampleRate !== 16000 ||
-        sha256File(segmentation) !== segmentationDigest ||
-        sha256File(embedding) !== embeddingDigest
-    ) {
-        throw new Error("Incompatible or changing runtime assets");
-    }
-
     const digest = pcmDigest(samples);
-    let clipped = 0;
-    const detect = (audio: Float32Array) => {
-        const bounded = boundNativeTail(segmentSchema.parse(diarizer.process(audio)), audio.length, segmentationDigest);
-        clipped += bounded.clipped;
-        return bounded.bounded;
-    };
-    const segments =
-        grouping === "windowed"
-            ? new WindowedTurns()
-                  .detect(samples, origin, (block) => localTurns(detect(block)))
-                  .map((turn) => ({
-                      start: turn.fromSample / 16000,
-                      end: turn.toSample / 16000,
-                      speaker: Number(turn.group),
-                  }))
-            : detect(samples);
-    const turns = localTurns(segments);
-    const nativeDigest = acousticDigest(turns);
-    if (grouping === "constrained" && turns.length) {
+    const { segments, frames, clipped, nativeDigest } =
+        grouping === "recording" ? await recording() : await nativeTurns();
+
+    async function recording() {
+        if (segmentationDigest !== frameModelDigest) {
+            throw new Error("Unsupported recording model");
+        }
+        const { withFrameModel } = await import("./run-frame-model");
+        const { RecordingTurns } = await import("./RecordingTurns");
         const encoder = createSpeakerEmbedder({ modelFile: embedding, threads: 1 });
-        const grouped = new ConstrainedGrouping().regroup({
-            samples,
-            turns,
-            embed(audio) {
+        const measured = await withFrameModel(segmentation, async (infer, runtime) => {
+            const detector = new RecordingTurns(infer, (audio) => {
                 const result = encoder.embed(audio);
                 return "embedding" in result ? result.embedding : undefined;
-            },
+            });
+            return { ...(await detector.detect(samples, origin)), runtime };
         });
-        if (grouped.length !== segments.length || sha256File(embedding) !== embeddingDigest) {
-            throw new Error("Invalid grouping input or output");
+        if (
+            sha256File(segmentation) !== segmentationDigest ||
+            sha256File(embedding) !== embeddingDigest ||
+            pcmDigest(samples) !== digest
+        ) {
+            throw new Error("Recording inputs changed");
         }
-        // The grouping implementation has no authority over timing or coverage.
-        for (const [i, segment] of segments.entries()) {
-            segment.speaker = Number(grouped[i]!.group);
-        }
+        const { turns, ...frames } = measured;
+        return {
+            segments: turns.map((turn) => ({
+                start: turn.fromSample / 16000,
+                end: turn.toSample / 16000,
+                speaker: Number(turn.group),
+            })),
+            frames,
+            clipped: 0,
+            nativeDigest: acousticDigest(turns),
+        };
     }
 
-    const frames = grouping === "frame-aware" ? await readOverlapFrames() : undefined;
-    async function readOverlapFrames() {
-        if (segmentationDigest !== frameModelDigest) {
-            throw new Error("Unsupported segmentation model");
+    async function nativeTurns() {
+        const diarizer = new native.OfflineSpeakerDiarization({
+            ...settings,
+            segmentation: { pyannote: { model: segmentation }, numThreads: 1 },
+            embedding: { model: embedding, numThreads: 1 },
+        });
+        if (
+            diarizer.sampleRate !== 16000 ||
+            sha256File(segmentation) !== segmentationDigest ||
+            sha256File(embedding) !== embeddingDigest
+        ) {
+            throw new Error("Incompatible or changing runtime assets");
         }
-        const { runFrameModel } = await import("./run-frame-model");
-        const observation = await runFrameModel(segmentation, samples);
-        if (sha256File(segmentation) !== segmentationDigest || pcmDigest(samples) !== digest) {
-            throw new Error("Frame inputs changed");
+
+        let clipped = 0;
+        const detect = (audio: Float32Array) => {
+            const bounded = boundNativeTail(
+                segmentSchema.parse(diarizer.process(audio)),
+                audio.length,
+                segmentationDigest
+            );
+            clipped += bounded.clipped;
+            return bounded.bounded;
+        };
+        const segments =
+            grouping === "windowed"
+                ? new WindowedTurns()
+                      .detect(samples, origin, (block) => localTurns(detect(block)))
+                      .map((turn) => ({
+                          start: turn.fromSample / 16000,
+                          end: turn.toSample / 16000,
+                          speaker: Number(turn.group),
+                      }))
+                : detect(samples);
+        const turns = localTurns(segments);
+        const nativeDigest = acousticDigest(turns);
+        if (grouping === "constrained" && turns.length) {
+            const encoder = createSpeakerEmbedder({ modelFile: embedding, threads: 1 });
+            const grouped = new ConstrainedGrouping().regroup({
+                samples,
+                turns,
+                embed(audio) {
+                    const result = encoder.embed(audio);
+                    return "embedding" in result ? result.embedding : undefined;
+                },
+            });
+            if (grouped.length !== segments.length || sha256File(embedding) !== embeddingDigest) {
+                throw new Error("Invalid grouping input or output");
+            }
+            // The grouping implementation has no authority over timing or coverage.
+            for (const [i, segment] of segments.entries()) {
+                segment.speaker = Number(grouped[i]!.group);
+            }
         }
-        return observation;
+
+        const frames = grouping === "frame-aware" ? await readOverlapFrames() : undefined;
+        return { segments, frames, clipped, nativeDigest };
+        async function readOverlapFrames() {
+            if (segmentationDigest !== frameModelDigest) {
+                throw new Error("Unsupported segmentation model");
+            }
+            const { runFrameModel } = await import("./run-frame-model");
+            const observation = await runFrameModel(segmentation, samples);
+            if (sha256File(segmentation) !== segmentationDigest || pcmDigest(samples) !== digest) {
+                throw new Error("Frame inputs changed");
+            }
+            return observation;
+        }
     }
 
     // Private parent/worker protocol. Never forward diagnostics, paths or PCM.

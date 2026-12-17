@@ -21,7 +21,10 @@ interface FrameRuntime {
 }
 
 /** Worker-only. Open the installed CPU binding. A failed operation is never negative evidence. */
-export async function runFrameModel(model: string, samples: Float32Array) {
+export async function withFrameModel<T>(
+    model: string,
+    operation: (infer: (window: Float32Array) => Promise<Tensor>, runtime: string) => Promise<T>
+) {
     const ort = await importStorePackage<FrameRuntime>("onnxruntime-node");
     const session = await ort.InferenceSession.create(model, {
         executionProviders: ["cpu"],
@@ -29,12 +32,18 @@ export async function runFrameModel(model: string, samples: Float32Array) {
         interOpNumThreads: 1,
     });
     try {
-        const detector = new FrameOverlap(async (window) => {
+        return await operation(async (window) => {
             const x = new ort.Tensor("float32", window, [1, 1, window.length]);
             return (await session.run({ x })).y;
-        });
-        return { runtime: ort.env.versions.node, warnings: await detector.detect(samples) };
+        }, ort.env.versions.node);
     } finally {
         await session.release();
     }
+}
+
+export function runFrameModel(model: string, samples: Float32Array) {
+    return withFrameModel(model, async (infer, runtime) => ({
+        runtime,
+        warnings: await new FrameOverlap(infer).detect(samples),
+    }));
 }
