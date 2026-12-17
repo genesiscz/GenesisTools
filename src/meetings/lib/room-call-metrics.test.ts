@@ -757,3 +757,28 @@ describe("frozen listening pages", () => {
         expect(() => scoreListening({ ...input, listening: [{ ...page, ranges: [[1, 2]] }] })).toThrow("interval");
     });
 });
+
+test("the placement comparison refuses a silent failure, wrong owner, missing row, duplicate receipt or cross-owner result", async () => {
+    const { checkPlacement } = await import("../../../scripts/benchmarks/meetings/placement");
+    const expected = {
+        outcome: "unavailable",
+        owners: ["a", "b"],
+        rows: ["a", "b"],
+        writes: 1,
+        foreign: false,
+        document: "abc",
+        protectedState: "def",
+    };
+    expect(checkPlacement(expected, { ...expected })).toEqual([]);
+    for (const mutation of [
+        { outcome: "silence" },
+        { owners: ["a", "a"] },
+        { rows: ["a"] },
+        { writes: 2 },
+        { foreign: true },
+        { document: "changed" },
+        { protectedState: "dropped" },
+    ]) {
+        expect(checkPlacement(expected, { ...expected, ...mutation })).toHaveLength(1);
+    }
+});
