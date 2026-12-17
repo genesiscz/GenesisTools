@@ -7,6 +7,7 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { readEchoCache } from "@genesiscz/utils/meetings/echo";
 import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 import type { ModeName } from "../../../src/meetings/lib/engine/modes";
 import { finishMeeting } from "../../../src/meetings/lib/finish";
@@ -87,7 +88,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     }
     const store = new MeetingStore();
     assert.equal(realpathSync(env.tools.getHome()), join(scratch, "store"));
-    assert.equal(store.root, join(scratch, "store", ".genesis-tools", "meetings"));
+    assert.equal(store.root, genesisToolsDirIn(join(scratch, "store"), "meetings"));
     const id = "unreviewed";
     const dir = store.folder(id);
     mkdirSync(join(dir, "source-copy"), { recursive: true, mode: 0o700 });
