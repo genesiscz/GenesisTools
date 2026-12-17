@@ -41792,6 +41792,38 @@ public struct RequestsWithdrawResult: Codable, Sendable {
     }
 }
 
+public struct RequestsNoticeParams: Codable, Sendable {
+    public var `id`: String
+    public init(`id`: String) {
+        self.`id` = `id`
+    }
+    private enum CodingKeys: String, CodingKey { case `id` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+    }
+}
+
+public struct RequestsNoticeResult: Codable, Sendable {
+    public var `queued`: Bool
+    public init(`queued`: Bool) {
+        self.`queued` = `queued`
+    }
+    private enum CodingKeys: String, CodingKey { case `queued` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`queued` = try box.decode(Bool.self, forKey: .`queued`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`queued`, forKey: .`queued`)
+    }
+}
+
 public enum WorktreeSnapshotParamsDriver: String, Codable, Sendable {
     case value0 = "watchman"
     case value1 = "parcel"
@@ -44318,6 +44350,7 @@ public final class GenesisToolsRPC {
     public func requestsList(_ params: RequestsListParams) async throws -> [RequestsListResultItem] { try await call("requests.list", params) }
     public func requestsPresent(_ params: RequestsPresentParams) async throws -> RequestsPresentResult { try await call("requests.present", params, timeout: GenesisToolsRPC.actionClientTimeout("person.showWindow")) }
     public func requestsWithdraw(_ params: RequestsWithdrawParams) async throws -> RequestsWithdrawResult { try await call("requests.withdraw", params) }
+    public func requestsNotice(_ params: RequestsNoticeParams) async throws -> RequestsNoticeResult { try await call("requests.notice", params) }
     public func worktreeSnapshot(_ params: WorktreeSnapshotParams) async throws -> WorktreeSnapshotResult { try await call("worktree.snapshot", params) }
     public func worktreeWatchers(_ params: WorktreeWatchersParams) async throws -> [WorktreeWatchersResultItem] { try await call("worktree.watchers", params) }
     public lazy var events = Events(owner: self)
@@ -44495,6 +44528,7 @@ public final class GenesisToolsRPC {
         case "requests.list": _ = try decoder.decode(RequestsListParams.self, from: params); _ = try decoder.decode([RequestsListResultItem].self, from: result)
         case "requests.present": _ = try decoder.decode(RequestsPresentParams.self, from: params); _ = try decoder.decode(RequestsPresentResult.self, from: result)
         case "requests.withdraw": _ = try decoder.decode(RequestsWithdrawParams.self, from: params); _ = try decoder.decode(RequestsWithdrawResult.self, from: result)
+        case "requests.notice": _ = try decoder.decode(RequestsNoticeParams.self, from: params); _ = try decoder.decode(RequestsNoticeResult.self, from: result)
         case "worktree.snapshot": _ = try decoder.decode(WorktreeSnapshotParams.self, from: params); _ = try decoder.decode(WorktreeSnapshotResult.self, from: result)
         case "worktree.watchers": _ = try decoder.decode(WorktreeWatchersParams.self, from: params); _ = try decoder.decode([WorktreeWatchersResultItem].self, from: result)
         case "request.present": _ = try decoder.decode(RequestPresentParams.self, from: params); _ = try decoder.decode(RequestPresentResult.self, from: result)

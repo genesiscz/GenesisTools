@@ -46,6 +46,8 @@ import {
     type PersonRequest,
     presentPostedRequest,
     presentWaitingRequests,
+    REQUEST_GROUP_NOTICE_ID,
+    type RequestGroupNotice,
     requestGroupNotice,
     requestPlainText,
     requestSchema,
@@ -1173,6 +1175,118 @@ test("a client cannot hand in a person's answer; the service records what its ow
     } finally {
         client.close();
         face.close();
+        start.host.stop("test complete");
+        await start.host.stopped;
+    }
+});
+
+test("first notifications that come together show as one banner that names the count, and a late one joins it", async () => {
+    const dir = scratch();
+    // The fake notify.post: each banner the service would show, in order.
+    type Banner = { id: string; title: string; ids?: string[] };
+    const banners: Banner[] = [];
+    let expected: { count: number; reached: () => void } | null = null;
+    const show = (banner: Banner): void => {
+        banners.push(banner);
+        if (expected && banners.length >= expected.count) {
+            expected.reached();
+        }
+    };
+    const bannersReach = (count: number): Promise<void> => {
+        if (banners.length >= count) {
+            return Promise.resolve();
+        }
+
+        const reached = Promise.withResolvers<void>();
+        expected = { count, reached: reached.resolve };
+        return withTimeout(reached.promise, 3_000, new Error(`${banners.length} of ${count} banners showed`));
+    };
+    const actions = AREAS.person.actions;
+    const areas = {
+        ...AREAS,
+        person: {
+            ...AREAS.person,
+            actions: {
+                ...actions,
+                notifyThenAsk: {
+                    ...actions.notifyThenAsk,
+                    native: ({ args }: { args: PersonRequest }) => {
+                        show({ id: args.id, title: args.title });
+                        return { id: args.id, status: "pending" as const, reason: null };
+                    },
+                },
+                notifyGroup: {
+                    ...actions.notifyGroup,
+                    native: ({ args }: { args: RequestGroupNotice }) => {
+                        show({ id: REQUEST_GROUP_NOTICE_ID, title: args.title, ids: args.ids });
+                        return { id: REQUEST_GROUP_NOTICE_ID };
+                    },
+                },
+            },
+        },
+    };
+    const hostCall = mock((): never => {
+        throw new Error("A first notification reached the app");
+    });
+    const settle = { firstMs: 150, burstMs: 250, windowMs: 450 };
+    const start = await startGenesisToolsService({
+        dir,
+        areas,
+        noticeSettle: settle,
+        deps: { app: { rpc: hostCall } },
+    });
+    if (start.status !== "started") {
+        throw new Error("fixture service did not start");
+    }
+
+    const client = await connectGenesisToolsService({ dir });
+    if (!client) {
+        throw new Error("fixture client did not connect");
+    }
+
+    // An agent batch posts its requests; each caller then hands its first banner to the service.
+    const journal = createRequestJournal({ dir: join(dir, "requests") });
+    const title = "Meeting words need your review";
+    const meetings = (batch: string): string[] =>
+        Array.from({ length: 16 }, (_, index) => `meeting-questions:${batch}-${index + 1}`);
+    const atOnce = meetings("at-once");
+    const apart = meetings("apart");
+    for (const id of [...atOnce, ...apart]) {
+        await journal.post({ input: { ...input, id, title } });
+    }
+
+    const handIn = async (ids: string[]): Promise<void> => {
+        const answers = await Promise.all(ids.map((id) => client.call<{ queued: boolean }>("requests.notice", { id })));
+        expect(answers).toEqual(ids.map(() => ({ queued: true })));
+    };
+    const group = (ids: string[]): Banner => ({
+        id: REQUEST_GROUP_NOTICE_ID,
+        title: `${ids.length} requests wait for you`,
+        ids,
+    });
+    try {
+        expect(await client.call<{ queued: boolean }>("requests.notice", { id: "notice:missing" })).toEqual({
+            queued: false,
+        });
+
+        // 16 requests at once: one banner after the short quiet, not 16.
+        await handIn(atOnce);
+        await bannersReach(1);
+        expect(banners).toEqual([group(atOnce)]);
+        // The caller records the delivery, so the banner adds no second showing to the repeat count.
+        expect(journal.get(atOnce[0] ?? "")?.events.map((event) => event.type)).toEqual(["posted"]);
+
+        // A new burst: its first request shows alone, and the rest of the batch, seconds later, joins it in one banner.
+        await Bun.sleep(settle.windowMs + 50);
+        await handIn(apart.slice(0, 1));
+        await bannersReach(2);
+        expect(banners[1]).toEqual({ id: apart[0], title });
+        await handIn(apart.slice(1));
+        await bannersReach(3);
+        expect(banners.slice(2)).toEqual([group(apart)]);
+        expect(hostCall).not.toHaveBeenCalled();
+    } finally {
+        client.close();
         start.host.stop("test complete");
         await start.host.stopped;
     }

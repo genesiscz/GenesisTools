@@ -75,7 +75,8 @@ export const person = defineArea({
             fallback: { channels: notifyViaChannels, print: printRequest },
         }),
         notifyGroup: defineAction({
-            summary: "Post one notification for several waiting requests; its click opens their list",
+            summary:
+                "Post one notification for several waiting requests in place of their own; its click opens their list",
             args: requestGroupNoticeSchema,
             result: requestGroupNoticeResultSchema,
             native: { needs: [Need.app.rpc("notify.post")], run: notifyRequestGroup },

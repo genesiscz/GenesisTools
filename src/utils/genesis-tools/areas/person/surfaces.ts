@@ -1,14 +1,16 @@
 import { createInterface } from "node:readline/promises";
 import { env } from "@genesiscz/utils/env";
 import type { ActionContext, Pass } from "@genesiscz/utils/genesis-tools/actions/define";
+import { callRunningService } from "@genesiscz/utils/genesis-tools/service/clients";
 import {
     genesisToolsRequestOpenCommand,
     genesisToolsWaitingRequestsCommand,
 } from "@genesiscz/utils/genesis-tools/tools/system";
-import { out } from "@genesiscz/utils/logger";
+import { logger, out } from "@genesiscz/utils/logger";
 import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
 import { personConfigSchema } from "./deliveries";
 import {
+    noticeQueuedSchema,
     type PersonRequest,
     REQUEST_GROUP_NOTICE_ID,
     type RequestGroupNotice,
@@ -106,15 +108,44 @@ export async function presentInTerminal(ctx: RequestContext): Promise<RequestOut
     }
 }
 
+/**
+ * Hands a request's first banner to the GenesisTools service, which shows the requests that come together (an agent
+ * batch of 16 meeting notices) as one banner. A caller's run inside the service queues it there; the service's own runs
+ * have no queue and post. With no service running, or one that does not take it, the banner posts here.
+ */
+async function queuedInService(ctx: RequestContext): Promise<boolean> {
+    if (ctx.service) {
+        return ctx.service.queueNotice?.(ctx.args.id) ?? false;
+    }
+
+    try {
+        const call = await callRunningService("requests.notice", { id: ctx.args.id }, Math.min(ctx.timeoutMs, 5_000));
+        return call.called && noticeQueuedSchema.parse(call.value).queued;
+    } catch (error) {
+        // An older service without requests.notice, or one that did not answer in time.
+        logger.debug({ error, id: ctx.args.id }, "The GenesisTools service did not take a first notification");
+        return false;
+    }
+}
+
 export async function notifyRequest(ctx: RequestContext): Promise<RequestOutcome | Pass> {
     refuseHostEffectInTest("request notification", "Inject a notification sender in tests.");
+    const notification = personConfigSchema.parse(ctx.areaConfig).notification;
+    if (notification.grouping === "grouped" && (await queuedInService(ctx))) {
+        return {
+            id: ctx.args.id,
+            status: "pending",
+            reason: "The GenesisTools service shows this notification with the requests that come with it.",
+        };
+    }
+
     const reply = await ctx.app.rpc(
         "notify.post",
         {
             id: ctx.args.id,
             title: ctx.args.title,
             message: ctx.args.reason,
-            sound: personConfigSchema.parse(ctx.areaConfig).notification.sound,
+            sound: notification.sound,
             execute: genesisToolsRequestOpenCommand(ctx.args.id),
             genesisHome: env.tools.getHome(),
         },
@@ -125,7 +156,10 @@ export async function notifyRequest(ctx: RequestContext): Promise<RequestOutcome
         : ctx.pass(`${reply.error.code}: ${reply.error.message}`);
 }
 
-/** One banner for several waiting requests, under one id so a newer group banner replaces it; a click opens the list. */
+/**
+ * One banner for several waiting requests, under one id so a newer group banner replaces it; a click opens the list.
+ * It stands for those requests, so their own banners leave Notification Center (a burst's first request showed alone).
+ */
 export async function notifyRequestGroup(
     ctx: ActionContext<RequestGroupNotice, Record<string, unknown>>
 ): Promise<{ id: string } | Pass> {
@@ -142,7 +176,20 @@ export async function notifyRequestGroup(
         },
         { timeoutMs: Math.min(ctx.timeoutMs, 10_000) }
     );
-    return reply.ok ? { id: REQUEST_GROUP_NOTICE_ID } : ctx.pass(`${reply.error.code}: ${reply.error.message}`);
+    if (!reply.ok) {
+        return ctx.pass(`${reply.error.code}: ${reply.error.message}`);
+    }
+
+    const removed = await ctx.app.rpc(
+        "notify.remove",
+        { ids: ctx.args.ids },
+        { timeoutMs: Math.min(ctx.timeoutMs, 10_000) }
+    );
+    if (!removed.ok) {
+        logger.debug({ error: removed.error }, "The requests' own banners stay beside their group banner");
+    }
+
+    return { id: REQUEST_GROUP_NOTICE_ID };
 }
 
 export async function notifyViaChannels(ctx: RequestContext): Promise<RequestOutcome | Pass> {

@@ -17,8 +17,9 @@ export const personConfigSchema = z.object({
             /** How many times an unanswered notification shows again after the first; 0 never shows it again. */
             repeatTimes: z.number().int().min(0).default(2),
             /**
-             * `grouped`: requests whose notification falls due within a few minutes of each other show as one banner
-             * that names the count and opens their list. `separate`: one banner per request.
+             * `grouped`: requests that come within a few minutes of each other (an agent batch posts them, or they
+             * fall due to show again) show as one banner that names the count and opens their list. `separate`: one
+             * banner per request.
              */
             grouping: z.enum(["grouped", "separate"]).default("grouped"),
         })

@@ -204,6 +204,18 @@ export const REQUEST_GROUP_NOTICE_ID = "genesis-tools-requests";
 export const NOTICE_GROUP_WINDOW_MS = 5 * 60_000;
 
 /**
+ * How the service shows the first notifications of a burst (`requests.notice`). A request whose first notification
+ * comes within `windowMs` of the one before joins that burst. The burst's first banner waits for `firstMs` of quiet
+ * (at most `burstMs`), so a batch posted at once shows as one banner. Once a banner showed, later requests wait for
+ * `burstMs` of quiet (at most `windowMs`), and the burst shows again as one banner for all its waiting requests.
+ * Before this, an agent batch that posted 13 meeting notices 6 to 31 s apart (2026-12-09) showed 13 banners.
+ */
+export const NOTICE_SETTLE = { firstMs: 2_000, burstMs: 60_000, windowMs: NOTICE_GROUP_WINDOW_MS };
+export type NoticeSettle = typeof NOTICE_SETTLE;
+/** What `requests.notice` answers: false when the request does not wait, and the caller then posts the banner. */
+export const noticeQueuedSchema = z.object({ queued: z.boolean() });
+
+/**
  * The waiting requests whose notification shows now. With `grouping: "grouped"`, a request that falls due within
  * NOTICE_GROUP_WINDOW_MS of now comes along with the due ones, so an agent batch (16 meeting notices posted minutes
  * apart) shows again as one banner, not as one banner per request.

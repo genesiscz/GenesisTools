@@ -113,7 +113,7 @@ struct RequestNoticeSettingsView: View {
             ) {
                 NativeSettingsRow(
                     "Requests that come together",
-                    detail: "Grouped: unanswered requests due to show again within five minutes of each other show as one banner that names the count, and a click opens their list. Separate: one banner per request."
+                    detail: "Grouped: requests posted or due to show again within five minutes of each other show as one banner that names the count, and a click opens their list. Separate: one banner per request."
                 ) {
                     Picker("Requests that come together", selection: Binding(
                         get: { store.grouping ?? .grouped },
