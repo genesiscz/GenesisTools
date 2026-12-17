@@ -610,3 +610,59 @@ it("reads a window again while the live transcript changes under it, and uses th
         }
     });
 });
+
+it("holds a covered call that starts after a period's end, with its turn", async () => {
+    const { f, since, until } = periodFixture();
+    if (!f.transcript) {
+        throw new Error("missing Claude fixture");
+    }
+    appendFileSync(
+        f.transcript,
+        `${jsonl([
+            prompt("t40", "ask 40", 400),
+            use("cover-write", "Write", { file_path: `${REPO}/covered.txt`, content: "x" }, 401),
+            result("t40", "cover-write", 402, { toolUseResult: { type: "create" } }),
+            prompt("t41", "ask 41", 410),
+            prompt("t42", "ask 42", 420),
+        ])}\n`
+    );
+    await inFixture(f, async () => {
+        const read = claudeChangesWindow(f.session, { turns: 1, since, until, cover: ["cover-write"] });
+        if (!read?.supported) {
+            throw new Error("expected a Claude window");
+        }
+        // t40 holds the covered call and t41 is its margin; only t42 is left out.
+        expect([...read.window.laterTurns]).toEqual(["t42"]);
+        expect(read.window.transcript.calls.find((call) => call.id === "cover-write")?.turnId).toBe("t40");
+    });
+});
+
+it("bounds a Codex period's window by its turn times at both ends", async () => {
+    const f = codexFixture();
+    if (!f.transcript) {
+        throw new Error("missing Codex fixture");
+    }
+    appendFileSync(f.transcript, `${SafeJSON.stringify({ padding: "x".repeat(CHUNK_BYTES) })}\n`);
+    // p3 and p4 are the period: p2 is the turn before it, p5 the margin after it.
+    const since = Date.parse(at(30));
+    const until = Date.parse(at(41));
+    await inFixture(f, async () => {
+        const read = codexChangesWindow(f.session, { turns: 1, since, until });
+        if (!read?.supported) {
+            throw new Error("expected a Codex window");
+        }
+        expect([...read.window.earlierTurns]).toEqual(["p1"]);
+        expect([...read.window.laterTurns]).toEqual(["p6", "p7"]);
+        expect(read.window.transcript.turns.map((turn) => turn.turnId)).toEqual(["p2", "p3", "p4", "p5"]);
+        // p2's edit is recorded during p4, after its own turn: the window still holds it.
+        expect([...new Set(read.window.transcript.calls.map((call) => `${call.id}@${call.turnId}`))]).toEqual([
+            "edit@p2",
+            "move@p5",
+        ]);
+        const covered = codexChangesWindow(f.session, { turns: 1, since, until, cover: ["delete"] });
+        expect(covered?.supported && [...covered.window.laterTurns]).toEqual([]);
+        const recent = loadRecentSessionChanges({ sessionId: f.session, log: f.rows, count: 0, since, until });
+        const full = loadSessionChanges({ sessionId: f.session, log: f.rows, onlySince: since });
+        expect(periodView(recent, since, until)).toBe(periodView(full, since, until));
+    });
+});

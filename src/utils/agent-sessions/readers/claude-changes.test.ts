@@ -11,6 +11,7 @@ import { advanceClaudeFacts } from "./claude-changes-facts";
 import {
     emptyParseState,
     parseClaudeTranscript,
+    parsedLineTexts,
     parseLines,
     readClaudeTranscript,
     slimToolResultLine,
@@ -279,6 +280,25 @@ describe("slimToolResultLine", () => {
         expect(slimToolResultLine(line("t-unknown"), state)).toBeNull();
         expect(slimToolResultLine(Buffer.from(SafeJSON.stringify(result("p1", "t-grep", 1))), state)).toBeNull();
     });
+
+    it("reads a line whole when its only marker is in a part the slim form drops", () => {
+        // No top-level promptId: only the toolUseResult names one, so the slim form would not be read at all.
+        const whole = SafeJSON.stringify(
+            {
+                type: "user",
+                timestamp: at(1),
+                cwd: REPO,
+                toolUseResult: { promptId: "p-agent", stdout: bulk },
+                message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t-grep", content: bulk }] },
+            },
+            { strict: true }
+        );
+        expect(slimToolResultLine(Buffer.from(whole), state)).not.toBeNull();
+        expect([...parsedLineTexts(Buffer.from(whole), state)]).toEqual([whole]);
+        // A slim line that keeps its top-level promptId is still read slim.
+        const slim = slimToolResultLine(line("t-grep"), state)?.toString() ?? "";
+        expect([...parsedLineTexts(line("t-grep"), state)]).toEqual([slim]);
+    });
 });
 
 describe("readChanges finds the canonical copy of a duplicated id", () => {
@@ -383,12 +403,12 @@ it("invalidates a nonzero-start fold when the prefix changes without moving the 
     const tail = jsonl([prompt("p2", "window", 10)]);
     writeFileSync(main, `${prefix}\n${tail}\n`);
     const start = Buffer.byteLength(prefix) + 1;
-    const old = advanceFrom(main, null, null, start);
+    const old = advanceFrom({ path: main, agentId: null, fold: null, start });
     if (!old) {
         throw new Error("missing initial fold");
     }
     writeFileSync(main, `${prefix.replace("aaa", "bbb")}\n${tail}\n`);
-    const next = advanceFrom(main, null, old, start);
+    const next = advanceFrom({ path: main, agentId: null, fold: old, start });
     expect(next).not.toBeNull();
     expect(next).not.toBe(old);
     expect(next?.mark).not.toEqual(old.mark);
@@ -405,14 +425,14 @@ it("reads a transcript that grew after its facts up to their end, and refuses on
     appendFileSync(main, `${appended}\n`);
     const start = Buffer.byteLength(head) + 1;
 
-    const grown = advanceFrom(main, null, null, start, facts);
+    const grown = advanceFrom({ path: main, agentId: null, fold: null, start, verified: facts });
     expect(grown?.consumed).toBe(facts.consumed);
     expect([...(grown?.state.turns.keys() ?? [])]).toEqual(["p2"]);
     // A window bounded at its end stops at that turn start, inside the bytes the facts read.
-    const bounded = advanceFrom(main, null, null, 0, facts, start);
+    const bounded = advanceFrom({ path: main, agentId: null, fold: null, start: 0, verified: facts, until: start });
     expect(bounded?.consumed).toBe(start);
     expect([...(bounded?.state.turns.keys() ?? [])]).toEqual(["p1"]);
 
     writeFileSync(main, `${read.replace("two", "TWO")}\n${appended}\n`);
-    expect(advanceFrom(main, null, null, start, facts)).toBeNull();
+    expect(advanceFrom({ path: main, agentId: null, fold: null, start, verified: facts })).toBeNull();
 });

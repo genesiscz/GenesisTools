@@ -70,14 +70,17 @@ const sessions = changesCache<SessionFolds>("session-changes folds");
  * shortened or rewritten. Null when the file ends in a line without its newline that the full parse would read
  * (it parses as JSON): the caller then parses the whole session.
  */
-export function advanceFrom(
-    path: string,
-    agentId: string | null,
-    fold: FileFold | null,
-    start: number,
-    verified?: LineFold<unknown>,
-    until?: number
-): FileFold | null {
+export function advanceFrom(options: {
+    path: string;
+    agentId: string | null;
+    fold: FileFold | null;
+    start: number;
+    /** The facts this read belongs to: only the bytes they covered are read. */
+    verified?: LineFold<unknown>;
+    /** With `verified`: the read ends at this turn start, inside the verified bytes. */
+    until?: number;
+}): FileFold | null {
+    const { path, agentId, fold, start, verified, until } = options;
     const fd = openSync(path, "r");
     try {
         const stat = fstatSync(fd);
@@ -288,7 +291,7 @@ export function readClaudeTranscriptFolded(
         }
 
         const kept = sessions.get(transcriptPath, () => ({ main: null, agents: new Map() }));
-        const main = advanceFrom(transcriptPath, null, kept.main, 0);
+        const main = advanceFrom({ path: transcriptPath, agentId: null, fold: kept.main, start: 0 });
         kept.main = main;
         if (!main) {
             return readClaudeTranscript(transcriptPath);
@@ -299,7 +302,12 @@ export function readClaudeTranscriptFolded(
         const seen = new Set<string>();
         for (const file of files) {
             seen.add(file.path);
-            const fold = advanceFrom(file.path, file.agentId, kept.agents.get(file.path) ?? null, 0);
+            const fold = advanceFrom({
+                path: file.path,
+                agentId: file.agentId,
+                fold: kept.agents.get(file.path) ?? null,
+                start: 0,
+            });
             if (!fold) {
                 kept.agents.delete(file.path);
                 return readClaudeTranscript(transcriptPath);
