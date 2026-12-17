@@ -248,7 +248,10 @@ if (args[0] === "audio-record") {
         // A decodable 1.25 s file under the native name: recovery must ignore its unrelated file times.
         const file = "audio-000001-system.m4a";
         writeFileSync(join(outDir, file), fixturePcm(1250));
-        openSegment(file, "system", new Date(start + 700).toISOString());
+        // Exit only once the event line has left for the pipe. An exit with the write still queued drops the line, and
+        // the supervisor then never writes the sidecar the salvage test reads (it failed 1 run in about 5 under load).
+        const line = `${SafeJSON.stringify({ event: "segment-started", file, source: "system", zeroAt: new Date(start + 700).toISOString() })}\n`;
+        await new Promise<void>((resolve) => process.stdout.write(line, () => resolve()));
         process.exit(1);
     }
     let input = "";
