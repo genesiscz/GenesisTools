@@ -153,7 +153,7 @@ export interface SoundSlice {
 }
 
 export interface VerifiedSoundSlice extends SoundSlice {
-    /** The source's known presentation offset, which a joined copy can change without changing its lineage. */
+    /** The source or measured recorder piece's zero on this presentation clock. */
     sourceClockZeroSec?: number;
 }
 
@@ -421,7 +421,7 @@ function sliceTracks(options: {
                 fileFromSec: request.fromSec - piece.zeroSec,
                 fileToSec: request.toSec - piece.zeroSec,
                 clock: track.clock,
-                ...(verified && track.clock === "source" ? { sourceClockZeroSec: piece.zeroSec } : {}),
+                ...(verified ? { sourceClockZeroSec: piece.zeroSec } : {}),
             };
         }
     }
