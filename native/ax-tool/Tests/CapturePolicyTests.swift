@@ -363,6 +363,32 @@ final class CaptureCommandTests: XCTestCase {
             }
         }
     }
+
+    func testParsesARotateIntoAnAbsoluteFolder() throws {
+        XCTAssertEqual(try parseCaptureCommand(#"{"cmd":"rotate","out":"/tmp/rec/d1-2"}"#)?.get(),
+                       .rotate(outDir: "/tmp/rec/d1-2"))
+        for line in [#"{"cmd":"rotate"}"#, #"{"cmd":"rotate","out":""}"#, #"{"cmd":"rotate","out":"d1-2"}"#,
+                     #"{"cmd":"rotate","out":7}"#, #"{"command":"rotate","out":"/tmp/rec/d1-2"}"#] {
+            guard case .failure = parseCaptureCommand(line) else {
+                XCTFail("\(line) must be refused")
+                continue
+            }
+        }
+    }
+
+    func testUntilStopNeedsTheControlChannelAndAScreenRecordingWithoutOneFileOutputs() {
+        XCTAssertNil(untilStopRefusal(controlStdin: true, mode: "screen", movie: false, cursorTrack: false))
+        let noChannel = untilStopRefusal(controlStdin: false, mode: "screen", movie: false, cursorTrack: false)
+        XCTAssertEqual(noChannel?.contains("--control-stdin"), true, noChannel ?? "accepted")
+        for mode in ["window", "region", "isolated"] {
+            let refusal = untilStopRefusal(controlStdin: true, mode: mode, movie: false, cursorTrack: false)
+            XCTAssertEqual(refusal?.contains("--mode screen"), true, "\(mode): \(refusal ?? "accepted")")
+        }
+        let movie = untilStopRefusal(controlStdin: true, mode: "screen", movie: true, cursorTrack: false)
+        XCTAssertEqual(movie?.contains("--video-out"), true, movie ?? "accepted")
+        let track = untilStopRefusal(controlStdin: true, mode: "screen", movie: false, cursorTrack: true)
+        XCTAssertEqual(track?.contains("--cursor-track"), true, track ?? "accepted")
+    }
 }
 
 final class DisplayScaleTests: XCTestCase {

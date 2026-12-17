@@ -98,8 +98,12 @@ if args.count < 2 || args[1] == "--help" || args[1] == "-h" {
                       invalid-argument|failed
                       [--control-stdin] JSON-line commands on stdin: {"cmd":"switch","displayId":N} | pause | resume |
                       stop | status | mute/unmute {"source":"mic"|"system"} | set-mic {"deviceId"} |
-                      set-fps {"active","idle"} | set-threshold {"percent"} | set-max-long-side {"px"};
-                      JSON-line events on stderr (frame, state, settings, display-switch, error); stdin EOF stops
+                      set-fps {"active","idle"} | set-threshold {"percent"} | set-max-long-side {"px"} | rotate {"out"};
+                      JSON-line events on stderr (frame, state, settings, display-switch, piece, error); stdin EOF stops
+                      [--until-stop]  with --control-stdin and --mode screen, without --video-out and --cursor-track:
+                      the run ends on stop, not at --duration; rotate {"out":"<absolute dir>"} closes the open piece
+                      (event "piece" with its out dir and result, the JSON a run prints at its exit) and the same
+                      stream goes on into <dir>; unmute adds a sound source the run was started without
                       [--cursor-track FILE]  the pointer as JSON lines (t ms, x/y 0-1 of the recorded area, clicks)
                       [--hide-cursor] [--cursor-shapes DIR]  no system cursor in the movie; each cursor image goes
                       to DIR/<hash>.png (2x) + .json (hotspot), and the track row where it changes names it ("shape")
