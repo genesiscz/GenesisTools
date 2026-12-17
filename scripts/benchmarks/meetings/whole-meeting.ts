@@ -23,7 +23,8 @@ import { z } from "zod";
 import { RecordingCapture } from "../../../src/meetings/lib/engine/diarization/RecordingCapture";
 import type { RecordingReport } from "../../../src/meetings/lib/engine/input/RecordingInputs";
 import type { ModeName } from "../../../src/meetings/lib/engine/modes";
-import { type FinishResult, finishMeeting } from "../../../src/meetings/lib/finish";
+import { type FinishContext, type FinishResult, finishMeeting } from "../../../src/meetings/lib/finish";
+import { runFinishIntent } from "../../../src/meetings/lib/finish-intent";
 import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
 import { readSourceCopy } from "../../../src/meetings/lib/source-copy";
 import { localCompletionSource, sourceRefOf } from "../../../src/meetings/lib/sources";
@@ -34,6 +35,7 @@ import { MICROPHONE_QUESTION } from "../../../src/meetings/lib/voice-readiness";
 import { readJson, writeReceipt } from "./regression-inputs";
 import { blindSourceRecord, priorHistory, replayLayout } from "./replay-source";
 import { observeSpeakers, publishedActions } from "./whole-observations";
+import { trialMode } from "./whole-variants";
 
 const requiredFiles = [
     "meeting.json",
@@ -176,7 +178,13 @@ async function exerciseContinuation(store: MeetingStore, meeting: string, packet
     };
 }
 
-export async function replayWhole(scratch: string, mode: ModeName, seatDrill = false) {
+export async function replayWhole(scratch: string, mode: ModeName, seatDrill = false, variant?: string) {
+    const trial = trialMode({
+        scratch,
+        mode,
+        variant,
+        captured: !seatDrill && existsSync(join(scratch, "turns.json")),
+    });
     const data = join(scratch, "case");
     const pin = manifest.parse(readJson(join(data, "manifest.json")));
     const input = sha256Json(pin);
@@ -302,7 +310,9 @@ export async function replayWhole(scratch: string, mode: ModeName, seatDrill = f
         | undefined;
     if (mode === "automatic" || mode === "three-pass") {
         const params = { ref: id, mode, intent: crypto.randomUUID() };
-        const result = await finishMeeting(params, {
+        const finish = (context: FinishContext) =>
+            trial ? runFinishIntent({ ...params, mode: "automatic" }, context, trial) : finishMeeting(params, context);
+        const result = await finish({
             store,
             capture: existsSync(join(scratch, "turns.json"))
                 ? RecordingCapture.read(readJson(join(scratch, "turns.json")))
@@ -340,7 +350,15 @@ export async function replayWhole(scratch: string, mode: ModeName, seatDrill = f
             assert.equal(actions.count, actions.unassigned, "Unconfirmed action owner");
             assert.equal(actions.headings, source.transcript.length, "Published transcript lost a line");
         }
-        assert.deepEqual(await finishMeeting(params, { store }), result);
+        assert.deepEqual(await finish({ store }), result);
+        if (trial) {
+            assert.equal(acoustic?.sampler, trial.parts.sample, "Trial did not reach the recording sampler");
+            assert.equal(
+                (await finishMeeting(params, { store })).status,
+                "conflict",
+                "A trial must not reuse a standard receipt"
+            );
+        }
     } else {
         const result = await previewSuggestions({
             store,
@@ -456,6 +474,7 @@ export async function replayWhole(scratch: string, mode: ModeName, seatDrill = f
         observations,
         rosterSize: record.participants.length,
         scope: pin.role,
+        ...(trial ? { variant, parts: trial.parts } : {}),
         ...(history ? { history: { digest: history, samples: initial.samples.length } } : {}),
         channels: measured,
         storedChannels: layout,
