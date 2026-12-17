@@ -134,49 +134,52 @@ export interface BehaviorDriver {
     run(scenario: Scenario, sink: (phase: Checkpoint, value: Observation) => void): Promise<void>;
 }
 
-export const legacyDriver: BehaviorDriver = {
-    async run(scenario, sink) {
-        const { store, record } = await makeCall({ scenario });
-        const meeting = record.id;
-        const read = () => new MeetingStore(store.storage).read(meeting)!;
-        const options: Parameters<typeof runSuggest>[0] = { store, record, rules: ["speakers"] };
-        const initial = await observeCall({ store, record });
-        sink("before", initial);
-        const bytes = readFileSync(store.path(meeting));
-        const preview = await previewSuggestions(options);
-        const draft = structuredClone(record);
-        applySuggestionChanges(draft, preview.changes);
-        const projected = await observeCall({ store, record: draft, warnings: preview.warnings });
-        if (
-            !bytes.equals(readFileSync(store.path(meeting))) ||
-            initial.library !== projected.library ||
-            projected.receipts.length
-        ) {
-            throw new Error("Preview modified durable state");
-        }
-        sink("preview", projected);
-        const saved = await runSuggest(options);
-        sink("saved", await observeCall({ store, record: store.read(meeting)!, warnings: saved.warnings }));
-        const reopened = new MeetingStore(store.storage);
-        const current = read();
-        sink("reopened", await observeCall({ store: reopened, record: current, warnings: saved.warnings }));
-        const journal = new DecisionJournal({ store: reopened });
-        const actor = { kind: "cli" } as const;
-        const first = current.items.find((i) => i.kind === "speaker-range" && i.evidence?.transcriptLine === 0);
-        if (!first) {
-            throw new Error("No addressable first suggestion");
-        }
-        const { entry } = await journal.apply({ meeting, actor, action: { kind: "confirm", items: [first.id] } });
-        if (!entry) {
-            throw new Error("Missing confirmation receipt");
-        }
-        sink("decided", await observeCall({ store: reopened, record: read() }));
-        await journal.revert({ meeting, actor, token: entry.token });
-        sink("undone", await observeCall({ store, record: read() }));
-        const again = await runSuggest({ ...options, record: read() });
-        sink("rebuilt", await observeCall({ store, record: read(), warnings: again.warnings }));
-    },
-};
+export function driverFor(mode: NonNullable<Parameters<typeof runSuggest>[0]["mode"]>): BehaviorDriver {
+    return {
+        async run(scenario, sink) {
+            const { store, record } = await makeCall({ scenario });
+            const meeting = record.id;
+            const read = () => new MeetingStore(store.storage).read(meeting)!;
+            const options: Parameters<typeof runSuggest>[0] = { store, record, rules: ["speakers"], mode };
+            const initial = await observeCall({ store, record });
+            sink("before", initial);
+            const bytes = readFileSync(store.path(meeting));
+            const preview = await previewSuggestions(options);
+            const draft = structuredClone(record);
+            applySuggestionChanges(draft, preview.changes);
+            const projected = await observeCall({ store, record: draft, warnings: preview.warnings });
+            if (
+                !bytes.equals(readFileSync(store.path(meeting))) ||
+                initial.library !== projected.library ||
+                projected.receipts.length
+            ) {
+                throw new Error("Preview modified durable state");
+            }
+            sink("preview", projected);
+            const saved = await runSuggest(options);
+            sink("saved", await observeCall({ store, record: store.read(meeting)!, warnings: saved.warnings }));
+            const reopened = new MeetingStore(store.storage);
+            const current = read();
+            sink("reopened", await observeCall({ store: reopened, record: current, warnings: saved.warnings }));
+            const journal = new DecisionJournal({ store: reopened });
+            const actor = { kind: "cli" } as const;
+            const first = current.items.find((i) => i.kind === "speaker-range" && i.evidence?.transcriptLine === 0);
+            if (!first) {
+                throw new Error("No addressable first suggestion");
+            }
+            const { entry } = await journal.apply({ meeting, actor, action: { kind: "confirm", items: [first.id] } });
+            if (!entry) {
+                throw new Error("Missing confirmation receipt");
+            }
+            sink("decided", await observeCall({ store: reopened, record: read() }));
+            await journal.revert({ meeting, actor, token: entry.token });
+            sink("undone", await observeCall({ store, record: read() }));
+            const again = await runSuggest({ ...options, record: read() });
+            sink("rebuilt", await observeCall({ store, record: read(), warnings: again.warnings }));
+        },
+    };
+}
+export const legacyDriver = driverFor("legacy");
 export async function exercise(driver: BehaviorDriver, scenario: Scenario): Promise<Trace> {
     const rows = new Map<Checkpoint, Observation>();
     await driver.run(structuredClone(scenario), (phase, row) => {
