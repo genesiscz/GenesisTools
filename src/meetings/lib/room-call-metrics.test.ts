@@ -528,6 +528,33 @@ test("fragmentation and wrongful joins are scored separately within a single phy
     expect(() => scoreExcerpts({ references: [...references, references[0]!], turns: [], rate })).toThrow();
 });
 
+test("a verified handoff needs two sequential groups and an interruption needs actual concurrency", async () => {
+    const { scoreExcerpts } = await import("../../../scripts/benchmarks/meetings/turn-reference");
+    const span = { fromSample: 100, toSample: 1100 };
+    const sequential = [
+        { fromSample: 100, toSample: 600, group: "a" },
+        { fromSample: 600, toSample: 1100, group: "b" },
+    ];
+    const concurrent = [{ ...sequential[0]!, toSample: 800 }, sequential[1]!];
+    const score = (turns: typeof sequential, interaction: "handoff" | "overlap") =>
+        scoreExcerpts({
+            references: [{ ...span, speaker: null, interaction }],
+            turns,
+            rate: 1000,
+        });
+    expect(score(sequential, "handoff")).toMatchObject({ handoffs: 1, missedHandoffs: 0, overlaps: 0 });
+    expect(score(concurrent, "handoff").missedHandoffs).toBe(1);
+    expect(
+        score(
+            sequential.map((t) => ({ ...t, group: "a" })),
+            "handoff"
+        ).missedHandoffs
+    ).toBe(1);
+    expect(score(sequential, "overlap")).toMatchObject({ overlaps: 1, missedOverlaps: 1, handoffs: 0 });
+    expect(score(concurrent, "overlap").missedOverlaps).toBe(0);
+    expect(score([], "overlap").missedOverlaps).toBe(1);
+});
+
 test("the sealed acoustic comparison varies one implementation at a time", async () => {
     const { compareAcoustics } = await import("../../../scripts/benchmarks/meetings/regression-probe");
     const result = await compareAcoustics();

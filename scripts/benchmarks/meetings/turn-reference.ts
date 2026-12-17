@@ -57,10 +57,9 @@ export function compareDetections(first: Detection, second: Detection) {
     return Bun.deepEquals(a, b) ? "stable" : "changed";
 }
 
-interface Excerpt extends PhysicalSpan {
-    /** null is an explicitly judged mixture. Omit unjudged excerpts. */
-    speaker: string | null;
-}
+/** An unordered mixture alone says nothing about simultaneous speech. Omit unjudged excerpts. */
+type Excerpt = PhysicalSpan &
+    ({ speaker: string; interaction?: never } | { speaker: null; interaction?: "handoff" | "overlap" });
 
 function observe(span: PhysicalSpan, turns: readonly AnonymousTurn[], rate: number) {
     const active = new Map<string, number>();
@@ -138,10 +137,26 @@ export function scoreExcerpts({
         splits = 0,
         joins = 0,
         unresolved = 0,
+        handoffs = 0,
+        missedHandoffs = 0,
+        overlaps = 0,
+        missedOverlaps = 0,
         mixedLost = 0;
     for (const [i, left] of references.entries()) {
         if (left.speaker === null) {
-            if (rows[i]!.groups < 2) {
+            const row = rows[i]!;
+            if (left.interaction === "handoff") {
+                handoffs++;
+                if (row.exclusiveGroups < 2 || row.overlapSamples > 0) {
+                    missedHandoffs++;
+                }
+            } else if (left.interaction === "overlap") {
+                overlaps++;
+                if (!row.overlapSamples) {
+                    missedOverlaps++;
+                }
+            }
+            if (row.groups < 2) {
                 mixedLost++;
             }
             continue;
@@ -168,5 +183,17 @@ export function scoreExcerpts({
             }
         }
     }
-    return { rows, same, different, splits, joins, unresolved, mixedLost };
+    return {
+        rows,
+        same,
+        different,
+        splits,
+        joins,
+        unresolved,
+        mixedLost,
+        handoffs,
+        missedHandoffs,
+        overlaps,
+        missedOverlaps,
+    };
 }
