@@ -7,7 +7,9 @@ import { packageStoreDir } from "@genesiscz/utils/package-store";
 import { z } from "zod";
 import type { VerifiedPcm } from "../signal/VerifiedPcm";
 import type { Detection, Diarizer, TurnModels, TurnRequest } from "./Diarizer";
-import { frameModelDigest, groupingMethod, segments, settings } from "./native-protocol";
+import { frameModelDigest, groupingMethod, sampleLimit, segments, settings } from "./native-protocol";
+import { recordingGrid } from "./RecordingTurns";
+import { recurrence } from "./RecurringVoices";
 import { capturedTurns, type TurnResult } from "./turns";
 import { windowGeometry } from "./WindowedTurns";
 
@@ -21,6 +23,8 @@ const receipt = z.object({
     frames: z
         .object({
             runtime: z.string().min(1),
+            calls: z.number().int().nonnegative().optional(),
+            encodedSamples: z.number().int().nonnegative().optional(),
             warnings: z
                 .array(z.object({ fromSample: z.number().int().nonnegative(), toSample: z.number().int().positive() }))
                 .max(5000),
@@ -111,7 +115,7 @@ export class SherpaDiarizer implements Diarizer {
         if (
             process.platform !== "darwin" ||
             pcm.address.sampleRate !== 16000 ||
-            pcm.address.toSample - pcm.address.fromSample > 300 * 16000 ||
+            pcm.address.toSample - pcm.address.fromSample > sampleLimit(this.grouping) ||
             !Number.isSafeInteger(timeoutMs) ||
             timeoutMs <= 0 ||
             timeoutMs > 300000
@@ -133,7 +137,7 @@ export class SherpaDiarizer implements Diarizer {
                 return { kind: "unavailable", reason: "incompatible embedding model" };
             }
             const expectedSegmentation = sha256File(segmentation);
-            const frameCheck = this.grouping === "frame-aware";
+            const frameCheck = this.grouping === "frame-aware" || this.grouping === "recording";
             if (frameCheck && expectedSegmentation !== frameModelDigest) {
                 return { kind: "unavailable", reason: "incompatible frame model" };
             }
@@ -227,7 +231,15 @@ export class SherpaDiarizer implements Diarizer {
                         embeddingDigest,
                         segmentationDigest,
                         settings: {
-                            ...settings,
+                            ...(this.grouping === "recording"
+                                ? {
+                                      recordingGrid,
+                                      recurrence,
+                                      origin,
+                                      calls: frames?.calls,
+                                      encodedSamples: frames?.encodedSamples,
+                                  }
+                                : settings),
                             ...(frames ? { frameRuntime: frames.runtime } : {}),
                             ...(this.grouping === "windowed" ? { windowGeometry, origin } : {}),
                         },
