@@ -27,7 +27,13 @@ import {
     suggestProjectNames,
     tmuxAttachCommand,
 } from "./session-new";
-import { fileSessionStore, openSessions, type SessionRecordLine, type SessionStore } from "./session-store";
+import {
+    fileSessionStore,
+    openSessions,
+    type SessionCreatedRecord,
+    type SessionRecordLine,
+    type SessionStore,
+} from "./session-store";
 
 const HOME = "/work";
 const PROJECTS = "/work/Tresors/Projects";
@@ -1115,6 +1121,67 @@ test("list omits screen probes while status retains held-message detection and t
         screen.mockRestore();
         resolve.mockRestore();
     }
+});
+
+test("the inventory names the account each agent runs on now, also in a tab agents new did not open", async () => {
+    const tab = (id: string, ref: string, sessionId: string) => ({
+        sessionId,
+        agent: "claude" as const,
+        cwd: "/fixture",
+        surface: {
+            id,
+            ref,
+            title: "fixture",
+            workspace: "workspace:1",
+            workspaceId: "workspace-id",
+            workspaceTitle: "fixture",
+            window: "window:1",
+            tty: "ttys001",
+        },
+    });
+    const adopted = tab("surface-a", "surface:1", "adopted-id");
+    const started = tab("surface-b", "surface:2", "started-id");
+    const record: SessionCreatedRecord = {
+        type: "created",
+        name: "fix-login",
+        agent: "claude",
+        account: "work",
+        model: null,
+        cwd: "/fixture",
+        window: "window:1",
+        workspace: "workspace:1",
+        surface: "surface:2",
+        workspaceId: "workspace-id",
+        surfaceId: "surface-b",
+        tmuxSession: null,
+        pidFile: "/state/sessions/fix-login.pid",
+        command: "tools claude run work",
+        createdAt: "2026-10-08T17:00:00.000Z",
+        createdBy: "agents-new",
+    };
+    const details = async () => ({ title: null, state: "unknown" as const, lastActivityAt: null, lastMessage: null });
+    const running: Record<string, string> = { "adopted-id": "side", "started-id": "shop" };
+    const listed = await inventory.sessionInventory({
+        live: [adopted, started],
+        records: [record],
+        details,
+        accountOf: (live) => running[live.sessionId] ?? null,
+    });
+
+    expect(listed.adoptable.map((session) => [session.sessionId, session.account])).toEqual([["adopted-id", "side"]]);
+    // A restart moved the session agents new opened on work to shop: the live account wins over the record.
+    expect(listed.recorded.map((session) => [session.name, session.account])).toEqual([["fix-login", "shop"]]);
+
+    // No agent that names an account runs there now: the record keeps its own, and the adopted session stays unknown.
+    const quiet = await inventory.sessionInventory({
+        live: [adopted, started],
+        records: [record],
+        details,
+        accountOf: () => null,
+    });
+
+    expect(quiet.recorded[0].account).toBe("work");
+    expect(quiet.adoptable[0].account).toBe("");
 });
 
 test("the inventory says waiting, not idle, for a session that asks a question", async () => {
