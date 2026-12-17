@@ -91,12 +91,15 @@ export function DetailSettings() {
                     labels={CHILD_LEVEL_LABEL}
                     value={CHILD_LEVEL_NAMES.find((name) => CHILD_LEVEL_OF[name] === children.levels)}
                     onChange={(name) =>
-                        updateSettings({ detailChildren: { ...children, levels: CHILD_LEVEL_OF[name] } })
+                        updateSettings((now) => ({
+                            detailChildren: { ...now.detailChildren, levels: CHILD_LEVEL_OF[name] },
+                        }))
                     }
                 />
             </Setting>
             <Setting
                 name="detailChildren.closed"
+                id="setting-detail-children-closed"
                 label="Closed children"
                 detail="The Children block of an item lists the done and dropped items below it too. Open only in the block changes this setting."
                 keywords="tree done dropped closed open only"
@@ -104,7 +107,9 @@ export function DetailSettings() {
                 <Switch
                     aria-label="Closed children"
                     checked={children.closed}
-                    onCheckedChange={(closed) => updateSettings({ detailChildren: { ...children, closed } })}
+                    onCheckedChange={(closed) =>
+                        updateSettings((now) => ({ detailChildren: { ...now.detailChildren, closed } }))
+                    }
                 />
             </Setting>
             <Setting

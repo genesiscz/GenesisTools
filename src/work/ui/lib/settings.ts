@@ -451,23 +451,27 @@ export function settingsFor(doc: WebSettingsDoc, project?: string): WebSettings 
 
 export type SettingsScope = "global" | "project";
 
+/**
+ * A change of the settings: the fields to set, or a function of the settings it lands on. The function form is for a
+ * field inside a nested setting (`detailChildren.levels`): a write that meets a newer document (another tab wrote
+ * first) runs it again on that document, so the other tab's change of a sibling field stays.
+ */
+export type SettingsPatch = Partial<WebSettings> | ((current: WebSettings) => Partial<WebSettings>);
+
 export function patchDoc(
     doc: WebSettingsDoc,
-    patch: Partial<WebSettings>,
+    patch: SettingsPatch,
     scope: SettingsScope,
     project?: string
 ): WebSettingsDoc {
-    if (scope === "project" && project !== undefined) {
-        // A key patched to undefined is no override any more; a project with none leaves the document.
-        const overrides = Object.fromEntries(
-            Object.entries({ ...doc.projects[project], ...patch }).filter(([, value]) => value !== undefined)
-        );
-        const { [project]: _, ...others } = doc.projects;
-        const projects = Object.keys(overrides).length === 0 ? others : { ...others, [project]: overrides };
-        return { ...doc, projects };
+    const projectScope = scope === "project" && project !== undefined;
+    const fields = typeof patch === "function" ? patch(projectScope ? settingsFor(doc, project) : doc.global) : patch;
+
+    if (projectScope) {
+        return { ...doc, projects: { ...doc.projects, [project]: { ...doc.projects[project], ...fields } } };
     }
 
-    return { ...doc, global: parseSettings({ ...doc.global, ...patch }) };
+    return { ...doc, global: parseSettings({ ...doc.global, ...fields }) };
 }
 
 export interface SettingsStorage {
@@ -488,8 +492,7 @@ export interface WorkSettingsStore {
     subscribe(listener: () => void): () => void;
     /** Reads the server once; later calls return the same promise. */
     start(): Promise<void>;
-    /** False when the server did not take the change; this browser keeps it either way. */
-    update(patch: Partial<WebSettings>, scope: SettingsScope, project?: string): Promise<boolean>;
+    update(patch: SettingsPatch, scope: SettingsScope, project?: string): Promise<void>;
     /** Takes a document another tab of this browser wrote (W3-8). Nothing is written back. */
     adopt(doc: WebSettingsDoc): void;
 }
@@ -579,8 +582,7 @@ export function createWorkSettingsStore(options: {
         return found ? { doc: parseSettingsDoc(found.value), rev: found.rev } : {};
     };
 
-    const writeServer = async (doc: WebSettingsDoc) => {
-        // Revision 0 says the key was read as absent, so a second tab's first write is a conflict, not an overwrite.
+    const writeServer = async (doc: WebSettingsDoc, patch: SettingsPatch, scope: SettingsScope, project?: string) => {
         const send = (value: WebSettingsDoc) =>
             options.call("uiSet", { key: WEB_SETTINGS_KEY, value, ifRev: rev ?? 0 });
         let reply = await send(doc);
@@ -742,7 +744,7 @@ export function workSettingsStore(): WorkSettingsStore {
     return store;
 }
 
-export type SettingsWriter = (patch: Partial<WebSettings>, scope?: SettingsScope) => void;
+export type SettingsWriter = (patch: SettingsPatch, scope?: SettingsScope) => void;
 
 /**
  * The settings of a project (or the global ones), and the writer. It reads as a pair, `[settings, set]`, and as an
@@ -751,7 +753,7 @@ export type SettingsWriter = (patch: Partial<WebSettings>, scope?: SettingsScope
  */
 export type WorkSettingsHandle = [WebSettings, SettingsWriter] & {
     settings: WebSettings;
-    updateSettings: (patch: Partial<WebSettings>) => void;
+    updateSettings: (patch: SettingsPatch) => void;
     /** "server" once the server answered with its uiGet. */
     source: WorkSettingsState["source"];
 };
@@ -769,7 +771,7 @@ export function useWorkSettings(project?: string): WorkSettingsHandle {
         const write: SettingsWriter = (patch, scope = "global") => void store.update(patch, scope, project);
         return Object.assign([settings, write] as [WebSettings, SettingsWriter], {
             settings,
-            updateSettings: (patch: Partial<WebSettings>) => write(patch, "global"),
+            updateSettings: (patch: SettingsPatch) => write(patch, "global"),
             source: state.source,
         });
     }, [state, project, store]);

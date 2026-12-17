@@ -18,6 +18,7 @@ import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Button } from "@ui/vitrinka/atoms/button";
 import {
     DropdownMenu,
@@ -53,12 +54,20 @@ const keptOpen = new Map<string, Record<string, boolean>>();
 
 type Side = "before" | "after";
 
-/** Every level below one item, the closed rows too: the Children block draws its tree from it. */
-export function useChildOutline(ref: string | undefined) {
+/**
+ * Every level below one item, the closed rows too: the Children block draws its tree from it. The read walks the
+ * store's whole graph, so it runs only where something hangs below the item (`hangsBelow`).
+ */
+export function useChildOutline(ref: string | undefined, below: boolean) {
     return useQuery({
         ...workQuery("outline", { root: ref ?? "", depth: TREE_DEPTH, closed: true }),
-        enabled: ref !== undefined,
+        enabled: ref !== undefined && below,
     });
+}
+
+/** Whether anything hangs below the item, as its own read says: a child or a member of a handoff. */
+export function hangsBelow(data: ShowResult): boolean {
+    return data.children.length > 0 || (data.members?.length ?? 0) > 0;
 }
 
 export function ProgressBar({ progress, deep }: { progress: Progress; deep?: number }) {
@@ -297,9 +306,11 @@ export function Children({ data, onOpenItem }: { data: ShowResult; onOpenItem: (
 function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: string) => void }) {
     const item = data.item;
     const move = useMove(item.project);
-    const [settings, setSettings] = useWorkSettings(item.project);
+    // The Levels and Open only choices are global settings (the settings page writes them there too), so the block
+    // reads and writes the global pair.
+    const [settings, setSettings] = useWorkSettings();
     const prefs = settings.detailChildren;
-    const outline = useChildOutline(item.id);
+    const outline = useChildOutline(item.id, hangsBelow(data));
     const read = outline.data?.nodes;
     const [find, setFind] = useState("");
     const [opened, setOpened] = useState<Record<string, boolean>>(() => keptOpen.get(item.id) ?? {});
@@ -321,12 +332,18 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
     const picked = levelChoice(prefs.levels, tree.deep);
     const finding = tree.found !== null;
     const below = nodes.length - 1;
+    // A find stays while it has words, so a refresh that drops the count under FIND_FROM never hides a filter in place.
+    const findShown = below >= FIND_FROM || find !== "";
+    // The read stopped at its row limit or its depth: what it shows is part of the tree.
+    const partial = outline.data?.truncated === true || outline.data?.deeper === true;
+    const setChildren = (change: Partial<typeof prefs>): void =>
+        setSettings((now) => ({ detailChildren: { ...now.detailChildren, ...change } }));
 
     const showLevels = (levels: ChildLevels): void => {
         // The new levels are the tree's new start: what a hand opened or folded under the old ones goes.
         keptOpen.delete(item.id);
         setOpened({});
-        setSettings({ detailChildren: { ...prefs, levels } });
+        setChildren({ levels });
     };
 
     const handle: TreeHandle = {
@@ -340,7 +357,8 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
             const step = childMove(siblingRefs(nodes, row.above), row.ref, target, side);
 
             if (step !== null) {
-                move.mutate(step);
+                // The store checks that the rows still sit under the parent this tree read; a stale tree reads again.
+                move.mutate({ ...step, ifParent: row.above }, { onError: () => void outline.refetch() });
             }
         },
         toggle: (row) =>
@@ -354,10 +372,12 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
 
     return (
         <div className="flex flex-col gap-2" data-section="children">
-            {progress !== null && <ProgressBar progress={progress} deep={read === undefined ? undefined : tree.deep} />}
-            {(below >= FIND_FROM || choices.length > 0 || (progress?.closed ?? 0) > 0) && (
+            {progress !== null && (
+                <ProgressBar progress={progress} deep={read === undefined || partial ? undefined : tree.deep} />
+            )}
+            {(findShown || choices.length > 0 || (progress?.closed ?? 0) > 0) && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1" data-field="tree-controls">
-                    {below >= FIND_FROM && (
+                    {findShown && (
                         <span className="flex min-w-40 flex-1 items-center gap-1">
                             <Input
                                 size="sm"
@@ -378,7 +398,7 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
                             {tree.found !== null && (
                                 <>
                                     <span className="work-count" aria-live="polite">
-                                        {tree.found} found
+                                        {tree.found} found{partial ? " in the part read" : ""}
                                     </span>
                                     <button
                                         type="button"
@@ -417,17 +437,36 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
                         </span>
                     )}
                     {(progress?.closed ?? 0) > 0 && (
-                        <button
-                            type="button"
-                            className="work-link px-1.5 py-0.5 text-xs"
-                            aria-pressed={!prefs.closed}
-                            title={
-                                prefs.closed ? "Hide the done and dropped items" : "Show the done and dropped items too"
-                            }
-                            onClick={() => setSettings({ detailChildren: { ...prefs, closed: !prefs.closed } })}
-                        >
-                            Open only
-                        </button>
+                        <span className="flex items-center gap-1">
+                            {/* Until the tree below is read, a closed row cannot tell whether something open hangs
+                                below it, so the filter waits for the read. */}
+                            <button
+                                type="button"
+                                className="work-link px-1.5 py-0.5 text-xs disabled:opacity-50"
+                                aria-pressed={read !== undefined && !prefs.closed}
+                                disabled={read === undefined}
+                                title={
+                                    read === undefined
+                                        ? "Open only works once the tree below the item is read"
+                                        : prefs.closed
+                                          ? "Hide the done and dropped items"
+                                          : "Show the done and dropped items too"
+                                }
+                                onClick={() => setChildren({ closed: !prefs.closed })}
+                            >
+                                Open only
+                            </button>
+                            {read !== undefined && !prefs.closed && (
+                                <Link
+                                    to="/settings"
+                                    hash="setting-detail-children-closed"
+                                    className="work-link px-1 py-0.5 text-xs"
+                                    title="Open only is the Closed children setting: change it in the settings"
+                                >
+                                    Setting
+                                </Link>
+                            )}
+                        </span>
                     )}
                 </div>
             )}
@@ -435,14 +474,18 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
             {tree.rows.length === 0 && below > 0 && (
                 <p className="m-0 text-xs text-muted-foreground" data-field="tree-empty">
                     {finding ? (
-                        `No title or ref below it has "${find.trim()}".`
+                        partial ? (
+                            `No title or ref in the part of the tree read here has "${find.trim()}".`
+                        ) : (
+                            `No title or ref below it has "${find.trim()}".`
+                        )
                     ) : (
                         <>
                             Every item below it is closed.{" "}
                             <button
                                 type="button"
                                 className="work-link px-1.5 py-0.5 text-xs"
-                                onClick={() => setSettings({ detailChildren: { ...prefs, closed: true } })}
+                                onClick={() => setChildren({ closed: true })}
                             >
                                 Show closed
                             </button>
@@ -453,6 +496,11 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
             {outline.data?.truncated === true && (
                 <p className="m-0 text-xs text-muted-foreground">
                     The tree is cut after {formatCount(below, "item")}. The project's tree view shows the rest.
+                </p>
+            )}
+            {outline.data?.deeper === true && (
+                <p className="m-0 text-xs text-muted-foreground">
+                    The tree stops {TREE_DEPTH} levels below the item. The items deeper down are not shown here.
                 </p>
             )}
             <InlineError error={move.error} onRetry={retryOf(move)} typed={false} />

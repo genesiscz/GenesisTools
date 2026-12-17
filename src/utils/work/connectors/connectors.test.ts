@@ -833,6 +833,11 @@ describe("the connector config", () => {
         expect(pairingLinkFor(template, { key: "41", settings: { project: "a" } })).toBeNull();
         expect(pairingLinkFor("javascript:alert({key})", { key: "41", settings: {} })).toBeNull();
         expect(pairingLinkFor("/t/{key}", { key: "41", settings: {} })).toBeNull();
+        // A lone half of a surrogate pair cannot be percent-encoded: no link, and no throw.
+        const own = "https://tracker.example/{project}/{key}";
+        expect(pairingLinkFor(own, { key: "41", settings: { project: "a" } })).toBe("https://tracker.example/a/41");
+        expect(pairingLinkFor(own, { key: "41", settings: { project: "\uD800" } })).toBeNull();
+        expect(pairingLinkFor(own, { key: "\uD800", settings: { project: "a" } })).toBeNull();
         expect(
             connectorConfigOf([{ layer: "config.global", rules: { connectors: { fake: {} } } }], "fake").config
         ).not.toHaveProperty("linkTemplate");

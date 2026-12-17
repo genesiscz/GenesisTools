@@ -191,6 +191,9 @@ describe("outline", () => {
         expect(two[1].children).toBe(1);
         expect(outline(db, { limit: 2 })).toMatchObject({ truncated: true, nodes: [{ ref: "e" }, { ref: "a" }] });
         expect(outline(db, {})).toMatchObject({ truncated: false });
+        // The depth cut says so too, apart from the row limit; a read that reached the bottom says nothing.
+        expect(outline(db, { depth: 2 })).toMatchObject({ truncated: false, deeper: true });
+        expect(outline(db, {})).not.toHaveProperty("deeper");
         expect(outline(db, { root: "nope" })).toEqual({ missing: "nope" });
         expect(refs({ root: "a" })).toEqual(["a", "b", "c"]);
     });

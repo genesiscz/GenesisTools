@@ -41,8 +41,9 @@ export function usePathLinks(): PathLinkContext {
     const facts = read.data;
     const own = settings.links.paths;
     const root = scope.root ?? (scope.project === undefined ? undefined : facts?.roots[scope.project]);
+    const failed = read.isError ? (read.error?.message ?? "the read failed") : undefined;
 
-    return useMemo(() => ({ facts, own, root }), [facts, own, root]);
+    return useMemo(() => ({ facts, own, root, failed }), [facts, own, root, failed]);
 }
 
 /** A web link opens beside the dashboard; an app's own scheme (cursor://) opens the app and needs no tab. */

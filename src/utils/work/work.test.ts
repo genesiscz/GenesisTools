@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathTarget } from "@genesiscz/utils/app-links/path-links";
 import type { CommandRunner } from "@genesiscz/utils/git/origins/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
@@ -33,8 +34,7 @@ import { openWorkDb } from "./store/db";
 import { selectChangesAfter, selectItem } from "./store/rows";
 import { WORK_MIGRATIONS } from "./store/schema";
 import { SIBLING_ORDER } from "./store/view";
-import { parseEstimate, templatesFor } from "./templates";
-import { noteTexts, resolveTextLinks } from "./text-links";
+import { pathFileLink, resolveTextLinks } from "./text-links";
 import { reminderRuleOf, resolveReminderSettings } from "./triggers/reminders";
 import { nextCheckAt, OBSERVE_TIMEOUT_MS, resolveTriggerSettings, runTriggersOnce } from "./triggers/run";
 import {
@@ -288,6 +288,30 @@ describe("writes", () => {
         const wrong = await write(c, { verb: "move", ref: d, after: b, before: a });
         expect(wrong.ok).toBe(false);
         expect(wrong.diagnostics[0].code).toBe("MOVE_ORDER");
+    });
+
+    test("a move among siblings is refused when a row no longer sits under the parent the caller saw", async () => {
+        const c = ctx("s1");
+        const [p, q, a, b] = [
+            await spotted(c, "p"),
+            await spotted(c, "q"),
+            await spotted(c, "a"),
+            await spotted(c, "b"),
+        ];
+        expect((await write(c, { verb: "move", ref: a, parent: p })).ok).toBe(true);
+        expect((await write(c, { verb: "move", ref: b, parent: p })).ok).toBe(true);
+        expect((await write(c, { verb: "move", ref: b, before: a, ifParent: p })).ok).toBe(true);
+
+        // Another client puts a under q; a tree read before that still shows a and b under p.
+        expect((await write(c, { verb: "move", ref: a, parent: q })).ok).toBe(true);
+        const stale = await write(c, { verb: "move", ref: b, after: a, ifParent: p });
+        expect(stale.ok).toBe(false);
+        expect(stale.diagnostics[0].code).toBe("MOVE_STALE");
+
+        expect((await write(c, { verb: "move", ref: q, after: p, ifParent: null })).ok).toBe(true);
+        const moved = await write(c, { verb: "move", ref: a, after: p, ifParent: null });
+        expect(moved.ok).toBe(false);
+        expect(moved.diagnostics[0].code).toBe("MOVE_STALE");
     });
 
     test("a move next to a row with no rank gives that row the next key at the end", async () => {
@@ -2392,6 +2416,14 @@ describe("bare references in proofs and comments (linkify, text-links)", () => {
         expect(linkifyRefs(text, links)).toBe(
             "`c964dc1` and [the fix](https://h/x/c964dc1)\n```\nc964dc1\n```\n[c964dc1](<https://h/c>)"
         );
+    });
+    test("a file link of a drive path survives markdown and reads back as the drive path with its line", () => {
+        expect(pathFileLink("/repos/atlas-web/src/Page.tsx", 40)).toBe("/repos/atlas-web/src/Page.tsx#L40");
+        const drive = pathFileLink("C:\\repos\\atlas-web\\src\\Page.tsx", 40);
+        expect(drive).toBe("/C:/repos/atlas-web/src/Page.tsx#L40");
+        // The markdown filter reads it as a path under the dashboard, so it keeps the link.
+        expect(new URL(drive, "https://relative.invalid/").protocol).toBe("https:");
+        expect(pathTarget(drive)).toEqual({ path: "C:/repos/atlas-web/src/Page.tsx", line: 40 });
     });
 });
 
