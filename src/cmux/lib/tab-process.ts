@@ -1,6 +1,7 @@
+import { accountOfEnv } from "@genesiscz/utils/ai/account-env";
 import { type AccountProviderAlias, isAccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-list";
-import { classifyCommand, runsAgent } from "@genesiscz/utils/process/classify";
-import type { ProcessEntry } from "@genesiscz/utils/process/processes";
+import { classifyCommand, isAgentProcess, runsAgent } from "@genesiscz/utils/process/classify";
+import { type ProcessEntry, processesOnTty, readProcessEnvironment } from "@genesiscz/utils/process/processes";
 import { isShellProgram } from "@genesiscz/utils/shell/programs";
 
 /**
@@ -102,4 +103,26 @@ export function runningAgentSessions(processes: ProcessEntry[], uid: number): Ma
     }
 
     return sessions;
+}
+
+/** The agent's own process on a terminal now (not its launcher, not a zombie); undefined when none runs there. */
+export function agentProcessOnTty(tty: string | null, agent: AccountProviderAlias): ProcessEntry | undefined {
+    if (!tty) {
+        return undefined;
+    }
+
+    return processesOnTty(tty).find(
+        (entry) => entry.command !== null && !entry.zombie && isAgentProcess(entry.command, agent)
+    );
+}
+
+/**
+ * The account the agent on a terminal runs as now, read from its own environment: the launcher sets it there, and a
+ * restart onto another account changes it. Null when no agent runs there, or it names none (a keychain login).
+ */
+export function liveAccountOnTty(tty: string | null, agent: AccountProviderAlias): string | null {
+    const running = agentProcessOnTty(tty, agent);
+    const environment = running ? readProcessEnvironment(running.pid) : null;
+
+    return environment ? accountOfEnv(environment, agent).account : null;
 }

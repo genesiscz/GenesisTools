@@ -692,11 +692,12 @@ async function runSessionStatus(options: { agent?: string; json?: boolean }): Pr
                       sessions.map((session) => [
                           session.title ?? session.name,
                           session.agent,
+                          session.account || "-",
                           session.state,
                           activityLabel(session.lastActivityAt),
                           session.lastMessage?.replace(/\s+/g, " ").trim() || "-",
                       ]),
-                      ["Title", "Agent", "State", "Last activity", "Last message"],
+                      ["Title", "Agent", "Account", "State", "Last activity", "Last message"],
                       { maxColWidth: LIST_COLUMN_WIDTH }
                   )
         );
@@ -845,7 +846,9 @@ export function registerAgentsCommand(program: Command): void {
 
     agents
         .command("status")
-        .description("One table of agent titles, current states, last activity and last assistant messages")
+        .description(
+            "One table of agent titles, the accounts they run on now, current states, last activity and last assistant messages"
+        )
         .option("--agent [id]", `Only this agent: ${SESSION_AGENT_IDS.join(", ")}`)
         .option("--json", "Print the enriched sessions as JSON")
         .action(async (options: { agent?: string | boolean; json?: boolean }) => {

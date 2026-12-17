@@ -151,7 +151,7 @@ each pane's command and drift, and touch nothing). It saves its capture as profi
 |---------|--------------|
 | `agents new <agent>` | Start `claude`, `codex` or `grok` in a background workspace |
 | `agents list` | Sessions `agents new` opened that are not closed yet |
-| `agents status` | Every agent session's title, state, last activity and last assistant message |
+| `agents status` | Every agent session's title, the account it runs on now, its state, last activity and last assistant message |
 | `agents restart [sessions...]` | Show what a restart of each session would cost; `--confirm` quits the agent and resumes the same session in the same tab, on another account when asked |
 | `agents send <text> <sessions...>` | Send one message, such as `continue`, to each named agent session |
 | `agents close <session>` | Quit the agent, then close its workspace (an adopted session: its surface) |
@@ -191,7 +191,9 @@ tools cmux agents close fix-login --dry-run
 | `--json` | Print name, agent, account, workspace, surface, window, tmuxSession, cwd and command |
 
 `agents list` takes `--agent <id>` (one agent only), `--all` (also every agent session `agents new` did not open,
-which `close` can adopt) and `--json`. `agents status` takes `--agent <id>` and `--json`.
+which `close` can adopt) and `--json`. `agents status` takes `--agent <id>` and `--json`. The account that `status` and
+`list` show is the one the agent's own process runs on now, also for a session `agents new` did not open. A session
+`agents new` opened shows the account it was started on only while its tab runs no agent that names one.
 
 `agents restart [sessions...]` takes session ids, surfaces or workspace refs, and these flags:
 
@@ -578,8 +580,8 @@ state, title, surface and accounts, then what a restart would cost:
   session needs a `continue` after.
 - `running-items`: the agent still runs background commands. The plan lists each one with its pid, its age and
   its command line. A restart ends them.
-- `refused (<reason>)`: it cannot be restarted: a session inside tmux, the tab the command runs in, an unknown
-  account, or an agent whose draft cannot be typed back.
+- `refused (<reason>)`: it cannot be restarted: the tab the command runs in, an unknown account, or an agent
+  whose draft cannot be typed back.
 
 In a terminal, without `--confirm`, a picker follows the plan: the ready sessions are selected, each chosen
 session with a warning asks its own question with the details, and one last question starts the restarts. Off a
@@ -598,7 +600,10 @@ the configured accounts before anything quits. `--from-account <name>` selects e
 whose agent process runs on that account now. `tools claude run` asks "Do you want to switch to another account?"
 after Claude quits on an account that is nearly out of quota. A restart notes its quit first, under
 `~/.genesis-tools/<agent>/planned-quits/`, so the launcher asks nothing; a launcher that started before that note
-existed still asks, and the restart answers it with Escape. Nothing is typed while the tab is not at its shell. At
+existed still asks, and the restart answers it with Escape. Nothing is typed while the tab is not at its shell. A
+session inside tmux restarts in its own pane: the restart reads that pane and types into it with tmux, never into
+the pane the tab shows now, and it types nothing once the pane left its tmux session, runs on another terminal, or
+belongs to a newer tmux session with the same name. At
 the end it checks that the agent runs in the tab on the wanted account, read from the agent's own process, and
 `--then <text>` sends a message once the session takes input. The report's outcome is `restarted`, `refused`, or
 `partial`: `tab-busy` (the tab did not return to its shell, so nothing was typed) or `not-resumed` (the agent did

@@ -27,6 +27,7 @@ import {
     restartSession,
 } from "./session-restart";
 import { openSessions, type SessionCreatedRecord, SessionNameBusyError, type SessionRecordLine } from "./session-store";
+import { type SessionTerminalDeps, sessionTerminal, tmuxKeyName } from "./session-terminal";
 
 function created(overrides: Partial<SessionCreatedRecord> = {}): SessionCreatedRecord {
     return {
@@ -894,9 +895,15 @@ function restartFake(input: {
     turn?: TurnLookup | null;
     subject?: AdoptedSession | null;
     forbidIrreversible?: boolean;
+    tmuxPanes?: Parameters<typeof fake>[0]["tmuxPanes"];
 }): { io: RestartIO; calls: string[] } {
     const subject = input.subject === undefined ? adoptedClaude() : input.subject;
-    const base = fake({ adoptable: subject, turn: input.turn, forbidIrreversible: input.forbidIrreversible });
+    const base = fake({
+        adoptable: subject,
+        turn: input.turn,
+        forbidIrreversible: input.forbidIrreversible,
+        tmuxPanes: input.tmuxPanes,
+    });
     const next = <T>(list: T[], fallback: T): (() => T) => {
         const left = [...list];
         let last = fallback;
@@ -1010,7 +1017,7 @@ test("a plan says what a restart would do and cost, and changes nothing", async 
     expect(failed.notes.join(" ")).toContain("ended with an error (rate_limit: the 5-hour limit)");
 });
 
-test("a plan refuses what cannot be restarted: an unknown account, no account at all, tmux, no session", async () => {
+test("a plan refuses what cannot be restarted: an unknown account, no account at all, no session", async () => {
     const cases: { label: string; fake: Parameters<typeof restartFake>[0]; account?: string; reason: RestartReason }[] =
         [
             {
@@ -1023,16 +1030,6 @@ test("a plan refuses what cannot be restarted: an unknown account, no account at
                 label: "keychain login, no --account",
                 fake: { running: [true], accounts: [null] },
                 reason: "no-account",
-            },
-            {
-                label: "tmux",
-                fake: {
-                    running: [true],
-                    accounts: ["work"],
-                    subject: { ...adoptedClaude(), tmuxSession: "work-claude" },
-                },
-                account: "side",
-                reason: "tmux",
             },
             {
                 label: "no session",
@@ -1068,6 +1065,45 @@ test("a restart quits the agent, types the harness's resume command for the acco
     });
     expect(acted(calls)).toEqual(["note", "exit /exit", RESUME_SIDE]);
     expect(calls).not.toContain("close-surface S21");
+});
+
+test("a session inside tmux restarts like one in a tab: a ready plan, then the quit, the resume and the account check", async () => {
+    const subject: AdoptedSession = { ...adoptedClaude(), tmuxSession: "work-claude", tmuxPane: "%41", tty: "ttys041" };
+    const planned = restartFake({ running: [true], accounts: ["work"], subject, forbidIrreversible: true });
+
+    expect((await inspectRestart("0199cc33", { account: "side" }, planned.io)).plan).toMatchObject({
+        verdict: "ready",
+        reason: null,
+        fromAccount: "work",
+        account: "side",
+    });
+    expect(acted(planned.calls)).toEqual([]);
+
+    const { io, calls } = restartFake({ running: QUITS_AND_RESUMES, accounts: ["work", "side"], subject });
+    const report = await restartSession("0199cc33", { ...RESTART, account: "side" }, io);
+
+    expect(report).toMatchObject({
+        outcome: "restarted",
+        reason: null,
+        steps: { exitSent: true, agentExited: true, resumeTyped: true, resumed: true },
+    });
+    expect(acted(calls)).toEqual(["note", "exit /exit", RESUME_SIDE]);
+
+    // Its pane left the tmux session since the plan: the quit is refused before the exit, so nothing waits for a resume.
+    const moved = restartFake({
+        running: [true],
+        accounts: ["work"],
+        subject,
+        tmuxPanes: () => ({ ok: true, items: [] }),
+        forbidIrreversible: true,
+    });
+    const refused = await restartSession("0199cc33", { ...RESTART, account: "side" }, moved.io);
+
+    expect({ outcome: refused.outcome, reason: refused.reason }).toEqual({
+        outcome: "refused",
+        reason: "workspace-moved",
+    });
+    expect(acted(moved.calls)).toEqual(["note"]);
 });
 
 test("a warning nobody accepted refuses the restart before anything is sent, also one that showed up since the plan", async () => {
@@ -1229,7 +1265,7 @@ test("--confirm restarts the ready sessions, and one with a warning only when it
         running: [],
         warnings: verdict === "needs-ok" ? ["prompt-drafted"] : [],
         verdict,
-        reason: verdict === "refused" ? "tmux" : null,
+        reason: verdict === "refused" ? "no-account" : null,
         notes: [],
     });
     const plans = [
@@ -1275,4 +1311,94 @@ test("a planned quit note is taken once, within its time", () => {
     expect(takePlannedQuit("claude", id, 2_500)).toBe(false);
     notePlannedQuit("claude", id, 10_000);
     expect(takePlannedQuit("claude", id, 10_000 + PLANNED_QUIT_TTL_MS)).toBe(false);
+});
+
+/** The tmux and cmux ends of a session's terminal, each call written down; the agent's pane is %41 on ttys041. */
+function terminalFake(
+    panes: TmuxPaneInfo[] = [
+        { pane: "%41", session: "work-grok", tty: "/dev/ttys041", sessionCreatedMs: 0, visible: true },
+    ]
+) {
+    const calls: string[] = [];
+    const deps: SessionTerminalDeps = {
+        runCmux: async (args) => {
+            calls.push(`cmux ${args.join(" ")}`);
+            return { code: 0, stdout: "cmux screen", stderr: "" };
+        },
+        tmuxPanes: async () => ({ ok: true, items: panes }),
+        tmuxCapture: async (target, lines) => {
+            calls.push(`capture ${target} ${lines}`);
+            return { ok: true, text: "pane screen" };
+        },
+        tmuxSend: async (target, keys) => {
+            calls.push(`tmux ${target} ${keys.join(" ")}`);
+            return { ok: true };
+        },
+        sleep: async (ms) => {
+            calls.push(`sleep ${ms}`);
+        },
+    };
+
+    return { deps, calls };
+}
+
+test("a session inside tmux is read and typed into through its own pane, never through the tab that shows tmux", async () => {
+    const tmux = terminalFake();
+    const pane = sessionTerminal(adoptedTmux(), tmux.deps);
+
+    expect(await pane.read(80)).toBe("pane screen");
+    await pane.write({ keys: [{ text: "cd -- '/repo/app' && tools grok start side" }, "enter"] });
+    await pane.write({ keys: ["ctrl+c", "escape"] });
+    expect(tmux.calls).toEqual([
+        "capture %41 80",
+        "tmux %41 -l -- cd -- '/repo/app' && tools grok start side",
+        "sleep 300",
+        "tmux %41 Enter",
+        "tmux %41 C-c",
+        "tmux %41 Escape",
+    ]);
+
+    // The same session outside tmux is read and typed into through its cmux surface, by UUID.
+    const tab = terminalFake();
+    const surface = sessionTerminal(adoptedGrok(), tab.deps);
+
+    expect(await surface.read(30)).toBe("cmux screen");
+    await surface.write({ keys: ["ctrl+c"] });
+    expect(tab.calls).toEqual(["cmux read-screen --surface S21 --lines 30", "cmux send-key --surface S21 ctrl+c"]);
+});
+
+test("a tmux pane that left its session or now runs another terminal is neither read nor typed into", async () => {
+    const elsewhere: TmuxPaneInfo = {
+        pane: "%41",
+        session: "work-grok",
+        tty: "/dev/ttys099",
+        sessionCreatedMs: 0,
+        visible: true,
+    };
+
+    for (const panes of [[], [elsewhere]]) {
+        const moved = terminalFake(panes);
+        const pane = sessionTerminal(adoptedTmux(), moved.deps);
+
+        expect(await pane.read(80)).toBeNull();
+        await expect(pane.write({ keys: [{ text: "cd -- '/repo/app'" }, "enter"] })).rejects.toThrow(
+            "nothing is typed into it"
+        );
+        expect(moved.calls).toEqual([]);
+    }
+
+    // A key tmux has no name for stops the write before anything is typed.
+    const odd = terminalFake();
+
+    await expect(sessionTerminal(adoptedTmux(), odd.deps).write({ keys: [{ text: "half" }, "f13"] })).rejects.toThrow(
+        'the key "f13" has no tmux name'
+    );
+    expect(odd.calls).toEqual([]);
+    expect(["enter", "escape", "ctrl+c", "ctrl-u", "tab"].map(tmuxKeyName)).toEqual([
+        "Enter",
+        "Escape",
+        "C-c",
+        "C-u",
+        "Tab",
+    ]);
 });

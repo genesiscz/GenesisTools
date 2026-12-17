@@ -156,11 +156,12 @@ function sameTty(left: string | null | undefined, right: string | null | undefin
 }
 
 /**
- * Why the agent's tmux pane is no longer the one the exit command may be typed into, or null when it is. The pane
- * must still belong to the session; for an adopted session it must also still run on the tty adoption saw. tmux
- * pane ids are reused after a tmux server restart, and the cmux surface UUID cannot tell (the client surface stays).
+ * Why the agent's tmux pane is no longer the one anything may be typed into (the exit command, a restart's keys), or
+ * null when it is. The pane must still belong to the session; for an adopted session it must also still run on the
+ * tty adoption saw. tmux pane ids are reused after a tmux server restart, and the cmux surface UUID cannot tell (the
+ * client surface stays).
  */
-async function tmuxPaneProblem(
+export async function tmuxPaneProblem(
     record: CloseSubject,
     io: Pick<SessionCloseIO, "tmuxPanes">
 ): Promise<{ reason: CloseReason; note: string } | null> {
@@ -183,7 +184,7 @@ async function tmuxPaneProblem(
     if (!pane || ttyMoved) {
         return {
             reason: "workspace-moved",
-            note: `tmux pane ${record.tmuxPane} is ${pane ? "now another terminal" : "no longer in"} ${record.tmuxSession}, so the exit command has no safe target`,
+            note: `tmux pane ${record.tmuxPane} is ${pane ? "now another terminal" : "no longer in"} ${record.tmuxSession}, so nothing is typed into it`,
         };
     }
 
@@ -195,7 +196,7 @@ async function tmuxPaneProblem(
  * recorded to compare). A tmux server restart can bring back a session with the same name and pane id; its
  * creation time differs. That is proof of another session, never a judgement call, so `--force` never skips it.
  */
-async function tmuxGenerationProblem(
+export async function tmuxGenerationProblem(
     record: CloseSubject,
     io: Pick<SessionCloseIO, "tmuxPanes">
 ): Promise<{ reason: CloseReason; note: string } | null> {

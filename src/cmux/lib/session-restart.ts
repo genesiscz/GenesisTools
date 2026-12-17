@@ -12,7 +12,6 @@ import {
 
 export type RestartReason =
     | CloseReason
-    | "tmux"
     | "no-account"
     | "draft-present"
     | "dialog-open"
@@ -90,7 +89,10 @@ export interface RestartOptions {
     resumeMs: number;
 }
 
-/** What a restart needs beyond a close: the tab stays, so it is read, typed into and checked. */
+/**
+ * What a restart needs beyond a close: the tab stays, so it is read, typed into and checked. Inside tmux that is the
+ * agent's own pane, never the pane the tab shows now.
+ */
 export interface RestartIO extends SessionCloseIO {
     /** The configured account of this agent that `requested` names (its id, its name, or a unique part); throws when none or several do. */
     accountNamed(agent: AdoptedSession["agent"], requested: string): Promise<string>;
@@ -179,13 +181,6 @@ export async function inspectRestart(
     }
 
     plan.title = await io.sessionTitle(subject);
-
-    if (subject.tmuxSession) {
-        return refuse(
-            "tmux",
-            `${subject.surface} shows tmux session ${subject.tmuxSession}; a session inside tmux is not restarted`
-        );
-    }
 
     plan.fromAccount = await io.liveAccount(subject);
 
