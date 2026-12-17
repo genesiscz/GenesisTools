@@ -24,6 +24,7 @@ import {
     readTranscript,
     seatUsage,
     signOff,
+    waitSeconds,
 } from "./arena";
 
 const SCRIPT = join(import.meta.dir, "arena.ts");
@@ -665,6 +666,14 @@ describe("pendingPeers", () => {
             { seat: 2, has: "blind-done" },
             { seat: 3, has: undefined },
         ]);
+    });
+});
+
+describe("waitSeconds", () => {
+    test("a --max above the 170 s foreground budget is cut to it, a shorter one is kept", () => {
+        expect(waitSeconds(240)).toBe(170);
+        expect(waitSeconds(170)).toBe(170);
+        expect(waitSeconds(30)).toBe(30);
     });
 });
 
