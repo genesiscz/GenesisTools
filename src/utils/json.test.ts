@@ -201,6 +201,20 @@ describe("json spans", () => {
         expect(jsonStringPrefix({ bytes: Buffer.from("[1]"), span: { start: 0, end: 3 }, maxBytes: 1 })).toBeNull();
     });
 
+    it("a cut never keeps one half of a character written as two escapes", () => {
+        const bytes = Buffer.from('"ab\\ud83d\\ude00cd"');
+        for (let maxBytes = 0; maxBytes < bytes.length - 2; maxBytes += 1) {
+            const cut = jsonStringPrefix({ bytes, span: { start: 0, end: bytes.length }, maxBytes });
+            const value = String(SafeJSON.parse(cut?.toString() ?? "", { strict: true }));
+            const lone = [...value].some((char) => {
+                const code = char.codePointAt(0) ?? 0;
+                return code >= 0xd800 && code <= 0xdfff;
+            });
+            expect(lone).toBe(false);
+            expect("ab😀cd".startsWith(value.slice(0, -1))).toBe(true);
+        }
+    });
+
     const text = `{"a": "q\\"}{[", "b":[1, {"c":"\\\\"}, true], "d" : null}`;
     const bytes = Buffer.from(text);
 

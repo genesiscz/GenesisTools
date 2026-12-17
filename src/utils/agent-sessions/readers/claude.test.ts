@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { isObject } from "@genesiscz/utils/object";
 import { claudeHistoryReader, grokHistoryReader } from "../compact-readers";
 import { searchHistorySource } from "../search-source";
 import type { NativeSessionSource } from "../types";
@@ -31,6 +32,7 @@ import { claudeSessionHolders, isClaudeLaunchProcess } from "./claude-peer";
 import { claudeLastPromptIn } from "./claude-prompt";
 import { claudeResumeModel } from "./claude-tail-usage";
 import { appendClaudeTitle, lastClaudeAiTitleIn, lastClaudeTitleIn } from "./claude-title";
+import { claudeWindowRow } from "./claude-window-row";
 import { CLAUDE_LAST_PROMPT, writeTranscript } from "./fixtures/last-prompt";
 import { SESSION_MODEL_FIRST_TAIL_BYTES, SESSION_MODEL_TAIL_BYTES } from "./session-model";
 import {
@@ -1393,4 +1395,25 @@ test("lastPrompt reads a longer tail while the prompt is missing, and logs the c
     } finally {
         debug.mockRestore();
     }
+});
+
+test("a window row of many short blocks keeps its usage, and a cut row that does not parse is skipped", () => {
+    const blocks = Array.from({ length: 70 }, (_, i) => ({ type: "text", text: `${i} ${"w".repeat(1000)}` }));
+    const row = {
+        type: "assistant",
+        uuid: "u-1",
+        timestamp: "2026-12-01T10:00:00.000Z",
+        message: { id: "msg_1", role: "assistant", content: blocks, usage: { input_tokens: 3, output_tokens: 9 } },
+    };
+    const line = Buffer.from(SafeJSON.stringify(row, { strict: true }));
+    expect(line.length).toBeGreaterThan(64 * 1024);
+    const slim = claudeWindowRow(line);
+    expect(slim?.message).toMatchObject({ id: "msg_1", usage: { input_tokens: 3, output_tokens: 9 } });
+    const message = slim?.message;
+    const content = isObject(message) && Array.isArray(message.content) ? message.content : [];
+    expect(content).toHaveLength(70);
+    expect(content[0]).toMatchObject({ type: "text", text: expect.stringMatching(/…$/) });
+
+    const broken = Buffer.from(`{"type":"assistant","padding":"${"x".repeat(70 * 1024)}","broken":tru}`);
+    expect(claudeWindowRow(broken)).toBeNull();
 });

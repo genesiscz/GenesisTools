@@ -262,7 +262,22 @@ export function jsonStringPrefix({
         cut -= 1;
     }
 
+    // A character outside the BMP may be written as two escapes, "\ud83d\ude00": never keep its first half alone.
+    if (isHighSurrogateEscape(bytes, cut - 6, span.start)) {
+        cut -= 6;
+    }
+
     return Buffer.concat([bytes.subarray(span.start, cut), ELLIPSIS_QUOTE]);
+}
+
+/** Whether the six bytes at `at` are an escape `\uD800` to `\uDBFF` that starts outside another escape. */
+function isHighSurrogateEscape(bytes: Buffer, at: number, floor: number): boolean {
+    if (at <= floor || bytes[at] !== BACKSLASH || bytes[at + 1] !== 117 || !outsideEscape(bytes, at, floor)) {
+        return false;
+    }
+
+    const code = Number.parseInt(bytes.toString("latin1", at + 2, at + 6), 16);
+    return code >= 0xd800 && code <= 0xdbff;
 }
 
 /** Whether the byte at `at` starts outside an escape: an even run of backslashes stands before it. */

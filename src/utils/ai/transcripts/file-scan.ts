@@ -495,8 +495,9 @@ export function readTaskNotifications(path: string): Map<string, TaskNotificatio
                 const toolUseId = /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(body)?.[1];
                 // Kept in the scan cache for every parent transcript. A regex capture points into its 1,500-byte
                 // window, so 24,882 kept notifications held 44 MB of windows alive (heap snapshot, 2026-12-09).
-                notifications.set(taskId, {
-                    taskId: detachedCopy(taskId),
+                const id = detachedCopy(taskId);
+                notifications.set(id, {
+                    taskId: id,
                     toolUseId: toolUseId === undefined ? null : detachedCopy(toolUseId),
                     status: detachedCopy(status),
                 });
