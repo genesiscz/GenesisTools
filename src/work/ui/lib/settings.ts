@@ -12,6 +12,7 @@ import { BLOCK_IDS, BLOCKS_DEFAULT } from "@app/work/ui/features/blocks/ids";
 import { WORKLOAD_VIEWS } from "@app/work/ui/features/views/workload-model";
 import { callWorkLoose, isMissingMethod, unwrapWork } from "@app/work/ui/lib/api";
 import { CALENDAR_DAY_KINDS, CALENDAR_LIST_SORTS, calendarDayKind } from "@app/work/ui/lib/calendar";
+import { connect, WORK_CLIENT_MODE } from "@app/work/ui/lib/connection";
 import { LABEL_FILLS } from "@app/work/ui/lib/labels";
 import { followOtherTabs } from "@app/work/ui/lib/other-tabs";
 import { WORK_VIEWS } from "@app/work/ui/lib/search";
@@ -32,6 +33,8 @@ export type ChildLevels = (typeof CHILD_LEVELS)[number];
 export const PATH_LINK_CHOICES = ["default", ...PATH_OPENER_IDS] as const;
 export type PathLinkChoice = (typeof PATH_LINK_CHOICES)[number];
 const pathLinkChoice = z.catch(z.enum(PATH_LINK_CHOICES), "default");
+/** When an item's outside details (the tracker's copy of a paired item) load: on a click, or when the item opens. */
+export const PAIRING_OUTSIDE_LOADS = ["click", "open"] as const;
 const PATH_LINK_DEFAULTS: Record<PathKind, PathLinkChoice> = {
     note: "default",
     code: "default",
@@ -326,6 +329,8 @@ const settingsShape = {
         }),
         { sessionHours: 24, workersShow: "all" }
     ),
+    /** The outside details of a paired item (its tracker's copy): read on a click, or as soon as the item opens. */
+    pairings: z.catch(z.object({ outside: z.catch(z.enum(PAIRING_OUTSIDE_LOADS), "click") }), { outside: "click" }),
 };
 
 const settingsSchema = z.object(settingsShape);
@@ -390,6 +395,8 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
         "Where the two columns of an item on its own page and in the dialog meet, as the grip between them left it; the side column is 20rem before the first drag.",
     links: "The app that opens a path of this Mac from a link in a text, an attachment or a field: one choice for notes, source files, folders and other files. Default takes the server's choice.",
     people: "Which agent sessions the person pickers offer (the ones active in the last hours, live ones first), and what the Workers page opens with.",
+    pairings:
+        "When an open item reads its tracker's copy (the outside details): on a click, or as soon as the item opens. Each read asks the tracker.",
 };
 
 export function parseSettings(raw: unknown): WebSettings {
@@ -440,10 +447,60 @@ export function parseSettingsDoc(raw: unknown): WebSettingsDoc {
     };
 }
 
-/** The settings of one project: the global ones with its overrides on top. */
-export function settingsFor(doc: WebSettingsDoc, project?: string): WebSettings {
-    const overrides = project === undefined ? undefined : doc.projects[project];
-    return overrides === undefined ? doc.global : { ...doc.global, ...overrides };
+/**
+ * The saved shape of a person's own settings under "web.settings" (`myGet`/`mySet`, a store with people). It holds
+ * overrides only: a key the person never set falls through to the store's settings.
+ */
+export interface MineSettingsDoc {
+    v: 1;
+    global: Partial<WebSettings>;
+    projects: Record<string, Partial<WebSettings>>;
+}
+
+/** The two documents the settings of a page come from; `mine` is null in a store without people. */
+export interface SettingsDocs {
+    store: WebSettingsDoc;
+    mine: MineSettingsDoc | null;
+}
+
+/** Reads a person's document; a flat object counts as the person's global overrides. */
+export function parseMineDoc(raw: unknown): MineSettingsDoc {
+    if (typeof raw !== "object" || raw === null) {
+        return { v: 1, global: {}, projects: {} };
+    }
+
+    if (!("global" in raw)) {
+        return { v: 1, global: cleanOverrides(raw), projects: {} };
+    }
+
+    const projects = "projects" in raw && typeof raw.projects === "object" && raw.projects !== null ? raw.projects : {};
+
+    return {
+        v: 1,
+        global: cleanOverrides(raw.global),
+        projects: Object.fromEntries(Object.entries(projects).map(([name, value]) => [name, cleanOverrides(value)])),
+    };
+}
+
+function isSettingsDocs(docs: SettingsDocs | WebSettingsDoc): docs is SettingsDocs {
+    return "store" in docs;
+}
+
+/**
+ * The settings of one project, in four layers, each key of a later layer over the earlier ones: the store's global
+ * settings, the store's part for the project, the person's global settings, the person's part for the project. With
+ * `mine: null` (or a bare store document, the form of the callers written before people) it is the store alone.
+ */
+export function settingsFor(docs: SettingsDocs | WebSettingsDoc, project?: string): WebSettings {
+    const { store, mine } = isSettingsDocs(docs) ? docs : { store: docs, mine: null };
+    const storeProject = project === undefined ? undefined : store.projects[project];
+    const mineProject = project === undefined ? undefined : mine?.projects[project];
+
+    if (storeProject === undefined && mine === null) {
+        return store.global;
+    }
+
+    return { ...store.global, ...storeProject, ...mine?.global, ...mineProject };
 }
 
 export type SettingsScope = "global" | "project";
@@ -470,6 +527,8 @@ type CallLoose = (method: string, params: Record<string, unknown>) => Promise<Re
 
 export interface WorkSettingsState {
     doc: WebSettingsDoc;
+    /** The signed-in person's own settings (read-only here); null in a store without people and until read. */
+    mine: MineSettingsDoc | null;
     /** "local" until the server answered, and for good when it has no uiGet method. */
     source: "local" | "server";
 }
@@ -512,9 +571,11 @@ function readLocal(storage: SettingsStorage): WebSettingsDoc {
 export function createWorkSettingsStore(options: {
     call: CallLoose;
     storage: SettingsStorage;
-    onChange?: (doc: WebSettingsDoc) => void;
+    onChange?: (docs: SettingsDocs) => void;
+    /** True when the server has people, so `myGet` can answer; absent: never ask (the loopback dashboard). */
+    hasPeople?: () => Promise<boolean>;
 }): WorkSettingsStore {
-    let state: WorkSettingsState = { doc: readLocal(options.storage), source: "local" };
+    let state: WorkSettingsState = { doc: readLocal(options.storage), mine: null, source: "local" };
     /** The server's revision of "web.settings"; undefined while the server has none. */
     let rev: number | undefined;
     let started: Promise<void> | undefined;
@@ -523,7 +584,7 @@ export function createWorkSettingsStore(options: {
 
     const set = (next: WorkSettingsState): void => {
         state = next;
-        options.onChange?.(next.doc);
+        options.onChange?.({ store: next.doc, mine: next.mine });
 
         for (const listener of listeners) {
             listener();
@@ -556,6 +617,23 @@ export function createWorkSettingsStore(options: {
         return found ? { doc: parseSettingsDoc(found.value), rev: found.rev } : {};
     };
 
+    /** The person's own document; null when the server has no people or does not answer for them. */
+    const readMine = async (): Promise<MineSettingsDoc | null> => {
+        if (options.hasPeople === undefined || !(await options.hasPeople())) {
+            return null;
+        }
+
+        const reply = await options.call("myGet", { keys: [WEB_SETTINGS_KEY] });
+
+        if (!reply.ok) {
+            console.debug("[work] the person's own settings were not read", reply.diagnostics);
+            return null;
+        }
+
+        const found = uiGetReply.parse(reply.data).values[WEB_SETTINGS_KEY];
+        return parseMineDoc(found?.value);
+    };
+
     const writeServer = async (
         doc: WebSettingsDoc,
         patch: Partial<WebSettings>,
@@ -586,15 +664,25 @@ export function createWorkSettingsStore(options: {
             return () => listeners.delete(listener);
         },
         start() {
-            started ??= readServer().then(
-                (server) => {
+            started ??= Promise.all([
+                readServer(),
+                readMine().catch((error: unknown) => {
+                    console.debug("[work] the person's own settings could not be read", error);
+                    return null;
+                }),
+            ]).then(
+                ([server, mineDoc]) => {
                     if (server === undefined) {
+                        if (mineDoc !== null) {
+                            set({ ...state, mine: mineDoc });
+                        }
+
                         return;
                     }
 
                     rev = server.rev;
                     // An empty server keeps this browser's values; the first write copies them up.
-                    set({ doc: server.doc ?? state.doc, source: "server" });
+                    set({ doc: server.doc ?? state.doc, mine: mineDoc, source: "server" });
 
                     if (server.doc !== undefined) {
                         keepLocal(server.doc);
@@ -641,12 +729,12 @@ const browserStorage: SettingsStorage = {
     },
 };
 
-function applyDocument(doc: WebSettingsDoc, project?: string): void {
+function applyDocument(docs: SettingsDocs, project?: string): void {
     if (typeof document === "undefined") {
         return;
     }
 
-    const settings = settingsFor(doc, project);
+    const settings = settingsFor(docs, project);
     document.documentElement.dataset.look = settings.look;
     document.documentElement.dataset.density = settings.density;
 }
@@ -688,7 +776,8 @@ export function workSettingsStore(): WorkSettingsStore {
     const store = createWorkSettingsStore({
         call: (method, params) => callWorkLoose(method, params),
         storage: browserStorage,
-        onChange: (doc) => applyDocument(doc),
+        onChange: (docs) => applyDocument(docs),
+        hasPeople: async () => import.meta.env.MODE === WORK_CLIENT_MODE && (await connect()).entry === "people",
     });
     shared = store;
 
@@ -722,7 +811,7 @@ export function useWorkSettings(project?: string): WorkSettingsHandle {
     }, [store]);
 
     return useMemo(() => {
-        const settings = settingsFor(state.doc, project);
+        const settings = settingsFor({ store: state.doc, mine: state.mine }, project);
         const write: SettingsWriter = (patch, scope = "global") => void store.update(patch, scope, project);
         return Object.assign([settings, write] as [WebSettings, SettingsWriter], {
             settings,
