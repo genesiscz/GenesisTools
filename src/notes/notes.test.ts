@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { encodeWire, wireBytes, wireVarint } from "@genesiscz/utils/protobuf/wire";
+import { parseDateOption } from "./lib/dates";
 import { parseNoteBody } from "./lib/note-body";
 import { NoteStore } from "./lib/note-store";
 import { readNote } from "./lib/read-note";
@@ -113,6 +114,21 @@ describe("parseNoteBody", () => {
 
         expect(body.text).toBe(`\u{1F600}a\n${FFFC}z`);
         expect(body.runs).toEqual([{ offset: 4, identifier: "x", typeUti: "public.jpeg" }]);
+    });
+});
+
+describe("parseDateOption", () => {
+    test("a date-only value is local midnight", () => {
+        const date = parseDateOption("2026-02-28");
+
+        expect([date.getFullYear(), date.getMonth(), date.getDate(), date.getHours()]).toEqual([2026, 1, 28, 0]);
+    });
+
+    test("a day the month does not have is refused, with or without a time", () => {
+        expect(() => parseDateOption("2026-02-30")).toThrow("not a calendar date");
+        expect(() => parseDateOption("2026-02-30T10:00")).toThrow("not a calendar date");
+        expect(() => parseDateOption("2026-13-01")).toThrow("not a calendar date");
+        expect(parseDateOption("2028-02-29").getDate()).toBe(29);
     });
 });
 
