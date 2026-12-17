@@ -104,6 +104,30 @@ export class CorroboratedAttribution extends GuardedAttribution {
                 ...item,
                 evidence: { ...facts, recordingClip: sha256Json([clip.group, clip.digest, speakers.key(row.index)]) },
             };
+        } else if (
+            !item.speaker &&
+            heard &&
+            lines.length > 1 &&
+            lines.some((line) => {
+                const h = heard.get(line.index);
+                return h?.side === "mic" && h.verified && h.kind === "single" && h.group;
+            })
+        ) {
+            const observations = lines.map((line) => {
+                const h = heard.get(line.index);
+                return [
+                    line.index,
+                    line.startSec,
+                    line.endSec,
+                    line.text,
+                    speakers.key(line.index),
+                    h?.group,
+                    h?.kind,
+                    h?.digest,
+                    h?.verified,
+                ];
+            });
+            item = { ...item, evidence: { ...facts, recordingClip: sha256Json(observations) } };
         } else if (previous !== undefined) {
             item = { ...item, evidence: facts };
         }

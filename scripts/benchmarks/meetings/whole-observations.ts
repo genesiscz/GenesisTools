@@ -107,7 +107,9 @@ export async function observeSpeakers({
     const open = pending.filter((item) => item.kind === "question");
     const hearingAt = new Map(hearings?.map((row) => [row.index, row]));
     const reviews = open.map(reviewEvidenceOf);
-    const related = new Set(reviews.flatMap((review) => review?.voice?.related.map((row) => row.targetId) ?? []));
+    const related = new Set(
+        reviews.flatMap((review) => review?.voice?.related.map((row) => `${row.targetId}/${row.index}`) ?? [])
+    );
     const owners = Map.groupBy(
         open.flatMap((q, i) =>
             q.decides.map((id) => ({ id, i, material: reviewEvidenceOf(q)?.consequential === true }))
@@ -137,7 +139,7 @@ export async function observeSpeakers({
             assigned: row.disposition === "supported" ? slot(row.name) : null,
             requested: requests.length > 0,
             trace: {
-                represented: active.some((r) => related.has(r.id)),
+                represented: active.some((r) => related.has(`${r.id}/${index}`)),
                 playedByRequest: requests.some(({ i }) => {
                     const span = open[i]!.clip ?? open[i]!;
                     return (
