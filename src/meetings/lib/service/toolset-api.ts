@@ -559,9 +559,9 @@ export const locate = defineMethod({
     params: ref,
     positional: ["ref"],
     result: z.unknown(),
-    resultName: "{ store, setting? } | null",
+    resultName: "{ store, setting? } | { stopped: { folders, roots } } | null",
     effect: "read",
-    doc: `Which meetings store holds this exact id: this one (no setting), the ordinary home or an agent scratch home (setting names the GENESIS_TOOLS_HOME to use), or null. A missing meeting never searches the other stores by itself. CLI: ${toolCommand("meetings", "locate")} <id>.`,
+    doc: `Which meetings store holds this exact id: this one (no setting), the ordinary home or an agent scratch home (setting names the GENESIS_TOOLS_HOME to use). { stopped } means the scratch scan stopped at its folder bound before it found the id, so a store past it can still hold it: run it again with GENESIS_TOOLS_AGENT_SCRATCH_ROOT set to a smaller folder. null means no store holds it. A missing meeting never searches the other stores by itself. CLI: ${toolCommand("meetings", "locate")} <id>.`,
 });
 export const overview = defineMethod({
     name: "overview",
