@@ -913,6 +913,7 @@ export interface SuggestInputs {
     /** Measurements shared with the sampled questions of the same run, on the source labels. */
     measuredLines?: LineEvidence[];
     hearings?: readonly Hearing[];
+    speakerCues?: readonly import("./engine/context/ScreenActivity").ScreenSpeakerCue[];
     /** The microphone channel's share of the audio energy over a time range (R2.1), when the audio is at hand. */
     energyMicShare?: (fromSec: number, toSec: number) => number | undefined;
     voice?: LineVoice[];
@@ -1169,7 +1170,7 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
     });
     const activity =
         assignment.activity && options.hearings
-            ? new assignment.activity(record, speakers, options.hearings)
+            ? new assignment.activity(record, speakers, options.hearings, options.speakerCues)
             : undefined;
     if (needsSpeakers && initialStats) {
         using _speakers = prof.section("rule.speakers");

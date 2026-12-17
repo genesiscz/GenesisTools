@@ -245,6 +245,14 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         }
         const previous = review ? readReceipt(join(directory, `${parentKey}.json`)) : receipt;
         const pending = previous?.state;
+        const contextResult = await loadMeetingContext({
+            mode: engine.mode.parts.observe,
+            store,
+            record: automaticCorrectionRecord(record).record,
+            meeting: source.meeting,
+            config: source.config,
+            transcriptZeroMs: (await source.opened.timeline()).zeroMs,
+        });
         let changes: SuggestChanges;
         let warnings: string[];
         if (pending?.kind === "review") {
@@ -262,6 +270,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
                 record,
                 opened: source.opened,
                 capture: context.capture,
+                meetingContext: contextResult,
                 signal,
                 engine,
                 rules: [...SUGGEST_RULES],
@@ -335,14 +344,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             format: "json",
             flags: { withSuggested: false },
         });
-        const contextResult = await loadMeetingContext({
-            mode: engine.mode.parts.observe,
-            store,
-            record: corrections.record,
-            meeting: source.meeting,
-            config: source.config,
-            transcriptZeroMs: (await source.opened.timeline()).zeroMs,
-        });
+
         // Screen text is a lead only. Do not copy it into a claim, user
         // instruction or the glossary without an addressed human decision.
         const terms = engine.terms.select(contextResult);

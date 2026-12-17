@@ -31,6 +31,7 @@ const maxSec = 10800;
 export interface RecordingReport {
     detector: string;
     sampler: string;
+    screen?: { frames: number; cues: number; bounded: number; status: string };
     tracks: Array<{ side: Seat; revision: string; seconds: number; clamped: number; verified: boolean }>;
     unavailable: string[];
     hearings: Hearing[];

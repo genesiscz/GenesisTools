@@ -726,6 +726,16 @@ test("automatic recognizes current call activity without a recorder account and 
         hearings: inputs.hearings!.map((row) => ({ ...row, verified: false })),
     });
     expect(read(unverified)[0]?.band).not.toBe("applied");
+    const caption = {
+        index: 0,
+        person: rival,
+        bounded: true,
+        observationGroup: "meeting-ui:test",
+        frames: "c".repeat(64),
+    };
+    expect(read(plan("automatic", { ...inputs, speakerCues: [caption] }))[0]?.band).not.toBe("applied");
+    expect(read(plan("automatic", { ...inputs, speakerCues: [{ ...caption, bounded: false }] }))[0]).toEqual(rows[0]);
+    expect(read(plan("automatic", { ...inputs, speakerCues: [{ ...caption, person }] }))[0]).toEqual(rows[0]);
     const withdrawn = plan("automatic", { ...inputs, record: proposed, hearings: [] });
     expect(read(withdrawn)[0]?.band).not.toBe("applied");
     const restored = plan("automatic", { ...inputs, record: withdrawn });
