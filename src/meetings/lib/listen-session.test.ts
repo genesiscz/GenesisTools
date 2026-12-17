@@ -464,6 +464,71 @@ describe("optional review policy", () => {
         expect(read(fx.read())).toEqual(before);
     });
 
+    test("focusing a continuing call on a commitment restores its own attendees, including after reload", async () => {
+        const { LineSpeakers } = await import("./speaker-evidence");
+        const { ConsequentialReview } = await import("./engine/review/ConsequentialReview");
+        const { groupSpeakerQuestions, refreshSpeakerQuestions } = await import("./questions");
+        const { ProposalReconciler } = await import("./engine/evidence/ProposalReconciler");
+        const names = ["Alice Example", "Bob Example"];
+        const { meeting } = await fixture([
+            speaker("i1", 0, names[0]!, { toSec: 8, evidence: { reviewOnly: true, endSec: 12 } }),
+        ]);
+        meeting.participants = names.map((name) => ({ name, from: ["user"] }));
+        const lines = ["I will check the balance.", "I will call the team."].map((text, index) => ({
+            text,
+            label: "Host channel",
+            index,
+            startSec: index * 8,
+            endSec: index * 8 + 4,
+            speaking: {},
+            micShare: 0,
+            energyMic: 0.01,
+        }));
+        const transcript = lines.map(({ text, label, startSec, endSec }) => ({
+            speaker: label,
+            startSec,
+            endSec,
+            text,
+        }));
+        const presence = names.map((name, i) => ({ name, fromSec: 0, toSec: i === 0 ? 12 : 5 }));
+        const speakers = new LineSpeakers({
+            record: meeting,
+            lines,
+            presence,
+            meeting: {
+                title: "Example",
+                start: now,
+                sourceMeetingId: "test",
+                speakers: [],
+                folders: [],
+                participants: meeting.participants,
+                transcript,
+            },
+        });
+        const context = { transcript, materialReview: true, listenBelow: 0.6, points: [], speakers, presence };
+        const proposals = new ProposalReconciler(meeting.items, now);
+        const voiceQuestions = groupSpeakerQuestions(proposals.taken, new Set(), context);
+        expect(voiceQuestions[0]?.choices).toEqual(names.slice(0, 1));
+        new ConsequentialReview().schedule({
+            context,
+            voiceQuestions,
+            candidates: [],
+            taken: proposals.taken,
+            budget: 0,
+            words: () => [],
+            ask: (q, focus) => proposals.ask(q, focus),
+        });
+        proposals.finish();
+        const choices = (record: MeetingRecord) =>
+            openQuestions(record)
+                .sort((a, b) => a.fromSec - b.fromSec)
+                .map((q) => q.choices);
+        expect(choices(meeting)).toEqual([names, names.slice(0, 1)]);
+        const reloaded = structuredClone(meeting);
+        refreshSpeakerQuestions(reloaded.items, context);
+        expect(choices(reloaded)).toEqual(choices(meeting));
+    });
+
     test("a broad rule cannot turn one answer into a confirmation of unplayed speech", async () => {
         const { MeetingEngine } = await import("./engine/MeetingEngine");
         const { applySuggestionChanges } = await import("./suggest");
