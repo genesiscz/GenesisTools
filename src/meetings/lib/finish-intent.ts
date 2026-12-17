@@ -365,6 +365,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         // Use the reader's real speaker thresholds, but never let a proposed
         // replacement, removal or join change the words of a cited passage.
         const applied = correctTranscript({
+            sourceAddresses: true,
             record: {
                 ...corrections.record,
                 items: corrections.record.items.filter(
@@ -408,6 +409,9 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             transcript: { state: "available", sourceId: source.meeting.sourceMeetingId, entries: applied.entries },
         };
         const document = engine.publisher.build(documentInput);
+        if (document.speakerCoverage) {
+            warnings.push(document.speakerCoverage);
+        }
 
         const documentDigest = digest(document.markdown);
         const change = { command: "finish", change: `${label} ${sha256Json([request, documentDigest])}` };

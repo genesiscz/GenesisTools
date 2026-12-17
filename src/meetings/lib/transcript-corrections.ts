@@ -473,6 +473,8 @@ export interface CorrectedTranscript extends Omit<CorrectionsApplied, "named" | 
  * item: applied to its lines, not found, ambiguous (two lines in one second), or shadowed by another item.
  */
 export function correctTranscript(options: {
+    /** Preserve source addresses for citations even if a recording has no voice library. */
+    sourceAddresses?: boolean;
     record: MeetingRecord;
     transcript: TranscriptEntry[];
     config: MeetingsConfig;
@@ -526,7 +528,8 @@ export function correctTranscript(options: {
         entries: corrected.entries.flatMap((rawEntry): TranscriptEntry[] => {
             const sourceIndex = sources.get(rawEntry);
             const entry =
-                sourceIndex !== undefined && record.evidence?.voice?.lines[String(sourceIndex)]
+                sourceIndex !== undefined &&
+                (options.sourceAddresses || record.evidence?.voice?.lines[String(sourceIndex)])
                     ? { ...rawEntry, sourceIndex }
                     : rawEntry;
             const atSec = entry.startSec;

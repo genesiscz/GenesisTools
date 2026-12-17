@@ -71,6 +71,7 @@ export type AutomaticClaim =
 export interface AutomaticPolishResult {
     status: "complete" | "partial";
     markdown: string;
+    speakerCoverage?: string;
     reasons: readonly string[];
     claims: readonly AutomaticClaim[];
 }
@@ -236,11 +237,16 @@ function glossaryClaims(input: AutomaticPolishInput, passages: readonly Automati
 }
 
 function questionCitation(question: QuestionItem, passages: readonly AutomaticPassage[]): AutomaticCitation | null {
-    const matches = passages.filter(
-        ({ citation, text }) =>
+    const focus = question.about === "speaker" ? question.evidence?.transcriptLine : undefined;
+    const matches = passages.filter(({ citation, text }) => {
+        if (typeof focus === "number") {
+            return citation.startSec === question.fromSec && citation.sourceIndex === focus;
+        }
+        return (
             within(citation.startSec, question.fromSec, question.toSec) &&
             (!question.heard || containsTerm(text, question.heard))
-    );
+        );
+    });
     return matches.length === 1 ? matches[0]!.citation : null;
 }
 
@@ -342,13 +348,40 @@ export function validateAutomaticClaims(input: AutomaticPolishInput, claims: rea
     return [...failures, ...[...remaining.keys()].map((key) => `Missing ${key}.`)];
 }
 
+/** Count exactly what reached the document. Source labels and guesses are still unnamed here. */
+function speakerCoverage(input: AutomaticPolishInput, passages: readonly AutomaticPassage[]) {
+    const { transcript } = input;
+    if (transcript.state !== "available" || !passages.length) {
+        return;
+    }
+    let confirmed = 0,
+        automatic = 0,
+        unnamed = 0,
+        unasked = 0;
+    for (const [index, passage] of passages.entries()) {
+        if (passage.owner) {
+            confirmed++;
+        } else if (passage.supported) {
+            automatic++;
+        } else {
+            unnamed++;
+            if (!transcript.entries[index]?.questioned) {
+                unasked++;
+            }
+        }
+    }
+    return `The transcript has ${confirmed} confirmed, ${automatic} automatic and ${unnamed} unnamed ${unnamed === 1 ? "line" : "lines"}, including ${unasked} without a speaker question.`;
+}
+
 /** Authorless local build. Files, provider credentials and executable authored content are outside this operation. */
 export function buildAutomaticPolished(input: AutomaticPolishInput): AutomaticPolishResult {
     const { passages, claims, reasons } = deriveDocument(input);
+    const coverage = speakerCoverage(input, passages);
     return {
+        speakerCoverage: coverage,
         status: reasons.length ? "partial" : "complete",
         reasons,
         claims,
-        markdown: renderAutomaticPolished({ input, passages, claims, reasons }),
+        markdown: renderAutomaticPolished({ input, passages, claims, reasons, coverage }),
     };
 }
