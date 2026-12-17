@@ -890,3 +890,41 @@ test("the placement comparison refuses a silent failure, wrong owner, missing ro
         expect(checkPlacement(expected, { ...expected, ...mutation })).toHaveLength(1);
     }
 });
+
+test("a blind recording audit compares the same intervals and separates mixed, missing and unasked rows", async () => {
+    const { scoreAudit } = await import("../../../scripts/benchmarks/meetings/whole-score");
+    const input = "a".repeat(64);
+    const observations = Array.from({ length: 6 }, (_, index) => ({
+        index,
+        from: index,
+        to: index + 1,
+        band: "supported",
+        requested: false,
+        assigned: 0,
+    }));
+    const audit = ["legacy", "guarded", "automatic", "three-pass"].map((mode) => ({
+        mode,
+        input,
+        rosterSize: 2,
+        observations:
+            mode === "three-pass"
+                ? []
+                : mode === "legacy"
+                  ? observations
+                  : observations.map((row) => ({ ...row, band: "guess", assigned: null })),
+    }));
+    const answers = [0, 1, "multiple", "unclear", "wrong-clip"].map((answer, index) => ({
+        index,
+        from: index,
+        to: index + 1,
+        answer,
+    }));
+    const scored = scoreAudit(audit, { input, answers });
+    expect(scored.results[0]).toMatchObject({ correct: 1, wrong: 2, unscored: 2, unreviewed: 1 });
+    expect(scored.results[2]).toMatchObject({ correct: 0, wrong: 0, withheld: 2, protectedMixed: 1, unreviewed: 1 });
+    expect(scored.results[3]).toMatchObject({ pending: true });
+    expect(() => scoreAudit(audit, { input, answers: [...answers, answers[0]] })).toThrow("duplicate");
+    expect(() => scoreAudit(audit, { input: "b".repeat(64), answers })).toThrow("recording");
+    expect(() => scoreAudit(audit, { input, answers: [{ ...answers[0], to: 0.9 }] })).toThrow("interval");
+    expect(() => scoreAudit(audit, { input, answers: [{ ...answers[0], answer: 2 }] })).toThrow("interval");
+});

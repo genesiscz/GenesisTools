@@ -6,8 +6,10 @@ import { sha256File } from "@genesiscz/utils/fs/hash";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { readEchoCache } from "@genesiscz/utils/meetings/echo";
+import { nameKey } from "@genesiscz/utils/meetings/people";
 import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
+import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { z } from "zod";
 import type { ModeName } from "../../../src/meetings/lib/engine/modes";
 import { finishMeeting } from "../../../src/meetings/lib/finish";
@@ -196,9 +198,41 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     assert.equal(sha256File(path), audio.sha256);
     const open = observed.questions.filter((q) => q.state === "suggested");
     const count = (kind: string) => observed.lines.filter((l) => l.disposition === kind).length;
+    // Roster ordinals stay within this case. No label, excerpt, transcript or
+    // stable cross-meeting identifier crosses the process boundary.
+    const roster = record.participants.map((p) => nameKey(p.name));
+    const requested = new Set(open.flatMap((q) => q.targets));
+    const lines = new TranscriptLines(source.transcript);
+    const asked = saved.items.filter((item) => item.kind === "speaker-range" && requested.has(item.id));
+    const observations =
+        packet === undefined
+            ? observed.lines.map((row, index) => {
+                  const slot = row.disposition === "supported" && row.name ? roster.indexOf(nameKey(row.name)) : -1;
+                  const assigned = slot >= 0 && roster.lastIndexOf(roster[slot]!) === slot ? slot : null;
+                  return {
+                      index,
+                      from: row.from ?? null,
+                      to: row.to ?? lines.span(index)?.toSec ?? null,
+                      band: row.disposition,
+                      assigned,
+                      requested:
+                          row.evidenceRefs.some((id) => requested.has(id)) ||
+                          asked.some(
+                              (item) =>
+                                  item.kind === "speaker-range" &&
+                                  row.from !== undefined &&
+                                  item.label === source.transcript[index]?.speaker &&
+                                  row.from >= item.fromSec &&
+                                  row.from <= item.toSec
+                          ),
+                  };
+              })
+            : [];
     const usage = process.resourceUsage();
     return {
         version: 1,
+        observations,
+        rosterSize: roster.length,
         input,
         mode,
         seconds,
