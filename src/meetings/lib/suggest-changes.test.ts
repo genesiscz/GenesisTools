@@ -630,3 +630,105 @@ test("automatic requests measured recording turns even without a voice library, 
     expect(automatic.warnings.some((w) => w.startsWith("Recording analysis unavailable"))).toBe(true);
     expect(store.read(record.id)).toEqual(record);
 });
+
+test("automatic recognizes current call activity without a recorder account and marks a carried name as a guess", async () => {
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { meetingsConfigSchema } = await import("@genesiscz/utils/meetings/config");
+    const { correctTranscript } = await import("./transcript-corrections");
+    const now = "2026-03-01T10:00:00Z";
+    const person = "Birch Example",
+        rival = "Willow Example";
+    const record = meetingRecordSchema.parse({
+        id: "test",
+        title: "Example",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [person, rival].map((name) => ({ name, from: ["platform-roster"] })),
+    });
+    const measuredLines: LineEvidence[] = [0, 5, 10, 15, 20].map((startSec, index) => ({
+        index,
+        startSec,
+        endSec: startSec + 4,
+        text: "The catalog is on this page.",
+        label: person,
+        speaking: { [person]: 2 },
+        speakingUnknown: index === 1,
+        liveName: index === 2 ? rival : person,
+        energyMic: 0.02,
+        micShare: 0,
+        energyMicRaw: 0.02,
+        ...(index === 4 ? { muted: [person] } : {}),
+    }));
+    const transcript = measuredLines.map((row) => ({
+        speaker: row.label,
+        startSec: row.startSec,
+        endSec: row.endSec,
+        text: row.text,
+    }));
+    const inputs: SuggestInputs = {
+        record,
+        meeting: {
+            sourceMeetingId: "fixture",
+            title: "Call",
+            participants: record.participants,
+            transcript,
+            speakers: [],
+            folders: [],
+            start: now,
+        },
+        measuredLines,
+        rules: ["evidence"],
+        now,
+        dictionary: { abbrExpansion: "every", entries: [] },
+        sourceWords: [],
+        evidence: { segments: [], speaking: [], files: [] },
+        hearings: measuredLines.map((row) => ({
+            index: row.index,
+            fromSec: row.startSec,
+            toSec: row.endSec,
+            group: "a".repeat(64),
+            samples: 48000,
+            seconds: 60,
+            share: 1,
+            digest: String(row.index).repeat(64),
+            kind: row.index === 3 ? "overlap" : "single",
+            verified: true,
+            side: "call",
+        })),
+    };
+    const plan = (mode: "legacy" | "guarded" | "automatic" | "three-pass", data = inputs) => {
+        const proposed = structuredClone(data.record);
+        applySuggestionChanges(proposed, MeetingEngine.named(mode).plan(data));
+        return proposed;
+    };
+    const read = (record: typeof inputs.record) =>
+        correctTranscript({
+            record,
+            transcript,
+            config: meetingsConfigSchema.parse({}),
+            format: "json",
+            withSuggested: true,
+        }).entries;
+    expect(plan("legacy").items).toEqual(plan("guarded").items);
+    const proposed = plan("automatic");
+    const rows = read(proposed);
+    expect(rows[0]).toMatchObject({ speaker: person, band: "applied" });
+    expect(rows.slice(1).every((row) => row.band === "guess" || row.band === "open")).toBe(true);
+    expect(read(plan("three-pass"))).toEqual(rows);
+    const stale = plan("automatic", {
+        ...inputs,
+        record: proposed,
+        measuredLines: measuredLines.map((row) => ({ ...row, speakingUnknown: true })),
+    });
+    expect(read(stale).every((row) => row.band !== "applied")).toBe(true);
+    const unverified = plan("automatic", {
+        ...inputs,
+        hearings: inputs.hearings!.map((row) => ({ ...row, verified: false })),
+    });
+    expect(read(unverified)[0]?.band).not.toBe("applied");
+    const withdrawn = plan("automatic", { ...inputs, record: proposed, hearings: [] });
+    expect(read(withdrawn)[0]?.band).not.toBe("applied");
+    const restored = plan("automatic", { ...inputs, record: withdrawn });
+    expect(read(restored)[0]).toMatchObject({ speaker: person, band: "applied" });
+});

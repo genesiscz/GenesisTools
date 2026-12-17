@@ -256,6 +256,7 @@ const CHANNEL_SHARE = 0.9;
 const EVIDENCE_GAP_SEC = 120;
 
 export interface EvidenceFinding {
+    activity?: "current" | "stale" | "disputed";
     speaker?: string;
     candidates?: string[];
     rules: string[];
@@ -1013,6 +1014,7 @@ export function inSwap(swaps: SwapStretch[], label: string, sec: number): boolea
 
 /** Inputs shared by the pre-departure voice seeds and the final suggestion pass. */
 export interface EvidenceInput {
+    activity?: import("./engine/evidence/CallActivity").CallActivity;
     meeting: SourceMeeting;
     evidence: MeetingEvidence;
     lines: LineEvidence[];
@@ -1443,7 +1445,7 @@ function rangesOf(evidence: EvaluatedEvidence): { items: NewItem[]; swaps: SwapS
             const indicatorIgnored = "indicatorReason" in outcome;
             const eligible = speakers.eligibility.get(line.index)!;
             // A voice finding and a channel finding stay apart, so a range's rules and voice evidence fit every line.
-            const key = `${speakers.key(line.index)}|${finding.elimination ?? false}|${finding.speaker ?? ""}|${(finding.candidates ?? []).join(",")}|${finding.listen ? "listen" : ""}|${finding.rules.includes(MeetingRule.Voice) ? "voice" : ""}|${finding.conflict ? "conflict" : ""}`;
+            const key = `${speakers.key(line.index)}|${finding.activity ?? ""}|${finding.elimination ?? false}|${finding.speaker ?? ""}|${(finding.candidates ?? []).join(",")}|${finding.listen ? "listen" : ""}|${finding.rules.includes(MeetingRule.Voice) ? "voice" : ""}|${finding.conflict ? "conflict" : ""}`;
 
             if (open && open.key === key && line.startSec - open.item.toSec < EVIDENCE_GAP_SEC) {
                 open.item.toSec = line.startSec;
@@ -1481,6 +1483,13 @@ function rangesOf(evidence: EvaluatedEvidence): { items: NewItem[]; swaps: SwapS
                     rules: finding.rules,
                     evidence: {
                         channel: micFinding ? "mic" : "system",
+                        ...(finding.activity
+                            ? {
+                                  callActivity: finding.activity,
+                                  transcriptLine: line.index,
+                                  ...(finding.activity !== "current" ? { reviewOnly: true } : {}),
+                              }
+                            : {}),
                         ...(finding.elimination ? { reviewOnly: true, reason: "mute-elimination" } : {}),
                         ...(eligible.channel.side === "call" &&
                         !finding.speaker &&
@@ -1507,5 +1516,29 @@ function rangesOf(evidence: EvaluatedEvidence): { items: NewItem[]; swaps: SwapS
 
 /** The channel and energy items, and the swapped stretches (R20) that the arrival rule must leave alone too. */
 export function evidenceItems(input: EvidenceInput): { items: NewItem[]; swaps: SwapStretch[] } {
-    return rangesOf(speakerEvidence(input));
+    const evaluated = speakerEvidence(input);
+    const { activity, speakers } = input;
+    if (activity && speakers) {
+        // The channel heuristics need a known recorder. Activity on a verified remote input does not.
+        if (!evaluated.rangeContext) {
+            evaluated.labels = [...Map.groupBy(input.lines, (line) => line.label)].map(([label, rows]) => ({
+                label,
+                outcomes: rows.map((line) => ({ kind: "none", line, reason: "no-finding" }) as const),
+            }));
+            evaluated.rangeContext = { speakers, selfName: "", items: input.items ?? [], samePerson: input.samePerson };
+        }
+        for (const label of evaluated.labels) {
+            label.outcomes = label.outcomes.map((outcome) => {
+                if (outcome.kind === "direct" || (outcome.kind === "none" && outcome.reason !== "no-finding")) {
+                    return outcome;
+                }
+                const prior = outcome.kind === "finding" ? outcome.finding : undefined;
+                const finding = activity.evaluate(outcome.line, prior);
+                return finding && finding !== prior
+                    ? { kind: "finding", finding, line: outcome.line, nearby: [] }
+                    : outcome;
+            });
+        }
+    }
+    return rangesOf(evaluated);
 }

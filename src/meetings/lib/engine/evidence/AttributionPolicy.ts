@@ -13,12 +13,14 @@ export type SpeakerProposal = Extract<NewItem, { kind: "speaker-range" }>;
 export interface AttributionContext {
     speakers: LineSpeakers;
     ties?: ReadonlySet<number>;
+    activity?: import("./CallActivity").CallActivity;
     heard?: ReadonlyMap<number, Hearing>;
     support?: ReadonlyMap<number, RecordingSupport>;
     labels?: ReadonlyMap<number, LineLabel>;
 }
 
 export interface AttributionPolicy {
+    readonly activity?: typeof import("./CallActivity").CallActivity;
     readonly labelMode: AttributionMode;
     readonly addressParts: boolean;
     lines(item: SpeakerProposal, speakers: LineSpeakers): LineEvidence[];
