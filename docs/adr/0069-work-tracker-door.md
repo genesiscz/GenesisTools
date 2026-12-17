@@ -20,7 +20,8 @@ JSON of the tool, and the code that reads an answer is shared. Each way has its 
 (`mcp: { server }`, `api: { baseUrl, token }`), and `transport` names the one in use. A section written before
 (`server`) reads as `mcp.server`, so no file changes and the MCP way stays the default.
 
-The token of the API way is a `SecureRef` into the vault (`work/connectors/<connector>/<host>`), read with a purpose
+The token of the API way is a `SecureRef` into the vault (`work/connectors/<connector>/<host>`, each character of the host
+that a vault path cannot hold written as `_` and two hex digits), read with a purpose
 line when a pass opens the door. `tools work connector api` saves it from standard input or a hidden prompt. It is not
 a method of the table, because a method's parameters reach the day log, the failures log and an agent's transcript.
 The browser's store was ruled out by the owner in the same message, and a sync pass runs with no browser.

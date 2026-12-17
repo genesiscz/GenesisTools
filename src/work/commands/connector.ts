@@ -12,7 +12,13 @@ import { connectorConfigOf } from "@genesiscz/utils/work/connectors/config";
 import { projectRuleLoader } from "@genesiscz/utils/work/rules/load";
 import type { Command } from "commander";
 import { actorHere } from "../adapters/actor";
-import { type ApiDoorSaved, type ConnectorCheck, checkConnector, saveApiDoor } from "../lib/connector-setup";
+import {
+    type ApiDoorSaved,
+    type ConnectorCheck,
+    checkConnector,
+    hasApiToken,
+    saveApiDoor,
+} from "../lib/connector-setup";
 import { cliDoor } from "./emit";
 
 const savedFormatter = defineFormatter<ApiDoorSaved>({
@@ -102,7 +108,8 @@ export function registerConnectorCommand(program: Command): void {
                 return;
             }
 
-            const token = await readToken(saved !== undefined);
+            // Enter keeps a token only when the vault has one for this address; another host has its own.
+            const token = await readToken(await hasApiToken(id, baseUrl));
             emit(
                 await saveApiDoor({
                     connector: id,
