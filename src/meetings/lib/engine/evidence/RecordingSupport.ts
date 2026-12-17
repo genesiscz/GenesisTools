@@ -17,7 +17,7 @@ export interface RecordingSupport {
 }
 
 /** Give independent, non-overlapping passages one vote each. Never infer ownership from a short visit. */
-function persistent(rows: readonly Hearing[]) {
+export function persistent(rows: readonly Hearing[]) {
     let through = -Infinity,
         first = Infinity,
         count = 0;

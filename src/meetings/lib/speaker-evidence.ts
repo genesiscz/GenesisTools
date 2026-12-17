@@ -11,6 +11,8 @@ import type { MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/s
 import type { VoiceMatch } from "@genesiscz/utils/meetings/voice";
 import { type LineEvidence, presentAt, SELF } from "@genesiscz/utils/transcribe/evidence";
 import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
+import { PairedInputs } from "./engine/evidence/PairedInputs";
+import type { Hearing } from "./engine/input/RecordingObservations";
 import type { NewItem } from "./new-item";
 import {
     type Eligibility,
@@ -36,8 +38,10 @@ export class LineSpeakers {
     private readonly deviceAccounts: Set<string>;
     readonly eligibility = new Map<number, Eligibility>();
     readonly assessment: ReturnType<typeof assessIndicator>;
+    readonly paired?: PairedInputs;
 
     constructor(options: {
+        hearings?: readonly Hearing[];
         devices?: readonly RoomDevice[];
         lines: LineEvidence[];
         record: MeetingRecord;
@@ -53,6 +57,9 @@ export class LineSpeakers {
             selfName: selfName ?? "",
             roomPeople: wholeMeetingRoomPeople(record.seats),
         });
+        if (options.hearings && !selfName && !this.deviceAccounts.size) {
+            this.paired = new PairedInputs(record, lines, options.hearings, this.assessment.ignored);
+        }
         const selfStays = presence?.map((stay) => (stay.self && selfName ? { ...stay, name: selfName } : stay));
         const transcriptLabels = new Set(lines.map((line) => line.label));
         // One candidate per person: the roster account of the recording user and the name the source's own label gives
@@ -100,7 +107,12 @@ export class LineSpeakers {
     private resolve(line: LineEvidence): Eligibility {
         return speakersFor(
             { index: line.index, fromSec: line.startSec, toSec: line.endSec },
-            { ...line, ...this.facts, ignoredIndicator: this.assessment.ignored.has(line.index) }
+            {
+                ...line,
+                ...this.facts,
+                localActivity: this.paired?.localAt(line.index),
+                ignoredIndicator: this.assessment.ignored.has(line.index),
+            }
         );
     }
 
@@ -256,7 +268,7 @@ const CHANNEL_SHARE = 0.9;
 const EVIDENCE_GAP_SEC = 120;
 
 export interface EvidenceFinding {
-    activity?: "current" | "stale" | "disputed";
+    activity?: "current" | "paired" | "stale" | "disputed";
     screen?: string;
     screenConflict?: boolean;
     speaker?: string;
@@ -1491,7 +1503,9 @@ function rangesOf(evidence: EvaluatedEvidence): { items: NewItem[]; swaps: SwapS
                             ? {
                                   callActivity: finding.activity,
                                   transcriptLine: line.index,
-                                  ...(finding.activity !== "current" ? { reviewOnly: true } : {}),
+                                  ...(finding.activity !== "current" && finding.activity !== "paired"
+                                      ? { reviewOnly: true }
+                                      : {}),
                               }
                             : {}),
                         ...(finding.elimination ? { reviewOnly: true, reason: "mute-elimination" } : {}),

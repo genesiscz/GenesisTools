@@ -33,6 +33,28 @@ export class CallActivity {
 
     evaluate(line: LineEvidence, earlier?: EvidenceFinding): EvidenceFinding | undefined {
         const eligible = this.speakers.eligibility.get(line.index);
+        const local = this.speakers.paired?.localAt(line.index);
+        if (
+            local &&
+            eligible?.channel.side === "mic" &&
+            !earlier &&
+            !this.device(local) &&
+            eligible.choices.length === 1 &&
+            sameName(eligible.choices[0]!, local) &&
+            (!line.liveName || sameName(local, line.liveName)) &&
+            !this.people.some((person) => sameName(person, line.label) && !sameName(person, local)) &&
+            (!line.voice?.person || sameName(line.voice.person, local))
+        ) {
+            const caption = this.cues.get(line.index);
+            if (!caption?.bounded || sameName(local, caption.person)) {
+                return {
+                    speaker: local,
+                    confidence: 0.8,
+                    activity: "paired",
+                    rules: [MeetingRule.Channel, MeetingRule.Energy, MeetingRule.SpeakingIndicator],
+                };
+            }
+        }
         if (
             eligible?.channel.side !== "call" ||
             earlier?.conflict ||

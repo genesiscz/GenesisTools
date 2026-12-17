@@ -1160,6 +1160,7 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
         };
     }
     const speakers = new LineSpeakers({
+        hearings: assignment.activity ? options.hearings : undefined,
         devices: options.devices,
         lines: sourceLines,
         record,
