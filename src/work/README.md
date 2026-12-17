@@ -162,7 +162,7 @@ The tag a state gives (`awaits-owner`) is the store's and is not in the registry
 ## The dashboard
 
 `tools work dashboard up` starts the web project manager on http://127.0.0.1:3078 (`down`, `restart`, `status`,
-`open`, `logs`, `dev`, `install` and `uninstall` work as for every dashboard; `WORK_UI_PORT` moves the port). It
+`open`, `logs`, `attach`, `install` and `uninstall` work as for every dashboard; `WORK_UI_PORT` moves the port). It
 has no store of its own: every read and write goes through the method table above, as the owner at the surface
 `web`, and a change that the CLI or an agent makes shows in an open tab within about a second.
 
@@ -200,7 +200,7 @@ has no store of its own: every read and write goes through the method table abov
 
 The code is `src/work/ui/` (routes, `lib/` for the client data layer, one folder per feature) and the web door
 `src/work/lib/server/http.ts`. To work on it against a store that is not the live one, set `GENESIS_TOOLS_HOME` to
-a scratch HOME folder before `./tools work dashboard dev`; the store is then
+a scratch HOME folder before `./tools work dashboard up --foreground` (with `WORK_UI_PORT` for a free port); the store is then
 `$GENESIS_TOOLS_HOME/.genesis-tools/work/work.db`. The decisions are in `docs/adr/0053` to `0056`.
 
 ## Batch
