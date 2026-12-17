@@ -9,6 +9,8 @@ import type { Hearing } from "../input/RecordingObservations";
 import { type AttributionMode, guardSpeakerAttribution } from "./attribution";
 import type { RecordingSupport } from "./RecordingSupport";
 
+import { LegacyAgreement } from "./SpeakerAgreement";
+
 export type SpeakerProposal = Extract<NewItem, { kind: "speaker-range" }>;
 export interface AttributionContext {
     speakers: LineSpeakers;
@@ -20,6 +22,7 @@ export interface AttributionContext {
 }
 
 export interface AttributionPolicy {
+    readonly agreement: LegacyAgreement;
     readonly activity?: typeof import("./CallActivity").CallActivity;
     readonly labelMode: AttributionMode;
     readonly addressParts: boolean;
@@ -34,6 +37,7 @@ export interface AttributionPolicy {
 }
 
 export class LegacyAttribution implements AttributionPolicy {
+    readonly agreement = new LegacyAgreement();
     readonly labelMode: AttributionMode = "legacy";
     readonly addressParts: boolean = false;
     lines(item: SpeakerProposal, speakers: LineSpeakers) {

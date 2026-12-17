@@ -847,3 +847,52 @@ test("a missing recorder account requires opposing observed voices and current a
             .local
     ).toBe(0);
 });
+
+test("automatic counts a physical reading once and requires a measured voice rival", async () => {
+    const { assignments } = await import("./engine/evidence/registry");
+    const { MeetingRule } = await import("@genesiscz/utils/meetings/rules");
+    const levels = {
+        kind: "speaker-range",
+        label: "Channel",
+        status: "suggested",
+        fromSec: 0,
+        toSec: 0,
+        speaker: "River Example",
+        rules: [MeetingRule.Channel],
+        confidence: 0.6,
+    } as const;
+    const one = { ...levels, rules: [MeetingRule.Channel] };
+    const energy = { ...one, rules: [MeetingRule.Energy], confidence: 0.55 };
+    const platform = { ...energy, rules: [MeetingRule.SpeakingIndicator] };
+    const voice = { ...energy, rules: [MeetingRule.VoiceEmbedding], evidence: { score: 0.55, next: { score: 0.49 } } };
+    const legacy = assignments.create("legacy").agreement;
+    const automatic = assignments.create("corroborated").agreement;
+    expect(legacy.combine(one, energy).confidence).toBe(0.82);
+    expect(automatic.combine(one, energy).confidence).toBe(0.6);
+    expect(automatic.combine({ ...one, confidence: 0.98 }, energy).confidence).toBe(0.95);
+    expect(
+        automatic.combine(one, { ...energy, rules: [MeetingRule.Attendance], evidence: { labeler: "seat" } }).confidence
+    ).toBe(0.6);
+    expect(automatic.combine(one, platform).confidence).toBe(0.82);
+    expect(automatic.combine(one, platform, { mode: "off" }).confidence).toBe(0.6);
+    expect(automatic.combine(one, voice).confidence).toBe(0.6);
+    expect(automatic.combine(one, { ...voice, evidence: { score: 0.55 } }).confidence).toBe(0.6);
+    expect(automatic.combine(one, { ...voice, evidence: { score: 0.55, next: { score: 0.31 } } }).confidence).toBe(
+        0.82
+    );
+    const review = { ...one, evidence: { reviewOnly: true } };
+    const unsupported = { ...voice, evidence: { reason: "named", score: 0.92 } };
+    expect(automatic.combine(review, unsupported).evidence?.reviewOnly).toBe(true);
+    expect(
+        automatic.combine(review, {
+            ...voice,
+            confidence: 0.92,
+            evidence: { reason: "named", score: 0.92, next: { score: 0.45 } },
+        }).evidence?.reviewOnly
+    ).toBe(false);
+    const combined = automatic.combine(one, platform);
+    expect(automatic.combine(combined, energy).confidence).toBe(0.82);
+    const seat = { ...energy, evidence: { labeler: "seat", reason: "seat-of-one", score: 0.55 } };
+    expect(automatic.combine(seat, one).confidence).toBe(0.55);
+    expect(automatic.combine(one, seat).confidence).toBe(0.55);
+});
