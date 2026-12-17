@@ -231,13 +231,7 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     const action = ((individual || WE_WILL.test(text)) && !FUTURE_STATE.test(text)) || ACTION_AGREEMENT.test(text);
     const suggestion = SUGGESTION.test(text);
     const nearCommitment = decision || action || importanceOf(text).decision;
-    // The first sentence is the one the anchored patterns matched. Its end and its date are the commitment's.
-    // An abbreviation also splits ("Acme Inc. by"): a new sentence starts with a capital letter.
-    const parts = statements(text);
-    const end = parts.findIndex(
-        (part, i) => !part.endsWith(".") || i === parts.length - 1 || /^["„“(]?\p{Lu}/u.test(parts[i + 1]!)
-    );
-    const statement = parts.slice(0, end + 1).join(" ");
+    const statement = text.split(/(?<=[.!?])\s+/u, 1)[0]!;
     const evidence = { quote, citation };
     if (
         NO_DECISION.test(text) ||
@@ -262,6 +256,7 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
         claims.push({
             kind: "action",
             ...evidence,
+            ...(individual ? { quote: statement } : {}),
             owner: individual ? passage.owner : null,
             due: explicitDeadline(statement),
         });
