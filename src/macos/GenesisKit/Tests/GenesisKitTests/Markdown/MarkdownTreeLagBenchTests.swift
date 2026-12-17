@@ -150,13 +150,19 @@ final class MarkdownTreeLagBenchTests: XCTestCase {
         watches.removeAll()
 
         // What a reader waits for: from the switch until the new tab's content is on screen (`tabShown`). The page
-        // renders in its own process, so the main thread's busy time does not hold this wait.
-        func untilShown(_ act: () -> Void) -> Double {
+        // renders in its own process, so the main thread's busy time does not hold this wait. nil: the tab never said
+        // it was shown within 5 s, which is a missed signal, not a 5,000 ms switch.
+        var timeouts = 0
+        func untilShown(_ act: () -> Void) -> Double? {
             let before = RenderProbe.snapshot()["md.tab.shown"] ?? 0
             let asked = CFAbsoluteTimeGetCurrent()
             act()
             while (RenderProbe.snapshot()["md.tab.shown"] ?? 0) == before, CFAbsoluteTimeGetCurrent() - asked < 5 {
                 Self.settle(window, seconds: 0.004)
+            }
+            guard (RenderProbe.snapshot()["md.tab.shown"] ?? 0) != before else {
+                timeouts += 1
+                return nil
             }
             return (CFAbsoluteTimeGetCurrent() - asked) * 1000
         }
@@ -167,10 +173,14 @@ final class MarkdownTreeLagBenchTests: XCTestCase {
         var shownLines: [String] = []
         let shownMeter = MainBusy.Meter()
         shownMeter.start()
-        if let plan = Self.alternatingSelection(ids: ids, selections: selections) {
+        // Starts with the tab that is not selected: a select of the selected tab shows nothing, and would wait 5 s.
+        if let plan = Self.alternatingSelection(ids: ids, selections: selections, awayFrom: model.selectedId) {
             for id in plan {
-                let wait = untilShown { model.select(id) }
-                shownLines.append("    \(Int(wait)) ms to \(names(id))")
+                if let wait = untilShown({ model.select(id) }) {
+                    shownLines.append("    \(Int(wait)) ms to \(names(id))")
+                } else {
+                    shownLines.append("    TIMEOUT: \(names(id)) never said it was shown within 5 s")
+                }
                 Self.settle(window, seconds: gap)
             }
         }
@@ -187,8 +197,11 @@ final class MarkdownTreeLagBenchTests: XCTestCase {
         closeMeter.start()
         for _ in 0..<closes {
             guard let doc = model.selected else { break }
-            let wait = untilShown { model.close(doc) }
-            closeLines.append("    \(Int(wait)) ms from \(doc.title) to \(names(model.selectedId))")
+            if let wait = untilShown({ model.close(doc) }) {
+                closeLines.append("    \(Int(wait)) ms from \(doc.title) to \(names(model.selectedId))")
+            } else {
+                closeLines.append("    TIMEOUT: from \(doc.title), \(names(model.selectedId)) never said it was shown within 5 s")
+            }
             Self.settle(window, seconds: closeGap)
         }
         let closing = closeMeter.stop()
@@ -223,6 +236,7 @@ final class MarkdownTreeLagBenchTests: XCTestCase {
           \(closeLines.count) tab closes, waited until shown: busy \(Int(closing.busyMs)) ms, longest \(Int(closing.longestMs)) ms
             bodies: \(closeBodies)
         \(closeLines.joined(separator: "\n"))
+          \(timeouts) waits timed out (left out of the times above)
           10 window resizes: busy \(Int(resizing.busyMs)) ms, longest \(Int(resizing.longestMs)) ms, \(resizing.passes) passes
             bodies: \(resizeBodies)
         """
@@ -255,13 +269,15 @@ final class MarkdownTreeLagBenchTests: XCTestCase {
     }
 
     /// The ids the bench alternates, or nil when fewer than two distinct documents are open.
-    static func alternatingSelection(ids: [String], selections: Int) -> [String]? {
+    /// `awayFrom`: the tab selected now. The plan starts with the other one, so every step changes the tab.
+    static func alternatingSelection(ids: [String], selections: Int, awayFrom selected: String? = nil) -> [String]? {
         var distinct: [String] = []
         for id in ids where !distinct.contains(id) {
             distinct.append(id)
             if distinct.count == 2 { break }
         }
         guard distinct.count == 2, selections > 0 else { return nil }
+        if distinct[0] == selected { distinct.swapAt(0, 1) }
         return (0..<selections).map { distinct[$0 % 2] }
     }
 
@@ -271,6 +287,9 @@ final class MarkdownTreeLagBenchTests: XCTestCase {
         XCTAssertNil(Self.alternatingSelection(ids: ["same", "same"], selections: 4))
         XCTAssertNil(Self.alternatingSelection(ids: ["a", "b"], selections: 0))
         XCTAssertEqual(Self.alternatingSelection(ids: ["a", "b"], selections: 4), ["a", "b", "a", "b"])
+        XCTAssertEqual(Self.alternatingSelection(ids: ["a", "b"], selections: 3, awayFrom: "a"), ["b", "a", "b"],
+                       "a plan never starts with the tab already selected")
+        XCTAssertEqual(Self.alternatingSelection(ids: ["a", "b"], selections: 2, awayFrom: "b"), ["a", "b"])
     }
 
     /// Up to `limit` markdown notes under `root`, the named one last so it is the selected tab.
