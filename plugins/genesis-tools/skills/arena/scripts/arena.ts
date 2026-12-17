@@ -963,6 +963,11 @@ export function pendingPeers(opts: { files: Map<number, string>; seat: number; k
     return pending;
 }
 
+/** One `wait` call blocks at most WAIT_MAX_SECONDS, whatever --max asks, so it stays a foreground command. */
+export function waitSeconds(requested: number): number {
+    return Math.min(requested, WAIT_MAX_SECONDS);
+}
+
 async function cmdWait(flags: Map<string, string>): Promise<void> {
     const dir = need(flags, "dir");
     const topic = need(flags, "topic");
@@ -974,7 +979,7 @@ async function cmdWait(flags: Map<string, string>): Promise<void> {
         fail("--until must be <field>=<value>, e.g. round=1 or status=grounded");
     }
 
-    const maxSeconds = Math.min(positiveNumber(flags, "max", WAIT_MAX_SECONDS), WARM_SECONDS);
+    const maxSeconds = waitSeconds(positiveNumber(flags, "max", WAIT_MAX_SECONDS));
     const p = paths(dir, topic);
     const seats = seatNumbers(readTrack(p.track));
     const files = new Map(seats.map((n) => [n, p.seat(n)] as [number, string]));
