@@ -117,6 +117,7 @@ async function isolated<T>({
     checkMutations = false,
     acoustics = false,
     capture,
+    seatDrill,
     history,
     mode = "legacy",
     folder,
@@ -125,6 +126,7 @@ async function isolated<T>({
     folder?: string;
     acoustics?: boolean;
     capture?: string;
+    seatDrill?: boolean;
     history?: string;
     read: (scratch: string, pin?: string) => T;
     timeout?: number;
@@ -162,6 +164,7 @@ async function isolated<T>({
                 import.meta.path,
                 folder ? "whole-worker" : checkMutations ? "mutants" : "worker",
                 mode,
+                ...(seatDrill ? ["--seat-drill"] : []),
             ],
             {
                 cwd: root,
@@ -369,6 +372,7 @@ async function main() {
             audit: { type: "string" },
             arm: { type: "string", multiple: true },
             acoustics: { type: "boolean" },
+            "seat-drill": { type: "boolean" },
             capture: { type: "string" },
             history: { type: "string" },
             baseline: { type: "string" },
@@ -377,7 +381,7 @@ async function main() {
             manifest: { type: "string" },
         },
     });
-    const need = (name: Exclude<keyof typeof values, "arm" | "acoustics">) => {
+    const need = (name: Exclude<keyof typeof values, "arm" | "acoustics" | "seat-drill">) => {
         const arg = values[name];
         if (!arg) {
             throw new Error(`missing --${name}`);
@@ -395,6 +399,12 @@ async function main() {
             if (new Set(modes).size !== modes.length || (values.answers && modes.length !== 4)) {
                 throw new Error("Use unique arms and all four controls for adjudication");
             }
+            if (
+                values["seat-drill"] &&
+                (modes.length !== 1 || modes[0] !== "automatic" || !values.capture || values.answers || values.history)
+            ) {
+                throw new Error("Seat rehearsal requires one unscored automatic arm and a pinned recording capture");
+            }
             for (const mode of modes) {
                 const report = await isolated({
                     folder,
@@ -403,6 +413,7 @@ async function main() {
                     acoustics:
                         (values.acoustics || !!values.capture) && (mode === "automatic" || mode === "three-pass"),
                     capture: values.capture,
+                    seatDrill: values["seat-drill"],
                     history: values.history,
                     read(scratch, pin) {
                         const row = z
@@ -469,7 +480,10 @@ async function main() {
             const scratch = homedir();
             assert.ok(scratch.startsWith("/private/") && scratch.split("/").at(-1)?.startsWith("meeting-replay-"));
             const { replayWhole } = await import("./whole-meeting");
-            writeReceipt(join(scratch, "result.json"), await replayWhole(scratch, binding.parse(positionals[1])));
+            writeReceipt(
+                join(scratch, "result.json"),
+                await replayWhole(scratch, binding.parse(positionals[1]), values["seat-drill"])
+            );
             return;
         }
         case "placement": {

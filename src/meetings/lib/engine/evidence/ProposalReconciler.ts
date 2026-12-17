@@ -136,11 +136,12 @@ export class ProposalReconciler {
     constructor(
         private readonly existing: MeetingItem[],
         private readonly now: string,
-        private readonly ties?: ReadonlySet<number>
+        private readonly ties?: ReadonlySet<number>,
+        reserved: MeetingItem[] = existing
     ) {
         this.taken = [...existing];
         this.known = new Set(existing.map((item) => this.key(item)));
-        this.next = Number(nextId("i", existing).slice(1));
+        this.next = Number(nextId("i", reserved).slice(1));
         this.stated = statedNames(existing);
     }
 
