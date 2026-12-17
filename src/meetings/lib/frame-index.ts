@@ -285,6 +285,35 @@ export function ocrRowFiles(path: string): Set<string> {
     return files;
 }
 
+const textRowSchema = z.looseObject({ file: z.string(), text: z.string().default(""), failed: z.string().optional() });
+
+/** The frame files whose `ocr.jsonl` row holds text: a read that worked and found something. */
+export function ocrTextFiles(path: string): Set<string> {
+    const files = new Set<string>();
+
+    if (!existsSync(path)) {
+        return files;
+    }
+
+    for (const line of readLinesSync(path)) {
+        if (!line.trim()) {
+            continue;
+        }
+
+        try {
+            const parsed = textRowSchema.safeParse(SafeJSON.parse(line, { strict: true }));
+
+            if (parsed.success && parsed.data.failed === undefined && parsed.data.text.trim() !== "") {
+                files.add(parsed.data.file);
+            }
+        } catch (error) {
+            log.debug({ path, error }, "skipped an unreadable ocr.jsonl row");
+        }
+    }
+
+    return files;
+}
+
 /** A failed read as `ocr.jsonl` stores it: the error, and how many reads were tried (absent: one). */
 const failedRowSchema = z.looseObject({ failed: z.string(), attempts: z.coerce.number().default(1) });
 
