@@ -22,7 +22,7 @@ import {
     fetchDiscussions,
     fetchDrafts,
 } from "@app/gitlab/lib/review-drafts";
-import { checkoutReader, collectTestCases, type TestCasesFacts } from "@app/gitlab/lib/test-cases";
+import { collectTestCases, revisionReader, type TestCasesFacts } from "@app/gitlab/lib/test-cases";
 import { parseWorktreeList } from "@genesiscz/utils/git/porcelain";
 import { logger } from "@genesiscz/utils/logger";
 
@@ -946,10 +946,10 @@ export async function collectPrReviewFacts(options: CollectOptions): Promise<PrR
         gateRunner: options.gateRunner ?? "list",
         worktreeHint: options.worktreeHint ?? null,
         testPaths,
-        // The titles are read from the worktree's files: only a worktree at the MR head holds the MR's tests.
+        // The titles are read from the MR head commit in the worktree's object store, so uncommitted edits never show as MR titles.
         testCases:
             worktree && worktreeHead === headSha
-                ? await collectTestCases({ files, testPaths }, checkoutReader(worktree))
+                ? await collectTestCases({ files, testPaths }, revisionReader(worktree, headSha))
                 : null,
         warnings,
     };

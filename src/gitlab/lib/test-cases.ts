@@ -4,8 +4,6 @@
  * them as a table and looks for the case that is not in it.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { PrReviewFacts } from "@app/gitlab/lib/pr-review";
 import { changedSourceFiles, moduleStem } from "@app/gitlab/lib/source-files";
 import type { BlockInput } from "@genesiscz/utils/json2md";
@@ -28,12 +26,18 @@ export interface TestCasesFacts {
     untested: string[];
 }
 
-/** A repository file's text as the worktree holds it; null when the file is not there. */
-export function checkoutReader(checkout: string): (path: string) => string | null {
+/**
+ * A repository file's text at one commit, read from git's object store: a dirty worktree or a checkout
+ * that moves during the run cannot change it. Null when the commit has no such file or it cannot be read.
+ */
+export function revisionReader(checkout: string, sha: string): (path: string) => string | null {
     return (path) => {
-        const local = join(checkout, path);
+        const result = Bun.spawnSync(["git", "-C", checkout, "cat-file", "blob", `${sha}:${path}`], {
+            stdout: "pipe",
+            stderr: "pipe",
+        });
 
-        return existsSync(local) ? readFileSync(local, "utf-8") : null;
+        return result.exitCode === 0 ? result.stdout.toString("utf-8") : null;
     };
 }
 
