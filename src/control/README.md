@@ -676,6 +676,15 @@ stays available for old plans and refuses semantic plans instead of ignoring the
   `output` field), `--preset review-red|callout-amber|redact` (wins over the plan's preset) and `--json`.
   `--in-place` overwrites the input image and keeps no copy; without it the original is never changed. It cannot be
   combined with `--out`.
+- `draw` checks every `highlight`, `box` and `ellipse` against the image. A rect that ends exactly on an edge draws
+  with no warning. A rect that reaches past an edge is drawn clipped, and `warnings` names its index and how far it
+  reaches past each edge (`annotations[1] (ellipse) rect {...} reaches past the right edge by 1 px ...`). A rect wholly
+  outside the image fails with exit 1, names the annotation and the image size, and writes nothing. An `arrow` end
+  outside the image warns.
+- The output extension sets the format: `.png`, or `.webp` written lossless (it decodes to the same pixels as the PNG).
+  A path with no extension is PNG. Any other extension (`.jpg`, `.bmp`) fails before anything is written, also with
+  `--in-place`, so the input stays as it was. `--json` reports `format`, and the file is replaced atomically. The MCP
+  tool `annotate_image` follows the same rules.
 - `ocr --app <name>` reads a window (`--window`, `--window-id`), `ocr --image <file>` reads a file, and `--crop`
   limits it to a pixel region.
 - `compare-screenshot <a> <b>` exits `0` within `--max-mismatch <pct>` (or with no gate), `1` over it, and `2` for
