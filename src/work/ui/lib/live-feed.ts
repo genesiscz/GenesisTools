@@ -5,6 +5,7 @@
  * the other tabs over a BroadcastChannel. When that tab closes, the browser releases the lock and the next tab opens
  * the stream.
  */
+import { serverBase } from "@app/work/ui/lib/connection";
 
 export type FeedStatus = "open" | "connecting" | "closed";
 
@@ -49,7 +50,9 @@ function statusOf(source: EventSource): FeedStatus {
  * count of failed tries so far: a retry that fails again goes on counting.
  */
 function openStream(emit: (message: FeedMessage) => void, from = 0): () => void {
-    const source = new EventSource(STREAM_URL);
+    // Another server (a client build) needs its session cookie on the stream; the page's own server needs nothing.
+    const base = serverBase();
+    const source = new EventSource(`${base}${STREAM_URL}`, { withCredentials: base !== "" });
     const forward = (kind: "hello" | "changed") => (event: Event) => {
         if (event instanceof MessageEvent && typeof event.data === "string") {
             emit({ kind, data: event.data });

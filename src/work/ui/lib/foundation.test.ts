@@ -190,12 +190,12 @@ function fakeFetch(server: FakeServer): typeof fetch {
             const values = {
                 "web.settings": server.value === undefined ? null : { value: server.value, rev: server.rev },
             };
-            return Response.json({ ok: true, data: { values }, diagnostics: [] });
+            return Response.json({ v: 1, verb: method, ok: true, data: { values }, diagnostics: [], next: [] });
         }
 
         server.value = body.params.value;
         server.rev += 1;
-        return Response.json({ ok: true, data: { rev: server.rev }, diagnostics: [] });
+        return Response.json({ v: 1, verb: method, ok: true, data: { rev: server.rev }, diagnostics: [], next: [] });
     };
 
     return Object.assign(answer, { preconnect: () => undefined });
