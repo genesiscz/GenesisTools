@@ -5,6 +5,7 @@
 // its own (`$.ui.place`) right after each thinking block of the main loop, drawn by the `Placed` hook. Both live in this
 // process only: a reload of the mods starts the ledger empty, and a placed thinking row drawn after a reload is empty.
 import { atom, type ElementTable, type EngineInterface, type RenderElement, read, update } from "claude-code";
+import { grouped } from "./line-fold";
 import { type Feature, type Host, type ModsSettings, settingsOf } from "./shared";
 import { dimNote, headerRow, type Kit, listRow, plural, sectionTitle, sidebarFrame, wrapWords } from "./sidebar";
 
@@ -154,10 +155,14 @@ export function thinkingOf(e: AppendedRow): string | undefined {
 
 /**
  * Notes one stored row: an injected one goes into the ledger (`view.injected`), a main-loop thinking block is kept
- * under the id of the row to place for it (`view.thinking` not `hidden`). Returns that id, or undefined.
+ * under the id of the row to place for it (`view.thinking` not `hidden`). Returns that id, or undefined. A reply that
+ * comes while `view.thinking` is `hidden` keeps nothing, so a later switch draws the thinking of later replies only.
  */
 export function noteAppended(e: AppendedRow, view: ModsSettings["view"], now = Date.now()): string | undefined {
-    const text = view.injected && isInjected(e) ? e.message.content.map(blockText).join("\n") : "";
+    // A subagent's rows are not noted: the chip and the sidebar show the main loop's, and 400 of a subagent's would
+    // push the main loop's out of the ledger.
+    const text =
+        view.injected && e.agentId === undefined && isInjected(e) ? e.message.content.map(blockText).join("\n") : "";
 
     if (text.trim()) {
         rows.push({
@@ -165,13 +170,20 @@ export function noteAppended(e: AppendedRow, view: ModsSettings["view"], now = D
             at: now,
             door: e.door,
             name: e.message.name ?? e.door,
-            ...(e.agentId ? { agentId: e.agentId } : {}),
             chars: text.length,
             text: text.slice(0, KEPT_CHARS),
         });
 
         if (rows.length > KEPT_ROWS) {
             rows = rows.slice(-KEPT_ROWS);
+            const kept = new Set(rows.map((row) => row.uuid));
+
+            // An entry that left the ledger is no longer open.
+            for (const uuid of opened) {
+                if (!kept.has(uuid)) {
+                    opened.delete(uuid);
+                }
+            }
         }
     }
 
@@ -293,6 +305,17 @@ async function contextPane(host: Host, kit: Kit): Promise<RenderElement> {
 
     const entry = (row: InjectedRow): RenderElement => {
         const isOpen = opened.has(row.uuid);
+        const all = isOpen
+            ? row.text.split("\n").flatMap((line) => wrapWords(line, width, Number.MAX_SAFE_INTEGER))
+            : [];
+        const shownLines = isOpen
+            ? row.text
+                  .split("\n")
+                  .flatMap((line) => wrapWords(line, width, 3))
+                  .slice(0, OPEN_LINES)
+            : [];
+        // The open entry shows its first lines; a cut one says so and copies the text the ledger kept.
+        const isCut = all.length > shownLines.length || row.chars > row.text.length;
 
         return (
             <Box key={`ctx:${row.uuid}`} flexDirection="column">
@@ -316,11 +339,24 @@ async function contextPane(host: Host, kit: Kit): Promise<RenderElement> {
                 )}
                 {isOpen ? (
                     <Box paddingLeft={2} flexDirection="column">
-                        {row.text
-                            .split("\n")
-                            .flatMap((line) => wrapWords(line, width, 3))
-                            .slice(0, OPEN_LINES)
-                            .map((line, index) => dimNote(kit, line, `ctx:${row.uuid}:${index}`))}
+                        {shownLines.map((line, index) => dimNote(kit, line, `ctx:${row.uuid}:${index}`))}
+                        {isCut
+                            ? listRow(
+                                  kit,
+                                  {
+                                      key: `ctx:${row.uuid}:copy`,
+                                      label: "copy the whole text",
+                                      hint: "Copies the text the ledger kept for this row.",
+                                      isDim: true,
+                                      onPress: () => void host.copy(row.text),
+                                  },
+                                  <Text dimColor>
+                                      {row.chars > row.text.length
+                                          ? `cut · the ledger kept ${grouped(KEPT_CHARS)} of ${grouped(row.chars)} characters`
+                                          : `cut · ${shownLines.length} of ${all.length} lines`}
+                                  </Text>
+                              )
+                            : null}
                     </Box>
                 ) : null}
             </Box>
