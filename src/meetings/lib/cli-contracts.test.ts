@@ -157,6 +157,55 @@ test("missing meeting names only the searched store; locate is the explicit sear
     }
 });
 
+test("locate says the scratch search stopped at its folder bound, never that no store holds the id", async () => {
+    const shared = await import("./shared");
+    const { locateMeeting, SCRATCH_SCAN } = shared;
+    const base = new Storage("meetings-location-bound-fixture").getBaseDir();
+    const ordinary = genesisToolsDirIn(join(base, "user"), "meetings");
+    const pastBound = join(base, "sessions");
+    const fewFolders = join(base, "few-sessions");
+    const ref = "2026-11-02_17-00-past-the-bound";
+    mkdirSync(ordinary, { recursive: true });
+    mkdirSync(join(fewFolders, "m", "0"), { recursive: true });
+    // One folder past the bound and no store anywhere, so only the bound can end this walk.
+    for (let n = 0; n <= SCRATCH_SCAN.maxFolders; n++) {
+        mkdirSync(join(pastBound, "m", String(n)), { recursive: true });
+    }
+
+    const stopped = { stopped: { folders: SCRATCH_SCAN.maxFolders, roots: [pastBound] } };
+    expect(locateMeeting({ ref, root: ordinary, ordinary, scratchRoots: [pastBound] })).toEqual(stopped);
+    expect(locateMeeting({ ref, root: ordinary, ordinary, scratchRoots: [fewFolders] })).toBeUndefined();
+
+    // The command searches from the active store: the spy makes it the ordinary one and points the scan at the fixture.
+    let scratchRoots = [pastBound];
+    const redirected = spyOn(shared, "locateMeeting").mockImplementation((options) =>
+        locateMeeting({ ...options, ordinary: options.root, scratchRoots })
+    );
+    const human = spyOn(ui, "err").mockImplementation(() => {});
+    const runLocate = async () => {
+        process.exitCode = 0;
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "locate" });
+        await program.parseAsync(["locate", ref], { from: "user" });
+        return { exitCode: process.exitCode, text: human.mock.calls.at(-1)?.[0] };
+    };
+    try {
+        expect(await runLocate()).toEqual({
+            exitCode: 1,
+            text: `The search for "${ref}" stopped after ${SCRATCH_SCAN.maxFolders} folders under ${pastBound}, so a store past them can still hold it. Search a smaller folder: GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools meetings locate ${ref}`,
+        });
+        scratchRoots = [fewFolders];
+        expect(await runLocate()).toEqual({
+            exitCode: 1,
+            text: `No store holds "${ref}". Searched from ${new MeetingStore().root}; it takes an exact meeting id.`,
+        });
+    } finally {
+        human.mockRestore();
+        redirected.mockRestore();
+        process.exitCode = 0;
+    }
+});
+
 test("a later recording's old id after a join points a command and the service at the joined record", async () => {
     const store = new MeetingStore();
     const later = "2026-11-01_10-11-later-fixture";

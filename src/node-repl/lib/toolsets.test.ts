@@ -324,7 +324,7 @@ interface MeetingsHandle {
     measure(input: { meeting: string }): Promise<ReturnType<typeof measureRoomCall>>;
     list(): Array<{ id: string; seconds: number | null }>;
     open(ref: string): MeetingHandle;
-    locate(ref: string): { store: string; setting?: string } | null;
+    locate(ref: string): { store: string; setting?: string } | { stopped: { folders: number; roots: string[] } } | null;
     config: { get(path?: string): Promise<unknown> };
     projects: {
         labels(input: unknown): Promise<string[]>;
@@ -3207,6 +3207,29 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         const meetings = await loadMeetings();
         expect(meetings.locate(record.id)).toEqual({ store: store.root });
         expect(meetings.locate("last")).toBeNull();
+    });
+
+    test("meetings: locate answers stopped, never null, when the scratch scan stops at its folder bound", async () => {
+        const shared = await import("@app/meetings/lib/shared");
+        const { locateMeeting, SCRATCH_SCAN } = shared;
+        const scratchRoot = mkdtempSync(join(tmpdir(), "repl-locate-bound-"));
+        // One folder past the bound and no store anywhere, so only the bound can end this walk.
+        for (let n = 0; n <= SCRATCH_SCAN.maxFolders; n++) {
+            mkdirSync(join(scratchRoot, "m", String(n)), { recursive: true });
+        }
+
+        // The REPL searches from its active store: the spy makes it the ordinary one and points the scan at the fixture.
+        const redirected = spyOn(shared, "locateMeeting").mockImplementation((options) =>
+            locateMeeting({ ...options, ordinary: options.root, scratchRoots: [scratchRoot] })
+        );
+        try {
+            const meetings = await loadMeetings();
+            expect(meetings.locate("2026-11-02_17-00-past-the-bound")).toEqual({
+                stopped: { folders: SCRATCH_SCAN.maxFolders, roots: [scratchRoot] },
+            });
+        } finally {
+            redirected.mockRestore();
+        }
     });
 
     test("meetings: a handle names its meeting, a confirm is undone with its token, and an unknown config path is refused", async () => {
