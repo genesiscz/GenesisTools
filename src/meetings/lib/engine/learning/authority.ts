@@ -10,6 +10,8 @@ type Ratification = NonNullable<Parameters<typeof relayedActor>[0]["request"]>;
 export interface AuthorityInput {
     /** As returned by DecisionJournal.read, newest first. Order matters for equal timestamps. */
     journal: readonly JournalEntry[];
+    /** Live captures can check after-images. An archived journal must never read today's record. */
+    liveItems?: ReadonlyMap<string, ReadonlyMap<string, MeetingItem>>;
     asOf: string;
     /** From the trusted request journal, never from an actor supplied by a caller. */
     ratifications?: ReadonlyMap<string, Ratification>;
@@ -113,7 +115,11 @@ export function authorityAt(input: AuthorityInput): DecisionClaim[] {
                     continue;
                 }
                 seen.add(id);
-                if (!after || after.status === "suggested") {
+                if (
+                    !after ||
+                    after.status === "suggested" ||
+                    (input.liveItems && !isDeepStrictEqual(input.liveItems.get(meeting)?.get(id), after))
+                ) {
                     continue;
                 }
                 const entry = after.decision ? byToken.get(after.decision.token) : undefined;

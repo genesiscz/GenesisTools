@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { sha256Json } from "@genesiscz/utils/hash";
-import type { MeetingStore } from "@genesiscz/utils/meetings/record";
+import type { MeetingItem, MeetingStore } from "@genesiscz/utils/meetings/record";
 import {
     copyVoiceView,
     groupedOwners,
@@ -107,6 +107,7 @@ export interface FrozenLearning extends Selection {
     view: VoiceLibrarySnapshot;
     asOf: string;
     journals: readonly JournalEntry[];
+    liveItems?: AuthorityInput["liveItems"];
 }
 
 function selected(input: Pick<FrozenLearning, "view" | "project" | "meeting" | "scope" | "policy" | "owners">) {
@@ -333,6 +334,7 @@ export function learningSnapshot(input: FrozenLearning) {
 export function readLearningSnapshot(input: Selection & { store: MeetingStore }) {
     const view = readVoiceLibrary();
     const journals: JournalEntry[] = [];
+    const liveItems = new Map<string, ReadonlyMap<string, MeetingItem>>();
     if (libraries.create(input.policy).needsJournal) {
         const requested = new Set(input.proofs.map((row) => row.id));
         const journal = new DecisionJournal({ store: input.store });
@@ -346,6 +348,7 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
             }
             const entries = journal.read(meeting);
             const current = new Map(record.items.map((item) => [item.id, item]));
+            liveItems.set(meeting, current);
             for (const entry of entries) {
                 // A missing / hand-edited current item cannot be resurrected by an old journal line.
                 journals.push({
@@ -366,5 +369,5 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
             throw new Error("Voice library changed during capture");
         }
     }
-    return learningSnapshot({ ...input, view, journals, asOf: new Date().toISOString() });
+    return learningSnapshot({ ...input, view, journals, liveItems, asOf: new Date().toISOString() });
 }
