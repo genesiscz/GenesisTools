@@ -13,14 +13,14 @@ import type { AssignData } from "./comment";
 import { workFormatters } from "./formatters";
 import { callWork, type WorkSession } from "./handlers";
 import { linkifyRefs, textRefsOf } from "./linkify";
-import type { ChangeKind } from "./model/change";
+import type { Change, ChangeKind } from "./model/change";
 import type { Actor, ItemFields } from "./model/item";
 import { asItemId, mergeFields } from "./model/item";
 import { RANK_CROWDED } from "./model/rank";
 import type { ItemState, ItemType } from "./model/vocab";
 import { defaultNotify, type NotifyLine, notifyActionOf, runNotifyOnce } from "./notify";
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
-import { listItems, projectCounts, showItem, triage, workerLabel, workerOf } from "./read";
+import { foldComments, foldProofs, listItems, projectCounts, showItem, triage, workerLabel, workerOf } from "./read";
 import { reopen } from "./reopen";
 import type { NamedRepository } from "./repository";
 import { loadWorkRules, type ProjectLocation } from "./rules/load";
@@ -30,9 +30,9 @@ import { openWorkDb } from "./store/db";
 import { selectChangesAfter, selectItem } from "./store/rows";
 import { WORK_MIGRATIONS } from "./store/schema";
 import { SIBLING_ORDER } from "./store/view";
-import { pathFileLink, resolveTextLinks } from "./text-links";
+import { noteTexts, pathFileLink, resolveTextLinks } from "./text-links";
 import { reminderRuleOf, resolveReminderSettings } from "./triggers/reminders";
-import { nextCheckAt, resolveTriggerSettings, runTriggersOnce } from "./triggers/run";
+import { nextCheckAt, OBSERVE_TIMEOUT_MS, resolveTriggerSettings, runTriggersOnce } from "./triggers/run";
 import {
     DEFAULT_REMINDER_SETTINGS,
     DEFAULT_TRIGGER_SETTINGS,
@@ -1206,6 +1206,98 @@ describe("triggers (P3)", () => {
         expect(missing.ok).toBe(false);
         expect(missing.diagnostics[0].code).toBe("TRIGGERS_MISSING");
     });
+
+    test("a firing that is not written keeps the trigger's snapshot and backs off, so the next run fires it again", async () => {
+        const targets = new Map([[PR, { approved: false, reads: 0 }]]);
+        const port = fakePort(targets);
+        const { ref } = await addReview(session(port));
+        const now = new Date("2026-12-09T20:00:00.000Z");
+        const once = (fire: () => Promise<"fired" | "gone" | "failed">) =>
+            runTriggersOnce({
+                db,
+                port,
+                settings: DEFAULT_TRIGGER_SETTINGS,
+                now,
+                dryRun: false,
+                force: true,
+                deadlineMs: 90_000,
+                fire,
+            });
+        await once(async () => "fired");
+        const target = targets.get(PR);
+
+        if (target !== undefined) {
+            target.approved = true;
+        }
+
+        const failed = await once(async () => "failed");
+        expect(failed.fired).toEqual([]);
+        expect(failed.failed.map((row) => row.trigger)).toEqual(["r1"]);
+        expect(db.query("SELECT snapshot, failures, next_check_ts FROM trigger_state").all()).toEqual([
+            { snapshot: "open", failures: 1, next_check_ts: "2026-12-09T20:20:00.000Z" },
+        ]);
+        const threw = await once(async () => {
+            throw new Error("SQLITE_BUSY");
+        });
+        expect(threw.failed).toHaveLength(1);
+        expect(db.query("SELECT snapshot, failures FROM trigger_state").all()).toEqual([
+            { snapshot: "open", failures: 2 },
+        ]);
+        expect(selectItem(db, ref)?.fields.triggers).toHaveLength(1);
+        expect((await once(async () => "fired")).fired).toEqual([
+            { item: ref, trigger: "r1", text: "PR 17 was approved" },
+        ]);
+        expect(db.query("SELECT * FROM trigger_state").all()).toEqual([]);
+    });
+
+    test("an unknown kind waits the longest back-off, and no observe starts that could end past the deadline", async () => {
+        const targets = new Map([[PR, { approved: false, reads: 0 }]]);
+        const port = fakePort(targets);
+        await addReview(session(port));
+        const now = new Date("2026-12-09T20:00:00.000Z");
+        const run = (over: Partial<Parameters<typeof runTriggersOnce>[0]>) =>
+            runTriggersOnce({
+                db,
+                port,
+                settings: DEFAULT_TRIGGER_SETTINGS,
+                now,
+                dryRun: false,
+                force: false,
+                deadlineMs: 90_000,
+                fire: async () => "fired",
+                ...over,
+            });
+
+        expect(await run({ deadlineMs: OBSERVE_TIMEOUT_MS - 1 })).toMatchObject({
+            checked: 0,
+            skipped: [{ reason: "deadline", count: 1 }],
+        });
+        expect(targets.get(PR)?.reads).toBe(0);
+
+        const bare: TriggerPort = { ...port, kinds: () => [] };
+        expect((await run({ port: bare })).failed).toHaveLength(1);
+        expect(await run({ port: bare })).toMatchObject({ failed: [], skipped: [{ reason: "not-due", count: 1 }] });
+        expect(db.query("SELECT failures, next_check_ts FROM trigger_state").all()).toEqual([
+            { failures: 1, next_check_ts: "2026-12-09T21:00:00.000Z" },
+        ]);
+    });
+
+    test("an edit's plain field bag cannot set or clear the wait, which keeps its since and its armed trigger", async () => {
+        const s = session(fakePort(new Map()));
+        const { ref } = await addReview(s);
+        const before = selectItem(db, ref)?.fields;
+        const reply = await write(ctx("s-a"), {
+            verb: "edit",
+            ref,
+            // @ts-expect-error the type omits the owned fields; a caller past the types still has them dropped.
+            fields: { waitingFor: null, triggers: null, why: "kept" },
+        });
+        expect(reply.ok).toBe(true);
+        const after = selectItem(db, ref)?.fields;
+        expect(after?.waitingFor).toEqual(before?.waitingFor);
+        expect(after?.triggers).toEqual(before?.triggers);
+        expect(after?.why).toBe("kept");
+    });
 });
 
 describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprints", () => {
@@ -2193,6 +2285,32 @@ describe("bare references in proofs and comments (linkify, text-links)", () => {
     };
     const fileLink = (path: string, line: number) => `https://links.example/md/open?path=${path}&range=${line}`;
     const mr = (n: number) => `https://gitlab.example.com/team/atlas-web/-/merge_requests/${n}`;
+
+    test("noteTexts reads each comment and proof as it reads now, a confirm note, and no deleted comment", () => {
+        let seq = 0;
+        const change = (kind: ChangeKind, payload: unknown): Change => ({
+            seq: ++seq,
+            v: 1,
+            ts: `2026-12-09T20:00:0${seq}.000Z`,
+            item: asItemId("w_notes001"),
+            actor: actor(null),
+            kind,
+            payload,
+            origin: { via: "local" },
+        });
+        const log = [
+            change("commented", { text: "first atlas-web !1" }),
+            change("comment-edited", { comment: 1, text: "edited atlas-web !2" }),
+            change("commented", { text: "gone atlas-web !3" }),
+            change("comment-deleted", { comment: 3 }),
+            change("moved", { from: "in_progress", to: "fixed", proof: { text: "proof c964dc1" } }),
+            change("proof-edited", { finish: 5, text: "proof d00d123", before: "proof c964dc1" }),
+            change("moved", { from: "fixed", to: "done", note: "checked atlas-web !4" }),
+        ];
+        expect(noteTexts(log)).toEqual(["edited atlas-web !2", "proof d00d123", "checked atlas-web !4"]);
+        // show hands it the folded log; folding again changes nothing.
+        expect(noteTexts(foldProofs(foldComments(log)))).toEqual(noteTexts(log));
+    });
 
     test("the tokenizer finds each kind, and none in code, in a link or in a plain number or word", () => {
         const refs = textRefsOf(
