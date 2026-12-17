@@ -1,15 +1,5 @@
-import { describe, expect, spyOn, test } from "bun:test";
-import * as fs from "node:fs";
-import {
-    chmodSync,
-    existsSync,
-    linkSync,
-    mkdirSync,
-    mkdtempSync,
-    realpathSync,
-    symlinkSync,
-    writeFileSync,
-} from "node:fs";
+import { describe, expect, test } from "bun:test";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -382,6 +372,42 @@ test("seal a private source once, detect tampering, refuse shared inputs and amb
         const write = (artifacts: unknown[], checkout = "a".repeat(40)) =>
             writeFileSync(input, SafeJSON.stringify({ artifacts, checkout }));
         const freeze = () => freezeInventory({ input, destination, family: row.family });
+        const { env } = await import("@genesiscz/utils/env");
+        const { genesisToolsDirIn } = await import("@genesiscz/utils/storage/root");
+        const previous = env.tools.getHome();
+        try {
+            env.testing.set("GENESIS_TOOLS_HOME", folder);
+            mkdirSync(genesisToolsDirIn(folder));
+            write([{ ...row, file: ".genesis-tools/store" }]);
+            await expect(inspectInventory(input)).rejects.toThrow("unsafe");
+            write([row]);
+            await expect(
+                freezeInventory({ input, destination: genesisToolsDirIn(folder, "archive"), family: row.family })
+            ).rejects.toThrow("unsafe");
+        } finally {
+            env.testing.set("GENESIS_TOOLS_HOME", previous);
+        }
+        const reference = "transcript-three-pass.json";
+        const refBytes = '{"entries":[]}';
+        const refDigest = Bun.SHA256.hash(refBytes, "hex");
+        writeFileSync(join(folder, reference), refBytes);
+        write([
+            {
+                ...row,
+                file: reference,
+                type: "archived-output",
+                role: "reference-only",
+                sha256: refDigest,
+                bytes: refBytes.length,
+            },
+        ]);
+        const archive = join(folder, "reference");
+        await freezeInventory({ input, destination: archive, family: row.family });
+        const verified = await readArchive(join(archive, "manifest.json"));
+        expect(verified.referenceFor(reference)).toBe(refDigest);
+        chmodSync(join(archive, refDigest), 0o600);
+        writeFileSync(join(archive, refDigest), '{"entries":{}}');
+        expect(() => verified.read(reference)).toThrow("drift");
         write([row], "");
         await expect(freeze()).rejects.toThrow();
         write([{ ...row, type: "unknown" }]);
