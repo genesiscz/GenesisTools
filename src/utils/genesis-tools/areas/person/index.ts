@@ -2,8 +2,23 @@ import { type ActionOutcome, defineAction, defineArea, type Pass } from "@genesi
 import { Need } from "@genesiscz/utils/genesis-tools/capability/needs";
 import { Delivery, personConfigSchema } from "./deliveries";
 import { notice, windowNotice } from "./presets";
-import { defineRequest, noticeInputSchema, type RequestOutcome, requestOutcomeSchema, requestSchema } from "./request";
-import { notifyRequest, notifyViaChannels, presentInApp, presentInSystemDialog, printRequest } from "./surfaces";
+import {
+    defineRequest,
+    noticeInputSchema,
+    type RequestOutcome,
+    requestGroupNoticeResultSchema,
+    requestGroupNoticeSchema,
+    requestOutcomeSchema,
+    requestSchema,
+} from "./request";
+import {
+    notifyRequest,
+    notifyRequestGroup,
+    notifyViaChannels,
+    presentInApp,
+    presentInSystemDialog,
+    printRequest,
+} from "./surfaces";
 
 export const person = defineArea({
     area: "person",
@@ -58,6 +73,13 @@ export const person = defineArea({
             result: requestOutcomeSchema,
             native: { needs: [Need.app.rpc("notify.post")], run: notifyRequest },
             fallback: { channels: notifyViaChannels, print: printRequest },
+        }),
+        notifyGroup: defineAction({
+            summary:
+                "Post one notification for several waiting requests in place of their own; its click opens their list",
+            args: requestGroupNoticeSchema,
+            result: requestGroupNoticeResultSchema,
+            native: { needs: [Need.app.rpc("notify.post")], run: notifyRequestGroup },
         }),
         askNow: defineAction({
             summary: "Show the request now and wait for its answer",
