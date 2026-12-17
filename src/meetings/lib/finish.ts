@@ -1,5 +1,6 @@
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { z } from "zod";
+import type { TurnCheck } from "./compute/TurnCheck";
 import type { RecordingEvidence } from "./engine/diarization/RecordingEvidence";
 import { blindReviewPacketSchema, blindReviewSubmissionSchema } from "./engine/review/blind";
 
@@ -33,7 +34,7 @@ export type FinishParams = z.infer<typeof finishParamsSchema>;
 export type FinishResult = z.infer<typeof finishResultSchema>;
 export interface FinishContext {
     /** Local comparison capability. Never accepted in the RPC payload. */
-    speakerEvidence?: RecordingEvidence;
+    speakerEvidence?: RecordingEvidence | TurnCheck;
     capture?: import("./engine/diarization/RecordingCapture").RecordingCapture;
     /** Local observation hook. The blind packet never carries a model observation. */
     onRecording?: (report: import("./engine/input/RecordingInputs").RecordingReport) => void;

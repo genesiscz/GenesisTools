@@ -1,14 +1,19 @@
 import type { Detection, Diarizer, TurnRequest } from "../engine/diarization/Diarizer";
 import type { VerifiedPcm } from "../engine/signal/VerifiedPcm";
-import { audioJob, type Compute, decodedOutput, type Profile, validateResult } from "./contract";
+import { audioJob, type Compute, decodedOutput, type Profile, type Submission, validateResult } from "./contract";
 
-/** One fixture-only binding per verified window. The device retains its private clock. */
+/** Only verified window samples can cross the boundary. The clock stays on the device. */
 export class BoundDiarizer implements Diarizer {
     readonly id = "portable";
     readonly needsProjection = true;
     private readonly submission;
-    constructor(private binding: { pcm: VerifiedPcm; profile: Profile; compute: Compute }) {
-        this.submission = audioJob(binding.pcm, binding.profile.id).submission;
+    constructor(
+        private binding: { pcm: VerifiedPcm; profile: Profile; compute: Compute },
+        child?: Pick<Submission, "intent" | "createdMs">
+    ) {
+        const job = audioJob(binding.pcm, binding.profile.id);
+        this.submission = { ...job.submission, ...child };
+        job.body.fill(0);
     }
     async detect({ pcm, timeoutMs, signal }: TurnRequest): Promise<Detection> {
         if (!Bun.deepEquals(pcm.address, this.binding.pcm.address)) {
@@ -18,14 +23,23 @@ export class BoundDiarizer implements Diarizer {
             return { kind: "cancelled", reason: "cancelled" };
         }
         const { compute, profile } = this.binding;
-        const result = await compute.run(
-            { submission: this.submission, body: new Uint8Array(pcm.copySamples().buffer) },
-            { signal: signal ?? new AbortController().signal, deadlineMs: Date.now() + timeoutMs, onProgress: () => {} }
-        );
-        if ("fault" in result) {
-            return { kind: result.fault === "cancelled" ? "cancelled" : "unavailable", reason: result.fault };
+        const body = new Uint8Array(pcm.copySamples().buffer);
+        try {
+            const result = await compute.run(
+                { submission: this.submission, body },
+                {
+                    signal: signal ?? new AbortController().signal,
+                    deadlineMs: Date.now() + timeoutMs,
+                    onProgress: () => {},
+                }
+            );
+            if ("fault" in result) {
+                return { kind: result.fault === "cancelled" ? "cancelled" : "unavailable", reason: result.fault };
+            }
+            const valid = validateResult({ raw: result, submission: this.submission, profile });
+            return valid ? decodedOutput(pcm, valid) : { kind: "unavailable", reason: "mismatched result" };
+        } finally {
+            body.fill(0);
         }
-        const valid = validateResult({ raw: result, submission: this.submission, profile });
-        return valid ? decodedOutput(pcm, valid) : { kind: "unavailable", reason: "mismatched result" };
     }
 }

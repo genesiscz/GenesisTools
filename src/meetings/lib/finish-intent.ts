@@ -51,12 +51,14 @@ const receiptSchema = z.strictObject({
     version: z.literal(1),
     request: hash,
     meeting: z.string(),
+    child: z.strictObject({ intent: z.uuid(), createdMs: z.number().int().nonnegative() }).optional(),
     state: z.discriminatedUnion("kind", [
         z.strictObject({ kind: z.literal("claimed") }),
         z.strictObject({
             kind: z.literal("review"),
             revision: hash,
             salt: z.uuid(),
+            mixed: z.array(z.strictObject({ fromSec: z.number(), toSec: z.number() })).optional(),
             changes: planSchema,
             warnings: z.array(z.string()),
         }),
@@ -139,6 +141,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
     const file = join(directory, `${key}.json`);
     let ref = input.ref;
     let committed = false;
+    let child: Receipt["child"];
     const result = (status: FinishResult["status"], reasons: string[]): FinishResult => ({
         ref,
         intent,
@@ -148,7 +151,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         committed,
     });
     function save(state: Receipt["state"]) {
-        const receipt: Receipt = { version: 1, request, meeting: ref, state };
+        const receipt: Receipt = { version: 1, request, meeting: ref, state, child };
         atomicWriteFileSync(file, SafeJSON.stringify(receipt, { strict: true }), {
             mode: 0o600,
             followSymlinks: false,
@@ -222,7 +225,11 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             throw new FinishConflict("The meeting no longer contains this finish.");
         }
 
+        child = receipt?.child;
         if (!receipt) {
+            if (context.speakerEvidence && !review) {
+                child = { intent: crypto.randomUUID(), createdMs: Date.now() };
+            }
             save({ kind: "claimed" });
         }
 
@@ -235,7 +242,21 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             profileHistory: engine.requiresProfileHistory,
         });
         const source = await sourceSnapshot(store, record);
-        const mixed = context.speakerEvidence?.forMeeting(record, source.meeting) ?? [];
+        const parentKey = review?.sourceRevision.split(".")[0] ?? key;
+        if (!hash.safeParse(parentKey).success) {
+            throw new FinishConflict("The review does not match the current meeting inputs.");
+        }
+        const previous = review ? readReceipt(join(directory, `${parentKey}.json`)) : receipt;
+        const pending = previous?.state;
+        if (review && pending?.kind !== "review") {
+            throw new FinishConflict("The original review packet is unavailable.");
+        }
+        // A continuation reuses the sealed exclusions. A restarted transfer must first
+        // reconcile its original child intent, even if the device built a new adapter.
+        const mixed =
+            pending?.kind === "review"
+                ? (pending.mixed ?? [])
+                : ((await context.speakerEvidence?.forMeeting(record, source.meeting, signal, child)) ?? []);
         const disputed = [...mixed];
         const revision = sha256Json({
             record,
@@ -243,13 +264,8 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             inputs: guard.digest,
             recipe: engine.mode,
             ...acoustic,
+            ...(context.speakerEvidence ? { mixed } : {}),
         });
-        const parentKey = review?.sourceRevision.split(".")[0] ?? key;
-        if (!hash.safeParse(parentKey).success) {
-            throw new FinishConflict("The review does not match the current meeting inputs.");
-        }
-        const previous = review ? readReceipt(join(directory, `${parentKey}.json`)) : receipt;
-        const pending = previous?.state;
         const contextResult = await loadMeetingContext({
             mode: engine.mode.parts.observe,
             store,
@@ -267,9 +283,6 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             changes = restoredPlan(pending);
             warnings = pending.warnings;
         } else {
-            if (review) {
-                throw new FinishConflict("The original review packet is unavailable.");
-            }
             const preview = await previewForFinish({
                 store,
                 record,
@@ -311,7 +324,14 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
                     throw new StaleSuggestionError(ref);
                 }
                 if (pending?.kind !== "review") {
-                    save({ kind: "review", revision, salt, changes: sealedChanges, warnings });
+                    save({
+                        kind: "review",
+                        revision,
+                        salt,
+                        changes: sealedChanges,
+                        warnings,
+                        mixed: context.speakerEvidence ? [...mixed] : undefined,
+                    });
                 }
                 return { ...result("review", []), packet };
             }
