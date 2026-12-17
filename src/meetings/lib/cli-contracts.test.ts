@@ -113,6 +113,21 @@ test("missing meeting names only the searched store; locate is the explicit sear
         store: scratch,
         setting: `GENESIS_TOOLS_HOME=${scratchHome}`,
     });
+    // A busy Mac stalls the walk between folders: the answer never depends on how long the walk took (a clock bound
+    // once read a loaded Mac's stall as "no store holds it").
+    let clock = 0;
+    const stalled = spyOn(performance, "now").mockImplementation(() => {
+        clock += 1000;
+        return clock;
+    });
+    try {
+        expect(locateMeeting({ ref: scratchOnly, root: ordinary, ...locations })).toEqual({
+            store: scratch,
+            setting: `GENESIS_TOOLS_HOME=${scratchHome}`,
+        });
+    } finally {
+        stalled.mockRestore();
+    }
     expect(locateMeeting({ ref: "absent", root: ordinary, ...locations })).toBeUndefined();
     expect(locateMeeting({ ref: "2026-11", root: scratch, ...locations })).toBeUndefined();
     // The scan is bounded: a store nested deeper than a session home is never walked to.
@@ -133,6 +148,55 @@ test("missing meeting names only the searched store; locate is the explicit sear
     } finally {
         raw.mockRestore();
         human.mockRestore();
+        process.exitCode = 0;
+    }
+});
+
+test("locate says the scratch search stopped at its folder bound, never that no store holds the id", async () => {
+    const shared = await import("./shared");
+    const { locateMeeting, SCRATCH_SCAN } = shared;
+    const base = new Storage("meetings-location-bound-fixture").getBaseDir();
+    const ordinary = genesisToolsDirIn(join(base, "user"), "meetings");
+    const pastBound = join(base, "sessions");
+    const fewFolders = join(base, "few-sessions");
+    const ref = "2026-11-02_17-00-past-the-bound";
+    mkdirSync(ordinary, { recursive: true });
+    mkdirSync(join(fewFolders, "m", "0"), { recursive: true });
+    // One folder past the bound and no store anywhere, so only the bound can end this walk.
+    for (let n = 0; n <= SCRATCH_SCAN.maxFolders; n++) {
+        mkdirSync(join(pastBound, "m", String(n)), { recursive: true });
+    }
+
+    const stopped = { stopped: { folders: SCRATCH_SCAN.maxFolders, roots: [pastBound] } };
+    expect(locateMeeting({ ref, root: ordinary, ordinary, scratchRoots: [pastBound] })).toEqual(stopped);
+    expect(locateMeeting({ ref, root: ordinary, ordinary, scratchRoots: [fewFolders] })).toBeUndefined();
+
+    // The command searches from the active store: the spy makes it the ordinary one and points the scan at the fixture.
+    let scratchRoots = [pastBound];
+    const redirected = spyOn(shared, "locateMeeting").mockImplementation((options) =>
+        locateMeeting({ ...options, ordinary: options.root, scratchRoots })
+    );
+    const human = spyOn(ui, "err").mockImplementation(() => {});
+    const runLocate = async () => {
+        process.exitCode = 0;
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "locate" });
+        await program.parseAsync(["locate", ref], { from: "user" });
+        return { exitCode: process.exitCode, text: human.mock.calls.at(-1)?.[0] };
+    };
+    try {
+        expect(await runLocate()).toEqual({
+            exitCode: 1,
+            text: `The search for "${ref}" stopped after ${SCRATCH_SCAN.maxFolders} folders under ${pastBound}, so a store past them can still hold it. Search a smaller folder: GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools meetings locate ${ref}`,
+        });
+        scratchRoots = [fewFolders];
+        expect(await runLocate()).toEqual({
+            exitCode: 1,
+            text: `No store holds "${ref}". Searched from ${new MeetingStore().root}; it takes an exact meeting id.`,
+        });
+    } finally {
+        human.mockRestore();
+        redirected.mockRestore();
         process.exitCode = 0;
     }
 });

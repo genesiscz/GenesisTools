@@ -17,6 +17,24 @@ const { log } = logger.scoped("meetings-frame-index");
 
 export const FRAME_INDEX_FILE = "frames.jsonl";
 export const OCR_FILE = "ocr.jsonl";
+/** What a recorder writes: a JPEG (`capture.jpegQuality`) or its own PNG. A WebP is a frame the frame pass made. */
+export const SOURCE_FRAME_FILE = /\.(jpe?g|png)$/i;
+const WEBP_FRAME_FILE = /\.webp$/i;
+
+/**
+ * The frames among the file names of a `frames/` folder. While the frame pass runs, and after one that died, a WebP
+ * stands beside its JPEG or PNG and the rows still name the original: only the original is the frame then.
+ */
+export function frameFiles(names: readonly string[]): string[] {
+    const originals = new Set(
+        names.filter((name) => SOURCE_FRAME_FILE.test(name)).map((name) => name.replace(SOURCE_FRAME_FILE, ""))
+    );
+    return names.filter(
+        (name) =>
+            SOURCE_FRAME_FILE.test(name) ||
+            (WEBP_FRAME_FILE.test(name) && !originals.has(name.replace(WEBP_FRAME_FILE, "")))
+    );
+}
 
 export const frameIndexRowSchema = z.object({
     /** Relative to the meeting folder: `frames/<name>`. */
@@ -265,6 +283,69 @@ export function ocrRowFiles(path: string): Set<string> {
     }
 
     return files;
+}
+
+const textRowSchema = z.looseObject({ file: z.string(), text: z.string().default(""), failed: z.string().optional() });
+
+/** The frame files whose `ocr.jsonl` row holds text: a read that worked and found something. */
+export function ocrTextFiles(path: string): Set<string> {
+    const files = new Set<string>();
+
+    if (!existsSync(path)) {
+        return files;
+    }
+
+    for (const line of readLinesSync(path)) {
+        if (!line.trim()) {
+            continue;
+        }
+
+        try {
+            const parsed = textRowSchema.safeParse(SafeJSON.parse(line, { strict: true }));
+
+            if (parsed.success && parsed.data.failed === undefined && parsed.data.text.trim() !== "") {
+                files.add(parsed.data.file);
+            }
+        } catch (error) {
+            log.debug({ path, error }, "skipped an unreadable ocr.jsonl row");
+        }
+    }
+
+    return files;
+}
+
+/** A failed read as `ocr.jsonl` stores it: the error, and how many reads were tried (absent: one). */
+const failedRowSchema = z.looseObject({ failed: z.string(), attempts: z.coerce.number().default(1) });
+
+/**
+ * How many rows of `ocr.jsonl` hold a failed read with fewer than `maxAttempts` tries: the OCR worker reads those
+ * frames again. Only a failed row has a `failed` key (inside a row's text the quotes are escaped), so only such a line
+ * is parsed and a long row's blocks never are.
+ */
+export function failedOcrRowsDue(path: string, maxAttempts: number): number {
+    if (!existsSync(path)) {
+        return 0;
+    }
+
+    let due = 0;
+
+    for (const line of readLinesSync(path)) {
+        if (!line.includes('"failed":')) {
+            continue;
+        }
+
+        try {
+            const parsed = failedRowSchema.safeParse(SafeJSON.parse(line, { strict: true }));
+
+            if (parsed.success && parsed.data.attempts < maxAttempts) {
+                due += 1;
+            }
+        } catch (error) {
+            log.debug({ path, error }, "skipped an unreadable failed row of ocr.jsonl");
+        }
+    }
+
+    return due;
 }
 
 /** The lines of `frames.jsonl` alone, in written order; none for a meeting from before the index. */

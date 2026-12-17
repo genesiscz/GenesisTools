@@ -216,9 +216,9 @@ struct MeetingsRecordingPage: View {
                                      options: thresholdOptions(current: capture.threshold, cost: cost),
                                      selection: Binding(get: { capture.threshold }, set: { model.set(["global", "capture", "threshold"], $0) }))
                 Divider()
-                NativeSettingsPicker("Keep frames for", detail: "Frames and OCR are deleted this many days after a meeting; its record stays.",
+                NativeSettingsPicker("Keep frames for", detail: "Frames are deleted this many days after a meeting; its screen text and its record stay.",
                                      identifier: "meetings.capture.retention",
-                                     options: Array(Set([7, 14, 30, 90, capture.retentionDays])).sorted().map { NativeSettingsOption($0, Plural.count($0, "day")) },
+                                     options: Array(Set([7, 14, 30, 90, 365, capture.retentionDays])).sorted().map { NativeSettingsOption($0, Plural.count($0, "day")) },
                                      selection: Binding(get: { capture.retentionDays }, set: { model.set(["global", "capture", "retentionDays"], $0) }))
                 Divider()
                 NativeSettingsPicker("Notices while a capture fails",

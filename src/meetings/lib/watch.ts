@@ -11,6 +11,7 @@ import { type LiveRecording, MEETING_SOURCE_IDS, type MeetingSourceId } from "@g
 import { releaseLock, tryAcquireLock } from "@genesiscz/utils/storage/file-lock";
 import { localTime } from "@genesiscz/utils/transcribe/render";
 import { assignSweep, hasOpenAssignSteps } from "./assign";
+import { startDueFrameCompression } from "./frame-compress";
 import { linkSource } from "./link";
 import { ensureOcrWorkers } from "./ocr-worker";
 import { interruptedRecording } from "./recorder-adapters";
@@ -673,8 +674,20 @@ async function resumeOcr(store: MeetingStore): Promise<void> {
 }
 
 /**
- * Once a day: the frames, OCR and editor files of meetings past `capture.retentionDays` go to the trash. Never fails
- * a look.
+ * Every 10 minutes: a meeting whose recorder stopped and whose OCR is done gets its frames encoded as WebP by one
+ * background pass (`capture.frameCompression`). Never fails a look.
+ */
+async function compressDueFrames(store: MeetingStore): Promise<void> {
+    try {
+        await startDueFrameCompression(store);
+    } catch (err) {
+        log.warn({ err }, "the frame pass check failed");
+    }
+}
+
+/**
+ * Once a day: the pictures and editor files of meetings past `capture.retentionDays` go to the trash; the screen text
+ * stays. Never fails a look.
  */
 async function pruneOldCaptures(store: MeetingStore): Promise<void> {
     try {
@@ -688,10 +701,10 @@ async function pruneOldCaptures(store: MeetingStore): Promise<void> {
             ...(audioDays !== undefined ? { audioDays } : {}),
         });
 
-        if (result && result.plans.length > 0) {
+        if (result && result.batch !== null) {
             log.info(
                 { meetings: result.plans.length, batch: result.batch, days: config.global.capture.retentionDays },
-                "frames and OCR past capture.retentionDays moved to the trash"
+                "pictures past capture.retentionDays moved to the trash"
             );
         }
     } catch (err) {
@@ -710,6 +723,7 @@ export async function watchLoop(store: MeetingStore, signal: AbortSignal): Promi
     while (!signal.aborted) {
         await pruneOldCaptures(store);
         await resumeOcr(store);
+        await compressDueFrames(store);
         const result = await watchOnce(store).catch((err: unknown) => {
             log.warn({ err }, "watch tick failed");
             return "failed" as const;

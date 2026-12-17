@@ -217,6 +217,15 @@ function locate(ref: string): void {
         return;
     }
 
+    if ("stopped" in found) {
+        const { folders, roots } = found.stopped;
+        ui.err(
+            `The search for "${ref}" stopped after ${folders} folders under ${roots.join(", ")}, so a store past them can still hold it. Search a smaller folder: GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> ${TOOL} locate ${ref}`
+        );
+        process.exitCode = 1;
+        return;
+    }
+
     out.print(
         found.setting
             ? `"${ref}" is in ${found.store}. Open it with ${found.setting}.\n`

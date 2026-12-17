@@ -31,6 +31,7 @@ import { z } from "zod";
 import {
     type FrameIndexRow,
     FrameIndexTail,
+    failedOcrRowsDue,
     frameIndexPath,
     indexRowOf,
     ocrBacklog,
@@ -1006,9 +1007,7 @@ export const RETRY_START_GAP_MS = 10 * 60_000;
 
 /** Whether `ocr.jsonl` holds a failed row with rounds left (`OCR_MAX_ATTEMPTS`). */
 function failedRowsDue(folder: string): boolean {
-    return readOcrLines(ocrPath(folder)).some(
-        ({ row }) => row?.failed !== undefined && (row.attempts ?? 1) < OCR_MAX_ATTEMPTS
-    );
+    return failedOcrRowsDue(ocrPath(folder), OCR_MAX_ATTEMPTS) > 0;
 }
 
 function filesSignature(folder: string): string {
