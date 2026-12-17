@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { projectOfUrl, scopeConfigToProject } from "@app/azure-devops/lib/project-scope";
+import { projectOfUrl, projectScopedKey, scopeConfigToProject } from "@app/azure-devops/lib/project-scope";
 import type { AzureConfig } from "@app/azure-devops/types";
 import { extractTeamFromUrl } from "@app/azure-devops/url-parser";
 
@@ -107,6 +107,14 @@ describe("scopeConfigToProject", () => {
 
         expect(scopeConfigToProject(config, { input: url, project: "Project C" }).project).toBe("Project C");
         expect(scopeConfigToProject(config, { input: "55", project: "projecta" })).toBe(config);
+    });
+
+    test("a cache key keeps the bare id in the configured project and names any other project", () => {
+        const other = scopeConfigToProject(config, { project: "Café Team" });
+
+        expect(projectScopedKey("q-1", config, config)).toBe("q-1");
+        expect(projectScopedKey("q-1", { ...config, project: "projecta" }, config)).toBe("q-1");
+        expect(projectScopedKey("q-1", other, config)).toBe("q-1@Caf%C3%A9%20Team");
     });
 
     test("refuses a URL of another organization", () => {

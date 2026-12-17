@@ -109,6 +109,29 @@ describe("explainRuleErrors", () => {
     });
 });
 
+describe("explainRuleErrors flags", () => {
+    const refused = (flags: string) =>
+        explainRuleErrors({
+            type: "Bug",
+            errors: [{ referenceName: "Custom.Field", flags: flags.split(", "), message: "" }],
+            typeFields: [],
+        });
+
+    test("an old value is the reason a field must change, a new one the reason it must keep the old", () => {
+        expect(refused("invalidOldValue")).toContain("  Custom.Field: must change");
+        expect(refused("invalidNotOldValue")).toContain("  Custom.Field: must keep its old value");
+    });
+
+    test("a field a rule wants empty is told to stay out of the template, never given an example value", () => {
+        const text = refused("invalidNotEmpty");
+
+        expect(text).toContain("  Custom.Field: must stay empty");
+        expect(text).toContain('Leave Custom.Field out of "fields" in the template');
+        expect(text).not.toContain("Give each field a value");
+        expect(text).not.toContain('"Custom.Field": "<value>"');
+    });
+});
+
 describe("createWorkItemExplained", () => {
     test("a rule refusal becomes a WorkItemRuleError with the allowed values", async () => {
         const api = refusingApi(RULE_BODY, async () => TYPE_FIELDS);

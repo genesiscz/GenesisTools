@@ -6,7 +6,7 @@
 
 import { Api } from "@app/azure-devops/api";
 import { CACHE_TTL, formatJSON, loadGlobalCache, saveGlobalCache, storage } from "@app/azure-devops/cache";
-import { scopeConfigToProject } from "@app/azure-devops/lib/project-scope";
+import { projectScopedKey, scopeConfigToProject } from "@app/azure-devops/lib/project-scope";
 import {
     buildQueryTreeView,
     FALLBACK_QUERY_COLUMNS,
@@ -220,7 +220,9 @@ export type WorkItemHandler = (
     fetchOptions?: { comments?: boolean; updates?: boolean },
     attachmentFilter?: AttachmentFilter,
     downloadImages?: boolean,
-    full?: boolean
+    full?: boolean,
+    /** The config the query ran with, so the items download from the query's project; default: the configured one. */
+    config?: AzureConfig
 ) => Promise<void>;
 
 let workItemHandler: WorkItemHandler | null = null;
@@ -324,7 +326,9 @@ async function handleQueryTree(
         undefined,
         { comments: true },
         undefined,
-        downloadImages
+        downloadImages,
+        undefined,
+        config
     );
 }
 
@@ -346,7 +350,8 @@ export async function handleQuery(
     silentMode = format === "json"; // Suppress progress messages for JSON output
     // A saved query of another project is reachable through any project route, but its @project
     // macro then means the route's project, so the query runs where its URL (or --project) says.
-    const config = scopeConfigToProject(requireConfig(), { input, project });
+    const configured = requireConfig();
+    const config = scopeConfigToProject(configured, { input, project });
 
     if (tree) {
         await handleQueryTree(config, input, format, downloadWorkitems, category, taskFolders, downloadImages, filters);
@@ -368,7 +373,9 @@ export async function handleQuery(
 
     // Load old cache
     logger.debug(`[query] Loading cache (force=${forceRefresh})...`);
-    const rawCache = forceRefresh ? null : await loadGlobalCache<QueryCache>("query", queryId);
+    // A saved query's @project means the project it runs in, so each project keeps its own baseline and defaults.
+    const cacheKey = projectScopedKey(queryId, config, configured);
+    const rawCache = forceRefresh ? null : await loadGlobalCache<QueryCache>("query", cacheKey);
     const oldCache = rawCache?.items || null;
     const oldCacheTime = rawCache?.fetchedAt ? new Date(rawCache.fetchedAt) : undefined;
     logger.debug(
@@ -448,7 +455,7 @@ export async function handleQuery(
         category: category ?? rawCache?.category,
         taskFolders: taskFolders ?? rawCache?.taskFolders,
     };
-    await saveGlobalCache("query", queryId, cacheData);
+    await saveGlobalCache("query", cacheKey, cacheData);
 
     // Output
     switch (format) {
@@ -494,7 +501,9 @@ export async function handleQuery(
                 comments: true,
             },
             undefined,
-            downloadImages
+            downloadImages,
+            undefined,
+            config
         );
     }
 }
