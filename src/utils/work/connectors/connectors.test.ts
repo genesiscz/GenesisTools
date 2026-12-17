@@ -26,7 +26,7 @@ import {
     runSyncOnce,
     type SyncDeps,
 } from "./sync";
-import type { Connector, ConnectorContext, PushIntent, RemoteItem } from "./types";
+import { type Connector, type ConnectorContext, type PushIntent, pairingLinkFor, type RemoteItem } from "./types";
 
 let db: Database;
 let configPath: string;
@@ -803,6 +803,39 @@ describe("the connector config", () => {
         expect(config?.push("bug")).toEqual(["owner"]);
         expect(config?.push("task")).toBeUndefined();
         expect(connectorConfigOf([], "fake").config).toBeNull();
+    });
+
+    test("linkTemplate fills the key and the connector's settings into one web address, or gives none", () => {
+        const { config } = connectorConfigOf(
+            [
+                {
+                    layer: "config.global",
+                    rules: {
+                        connectors: {
+                            fake: {
+                                enabled: true,
+                                settings: { project: "a b", workspace: "w" },
+                                linkTemplate: "https://tracker.example/w/{workspace}/p/{project}/t/{key}",
+                            },
+                        },
+                    },
+                },
+            ],
+            "fake"
+        );
+        const template = config?.linkTemplate ?? "";
+        const settings = config?.settings;
+        expect(pairingLinkFor(template, { key: "41/7", settings })).toBe(
+            "https://tracker.example/w/w/p/a%20b/t/41%2F7"
+        );
+        // No key yet, a value the settings lack, and an address that is no web address: each gives no link.
+        expect(pairingLinkFor(template, { key: "", settings })).toBeNull();
+        expect(pairingLinkFor(template, { key: "41", settings: { project: "a" } })).toBeNull();
+        expect(pairingLinkFor("javascript:alert({key})", { key: "41", settings: {} })).toBeNull();
+        expect(pairingLinkFor("/t/{key}", { key: "41", settings: {} })).toBeNull();
+        expect(
+            connectorConfigOf([{ layer: "config.global", rules: { connectors: { fake: {} } } }], "fake").config
+        ).not.toHaveProperty("linkTemplate");
     });
 });
 

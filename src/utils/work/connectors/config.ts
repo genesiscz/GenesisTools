@@ -25,6 +25,11 @@ export const connectorSectionSchema = z.object({
     enabled: z.boolean().optional(),
     settings: z.record(z.string(), z.unknown()).optional(),
     labelTemplate: z.string().optional(),
+    /**
+     * The web address of one outside item, so a pairing is a link: `{key}` is the item's key, and any other `{name}`
+     * is a value of `settings` (`pairingLinkFor`). Without it a pairing shows its key as text.
+     */
+    linkTemplate: z.string().optional(),
     createTypes: z.array(z.enum(ITEM_TYPES)).optional(),
     push: z.partialRecord(z.enum(ITEM_TYPES), roleRule).optional(),
     scope: scopeSchema.optional(),
@@ -84,6 +89,9 @@ export function connectorConfigOf(layers: readonly RuleLayerInput[], connector: 
             enabled: merged.enabled ?? false,
             settings: merged.settings ?? {},
             labelTemplate: merged.labelTemplate ?? DEFAULT_LABEL_TEMPLATE,
+            ...(merged.linkTemplate !== undefined && merged.linkTemplate !== ""
+                ? { linkTemplate: merged.linkTemplate }
+                : {}),
             createTypes: merged.createTypes ?? [],
             scope: {
                 handoffTasks: merged.scope?.handoffTasks ?? false,

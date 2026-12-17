@@ -4312,7 +4312,8 @@
                 "remoteKey": "fixture",
                 "state": "in-sync",
                 "driftDirection": "local",
-                "note": "fixture"
+                "note": "fixture",
+                "url": "fixture"
               }
             ],
             "waiting": {
@@ -5711,7 +5712,8 @@
                   "remoteKey": "fixture",
                   "state": "in-sync",
                   "driftDirection": "local",
-                  "note": "fixture"
+                  "note": "fixture",
+                  "url": "fixture"
                 }
               ],
               "members": [
@@ -5807,7 +5809,8 @@
                       "remoteKey": "fixture",
                       "state": "in-sync",
                       "driftDirection": "local",
-                      "note": "fixture"
+                      "note": "fixture",
+                      "url": "fixture"
                     }
                   ]
                 }
@@ -7025,7 +7028,13 @@
               "data": null,
               "title": "fixture",
               "toTitle": "fixture",
-              "session": "fixture"
+              "session": "fixture",
+              "pairing": {
+                "connector": "fixture",
+                "displayName": "fixture",
+                "remoteKey": "fixture",
+                "url": "fixture"
+              }
             }
           ],
           "head": -9007199254740991
@@ -7366,7 +7375,8 @@
                 "remoteKey": "fixture",
                 "state": "in-sync",
                 "driftDirection": "local",
-                "note": "fixture"
+                "note": "fixture",
+                "url": "fixture"
               }
             ],
             "group": "spotted",

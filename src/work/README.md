@@ -416,6 +416,11 @@ which new items it makes: the tasks of a handoff only with `scope.handoffTasks: 
 syncs. The tracker connector sends an item's parent as the outside task's parent, its links as task links (a link the item
 drops is deleted outside when the connector made it; a link made by hand there stays), and cuts a title over `settings.titleLimit` (500) with the full title at the top of the body.
 
+- **Links.** `linkTemplate` (beside `settings`) is the web address of one outside item: `{key}` is the item's key,
+  and any other `{name}` is a value of `settings`, for example
+  `https://tracker.example/w/{workspace}/p/{project}/t/{key}`. Each pairing of `show`, `list`, `tree` and `triage`
+  then carries `url`, and each `paired` row of `changes` carries `pairing` (the tracker's name, the key, the address),
+  so the web shows the outside item as a link (`PairingLink`). Without it, or when a value is missing, the key is text.
 - **Types.** `settings.types` maps a local type to the tracker's type (defaults: feature story, incident bug, test
   qa, check qa, risk watch, epic, bug, task and todo as they are, the rest task). When the two differ, the task gets
   the label `settings.typeLabel` (`type:{type}`; an empty string turns it off), and a pull reads the local type

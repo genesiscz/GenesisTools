@@ -53,7 +53,7 @@ import {
     type WaitKind,
 } from "./model/vocab";
 import { defaultNotify, type ResolvedNotify, resolveNotify } from "./notify";
-import { pairingsForRows, type RowPairings } from "./pairing-rows";
+import { pairingsForChanges, pairingsForRows, type RowPairings } from "./pairing-rows";
 import {
     countListItems,
     type ItemRow,
@@ -1322,22 +1322,21 @@ export const workHandlers: WorkHandlers = {
         const item = p.item === undefined ? undefined : (sqlView(session.ctx.db).resolve(p.item)?.item.id ?? p.item);
         // The CLI gives every value as text: a number there is a seq.
         const since = typeof p.since === "string" && /^\d+$/.test(p.since) ? Number(p.since) : p.since;
-        return okReply(
-            "changes",
-            changesFeed(
-                session.ctx.db,
-                strip({
-                    project: p.project,
-                    projects: p.projects,
-                    item,
-                    actor: p.actor,
-                    kinds: p.kinds,
-                    since,
-                    before: p.before,
-                    limit: p.limit,
-                })
-            )
+        const feed = changesFeed(
+            session.ctx.db,
+            strip({
+                project: p.project,
+                projects: p.projects,
+                item,
+                actor: p.actor,
+                kinds: p.kinds,
+                since,
+                before: p.before,
+                limit: p.limit,
+            })
         );
+        // A `paired` row names its outside item with the tracker's name and address, as the read of one item does.
+        return okReply("changes", { ...feed, changes: await pairingsForChanges(session.ctx, feed.changes) });
     },
 
     async triage(p, session) {
