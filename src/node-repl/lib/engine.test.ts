@@ -42,8 +42,8 @@ it("a run's timeout error names --timeout and --file, and a movies run gets 10 m
     expect(runTimeoutFor(["computer", "movies"])).toBe(600_000);
     const engine = new ReplEngine({ timeoutHint: runTimeoutHint });
     try {
-        const stuck = await engine.run("await sleep(5000)", 300);
-        expect(stuck.error).toContain("exceeded 300 ms");
+        const stuck = await engine.run("await sleep(5000)", 100);
+        expect(stuck.error).toContain("exceeded 100 ms");
         expect(stuck.error).toContain("--timeout 600000");
         expect(stuck.error).toContain("--file script.js");
     } finally {
@@ -146,10 +146,10 @@ describe("console output streams while the turn runs", () => {
             onOutput: (line) => seen.push({ line, at: performance.now() }),
         });
         try {
-            const result = await engine.run('console.log("first"); await sleep(600); console.log("second"); "done"');
+            const result = await engine.run('console.log("first"); await sleep(200); console.log("second"); "done"');
             const answered = performance.now();
             expect(seen.map((entry) => entry.line)).toEqual(["first", "second"]);
-            expect(answered - (seen[0]?.at ?? answered)).toBeGreaterThan(400);
+            expect(answered - (seen[0]?.at ?? answered)).toBeGreaterThan(150);
             expect(result.text).toBe("first\nsecond\ndone");
             expect(withoutStreamed(result.text, ["first", "second"])).toBe("done");
         } finally {
@@ -278,9 +278,9 @@ describe("ReplEngine", () => {
 
     it("kills a turn that overruns, on the wall clock, and starts clean", async () => {
         await engine.run("globalThis.marker = 'alive'");
-        const stuck = await engine.run("while (true) { await Promise.resolve(); }", 400);
+        const stuck = await engine.run("while (true) { await Promise.resolve(); }", 150);
         expect(stuck.ok).toBe(false);
-        expect(stuck.error).toContain("exceeded 400 ms");
+        expect(stuck.error).toContain("exceeded 150 ms");
         const after = await engine.run("typeof marker");
         expect(after.ok).toBe(true);
         expect(after.text).toBe("undefined");
@@ -291,9 +291,9 @@ describe("ReplEngine", () => {
         const started = await engine.run('globalThis.child = Bun.spawn(["sleep", "30"]);\nchild.pid');
         const pid = Number(started.text);
         expect(pid).toBeGreaterThan(0);
-        const stuck = await engine.run("await new Promise(() => {})", 400);
+        const stuck = await engine.run("await new Promise(() => {})", 150);
         expect(stuck.ok).toBe(false);
-        expect(stuck.error).toContain("exceeded 400 ms");
+        expect(stuck.error).toContain("exceeded 150 ms");
         const alive = () => isProcessAlive(pid);
         const deadline = Date.now() + 3000;
 
@@ -308,10 +308,10 @@ describe("ReplEngine", () => {
     it("a turn that overruns quotes what the worker wrote to stderr while it ran", async () => {
         const stuck = await engine.run(
             'process.stderr.write("compiling the native helper\\n"); await new Promise(() => {});',
-            1000
+            300
         );
         expect(stuck.ok).toBe(false);
-        expect(stuck.error).toContain("exceeded 1000 ms");
+        expect(stuck.error).toContain("exceeded 300 ms");
         expect(stuck.error).toContain("compiling the native helper");
     });
 
@@ -421,6 +421,8 @@ describe("ReplEngine", () => {
     it("a file that is there but lacks a package keeps Bun's message, which names the missing package", async () => {
         const folder = mkdtempSync(join(tmpdir(), "nr31-dep-"));
         const file = join(folder, "has-dep.ts");
+        // A node_modules folder beside the file keeps Bun from asking the npm registry for the package (0.4 s).
+        mkdirSync(join(folder, "node_modules"));
         writeFileSync(file, 'import "nr31-missing-dependency";\nexport const value = 1;\n');
         const result = await engine.run(`await import(${SafeJSON.stringify(file)})`);
         expect(result.error).toStartWith("Cannot find package 'nr31-missing-dependency'");
@@ -923,16 +925,14 @@ it("run refuses a turn with no code, from stdin or an empty --file, and runs cod
         ]);
         return { stdout, stderr, code };
     };
-    const empty = await run([], "  \n");
+    const file = join(mkdtempSync(join(tmpdir(), "nr-run-")), "empty.js");
+    writeFileSync(file, "");
+    const [empty, emptyFile, piped] = await Promise.all([run([], "  \n"), run(["--file", file], ""), run([], "1 + 2")]);
     expect(empty.code).toBe(1);
     expect(empty.stdout).toBe("");
     expect(empty.stderr).toContain("no code to run: pass it as an argument");
-    const file = join(mkdtempSync(join(tmpdir(), "nr-run-")), "empty.js");
-    writeFileSync(file, "");
-    const emptyFile = await run(["--file", file], "");
     expect(emptyFile.code).toBe(1);
     expect(emptyFile.stderr).toContain(`${file} is empty: there is no code to run`);
-    const piped = await run([], "1 + 2");
     expect(piped).toMatchObject({ stdout: "3\n", code: 0 });
 });
 
@@ -973,12 +973,12 @@ it("a turn that failed early keeps its later output out of the next turn, and th
     const engine = new ReplEngine();
     try {
         const failed = await engine.run(
-            "setTimeout(() => { throw new Error('early') }, 10); await sleep(300); console.log('late-line'); 'turn1 done'",
+            "setTimeout(() => { throw new Error('early') }, 10); await sleep(100); console.log('late-line'); 'turn1 done'",
             5000
         );
         expect(failed.ok).toBe(false);
         expect(failed.error).toContain("early");
-        const next = await engine.run("await sleep(500); 'turn2'", 5000);
+        const next = await engine.run("await sleep(250); 'turn2'", 5000);
         expect(next.text).toBe("turn2");
         const after = await engine.run("'turn3'");
         expect(after.text).toContain("late-line");
@@ -994,9 +994,9 @@ it("a throw from an earlier turn's timer does not fail the running turn, and the
     const engine = new ReplEngine();
     try {
         await engine.run(
-            "globalThis.ticks = 0; globalThis.ticker = setInterval(() => { if (++globalThis.ticks === 3) { clearInterval(globalThis.ticker); throw new Error('tick from turn 3') } }, 100)"
+            "globalThis.ticks = 0; globalThis.ticker = setInterval(() => { if (++globalThis.ticks === 3) { clearInterval(globalThis.ticker); throw new Error('tick from turn 3') } }, 40)"
         );
-        const running = await engine.run("await sleep(600); 'turn4 fine'", 5000);
+        const running = await engine.run("await sleep(300); 'turn4 fine'", 5000);
         expect(running).toMatchObject({ ok: true, text: "turn4 fine" });
         const next = await engine.run("'turn5'");
         expect(next.text).toContain("tick from turn 3");
@@ -1030,29 +1030,40 @@ it("a module directory added while a turn runs answers at once and leaves the tu
     const dir = mkdtempSync(join(tmpdir(), "node-repl-dir-"));
     mkdirSync(join(dir, "node_modules"));
     // The registration's timer is the default timeout (1 s, the margin a loaded runner needs to answer it); every
-    // other turn names its own budget.
-    const engine = new ReplEngine({ defaultTimeoutMs: 1000 });
+    // other turn names its own budget. The two cases run side by side on their own workers, so the file pays for the
+    // longer one only.
+    const waiting = new ReplEngine({ defaultTimeoutMs: 1000 });
+    const busyEngine = new ReplEngine({ defaultTimeoutMs: 1000 });
     try {
-        await engine.run("1", 60_000);
-        const running = engine.run("await sleep(1500); 'done'", 60_000);
-        await Bun.sleep(100);
-        const registered = await engine.addModuleDir(dir);
-        expect(registered.ok).toBe(true);
-        // Answered by the worker, before the 1 s timer would.
-        expect(registered.durationMs).toBeLessThan(900);
-        expect((await running).text).toBe("done");
+        const beside = async () => {
+            await waiting.run("1", 60_000);
+            const running = waiting.run("await sleep(1500); 'done'", 60_000);
+            await Bun.sleep(100);
+            const registered = await waiting.addModuleDir(dir);
+            expect(registered.ok).toBe(true);
+            // Answered by the worker, before the 1 s timer would.
+            expect(registered.durationMs).toBeLessThan(900);
+            expect((await running).text).toBe("done");
+        };
 
         // A turn that keeps the CPU busy holds the registration; its timer answers without killing the worker. The
         // turn outlasts the timer (fired about 1.1 s in) by 600 ms.
-        await engine.run("globalThis.keptBehindBusyTurn = 1", 60_000);
-        const busy = engine.run("const until = Date.now() + 1700; while (Date.now() < until) {} 'busy done'", 60_000);
-        await Bun.sleep(100);
-        const waited = await engine.addModuleDir(join(dir, "."));
-        expect(waited.error).toContain("behind the running turn");
-        expect((await busy).text).toBe("busy done");
-        expect((await engine.run("globalThis.keptBehindBusyTurn", 60_000)).text).toBe("1");
+        const behind = async () => {
+            await busyEngine.run("globalThis.keptBehindBusyTurn = 1", 60_000);
+            const busy = busyEngine.run(
+                "const until = Date.now() + 1700; while (Date.now() < until) {} 'busy done'",
+                60_000
+            );
+            await Bun.sleep(100);
+            const waited = await busyEngine.addModuleDir(join(dir, "."));
+            expect(waited.error).toContain("behind the running turn");
+            expect((await busy).text).toBe("busy done");
+            expect((await busyEngine.run("globalThis.keptBehindBusyTurn", 60_000)).text).toBe("1");
+        };
+
+        await Promise.all([beside(), behind()]);
     } finally {
-        await engine.shutdown();
+        await Promise.all([waiting.shutdown(), busyEngine.shutdown()]);
     }
 }, 20_000);
 
