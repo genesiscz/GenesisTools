@@ -286,7 +286,7 @@ public struct WorkTimeCell: View {
             && !WorkMoment.isDayText(at)
         TimelineView(WorkTimeSchedule(minutely: minutely)) { context in
             WorkTimeFace(look: WorkTimeLook(kind: kind, at: at, state: state, options: options, room: room,
-                                            stateDays: stateDays, now: context.date, calendar: .current),
+                                            stateDays: stateDays, now: context.date, calendar: .work),
                          room: room)
         }
     }
@@ -345,7 +345,7 @@ struct WorkTimeSchedule: TimelineSchedule {
 
         mutating func next() -> Date? {
             guard let current = upcoming else { return nil }
-            let calendar = Calendar.current
+            let calendar = Calendar.work
             let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: current))
                 ?? current.addingTimeInterval(86_400)
             if minutely {
@@ -423,7 +423,8 @@ struct WorkMoment {
             if bytes[index] == 90, index == bytes.count - 1 {
                 zone = TimeZone(secondsFromGMT: 0)
             } else if bytes[index] == 43 || bytes[index] == 45, bytes.count == index + 6,
-                      let hours = number(index + 1, 2), bytes[index + 3] == 58, let minutes = number(index + 4, 2) {
+                      let hours = number(index + 1, 2), bytes[index + 3] == 58, let minutes = number(index + 4, 2),
+                      hours <= 23, minutes <= 59 {
                 let seconds = (hours * 3600 + minutes * 60) * (bytes[index] == 45 ? -1 : 1)
                 zone = TimeZone(secondsFromGMT: seconds)
             } else {
@@ -440,6 +441,18 @@ struct WorkMoment {
         self.date = date.addingTimeInterval(fraction)
         isDay = false
     }
+}
+
+public extension Calendar {
+    /// The calendar of every Work date: Gregorian, as the store writes its ISO days, in this Mac's time zone and
+    /// locale. The person's own calendar would misread them: a Buddhist one reads "2026-12-18" as the year 1483, and a
+    /// Hebrew one has a 13th month that the English month names have no entry for.
+    static let work: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .autoupdatingCurrent
+        calendar.locale = .autoupdatingCurrent
+        return calendar
+    }()
 }
 
 /// The one date format of the Work screen, as the web writes it (dates.ts `formatDate`, `cellDay`, `cellAge`,
@@ -515,7 +528,8 @@ public enum WorkDateWords {
         let label: String
         if calendar.isDate(day, inSameDayAs: now) {
             label = "Today"
-        } else if calendar.isDate(day, inSameDayAs: now.addingTimeInterval(-86_400)) {
+        } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)),
+                  calendar.isDate(day, inSameDayAs: yesterday) {
             label = "Yesterday"
         } else {
             let parts = calendar.dateComponents([.weekday, .day, .month], from: day)

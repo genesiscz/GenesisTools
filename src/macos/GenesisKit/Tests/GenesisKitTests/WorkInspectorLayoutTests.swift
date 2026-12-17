@@ -179,6 +179,14 @@ final class WorkInspectorLayoutTests: XCTestCase {
         XCTAssertEqual(WorkHistoryDay.exact(at(16, 10), now: now, calendar: calendar),
                        "Wednesday 16 December 2026, 10:15 (2 h ago)")
         XCTAssertEqual(WorkHistoryDay.exact(at(1, 8), now: now, calendar: calendar), "Tuesday 1 December 2026, 08:15")
+        // Half an hour after the spring change in Prague, 24 hours back lands two days back: Yesterday is the day before.
+        let spring = calendar.date(from: DateComponents(year: 2026, month: 3, day: 30, hour: 0, minute: 30)) ?? Date()
+        let sunday = calendar.date(from: DateComponents(year: 2026, month: 3, day: 29, hour: 10)) ?? Date()
+        XCTAssertEqual(WorkDateWords.dayHeading(sunday, now: spring, calendar: calendar), "Yesterday (29. 3.)")
+        // A Work date reads in the Gregorian calendar whatever the person's own one is.
+        XCTAssertEqual(Calendar.work.identifier, .gregorian)
+        XCTAssertNil(WorkMoment("2026-12-18T00:15+00:60", calendar: .work), "a minute of the offset past 59 is no moment")
+        XCTAssertNotNil(WorkMoment("2026-12-18T00:15+05:30", calendar: .work))
 
         let log = #"""
         [{"seq":1,"ts":"2026-12-09T08:00:00.000Z","actor":{"kind":"owner","harness":"web"},"kind":"linked",

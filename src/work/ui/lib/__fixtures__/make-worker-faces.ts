@@ -62,6 +62,13 @@ const SESSIONS: SessionRow[] = [
     },
 ];
 
+/** Two sessions whose ids share their first eight characters, and one whose id is no UUID. */
+const TWINS: SessionRow[] = [
+    { ...SESSIONS[0], sessionId: "d4e5f6a7-4444-4444-8444-444444444444", title: "Plant the beds" },
+    { ...SESSIONS[0], sessionId: "d4e5f6a7-5555-4555-8555-555555555555", title: "Water the beds" },
+    { ...SESSIONS[1], sessionId: "s-plain", title: "Prune the hedge" },
+];
+
 function stamp(input: Partial<WorkerStampLike> & Pick<WorkerStampLike, "kind" | "harness">): WorkerStampLike {
     return { sessionId: null, sessionTitle: null, model: null, ...input };
 }
@@ -96,6 +103,8 @@ const WHO: { name: string; who: string | WorkerStampLike; sessions: SessionRow[]
     { name: "a row's label of a harness no driver names", who: "other-agent 0a1b2c3d", sessions: [] },
     { name: "a whole session id as an assignee, known to the read", who: TITLED, sessions: SESSIONS },
     { name: "a whole session id that no read knows", who: UNKNOWN, sessions: SESSIONS },
+    { name: "a row's label that two sessions share", who: "claude-code d4e5f6a7", sessions: TWINS },
+    { name: "a session id that is no UUID, known to the read", who: "s-plain", sessions: TWINS },
     { name: "a person", who: "dana", sessions: SESSIONS },
     { name: "a person with a space in the name", who: "Alice Smith", sessions: SESSIONS },
     { name: "the owner at a surface", who: stamp({ kind: "owner", harness: "web" }), sessions: SESSIONS },
@@ -130,11 +139,20 @@ if (import.meta.main) {
     const text = workerFaceText();
 
     if (process.argv.includes("--check")) {
-        const saved = await Bun.file(WORKER_FACES_PATH)
-            .text()
-            .catch(() => "");
+        const saved = Bun.file(WORKER_FACES_PATH);
+        let savedText = "";
 
-        if (saved !== text) {
+        // A missing file is one to write; a file that is there but cannot be read is another fault, said as it is.
+        if (await saved.exists()) {
+            try {
+                savedText = await saved.text();
+            } catch (error) {
+                out.log.error(`worker-faces.json could not be read at ${WORKER_FACES_PATH}: ${String(error)}`);
+                process.exit(1);
+            }
+        }
+
+        if (savedText !== text) {
             out.log.error(
                 "worker-faces.json is not what the web's workerFace answers. Run bun src/work/ui/lib/__fixtures__/make-worker-faces.ts"
             );

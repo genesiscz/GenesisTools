@@ -1213,6 +1213,8 @@ public final class WorkScreenModel: ObservableObject {
         PerfSpans.measure("work.reload") {
             confirmedSnapshot = confirmed
             listReadAt = Date()
+            // A read that came back clears the line of an earlier failed one, whichever path read it.
+            if listFailure != nil { listFailure = nil }
             let next = confirmed.previewing(pendingItemStates)
             if snapshot != next {
                 PerfMainBusy.measure("work.reload")
