@@ -1673,9 +1673,39 @@ test("activeSince names a Codex thread that wrote since the moment, with the fol
     rollout("01a2809e-0000-7000-8000-000000000001", "/repo", now - 1_000);
     rollout("01a2809e-0000-7000-8000-000000000002", "/old", now - 3_600_000);
 
-    const read = codexActiveSince(now - 60_000, [home], now);
+    const read = codexActiveSince(now - 60_000, [home]);
     expect(read.supported ? read.sessions.map((session) => [session.sessionId, session.cwd]) : read).toEqual([
         ["01a2809e-0000-7000-8000-000000000001", "/repo"],
+    ]);
+});
+
+test("activeSince without a thread database: a thread started 10 days ago that wrote now counts, an idle one does not", () => {
+    const home = mkdtempSync(join(tmpdir(), "gt-codex-active-old-"));
+    const now = Date.now();
+    const started = new Date(now - 10 * 86_400_000);
+    const folder = join(
+        home,
+        "sessions",
+        String(started.getFullYear()),
+        String(started.getMonth() + 1).padStart(2, "0"),
+        String(started.getDate()).padStart(2, "0")
+    );
+    mkdirSync(folder, { recursive: true });
+    const rollout = (id: string, cwd: string, at: number) => {
+        const path = join(folder, `rollout-${id}.jsonl`);
+        writeFileSync(
+            path,
+            `${SafeJSON.stringify({ type: "session_meta", payload: { id, cwd } }, { strict: true })}\n`
+        );
+        utimesSync(path, at / 1000, at / 1000);
+    };
+    rollout("01a2809e-0000-7000-8000-000000000003", "/long", now - 1_000);
+    // NEGATIVE CONTROL: started the same day, last written then.
+    rollout("01a2809e-0000-7000-8000-000000000004", "/idle", started.getTime());
+
+    const read = codexActiveSince(now - 60_000, [home]);
+    expect(read.supported ? read.sessions.map((session) => [session.sessionId, session.cwd]) : read).toEqual([
+        ["01a2809e-0000-7000-8000-000000000003", "/long"],
     ]);
 });
 
@@ -1692,7 +1722,7 @@ test("activeSince reads the Codex thread database: a thread started weeks ago th
     row.run("idle", "/repo", Math.floor((now - 600_000) / 1000), now - 600_000, 0);
     db.close();
 
-    const read = codexActiveSince(now - 60_000, [home], now);
+    const read = codexActiveSince(now - 60_000, [home]);
     expect(read.supported ? read.sessions.map((session) => [session.sessionId, session.cwd]) : read).toEqual([
         ["old-start", "/repo"],
     ]);

@@ -1,9 +1,12 @@
 /**
- * Codex's 'activeSince': the thread database ('state_<n>.sqlite', `fromStateDb`) when the home has one. Without it: a rollout lives in '<home>/sessions/YYYY/MM/DD/' under the local date its thread started,
- * and every turn appends to it, so a rollout written at or after 'since' is a thread at work. Its first record
- * ('session_meta') names the thread id and its working folder. A thread can run for days, so the folders of the last
- * 'LOOKBACK_DAYS' days are listed; one 'stat' per rollout there, and a head read only for the active ones.
- * A file it cannot read is skipped; a failure other than a missing file is logged.
+ * Codex's 'activeSince': the thread database ('state_<n>.sqlite', `fromStateDb`) when the home has one. Without it: a
+ * rollout lives in '<home>/sessions/YYYY/MM/DD/' under the local date its thread started, and every turn appends to it,
+ * so a rollout written at or after 'since' is a thread at work. Its first record ('session_meta') names the thread id
+ * and its working folder. A thread can run for weeks and an append moves no folder's mtime, so no date bounds the scan:
+ * every day folder is listed, one 'stat' per rollout, and a head read only for the active ones. Measured 2026-12-17 on
+ * a development Mac, one run: 159 rollouts in 149 day folders over three homes, the listing 8.2 ms and the stats
+ * 1.4 ms (about 8 µs each). It runs only for a home without a readable database, at most once per active-session
+ * snapshot. A file it cannot read is skipped; a failure other than a missing file is logged.
  */
 import { Database } from "bun:sqlite";
 import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
@@ -14,20 +17,29 @@ import { codexHomesWithLegacy } from "@genesiscz/utils/providers/session-paths";
 import { isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
 import type { ActiveSession, ActiveSessionsRead } from "../types";
 
-const LOOKBACK_DAYS = 7;
-const DAY_MS = 86_400_000;
 /** A first record holds the session metadata and is mostly a few KB; a longer one is read again at the full size. */
 const FIRST_READ_BYTES = 64 * 1024;
 const HEAD_BYTES = 512 * 1024;
 
-function dayFolder(sessions: string, at: number): string {
-    const day = new Date(at);
+/** The names in `folder` that match `pattern`; none when the folder does not exist. */
+function namesIn(folder: string, pattern: RegExp): string[] {
+    try {
+        return readdirSync(folder).filter((name) => pattern.test(name));
+    } catch (err) {
+        if (!isMissingFileError(err)) {
+            logger.debug({ err, folder }, "[active] a Codex sessions folder is not readable");
+        }
 
-    return join(
-        sessions,
-        String(day.getFullYear()),
-        String(day.getMonth() + 1).padStart(2, "0"),
-        String(day.getDate()).padStart(2, "0")
+        return [];
+    }
+}
+
+/** Every day folder of a home's sessions ('YYYY/MM/DD'), the oldest first. */
+function dayFolders(sessions: string): string[] {
+    return namesIn(sessions, /^\d{4}$/).flatMap((year) =>
+        namesIn(join(sessions, year), /^\d{2}$/).flatMap((month) =>
+            namesIn(join(sessions, year, month), /^\d{2}$/).map((day) => join(sessions, year, month, day))
+        )
     );
 }
 
@@ -129,11 +141,7 @@ function fromStateDb(path: string, since: number): ActiveSession[] | null {
     }
 }
 
-export function codexActiveSince(
-    since: number,
-    homes: readonly string[] = codexHomesWithLegacy(),
-    now = Date.now()
-): ActiveSessionsRead {
+export function codexActiveSince(since: number, homes: readonly string[] = codexHomesWithLegacy()): ActiveSessionsRead {
     const sessions: ActiveSession[] = [];
 
     for (const home of homes) {
@@ -145,32 +153,8 @@ export function codexActiveSince(
             continue;
         }
 
-        const root = join(home, "sessions");
-        const folders = new Set<string>();
-
-        for (let at = Math.min(since, now) - LOOKBACK_DAYS * DAY_MS; at <= now + DAY_MS; at += DAY_MS) {
-            folders.add(dayFolder(root, at));
-        }
-
-        for (const folder of folders) {
-            let names: string[];
-
-            try {
-                names = readdirSync(folder);
-            } catch (err) {
-                // No thread started on that day in this home.
-                if (!isMissingFileError(err)) {
-                    logger.debug({ err, folder }, "[active] a Codex day folder is not readable");
-                }
-
-                continue;
-            }
-
-            for (const name of names) {
-                if (!name.startsWith("rollout-") || !name.endsWith(".jsonl")) {
-                    continue;
-                }
-
+        for (const folder of dayFolders(join(home, "sessions"))) {
+            for (const name of namesIn(folder, /^rollout-.*\.jsonl$/)) {
                 const path = join(folder, name);
                 let mtime: number;
 
