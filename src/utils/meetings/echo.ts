@@ -173,7 +173,9 @@ export async function collectEcho(options: {
     layout: ChannelLayout;
     /** The longest recording read, in seconds; eight hours unless a caller narrows it. */
     maxSec?: number;
+    signal?: AbortSignal;
 }): Promise<EchoCache | undefined> {
+    options.signal?.throwIfAborted();
     const maxSec = options.maxSec ?? ECHO_MAX_SEC;
     const bound = `Echo collection exceeds the audio bound of ${maxSec} seconds (eight hours unless narrowed)`;
     if (options.layout === "unknown") {
@@ -197,13 +199,14 @@ export async function collectEcho(options: {
             "json",
             options.audioPath,
         ],
-        { stdout: "pipe", stderr: "pipe", timeout: 30_000 }
+        { stdout: "pipe", stderr: "pipe", signal: options.signal, timeout: 30_000 }
     );
     const [metadata, probeError, probeCode] = await Promise.all([
         new Response(probe.stdout).text(),
         new Response(probe.stderr).text(),
         probe.exited,
     ]);
+    options.signal?.throwIfAborted();
     if (probeCode !== 0) {
         throw new Error(`Echo channel probe failed (${probeCode}): ${probeError.slice(-500)}`);
     }
@@ -248,9 +251,10 @@ export async function collectEcho(options: {
                 "s16le",
                 pcm,
             ],
-            { stdout: "ignore", stderr: "pipe", timeout: 300_000 }
+            { stdout: "ignore", stderr: "pipe", signal: options.signal, timeout: 300_000 }
         );
         const [error, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+        options.signal?.throwIfAborted();
         if (code !== 0) {
             throw new Error(`Echo decode failed (${code}): ${error.slice(-500)}`);
         }

@@ -34,7 +34,7 @@ export class MeetingEngine {
     readonly terms;
     readonly publisher;
     private readonly identity;
-    private readonly channel;
+    readonly channel;
     private readonly learning;
     private readonly embed;
 
