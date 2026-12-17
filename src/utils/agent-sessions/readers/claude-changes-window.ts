@@ -74,7 +74,9 @@ function checkedFold(
     ) {
         return kept;
     }
-    const fold = prof.measure("window parse", () => advanceFrom(path, agentId, kept ?? null, start, facts, end));
+    const fold = prof.measure("window parse", () =>
+        advanceFrom({ path, agentId, fold: kept ?? null, start, verified: facts, until: end })
+    );
     if (!fold || fold.ino !== facts.ino || fold.mark !== facts.mark) {
         throw new Error("transcript changed between facts and window parse");
     }
@@ -118,6 +120,9 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
         index = Math.min(index, previous);
     }
     const forced = new Set<string>();
+    // The end a covered main call needs: the turn after the one it starts in, as `endAfter` keeps one turn past a
+    // period. Its result may land later still, which `lateEnd` follows once the call is read.
+    let coverEnd = 0;
     const coverCall = (id: string) => {
         const call = facts.calls.get(id);
         if (!call) {
@@ -127,6 +132,8 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
             while (index > 0 && ledger[index].offset > call.offset) {
                 index--;
             }
+            const turn = ledger.findLastIndex((entry) => entry.offset <= call.offset);
+            coverEnd = Math.max(coverEnd, Math.min(ledger.length, turn + 2));
         } else {
             forced.add(call.path);
         }
@@ -201,7 +208,7 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
         }
 
         const cut = ledger[index];
-        let end = endAfter(index);
+        let end = Math.max(endAfter(index), coverEnd);
         let main: FileFold;
         for (;;) {
             main = checkedFold(path, null, cache.main, cut.offset, mainFacts, ledger[end]?.offset);
@@ -290,6 +297,10 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
         }
         if (oldIndex !== index || oldForced !== forced.size) {
             index = Math.max(0, Math.min(index, ledger.length - 2 * base.windowTurns));
+            continue;
+        }
+        // A late result covered a call after the window's end: read again up to its turn.
+        if (coverEnd > end) {
             continue;
         }
         const state = prof.measure("merge", () => merge(main, opened, isMainTurn));
