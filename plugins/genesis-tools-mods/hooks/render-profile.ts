@@ -41,8 +41,11 @@ let pendingSlow: SpoolEvent[] = [];
 let sessionId = "";
 let flushing: Promise<void> | undefined;
 
-/** Times one phase of a render: the engine's `next`, a state read, the diff notes. Phases may overlap. */
-export type Phase = <T>(name: string, work: Promise<T>) => Promise<T>;
+/**
+ * Times one phase of a render: the engine's `next`, a state read, the diff notes. Phases may overlap. The phase starts
+ * the work itself, so the time covers its synchronous part too.
+ */
+export type Phase = <T>(name: string, work: () => T | Promise<T>) => Promise<T>;
 
 function add(component: string, phase: string, ms: number): void {
     const key = `${component}\u0000${phase}`;
@@ -138,11 +141,11 @@ async function flush(host: Host): Promise<void> {
  */
 export async function profiled<T>(host: Host, component: string, work: (phase: Phase) => Promise<T>): Promise<T> {
     const started = Date.now();
-    const phase: Phase = async (name, running) => {
+    const phase: Phase = async (name, work) => {
         const at = Date.now();
 
         try {
-            return await running;
+            return await work();
         } finally {
             add(component, name, Date.now() - at);
         }
