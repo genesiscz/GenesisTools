@@ -1695,6 +1695,42 @@ test.skipIf(!Bun.which("ffmpeg"))(
             expect(right.length).toBe(frames);
             expect(left.some((value) => value !== 0)).toBe(true);
             expect(right.every((value) => value === 0)).toBe(true);
+            const { decodeTrack } = await import("./engine/input/RecordingInputs");
+            const { modes, substitute } = await import("./engine/modes");
+            const { MeetingEngine } = await import("./engine/MeetingEngine");
+            const { sha256File } = await import("@genesiscz/utils/fs/hash");
+            const piece = { path, sha256: sha256File(path), sourceMeetingId: "fixture", offsetMs: 3000 };
+            const own = await decodeTrack(piece, "mic", 0);
+            const engine = new MeetingEngine(
+                substitute(modes.automatic, { operation: "clock", adapter: "piece-drift" })
+            );
+            const input = {
+                sourceRevision: piece.sha256,
+                pieceId: piece.sourceMeetingId,
+                presentationId: own.clock.presentationId,
+                sampleRate: DECODE_RATE,
+                source: "source" as const,
+                maxErrorSec: 0.0001,
+                markers: [0, 1, 2].map((sec) => ({ sample: sec * DECODE_RATE, transcriptSec: 3 + sec * 1.001 })),
+            };
+            const drift = await decodeTrack(piece, "mic", 0, undefined, { engine, measurements: [input] });
+            expect(drift.clock.binding).toBe("piece-drift");
+            expect(drift.pcm.address.pcmDigest).toBe(own.pcm.address.pcmDigest);
+            expect(drift.pcm.address.clockMapId).not.toBe(own.pcm.address.clockMapId);
+            expect(drift.clock.secPerSample * DECODE_RATE).toBeCloseTo(1.001, 6);
+            const fit = (measurements: (typeof input)[]) =>
+                decodeTrack(piece, "mic", 0, undefined, { engine, measurements });
+            await expect(fit([])).rejects.toThrow("clock");
+            await expect(fit([input, input])).rejects.toThrow("clock");
+            await expect(fit([{ ...input, sourceRevision: "f".repeat(64) }])).rejects.toThrow("clock");
+            await expect(
+                fit([
+                    {
+                        ...input,
+                        markers: input.markers.map((row, i) => (i === 1 ? { ...row, transcriptSec: 4.2 } : row)),
+                    },
+                ])
+            ).rejects.toThrow("clock");
             await expect(converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 1 })).rejects.toThrow("budget");
             await expect(converter.toFloat32AudioWindow(path, { channel: 0, fromSec: 0, toSec: 61 })).rejects.toThrow(
                 "60 seconds"
