@@ -1,4 +1,5 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { isRosterControl } from "@genesiscz/utils/meetings/people";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { roomSeatNames, seatIntervalsFor } from "@genesiscz/utils/meetings/seats";
@@ -23,7 +24,7 @@ export function microphoneQuestion(record: MeetingRecord, heard: readonly Hearin
     if (record.seats || record.join || record.recordedBy || record.speakers.assignments?.length) {
         return;
     }
-    const people = record.participants.filter((p) => p.from.includes("platform-roster"));
+    const people = record.participants.filter((p) => p.from.includes("platform-roster") && !isRosterControl(p.name));
     const speech = heard.filter(
         (h) => h.verified && h.side === "mic" && h.kind === "single" && h.group && h.samples >= 16000
     );
@@ -40,10 +41,11 @@ export function microphoneQuestion(record: MeetingRecord, heard: readonly Hearin
 }
 
 export function voiceReadiness(record: MeetingRecord, { seatsHint = true } = {}) {
-    const room = roomSeatNames(record.seats);
+    const room = roomSeatNames(record.seats).filter((name) => !isRosterControl(name));
     const remote =
-        record.seats?.remote.filter((row) => (row.toSec ?? Infinity) > (row.fromSec ?? 0)).map((seat) => seat.name) ??
-        [];
+        record.seats?.remote
+            .filter((row) => !isRosterControl(row.name) && (row.toSec ?? Infinity) > (row.fromSec ?? 0))
+            .map((seat) => seat.name) ?? [];
     const seats = room.length + remote.length > 0;
     const attended = [
         ...room,
@@ -60,7 +62,9 @@ export function voiceReadiness(record: MeetingRecord, { seatsHint = true } = {})
                 return !record.attendance && (!person.from.length || person.from.some((from) => from !== "calendar"));
             })
             .map((person) => person.name),
-    ].filter((name, index, names) => names.findIndex((known) => sameName(known, name)) === index);
+    ].filter(
+        (name, index, names) => !isRosterControl(name) && names.findIndex((known) => sameName(known, name)) === index
+    );
     const view = record.project ? readVoiceLibrary() : undefined;
     const directory = view && groupedOwners(view);
     const enrolled =

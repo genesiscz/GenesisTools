@@ -386,3 +386,18 @@ test("a recurring personal input needs corroboration and loses it on a shared mi
     );
     expect(supportForRecord({ ...input, heard: heard.map((row) => ({ ...row, kind: "overlap" })) }).size).toBe(0);
 });
+
+test("a control captured as the recorder is never offered as a person on an old meeting", async () => {
+    const { speakersFor } = await eligibility();
+    const status = "Has control of production tools";
+    const result = speakersFor(line, {
+        people: [room, status],
+        selfName: status,
+        speaking: {},
+        seats: { room: [room, status], remote: [] },
+        micShare: 1,
+        energyMic: 1,
+    });
+    expect(result.choices).toEqual([room]);
+    expect(result.excluded).toContainEqual({ person: status, reason: "The platform reported a call control." });
+});
