@@ -84,8 +84,8 @@ function testCall(call: ts.CallExpression, source: ts.SourceFile): TestCall | nu
         stringValue(first) ?? (ts.isTemplateExpression(first) ? first.getText(source).slice(1, -1) : undefined);
     const disabled = head.modifiers.includes("skip") || head.modifiers.includes("fixme");
 
-    // Playwright's `test.skip(isMobile, "reason")` inside a test skips that test; it is no test of its own.
-    if (literal === undefined && disabled) {
+    // Playwright's `test.skip(isMobile, "reason")` inside a test skips that test; it is no test of its own. A skipped test with a computed title and a callback is a test.
+    if (literal === undefined && disabled && !call.arguments.some((argument) => ts.isFunctionLike(argument))) {
         return null;
     }
 
