@@ -926,7 +926,7 @@ test("voice preview uses this meeting's independent seats, indicators and human 
 
 test("X6 saves only opted-in voice support, compares the frozen library and refuses a mismatched trial", async () => {
     const { compareCorrections } = await import("./engine/learning/correction-draft");
-    const { readLearningSnapshot } = await import("./engine/learning/profile-view");
+    const { currentProfileDigest, readLearningSnapshot } = await import("./engine/learning/profile-view");
     const project = "support-fixture";
     const { store, record, opened } = await sampledMeeting(project);
     await store.update(record.id, { command: "fixture", change: "two room occupants" }, (current) => {
@@ -1015,8 +1015,19 @@ test("X6 saves only opted-in voice support, compares the frozen library and refu
         learningSupport: snapshot.support,
     });
     external.library.samples.length = 0;
-    expect((await trial(settings.voice, 0.7))[0]?.learning?.asOf).toBe(snapshot.support.asOf);
+    const support = (await trial(settings.voice, 0.7))[0]?.learning;
+    if (!support) {
+        throw new Error("Missing trial support");
+    }
+    expect(support.asOf).toBe(snapshot.support.asOf);
+    expect(support.profiles.flatMap((row) => row.ids)).toEqual([first, second]);
+    expect(support.space).toEqual({ seat: "mic", track: "source-mic", dimension: 2 });
+    add(alice.person, [0, 1, 0], "different-dimension");
+    expect(currentProfileDigest(readVoiceLibrary(), support)).toBe(support.digest);
+    expect(currentProfileDigest(readVoiceLibrary(), { ...support, model: "another-model" })).not.toBe(support.digest);
+    expect(compareCorrections({ store, meeting: record.id }).changes).toEqual([]);
     add(alice.person, [1, 0], "new-print");
+    expect(currentProfileDigest(readVoiceLibrary(), support)).not.toBe(support.digest);
     const replay = await score(settings.voice, 0.7);
     expect(replay[0]?.learning).toEqual(labels[0]?.learning);
     expect(compareCorrections({ store, meeting: record.id }).changes.map((row) => row.item)).toContain(previous.id);
@@ -1029,7 +1040,7 @@ test("X6 saves only opted-in voice support, compares the frozen library and refu
 
 test("E10 preview consumes verified journal support, keeps refusals and withholds a missing proof", async () => {
     const { learningMaterialDigest } = await import("./engine/learning/material");
-    const { readLearningSnapshot } = await import("./engine/learning/profile-view");
+    const { currentProfileDigest, readLearningSnapshot } = await import("./engine/learning/profile-view");
     const project = "verified-fixture";
     const { store, opened, record } = await sampledMeeting(project);
     const training = await store.create(
@@ -1129,12 +1140,28 @@ test("E10 preview consumes verified journal support, keeps refusals and withhold
         });
         return score(settings.voice, 0.7);
     };
-    expect((await run([proof]))[0]).toMatchObject({
+    const unverified = { ...after, meeting: "unverified", sourceSha: "unverified" };
+    expect(
+        insertVoiceSample({
+            project,
+            print: unverified,
+            source: sourceForVoicePrint(unverified),
+            owner: { name: alice.person },
+            model: "fixture-model",
+            origin: "enrol",
+            acquiredBy: "manual",
+        }).status
+    ).toBe("added");
+    const [label] = await run([proof]);
+    expect(label).toMatchObject({
         person: alice.person,
         learning: { policy: "verified", profiles: [{ ids: [sample.id] }] },
     });
+    expect(label?.learning?.trialProfiles).toBeUndefined();
+    expect(currentProfileDigest(readVoiceLibrary(), label!.learning!)).toBe(label!.learning!.digest);
     expect(await run([])).toEqual([]);
     await journal.revert({ meeting: training.id, token: entry!.token, actor: { kind: "window" } });
+    expect(currentProfileDigest(readVoiceLibrary(), label!.learning!)).not.toBe(label!.learning!.digest);
     expect(await run([proof])).toEqual([]);
 });
 
