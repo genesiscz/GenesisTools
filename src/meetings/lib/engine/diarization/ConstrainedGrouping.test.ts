@@ -387,7 +387,7 @@ test("one recording can link a recurring voice across a gap without forcing an a
     expect(linked.turns.map((t) => t.group)).toEqual(["0", "1", "0", "2", "3"]);
     expect(linked.unmatched).toBe(3);
     expect(linked.evidence).toMatchObject({ usable: 3, short: 2 });
-    const bridge = batch(20, "2", [0.707, 0.707]);
+    const bridge = batch(20, "2", [Math.SQRT1_2, Math.SQRT1_2]);
     expect(make([a, b, bridge]).unmatched).toBe(3);
     using pass = new RecordingAssignment("c".repeat(64));
     pass.add({ ...a, embed: same });
