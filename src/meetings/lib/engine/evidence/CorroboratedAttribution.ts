@@ -60,7 +60,11 @@ export class CorroboratedAttribution extends GuardedAttribution {
                 evidence: { ...item.evidence, transcriptLine: line.index },
             };
             const judged = this.judge(point, context);
-            return [guardedSpeakerReview(judged), judged.evidence?.indicatorSupport === true].join("/");
+            return [
+                guardedSpeakerReview(judged),
+                judged.evidence?.indicatorSupport === true,
+                judged.evidence?.recordingSupport,
+            ].join("/");
         };
         return verdict(previous) === verdict(current);
     }
@@ -77,12 +81,65 @@ export class CorroboratedAttribution extends GuardedAttribution {
         }
         const { speakers, labels } = context;
         const lines = this.lines(item, speakers);
-        const { indicatorSupport, ...evidence } = item.evidence ?? {};
+        const { indicatorSupport, recordingSupport: priorGroup, ...evidence } = item.evidence ?? {};
         // A previous positive is neither independent nor current. Rebuild it on every plan.
         const candidate = indicatorSupport
             ? { ...item, evidence: { ...evidence, reviewOnly: true, listen: true } }
             : item;
-        const held = guardSpeakerAttribution(candidate, speakers, labels, lines);
+        const conflict = lines.some((line) => {
+            const measured = context.heard?.get(line.index);
+            return measured?.kind === "multiple" || measured?.kind === "overlap" || measured?.kind === "echo";
+        });
+        if (conflict) {
+            return guardSpeakerAttribution(
+                { ...candidate, evidence: { ...evidence, reviewOnly: true, attributionGuard: "review-only" } },
+                speakers,
+                labels,
+                lines
+            );
+        }
+        const held = guardSpeakerAttribution(
+            priorGroup
+                ? {
+                      ...candidate,
+                      evidence: { ...evidence, reviewOnly: true, attributionGuard: "insufficient-support" },
+                  }
+                : candidate,
+            speakers,
+            labels,
+            lines
+        );
+        const person = item.speaker;
+        const proof = lines.length ? context.support?.get(lines[0]!.index) : undefined;
+        if (
+            person &&
+            proof &&
+            held.evidence?.attributionGuard === "insufficient-support" &&
+            !evidence.channelConflict &&
+            !evidence.labelConflict &&
+            sameName(proof.person, person) &&
+            item.rules.includes(MeetingRule.Channel) &&
+            item.rules.includes(MeetingRule.Energy) &&
+            (item.confidence ?? 0) >= 0.9 &&
+            lines.every((line) => {
+                const label = labels?.get(line.index);
+                const choices = speakers.eligibility.get(line.index)?.choices;
+                return (
+                    choices?.length === 1 &&
+                    sameName(choices[0]!, person) &&
+                    label?.reason !== "not-the-seat-person" &&
+                    (!label?.person || sameName(label.person, person)) &&
+                    (!line.voice?.person || sameName(line.voice.person, person)) &&
+                    context.support?.get(line.index)?.observation.group === proof.observation.group
+                );
+            })
+        ) {
+            const { attributionGuard: _guard, ...rest } = evidence;
+            return {
+                ...item,
+                evidence: { ...rest, reviewOnly: false, listen: false, recordingSupport: proof.observation.group },
+            };
+        }
         if (
             !guardedSpeakerReview(held) ||
             !item.rules.includes(MeetingRule.Attendance) ||

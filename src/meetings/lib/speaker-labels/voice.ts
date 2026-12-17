@@ -150,6 +150,8 @@ export interface SamplingEvidence {
 }
 
 interface SeatVoiceSampling extends SamplingEvidence {
+    /** Only the verified single-group recording reader can compare an anonymous cut. Never turn it into a seed. */
+    matchOnly?: boolean;
     sampler: VoiceSampler;
     embed: typeof embedVoiceWindows;
     clock: PieceClockMap["binding"];
@@ -231,7 +233,7 @@ async function embedSampledSeatLines(options: {
             if (window.kind !== "ok") {
                 return { ...provenance, quality: "unknown", reason: window.reason };
             }
-            if (input.anonymousOnly || window.window.turnGroup !== undefined) {
+            if ((input.anonymousOnly && !sampling.matchOnly) || window.window.turnGroup !== undefined) {
                 // onWindows retains the excerpt for comparison. The line matcher must not claim its neighbours.
                 return { ...provenance, quality: "unknown", reason: "Evidence covers only an anonymous turn" };
             }
@@ -249,7 +251,7 @@ async function embedSampledSeatLines(options: {
         result.push({
             ...unmatched,
             channels,
-            canUseAsSeed: embeddings[firstReady]?.window.canTeach === true,
+            canUseAsSeed: !sampling.matchOnly && embeddings[firstReady]?.window.canTeach === true,
         });
         sampling.onWindows?.({ line, selection, embeddings });
         options.onProgress?.(result.length, options.lines.length);

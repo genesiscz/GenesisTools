@@ -5,12 +5,16 @@ import type { NewItem } from "../../new-item";
 import type { LineSpeakers } from "../../speaker-evidence";
 import type { LineLabel } from "../../speaker-labels/types";
 import { speakerScoresOf } from "../../speaker-scores";
+import type { Hearing } from "../input/RecordingObservations";
 import { type AttributionMode, guardSpeakerAttribution } from "./attribution";
+import type { RecordingSupport } from "./RecordingSupport";
 
 export type SpeakerProposal = Extract<NewItem, { kind: "speaker-range" }>;
 export interface AttributionContext {
     speakers: LineSpeakers;
     ties?: ReadonlySet<number>;
+    heard?: ReadonlyMap<number, Hearing>;
+    support?: ReadonlyMap<number, RecordingSupport>;
     labels?: ReadonlyMap<number, LineLabel>;
 }
 
@@ -56,7 +60,7 @@ export function tiedSpeakerRows(entries: readonly { speaker: string; startSec?: 
         if (entry.startSec === undefined) {
             continue;
         }
-        const key = entry.speaker + "|" + Math.round(entry.startSec);
+        const key = `${entry.speaker}|${Math.round(entry.startSec)}`;
         const first = seen.get(key);
         if (first !== undefined) {
             ties.add(first);

@@ -2475,7 +2475,7 @@ describe("provisional occupancy and independent voice evidence", () => {
             },
             evidence: { gate, references },
         };
-        const mode = substitute(substitute(modes.automatic, { operation: "sample", adapter: "exclusive-turn" }), {
+        const mode = substitute(substitute(modes.guarded, { operation: "sample", adapter: "exclusive-turn" }), {
             operation: "identity",
             adapter: "independent",
         });

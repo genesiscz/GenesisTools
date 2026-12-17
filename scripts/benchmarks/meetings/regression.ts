@@ -1,7 +1,7 @@
 // Private harness. Only the scorer opens archives. No manifest-supplied code,
 // source path, names, credentials or user settings enter an inference child.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { constants, cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -11,7 +11,9 @@ import { createGit } from "@genesiscz/utils/git";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
+import { CHILD_DEADLINE_WATCHDOG } from "@genesiscz/utils/process/child-deadline";
 import { flushProfilerFile, profiler } from "@genesiscz/utils/profile";
+import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 import {
     compareObservations,
@@ -79,6 +81,26 @@ async function executeFixture(mode: z.infer<typeof binding>) {
     };
 }
 
+/** Only installed, fixed local assets enter the sandbox. Never expose the user home or a package installer. */
+async function stageModels(scratch: string) {
+    const { EMBEDDING_MODEL, SEGMENTATION_MODEL, DIARIZE_MODEL_DIR } = await import(
+        "@genesiscz/utils/ai/local/runtimes/sherpa/models"
+    );
+    const store = join(scratch, "store");
+    for (const file of [EMBEDDING_MODEL.file, SEGMENTATION_MODEL.file]) {
+        const target = genesisToolsDirIn(
+            store,
+            "transcribe",
+            "models",
+            "diarization",
+            file.slice(DIARIZE_MODEL_DIR.length + 1)
+        );
+        assert.equal(realpathSync(file), file);
+        cpSync(file, target, { mode: constants.COPYFILE_FICLONE });
+        assert.equal(await sha256FileAsync(target), await sha256FileAsync(file));
+    }
+}
+
 function policy(scratch: string, media?: string) {
     // macOS paths are canonicalized before they are handed to sandbox-exec.
     const quote = (s: string) => SafeJSON.stringify(realpathSync(s));
@@ -89,7 +111,7 @@ function policy(scratch: string, media?: string) {
  (deny network*)
  (deny file-write*)
  (allow file-write* (subpath ${quote(scratch)}) (literal "/dev/null"))
- ${media ? `(deny process-exec) (allow process-exec (literal ${quote(process.execPath)}) (literal ${quote(media)}) ${probe ? `(literal ${quote(probe)})` : ""})` : "(deny process-fork)"}
+ ${media ? `(deny process-exec) (allow process-exec (literal ${quote(CHILD_DEADLINE_WATCHDOG)}) (literal ${quote(process.execPath)}) (literal ${quote(media)}) ${probe ? `(literal ${quote(probe)})` : ""})` : "(deny process-fork)"}
  (deny file-write* (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/rm"))})
                    (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/metrics"))})
                    (subpath ${SafeJSON.stringify(join(scratch, "store/.genesis-tools/bin"))}))
@@ -102,11 +124,15 @@ function policy(scratch: string, media?: string) {
 async function isolated<T>({
     timeout = 30000,
     checkMutations = false,
+    acoustics = false,
+    capture,
     mode = "legacy",
     folder,
     read,
 }: {
     folder?: string;
+    acoustics?: boolean;
+    capture?: string;
     read: (scratch: string, pin?: string) => T;
     timeout?: number;
     checkMutations?: boolean;
@@ -123,6 +149,11 @@ async function isolated<T>({
             const { stageCase } = await import("./whole-meeting");
             pin = stageCase(folder, scratch);
             mkdirSync(join(scratch, "store"), { mode: 0o700 });
+            if (acoustics) {
+                await stageModels(scratch);
+                const { replayTurns } = await import("./replay-turns");
+                await replayTurns(scratch, capture);
+            }
             media = Bun.which("ffmpeg") ?? undefined;
             assert.ok(media, "A local media decoder is required");
         }
@@ -335,13 +366,15 @@ async function main() {
             answers: { type: "string" },
             audit: { type: "string" },
             arm: { type: "string", multiple: true },
+            acoustics: { type: "boolean" },
+            capture: { type: "string" },
             baseline: { type: "string" },
             out: { type: "string" },
             case: { type: "string" },
             manifest: { type: "string" },
         },
     });
-    const need = (name: Exclude<keyof typeof values, "arm">) => {
+    const need = (name: Exclude<keyof typeof values, "arm" | "acoustics">) => {
         const arg = values[name];
         if (!arg) {
             throw new Error(`missing --${name}`);
@@ -365,7 +398,10 @@ async function main() {
                 const report = await isolated({
                     folder,
                     mode,
-                    timeout: 240000,
+                    timeout: values.acoustics ? 720000 : 240000,
+                    acoustics:
+                        (values.acoustics || !!values.capture) && (mode === "automatic" || mode === "three-pass"),
+                    capture: values.capture,
                     read(scratch, pin) {
                         const row = z
                             .object({
@@ -378,6 +414,17 @@ async function main() {
                             .passthrough()
                             .parse(readJson(join(scratch, "result.json")));
                         assert.ok(!row.missingPitch, "Pitch unavailable on copied media");
+                        if ((values.acoustics || values.capture) && (mode === "automatic" || mode === "three-pass")) {
+                            const proof = z
+                                .object({
+                                    tracks: z.array(z.unknown()).min(1),
+                                    unavailable: z.array(z.string()).length(0),
+                                    sourceRows: z.number().int().positive(),
+                                    selections: z.string().length(64),
+                                })
+                                .safeParse(row.acoustic);
+                            assert.ok(proof.success, "Missing or incomplete recording evidence in an acoustic trial");
+                        }
                         const { observations, ...summary } = row;
                         audit.push(auditArm.parse({ mode, input: pin, observations, rosterSize: row.rosterSize }));
                         return summary;

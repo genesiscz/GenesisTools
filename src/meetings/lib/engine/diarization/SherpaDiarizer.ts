@@ -107,7 +107,7 @@ export class SherpaDiarizer implements Diarizer {
         return true;
     }
 
-    async detect({ pcm, models, signal, timeoutMs }: NativeRequest): Promise<Detection> {
+    async detect({ pcm, models, signal, timeoutMs, capture }: NativeRequest): Promise<Detection> {
         if (signal?.aborted) {
             return { kind: "cancelled", reason: "aborted" };
         }
@@ -140,6 +140,15 @@ export class SherpaDiarizer implements Diarizer {
             const frameCheck = this.grouping === "frame-aware" || this.grouping === "recording";
             if (frameCheck && expectedSegmentation !== frameModelDigest) {
                 return { kind: "unavailable", reason: "incompatible frame model" };
+            }
+            if (capture) {
+                stage = "incompatible recording capture";
+                return capture.lookup({
+                    address: pcm.address,
+                    backend: this.id,
+                    embeddingDigest: expectedEmbedding,
+                    segmentationDigest: expectedSegmentation,
+                });
             }
             stage = frameCheck ? "frame runtime or native worker unavailable" : "native worker unavailable";
             const proc = Bun.spawn(
