@@ -300,6 +300,34 @@ it("uses fresh stored OCR as spelling evidence once per occurrence and never as 
     const orphaned = await loadMeetingContext({ ...options, mode: "stored-ocr" });
     expect(orphaned.observations.ocr).toEqual([]);
     writeFileSync(join(folder, "frames.jsonl"), index.join("\n"));
+    // The display log can start after recording. Its gap says nothing about a
+    // different frame whose display and recording are both positively covered.
+    const partial = {
+        ...contextRecord,
+        recording: {
+            ...contextRecord.recording,
+            displaySpans: [
+                { displayId: 2, from: at(9), to: at(11) },
+                { displayId: 2, from: at(13) },
+            ],
+        },
+    };
+    const { screenCaptureCoverage } = await import("./screen");
+    expect(screenCaptureCoverage({ record: partial, zeroMs: ZERO_MS }).displaySpans).toBeUndefined();
+    const retained = await loadMeetingContext({ ...options, record: partial, mode: "stored-ocr" });
+    expect(retained.screen).toMatchObject({ kind: "ready", frames: 3, unbound: 2 });
+    expect([...new Set(retained.observations.ocr.map((observation) => observation.atSec))]).toEqual([10]);
+    // Its 10.8s word end plus the 0.25s uncertainty margin passes 11s.
+    expect(retained.terms).toEqual([]);
+    const covered = await loadMeetingContext({
+        ...options,
+        mode: "stored-ocr",
+        record: {
+            ...partial,
+            recording: { ...partial.recording, displaySpans: [{ displayId: 2, from: at(9), to: at(11.5) }] },
+        },
+    });
+    expect(covered.terms.map((term) => term.occurrence.from)).toEqual([0]);
     const omitted = await loadMeetingContext({ ...options, mode: "metadata-only" });
     const found = await loadMeetingContext({ ...options, mode: "stored-ocr" });
 
