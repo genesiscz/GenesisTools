@@ -1507,3 +1507,57 @@ test.skipIf(missingDecoder)(
     },
     20_000
 );
+
+test("portable inference validates exact bytes, model lineage and the answer before mapping back to local samples", async () => {
+    const { audioJob, validateResult, validateJob, decodedOutput, digest } = await import("./compute/contract");
+    const { localCompute, turnsWorker } = await import("./compute/local");
+    const { fixtureProfile, fixtureWorker, fixturePcm, fixtureScope } = await import("./testing/compute");
+    const pcm = fixturePcm();
+    const job = audioJob(pcm, fixtureProfile.id);
+    const worker = localCompute(fixtureWorker);
+    const run = () => worker.run(job, fixtureScope());
+    const result = await run();
+    expect(await run()).toEqual(result);
+    if ("fault" in result) {
+        throw new Error(result.fault);
+    }
+    expect(decodedOutput(pcm, result)).toMatchObject({
+        kind: "ok",
+        turns: [
+            { fromSample: 1001, toSample: 1003 },
+            { fromSample: 1002, toSample: 1004 },
+        ],
+    });
+    expect(SafeJSON.stringify(job.submission)).not.toContain(pcm.address.pieceId);
+    for (const bad of [
+        { actor: "operator" },
+        { v: 2 },
+        { file: "local" },
+        { callback: () => 0 },
+        { bytes: 13 },
+        { sha256: "f".repeat(64) },
+    ]) {
+        expect(validateJob({ ...job, submission: { ...job.submission, ...bad } })).toBeFalse();
+    }
+    const invalid = new Uint8Array(new Float32Array([NaN, 0, 0, 0]).buffer);
+    expect(validateJob({ submission: { ...job.submission, sha256: digest(invalid) }, body: invalid })).toBeFalse();
+    for (const change of [
+        { intent: crypto.randomUUID() },
+        { profile: "wrong" },
+        { implementationHash: "a".repeat(64) },
+        { modelHashes: [] },
+        { output: { kind: "turns", overlap: "unknown", turns: [{ first: 0, end: 5, group: 1 }] } },
+        { output: { kind: "select", keys: [1] } },
+    ]) {
+        expect(
+            validateResult({ raw: { ...result, ...change }, submission: job.submission, profile: fixtureProfile })
+        ).toBeUndefined();
+    }
+    expect(await worker.run(audioJob(fixturePcm(true), fixtureProfile.id), fixtureScope())).toMatchObject({
+        output: { kind: "silence" },
+    });
+    const missing = turnsWorker(fixtureProfile, { segmentation: "missing", embedding: "missing" });
+    expect(await localCompute(missing).run(job, fixtureScope())).toMatchObject({ fault: "unavailable" });
+    job.body[0]! ^= 1;
+    expect(await run()).toMatchObject({ fault: "invalid" });
+});
