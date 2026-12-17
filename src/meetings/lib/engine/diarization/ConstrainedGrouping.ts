@@ -4,8 +4,8 @@ import type { AnonymousTurn } from "./turns";
 const rate = 16000;
 const maxGroups = 32;
 const maxWindows = 4;
-const minimumSimilarity = 0.65;
-const competingSimilarity = 0.6;
+export const minimumSimilarity = 0.65;
+export const competingSimilarity = 0.6;
 
 interface GroupingRequest {
     samples: Float32Array;
@@ -24,7 +24,7 @@ interface Voice {
     overlaps: Set<string>;
 }
 
-function exclusiveSpeech({ samples, turns }: GroupingRequest): Voice[] {
+export function exclusiveSpeech({ samples, turns }: GroupingRequest): Voice[] {
     if (turns.length > 10000 || samples.length > 300 * rate || !samples.every((v) => Math.abs(v) <= 1)) {
         throw new Error("Invalid or oversized grouping input");
     }
@@ -91,7 +91,7 @@ function exclusiveSpeech({ samples, turns }: GroupingRequest): Voice[] {
     return [...voices.values()].sort((a, b) => Number(a.group) - Number(b.group));
 }
 
-function observations(spans: Span[], { samples, embed }: GroupingRequest): Float32Array[] {
+export function observations(spans: Span[], { samples, embed }: GroupingRequest) {
     const windows: Span[] = [];
     for (const { fromSample, toSample } of spans) {
         const length = toSample - fromSample;
@@ -111,7 +111,7 @@ function observations(spans: Span[], { samples, embed }: GroupingRequest): Float
 
     const limit = Math.min(maxWindows, windows.length);
     if (limit < 2) {
-        return [];
+        return { vectors: [], reason: "short" as const };
     }
 
     const vectors: Float32Array[] = [];
@@ -128,34 +128,38 @@ function observations(spans: Span[], { samples, embed }: GroupingRequest): Float
         }
 
         if (2 * audible < Math.floor(audio.length / frame)) {
-            return [];
+            return { vectors: [], reason: "quiet" as const };
         }
 
         const raw = embed(audio);
         if (!raw || raw.length < 2 || raw.length > 1024) {
-            return [];
+            return { vectors: [], reason: "unavailable" as const };
         }
 
         const vector = Float32Array.from(raw);
         if (
             !vector.every(Number.isFinite) ||
             !vector.some((v) => v !== 0) ||
-            vectors.some((v) => v.length !== vector.length || 1 - cosineDistance(v, vector) < minimumSimilarity)
+            vectors.some((v) => v.length !== vector.length)
         ) {
-            return [];
+            return { vectors: [], reason: "invalid" as const };
+        }
+
+        if (vectors.some((v) => 1 - cosineDistance(v, vector) < minimumSimilarity)) {
+            return { vectors: [], reason: "inconsistent" as const };
         }
 
         vectors.push(vector);
     }
 
-    return vectors;
+    return { vectors, reason: "usable" as const };
 }
 
 /** Fixed comparison on the native turns. Only reciprocal, unambiguous pairs can change labels. */
 export class ConstrainedGrouping {
     regroup(input: GroupingRequest): readonly AnonymousTurn[] {
         const voices = exclusiveSpeech(input);
-        const profiles = voices.length < 2 ? [] : voices.map((voice) => observations(voice.exclusive, input));
+        const profiles = voices.length < 2 ? [] : voices.map((voice) => observations(voice.exclusive, input).vectors);
         const partners = voices.map(() => new Map<number, number>());
         for (const [i, left] of profiles.entries()) {
             for (let j = i + 1; j < profiles.length; j++) {
