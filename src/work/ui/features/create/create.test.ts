@@ -195,6 +195,18 @@ describe("the kept dialog", () => {
         expect(kept?.draft.tags).toEqual(["payments"]);
         expect(parseKeptCreate(null, base)).toBeNull();
         expect(parseKeptCreate("not json", base)).toBeNull();
+        // A dialog opened in another project keeps the words, but not the kept project or parent.
+        const placed = SafeJSON.stringify({
+            v: 1,
+            ts: "x",
+            draft: { ...typed, project: "kept-project", parent: "w_kept0001" },
+        });
+        const elsewhere = parseKeptCreate(placed, { ...base, project: "other-project", parent: undefined });
+        expect(elsewhere?.draft).toMatchObject({ text: typed.text, project: "other-project", parent: undefined });
+        const same = parseKeptCreate(placed, { ...base, project: "kept-project", parent: undefined });
+        expect(same?.draft).toMatchObject({ project: "kept-project", parent: "w_kept0001" });
+        const under = parseKeptCreate(placed, { ...base, project: "kept-project", parent: "w_page0001" });
+        expect(under?.draft.parent).toBe("w_page0001");
         expect(parseKeptCreate(SafeJSON.stringify({ v: 2, ts: "x", draft: typed }), base)).toBeNull();
         expect(parseKeptCreate(SafeJSON.stringify({ v: 1, ts: "x", draft: { ...base, text: "" } }), base)).toBeNull();
         const odd = parseKeptCreate(

@@ -152,28 +152,27 @@ export function workerFace(
         return nameFace(text.replace(/^(owner|me)/i, "Owner"), "owner");
     }
 
-    if (SESSION_ID.test(text)) {
-        return sessionFace({
-            harness: null,
-            id: text,
-            title: null,
-            model: null,
-            row: rows.find((row) => row.sessionId.toLowerCase() === text.toLowerCase()),
-        });
+    // A row of the sessions read by its whole id first: an id that is no UUID ("s-plain") is a session too.
+    const exact = rows.find((row) => row.sessionId.toLowerCase() === text.toLowerCase());
+
+    if (exact !== undefined || SESSION_ID.test(text)) {
+        return sessionFace({ harness: null, id: text, title: null, model: null, row: exact });
     }
 
     const label = SESSION_LABEL.exec(text);
 
     if (label !== null) {
         const [, harness, shortId] = label;
+        const matches = rows.filter(
+            (row) => row.sessionId.startsWith(shortId.toLowerCase()) && sameHarness(harness, row.harness)
+        );
+        // Two sessions that share the short id: the label names neither for sure, so no row lends its title or id.
         return sessionFace({
             harness,
             id: shortId,
             title: null,
             model: null,
-            row: rows.find(
-                (row) => row.sessionId.startsWith(shortId.toLowerCase()) && sameHarness(harness, row.harness)
-            ),
+            row: matches.length === 1 ? matches[0] : undefined,
         });
     }
 

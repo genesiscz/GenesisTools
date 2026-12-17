@@ -101,15 +101,19 @@ public struct WorkSessionFace: Equatable, Sendable {
         if Pattern.owner.matches(text) {
             return named(Pattern.ownerWord.replacing(text, with: "Owner"), kind: .owner)
         }
-        if Pattern.sessionId.matches(text) {
-            return session(harness: nil, id: text, title: nil, model: nil,
-                           row: sessions.first { $0.sessionId.lowercased() == text.lowercased() })
+        // A row of the sessions read by its whole id first: an id that is no UUID ("s-plain") is a session too.
+        let exact = sessions.first { $0.sessionId.lowercased() == text.lowercased() }
+        if exact != nil || Pattern.sessionId.matches(text) {
+            return session(harness: nil, id: text, title: nil, model: nil, row: exact)
         }
         if let parts = Pattern.sessionLabel.groups(text), parts.count == 2 {
             let harness = parts[0], shortId = parts[1]
-            return session(harness: harness, id: shortId, title: nil, model: nil, row: sessions.first {
+            let matches = sessions.filter {
                 $0.sessionId.hasPrefix(shortId.lowercased()) && $0.harness.lowercased() == harness.lowercased()
-            })
+            }
+            // Two sessions that share the short id: the label names neither for sure, so no row lends its title or id.
+            return session(harness: harness, id: shortId, title: nil, model: nil,
+                           row: matches.count == 1 ? matches.first : nil)
         }
         return named(text, kind: .name)
     }

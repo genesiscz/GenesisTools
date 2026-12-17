@@ -325,7 +325,7 @@ struct WorkSprintLine: View {
 
     /// "Dec 8 to Dec 19 · ends in 9 days".
     nonisolated static func words(_ sprint: WorkSprintValue, now: Date = Date()) -> String {
-        let calendar = Calendar.current
+        let calendar = Calendar.work
         let days = WorkDateWords.daysFrom(sprint.end, now: now, calendar: calendar) ?? 0
         let end = days <= 0 ? "last day today" : days == 1 ? "ends tomorrow" : "ends in \(days) days"
         let start = WorkDateWords.text(sprint.start, style: "day", now: now, calendar: calendar)

@@ -268,12 +268,12 @@ public enum WorkWaitWords {
     /// "Dec 4" (with the year when it is another year), or "Dec 4, 14:05" for a moment when `time` is set: the web's
     /// `formatDate` styles "day" and "dayTime", through `WorkDateWords`, the one date format of the Work screen.
     public static func day(_ iso: String, time: Bool = false, now: Date = Date()) -> String {
-        WorkDateWords.text(iso, style: time ? "dayTime" : "day", now: now, calendar: .current)
+        WorkDateWords.text(iso, style: time ? "dayTime" : "day", now: now, calendar: .work)
     }
 
     /// A moment as the web's "dayTime" writes it: "Dec 15, 17:48", with the year when it is another year.
     static func moment(_ date: Date, now: Date = Date()) -> String {
-        "\(WorkDateWords.dayLabel(date, now: now, calendar: .current)), \(WorkDateWords.clock(date, calendar: .current))"
+        "\(WorkDateWords.dayLabel(date, now: now, calendar: .work)), \(WorkDateWords.clock(date, calendar: .work))"
     }
 
     /// The event of a trigger in its kind's words, with its argument: "approved by alice", "reaches the state Done".
@@ -305,7 +305,7 @@ public enum WorkWaitWords {
     /// A YYYY-MM-DD day at local midnight, a local YYYY-MM-DDTHH:mm minute (a snooze's end), or a timestamp with or
     /// without fractional seconds, read by the same rule as the date words (`WorkMoment`).
     static func date(_ iso: String) -> Date? {
-        WorkMoment(iso, calendar: .current)?.date
+        WorkMoment(iso, calendar: .work)?.date
     }
 }
 
@@ -317,7 +317,7 @@ public enum WorkSnooze {
         public var day: String
     }
 
-    public static func choices(now: Date = Date(), calendar: Calendar = .current) -> [Choice] {
+    public static func choices(now: Date = Date(), calendar: Calendar = .work) -> [Choice] {
         let today = calendar.startOfDay(for: now)
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
         let week = calendar.date(byAdding: .day, value: 7, to: today) ?? today
@@ -336,12 +336,12 @@ public enum WorkSnooze {
     }
 
     /// The first day a snooze can end on.
-    public static func tomorrow(now: Date = Date(), calendar: Calendar = .current) -> Date {
+    public static func tomorrow(now: Date = Date(), calendar: Calendar = .work) -> Date {
         calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
     }
 
     /// A date as the local `YYYY-MM-DD` day the store takes.
-    public static func day(_ date: Date, calendar: Calendar = .current) -> String {
+    public static func day(_ date: Date, calendar: Calendar = .work) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }

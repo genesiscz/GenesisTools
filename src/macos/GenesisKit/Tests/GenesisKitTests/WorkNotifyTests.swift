@@ -951,7 +951,7 @@ extension WorkNotifyTests {
         XCTAssertEqual(WorkNotifyWords.changed(louder, level: "banner"),
                        "Changed from the built-in \(WorkNotifyWords.level("list").lowercased())")
         let same = WorkNotifyCell(action: "spotted", level: "list", from: "config.project", layers: [], builtInLevel: "list")
-        XCTAssertEqual(WorkNotifyWords.changed(same, level: "list"), "Set by this project, the same as built in")
+        XCTAssertEqual(WorkNotifyWords.changed(same, level: "list"), "Set by this project, the same level as built in")
         XCTAssertNotNil(WorkNotifyWords.changed(builtIn, level: "off"), "a level being saved differs too")
         for level in WorkNotifyWords.levels {
             XCTAssertNotEqual(WorkNotifyWords.symbol(level), WorkNotifyWords.changedSymbol, "the mark is not a level's glyph")
