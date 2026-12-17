@@ -14,6 +14,7 @@ import { moveProject, orderProjects } from "@app/work/ui/features/overview/sideb
 import { TemplatesSettings } from "@app/work/ui/features/power";
 import { BlocksSettings, WorkloadSettings } from "@app/work/ui/features/settings/BlocksSettings";
 import { CalendarSettings } from "@app/work/ui/features/settings/CalendarSettings";
+import { ConnectionSettings } from "@app/work/ui/features/settings/ConnectionSettings";
 import { DetailSettings } from "@app/work/ui/features/settings/DetailSettings";
 import { LabelsSettings } from "@app/work/ui/features/settings/LabelsSettings";
 import { LinksSettings } from "@app/work/ui/features/settings/LinksSettings";
@@ -560,6 +561,10 @@ function SettingsGroups() {
                         onCommit={(delayMs) => updateSettings({ peek: { ...settings.peek, delayMs } })}
                     />
                 </Setting>
+            </Group>
+
+            <Group title="Tracker connection" keywords="connector tracker mcp http api token pairings outside">
+                <ConnectionSettings />
             </Group>
 
             <Group title="Grid">
