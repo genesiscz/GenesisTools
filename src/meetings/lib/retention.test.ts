@@ -12,7 +12,7 @@ import {
     writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import type { WebpRunner } from "@genesiscz/utils/image/webp";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -40,7 +40,11 @@ function meetingWithCaptures(store: MeetingStore, id: string, ageDays: number): 
     const folder = store.folder(id);
     mkdirSync(join(folder, "frames"), { recursive: true });
     writeFileSync(join(folder, "frames", "f1.jpg"), "x");
-    writeFileSync(join(folder, "ocr.jsonl"), "{}\n");
+    // A read frame: a frame without OCR text keeps its picture (`picturesWithText`).
+    writeFileSync(
+        join(folder, "ocr.jsonl"),
+        `${SafeJSON.stringify({ file: "frames/f1.jpg", at: "2026-09-01T10:00:00.000Z", text: "seen" })}\n`
+    );
     writeFileSync(join(folder, "meeting.json"), "{}");
     const at = new Date(now - ageDays * DAY_MS);
 
@@ -237,6 +241,35 @@ test("retention leaves approval-required tracked files untouched", () => {
     }
 });
 
+describe("capture retention of frames without text", () => {
+    test("a meeting past its retention keeps the picture of every frame that has no OCR text", () => {
+        const store = fresh();
+        const id = "2025-09-01_10-00-unread";
+        const folder = meetingWithFrames(store, id, ["a-d1.jpg", "b-d1.jpg"]);
+        const ocrFile = join(folder, "ocr.jsonl");
+        const rows = readFileSync(ocrFile, "utf8").trim().split("\n");
+        rows[1] = SafeJSON.stringify({
+            file: "frames/b-d1.jpg",
+            at: "2026-11-03T10:00:00.000Z",
+            text: "",
+            blocks: [],
+            failed: "no answer",
+            attempts: 3,
+        });
+        writeFileSync(ocrFile, `${rows.join("\n")}\n`);
+        const old = new Date(now - 400 * DAY_MS);
+
+        for (const path of [join(folder, "frames"), join(folder, "frames.jsonl"), ocrFile]) {
+            utimesSync(path, old, old);
+        }
+
+        const plan = capturesToPrune(store, { days: 365, now }).find((one) => one.meetingId === id);
+        expect(plan?.paths.map((path) => relative(folder, path))).toContain("frames/a-d1.jpg");
+        expect(plan?.paths.map((path) => relative(folder, path))).not.toContain("frames");
+        expect(plan?.paths.map((path) => relative(folder, path))).not.toContain("frames/b-d1.jpg");
+    });
+});
+
 describe("capture retention of the editor files", () => {
     test("they go with an old capture, a newer proxy keeps nothing, and leftovers are dated by themselves", () => {
         const store = fresh();
@@ -292,7 +325,13 @@ function fakeWebp(width: number, height: number, size: number): Buffer {
 }
 
 /** A meeting whose frames each have a row in frames.jsonl and recording.json, and an OCR row for the names in `ocr`. */
-function meetingWithFrames(store: MeetingStore, id: string, names: string[], ocr: string[] = names): string {
+function meetingWithFrames(
+    store: MeetingStore,
+    id: string,
+    names: string[],
+    ocr: string[] = names,
+    changes: Array<[reason: string, changePercent: number]> = []
+): string {
     const folder = store.folder(id);
     mkdirSync(join(folder, "frames"), { recursive: true });
     writeFileSync(join(folder, "meeting.json"), "{}");
@@ -300,8 +339,8 @@ function meetingWithFrames(store: MeetingStore, id: string, names: string[], ocr
         file: `frames/${name}`,
         at: "2026-11-03T10:00:00.000Z",
         displayId: 1,
-        changePercent: 100,
-        reason: "first",
+        changePercent: changes[names.indexOf(name)]?.[1] ?? 100,
+        reason: changes[names.indexOf(name)]?.[0] ?? "first",
     });
 
     for (const name of names) {
@@ -329,7 +368,7 @@ function meetingWithFrames(store: MeetingStore, id: string, names: string[], ocr
 }
 
 describe("frame compression", () => {
-    const settings = { enabled: true, maxKb: 200, quality: 80, afterMinutes: 60 };
+    const settings = { enabled: true, maxKb: 200, quality: 80, afterMinutes: 60, sharpYuv: false, siblingPercent: 0 };
     const run: WebpRunner = async ({ quality }) => fakeWebp(64, 48, quality * 10);
 
     test("frames become WebP, every row names the WebP, the JPEGs go, and the meeting keeps its age", async () => {
@@ -428,6 +467,114 @@ describe("frame compression", () => {
             "a-d1.webp",
             "b-d1.webp",
         ]);
+    });
+
+    test("a frame of a small change takes the last kept frame's picture; its own rows and text stay", async () => {
+        const store = fresh();
+        const id = "2026-09-01_10-00-siblings";
+        // 2 + 3 + 4 stays under 10, so b to d take a's picture; e brings the sum to 11 and keeps its own; f takes e's.
+        const folder = meetingWithFrames(
+            store,
+            id,
+            ["a-d1.jpg", "b-d1.jpg", "c-d1.jpg", "d-d1.jpg", "e-d1.jpg", "f-d1.jpg"],
+            undefined,
+            [
+                ["first", 100],
+                ["change", 2],
+                ["change", 3],
+                ["change", 4],
+                ["change", 2],
+                ["change", 3],
+            ]
+        );
+        const encoded: string[] = [];
+
+        const result = await compressMeetingFrames({
+            store,
+            meetingId: id,
+            settings: { ...settings, siblingPercent: 10 },
+            ignoreAge: true,
+            run: async ({ source }) => {
+                encoded.push(basename(source));
+                return Buffer.concat([fakeWebp(64, 48, 800), Buffer.from(basename(source))]);
+            },
+        });
+
+        expect(encoded.sort()).toEqual(["a-d1.jpg", "e-d1.jpg"]);
+        expect(result).toMatchObject({ frames: 6, encoded: 2, dropped: 4, failed: [] });
+        const picture = (name: string) => readFileSync(join(folder, "frames", name));
+        expect(picture("d-d1.webp")).toEqual(picture("a-d1.webp"));
+        expect(picture("f-d1.webp")).toEqual(picture("e-d1.webp"));
+        expect(result.bytesAfter).toBe(statSync(join(folder, "frames", "a-d1.webp")).size * 2);
+        // The timeline keeps every frame, and each frame keeps the text read from its own JPEG.
+        expect(readFileSync(join(folder, "frames.jsonl"), "utf8").trim().split("\n")).toHaveLength(6);
+        const ocr = readFileSync(join(folder, "ocr.jsonl"), "utf8");
+        expect(ocr).toContain('{"file":"frames/c-d1.webp"');
+        expect(ocr).toContain('a terminal shows \\"file\\":\\"frames/c-d1.jpg\\"');
+        expect(readdirSync(join(folder, "frames")).filter((name) => name.endsWith(".jpg"))).toEqual([]);
+    });
+
+    test("a frame whose read found no text keeps its own picture and starts a new sum", async () => {
+        const store = fresh();
+        const id = "2026-09-01_10-00-untexted";
+        const names = ["a-d1.jpg", "b-d1.jpg", "c-d1.jpg", "d-d1.jpg"];
+        const folder = meetingWithFrames(store, id, names, undefined, [
+            ["first", 100],
+            ["change", 2],
+            ["change", 3],
+            ["change", 2],
+        ]);
+        const ocrFile = join(folder, "ocr.jsonl");
+        const rows = readFileSync(ocrFile, "utf8").trim().split("\n");
+        rows[2] = SafeJSON.stringify({
+            file: "frames/c-d1.jpg",
+            at: "2026-11-03T10:00:00.000Z",
+            text: "",
+            blocks: [],
+            failed: "no answer",
+            attempts: 3,
+        });
+        writeFileSync(ocrFile, `${rows.join("\n")}\n`);
+        const encoded: string[] = [];
+
+        await compressMeetingFrames({
+            store,
+            meetingId: id,
+            settings: { ...settings, siblingPercent: 10 },
+            ignoreAge: true,
+            run: async (input) => {
+                encoded.push(basename(input.source));
+                return run(input);
+            },
+        });
+
+        expect(encoded.sort()).toEqual(["a-d1.jpg", "c-d1.jpg"]);
+    });
+
+    test("the originals of a batch are gone before the next batch is encoded", async () => {
+        const store = fresh();
+        const id = "2026-09-01_10-00-batches";
+        const folder = meetingWithFrames(store, id, ["a-d1.jpg", "b-d1.jpg", "c-d1.jpg"]);
+        const left: string[][] = [];
+
+        const result = await compressMeetingFrames({
+            store,
+            meetingId: id,
+            settings,
+            ignoreAge: true,
+            batchSize: 2,
+            run: async (input) => {
+                left.push(
+                    readdirSync(join(folder, "frames"))
+                        .filter((name) => name.endsWith(".jpg"))
+                        .sort()
+                );
+                return run(input);
+            },
+        });
+
+        expect(result).toMatchObject({ frames: 3, encoded: 3, failed: [] });
+        expect(left.at(-1)).toEqual(["c-d1.jpg"]);
     });
 
     test("a pass that died after the encode is finished by the next one without a second encode", async () => {

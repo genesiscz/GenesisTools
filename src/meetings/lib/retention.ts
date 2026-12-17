@@ -17,6 +17,7 @@ import {
 } from "@genesiscz/utils/rm";
 import { RECORDING_MANIFEST } from "@genesiscz/utils/screen-recorder/library";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { frameFiles, OCR_FILE, ocrTextFiles } from "./frame-index";
 
 const { log } = logger.scoped("meetings-retention");
 
@@ -173,7 +174,7 @@ export function capturesToPrune(
             const newest = newestMtime(dated);
 
             if (newest < cutoff) {
-                due.push({ newest, paths: [...pictures, ...derived] });
+                due.push({ newest, paths: [...picturesWithText(folder, pictures), ...derived] });
             }
         }
 
@@ -195,6 +196,29 @@ export function capturesToPrune(
     }
 
     return plans;
+}
+
+/**
+ * The pictures a plan may take: the frames folder when every frame in it has its OCR text, else only the frames that
+ * have it. A frame whose read failed or found nothing keeps its picture: it is all there is of it.
+ */
+function picturesWithText(folder: string, pictures: string[]): string[] {
+    const framesDir = join(folder, "frames");
+
+    if (!pictures.includes(framesDir)) {
+        return pictures;
+    }
+
+    const withText = ocrTextFiles(join(folder, OCR_FILE));
+    const frames = frameFiles(namesOrEmpty(framesDir));
+    const read = frames.filter((name) => withText.has(`frames/${name}`));
+
+    if (read.length === frames.length) {
+        return pictures;
+    }
+
+    log.info({ folder, kept: frames.length - read.length }, "frames without OCR text keep their pictures");
+    return [...pictures.filter((path) => path !== framesDir), ...read.map((name) => join(framesDir, name))];
 }
 
 /** The repository's delete helper: the `tools rm` rules and trash, never a plain unlink. A path the rules deny stays. */

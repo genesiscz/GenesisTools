@@ -27,7 +27,15 @@ import { CAPTURE_FILE_MODE } from "@genesiscz/utils/screen-recorder/frame-output
 import { RECORDING_MANIFEST } from "@genesiscz/utils/screen-recorder/library";
 import { atomicWriteFileStreamed } from "@genesiscz/utils/storage/atomic-file";
 import pLimit from "p-limit";
-import { FRAME_INDEX_FILE, failedOcrRowsDue, OCR_FILE, ocrBacklog, SOURCE_FRAME_FILE } from "./frame-index";
+import {
+    FRAME_INDEX_FILE,
+    failedOcrRowsDue,
+    OCR_FILE,
+    ocrBacklog,
+    ocrTextFiles,
+    readIndexRows,
+    SOURCE_FRAME_FILE,
+} from "./frame-index";
 import { OCR_MAX_ATTEMPTS, OCR_PID_FILE } from "./ocr-worker";
 import { errorText, readRecorderState } from "./recorder-shared";
 
@@ -46,6 +54,12 @@ const ROW_FRAME = /("file":\s*"frames\/)([^"\\/]+)\.(?:jpe?g|png)"/gi;
 export const FRAME_COMPRESS_PID_FILE = "frames-compress.pid";
 /** cwebp runs at once: one run uses one core. */
 export const FRAME_COMPRESS_JOBS = 4;
+/**
+ * The frames of one batch: their WebPs are written, their rows renamed and their originals removed before the next
+ * batch starts, so the pass never needs room for a whole meeting's WebPs beside its JPEGs.
+ */
+export const FRAME_BATCH = 200;
+const FRAME_NAME = /\.(?:jpe?g|png|webp)$/i;
 /** The watcher looks for meetings to encode this often. */
 const DUE_CHECK_MS = 10 * 60_000;
 
@@ -73,6 +87,8 @@ export interface FrameCompressResult {
     cloned: number;
     /** Of those: encoded by a run that ended before it renamed the rows; this run finished them. */
     finished: number;
+    /** Of those: a frame of a small change that took the picture of the last kept frame of its display (a clone). */
+    dropped: number;
     /** Of those: over the ceiling even at the lowest quality. */
     over: number;
     failed: { file: string; error: string }[];
@@ -311,6 +327,127 @@ async function webpOf({
     return made;
 }
 
+/**
+ * The frames that take the picture of an earlier frame instead of their own, by stem, each with that frame's stem.
+ * Per display and in time order, a frame the recorder kept for a plain change ("change") takes the picture of the last
+ * frame that keeps its own while the change percents since that frame add up to under `percent`. The recorder
+ * measures each percent against the frame before it, so their sum is never under the real change against the kept
+ * frame: 0, 2, 5, 7, 10 keeps the 0 and the 10. A frame with no OCR text keeps its own picture: it is all there is
+ * of it.
+ */
+export function siblingFrames({
+    folder,
+    percent,
+    withText,
+}: {
+    folder: string;
+    percent: number;
+    withText: ReadonlySet<string>;
+}): Map<string, string> {
+    const taking = new Map<string, string>();
+    const last = new Map<number, { stem: string; sum: number }>();
+    const rows = [...readIndexRows(folder)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+
+    for (const row of rows) {
+        const stem = row.file.replace(/^frames\//, "").replace(FRAME_NAME, "");
+        const kept = last.get(row.displayId);
+        const sum = (kept?.sum ?? 0) + row.changePercent;
+
+        if (kept && row.reason === "change" && row.changePercent > 0 && sum < percent && withText.has(row.file)) {
+            taking.set(stem, kept.stem);
+            last.set(row.displayId, { stem: kept.stem, sum });
+            continue;
+        }
+
+        last.set(row.displayId, { stem, sum: 0 });
+    }
+
+    return taking;
+}
+
+/** The meeting's frames in the order they were taken (the index), then the ones the index does not name, by name. */
+function framesInTimeOrder(folder: string, frames: readonly string[]): string[] {
+    const at = new Map(readIndexRows(folder).map((row) => [row.file.replace(/^frames\//, ""), Date.parse(row.at)]));
+    return [...frames].sort((a, b) => (at.get(a) ?? Infinity) - (at.get(b) ?? Infinity) || a.localeCompare(b));
+}
+
+/**
+ * A frame of a small change takes the WebP of the last kept frame of its display as an APFS clone: the same blocks,
+ * no new bytes, under the frame's own name, so its rows, its OCR text and the timeline stay as they were. Undefined
+ * when that WebP is not there or not of the frame's size: the frame then gets its own encode.
+ */
+function takeSibling({
+    framesDir,
+    name,
+    keeper,
+}: {
+    framesDir: string;
+    name: string;
+    keeper: string;
+}): "dropped" | "finished" | undefined {
+    const source = join(framesDir, name);
+    const target = join(framesDir, `${stemOf(name)}${WEBP}`);
+    const size = checkImageDimensions({ data: readFileSync(source), maxPixels: Number.MAX_SAFE_INTEGER });
+
+    if (existsSync(target)) {
+        if (!isWebpOfSize(readFileSync(target), size)) {
+            throw new Error(`${target} is there and is no WebP of ${size.width} x ${size.height}`);
+        }
+
+        return "finished";
+    }
+
+    const picture = join(framesDir, `${keeper}${WEBP}`);
+    if (!existsSync(picture) || !isWebpOfSize(readFileSync(picture), size)) {
+        return undefined;
+    }
+
+    const part = join(framesDir, `.${stemOf(name)}${WEBP}.part`);
+    cloneOrCopy({ source: picture, destination: part, mode: CAPTURE_FILE_MODE, mayCopy: true });
+    const stat = statSync(source);
+    utimesSync(part, stat.atime, stat.mtime);
+    renameSync(part, target);
+    return "dropped";
+}
+
+/** Points the rows of one batch at its WebPs, then removes the batch's originals. */
+async function settleBatch({
+    folder,
+    framesDir,
+    ready,
+    shared,
+    result,
+}: {
+    folder: string;
+    framesDir: string;
+    ready: readonly string[];
+    shared: ReadonlySet<string>;
+    result: FrameCompressResult;
+}): Promise<void> {
+    if (ready.length === 0) {
+        return;
+    }
+
+    const stems = new Set(ready.map(stemOf));
+
+    for (const file of ROW_FILES) {
+        const path = join(folder, file);
+
+        if (existsSync(path)) {
+            result.rows += await renameRows(path, stems);
+        }
+    }
+
+    for (const name of ready) {
+        const source = join(framesDir, name);
+        result.bytesBefore += sizeOf(source);
+        // A frame that took its sibling's picture shares that file's blocks: it adds nothing on disk.
+        result.bytesAfter += shared.has(name) ? 0 : sizeOf(join(framesDir, `${stemOf(name)}${WEBP}`));
+        unlinkSync(source);
+        result.frames++;
+    }
+}
+
 export interface CompressMeetingOptions {
     store: MeetingStore;
     meetingId: string;
@@ -324,13 +461,17 @@ export interface CompressMeetingOptions {
     signal?: AbortSignal;
     onFrame?: (done: number, total: number) => void;
     now?: number;
+    /** Frames per batch (`FRAME_BATCH`). */
+    batchSize?: number;
 }
 
 /**
  * Encodes a meeting's JPEG and PNG frames as WebP of at most `settings.maxKb`, each at its own size in pixels, and
- * removes the originals. In this order, so every row names a file that exists at each moment, and a run that dies is
- * finished by the next one: every WebP is written whole beside its original, then the rows of `frames.jsonl`,
- * `ocr.jsonl` and `recording.json` are pointed at the WebPs, then the originals go. An original is removed like
+ * removes the originals, one batch of `FRAME_BATCH` frames after another in time order. A frame of a small change
+ * takes the last kept frame's WebP instead (`siblingFrames`). In this order, so every row names a file that exists at
+ * each moment, and a run that dies is finished by the next one: every WebP of a batch is written whole beside its
+ * original, then the rows of `frames.jsonl`, `ocr.jsonl` and `recording.json` are pointed at the WebPs, then the
+ * batch's originals go. An original is removed like
  * a file `tools compress` replaced, not through the trash: its picture stays, and the OCR text was read before.
  * The pass holds the meeting's `ocr.pid`, so no OCR worker reads a frame that is being replaced.
  */
@@ -348,6 +489,7 @@ export async function compressMeetingFrames(options: CompressMeetingOptions): Pr
         encoded: 0,
         cloned: 0,
         finished: 0,
+        dropped: 0,
         over: 0,
         failed: [],
         bytesBefore: 0,
@@ -378,11 +520,29 @@ export async function compressMeetingFrames(options: CompressMeetingOptions): Pr
         }
 
         const twins = options.twins ?? new Map();
-        const run = options.run ?? cwebpRunner();
-        const ready: string[] = [];
+        const run = options.run ?? cwebpRunner({ sharpYuv: settings.sharpYuv });
+        const siblings =
+            settings.siblingPercent > 0
+                ? siblingFrames({
+                      folder,
+                      percent: settings.siblingPercent,
+                      withText: ocrTextFiles(join(folder, OCR_FILE)),
+                  })
+                : new Map<string, string>();
+        const order = framesInTimeOrder(folder, plan.frames);
+        const batchSize = options.batchSize ?? FRAME_BATCH;
+        const shared = new Set<string>();
         let seen = 0;
         const limit = pLimit(options.jobs ?? FRAME_COMPRESS_JOBS);
-        const encodeOne = async (name: string): Promise<void> => {
+        const progress = (): void => {
+            seen++;
+            options.onFrame?.(seen, plan.frames.length);
+        };
+        const failed = (name: string, err: unknown): void => {
+            log.warn({ err, meeting: meetingId, frame: name }, "a frame was not encoded; it stays as it is");
+            result.failed.push({ file: name, error: errorText(err) });
+        };
+        const encodeOne = async (name: string, ready: string[]): Promise<void> => {
             if (!options.signal?.aborted) {
                 try {
                     const made = await webpOf({
@@ -397,42 +557,61 @@ export async function compressMeetingFrames(options: CompressMeetingOptions): Pr
                     result.over += made.over ? 1 : 0;
                     ready.push(name);
                 } catch (err) {
-                    log.warn({ err, meeting: meetingId, frame: name }, "a frame was not encoded; it stays as it is");
-                    result.failed.push({ file: name, error: errorText(err) });
+                    failed(name, err);
                 }
             }
 
-            seen++;
-            options.onFrame?.(seen, plan.frames.length);
+            progress();
         };
-        await Promise.all(plan.frames.map((name) => limit(() => encodeOne(name))));
 
-        if (options.signal?.aborted) {
-            log.info(
-                { meeting: meetingId, made: ready.length },
-                "the pass was stopped: the WebPs made so far stay beside their originals for the next pass"
-            );
-            return result;
-        }
+        for (let start = 0; start < order.length && !options.signal?.aborted; start += batchSize) {
+            const batch = order.slice(start, start + batchSize);
+            const ready: string[] = [];
+            const taking = batch.flatMap((name) => {
+                const keeper = siblings.get(stemOf(name));
+                return keeper ? [{ name, keeper }] : [];
+            });
+            const own = batch.filter((name) => !siblings.has(stemOf(name)));
+            await Promise.all(own.map((name) => limit(() => encodeOne(name, ready))));
 
-        if (ready.length > 0) {
-            const stems = new Set(ready.map(stemOf));
+            for (const { name, keeper } of taking) {
+                if (options.signal?.aborted) {
+                    break;
+                }
 
-            for (const file of ROW_FILES) {
-                const path = join(folder, file);
+                let taken: "dropped" | "finished" | undefined;
 
-                if (existsSync(path)) {
-                    result.rows += await renameRows(path, stems);
+                try {
+                    taken = takeSibling({ framesDir, name, keeper });
+                } catch (err) {
+                    failed(name, err);
+                    progress();
+                    continue;
+                }
+
+                if (!taken) {
+                    await encodeOne(name, ready);
+                    continue;
+                }
+
+                result[taken]++;
+                ready.push(name);
+                progress();
+
+                if (taken === "dropped") {
+                    shared.add(name);
                 }
             }
 
-            for (const name of ready) {
-                const source = join(framesDir, name);
-                result.bytesBefore += sizeOf(source);
-                result.bytesAfter += sizeOf(join(framesDir, `${stemOf(name)}${WEBP}`));
-                unlinkSync(source);
-                result.frames++;
+            if (options.signal?.aborted) {
+                log.info(
+                    { meeting: meetingId, made: ready.length },
+                    "the pass was stopped: the WebPs of this batch stay beside their originals for the next pass"
+                );
+                return result;
             }
+
+            await settleBatch({ folder, framesDir, ready, shared, result });
         }
     } catch (err) {
         if (!(err instanceof RowFileChanged)) {
@@ -555,6 +734,7 @@ function emptyResult(meetingId: string): FrameCompressResult {
         encoded: 0,
         cloned: 0,
         finished: 0,
+        dropped: 0,
         over: 0,
         failed: [],
         bytesBefore: 0,
