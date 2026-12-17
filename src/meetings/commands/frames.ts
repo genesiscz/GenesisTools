@@ -36,6 +36,10 @@ function resultLine(result: FrameCompressResult): string {
         parts.push(`${result.cloned} shared with a copy`);
     }
 
+    if (result.dropped > 0) {
+        parts.push(`${result.dropped} took the picture of an earlier frame of a small change`);
+    }
+
     if (result.over > 0) {
         parts.push(`${result.over} over the ceiling at the lowest quality`);
     }

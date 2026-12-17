@@ -201,6 +201,17 @@ const captureSchema = z.object({
             quality: z.number().int().min(10).max(100).default(80),
             /** The pass waits this many minutes after the meeting's newest capture file. */
             afterMinutes: z.number().int().min(0).max(525_600).default(60),
+            /**
+             * cwebp's -sharp_yuv: sharper edges of coloured text for twice the encode time. Off: a reread of the WebP
+             * found 87.1% of the JPEG's words without it and 87.3% with it (24 frames of 24 meetings, 2026-12-17).
+             */
+            sharpYuv: z.boolean().default(false),
+            /**
+             * A frame kept for a plain change takes the picture of the last frame of its display that keeps its own (an
+             * APFS clone, no new bytes) while the change since that frame stays under this many percent. Its rows and
+             * its OCR text stay. 0: every frame keeps its own picture.
+             */
+            siblingPercent: z.number().min(0).max(100).default(10),
         })
         .prefault({}),
     /**
