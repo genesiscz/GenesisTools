@@ -7,6 +7,7 @@ import { speakingStateFor } from "../../speaker-eligibility";
 import type { LineSpeakers } from "../../speaker-evidence";
 import { type AttributionContext, GuardedAttribution, type SpeakerProposal } from "./AttributionPolicy";
 import { guardedSpeakerReview, guardSpeakerAttribution } from "./attribution";
+import { CallActivity } from "./CallActivity";
 
 /** A platform label and its activity are one observation. Require a second, physical observation
  * of the call side and a unique eligible account. No amount of elimination alone names a line.
@@ -39,6 +40,7 @@ function corroborates(item: SpeakerProposal, line: LineEvidence, { speakers, lab
 /** Evaluate complete spans before merging. A first-line pointer on a stretch is not the stretch. */
 export class CorroboratedAttribution extends GuardedAttribution {
     override readonly addressParts = true;
+    readonly activity = CallActivity;
 
     override lines(item: SpeakerProposal, speakers: LineSpeakers) {
         return speakers.linesFor(item.fromSec === item.toSec ? item : { ...item, evidence: undefined });
@@ -106,6 +108,17 @@ export class CorroboratedAttribution extends GuardedAttribution {
         const { speakers, labels } = context;
         const { indicatorSupport, recordingSupport: priorGroup, ...evidence } = item.evidence ?? {};
         // A previous positive is neither independent nor current. Rebuild it on every plan.
+        if (
+            evidence.callActivity === "current" &&
+            (!lines.length || !lines.every((line) => context.activity?.evaluate(line)?.speaker === item.speaker))
+        ) {
+            return guardSpeakerAttribution(
+                { ...item, evidence: { ...evidence, reviewOnly: true, listen: true, attributionGuard: "review-only" } },
+                speakers,
+                labels,
+                lines
+            );
+        }
         const candidate = indicatorSupport
             ? { ...item, evidence: { ...evidence, reviewOnly: true, listen: true } }
             : item;

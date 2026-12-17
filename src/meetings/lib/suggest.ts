@@ -1167,6 +1167,10 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
         presence: options.presence,
         people: options.labels?.flatMap((row) => row.person ?? []),
     });
+    const activity =
+        assignment.activity && options.hearings
+            ? new assignment.activity(record, speakers, options.hearings)
+            : undefined;
     if (needsSpeakers && initialStats) {
         using _speakers = prof.section("rule.speakers");
         const stats =
@@ -1218,6 +1222,7 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
             items: record.items,
             record,
             voiceMatches: record.evidence?.voice?.lines,
+            activity,
             speakers,
             samePerson: options.samePerson,
         });
@@ -1344,6 +1349,7 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
 
     // Two rules that reach the same item (same label, range and speaker) agree: one item with both, scored higher.
     const attribution = {
+        activity,
         ties,
         speakers,
         heard: options.hearings && new Map(options.hearings.map((row) => [row.index, row])),
