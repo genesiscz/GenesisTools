@@ -1398,7 +1398,7 @@ describe("independent review brief", () => {
         expect(
             reviewSpawnCommand({ pr: 498, wt: "/w", base: "feat/parent", briefPath: "/run/steer-review-498.md" })
         ).toBe(
-            "tools codex spawn --mode review --pr 498 --base origin/feat/parent --name bs-498-review --model gpt-6.1-sol --write ask --cwd /w --label 'babysit pr498 review' --prompt-file /run/steer-review-498.md"
+            "tools codex spawn --mode review --pr 498 --base origin/feat/parent --name bs-498-review --model gpt-6.2-sol --write ask --cwd /w --label 'babysit pr498 review' --prompt-file /run/steer-review-498.md"
         );
         expect(
             reviewSpawnCommand({
