@@ -1,5 +1,6 @@
 import { lstatSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
 import { fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -15,10 +16,12 @@ import {
     atomicWriteFileSync,
 } from "@genesiscz/utils/storage/atomic-file";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
+import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 import { loadMeetingContext } from "./engine/context/observations";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
 import { MeetingEngine } from "./engine/MeetingEngine";
+import type { MeetingsMode } from "./engine/modes/catalog";
 import { prepareMeetingReview, reconcileBlindReview, reviewDeferralsSchema } from "./engine/review/blind";
 import type { FinishContext, FinishParams, FinishResult } from "./finish";
 import { OpenedMeeting } from "./opened-meeting";
@@ -131,12 +134,34 @@ function restoredPlan(state: Extract<Receipt["state"], { kind: "review" }>): Sug
  * lock. An ordinary history event ties the commit to its prepared bytes, even if the process dies before it
  * can mark publication. No record migration and no assumption that two renames are a transaction.
  */
-export async function runFinishIntent(input: Request, context: FinishContext): Promise<FinishResult> {
+export async function runFinishIntent(
+    input: Request,
+    context: FinishContext,
+    trial?: MeetingsMode
+): Promise<FinishResult> {
     const { store, signal } = context;
     const { intent, mode, review } = input;
+    if (
+        trial &&
+        (mode !== "automatic" ||
+            review ||
+            !homedir().startsWith("/private/") ||
+            !basename(homedir()).startsWith("meeting-replay-") ||
+            store.root !== genesisToolsDirIn(join(homedir(), "store"), "meetings"))
+    ) {
+        throw new Error("A trial can only run inside an isolated automatic comparison");
+    }
     const key = sha256Json(intent);
     const acoustic = context.speakerEvidence ? { acousticRevision: context.speakerEvidence.revision } : {};
-    const request = sha256Json({ version: 1, ref: input.ref, intent, mode, review: review ?? null, ...acoustic });
+    const request = sha256Json({
+        version: 1,
+        ref: input.ref,
+        intent,
+        mode,
+        review: review ?? null,
+        ...acoustic,
+        ...(trial ? { trial } : {}),
+    });
     const directory = join(store.root, ".finish");
     const file = join(directory, `${key}.json`);
     let ref = input.ref;
@@ -234,7 +259,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
         }
 
         signal?.throwIfAborted();
-        const engine = MeetingEngine.named(mode);
+        const engine = trial ? new MeetingEngine(trial) : MeetingEngine.named(mode);
         const guard = captureSuggestionRevision({
             store,
             record,

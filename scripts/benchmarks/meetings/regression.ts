@@ -126,6 +126,7 @@ async function isolated<T>({
     checkMutations = false,
     acoustics = false,
     capture,
+    variant,
     seatDrill,
     history,
     mode = "legacy",
@@ -135,6 +136,7 @@ async function isolated<T>({
     folder?: string;
     acoustics?: boolean;
     capture?: string;
+    variant?: string;
     seatDrill?: boolean;
     history?: string;
     read: (scratch: string, pin?: string) => T;
@@ -174,6 +176,7 @@ async function isolated<T>({
                 folder ? "whole-worker" : checkMutations ? "mutants" : "worker",
                 mode,
                 ...(seatDrill ? ["--seat-drill"] : []),
+                ...(variant !== undefined ? ["--variant", variant] : []),
             ],
             {
                 cwd: root,
@@ -375,6 +378,7 @@ async function main() {
             arm: { type: "string", multiple: true },
             acoustics: { type: "boolean" },
             "seat-drill": { type: "boolean" },
+            variant: { type: "string" },
             capture: { type: "string" },
             history: { type: "string" },
             baseline: { type: "string" },
@@ -390,6 +394,9 @@ async function main() {
         }
         return arg;
     };
+    if (values.variant !== undefined && !["whole", "whole-worker"].includes(positionals[0] ?? "")) {
+        throw new Error("A variant requires a whole recording");
+    }
     switch (positionals[0]) {
         case "whole": {
             const runs = [];
@@ -409,6 +416,16 @@ async function main() {
             ) {
                 throw new Error("Seat rehearsal requires one unscored automatic arm and a pinned recording capture");
             }
+            if (
+                values.variant !== undefined &&
+                (modes.length !== 1 ||
+                    modes[0] !== "automatic" ||
+                    !values.capture ||
+                    values.answers ||
+                    values["seat-drill"])
+            ) {
+                throw new Error("A variant needs one unscored automatic replay with --capture");
+            }
             for (const mode of modes) {
                 const report = await isolated({
                     folder,
@@ -417,6 +434,7 @@ async function main() {
                     acoustics:
                         (values.acoustics || !!values.capture) && (mode === "automatic" || mode === "three-pass"),
                     capture: values.capture,
+                    variant: values.variant,
                     seatDrill: values["seat-drill"],
                     history: values.history,
                     read(scratch, pin) {
@@ -486,7 +504,7 @@ async function main() {
             const { replayWhole } = await import("./whole-meeting");
             writeReceipt(
                 join(scratch, "result.json"),
-                await replayWhole(scratch, binding.parse(positionals[1]), values["seat-drill"])
+                await replayWhole(scratch, binding.parse(positionals[1]), values["seat-drill"], values.variant)
             );
             return;
         }
