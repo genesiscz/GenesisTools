@@ -27,6 +27,7 @@ import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 
 import { contextEntryText } from "./context-file";
+import { loadMeetingContext, type MeetingContextResult } from "./engine/context/observations";
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
 import { RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
@@ -238,7 +239,12 @@ export async function runSuggest(
  * inputs leaves the file as it was, byte for byte.
  */
 async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMeeting, snapshot: MeetingRecord) {
-    const verify = captureSuggestionRevision({ store: options.store, record: snapshot });
+    const engine = MeetingEngine.named(options.mode ?? "legacy");
+    const verify = captureSuggestionRevision({
+        store: options.store,
+        record: snapshot,
+        screen: engine.observation.screen,
+    });
     const warnings: string[] = [];
     const config = await prof.measureAsync("config", () => opened.config());
     let ranVoicePass = false;
@@ -257,7 +263,6 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
         }
     }
 
-    const engine = MeetingEngine.named(options.mode ?? "legacy");
     if (!engine.needsRecording) {
         engine.requireInputs({});
     }
@@ -352,6 +357,7 @@ async function readSuggestInputs(
         signal?: AbortSignal;
         projection?: TurnProjection;
         localRecording?: boolean;
+        meetingContext?: MeetingContextResult;
         capture?: import("./engine/diarization/RecordingCapture").RecordingCapture;
     },
     warnings: string[],
@@ -563,6 +569,25 @@ async function readSuggestInputs(
               )
             : undefined;
     if (recording && options.engine) {
+        if (options.engine.observation.screen) {
+            const observed =
+                options.meetingContext ??
+                (await loadMeetingContext({
+                    mode: options.engine.mode.parts.observe,
+                    store,
+                    record,
+                    meeting,
+                    config,
+                    transcriptZeroMs: (await opened.timeline()).zeroMs,
+                }));
+            inputs.speakerCues = observed.speakerCues;
+            recording.report.screen = {
+                frames: observed.screen.kind === "omitted" ? 0 : observed.screen.frames,
+                cues: observed.speakerCues.length,
+                bounded: observed.speakerCues.filter((c) => c.bounded).length,
+                status: observed.screen.kind === "unavailable" ? observed.screen.reason : observed.screen.kind,
+            };
+        }
         const settings = config.global.speakerLabels;
         const score = await preparePreviewLabels({
             opened,
@@ -735,6 +760,7 @@ function configuredPlan(
 }
 
 interface PreviewOptions {
+    meetingContext?: MeetingContextResult;
     capture?: import("./engine/diarization/RecordingCapture").RecordingCapture;
     mode?: ModeName;
     opened?: OpenedMeeting;
@@ -755,7 +781,7 @@ export async function previewComparison({
         throw new Error("A voice comparison requires speaker inputs");
     }
     const engine = new MeetingEngine(recipe);
-    const revision = captureSuggestionRevision(options);
+    const revision = captureSuggestionRevision({ ...options, screen: engine.observation.screen });
     const result = await previewWithInputs(options, engine, resources, true);
     revision();
     // A proposal preview never runs the document steps. Preserve their configuration separately.

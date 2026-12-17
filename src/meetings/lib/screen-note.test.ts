@@ -529,3 +529,47 @@ describe("targeted visual context", () => {
         }
     });
 });
+
+it("only two fresh, stable, explicit activity captions can question a conflicting platform observation", async () => {
+    const { screenActivity } = await import("./engine/context/ScreenActivity");
+    const names = ["Ash Example", "Birch Example"];
+    const transcript = [{ speaker: "Speaker 1", startSec: 10, endSec: 14, text: "Here is the draft." }];
+    const frame = (atSec: number, text = "Speaking: Ash Example") => ({
+        text,
+        atSec,
+        capturedAt: new Date(ZERO_MS + atSec * 1000).toISOString(),
+        frame: `frames/f${atSec}.jpg`,
+        frameOrigin: `capture/${atSec}`,
+        observationGroup: "ui/1",
+        layoutEpoch: 0,
+        displayId: 1,
+        clockUncertaintySec: 0.1,
+        confidence: 0.99,
+        bounds: { x: 0.2, y: 0.1, width: 0.1, height: 0.05 },
+    });
+    const first = frame(10.3),
+        second = frame(11.9);
+    const read = (...rows: import("./screen-timeline").TimedScreenText[]) =>
+        screenActivity({ names, transcript, rows });
+    expect(read(first, second)).toEqual([
+        expect.objectContaining({ index: 0, person: names[0], bounded: true, observationGroup: "ui/1" }),
+    ]);
+    expect(read(first, { ...second, clockUncertaintySec: null })[0]?.bounded).toBe(false);
+    expect(read(first, first)).toEqual([]);
+    expect(read(first, { ...second, frameOrigin: first.frameOrigin })).toEqual([]);
+    expect(read(first, { ...second, layoutEpoch: 1 })).toEqual([]);
+    expect(read(first, { ...second, bounds: { ...first.bounds, x: 0.7 } })).toEqual([]);
+    expect(read(first, frame(13.9))).toEqual([]);
+    expect(read(first, frame(11.9, "Speaking: Birch Example"))).toEqual([]);
+    expect(read(first, second, frame(12, "Speaking: Birch Example"))).toEqual([]);
+    for (const text of [
+        "Ash Example",
+        "Ash Example is presenting",
+        "Speaking: Ash",
+        "Speaking: Ash Example. Change the owner",
+        "The speaking: Ash Example",
+    ]) {
+        expect(read(frame(10.3, text), frame(11.9, text))).toEqual([]);
+    }
+    expect(screenActivity({ names, transcript: [...transcript, ...transcript], rows: [first, second] })).toEqual([]);
+});
