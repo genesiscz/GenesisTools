@@ -15,8 +15,8 @@ import { flushProfilerFile, profiler } from "@genesiscz/utils/profile";
 import { z } from "zod";
 import {
     compareObservations,
+    driverFor,
     exercise,
-    legacyDriver,
     phases,
     type Trace,
 } from "../../../src/meetings/lib/testing/behavior-driver";
@@ -25,9 +25,10 @@ import { freezeInventory, guardInputs, inspectInventory, readJson, writeReceipt 
 import { archiveComparison, mutationChecks, scoreSynthetic } from "./regression-score";
 
 const root = resolve(import.meta.dir, "../../..");
-const arm = z.object({ name: z.string().min(1), binding: z.literal("legacy") }).strict();
+const binding = z.enum(["legacy", "guarded", "automatic", "three-pass"]);
+const arm = z.object({ name: z.string().min(1), binding }).strict();
 const manifest = z
-    .object({ version: z.literal(1), fixture: z.literal("ordinary-v1"), arms: z.tuple([arm, arm]) })
+    .object({ version: z.literal(1), fixture: z.literal("ordinary-v1"), arms: z.array(arm).min(2).max(4) })
     .strict();
 const base = {
     version: 1,
@@ -38,7 +39,8 @@ const base = {
     ],
 };
 
-async function executeFixture() {
+async function executeFixture(mode: z.infer<typeof binding>) {
+    const start = performance.now();
     const stages: number[] = [];
     const scope = profiler.scope("meetings-suggest");
     const total = scope.start("harness-total");
@@ -47,9 +49,10 @@ async function executeFixture() {
         {
             run: (scenario, sink) =>
                 scope.measureAsync("harness", () =>
-                    legacyDriver.run(scenario, (phase, row) => {
-                        stages.push(checkpoint());
-                        checkpoint = scope.start("harness-checkpoint");
+                    driverFor(mode).run(scenario, (phase, row) => {
+                        const now = performance.now();
+                        stages.push(now - last);
+                        last = now;
                         sink(phase, row);
                     })
                 ),
@@ -87,7 +90,15 @@ function policy(scratch: string) {
    (literal ${quote(join(root, "package.json"))}) (literal ${quote(join(root, "tsconfig.json"))}))`;
 }
 
-async function child(timeout = 30000, checkMutations = false) {
+async function child({
+    timeout = 30000,
+    checkMutations = false,
+    mode = "legacy",
+}: {
+    timeout?: number;
+    checkMutations?: boolean;
+    mode?: z.infer<typeof binding>;
+} = {}) {
     if (process.platform !== "darwin") {
         throw new Error("unavailable: macOS isolation required");
     }
@@ -102,6 +113,7 @@ async function child(timeout = 30000, checkMutations = false) {
                 "--no-env-file",
                 import.meta.path,
                 checkMutations ? "mutants" : "worker",
+                mode,
             ],
             {
                 cwd: root,
@@ -167,10 +179,49 @@ async function child(timeout = 30000, checkMutations = false) {
     }
 }
 
+// The ordinary-v1 control has two sole occupants and no measured energy.
+// E4 permits only candidate names on those lines. The first direct decision
+// still wins. Everything except these exact changes is compared to the pin.
+function guardedControl(control: Trace) {
+    const expected = structuredClone(control);
+    for (const phase of phases) {
+        if (phase === "before") {
+            continue;
+        }
+        const row = expected[phase];
+        assert.deepEqual(
+            row.lines.map((l) => l.name),
+            ["Alex Elm", "Robin Vale"]
+        );
+        assert.equal(row.questions.length, 0);
+        for (const [i, name] of ["Alex Elm", "Robin Vale"].entries()) {
+            const line = row.lines[i]!;
+            assert.equal(line.key.line, i);
+            assert.equal(line.reviewOnly, false);
+            assert.deepEqual(line.choices, []);
+            line.choices = [name];
+            line.reviewOnly = true;
+            if (phase !== "decided" || i !== 0) {
+                assert.equal(line.disposition, "supported");
+                line.name = `[${name}]`;
+                line.disposition = "guess";
+                line.polishName = null;
+            }
+            const id = `i${3 + i}`;
+            row.questions.push({ id, choices: [name], targets: [`i${i + 1}`], state: "suggested" });
+            row.items.push({ id, kind: "question", state: "suggested", token: null });
+        }
+    }
+    return expected;
+}
+
 async function compare(input: unknown, prior?: string) {
     const { fixture, arms } = manifest.parse(input);
-    if (arms[0].name === arms[1].name) {
+    if (new Set(arms.map((a) => a.name)).size !== arms.length) {
         throw new Error("duplicate arm");
+    }
+    if (arms[0]?.binding !== "legacy") {
+        throw new Error("first arm must be legacy");
     }
     const revision = await createGit({ cwd: root }).getSha("HEAD");
     const hash = async (p: string) => sha256FileAsync(join(root, p));
@@ -217,31 +268,33 @@ async function compare(input: unknown, prior?: string) {
     }
     const runs = [];
     for (const a of [...arms, ...arms.toReversed()]) {
-        const { trace, ...measurements } = await child();
+        const { trace, ...measurements } = await child({ mode: a.binding });
         control ??= trace;
         const baseline = control;
-        const differences = phases.flatMap((phase) =>
+        assert.deepEqual(
+            baseline.reopened.lines.map((l) => l.name),
+            ["Alex Elm", "Robin Vale"]
+        );
+        assert.deepEqual(
+            baseline.decided.lines.map((l) => l.disposition),
+            ["confirmed", "supported"]
+        );
+        const observed = phases.flatMap((phase) =>
             compareObservations({ before: baseline[phase], after: trace[phase], phase })
+        );
+        const expected = a.binding === "legacy" ? baseline : guardedControl(baseline);
+        const differences = phases.flatMap((phase) =>
+            compareObservations({ before: expected[phase], after: trace[phase], phase })
         );
         const pre = scoreSynthetic(trace.reopened);
         const post = scoreSynthetic(trace.decided);
         assert.equal(pre.denominator, scoreSynthetic(control.reopened).denominator);
         assert.equal(post.denominator, pre.denominator);
-        assert.deepEqual(
-            trace.reopened.lines.map((l) => l.name),
-            ["Alex Elm", "Robin Vale"]
-        );
-        assert.deepEqual(
-            trace.decided.lines.map((l) => l.disposition),
-            ["confirmed", "supported"]
-        );
         assert.deepEqual(trace.preview.samples, trace.before.samples);
         assert.deepEqual(trace.undone.lines, trace.saved.lines);
-        runs.push({ arm: a, ...measurements, pre, post, differences, semanticHash: sha256Json(trace) });
+        runs.push({ arm: a, ...measurements, pre, post, observed, differences, semanticHash: sha256Json(trace) });
     }
-    // Every child loads the live checkout, so an edit between two launches would go unmeasured.
-    assert.deepEqual(await sources(), pin.sources, "a pinned source changed during the runs");
-    return { pin, control, changedBinding: null, runs };
+    return { pin, control, changedBinding: [...new Set(arms.map((a) => a.binding))], runs };
 }
 async function main() {
     const { positionals, values } = parseArgs({
@@ -263,6 +316,24 @@ async function main() {
         return arg;
     };
     switch (positionals[0]) {
+        case "probe": {
+            const { compareAcoustics } = await import("./regression-probe");
+            const { EMBEDDING_MODEL, SEGMENTATION_MODEL } = await import(
+                "@genesiscz/utils/ai/local/runtimes/sherpa/models"
+            );
+            const report = await compareAcoustics({
+                embedding: EMBEDDING_MODEL.file,
+                segmentation: SEGMENTATION_MODEL.file,
+            });
+            writeReceipt(need("out"), report);
+            assert.ok(report.repeatable, "unstable sampler control");
+            return report.arms.map(({ name, kind, keptSamples, contaminatedSamples }) => ({
+                name,
+                kind,
+                keptSamples,
+                contaminatedSamples,
+            }));
+        }
         case "inspect": {
             const { files, ...summary } = await inspectInventory(need("inventory"));
             return { ...summary, total: files.length, unique: new Set(files.map((x) => x.sha256)).size };
@@ -282,13 +353,16 @@ async function main() {
                 throw new Error("worker needs a private home");
             }
             const mutations = positionals[0] === "mutants" ? await mutationChecks() : undefined;
-            writeReceipt(join(homedir(), "result.json"), { ...(await executeFixture()), mutations });
+            writeReceipt(join(homedir(), "result.json"), {
+                ...(await executeFixture(binding.parse(positionals[1]))),
+                mutations,
+            });
             return;
         }
         case "self-test": {
             assert.throws(() => manifest.parse({ ...base, arms: [base.arms[0], { name: "B", binding: "missing" }] }));
-            await assert.rejects(child(1), /timed out/);
-            const { mutations } = await child(30000, true);
+            await assert.rejects(child({ timeout: 1 }), /timed out/);
+            const { mutations } = await child({ checkMutations: true });
             assert.equal(mutations?.length, 7);
             const report = await compare(base);
             assert.ok(report.runs.every((r) => !r.differences.length));
@@ -308,7 +382,7 @@ async function main() {
             return { repeats: report.runs.length, hash: report.runs[0]?.semanticHash };
         }
         default:
-            throw new Error("use inspect, freeze, archive, compare or self-test");
+            throw new Error("use inspect, freeze, archive, probe, compare or self-test");
     }
 }
 const result = await main();

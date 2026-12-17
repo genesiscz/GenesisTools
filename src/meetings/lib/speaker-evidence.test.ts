@@ -9,6 +9,7 @@ import {
     retireContradictedSeats,
     speakerEvidence,
 } from "./speaker-evidence";
+import { isolatedRoutes } from "./testing/public-drivers";
 
 const dana = "Dana Example";
 const eli = "Eli Example";
@@ -299,4 +300,37 @@ test("a zero threshold keeps a disputed indicator out of the anchors and two obs
     const inflated = (claimed: number) => claimed > independent.size;
     expect(inflated(views.length)).toBe(true);
     expect(inflated(ordinary.seeds.size)).toBe(false);
+});
+
+test("the private publication comparison detects a wrong reader, silent policy and unearned confirmation", async () => {
+    using _offline = isolatedRoutes();
+    const { publicationPolicyExperiment } = await import("../../../scripts/benchmarks/meetings/publication-policy");
+    const result = await publicationPolicyExperiment();
+
+    expect(result.controls.wrongReader).toMatchObject({ falsePlainNames: 1, readerDisagreements: 1 });
+    expect(result.controls.silent.omissions).toBe(3);
+    expect(result.controls.promoted.refusedPromotions).toBe(1);
+    expect(result.guarded).toMatchObject({ targets: 6, falsePlainNames: 0, omissions: 1, unresolvedTargets: 3 });
+    expect(result.x5).toMatchObject({
+        targets: 6,
+        falsePlainNames: 0,
+        omissions: 0,
+        refusedPromotions: 0,
+        unresolvedTargets: 3,
+        unresolvedOwnerRisk: 2,
+    });
+    expect(result.cases.find(({ id }) => id === "clean-seat")).toMatchObject({
+        authority: "supported",
+        guarded: { display: { transcript: { kind: "plain", name: "Alex Elm" } } },
+        x5: { confirmation: "pending", ranking: 0.95, reuse: "disabled" },
+    });
+    expect(result.cases.find(({ id }) => id === "missing-energy")).toMatchObject({ authority: "provisional" });
+    expect(result.cases.find(({ id }) => id === "sparse-indicator")).toMatchObject({
+        signal: { legacy: "named", guarded: "unsampled-present" },
+        authority: "unresolved",
+    });
+    expect(result.cases.find(({ id }) => id === "review-only")).toMatchObject({
+        authority: "provisional",
+        x5: { confirmation: "pending", ranking: 0.95, display: { transcript: { kind: "caveated" } } },
+    });
 });

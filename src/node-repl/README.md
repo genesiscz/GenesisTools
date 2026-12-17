@@ -271,6 +271,9 @@ of an earlier run too (up to 30 steps, kept in `<edit>.undo.json`). The CLI door
 
 - `meetings.list()` and `meetings.open(id)` (an id, a unique prefix or `"last"`). Also `overview` (the meetings of
   the last days, with their badges), `dictionary.test`, `config.get`, `config.set` and `captureCost`.
+- `await meetings.finish({ ref, intent })` runs local completion and returns the status, reasons, commit state and
+  any published document. Repeat with the same intent and input after a lost reply. `describe("meetings.finish")`
+  lists the arguments for three-pass review and the CLI twin. For a long run, set the REPL turn budget with `--timeout <ms>`.
 - On an opened meeting: `info`, `transcript`, `lines`, `evidence`, `items.list`, `items.add`, `items.suggest`,
   `items.confirm`, `items.reject`, `items.reopen`, `speakers.stats`, `speakers.rename`, `set` and `export`.
 - The screen recording of a meeting: `screen` (the frames at a transcript time or that show a text),

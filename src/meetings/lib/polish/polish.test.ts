@@ -12,15 +12,22 @@ import {
     isDefinedMeetingsPolished,
     MEETINGS_POLISHED_SPECIFIER,
 } from "@genesiscz/utils/meetings/polished";
-import { type MeetingItem, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { localTime } from "@genesiscz/utils/transcribe/render";
 import { checkDocumentFacts, checkDocumentOutput } from "../testing/document-checks";
+import { correctedTranscriptRead } from "../window-reads";
 import { adoptPolishedDraft, initPolished, polishedModuleSource } from "./adopt";
 import { adoptPolishedMarkdown } from "./adopt-md";
-import { buildAutomaticPolished } from "./automatic";
+import {
+    type AutomaticPolishInput,
+    automaticCorrectionRecord,
+    buildAutomaticPolished,
+    validateAutomaticClaims,
+} from "./automatic";
 import { buildPolished } from "./build";
+import { compareExcerptSelection } from "./excerpt-selector";
 import { type PartTimes, renderTimes, tokenizeBareTimes } from "./tokens";
 
 const POLISHED_MODULE = resolve(moduleDir(import.meta), "../../../utils/meetings/polished.ts");
@@ -789,5 +796,362 @@ describe("polish final document evidence", () => {
         expect(noSummaryMarkdown).toContain("## Transcript");
         expect(noSummaryMarkdown).not.toMatch(/^## Summary$/m);
         expect(checkDocumentFacts(noSummaryMarkdown, expected)).toHaveLength(Object.keys(expected).length);
+    });
+});
+
+describe("authorless document", () => {
+    const start = "2028-04-12T12:00:00.000Z";
+    const record = meetingRecordSchema.parse({
+        id: "warehouse-exercise",
+        title: "Warehouse exercise",
+        project: "warehouse",
+        start,
+        createdAt: start,
+        createdBy: "new",
+        participants: [{ name: "Alice Example", from: ["fixture"] }],
+        items: [
+            {
+                id: "i1",
+                kind: "term",
+                status: "confirmed",
+                atSec: 13,
+                heard: "queue retry",
+                proposed: "QueueRetry.v2",
+                suggestedAt: start,
+                decision: { token: "r1", previous: { status: "suggested" }, actor: { kind: "listen" } },
+            },
+            {
+                id: "i2",
+                kind: "term",
+                status: "confirmed",
+                atSec: 13,
+                heard: "sum",
+                proposed: "SUM",
+                suggestedAt: start,
+                decision: {
+                    token: "r2",
+                    previous: { status: "suggested" },
+                    actor: { kind: "agent", harness: "fixture", session: null },
+                },
+            },
+        ],
+    });
+    const input = {
+        record,
+        transcript: {
+            state: "available",
+            sourceId: "warehouse-v1",
+            entries: [
+                { speaker: "Alice Example", startSec: 1, text: "We decided not to run the full export." },
+                { speaker: "Speaker 2", startSec: 4, text: "We agreed to check the metrics. Who can do it?" },
+                { speaker: "Alice Example", startSec: 9, text: "I will test 24 retries by 2028-04-20 in the sandbox." },
+                { speaker: "Alice Example", startSec: 13, text: "QueueRetry.v2 uses SUM, not the English word sum." },
+                { speaker: "Speaker 2", startSec: 13.2, text: "We should ask about staging." },
+                { speaker: "Alice Example", band: "guess", startSec: 16, text: "Pošlu údaje do skladu." },
+            ],
+        },
+    } as const satisfies AutomaticPolishInput;
+
+    test("a clearly stated promise within a longer Czech or Slovak turn retains its own quote and source", () => {
+        const claimsFor = (text: string) =>
+            buildAutomaticPolished({
+                ...input,
+                transcript: { ...input.transcript, entries: [{ speaker: "Speaker 1", startSec: 42, text }] },
+            }).claims.filter((c) => c.kind === "action");
+        expect(claimsFor("Je tabulka hotová? Já vám ji pošlu po obědě. Díky.")).toEqual([
+            expect.objectContaining({
+                quote: "Já vám ji pošlu po obědě.",
+                owner: null,
+                due: null,
+                citation: expect.objectContaining({ line: 1, startSec: 42 }),
+            }),
+        ]);
+        expect(claimsFor("Ja ti to pošlem zajtra.")).toHaveLength(1);
+        expect(claimsFor("Hotovo. Já to připravím.")).toHaveLength(1);
+        for (const text of [
+            "Já ti to pošlu? Potom se uvidí.",
+            "Já to pošlu, pokud mi odpoví.",
+            "Já to nepošlu.",
+            "Já to připravím, ale jen pokud to půjde.",
+            "Já to pošlu. Vlastně ne, počkám.",
+            "Já připravím… pak uvidíme.",
+            "Napsal mi: „Já vám to pošlu.“",
+            "Já vám to pošlu. Já vám to pošlu zítra.",
+        ]) {
+            expect(claimsFor(text)).toEqual([]);
+        }
+    });
+
+    test("builds cited claims and a timed transcript from source facts alone", () => {
+        const document = buildAutomaticPolished(input);
+        expect(document.status).toBe("complete");
+        expect(document.reasons).toEqual([]);
+        expect(document.markdown).toContain("We decided not to run the full export.");
+        expect(document.markdown).toContain("## Suggestions");
+        expect(document.markdown).toContain("warehouse-v1#L4@00:13");
+        expect(document.markdown).toContain("## Glossary\n\n- **QueueRetry.v2**");
+        expect(document.markdown).not.toContain("**SUM**");
+        expect(document.markdown).toContain("## Transcript");
+        expect(
+            document.claims
+                .filter((claim) => claim.kind === "action")
+                .map(({ quote, owner, due }) => [quote, owner, due])
+        ).toEqual([
+            ["We agreed to check the metrics. Who can do it?", null, null],
+            ["I will test 24 retries by 2028-04-20 in the sandbox.", "Alice Example", "2028-04-20"],
+            ["Pošlu údaje do skladu.", null, null],
+        ]);
+        expect(validateAutomaticClaims(input, document.claims)).toEqual([]);
+        expect(buildAutomaticPolished(input)).toEqual(document);
+    });
+
+    test("builds from the actual corrected reader and leaves an unauthorized correction out of the decision", async () => {
+        const store = new MeetingStore(new Storage("meetings-automatic-correction"));
+        const source = {
+            sourceMeetingId: "warehouse-correction",
+            title: record.title,
+            start,
+            participants: record.participants,
+            speakers: [],
+            folders: [],
+            transcript: [
+                { speaker: "Alice Example", startSec: 1, text: "We decided not to run the full export." },
+                { speaker: "Alice Example", startSec: 13, text: "The queue retry mechanism controls retries." },
+            ],
+        } satisfies SourceMeeting;
+        const saved = await store.create(
+            {
+                title: source.title,
+                start,
+                createdBy: "new",
+                participants: record.participants,
+                sources: { wisprflow: { meetingId: source.sourceMeetingId } },
+                items: [
+                    record.items[0]!,
+                    {
+                        id: "i3",
+                        kind: "term",
+                        status: "confirmed",
+                        heard: "not",
+                        proposed: "now",
+                        atSec: 1,
+                        scope: "line",
+                        rules: [],
+                        suggestedAt: start,
+                        decision: {
+                            token: "r3",
+                            previous: { status: "suggested" },
+                            actor: { kind: "rule", rule: "fixture" },
+                        },
+                    },
+                ],
+            },
+            { command: "new", change: "fixture" }
+        );
+        const linked = { source: fakeSource(source), sourceMeetingId: source.sourceMeetingId };
+        const read = (view: typeof saved) =>
+            correctedTranscriptRead({
+                store,
+                record: view,
+                linked,
+                format: "json",
+                flags: { withSuggested: false },
+            });
+        expect((await read(saved)).applied.entries[0]!.text).toBe("We decided now to run the full export.");
+        const prepared = automaticCorrectionRecord(saved);
+        const { applied } = await read(prepared.record);
+        const document = buildAutomaticPolished({
+            record: prepared.record,
+            issues: prepared.issues,
+            transcript: { state: "available", sourceId: linked.sourceMeetingId, entries: applied.entries },
+        });
+        expect(document.status).toBe("partial");
+        expect(document.reasons).toContain("Corrections i3 need a person's confirmation.");
+        expect(document.markdown).toContain("We decided not to run the full export.");
+        expect(document.markdown).toContain("The QueueRetry.v2 mechanism controls retries.");
+        expect(document.markdown).not.toContain("We decided now");
+        expect(store.read(saved.id)?.items).toEqual(saved.items);
+    });
+
+    test("rejects an invented owner, date, inverted negation, wrong citation and omitted decision separately", () => {
+        const { claims } = buildAutomaticPolished(input);
+        const action = claims.find((claim) => claim.kind === "action" && claim.owner === "Alice Example")!;
+        const decision = claims.find((claim) => claim.kind === "decision")!;
+        if (action?.kind !== "action" || decision?.kind !== "decision") {
+            throw new Error("The fixture's known action and decision must both be present.");
+        }
+        for (const [original, mutation] of [
+            [action, { ...action, owner: "Dana Example" }],
+            [action, { ...action, due: "2028-04-27" }],
+            [action, { ...action, quote: action.quote.replace("24", "42") }],
+            [decision, { ...decision, quote: decision.quote.replace("not ", "") }],
+            [decision, { ...decision, citation: action.citation }],
+        ] as const) {
+            expect(
+                validateAutomaticClaims(
+                    input,
+                    claims.map((claim) => (claim === original ? mutation : claim))
+                )
+            ).not.toEqual([]);
+        }
+        expect(
+            validateAutomaticClaims(
+                input,
+                claims.filter((claim) => claim !== decision)
+            )
+        ).not.toEqual([]);
+    });
+
+    test("distinguishes discussion, silence, unavailable evidence and a consequential ambiguity", () => {
+        const noDecision = buildAutomaticPolished({
+            record,
+            transcript: {
+                state: "available",
+                sourceId: "discussion",
+                entries: [
+                    { speaker: "Speaker 2", startSec: 4, text: "The package includes the old queue." },
+                    { speaker: "Speaker 2", startSec: 11, text: "We should review the plan." },
+                ],
+            },
+        });
+        expect(noDecision.status).toBe("complete");
+        expect(noDecision.markdown).toContain("No explicit decision was identified in the available transcript.");
+        expect(noDecision.markdown).toContain("The package includes the old queue.");
+        const empty = buildAutomaticPolished({
+            record,
+            transcript: { state: "available", sourceId: "silent", entries: [] },
+        });
+        expect(empty.status).toBe("complete");
+        expect(empty.markdown).toContain("The source contains no transcript lines.");
+        const unavailable = buildAutomaticPolished({
+            record,
+            transcript: { state: "unavailable", reason: "Local source could not be read." },
+        });
+        expect(unavailable.status).toBe("partial");
+        expect(unavailable.markdown).toContain("Local source could not be read.");
+        expect(unavailable.markdown).not.toContain("No explicit decision was identified");
+        const question = "Was the instruction to retry or not to retry?";
+        const uncertain = buildAutomaticPolished({
+            record: {
+                ...record,
+                items: [
+                    {
+                        id: "i3",
+                        kind: "question",
+                        status: "suggested",
+                        about: "text",
+                        fromSec: 5,
+                        toSec: 6,
+                        question,
+                        choices: [],
+                        decides: [],
+                        rules: [],
+                        suggestedAt: start,
+                    },
+                ],
+            },
+            transcript: {
+                state: "available",
+                sourceId: "unclear",
+                entries: [
+                    { speaker: "Speaker 2", startSec: 5, text: "We decided to [unclear] retry the queue." },
+                    { speaker: "Speaker 2", startSec: 10, text: "We have not decided whether to close the sandbox." },
+                ],
+            },
+        });
+        expect(uncertain.status).toBe("partial");
+        expect(uncertain.claims.some((claim) => claim.kind === "decision")).toBe(false);
+        expect(
+            checkDocumentOutput({
+                markdown: uncertain.markdown,
+                allowedDates: ["2028-04-12"],
+                consequentialQuestions: [{ id: "i3", text: question }],
+            })
+        ).toEqual([]);
+    });
+
+    test("uses a bounded closed choice for the comparison and falls back on every invalid reply", async () => {
+        const baseline = buildAutomaticPolished(input);
+        const keep = async ({ passages }: { passages: ReadonlyArray<{ id: string }> }) =>
+            passages.map(({ id }) => ({ id, choice: "keep" }));
+        const compare = (
+            select: Parameters<typeof compareExcerptSelection>[0]["binding"]["select"],
+            signal = new AbortController().signal,
+            language = "en"
+        ) => compareExcerptSelection({ input, language, signal, binding: { languages: ["en"], select } });
+        const good = await compare(keep);
+        expect(good.status).toBe("compared");
+        expect(good.document.markdown).toBe(baseline.markdown);
+        const keptUnknown = await compare(async (options) =>
+            (await keep(options)).map((row, index) => (index === 0 ? { ...row, choice: "unknown" } : row))
+        );
+        expect(keptUnknown.status).toBe("compared");
+        expect(keptUnknown.document.markdown).toBe(baseline.markdown);
+
+        for (const mutate of [
+            { deadline: "2028-04-27" },
+            { owner: "Dana Example" },
+            { text: "We decided to run the full export." },
+            { id: "missing-passage" },
+            { choice: "invent" },
+        ]) {
+            const rejected = await compare(async (options) =>
+                (await keep(options)).map((row, index) => (index === 0 ? { ...row, ...mutate } : row))
+            );
+            expect(rejected.status).toBe("fallback");
+            expect(rejected.document.markdown).toBe(baseline.markdown);
+        }
+        const aborted = new AbortController();
+        const selected = compare(() => new Promise(() => {}), aborted.signal);
+        aborted.abort();
+        expect(await selected).toMatchObject({ status: "fallback", reason: "cancelled", document: baseline });
+        let called = false;
+        const unavailable = await compare(
+            async () => {
+                called = true;
+                return null;
+            },
+            undefined,
+            "sk"
+        );
+        expect(unavailable).toMatchObject({ status: "fallback", reason: "language-unavailable", document: baseline });
+        expect(called).toBe(false);
+    });
+
+    test("caps fixture input by exact passage bytes and count without clipping private excerpts", async () => {
+        const short = "číselný údaj ".repeat(12);
+        const long = "this oversize excerpt must not reach the binding ".repeat(40);
+        const result = await compareExcerptSelection({
+            input: {
+                record,
+                transcript: {
+                    state: "available",
+                    sourceId: "bounded",
+                    entries: [long, ...Array.from({ length: 20 }, (_, line) => `${short} ${line}`)].map(
+                        (text, startSec) => ({ speaker: "Speaker 2", startSec, text: `We decided to test ${text}.` })
+                    ),
+                },
+            },
+            language: "en",
+            signal: new AbortController().signal,
+            binding: {
+                languages: ["en"],
+                select: async ({ passages }) => {
+                    expect(passages.length).toBeGreaterThan(1);
+                    expect(passages.length).toBeLessThanOrEqual(12);
+                    expect(
+                        passages.every(
+                            ({ id, text }) => /^p\d+$/.test(id) && text.startsWith(`We decided to test ${short}`)
+                        )
+                    ).toBe(true);
+                    expect(
+                        passages.reduce((bytes, { text }) => bytes + Buffer.byteLength(text), 0)
+                    ).toBeLessThanOrEqual(2_400);
+                    return passages.map(({ id }) => ({ id, choice: "keep" }));
+                },
+            },
+        });
+        expect(result.status).toBe("compared");
+        expect(result.document.markdown).toContain(long.trim());
     });
 });
