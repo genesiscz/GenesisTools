@@ -285,4 +285,52 @@ export const WORK_MIGRATIONS: Migration[] = [
             db.run("CREATE INDEX sprints_project ON sprints (project, start_day)");
         },
     },
+    // Hosted mode (w_hyhprbal): the people of a store, their own UI state and their sign-in identities. Empty on a Mac.
+    {
+        id: "2026-12-work-people",
+        description: "the people of a store: a handle unique without case, an access level, a revoked time",
+        apply(db) {
+            db.run(`CREATE TABLE people (
+                id TEXT PRIMARY KEY,
+                handle TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                name TEXT NOT NULL,
+                access TEXT NOT NULL,
+                created_ts TEXT NOT NULL,
+                revoked_ts TEXT
+            )`);
+        },
+    },
+    {
+        id: "2026-12-work-person-ui-state",
+        description:
+            "durable UI state of one person: one row per person and key, with a revision; ui_state stays the store's",
+        apply(db) {
+            db.run(`CREATE TABLE person_ui_state (
+                person TEXT NOT NULL,
+                key TEXT NOT NULL,
+                value TEXT NOT NULL,
+                rev INTEGER NOT NULL,
+                updated_ts TEXT NOT NULL,
+                PRIMARY KEY (person, key)
+            )`);
+        },
+    },
+    {
+        id: "2026-12-work-person-identities",
+        description:
+            "the identities that sign a person in (a passkey, later another provider), one row per provider and subject",
+        apply(db) {
+            db.run(`CREATE TABLE person_identities (
+                provider TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                person TEXT NOT NULL,
+                label TEXT NOT NULL,
+                data TEXT,
+                created_ts TEXT NOT NULL,
+                last_used_ts TEXT,
+                PRIMARY KEY (provider, subject)
+            )`);
+            db.run("CREATE INDEX person_identities_person ON person_identities (person)");
+        },
+    },
 ];
