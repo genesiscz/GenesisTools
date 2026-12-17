@@ -40,3 +40,15 @@ export const fixtureWorker: WorkerBinding = {
         };
     },
 };
+
+export function fixturePrincipal(token: string): import("../compute/exchange").Principal | undefined {
+    if (!["owner", "neighbor", "other", "revoked"].includes(token)) {
+        return;
+    }
+    return {
+        tenant: token === "neighbor" ? "b" : "a",
+        subject: "user",
+        project: token === "other" ? "two" : "one",
+        grants: token === "revoked" ? [] : ["turns", "select"],
+    };
+}
