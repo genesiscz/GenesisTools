@@ -1,0 +1,26 @@
+import { planSuggestions, type SuggestInputs } from "../../suggest";
+import { captureInputs } from "../input/snapshot";
+import { defineMeetingsMode, type Parts } from "./catalog";
+
+const legacyParts = Object.freeze({
+    clock: "fixed-offset",
+    channel: "recorded",
+    speech: "captured",
+    diarize: "captured",
+    sample: "whole-line",
+    embed: "current",
+    identity: "legacy",
+    observe: "metadata-only",
+    assign: "legacy",
+    terms: "legacy",
+    review: "ordinary",
+    learn: "current",
+    publish: "authored",
+} as const satisfies Parts);
+
+export const legacy = defineMeetingsMode({ parts: legacyParts });
+
+export function planWithExistingRules(inputs: SuggestInputs) {
+    const snapshot = captureInputs(inputs);
+    return planSuggestions(snapshot.inputs);
+}

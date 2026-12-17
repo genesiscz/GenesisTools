@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
@@ -17,11 +18,12 @@ import {
     voiceRootMeeting,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
-import { embedVoiceLines, type VoiceProgress } from "@genesiscz/utils/meetings/voice";
+import { type ChannelEmbedding, embedVoiceLines, type VoiceProgress } from "@genesiscz/utils/meetings/voice";
 import {
     groupedOwners,
     meetingVoiceOwner,
     oneNamePerVoiceOwner,
+    ownerKey,
     predictionPrints,
     readVoiceLibrary,
     refused,
@@ -36,8 +38,19 @@ import {
 import { backgroundPrefix } from "@genesiscz/utils/process/priority";
 import { profiler } from "@genesiscz/utils/profile";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import type { embedVoiceWindows, VoiceWindowEncoder, WindowEmbedding } from "../engine/embedding/encode";
+import type { LearningSupport } from "../engine/learning/profile-view";
+import type { VoiceSampler, VoiceSamplingInput, VoiceWindowSelection } from "../engine/sampling/VoiceSampler";
+import { type PieceClockMap, transcriptToSamples } from "../engine/signal/clock";
 import type { OpenedMeeting } from "../opened-meeting";
-import { type MeetingSound, measureSoundClock, meetingSound, readSoundClock, saveSoundClock } from "../sound";
+import {
+    type MeetingSound,
+    measureSoundClock,
+    meetingSound,
+    readSoundClock,
+    saveSoundClock,
+    type VerifiedSoundSlice,
+} from "../sound";
 import { nameByVoice, type VoiceLine } from "../voice-names";
 import type { LabelContext, LineLabel, SpeakerLabeler, VoiceSupport } from "./types";
 
@@ -117,6 +130,134 @@ export const voiceProgressForMeeting = new WeakMap<OpenedMeeting, VoiceProgress>
 /** The call's abort signal for its voice pass (`$/cancel`, a closed connection): it kills the pass's workers. */
 export const voiceSignalForMeeting = new WeakMap<OpenedMeeting, AbortSignal>();
 
+type SeatLine = LabelContext["lines"][number];
+type SampledVoiceLine = VoiceLine & { canUseAsSeed?: boolean };
+
+export interface SamplingEvidence {
+    readonly encoder: VoiceWindowEncoder;
+    requestFor(
+        line: SeatLine,
+        slice: VerifiedSoundSlice
+    ):
+        | Promise<{ clock: PieceClockMap; input: VoiceSamplingInput } | undefined>
+        | { clock: PieceClockMap; input: VoiceSamplingInput }
+        | undefined;
+    onWindows?(line: SeatLine, selection: VoiceWindowSelection, embeddings: readonly WindowEmbedding[]): void;
+}
+
+interface SeatVoiceSampling extends SamplingEvidence {
+    sampler: VoiceSampler;
+    embed: typeof embedVoiceWindows;
+    clock: PieceClockMap["binding"];
+}
+
+async function embedSampledSeatLines(options: {
+    lines: LabelContext["lines"];
+    sound: MeetingSound;
+    sampling: SeatVoiceSampling;
+    model?: string;
+    onProgress?: VoiceProgress;
+    signal?: AbortSignal;
+}): Promise<SampledVoiceLine[]> {
+    const { sound, sampling, signal } = options;
+    const sourceFiles = new Map<string, { revision: string; size: number; mtimeMs: number }>();
+    const result: SampledVoiceLine[] = [];
+    options.onProgress?.(0, options.lines.length);
+    for (const line of options.lines) {
+        signal?.throwIfAborted();
+        const slice = sound.verifiedVoiceSlice?.(line);
+        const unmatched: SampledVoiceLine = {
+            ...line,
+            channels: [],
+            canUseAsSeed: false,
+            track: slice?.track ?? (line.seat === "mic" ? "source-mic" : "source-call"),
+        };
+        const sampled = slice && (await sampling.requestFor(line, slice));
+        if (!slice || !sampled) {
+            result.push(unmatched);
+            options.onProgress?.(result.length, options.lines.length);
+            continue;
+        }
+
+        const { clock, input } = sampled;
+        const { address } = input.pcm;
+        const expected = transcriptToSamples(clock, line);
+        if (
+            !expected ||
+            clock.binding !== sampling.clock ||
+            input.span.fromSample !== expected.fromSample ||
+            input.span.toSample !== expected.toSample ||
+            address.channel !== (slice.channel ?? 0) ||
+            address.track !== slice.track ||
+            clock.source !== slice.clock ||
+            (slice.sourceClockZeroSec !== undefined &&
+                Math.abs(clock.zeroSec - slice.sourceClockZeroSec) > 1 / clock.sampleRate) ||
+            address.clockMapId !== clock.id ||
+            address.sourceRevision !== clock.sourceRevision ||
+            address.pieceId !== clock.pieceId ||
+            address.presentationId !== clock.presentationId ||
+            address.sampleRate !== clock.sampleRate
+        ) {
+            throw new Error("Sampled PCM does not address the requested verified line");
+        }
+
+        let source = sourceFiles.get(slice.path);
+        if (!source) {
+            const { size, mtimeMs } = await stat(slice.path);
+            source = { size, mtimeMs, revision: await sha256FileAsync(slice.path, { signal }) };
+            sourceFiles.set(slice.path, source);
+        }
+
+        if (source.revision !== address.sourceRevision) {
+            throw new Error("Sampled PCM comes from a different recording revision");
+        }
+
+        const selection = sampling.sampler.select(input);
+        const embeddings = await sampling.embed({ input, selection, encoder: sampling.encoder, signal });
+        const track = line.seat === "mic" ? "raw-mic" : "isolated-call";
+        const channels: ChannelEmbedding[] = embeddings.map((window) => {
+            const provenance = {
+                source: { audioPath: slice.path, size: source.size, mtimeMs: source.mtimeMs },
+                track,
+                channel: address.channel,
+                fromSec: window.window.fromSample / address.sampleRate,
+                toSec: window.window.toSample / address.sampleRate,
+            } as const;
+            if (window.kind !== "ok") {
+                return { ...provenance, quality: "unknown", reason: window.reason };
+            }
+            if (options.model && window.model !== options.model) {
+                return {
+                    ...provenance,
+                    quality: "unknown",
+                    reason: "Encoder model differs from the reference library",
+                };
+            }
+
+            return { ...provenance, quality: "ready", model: window.model, embedding: [...window.embedding] };
+        });
+        const firstReady = channels.findIndex((channel) => channel.quality === "ready");
+        result.push({
+            ...unmatched,
+            channels,
+            canUseAsSeed: embeddings[firstReady]?.window.canTeach === true,
+        });
+        sampling.onWindows?.(line, selection, embeddings);
+        options.onProgress?.(result.length, options.lines.length);
+    }
+
+    return result.sort((a, b) => a.index - b.index);
+}
+
+/** A read-only injection for the ordinary preview labeler and its unchanged match policy. */
+export function readSampledSeatLines(options: {
+    sound: MeetingSound;
+    sampling: SeatVoiceSampling;
+    signal?: AbortSignal;
+}): (context: LabelContext, model: string) => Promise<SampledVoiceLine[]> {
+    return (context, model) => embedSampledSeatLines({ ...options, model, lines: context.lines });
+}
+
 /** Batches spans on the same file/channel while retaining transcript-clock times on the resulting line. */
 export async function embedSeatLines(
     context: Pick<LabelContext, "lines"> & {
@@ -127,8 +268,13 @@ export async function embedSeatLines(
         config?: MeetingsConfig;
         onProgress?: VoiceProgress;
         signal?: AbortSignal;
+        sampling?: SeatVoiceSampling;
     }
-): Promise<VoiceLine[]> {
+): Promise<SampledVoiceLine[]> {
+    if (context.sampling) {
+        return embedSampledSeatLines({ ...context, sampling: context.sampling });
+    }
+
     const groups = new Map<
         string,
         {
@@ -266,7 +412,7 @@ async function measuredSound(opened: OpenedMeeting, sound: MeetingSound): Promis
     return sound;
 }
 
-async function meetingVoiceLines(opened: OpenedMeeting, context: LabelContext): Promise<VoiceLine[]> {
+async function meetingVoiceLines(opened: OpenedMeeting, context: LabelContext): Promise<SampledVoiceLine[]> {
     let sound = context.sound ?? (await prof.measureAsync("speakers.sound-inputs", () => opened.sound()));
     {
         using _clock = prof.section("speakers.sound-clock");
@@ -309,7 +455,7 @@ export function meetingPredictionVoices(options: {
             sources.set(sample, sample.source);
         }
     }
-    return { view, directory, store, sources, canonical };
+    return { view, directory, store, sources, canonical, samples: prints.samples, owners };
 }
 
 /** Address an embedded line on the transcript clock. A pass hashes each recording at most once. */
@@ -372,7 +518,10 @@ export function voiceLabeler(options: {
     settings: MeetingsConfig["global"]["speakerLabels"]["voice"];
     /** A threshold preview shares the same enrollment and in-memory embeddings across its scores. */
     voiceLibrary?: VoiceLibrarySnapshot;
-    readLines?: (context: LabelContext, model: string) => Promise<VoiceLine[]>;
+    /** null means an injected library with no proof. Do not silently call that the current library. */
+    learningSupport?: LearningSupport | null;
+    capturedAt?: string;
+    readLines?: (context: LabelContext, model: string) => Promise<SampledVoiceLine[]>;
 }): SpeakerLabeler {
     return {
         id: "voice",
@@ -392,6 +541,24 @@ export function voiceLabeler(options: {
             if (!Object.keys(store.people).length && !context.certain?.size) {
                 return [];
             }
+            const collect =
+                options.learningSupport !== null &&
+                (options.learningSupport ||
+                    options.settings.prepareCorrectionDrafts ||
+                    context.attributionMode === "guarded");
+            const receipt =
+                collect && prediction.samples.length
+                    ? (await import("../engine/learning/profile-view")).voicePassSupport({
+                          meeting: options.opened.record.id,
+                          project: context.project,
+                          scope: options.settings.sampleScope,
+                          view: prediction.view,
+                          owners: [...new Map(prediction.owners.map((owner) => [ownerKey(owner), owner])).values()],
+                          samples: prediction.samples,
+                          supplied: options.learningSupport ?? undefined,
+                          capturedAt: options.capturedAt,
+                      })
+                    : undefined;
             const root = voiceRootMeeting(options.opened.store, options.opened.record);
             const decisions = localVoiceDecisions({ record: options.opened.record, root, prediction });
             const lineKeys = decisions.any ? voiceLineKeys(await options.opened.meeting()) : undefined;
@@ -400,6 +567,7 @@ export function voiceLabeler(options: {
                 : await meetingVoiceLines(options.opened, context);
             const inputs = {
                 ...options.settings,
+                attributionMode: context.attributionMode,
                 store,
                 meeting: root,
                 aliases: joinAliases(options.opened.record),
@@ -416,6 +584,11 @@ export function voiceLabeler(options: {
             const hashes = new Map<string, string>();
             for (const line of lines) {
                 const name = certain.get(line.index);
+                if (line.canUseAsSeed === false) {
+                    certain.delete(line.index);
+                    continue;
+                }
+
                 if (!name || !decisions.any) {
                     continue;
                 }
@@ -444,6 +617,7 @@ export function voiceLabeler(options: {
                         vetoes.set(label.index, label);
                     } else if (
                         label.reason === "named" &&
+                        !label.reviewOnly &&
                         label.person &&
                         label.score !== undefined &&
                         owner &&
@@ -466,9 +640,40 @@ export function voiceLabeler(options: {
                     }
                 }
             }
+            const scored = receipt ? new Map(lines.map((line) => [line.index, line])) : undefined;
             return nameByVoice({ ...inputs, certain }).map((label) => {
                 const support = supports.get(label.index);
-                return vetoes.get(label.index) ?? (support ? { ...label, voiceSupport: support } : label);
+                const result = vetoes.get(label.index) ?? (support ? { ...label, voiceSupport: support } : label);
+                const line = scored?.get(result.index);
+                const channel = line?.channels.find((one) => one.quality === "ready");
+                if (
+                    !receipt ||
+                    !line ||
+                    !channel ||
+                    channel.model !== store.model ||
+                    result.reason !== "named" ||
+                    !result.person
+                ) {
+                    return result;
+                }
+                const eligible = new Set(
+                    context.attended.flatMap((stay, i) => {
+                        if (
+                            stay.seat !== line.seat ||
+                            stay.fromSec > (line.fromSec ?? channel.fromSec) ||
+                            stay.toSec < (line.toSec ?? channel.toSec) ||
+                            (line.eligible && !line.eligible.some((name) => sameName(name, canonical(stay.person))))
+                        ) {
+                            return [];
+                        }
+                        return [ownerKey(prediction.owners[i]!)];
+                    })
+                );
+                const learning = receipt(
+                    { seat: line.seat, track: line.track, dimension: channel.embedding.length },
+                    eligible
+                );
+                return learning ? { ...result, learning } : result;
             });
         },
     };

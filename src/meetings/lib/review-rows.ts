@@ -11,6 +11,7 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { actorText } from "./decision-journal";
+import { guardedSpeakerReview, speakerReviewCandidate } from "./engine/evidence/attribution";
 import { itemWhat } from "./item-text";
 import { personPresent } from "./listen-answers";
 import { momentsInText } from "./moment-schema";
@@ -403,7 +404,14 @@ function questionChoices(record: MeetingRecord, question: QuestionItem): RowChoi
     const range = decided.find(
         (item): item is Extract<MeetingItem, { kind: "speaker-range" }> => item.kind === "speaker-range"
     );
-    const suggested = question.about === "speaker" ? range?.speaker : term ? termValue(term) : undefined;
+    const suggested =
+        question.about === "speaker"
+            ? range && !guardedSpeakerReview(range)
+                ? range.speaker
+                : undefined
+            : term
+              ? termValue(term)
+              : undefined;
     const scores = term ? candidateScores(term) : [];
     const speakerScores =
         question.about === "speaker"
@@ -916,7 +924,7 @@ function namedChoices(choices: RowChoice[], name: ((name: string) => string) | u
 
 export function reviewRow(
     record: MeetingRecord,
-    item: MeetingItem,
+    saved: MeetingItem,
     transcript?: Transcript,
     context: {
         voices?: VoiceSamplesOf;
@@ -925,13 +933,16 @@ export function reviewRow(
         name?: (name: string) => string;
     } = {}
 ): ReviewRow {
+    const item = speakerReviewCandidate(saved);
     const lines = transcript ? linesOf(transcript) : undefined;
     const parts = partsOf(record, item, lines);
     const needs = inputNeeded(item) ?? (item.kind === "question" && item.status === "suggested" ? "listen" : undefined);
     const decision = item.decision;
     const actor = decision?.actor ?? { kind: "unknown" as const };
     const answer = decidedAs(item);
-    const voice = voiceOf(item, context.voices ?? voiceSamplesOfRecord(record));
+    const voice = guardedSpeakerReview(item)
+        ? undefined
+        : voiceOf(item, context.voices ?? voiceSamplesOfRecord(record));
     const speakerChoice = item.kind === "speaker-range" || (item.kind === "question" && item.about === "speaker");
     return {
         id: item.id,

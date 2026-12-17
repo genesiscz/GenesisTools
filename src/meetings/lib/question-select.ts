@@ -8,12 +8,12 @@ const CLUSTER_GAP_SEC = 30;
 /** A coarse range whose time finer evidence items cover this much is not asked: the finer items are. */
 const COVERED_SHARE = 0.8;
 
-function numberOf(question: NewQuestion, key: string): number {
+export function numberOf(question: NewQuestion, key: string): number {
     const value = question.evidence?.[key];
     return typeof value === "number" ? value : 0;
 }
 
-function labelsOf(question: NewQuestion): string[] {
+export function labelsOf(question: NewQuestion): string[] {
     const value = question.evidence?.labels;
     return Array.isArray(value) ? value.filter((label): label is string => typeof label === "string") : [];
 }

@@ -166,7 +166,9 @@ export function meetingVoiceSeeds(options: {
         const independent = [
             seats.get(line.index),
             indicators?.get(line.index),
+            // Guarded runs use the indicator reading on this target, not a stored range that happens to cover it.
             ...covering.flatMap((range) =>
+                context.attributionMode !== "guarded" &&
                 range.status === "suggested" &&
                 range.speaker &&
                 (range.confidence ?? 0) >= applyAbove &&
