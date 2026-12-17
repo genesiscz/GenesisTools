@@ -287,14 +287,45 @@ test("X6 stale profile flags, private preparation, and an explicit current withd
     const { registerVoicesCommand } = await import("../commands/voices");
     const { out } = await import("@genesiscz/utils/logger");
     const { spyOn } = await import("bun:test");
+    const clients = await import("./service/client");
+    const { actorOfCall } = await import("./service/decision-handlers");
+    expect(actorOfCall({ caller: { role: "agent", protocol: 1 }, local: true }).kind).toBe("agent");
+    const client = new clients.InProcessMeetingsClient({ hello: { role: "window", protocol: 1 } });
+    const agent = new clients.InProcessMeetingsClient({ hello: { role: "agent", protocol: 1 } });
+    const events: string[] = [];
+    await client.subscribe({ meeting }, (event) => events.push(event.method));
+    const connect = spyOn(clients, "withMeetingsClient").mockImplementation(async (use) => use(client));
     const printed = spyOn(out, "result").mockImplementation(() => {});
     try {
         const program = new Command().exitOverride();
         registerVoicesCommand(program);
         await program.parseAsync(["voices", "corrections", meeting, "--json"], { from: "user" });
         expect(printed.mock.calls[0]?.[0]).toContain(preview.key);
+        expect(connect).toHaveBeenCalledTimes(1);
+        expect(await agent.call("voices.corrections", { meeting })).toMatchObject({ key: preview.key, prepared: true });
+        const request = { meeting, key: preview.key, item: "i1" };
+        await expect(agent.call("voices.withdraw", request)).rejects.toMatchObject({ code: "wrong-actor" });
+        await expect(client.call("voices.withdraw", { ...request, item: "i2" })).rejects.toThrow("Stale");
+        expect(events).toEqual([]);
+        expect(readFileSync(store.path(meeting))).toEqual(before);
+        const withdraw = new Command().exitOverride();
+        registerVoicesCommand(withdraw);
+        await withdraw.parseAsync(
+            ["voices", "corrections", meeting, "--item", "i1", "--apply", preview.key, "--json"],
+            { from: "user" }
+        );
+        const entry = journal.read(meeting)[0]!;
+        expect(entry).toMatchObject({ actor: { kind: "window" }, action: { kind: "reject", items: ["i1"] } });
+        expect(printed.mock.calls[1]?.[0]).toContain(entry.token);
+        await expect(client.call("voices.withdraw", request)).rejects.toThrow("Stale");
+        await client.call("decision.revert", { meeting, token: entry.token });
+        expect(events).toEqual(["decision.applied", "decision.reverted"]);
+        expect(store.read(meeting)!.items.map((i) => i.status)).toEqual(["suggested", "confirmed"]);
     } finally {
         printed.mockRestore();
+        connect.mockRestore();
+        agent.close();
+        client.close();
     }
     await expect(
         applyCorrectionDraft({

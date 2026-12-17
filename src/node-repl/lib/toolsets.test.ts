@@ -487,6 +487,8 @@ describe("toolset method names", () => {
             list: { scope },
             samples: { scope, person },
             quality: { person },
+            corrections: { meeting: "fixture" },
+            withdraw: { meeting: "fixture", item: "i1", key: "a".repeat(64) },
             play: { id, person },
             move: { id, person, to: { name: "Wren Example" } },
             reject: { id, person, reason: "wrong-person" },
@@ -500,6 +502,8 @@ describe("toolset method names", () => {
             ["list", "voices.list", () => voices.list(inputs.list)],
             ["samples", "voices.list", () => voices.samples(inputs.samples)],
             ["quality", "voices.quality", () => voices.quality(inputs.quality)],
+            ["corrections", "voices.corrections", () => voices.corrections(inputs.corrections)],
+            ["withdraw", "voices.withdraw", () => voices.withdraw(inputs.withdraw)],
             ["play", "voices.sample", () => voices.play({ ...inputs.play, start: false })],
             ["move", "voices.move", () => voices.move(inputs.move)],
             ["reject", "voices.reject", () => voices.reject(inputs.reject)],
@@ -513,7 +517,8 @@ describe("toolset method names", () => {
         try {
             for (const [name, rpc, invoke] of cases) {
                 const help = describeMethod([api], `meetings.voices.${name}`);
-                expect(help).toContain(name === "list" ? "meetings voices" : `meetings voices ${name}`);
+                const command = name === "withdraw" ? "corrections" : name;
+                expect(help).toContain(name === "list" ? "meetings voices" : `meetings voices ${command}`);
                 call.mockClear();
                 await expect(invoke()).rejects.toThrow("service refusal");
                 expect(call.mock.calls).toEqual([[rpc, inputs[name]]]);

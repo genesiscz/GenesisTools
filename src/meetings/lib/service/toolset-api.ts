@@ -30,6 +30,7 @@ import {
     voiceBackfill,
     voiceEnrol,
     voicesApply,
+    voicesCorrections,
     voicesDedupe,
     voicesJobs,
     voicesJobsCancel,
@@ -42,6 +43,7 @@ import {
     voicesRename,
     voicesSample,
     voicesUndo,
+    voicesWithdraw,
 } from "./api";
 
 /**
@@ -1098,6 +1100,14 @@ export const voiceLibraryMethods = {
     apply: defineMethod({
         ...voicesApply,
         doc: `Run the meeting's naming pass (its speaker suggestions from voices and seats) and return { meeting, added, warnings }. Names stay suggested; nothing is confirmed. One pass per meeting runs at a time in every process: this waits for one already running, then runs on what it left. A pass that a newer write overtook plans again from the record as it is now; a pass that changes nothing leaves the record as it was. CLI twin: ${toolCommand("meetings voices apply")} <meeting> --json.`,
+    }),
+    corrections: defineMethod({
+        ...voicesCorrections,
+        doc: `Return stale voice suggestions, unavailable items, a comparison key and the current private draft date if prepared. Reads only. CLI twin: ${toolCommand("meetings voices corrections")} <meeting> --json.`,
+    }),
+    withdraw: defineMethod({
+        ...voicesWithdraw,
+        doc: `A person can withdraw one stale voice suggestion. Agents are refused. Returns the decision receipt with entry.token for the meeting's items.reopen({ token }). CLI twin: ${toolCommand("meetings voices corrections")} <meeting> --item <id> --apply <key> --json.`,
     }),
     undo: defineMethod({
         ...voicesUndo,

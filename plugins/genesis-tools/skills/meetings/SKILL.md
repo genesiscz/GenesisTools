@@ -372,8 +372,16 @@ no samples yet. In the examples, `project` is `Glasshouse`, `person` is `Mica Va
 | `voices --meeting "$meeting" --person "$person" --json` | `meetings.voices.list({ scope: { kind: "meeting", meeting }, person })` |
 | `voices samples "$person" --project "$project" --json` | `meetings.voices.samples({ project, person })` |
 | `voices quality --project "$project" --person "$person" --json` | `meetings.voices.quality({ project, person })` |
+| `voices corrections "$meeting" --json` | `meetings.voices.corrections({ meeting })` |
+| `voices corrections "$meeting" --item "$item" --apply "$key" --json` | `meetings.voices.withdraw({ meeting, item, key })` (direct human selection only) |
+| `reopen "$meeting" --token "$token" --json` | `meetings.open(meeting).items.reopen({ token })` (the withdrawal's `entry.token`) |
 | `voices play "$person" --sample "$id" --no-start --json` | `meetings.voices.sample({ id, person })` |
 | `voices play "$person" --sample "$id"` | `meetings.voices.play({ id, person })` |
+
+Compare tentative names when their support changes. Read `changes` and `unavailable` separately. A person can
+withdraw one changed suggestion using the current `key`. Agents can compare but cannot apply a withdrawal.
+After a change, compare again. The optional `global.speakerLabels.voice.prepareCorrectionDrafts` setting
+starts off. A private draft does not publish a repair or confirm a different person.
 
 Match the resolved meeting, track and interval to the sample row. Play it for the owner before choosing a correction.
 A quality outlier flags a clip to listen to. The owner decides whether it needs a correction.
