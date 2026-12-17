@@ -165,7 +165,8 @@ tools cmux agents new codex --repo ~/Projects/app --account work --prompt-file .
 tools cmux agents list --all
 tools cmux agents status
 # The plan for every session of one account: its state, a draft, its running commands. Nothing quits.
-tools cmux agents restart --from-account work --account side
+# (--json prints the plan only; in a terminal without it the command offers a picker that can restart.)
+tools cmux agents restart --from-account work --account side --json
 # Restart the ready ones. A session with a warning waits until you name it.
 tools cmux agents restart --from-account work --account side --confirm
 tools cmux agents restart --from-account work --account side --confirm \

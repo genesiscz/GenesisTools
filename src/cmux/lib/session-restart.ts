@@ -20,10 +20,15 @@ export type RestartReason =
     | "quit-failed"
     | "tab-busy"
     | "not-resumed"
-    | "no-shell";
+    | "no-shell"
+    | "session-changed"
+    | "prompt-unread";
 
 /** What a person must accept before a session is restarted: each one costs something the plan names. */
-export type RestartWarning = "prompt-drafted" | "turn-unfinished" | "running-items";
+export type RestartWarning = "prompt-drafted" | "prompt-unread" | "turn-unfinished" | "running-items";
+
+/** The agent's prompt as the tab shows it: its text ("" when empty), or why it could not be read. */
+export type PromptRead = { kind: "read"; text: string } | { kind: "unread"; reason: string };
 
 /** A command the agent still runs in the background (a tool shell): a quit ends it. */
 export interface RunningItem {
@@ -89,6 +94,8 @@ export interface RestartOptions {
     graceMs: number;
     /** How long the resumed agent may take to show up in the tab. */
     resumeMs: number;
+    /** The session and tab the person confirmed: a query that now names another one refuses the restart. */
+    expect?: { sessionId: string; surface: string };
 }
 
 /**
@@ -102,8 +109,8 @@ export interface RestartIO extends SessionCloseIO {
     liveAccount(subject: AdoptedSession): Promise<string | null>;
     /** The tab's title. */
     sessionTitle(subject: AdoptedSession): Promise<string | null>;
-    /** The agent's prompt as the tab shows it (`text` is "" for an empty one); null when no prompt is on screen. */
-    readPrompt(subject: AdoptedSession): Promise<{ text: string } | null>;
+    /** The agent's prompt as the tab shows it; unread when the screen cannot be read, shows no prompt, or the agent's prompt is not known. */
+    readPrompt(subject: AdoptedSession): Promise<PromptRead>;
     /** Whether a draft of this agent can be taken out of its prompt and typed back after the restart. */
     keepsDraft(agent: AdoptedSession["agent"]): boolean;
     /** Empties the agent's prompt without sending it. */
@@ -123,10 +130,17 @@ export interface RestartIO extends SessionCloseIO {
      */
     launcherQuestion(subject: AdoptedSession): Promise<string | null>;
     pressKey(subject: AdoptedSession, key: string): Promise<void>;
+    /** Whether a shell owns the terminal again: it is the only process there, waiting at its prompt. */
+    shellReady(subject: AdoptedSession): Promise<boolean>;
+    /** The session id of the agent that runs in the tab now, from its command line (lower-cased); null when none is told. */
+    runningSession(subject: AdoptedSession): Promise<string | null>;
     /** Types a shell line into the tab and runs it. */
     typeLine(subject: AdoptedSession, line: string): Promise<void>;
-    /** Notes the quit as planned, so a launcher that knows the note asks nothing when the agent quits. */
-    notePlannedQuit(subject: AdoptedSession): void;
+    /**
+     * Notes the quit as planned, so a launcher that knows the note asks nothing when the agent quits. The returned
+     * function takes back this note only (a newer one stays), for a quit that was never sent.
+     */
+    notePlannedQuit(subject: AdoptedSession): () => void;
     /** Sends a message to the running session. */
     say(subject: AdoptedSession, text: string): Promise<{ sent: true } | { sent: false; reason: string }>;
 }
@@ -148,11 +162,15 @@ export function resumeLine(subject: Pick<AdoptedSession, "agent" | "sessionId" |
  * Looks at one session and changes nothing: where it runs and on which account, the command that would resume it,
  * and what a restart would cost (a draft in its prompt, a turn that has not ended, commands it still runs).
  */
-export async function inspectRestart(
-    query: string,
-    options: Pick<RestartOptions, "account">,
-    io: RestartIO
-): Promise<{ plan: RestartPlan; subject: AdoptedSession | null }> {
+export async function inspectRestart({
+    query,
+    options,
+    io,
+}: {
+    query: string;
+    options: Pick<RestartOptions, "account">;
+    io: RestartIO;
+}): Promise<{ plan: RestartPlan; subject: AdoptedSession | null }> {
     const subject = io.adopt ? await io.adopt(query.trim()) : null;
     const plan: RestartPlan = {
         query: query.trim(),
@@ -251,10 +269,16 @@ export async function inspectRestart(
     }
 
     const prompt = await io.readPrompt(subject);
-    const draft = prompt?.text.trim() ?? "";
 
-    if (draft !== "") {
-        plan.draft = draft;
+    if (prompt.kind === "unread") {
+        // An unread prompt is no empty prompt: the quit keys could send or drop a draft nobody saw.
+        plan.warnings.push("prompt-unread");
+        plan.notes.push(
+            `its prompt could not be read (${prompt.reason}), so an unsent draft cannot be ruled out; the quit may send or lose it`
+        );
+    } else if (prompt.text.trim() !== "") {
+        // Leading spaces are part of the draft (an indented line of code): only the end is trimmed.
+        plan.draft = prompt.text.trimEnd();
 
         if (!io.keepsDraft(subject.agent)) {
             return refuse(
@@ -318,13 +342,23 @@ export function namesSession(
 /**
  * Restart an agent session in its own tab: look at it again, quit the agent with the guards of a close
  * (`closeSession` with `keepOpen`), wait for the tab's shell, type the harness's resume command for the wanted
- * account there, and check that the agent runs again on that account. The model is not named: the agent's launcher
- * keeps the model of the session's last turn. A warning the person did not accept refuses the restart, also one that
- * showed up since the plan. A draft is taken out of the prompt first and typed back, not sent, after the resume.
- * Nothing is typed while the tab is not back at its shell.
+ * account there, and check that the restarted session runs again on that account. The model is not named: the
+ * agent's launcher keeps the model of the session's last turn. A warning the person did not accept refuses the
+ * restart, also one that showed up since the plan, and so does a query that now names another session or tab than
+ * the confirmed one. A draft is taken out of the prompt first and typed back, not sent, into the resumed session's
+ * empty prompt; every outcome that does not type it back carries its text. Nothing is typed while the tab is not back
+ * at its shell.
  */
-export async function restartSession(query: string, options: RestartOptions, io: RestartIO): Promise<RestartReport> {
-    const { plan, subject } = await inspectRestart(query, options, io);
+export async function restartSession({
+    query,
+    options,
+    io,
+}: {
+    query: string;
+    options: RestartOptions;
+    io: RestartIO;
+}): Promise<RestartReport> {
+    const { plan, subject } = await inspectRestart({ query, options, io });
     const { verdict, ...planned } = plan;
     const report: RestartReport = {
         ...planned,
@@ -340,6 +374,8 @@ export async function restartSession(query: string, options: RestartOptions, io:
         },
         outcome: "refused",
     };
+    /** The draft once the clear keys went out: from then on only the report may hold it. */
+    let typed: string | null = null;
     const end = (outcome: RestartReport["outcome"], reason: RestartReason | null, note?: string): RestartReport => {
         report.outcome = outcome;
         report.reason = reason;
@@ -348,11 +384,25 @@ export async function restartSession(query: string, options: RestartOptions, io:
             report.notes.push(note);
         }
 
+        if (typed !== null && !report.steps.draftRestored) {
+            report.notes.push(`the draft taken out of its prompt was not typed back; it was: ${typed}`);
+        }
+
         return report;
     };
 
     if (verdict === "refused" || !subject || !plan.account || !plan.command) {
         return end("refused", plan.reason);
+    }
+
+    const expected = options.expect;
+
+    if (expected && (plan.sessionId !== expected.sessionId || plan.surface !== expected.surface)) {
+        return end(
+            "refused",
+            "session-changed",
+            `not restarted: "${plan.query}" now names ${plan.sessionId ?? "no session"} in ${plan.surface ?? "no tab"}, not the confirmed ${expected.sessionId} in ${expected.surface}; look at a new plan`
+        );
     }
 
     const unaccepted = plan.warnings.filter((warning) => !options.accept.has(warning));
@@ -367,53 +417,83 @@ export async function restartSession(query: string, options: RestartOptions, io:
 
     const account = plan.account;
     const line = plan.command;
-    let draft = plan.draft;
 
-    if (draft !== null) {
+    if (plan.draft !== null) {
+        const draft = plan.draft;
         await io.clearDraft(subject);
-        const left = (await io.readPrompt(subject))?.text.trim() ?? "";
+        typed = draft;
+        const left = await io.readPrompt(subject);
 
-        if (left === "") {
+        if (left.kind === "unread") {
+            return end(
+                "refused",
+                "prompt-unread",
+                `its prompt could not be read after the clear keys (${left.reason}), so it is not known whether the draft left it; nothing was quit`
+            );
+        }
+
+        const stayed = left.text.trimEnd();
+
+        if (stayed.trim() === "") {
             report.steps.draftCleared = true;
-        } else {
-            // The clear keys left it, so it is a suggestion the agent shows in its prompt, not typed text: there is
-            // nothing to take out or type back. cmux's own guard still refuses the exit command over a typed draft.
-            report.notes.push("the text in its prompt stayed after the clear keys, so it is a suggestion, not a draft");
+        } else if (stayed === draft) {
+            // The clear keys empty typed text (harness-prompt.ts), so text they left untouched is a suggestion the
+            // agent shows in its prompt: nothing to take out or type back. cmux's own guard still refuses the exit
+            // command over a typed draft, and the text stays in the report.
+            report.notes.push(
+                `the text in its prompt stayed after the clear keys, so it is a suggestion, not a draft: ${draft}`
+            );
             report.draft = null;
-            draft = null;
+            typed = null;
+        } else {
+            return end(
+                "refused",
+                "prompt-unread",
+                `its prompt holds other text after the clear keys (${stayed}), so the draft cannot be told from a suggestion; nothing was quit`
+            );
         }
     }
 
-    const typed = draft;
-
-    /** The draft goes back into whatever prompt the tab shows, so a failure after this point does not lose it. */
+    /** The draft goes back only into the session's prompt read empty, so it never lands in another program's input. */
     const giveDraftBack = async (): Promise<void> => {
         if (typed === null || report.steps.draftRestored) {
             return;
         }
 
         const promptBy = io.now() + PROMPT_MS;
+        let prompt = await io.readPrompt(subject);
 
-        while ((await io.readPrompt(subject)) === null && io.now() < promptBy) {
+        while (!(prompt.kind === "read" && prompt.text.trim() === "") && io.now() < promptBy) {
             await io.sleep(POLL_MS * 2);
+            prompt = await io.readPrompt(subject);
+        }
+
+        if (prompt.kind === "unread") {
+            report.notes.push(`its prompt could not be read (${prompt.reason}), so the draft was not typed back`);
+            return;
+        }
+
+        if (prompt.text.trim() !== "") {
+            report.notes.push("its prompt was not empty, so the draft was not typed back");
+            return;
         }
 
         try {
             await io.typeDraft(subject, typed);
             report.steps.draftRestored = true;
         } catch (error) {
-            report.notes.push(`the draft could not be typed back (${errorMessage(error)}); it was: ${typed}`);
+            report.notes.push(`the draft could not be typed back (${errorMessage(error)})`);
         }
     };
 
-    io.notePlannedQuit(subject);
+    const cancelNote = io.notePlannedQuit(subject);
 
     let quit: CloseReport;
 
     try {
         quit = await closeSession(
             subject.sessionId,
-            { force: options.accept.has("turn-unfinished"), graceMs: options.graceMs, keepOpen: true },
+            { allowUnfinishedTurn: options.accept.has("turn-unfinished"), graceMs: options.graceMs, keepOpen: true },
             io
         );
     } catch (error) {
@@ -422,6 +502,7 @@ export async function restartSession(query: string, options: RestartOptions, io:
         const guard = surfaceGuardRefusal(detail);
 
         if (guard) {
+            cancelNote();
             await giveDraftBack();
             return end("refused", guard, `the exit command was not sent to ${subject.surface}: ${detail}`);
         }
@@ -438,6 +519,11 @@ export async function restartSession(query: string, options: RestartOptions, io:
     report.steps.agentExited = quit.steps.agentExited;
 
     if (quit.outcome === "refused") {
+        // No exit went out: a quit the person makes later is their own, and the launcher should ask as usual.
+        if (!quit.steps.exitSent) {
+            cancelNote();
+        }
+
         report.notes.push(...quit.notes);
         await giveDraftBack();
         return end("refused", quit.reason);
@@ -445,10 +531,10 @@ export async function restartSession(query: string, options: RestartOptions, io:
 
     // The agent's launcher may hold the tab after the agent quit: it finishes its own work, and `tools claude run`
     // asks to switch accounts on a low one. A launcher started before the planned-quit note existed still asks, so the
-    // question is declined here; the command is typed only into the shell.
+    // question is declined here. The resume command is typed only once a shell owns the terminal again.
     const freeBy = io.now() + TAB_FREE_MS;
 
-    while (await io.agentRunning(subject)) {
+    while ((await io.agentRunning(subject)) || !(await io.shellReady(subject))) {
         if (io.now() >= freeBy) {
             return end(
                 "partial",
@@ -482,11 +568,16 @@ export async function restartSession(query: string, options: RestartOptions, io:
     report.steps.resumeTyped = true;
 
     const resumeBy = io.now() + options.resumeMs;
+    const wanted = subject.sessionId.toLowerCase();
     let live: string | null = null;
+    let other: string | null = null;
 
+    // The agent in the tab must be the restarted session: another session on the same account is not it.
     while (io.now() < resumeBy) {
         await io.sleep(POLL_MS * 2);
-        live = (await io.agentRunning(subject)) ? await io.liveAccount(subject) : null;
+        const running = (await io.agentRunning(subject)) ? await io.runningSession(subject) : null;
+        other = running !== null && running !== wanted ? running : null;
+        live = running === wanted ? await io.liveAccount(subject) : null;
 
         if (live !== null) {
             break;
@@ -497,9 +588,11 @@ export async function restartSession(query: string, options: RestartOptions, io:
         return end(
             "partial",
             "not-resumed",
-            live === null
-                ? `typed the resume command into ${subject.surface}, but no ${subject.agent} runs there after ${Math.round(options.resumeMs / 1000)} s: look at the tab${typed === null ? "" : `. Its draft was: ${typed}`}`
-                : `${subject.surface} runs ${subject.agent} on ${live}, not ${account}`
+            live !== null
+                ? `${subject.surface} runs ${subject.agent} on ${live}, not ${account}`
+                : other !== null
+                  ? `${subject.surface} runs ${subject.agent} session ${other}, not ${subject.sessionId}: look at the tab`
+                  : `typed the resume command into ${subject.surface}, but session ${subject.sessionId} does not run there after ${Math.round(options.resumeMs / 1000)} s: look at the tab`
         );
     }
 
@@ -530,4 +623,24 @@ export async function restartSession(query: string, options: RestartOptions, io:
     }
 
     return end("restarted", null);
+}
+
+/** One plan per session and tab: two words can name the same one (its id and its surface), and it restarts once. */
+export function distinctPlans(plans: readonly RestartPlan[]): RestartPlan[] {
+    const seen = new Set<string>();
+
+    return plans.filter((plan) => {
+        if (plan.sessionId === null || plan.surface === null) {
+            return true;
+        }
+
+        const key = `${plan.sessionId.toLowerCase()} ${plan.surface}`;
+
+        if (seen.has(key)) {
+            return false;
+        }
+
+        seen.add(key);
+        return true;
+    });
 }

@@ -355,6 +355,8 @@ function errorText(error: unknown): string {
 
 export interface CloseOptions {
     force?: boolean;
+    /** An unfinished turn may be quit (`agents restart` after the person accepted it); unlike `force`, every identity check still runs. */
+    allowUnfinishedTurn?: boolean;
     /** Quit the agent and leave its workspace and surface open: `agents restart` resumes the session in that tab. */
     keepOpen?: boolean;
     killTmux?: boolean;
@@ -666,7 +668,9 @@ async function closeTarget(input: {
             report.notes.push("no agent session is recorded for this surface; the turn state is unknown");
         }
 
-        if (turn?.kind === "unreadable" && !options.force) {
+        const mayCutTurn = options.force === true || options.allowUnfinishedTurn === true;
+
+        if (turn?.kind === "unreadable" && !mayCutTurn) {
             return refuse(
                 "turn-running",
                 `the ${record.agent} turn state could not be read (${turn.detail}), so a running turn cannot be ruled out; retry, or pass --force`
@@ -675,7 +679,7 @@ async function closeTarget(input: {
 
         // STALLED is an unfinished turn that wrote nothing for a while: a long tool call looks the same, so it
         // is refused like RUNNING. Only --force quits an agent mid-turn.
-        if (turn?.kind === "read" && (turn.state === "RUNNING" || turn.state === "STALLED") && !options.force) {
+        if (turn?.kind === "read" && (turn.state === "RUNNING" || turn.state === "STALLED") && !mayCutTurn) {
             const how =
                 turn.state === "STALLED" ? "has not finished (stalled, possibly a long tool call)" : "is still running";
             return refuse(

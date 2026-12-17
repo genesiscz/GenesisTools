@@ -1172,7 +1172,7 @@ test("the inventory names the account each agent runs on now, also in a tab agen
     // A restart moved the session agents new opened on work to shop: the live account wins over the record.
     expect(listed.recorded.map((session) => [session.name, session.account])).toEqual([["fix-login", "shop"]]);
 
-    // No agent that names an account runs there now: the record keeps its own, and the adopted session stays unknown.
+    // The tab is live but its agent names no account now: the account it started on is not shown as its current one.
     const quiet = await inventory.sessionInventory({
         live: [adopted, started],
         records: [record],
@@ -1180,7 +1180,11 @@ test("the inventory names the account each agent runs on now, also in a tab agen
         accountOf: () => null,
     });
 
-    expect(quiet.recorded[0].account).toBe("work");
+    expect(quiet.recorded[0].account).toBe("");
+
+    // No live tab for the record: the recorded account is all there is.
+    const closed = await inventory.sessionInventory({ live: [], records: [record], details, accountOf: () => null });
+    expect(closed.recorded[0].account).toBe("work");
     expect(quiet.adoptable[0].account).toBe("");
 });
 

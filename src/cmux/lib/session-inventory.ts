@@ -106,7 +106,8 @@ export async function sessionInventory(
         const match = enriched.find(({ entry }) => recordedSessionFor([record], entry.surface.id ?? "") !== undefined);
         return {
             ...record,
-            account: match?.account ?? record.account,
+            // A live tab whose login names no account shows none: the recorded one is only the account it started on.
+            account: match ? (match.account ?? "") : record.account,
             sessionId: match?.entry.sessionId ?? null,
             title: match?.details.title ?? null,
             state: match?.details.state ?? "unknown",

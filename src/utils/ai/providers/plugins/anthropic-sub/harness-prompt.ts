@@ -26,9 +26,10 @@ export function claudePromptOf(screen: string): { text: string } | null {
             .slice(at, end)
             .map((line, index) => (index === 0 ? line.replace(/^❯ ?/, "") : line.replace(/^ {1,2}/, "")))
             .join("\n")
-            .trim();
+            .trimEnd();
 
-        return { text };
+        // Leading spaces are part of a draft (an indented line of code); a prompt of blanks is empty.
+        return { text: text.trim() === "" ? "" : text.replace(/^\n+/, "") };
     }
 
     return null;
