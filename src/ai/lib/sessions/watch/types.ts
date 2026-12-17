@@ -128,6 +128,20 @@ export interface WatchState {
     version: 1;
     nextTag: number;
     sessions: Record<string, WatchSessionMemory>;
+    /** Events the diff already counted but no write carried yet (a batch backlog); a successor writes them first. */
+    pending?: WatchEvent[];
+}
+
+/** How much of a reply an event shows: all of it under the head, or one clipped line. */
+export type WatchReplyMode = "full" | "line";
+export const WATCH_REPLY_MODES: readonly WatchReplyMode[] = ["full", "line"];
+
+/** The state id a watch without `--state-id` gets for its own life; its file lives in the system temp folder. */
+export const RUN_STATE_PREFIX = "run-";
+
+/** A state id names its file as it is (letters, digits, `_`, `.`, `-`), so two ids never share one checkpoint. */
+export function isWatchStateId(stateId: string): boolean {
+    return /^[\w.-]+$/.test(stateId);
 }
 
 export function emptyWatchState(): WatchState {

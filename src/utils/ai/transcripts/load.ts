@@ -299,7 +299,14 @@ async function keptSnapshot(resolved: ResolvedTranscript): Promise<(opts?: Slice
 export async function transcriptTailEnvelope(
     resolved: ResolvedTranscript,
     limit: number,
-    { tailMinBytes = INDEX_MIN_BYTES, tailWindows = TAIL_WINDOWS }: EnvelopeReadOptions = {}
+    {
+        tailMinBytes = INDEX_MIN_BYTES,
+        tailWindows = TAIL_WINDOWS,
+        since,
+    }: EnvelopeReadOptions & {
+        /** Every turn at or after this time (epoch ms) instead of the newest `limit`: a window counts once it reaches back past it. */
+        since?: number;
+    } = {}
 ): Promise<TranscriptEnvelope | null> {
     const size = transcriptByteSize(resolved);
 
@@ -325,9 +332,10 @@ export async function transcriptTailEnvelope(
         }
 
         const turns = parser.fromLines(resolved, read.lines);
+        const page =
+            since === undefined ? (turns.length > limit ? turns.slice(-limit) : null) : turnsSince(turns, since);
 
-        if (turns.length > limit) {
-            const page = turns.slice(-limit);
+        if (page) {
             logger.debug(
                 { file: resolved.filePath, bytes, size, lines: read.lines.length, turns: page.length },
                 "transcript tail: read a window instead of the whole transcript"
@@ -350,6 +358,22 @@ export async function transcriptTailEnvelope(
         { file: resolved.filePath, size, limit, windows: tailWindows },
         "transcript tail: no window held the page; parsing the whole transcript"
     );
+    return null;
+}
+
+/**
+ * The turns at or after `since` when the window reaches back past it: a turn older than `since` stands after the
+ * window's first turn (which may have started before the window). Null when the window does not reach that far.
+ */
+function turnsSince(turns: readonly TranscriptTurn[], since: number): TranscriptTurn[] | null {
+    for (let index = turns.length - 1; index > 0; index--) {
+        const at = turns[index]?.at;
+
+        if (at && Date.parse(at) < since) {
+            return turns.slice(index + 1);
+        }
+    }
+
     return null;
 }
 
