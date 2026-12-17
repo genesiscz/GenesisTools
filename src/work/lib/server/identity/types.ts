@@ -25,6 +25,8 @@ export interface IdentityContext {
     session: AdmittedPerson | null;
     links: { find(subject: string): IdentityLink | null; ofPerson(person: PersonId): IdentityLink[] };
     publicUrl: string;
+    /** The origins of web clients on other hosts (`clientOrigins` of the server config). Absent: none. */
+    clientOrigins?: readonly string[];
     now(): number;
 }
 

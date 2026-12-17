@@ -116,12 +116,18 @@ class Challenges {
 }
 
 interface Site {
-    origin: string;
+    /** The public address's origin, then each client origin that may use a passkey of this RP ID. */
+    origins: string[];
     rpID: string;
 }
 
+function isSecureOrigin(url: URL): boolean {
+    const local = url.hostname === "localhost" || url.hostname.endsWith(".localhost");
+    return url.protocol === "https:" || (url.protocol === "http:" && local);
+}
+
 /** WebAuthn needs a secure context: HTTPS, or localhost. The RP ID is the host of the public address. */
-function siteOf(publicUrl: string): Site | Response {
+function siteOf(publicUrl: string, clientOrigins: readonly string[] = []): Site | Response {
     let url: URL;
 
     try {
@@ -131,13 +137,24 @@ function siteOf(publicUrl: string): Site | Response {
         return authRefuse(500, "PASSKEY_NO_ADDRESS", "The server has no valid public address for passkeys.");
     }
 
-    const local = url.hostname === "localhost" || url.hostname.endsWith(".localhost");
-
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
+    if (!isSecureOrigin(url)) {
         return authRefuse(400, "PASSKEY_NEEDS_HTTPS", "Passkeys need an HTTPS address (or localhost).");
     }
 
-    return { origin: url.origin, rpID: url.hostname };
+    // WebAuthn lets a page use a passkey of an RP ID only when the page's host is that host or one under it.
+    const rpID = url.hostname;
+    const clients = clientOrigins.flatMap((origin) => {
+        try {
+            const client = new URL(origin);
+            const sameSite = client.hostname === rpID || client.hostname.endsWith(`.${rpID}`);
+            return sameSite && isSecureOrigin(client) && client.origin !== url.origin ? [client.origin] : [];
+        } catch (error) {
+            log.warn({ error, origin }, "a client origin is not a URL");
+            return [];
+        }
+    });
+
+    return { origins: [url.origin, ...clients], rpID };
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -215,7 +232,7 @@ export function passkeyProvider(config: IdentityConfig["passkey"]): IdentityProv
             const verified = await verifyRegistrationResponse({
                 response,
                 expectedChallenge: (challenge) => challenges.take(challenge, ctx.now())?.person === session.person.id,
-                expectedOrigin: site.origin,
+                expectedOrigin: site.origins,
                 expectedRPID: site.rpID,
                 requireUserVerification: false,
             });
@@ -271,7 +288,7 @@ export function passkeyProvider(config: IdentityConfig["passkey"]): IdentityProv
             const verified = await verifyAuthenticationResponse({
                 response,
                 expectedChallenge: (challenge) => challenges.take(challenge, ctx.now()) !== null,
-                expectedOrigin: site.origin,
+                expectedOrigin: site.origins,
                 expectedRPID: site.rpID,
                 credential: {
                     id: link.subject,
@@ -309,7 +326,7 @@ export function passkeyProvider(config: IdentityConfig["passkey"]): IdentityProv
                 return authRefuse(404, "PASSKEY_OFF", "Passkeys are turned off on this server.");
             }
 
-            const site = siteOf(ctx.publicUrl);
+            const site = siteOf(ctx.publicUrl, ctx.clientOrigins);
 
             if (site instanceof Response) {
                 return site;

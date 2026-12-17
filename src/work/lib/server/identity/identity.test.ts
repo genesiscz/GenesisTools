@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DeviceStore } from "@genesiscz/utils/device-pairing/device-store";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { addPerson, admittedOf, dropLink, findLink, linksOf, saveLink } from "@genesiscz/utils/work/people/store";
+import { addPerson, admittedOf, findLink, linksOf, saveLink, touchLink } from "@genesiscz/utils/work/people/store";
 import type { AdmittedPerson, Person } from "@genesiscz/utils/work/people/types";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
 import { z } from "zod";
@@ -277,16 +277,8 @@ async function login(
 }
 
 /** What the people entry does after a sign-in: keeps the new counter on the link. */
-function keepCounter(person: Person, proven: Proven): void {
-    dropLink(db, { provider: proven.provider, subject: proven.subject, person: person.id });
-    saveLink(db, {
-        provider: proven.provider,
-        subject: proven.subject,
-        person: person.id,
-        label: proven.label,
-        data: proven.data,
-        now: NOW,
-    });
+function keepCounter(_person: Person, proven: Proven): void {
+    touchLink(db, { provider: proven.provider, subject: proven.subject }, { data: proven.data, now: NOW });
 }
 
 describe("invite provider", () => {
@@ -344,6 +336,25 @@ describe("passkey provider", () => {
         expect(result.fresh).toBeUndefined();
         expect(passkeyLinkDataSchema.parse(result.data).counter).toBe(1);
         expect(findLink(db, { provider: "passkey", subject: authenticator.id })?.person).toBe(dana.id);
+    });
+
+    test("a sign-in from a listed client on the same site passes, and one from another site is refused", async () => {
+        const { provider, authenticator } = await registered(dana);
+        const tryFrom = async (origin: string, counter: number) => {
+            const ctx = {
+                ...ctxOf("passkey", null),
+                clientOrigins: ["http://app.localhost:5173", "https://other.test"],
+            };
+            const options = post("passkey", "login/options", {});
+            const challenge = await challengeOf(await provider.handle(options.request, options.url, ctx));
+            const verify = post("passkey", "login/verify", {
+                response: await authenticator.login(challenge, counter, origin),
+            });
+            return provider.handle(verify.request, verify.url, ctx);
+        };
+
+        expect(isProven(await tryFrom("http://app.localhost:5173", 1))).toBe(true);
+        expect(isProven(await tryFrom("https://other.test", 2))).toBe(false);
     });
 
     test("a registration needs a session, and the session that asked for the challenge", async () => {
