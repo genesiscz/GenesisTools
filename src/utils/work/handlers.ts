@@ -3,6 +3,8 @@
  * area. A handler returns a `Reply`; it never prints.
  */
 
+import type { PathLinkFacts } from "@genesiscz/utils/app-links/path-links";
+import { pathLinkFacts } from "@genesiscz/utils/browser-router/path-openers";
 import { errorMessage } from "@genesiscz/utils/error-message";
 import { workTemplatesCommand, workTriggersInstallCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import {
@@ -51,7 +53,7 @@ import {
     type WaitKind,
 } from "./model/vocab";
 import { defaultNotify, type ResolvedNotify, resolveNotify } from "./notify";
-import { pairingsForRows, type RowPairings } from "./pairing-rows";
+import { pairingsForChanges, pairingsForRows, type RowPairings } from "./pairing-rows";
 import {
     countListItems,
     type ItemRow,
@@ -227,6 +229,7 @@ export interface WorkResults {
     list: ListResult;
     count: { count: number };
     projects: string[];
+    openers: PathLinkFacts & { roots: Record<string, string> };
     changes: ChangesResult;
     show: ShowResult;
     tree: TreeResult;
@@ -1173,6 +1176,21 @@ export const workHandlers: WorkHandlers = {
         );
     },
 
+    async openers(_p, session) {
+        const config = readWorkConfig(session.configPath).value;
+        const roots: Record<string, string> = {};
+
+        for (const [project, entry] of Object.entries(config.projects ?? {})) {
+            const root = entry.roots?.[0];
+
+            if (root !== undefined) {
+                roots[project] = root;
+            }
+        }
+
+        return okReply("openers", { ...pathLinkFacts({ chosen: config.machine?.links?.paths ?? {} }), roots });
+    },
+
     async show(p, session) {
         const db = session.ctx.db;
         const ref = p.ref.trim();
@@ -1310,22 +1328,21 @@ export const workHandlers: WorkHandlers = {
         const item = p.item === undefined ? undefined : (sqlView(session.ctx.db).resolve(p.item)?.item.id ?? p.item);
         // The CLI gives every value as text: a number there is a seq.
         const since = typeof p.since === "string" && /^\d+$/.test(p.since) ? Number(p.since) : p.since;
-        return okReply(
-            "changes",
-            changesFeed(
-                session.ctx.db,
-                strip({
-                    project: p.project,
-                    projects: p.projects,
-                    item,
-                    actor: p.actor,
-                    kinds: p.kinds,
-                    since,
-                    before: p.before,
-                    limit: p.limit,
-                })
-            )
+        const feed = changesFeed(
+            session.ctx.db,
+            strip({
+                project: p.project,
+                projects: p.projects,
+                item,
+                actor: p.actor,
+                kinds: p.kinds,
+                since,
+                before: p.before,
+                limit: p.limit,
+            })
         );
+        // A `paired` row names its outside item with the tracker's name and address, as the read of one item does.
+        return okReply("changes", { ...feed, changes: await pairingsForChanges(session.ctx, feed.changes) });
     },
 
     async triage(p, session) {

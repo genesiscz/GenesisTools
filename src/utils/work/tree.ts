@@ -94,6 +94,8 @@ export interface OutlineResult {
     nodes: OutlineNode[];
     /** True when `limit` cut the list. */
     truncated: boolean;
+    /** True when items lie below the deepest level that came back: `depth` cut the tree. Absent otherwise. */
+    deeper?: boolean;
 }
 
 export interface Facets {
@@ -532,6 +534,7 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
     const projectNodes = new Map<number, { project: string; roots: number }>();
     let items = 0;
     let truncated = false;
+    let deeper = false;
     const visit = (at: { id: string; via: OutlineNode["via"]; slot: string | null }, trail: string[]): void => {
         if (truncated || !keeps(at.id)) {
             return;
@@ -554,6 +557,10 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
         });
 
         if (path.length >= levels) {
+            if (!deeper) {
+                deeper = (graph.below.get(at.id) ?? []).some((edge) => !path.includes(edge.below) && keeps(edge.below));
+            }
+
             return;
         }
 
@@ -666,7 +673,12 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
         });
     }
 
-    return { ...(query.project !== undefined ? { project: query.project } : {}), nodes, truncated };
+    return {
+        ...(query.project !== undefined ? { project: query.project } : {}),
+        nodes,
+        truncated,
+        ...(deeper ? { deeper } : {}),
+    };
 }
 
 /** The synthetic top of one project: its counts over every item of the project, open and closed. */

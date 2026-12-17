@@ -5,6 +5,7 @@
  * that resolved ("!12", a commit, "File.ts:12") is a link too; one that did not stays text.
  */
 
+import { useBackendAnchors } from "@app/work/ui/components/BackendLink";
 import { MARKDOWN_HEADING_OFFSET } from "@app/work/ui/features/detail/parts";
 import { linkifyRefs } from "@genesiscz/utils/work/linkify";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -54,6 +55,8 @@ export function MentionMarkdown({
             }
         }
     }, [linked]);
+    // A link to a path of this Mac (a written one, or a "File.ts:12" the server found) opens in the chosen app.
+    useBackendAnchors(box, linked);
 
     return (
         <div ref={box}>

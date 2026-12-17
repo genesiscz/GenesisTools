@@ -8,6 +8,7 @@
 import { InlineError } from "@app/work/ui/components/Failure";
 import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
+import { PairedWords } from "@app/work/ui/components/PairingLink";
 import { TimeCell } from "@app/work/ui/components/TimeCell";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { changeLine } from "@app/work/ui/features/detail/model";
@@ -15,6 +16,7 @@ import { CopyButton } from "@app/work/ui/features/detail/Outside";
 import { useItem } from "@app/work/ui/lib/hooks";
 import { labelWords } from "@app/work/ui/lib/labels";
 import { useEscapeLayer } from "@app/work/ui/lib/layers";
+import { knownPairing, type PairingFace } from "@app/work/ui/lib/pairing";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import type { TimeOptions } from "@app/work/ui/lib/time-tone";
 import { stateFace, toneClass } from "@app/work/ui/lib/vocab";
@@ -56,14 +58,31 @@ interface PeekState {
 const LINKS_SHOWN = 5;
 
 /** The last change as the item's activity says it: who, what, and when by the shared time cell. */
-function LastChange({ change, state, time }: { change: Change; state: ItemState; time: TimeOptions }) {
+function LastChange({
+    change,
+    state,
+    time,
+    pairings,
+}: {
+    change: Change;
+    state: ItemState;
+    time: TimeOptions;
+    pairings: readonly PairingFace[] | undefined;
+}) {
     const line = changeLine(change);
     const text = line.text === undefined ? "" : plainText(line.text);
 
     return (
         <p className="m-0 flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground" data-peek-last="">
             <WorkerName who={change.actor} className="max-w-[12rem]" />
-            <span>{line.title},</span>
+            <span>
+                {line.pairing !== undefined ? (
+                    <PairedWords pairing={knownPairing(line.pairing, pairings)} />
+                ) : (
+                    line.title
+                )}
+                ,
+            </span>
             <TimeCell at={change.ts} kind="updated" state={state} options={time} />
             {text !== "" && (
                 <span className="w-full truncate" title={text}>
@@ -161,7 +180,9 @@ export function PeekCard({ itemRef, onOpen }: { itemRef: string; onOpen: (ref: s
                     )}
                 </ul>
             )}
-            {last !== undefined && <LastChange change={last} state={item.state} time={settings.time} />}
+            {last !== undefined && (
+                <LastChange change={last} state={item.state} time={settings.time} pairings={shown.data.pairings} />
+            )}
             <div className="flex items-center gap-3 pt-1 text-xs">
                 <button type="button" className="work-link" onClick={() => onOpen(item.id)}>
                     Open

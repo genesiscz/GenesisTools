@@ -2,8 +2,9 @@
  * The pure part of the item detail: which verbs a state allows, how one change of the log reads, how the references
  * group, and where a dragged child lands. The panel draws these; nothing here reads the store.
  */
-import { moveWords } from "@app/work/ui/features/activity/activity-model";
+import { type ChangeRow, moveWords } from "@app/work/ui/features/activity/activity-model";
 import { formatDate } from "@app/work/ui/lib/dates";
+import { PAIRED_WORDS, type PairingFace } from "@app/work/ui/lib/pairing";
 import { typedTags } from "@app/work/ui/lib/tags";
 import { MENTION_KEY_PREFIX } from "@genesiscz/utils/work/mentions";
 import type { Change } from "@genesiscz/utils/work/model/change";
@@ -152,6 +153,11 @@ export interface ChangeLine {
     diff?: TextDiff;
     /** The values this change replaced, which a person can put back. */
     restore?: { key: string; label: string; value: unknown }[];
+    /**
+     * The outside item a "paired" change names. A place that can show a link draws `PairedWords` with it where the
+     * title would be; the title holds the same words as text.
+     */
+    pairing?: PairingFace;
 }
 
 function originNote(change: Change): string | undefined {
@@ -335,8 +341,12 @@ export function describeChange(change: { kind: string; payload: unknown }, conte
         }
         case "paired": {
             const pairing = record(p.pairing);
+            const connector = text(pairing.connector);
+            // An empty key is a state of its own (the parent has no outside key yet), so it stays for the link words.
+            const remoteKey = typeof pairing.remoteKey === "string" ? pairing.remoteKey : undefined;
             return {
-                title: `paired it with ${text(pairing.connector) ?? "?"} ${text(pairing.remoteKey) ?? ""}`.trim(),
+                title: `${PAIRED_WORDS} ${connector ?? "?"} ${remoteKey ?? ""}`.trim(),
+                ...(connector !== undefined && remoteKey !== undefined ? { pairing: { connector, remoteKey } } : {}),
             };
         }
         case "unpaired":
@@ -360,6 +370,78 @@ export function describeChange(change: { kind: string; payload: unknown }, conte
         default:
             return { title: change.kind };
     }
+}
+
+/** The kinds whose command writes a state move in the same moment: a claim moves the item to active, a give-back to open. */
+const MOVE_CAUSES: ReadonlySet<string> = new Set(["claimed", "released"]);
+
+/** What `joinedMoves` compares of a change: its place in the journal, its moment, its item, who wrote it and its words. */
+interface ActionKey {
+    seq: number;
+    ts: string;
+    item: string;
+    kind: string;
+    who: string;
+    words: string;
+}
+
+/**
+ * The seqs of the moves that join the row of their claim, so one action reads as one row. A claim or a give-back writes
+ * its own change and the state move it causes, in one moment with the next seq; the move says the same words again
+ * ("claimed it"). A move with other words, by someone else or at another moment keeps its own row. The native History
+ * reads the same rule (`WorkItemDetail.oneRowPerAction`).
+ */
+function joinedMoves(keys: readonly ActionKey[]): Set<number> {
+    const bySeq = new Map(keys.map((key) => [key.seq, key]));
+    const joined = new Set<number>();
+
+    for (const key of keys) {
+        const cause = bySeq.get(key.seq - 1);
+
+        if (
+            key.kind === "moved" &&
+            cause !== undefined &&
+            MOVE_CAUSES.has(cause.kind) &&
+            cause.ts === key.ts &&
+            cause.item === key.item &&
+            cause.who === key.who &&
+            cause.words === key.words
+        ) {
+            joined.add(key.seq);
+        }
+    }
+
+    return joined;
+}
+
+/** An item's log with one row for one action (`joinedMoves`): the item's activity reads it. */
+export function oneRowPerAction(log: readonly Change[]): Change[] {
+    const joined = joinedMoves(
+        log.map((change) => ({
+            seq: change.seq,
+            ts: change.ts,
+            item: change.item,
+            kind: change.kind,
+            who: `${change.actor.kind}|${change.actor.harness}|${change.actor.sessionId ?? ""}`,
+            words: describeChange(change).title,
+        }))
+    );
+    return log.filter((change) => !joined.has(change.seq));
+}
+
+/** The changes feed with one row for one action (`joinedMoves`): the activity page and the watched list read it. */
+export function feedRowPerAction(rows: readonly ChangeRow[]): ChangeRow[] {
+    const joined = joinedMoves(
+        rows.map((row) => ({
+            seq: row.seq,
+            ts: row.ts,
+            item: row.item,
+            kind: row.kind,
+            who: `${row.actor}|${row.surface ?? ""}|${row.session ?? ""}`,
+            words: describeChange({ kind: row.kind, payload: row.data }).title,
+        }))
+    );
+    return rows.filter((row) => !joined.has(row.seq));
 }
 
 export function changeLine(change: Change, context: LineContext = {}): ChangeLine {

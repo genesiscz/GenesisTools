@@ -6,7 +6,8 @@ import SwiftUI
 @MainActor
 public final class WorkItemInspectorDrafts: ObservableObject {
     struct Key: Hashable { var ref: String; var purpose: String }
-    private struct Draft { var text = ""; var revision = UUID() }
+    /// `at` is when the text last changed: a draft that comes back says since when it waits.
+    private struct Draft { var text = ""; var revision = UUID(); var at = Date() }
     @Published private var values: [Key: Draft] = [:]
     @Published fileprivate var sending: Set<Key> = []
 
@@ -16,6 +17,44 @@ public final class WorkItemInspectorDrafts: ObservableObject {
         Binding(get: { self.values[key]?.text ?? "" }, set: {
             self.values[key] = Draft(text: $0, revision: UUID())
         })
+    }
+
+    // MARK: - Edits in place
+
+    /// The half-typed text of one field of one item (`WorkInlineText`), kept while another item shows, the hub
+    /// switches modes or the inspector closes; nil when nothing waits.
+    public func inline(_ ref: String, _ field: String) -> String? {
+        values[Self.inlineKey(ref, field)]?.text
+    }
+
+    /// When the half-typed text of that field last changed; nil when nothing waits.
+    public func inlineSince(_ ref: String, _ field: String) -> Date? {
+        values[Self.inlineKey(ref, field)]?.at
+    }
+
+    /// Keeps `text` as the field's draft. Nil, or the text the item already holds (`saved`), removes the draft: a
+    /// save, Esc and typing the old value back all end it.
+    public func setInline(_ text: String?, _ ref: String, _ field: String, saved: String? = nil) {
+        let key = Self.inlineKey(ref, field)
+        guard let text, text != saved else {
+            if values[key] != nil { values[key] = nil }
+            return
+        }
+        guard values[key]?.text != text else { return }
+        values[key] = Draft(text: text, revision: UUID(), at: Date())
+    }
+
+    private static func inlineKey(_ ref: String, _ field: String) -> Key { Key(ref: ref, purpose: "inline:" + field) }
+
+    // MARK: - The create sheet
+
+    /// The fields of the create sheet that closed with typed words and without Add or Cancel; the next opening shows
+    /// them. Not published: the sheet reads it when it opens.
+    public private(set) var createDraft: WorkCreateDraft?
+
+    /// Keeps the create sheet's fields, or forgets them (nil): after Add, on Cancel, or with no words typed.
+    public func keepCreate(_ draft: WorkCreateDraft?) {
+        createDraft = draft
     }
 
     /// Capture both text and revision at the press, before the task or a newer edit can run.
@@ -40,6 +79,8 @@ public struct WorkItemInspector: View {
     @ObservedObject private var model: WorkScreenModel
     @ObservedObject private var drafts: WorkItemInspectorDrafts
     private let projectRoot: String?
+    /// "Fold long lists" of the hub's Work settings: more than five children start folded behind their count.
+    private let foldsLongLists: Bool
     private let openCommit: (String) -> Void
     private let openPullRequest: (String) -> Void
     @FocusState private var commentFocused: Bool
@@ -50,12 +91,14 @@ public struct WorkItemInspector: View {
     private let externalLink: (String, URL) -> AnyView
 
     public init(model: WorkScreenModel, drafts: WorkItemInspectorDrafts, projectRoot: String?,
+                foldsLongLists: Bool = true,
                 openCommit: @escaping (String) -> Void,
                 openPullRequest: @escaping (String) -> Void,
                 externalLink: @escaping (String, URL) -> AnyView) {
         self.model = model
         self.drafts = drafts
         self.projectRoot = projectRoot
+        self.foldsLongLists = foldsLongLists
         self.openCommit = openCommit
         self.openPullRequest = openPullRequest
         self.externalLink = externalLink
@@ -105,6 +148,8 @@ public struct WorkItemInspector: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .measuredWidth("work.inspector", narrowerThan: WorkInspectorMetrics.twoUpWidth, $narrow)
         .accessibilityIdentifier("work.item-inspector")
+        // The pickers and the inline fields below read the sessions and keep half-typed edits through this.
+        .workEditContext(model: model, drafts: drafts)
     }
 
     private func contents(_ detail: WorkItemDetail, ref: String) -> some View {
@@ -148,7 +193,9 @@ public struct WorkItemInspector: View {
             let assigns = WorkRowValue.openStates.contains(detail.item.state) || detail.item.assignee != nil
             WorkItemProperties(item: detail.item, twoUp: !narrow, projectRoot: projectRoot,
                                assignee: assigns ? WorkAssigneeBlock(item: detail.item, pending: model.pending.contains(ref),
-                                                                     write: { await model.write($0, undo: $1) }) : nil)
+                                                                     write: { await model.write($0, undo: $1) }) : nil,
+                               world: model.labelWorld, sessions: model.sessions, settings: model.webSettings,
+                               showWorker: { model.showWorker($0) })
             if let body = nonempty(detail.item.body), body != detail.item.title {
                 section("Description", identifier: "work.detail.description") {
                     WorkInspectorDocument { WorkInspectorMarkdown(text: body, identifier: "work.detail.description.more") }
@@ -178,22 +225,26 @@ public struct WorkItemInspector: View {
             if let members = detail.members, !members.isEmpty {
                 section("Tasks", count: members.count) {
                     ForEach(members) { member in
-                        WorkInspectorMember(row: member) { model.selectMember(member.ref) }.equatable()
+                        WorkInspectorMember(row: member, face: workerFace(member), openWorker: { model.showWorker($0) },
+                                            select: { model.selectMember(member.ref) }).equatable()
                     }
                 }
             }
-            children(detail, ref: ref)
+            tree(detail, ref: ref)
             if !detail.refs.isEmpty {
                 section("References", count: detail.refs.count) { references(detail.refs) }
             }
             if !detail.pointers.isEmpty {
-                section("Commits and files", count: detail.pointers.count) {
-                    ForEach(detail.pointers) { pointer in pointerRow(pointer) }
+                section("Attachments", count: detail.pointers.count, identifier: "work.detail.attachments") {
+                    ForEach(detail.pointers) { pointer in attachmentRow(pointer) }
                 }
             }
             if !detail.log.isEmpty {
                 // No count: how many events an item has is nothing to act on.
-                section("History") { WorkInspectorHistory(events: detail.log) }
+                section("History", identifier: "work.detail.history") {
+                    WorkInspectorHistory(events: detail.history, setting: model.webSettings.historyTime,
+                                         sessions: model.sessions, title: { model.title(for: $0) })
+                }
             }
             comment(ref: ref)
         }
@@ -216,7 +267,9 @@ public struct WorkItemInspector: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Reading the item")
             .accessibilityIdentifier("work.detail.loading")
-            WorkItemProperties<EmptyView>(item: item, twoUp: !narrow, projectRoot: projectRoot, assignee: nil)
+            WorkItemProperties<EmptyView>(item: item, twoUp: !narrow, projectRoot: projectRoot, assignee: nil,
+                                          world: model.labelWorld, sessions: model.sessions, settings: model.webSettings,
+                                          showWorker: { model.showWorker($0) })
             VStack(alignment: .leading, spacing: 10) {
                 SkeletonBar(width: 110, height: 11)
                 SkeletonLines(count: 4, seed: 2)
@@ -245,7 +298,10 @@ public struct WorkItemInspector: View {
             WrapLayout(spacing: 8, lineSpacing: 6) {
                 CopyChip(label: ref, value: ref, tooltip: "Copy item reference", what: "item reference")
                     .accessibilityIdentifier("work.detail.copyRef")
-                if let project = item.project { Text(verbatim: project).foregroundStyle(.secondary) }
+                if let project = item.project {
+                    WorkLabelChip(kind: .project, value: project, world: model.labelWorld)
+                        .frameProbe("work.detail.label.project")
+                }
                 if let revision = item.rev {
                     Text("Revision \(revision)").foregroundStyle(.secondary).monospacedDigit()
                 }
@@ -388,19 +444,25 @@ public struct WorkItemInspector: View {
         .accessibilityIdentifier("work.detail.path")
     }
 
-    /// The plan below this item: open a child, or add one.
-    private func children(_ detail: WorkItemDetail, ref: String) -> some View {
+    /// A row's worker as a session face; nil when the row has no worker.
+    private func workerFace(_ row: WorkRowValue) -> WorkSessionFace? {
+        guard let worker = row.worker, !worker.isEmpty else { return nil }
+        return WorkSessionFace(actor: nil, label: worker, sessions: model.sessions)
+    }
+
+    /// "In the tree": the items above this one, the item itself and the items right below it, each a row that opens
+    /// its item, and the field that adds a child.
+    private func tree(_ detail: WorkItemDetail, ref: String) -> some View {
         let key = WorkItemInspectorDrafts.Key(ref: ref, purpose: "child")
         let text = drafts.binding(key)
         let pending = model.pending.contains(ref) || drafts.sending.contains(key)
         let open = !["done", "dropped"].contains(detail.item.state)
-        return WorkInspectorSection("Children", count: detail.children.count) {
-            ForEach(detail.children) { child in
-                WorkInspectorMember(row: child) { model.selectMember(child.ref) }.equatable()
-            }
-            if detail.children.isEmpty {
-                Text("No item is planned below this one.").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
+        var faces: [String: WorkSessionFace] = [:]
+        for row in detail.ancestors + detail.children { faces[row.ref] = workerFace(row) }
+        return WorkInspectorSection("In the tree", identifier: "work.detail.tree") {
+            WorkInspectorTree(ancestors: detail.ancestors, item: detail.item, children: detail.children, faces: faces,
+                              foldsLongLists: foldsLongLists, open: { model.selectMember($0) },
+                              openWorker: { model.showWorker($0) })
             if open {
                 HStack(spacing: 6) {
                     TextField("Title of a new child", text: text)
@@ -479,8 +541,13 @@ public struct WorkItemInspector: View {
                                 Text(verbatim: reference.other).font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(.secondary)
                             }
-                            if let by = reference.byTitle, !by.isEmpty {
-                                Text(verbatim: "Linked by \(by)").font(.system(size: 11)).foregroundStyle(.secondary)
+                            if reference.byActor != nil || reference.byTitle?.isEmpty == false {
+                                HStack(spacing: 4) {
+                                    Text("Linked by")
+                                    WorkSessionName(face: WorkSessionFace(actor: reference.byActor, label: reference.byTitle,
+                                                                          sessions: model.sessions))
+                                }
+                                .font(.system(size: 11)).foregroundStyle(.secondary)
                             }
                         }
                         .padding(.vertical, 4).contentShape(Rectangle())
@@ -493,40 +560,59 @@ public struct WorkItemInspector: View {
         }
     }
 
-    @ViewBuilder private func pointerRow(_ pointer: WorkItemDetail.Pointer) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(WorkWords.pointer(pointer.kind)).font(.system(size: 11)).foregroundStyle(.secondary)
-            if pointer.kind == "commit" {
-                Button { openCommit(pointer.target) } label: {
-                    Label(pointer.target, systemImage: "point.3.connected.trianglepath.dotted")
-                        .font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                }
-                .buttonStyle(.genHoverPlain())
-                .instantTooltip("Open commit \(pointer.target)")
-                .accessibilityIdentifier("work.detail.commit.\(pointer.target)")
-            } else if pointer.kind == "file" {
-                WorkInspectorPath(value: pointer.target, root: projectRoot)
-            } else if ["pr", "url"].contains(pointer.kind), let url = URL(string: pointer.target),
-                      ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
-                externalLink(pointer.target, url)
-                    .accessibilityIdentifier("work.detail.link.\(pointer.id)")
-            } else if pointer.kind == "pr",
-                      pointer.target.range(of: #"^[^\s#!]+/[^\s/#!]+[#!][1-9][0-9]*$"#,
-                                           options: .regularExpression) != nil {
-                Button { openPullRequest(pointer.target) } label: {
-                    Label(pointer.target, systemImage: "arrow.triangle.pull")
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .buttonStyle(.genHoverPlain())
-                .instantTooltip("Open pull request \(pointer.target)")
-                .accessibilityIdentifier("work.detail.pr.\(pointer.target)")
-            } else {
-                Text(verbatim: pointer.target).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+    /// One attachment: its name first (the name somebody gave it, else the file's name, else the link's host and
+    /// path), which opens it; then its kind; the whole target in the tooltip, and a button that copies it.
+    private func attachmentRow(_ pointer: WorkItemDetail.Pointer) -> some View {
+        let name = WorkAttachmentWords.name(pointer)
+        let kind = WorkWords.pointer(pointer.kind)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            attachmentTarget(pointer, name: name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .layoutPriority(1)
+            Text(kind).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            Spacer(minLength: 0)
+            IconButton(systemName: "doc.on.doc", tooltip: "Copy the \(kind.lowercased()): \(pointer.target)") {
+                Clipboard.copy(pointer.target, what: kind.lowercased())
             }
+            .accessibilityIdentifier("work.detail.attachment.copy.\(pointer.id)")
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 1)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work.detail.attachment.\(pointer.id)")
         .liveRow(selected: false)
+    }
+
+    @ViewBuilder private func attachmentTarget(_ pointer: WorkItemDetail.Pointer, name: String) -> some View {
+        let tooltip = "\(WorkWords.pointer(pointer.kind)): \(pointer.target)"
+        if pointer.kind == "commit" {
+            Button { openCommit(pointer.target) } label: {
+                Label(name, systemImage: "point.3.connected.trianglepath.dotted")
+                    .font(.system(size: 12, design: pointer.label == nil ? .monospaced : .default))
+            }
+            .buttonStyle(.genHoverPlain())
+            .instantTooltip("Open commit \(pointer.target)")
+            .accessibilityIdentifier("work.detail.commit.\(pointer.target)")
+        } else if pointer.kind == "file" {
+            WorkInspectorPath(value: pointer.target, root: projectRoot, title: name)
+                .instantTooltip(tooltip)
+        } else if ["pr", "url"].contains(pointer.kind), let url = URL(string: pointer.target),
+                  ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
+            externalLink(name, url)
+                .instantTooltip(tooltip)
+                .accessibilityIdentifier("work.detail.link.\(pointer.id)")
+        } else if pointer.kind == "pr",
+                  pointer.target.range(of: #"^[^\s#!]+/[^\s/#!]+[#!][1-9][0-9]*$"#,
+                                       options: .regularExpression) != nil {
+            Button { openPullRequest(pointer.target) } label: {
+                Label(name, systemImage: "arrow.triangle.pull")
+            }
+            .buttonStyle(.genHoverPlain())
+            .instantTooltip("Open pull request \(pointer.target)")
+            .accessibilityIdentifier("work.detail.pr.\(pointer.target)")
+        } else {
+            Text(verbatim: name).textSelection(.enabled).instantTooltip(tooltip)
+        }
     }
 
     private func comment(ref: String) -> some View {
@@ -741,67 +827,312 @@ struct WorkMovePicker: View {
     }
 }
 
+/// A row of an item the inspector names (a task, a child, an item above): its state, title, ref and state words, a
+/// level of indent in the tree, and its worker by name beside it. The row opens the item; the worker's name, outside
+/// the row's own button, shows the list filtered to that worker.
 private struct WorkInspectorMember: View, Equatable {
     let row: WorkRowValue
+    var depth = 0
+    var face: WorkSessionFace?
+    var openWorker: ((String) -> Void)?
     let select: () -> Void
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.row == rhs.row }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.row == rhs.row && lhs.depth == rhs.depth && lhs.face == rhs.face
+            && (lhs.openWorker == nil) == (rhs.openWorker == nil)
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: WorkStateLook.symbol(row.state)).foregroundStyle(WorkStateLook.color(row.state))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: row.title).fixedSize(horizontal: false, vertical: true)
-                Text(verbatim: [row.slot ?? row.ref, WorkWords.state(row.state), row.worker]
-                    .compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+        HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: WorkStateLook.symbol(row.state)).foregroundStyle(WorkStateLook.color(row.state))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: row.title).fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: [row.slot ?? row.ref, WorkWords.state(row.state)].joined(separator: " · "))
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .padding(.vertical, 4).contentShape(Rectangle())
+            .rowButton(cornerRadius: 4, select)
+            .accessibilityLabel(row.title)
+            .accessibilityValue(WorkWords.state(row.state))
+            .accessibilityIdentifier("work.detail.member.\(row.ref)")
+            .frameProbe("work.detail.member.\(row.ref)")
+            if let face {
+                WorkSessionName(face: face, onOpen: openWorker.map { show in { show(face.sessionId ?? face.label) } })
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: 150, alignment: .trailing)
+                    .padding(.top, 5)
+                    .accessibilityIdentifier("work.detail.member.worker.\(row.ref)")
+            }
         }
-        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-        .padding(.vertical, 4).contentShape(Rectangle())
-        .rowButton(cornerRadius: 4, select)
-        .accessibilityLabel(row.title)
-        .accessibilityValue(WorkWords.state(row.state))
-        .accessibilityIdentifier("work.detail.member.\(row.ref)")
-        .frameProbe("work.detail.member.\(row.ref)")
+        .padding(.leading, WorkInspectorTree.indent(depth))
         .liveRow(selected: false)
     }
 }
 
+/// The item's place in the plan tree: the items above it, root first, each a level deeper; the item itself, marked;
+/// and the items right below it, a level deeper still. With "Fold long lists" on, more than five children start
+/// folded behind their count. A child is listed here once: there is no second list of children.
+struct WorkInspectorTree: View {
+    let ancestors: [WorkRowValue]
+    let item: WorkItemDetail.Item
+    let children: [WorkRowValue]
+    /// Each row's worker by its ref.
+    let faces: [String: WorkSessionFace]
+    let foldsLongLists: Bool
+    let open: (String) -> Void
+    let openWorker: (String) -> Void
+    @State private var childrenShown = false
+
+    /// More children than this fold behind their count.
+    static let foldAbove = 5
+
+    static func folds(_ count: Int, preference: Bool) -> Bool { preference && count > foldAbove }
+
+    /// A level of the tree is 14 pt; past six levels the rows stop moving right.
+    static func indent(_ depth: Int) -> CGFloat { CGFloat(min(max(depth, 0), 6)) * 14 }
+
+    var body: some View {
+        let depth = ancestors.count
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(ancestors.enumerated()), id: \.element.ref) { level, row in
+                member(row, depth: level)
+            }
+            if !ancestors.isEmpty || !children.isEmpty {
+                current.padding(.leading, Self.indent(depth))
+            }
+            if children.isEmpty {
+                Text("No item is planned below this one.").font(.system(size: 11)).foregroundStyle(.secondary)
+                    .padding(.leading, Self.indent(ancestors.isEmpty ? 0 : depth + 1))
+            } else if Self.folds(children.count, preference: foldsLongLists) {
+                GenDisclosure(isExpanded: $childrenShown, identifier: "work.detail.children.more",
+                              accessibilityTitle: "Children") {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(children) { member($0, depth: 0) }
+                    }
+                } label: {
+                    Text(Plural.count(children.count, "child", "children")).font(.callout)
+                }
+                .padding(.leading, Self.indent(depth + 1))
+            } else {
+                ForEach(children) { member($0, depth: depth + 1) }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work.detail.tree.rows")
+    }
+
+    private func member(_ row: WorkRowValue, depth: Int) -> some View {
+        WorkInspectorMember(row: row, depth: depth, face: faces[row.ref], openWorker: openWorker,
+                            select: { open(row.ref) }).equatable()
+    }
+
+    /// The item itself: drawn as the row it is, marked, and not a button.
+    private var current: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: WorkStateLook.symbol(item.state)).foregroundStyle(WorkStateLook.color(item.state))
+                .accessibilityHidden(true)
+            Text(verbatim: item.title).fontWeight(.semibold).lineLimit(2)
+            Text("This item").font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 28)
+        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.06))
+            .padding(.horizontal, -4))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("work.detail.tree.self")
+    }
+}
+
+/// What an attachment row calls its thing.
+enum WorkAttachmentWords {
+    /// The name somebody gave it, else the file's name, else a link's host and path, else a commit's short hash.
+    static func name(_ pointer: WorkItemDetail.Pointer) -> String {
+        if let label = pointer.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { return label }
+        if let file = pointer.meta["filename"]?.trimmingCharacters(in: .whitespacesAndNewlines), !file.isEmpty {
+            return file
+        }
+        let target = pointer.target.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch pointer.kind {
+        case "file":
+            let name = target.split(separator: "/").last.map(String.init) ?? target
+            return name.isEmpty ? target : name
+        case "url", "pr":
+            guard let url = URL(string: target), let host = url.host, !host.isEmpty else { return target }
+            let path = url.path == "/" ? "" : url.path
+            return host.replacingOccurrences(of: "www.", with: "", options: .anchored) + path
+        case "commit":
+            return String(target.prefix(10))
+        default:
+            return target
+        }
+    }
+}
+
+/// One local day of an item's history, its events newest first.
+struct WorkHistoryDay: Identifiable, Equatable {
+    /// The day's local midnight.
+    let day: Date
+    var events: [WorkItemDetail.Event]
+    var id: Date { day }
+
+    /// Events already newest first, cut into local days in that order.
+    static func group(_ events: [WorkItemDetail.Event], calendar: Calendar) -> [WorkHistoryDay] {
+        var days: [WorkHistoryDay] = []
+        for event in events {
+            let day = calendar.startOfDay(for: event.ts)
+            if days.last?.day == day {
+                days[days.count - 1].events.append(event)
+            } else {
+                days.append(WorkHistoryDay(day: day, events: [event]))
+            }
+        }
+        return days
+    }
+
+    /// The exact moment of an event and how long ago it was: "Wednesday 9 December 2026, 17:48 (5 min ago)". Past two
+    /// weeks the day says it all.
+    /// `withAge` false leaves the age out: a tooltip that is drawn again only at midnight would keep "5 min ago" all day.
+    static func exact(_ date: Date, now: Date, calendar: Calendar, withAge: Bool = true) -> String {
+        let parts = calendar.dateComponents([.weekday, .day, .month, .year], from: date)
+        let day = "\(WorkDateWords.weekdays[(parts.weekday ?? 1) - 1]) \(parts.day ?? 0) "
+            + "\(WorkDateWords.monthNames[(parts.month ?? 1) - 1]) \(parts.year ?? 0)"
+        let moment = "\(day), \(WorkDateWords.clock(date, calendar: calendar))"
+        guard withAge, WorkDateWords.distance(date, isDay: false, now: now, calendar: calendar) != nil else { return moment }
+        return "\(moment) (\(WorkDateWords.relative(date, isDay: false, now: now, calendar: calendar)))"
+    }
+}
+
+/// An item's history, newest first, under one heading per local day ("Wednesday 9 December (9. 12.)"); a row's time
+/// follows the web's activity time setting (the day and the clock, the clock, or how long ago), with the exact moment
+/// in its tooltip. Thirty rows show; the rest wait behind "Show all history".
 private struct WorkInspectorHistory: View {
     let events: [WorkItemDetail.Event]
+    let setting: WorkHistoryTime
+    let sessions: [WorkSessionValue]
+    /// An item's title by its ref, for the other item of a link.
+    let title: (String) -> String?
     @State private var expanded = false
-    private var sorted: [WorkItemDetail.Event] {
-        events.sorted { $0.ts == $1.ts ? $0.seq > $1.seq : $0.ts > $1.ts }
-    }
+
+    static let shownRows = 30
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(sorted.prefix(30))) { event in WorkInspectorEvent(event: event).equatable() }
-            if events.count > 30 {
+        let sorted = events.sorted { $0.ts == $1.ts ? $0.seq > $1.seq : $0.ts > $1.ts }
+        let shown = Array(sorted.prefix(Self.shownRows))
+        let rest = Array(sorted.dropFirst(Self.shownRows))
+        VStack(alignment: .leading, spacing: 14) {
+            days(WorkHistoryDay.group(shown, calendar: .work), continuing: nil)
+            if !rest.isEmpty {
                 GenDisclosure(isExpanded: $expanded, identifier: "work.detail.history.more", accessibilityTitle: "All history") {
-                    ForEach(Array(sorted.dropFirst(30))) { event in WorkInspectorEvent(event: event).equatable() }
+                    VStack(alignment: .leading, spacing: 14) {
+                        days(WorkHistoryDay.group(rest, calendar: .work), continuing: shown.last?.ts)
+                    }
                 } label: { Text(expanded ? "Show less" : "Show all history (\(events.count))").font(.callout) }
             }
         }
+    }
+
+    /// The days of one part of the history. A day that goes on from the part above keeps the heading it has there.
+    private func days(_ groups: [WorkHistoryDay], continuing: Date?) -> some View {
+        ForEach(groups) { group in
+            VStack(alignment: .leading, spacing: 10) {
+                if continuing.map({ Calendar.work.isDate($0, inSameDayAs: group.day) }) != true {
+                    WorkHistoryHeading(day: group.day)
+                }
+                ForEach(group.events) { event in
+                    WorkInspectorEvent(event: event,
+                                       face: WorkSessionFace(actor: event.byActor, label: event.actor, sessions: sessions),
+                                       subject: event.subject.map { title($0).map { "“\($0)”" } ?? $0 },
+                                       setting: setting)
+                        .equatable()
+                }
+            }
+        }
+    }
+}
+
+/// A day's heading in the history; it reads "Today" and "Yesterday" by the clock of the moment, and changes at midnight.
+private struct WorkHistoryHeading: View {
+    let day: Date
+
+    var body: some View {
+        TimelineView(WorkTimeSchedule(minutely: false)) { context in
+            Text(verbatim: WorkDateWords.dayHeading(day, now: context.date, calendar: .work))
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("work.detail.history.day")
+        .frameProbe("work.detail.history.day.\(Int(day.timeIntervalSince1970))")
     }
 }
 
 private struct WorkInspectorEvent: View, Equatable {
     let event: WorkItemDetail.Event
+    let face: WorkSessionFace
+    /// The other item of a link, by its title when the screen knows it, else by its ref.
+    let subject: String?
+    let setting: WorkHistoryTime
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            (Text(verbatim: event.actor).fontWeight(.medium) + Text(verbatim: " \(event.action)"))
-                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                // The name and what it did on one line when they fit, else what it did wraps under the name.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        name
+                        sentence.lineLimit(1)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        name
+                        sentence.fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                WorkHistoryClock(date: event.ts, setting: setting)
+            }
             if let summary = event.summary, !summary.isEmpty {
                 Text(verbatim: summary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
-            LiveAgo(date: event.ts, style: .brief).font(.system(size: 11)).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
         .liveRow(selected: false)
+    }
+
+    private var name: some View {
+        WorkSessionName(face: face).fontWeight(.medium)
+    }
+
+    private var sentence: some View {
+        Text(verbatim: [event.action, subject].compactMap { $0 }.joined(separator: " ")).textSelection(.enabled)
+    }
+}
+
+/// A history row's time by the setting; every row sits under its day's heading. It keeps its own clock: each minute
+/// while it counts minutes, else at midnight.
+private struct WorkHistoryClock: View {
+    let date: Date
+    let setting: WorkHistoryTime
+
+    var body: some View {
+        let minutely = setting == .relative && Calendar.work.isDateInToday(date)
+        TimelineView(WorkTimeSchedule(minutely: minutely)) { context in
+            Text(verbatim: WorkDateWords.historyTime(date, setting: setting, underHeading: true, now: context.date,
+                                                     calendar: .work))
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+                // An age in minutes or hours is right only while the clock counts minutes; an age in days holds until
+                // midnight, when the clock draws again.
+                .instantTooltip(WorkHistoryDay.exact(date, now: context.date, calendar: .work,
+                                                     withAge: minutely || !Calendar.work.isDate(date, inSameDayAs: context.date)))
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
     }
 }
 
@@ -853,16 +1184,18 @@ private struct WorkInspectorMarkdownHeight: PreferenceKey {
 struct WorkInspectorPath: View {
     let value: String
     let root: String?
+    /// The words it shows; nil shows the path as it is.
+    var title: String?
     @State private var resolved: WorkInspectorResolvedPath?
     private var request: String { (root ?? "") + "\n" + value }
 
     var body: some View {
         Group {
             if let resolved, resolved.request == request {
-                PathLabel(path: resolved.path, showIcons: false, line: resolved.line, title: value)
+                PathLabel(path: resolved.path, showIcons: false, line: resolved.line, title: title ?? value)
                     .accessibilityIdentifier("work.detail.path.\(value)")
             } else {
-                Text(verbatim: value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: title ?? value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
         }
         .task(id: request) {

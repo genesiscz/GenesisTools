@@ -2,6 +2,7 @@
  * One formatter per method of `workApi`. The table is typed by the results, so a method without a formatter does not
  * compile. A table shape gives md, json-compact and toon with no more code.
  */
+import { PATH_KINDS } from "@genesiscz/utils/app-links/path-links";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
@@ -505,6 +506,15 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             text: (d) => [`${d.count} ${d.count === 1 ? "item" : "items"}`],
         }),
         projects: defineFormatter<string[]>({ text: (projects) => projects }),
+        openers: defineFormatter<WorkResults["openers"]>({
+            text: (data) => [
+                ...PATH_KINDS.map((kind) => `${kind}: ${data.defaults[kind]}`),
+                ...data.openers.map(
+                    (opener) =>
+                        `${opener.id}  ${opener.label}  opens ${opener.opens.join(", ")}  ${opener.off !== undefined ? `off: ${opener.off}` : (opener.open ?? "no link")}`
+                ),
+            ],
+        }),
         changes: defineFormatter<ChangesResult>({
             text: (d) =>
                 d.changes.length === 0

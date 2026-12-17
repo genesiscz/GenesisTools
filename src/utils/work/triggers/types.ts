@@ -175,9 +175,13 @@ export const MACHINE_SETTING_PATHS = [
     "reminders.due.hour",
     "reminders.wait.enabled",
     "reminders.wait.afterDays",
+    "links.paths.note",
+    "links.paths.code",
+    "links.paths.folder",
+    "links.paths.file",
 ] as const;
 export type MachineSettingPath = (typeof MACHINE_SETTING_PATHS)[number];
-/** A switch, a number of minutes, hours or days, or the battery mode; the machine file's shape checks which. */
+/** A switch, a number of minutes, hours or days, the battery mode or an opener's id; the machine file's shape checks which. */
 export type MachineSettingValue = boolean | number | string;
 
 /** One reminder a run told, or that a dry run would tell. */

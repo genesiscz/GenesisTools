@@ -1,0 +1,334 @@
+{
+    "v": 1,
+    "cases": [
+        {
+            "name": "nothing saved",
+            "doc": null,
+            "time": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "labelFill": "soft",
+            "historyTime": "dayTime",
+            "stateDays": {
+                "active": 3,
+                "fixed": 7,
+                "reopened": 2
+            }
+        },
+        {
+            "name": "an empty document",
+            "doc": {},
+            "time": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "labelFill": "soft",
+            "historyTime": "dayTime",
+            "stateDays": {
+                "active": 3,
+                "fixed": 7,
+                "reopened": 2
+            }
+        },
+        {
+            "name": "not a document",
+            "doc": "broken",
+            "time": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "labelFill": "soft",
+            "historyTime": "dayTime",
+            "stateDays": {
+                "active": 3,
+                "fixed": 7,
+                "reopened": 2
+            }
+        },
+        {
+            "name": "the flat settings of an older build",
+            "doc": {
+                "time": {
+                    "tones": false
+                },
+                "activityTime": "time"
+            },
+            "time": {
+                "text": "auto",
+                "tones": false,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "labelFill": "soft",
+            "historyTime": "time",
+            "stateDays": {
+                "active": 3,
+                "fixed": 7,
+                "reopened": 2
+            }
+        },
+        {
+            "name": "every key the native screen follows",
+            "doc": {
+                "v": 1,
+                "global": {
+                    "time": {
+                        "text": "relative",
+                        "tones": true,
+                        "soonDays": 5,
+                        "staleDays": 7
+                    },
+                    "labels": {
+                        "fill": "solid"
+                    },
+                    "activityTime": "relative",
+                    "staleDays": {
+                        "active": 4,
+                        "fixed": 9,
+                        "reopened": 1
+                    }
+                },
+                "projects": {}
+            },
+            "time": {
+                "text": "relative",
+                "tones": true,
+                "soonDays": 5,
+                "staleDays": 7
+            },
+            "labelFill": "solid",
+            "historyTime": "relative",
+            "stateDays": {
+                "active": 4,
+                "fixed": 9,
+                "reopened": 1
+            }
+        },
+        {
+            "name": "values the web refuses fall back one by one",
+            "doc": {
+                "v": 1,
+                "global": {
+                    "time": {
+                        "text": "sideways",
+                        "tones": "yes",
+                        "soonDays": 0,
+                        "staleDays": 2.5
+                    },
+                    "labels": "solid",
+                    "activityTime": 3,
+                    "staleDays": {
+                        "active": 400,
+                        "fixed": "7",
+                        "reopened": 3
+                    }
+                }
+            },
+            "time": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "labelFill": "soft",
+            "historyTime": "dayTime",
+            "stateDays": {
+                "active": 3,
+                "fixed": 7,
+                "reopened": 3
+            }
+        },
+        {
+            "name": "numbers and switches of the wrong type",
+            "doc": {
+                "global": {
+                    "time": {
+                        "text": "absolute",
+                        "tones": 0,
+                        "soonDays": "5",
+                        "staleDays": 366
+                    },
+                    "labels": {
+                        "fill": null
+                    }
+                }
+            },
+            "time": {
+                "text": "absolute",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "labelFill": "soft",
+            "historyTime": "dayTime",
+            "stateDays": {
+                "active": 3,
+                "fixed": 7,
+                "reopened": 2
+            }
+        },
+        {
+            "name": "keys that are null",
+            "doc": {
+                "global": {
+                    "time": null,
+                    "labels": {},
+                    "staleDays": null,
+                    "activityTime": null
+                }
+            },
+            "time": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "labelFill": "soft",
+            "historyTime": "dayTime",
+            "stateDays": {
+                "active": 3,
+                "fixed": 7,
+                "reopened": 2
+            }
+        },
+        {
+            "name": "a project's own settings over the global ones (atlas-web)",
+            "doc": {
+                "v": 1,
+                "global": {
+                    "time": {
+                        "tones": false,
+                        "soonDays": 2
+                    },
+                    "labels": {
+                        "fill": "outline"
+                    }
+                },
+                "projects": {
+                    "atlas-web": {
+                        "activityTime": "time"
+                    },
+                    "beacon": {
+                        "time": {
+                            "soonDays": 9
+                        },
+                        "labels": "plain",
+                        "staleDays": {
+                            "active": 1
+                        }
+                    },
+                    "nobody": "broken"
+                }
+            },
+            "project": "atlas-web",
+            "time": {
+                "text": "auto",
+                "tones": false,
+                "soonDays": 2,
+                "staleDays": 14
+            },
+            "labelFill": "outline",
+            "historyTime": "time",
+            "stateDays": {
+                "active": 3,
+                "fixed": 7,
+                "reopened": 2
+            }
+        },
+        {
+            "name": "a project's own settings over the global ones (beacon)",
+            "doc": {
+                "v": 1,
+                "global": {
+                    "time": {
+                        "tones": false,
+                        "soonDays": 2
+                    },
+                    "labels": {
+                        "fill": "outline"
+                    }
+                },
+                "projects": {
+                    "atlas-web": {
+                        "activityTime": "time"
+                    },
+                    "beacon": {
+                        "time": {
+                            "soonDays": 9
+                        },
+                        "labels": "plain",
+                        "staleDays": {
+                            "active": 1
+                        }
+                    },
+                    "nobody": "broken"
+                }
+            },
+            "project": "beacon",
+            "time": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 9,
+                "staleDays": 14
+            },
+            "labelFill": "soft",
+            "historyTime": "dayTime",
+            "stateDays": {
+                "active": 1,
+                "fixed": 7,
+                "reopened": 2
+            }
+        },
+        {
+            "name": "a project's own settings over the global ones (nobody)",
+            "doc": {
+                "v": 1,
+                "global": {
+                    "time": {
+                        "tones": false,
+                        "soonDays": 2
+                    },
+                    "labels": {
+                        "fill": "outline"
+                    }
+                },
+                "projects": {
+                    "atlas-web": {
+                        "activityTime": "time"
+                    },
+                    "beacon": {
+                        "time": {
+                            "soonDays": 9
+                        },
+                        "labels": "plain",
+                        "staleDays": {
+                            "active": 1
+                        }
+                    },
+                    "nobody": "broken"
+                }
+            },
+            "project": "nobody",
+            "time": {
+                "text": "auto",
+                "tones": false,
+                "soonDays": 2,
+                "staleDays": 14
+            },
+            "labelFill": "outline",
+            "historyTime": "dayTime",
+            "stateDays": {
+                "active": 3,
+                "fixed": 7,
+                "reopened": 2
+            }
+        }
+    ]
+}

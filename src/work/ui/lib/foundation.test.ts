@@ -7,7 +7,9 @@ import {
     readSettingsFile,
 } from "@app/work/ui/features/settings/settings-file";
 import { createUiDocStore } from "@app/work/ui/features/views/ui-doc";
+import { buildTables, TABLE_FILES, tablePath } from "@app/work/ui/lib/__fixtures__/make";
 import { callWorkLoose } from "@app/work/ui/lib/api";
+import { backendTarget, type PathChoices, pathLinkView } from "@app/work/ui/lib/backend-links";
 import { currentCommands, registerCommands, runCommand } from "@app/work/ui/lib/commands";
 import { onCreateRequest, openCreate } from "@app/work/ui/lib/create";
 import {
@@ -57,6 +59,7 @@ import {
     LOCAL_DOC_KEY,
     parseSettings,
     parseSettingsDoc,
+    patchDoc,
     type SettingsStorage,
     settingsFor,
     type WebSettings,
@@ -65,6 +68,7 @@ import {
 } from "@app/work/ui/lib/settings";
 import { TIME_DEFAULTS, type TimeKind, timeMark, timeText, timeTip, timeVerdict } from "@app/work/ui/lib/time-tone";
 import { createUndoStack, type UndoEntry, type UndoNotifier } from "@app/work/ui/lib/undo";
+import type { PathLinkFacts } from "@genesiscz/utils/app-links/path-links";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
 import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
@@ -236,6 +240,25 @@ describe("settings on the server", () => {
         expect(settingsFor(store.get().doc, "infra").density).toBe("comfortable");
     });
 
+    test("a change made while the server's settings are read goes on top of them, and its write sends it", async () => {
+        const server: FakeServer = {
+            hasMethods: true,
+            rev: 4,
+            calls: [],
+            value: { v: 1, global: { detailChildren: { levels: 2, closed: true } }, projects: {} },
+        };
+        globalThis.fetch = fakeFetch(server);
+        const store = createWorkSettingsStore({ call: (m, p) => callWorkLoose(m, p), storage: memoryStorage() });
+        const started = store.start();
+        const wrote = store.update({ detailChildren: { levels: 3, closed: true } }, "global");
+        await started;
+        expect(store.get().doc.global.detailChildren.levels).toBe(3);
+        await wrote;
+        expect(server.calls).toEqual(["uiGet", "uiSet"]);
+        const saved = server.value as { global: { detailChildren: { levels: number } } };
+        expect(saved.global.detailChildren.levels).toBe(3);
+    });
+
     test("a server value wins over the browser's at start", async () => {
         const server: FakeServer = {
             hasMethods: true,
@@ -247,6 +270,23 @@ describe("settings on the server", () => {
         const store = createWorkSettingsStore({ call: (m, p) => callWorkLoose(m, p), storage: memoryStorage() });
         await store.start();
         expect(store.get().doc.global.detailPlacement).toBe("page");
+    });
+});
+
+describe("a change of one field of a nested setting", () => {
+    test("the function form lands on the document it meets, so another tab's sibling field stays", () => {
+        const doc = parseSettingsDoc({ v: 1, global: { detailChildren: { levels: 2, closed: true } }, projects: {} });
+        // Another tab hid the closed items; this one picks three levels from the settings it read before that.
+        const newer = patchDoc(doc, { detailChildren: { levels: 2, closed: false } }, "global");
+        const mine = patchDoc(newer, (now) => ({ detailChildren: { ...now.detailChildren, levels: 3 } }), "global");
+        expect(mine.global.detailChildren).toEqual({ levels: 3, closed: false });
+        const project = patchDoc(
+            doc,
+            (now) => ({ detailChildren: { ...now.detailChildren, levels: 1 } }),
+            "project",
+            "atlas"
+        );
+        expect(settingsFor(project, "atlas").detailChildren).toEqual({ levels: 1, closed: true });
     });
 });
 
@@ -853,6 +893,17 @@ describe("labels", () => {
     });
 });
 
+describe("the tables the native screen is checked against", () => {
+    test("each table under __fixtures__ is what the web's code answers now (after a change, run make.ts)", async () => {
+        const tables = buildTables();
+
+        for (const name of Object.keys(TABLE_FILES) as (keyof typeof TABLE_FILES)[]) {
+            const saved = SafeJSON.parse(await Bun.file(tablePath(name)).text(), { strict: true });
+            expect({ name, table: saved }).toEqual({ name, table: tables[name] });
+        }
+    });
+});
+
 describe("drafts", () => {
     function memoryDrafts(): DraftStorage & { data: Map<string, string> } {
         const data = new Map<string, string>();
@@ -914,5 +965,129 @@ describe("drafts", () => {
         keepForm("handoff:w_atlas01", starts, starts, store);
         expect(readKeptForm("handoff:w_atlas01", starts, false, store).kept).toBeUndefined();
         expect(store.data.size).toBe(0);
+    });
+});
+
+describe("links from stored data (BackendLink)", () => {
+    const facts: PathLinkFacts = {
+        home: "/Users/alice",
+        openers: [
+            {
+                id: "genesis-md",
+                label: "Genesis Markdown",
+                opens: ["note", "code"],
+                open: "genesis-md://open?path={path}",
+                openAtLine: "genesis-md://open?path={path}&range={line}",
+            },
+            {
+                id: "cursor",
+                label: "Cursor",
+                opens: ["note", "code", "folder"],
+                open: "cursor://file{path}",
+                openAtLine: "cursor://file{path}:{line}",
+            },
+            {
+                id: "vscode",
+                label: "VS Code",
+                opens: ["note", "code", "folder"],
+                open: "vscode://file{path}",
+                openAtLine: "vscode://file{path}:{line}",
+            },
+            {
+                id: "finder",
+                label: "Finder",
+                opens: ["note", "code", "folder", "file"],
+                open: "https://links.example.test/finder/reveal?target={path}",
+            },
+            { id: "none", label: "No link", opens: ["note", "code", "folder", "file"] },
+        ],
+        defaults: { note: "genesis-md", code: "cursor", folder: "finder", file: "finder" },
+    };
+    const own = parseSettings({}).links.paths;
+
+    test("a stored target is a web address, a route of the dashboard, a path, or nothing to link", () => {
+        expect(backendTarget("https://example.com/a.md#L3")).toEqual({
+            kind: "web",
+            href: "https://example.com/a.md#L3",
+        });
+        expect(backendTarget("/item/w_ab12cd34")).toEqual({ kind: "app", href: "/item/w_ab12cd34" });
+        expect(backendTarget("/all?about=dana").kind).toBe("app");
+        // The link of the owner's report: the dashboard opened it as a page of its own.
+        expect(backendTarget("/Users/alice/Notes/TestFirst.md#L70")).toEqual({
+            kind: "path",
+            path: "/Users/alice/Notes/TestFirst.md",
+            line: 70,
+        });
+        expect(backendTarget("~/Notes/a.md")).toEqual({ kind: "path", path: "~/Notes/a.md" });
+        expect(backendTarget("src/a.ts:3").kind).toBe("none");
+        expect(backendTarget("src/a.ts:3", { relative: true })).toEqual({ kind: "path", path: "src/a.ts", line: 3 });
+        // A bare word (a commit, a name) is no path, wherever it stands.
+        expect(backendTarget("0123abcd", { relative: true }).kind).toBe("none");
+        expect(backendTarget("  ").kind).toBe("none");
+    });
+
+    test("a path opens in the person's own choice, else in the server's; a choice that cannot open the kind gives way", () => {
+        expect(pathLinkView({ path: "/Users/alice/Notes/Plan.md", line: 70 }, { facts, own })).toEqual({
+            path: "/Users/alice/Notes/Plan.md",
+            line: 70,
+            kind: "note",
+            href: "genesis-md://open?path=/Users/alice/Notes/Plan.md&range=70",
+            note: "Opens in Genesis Markdown",
+        });
+        expect(pathLinkView({ path: "src/a.ts", line: 3 }, { facts, own, root: "/repo" }).href).toBe(
+            "cursor://file/repo/src/a.ts:3"
+        );
+        expect(pathLinkView({ path: "~/Notes/a.md" }, { facts, own }).path).toBe("/Users/alice/Notes/a.md");
+        const mine: PathChoices = { ...own, code: "vscode", folder: "genesis-md" };
+        expect(pathLinkView({ path: "/repo/src/a.ts" }, { facts, own: mine }).href).toBe("vscode://file/repo/src/a.ts");
+        // Genesis Markdown shows no folder, so the folder keeps the server's Finder.
+        expect(pathLinkView({ path: "/repo/src" }, { facts, own: mine })).toMatchObject({
+            kind: "folder",
+            href: "https://links.example.test/finder/reveal?target=/repo/src",
+        });
+        expect(parseSettings({ links: { paths: { code: "vscode", note: "emacs" } } }).links.paths).toEqual({
+            note: "default",
+            code: "vscode",
+            folder: "default",
+            file: "default",
+        });
+    });
+
+    test("a path that nothing opens takes no link and says why", () => {
+        const off = pathLinkView({ path: "/repo/a.md" }, { facts, own: { ...own, note: "none" } });
+        expect(off.href).toBeUndefined();
+        expect(off.note).toBe("No link: links to notes are off in the settings.");
+        const noFinder: PathLinkFacts = {
+            ...facts,
+            openers: facts.openers.map((opener) =>
+                opener.id === "finder" ? { ...opener, open: undefined, off: "needs the browser extension" } : opener
+            ),
+        };
+        expect(pathLinkView({ path: "/repo/shots/a.png" }, { facts: noFinder, own })).toMatchObject({
+            kind: "file",
+            note: "No link: Finder opens nothing here: needs the browser extension.",
+        });
+        expect(pathLinkView({ path: "src/a.ts" }, { facts, own }).note).toBe(
+            "No link: the path starts at a checkout that this item does not name."
+        );
+        expect(pathLinkView({ path: "/repo/a.md" }, { own }).href).toBeUndefined();
+        expect(pathLinkView({ path: "/repo/a.md" }, { own, failed: "the service is down" }).note).toBe(
+            "No link: the apps that open a path on this Mac could not be read (the service is down)."
+        );
+    });
+
+    test("a chosen opener that is off on this Mac gives way to the server's, so the link still opens", () => {
+        const noVscode: PathLinkFacts = {
+            ...facts,
+            openers: facts.openers.map((opener) =>
+                opener.id === "vscode" ? { ...opener, off: "VS Code is not installed" } : opener
+            ),
+        };
+        expect(
+            pathLinkView({ path: "/repo/src/a.ts" }, { facts: noVscode, own: { ...own, code: "vscode" } })
+        ).toMatchObject({
+            href: "cursor://file/repo/src/a.ts",
+            note: "Opens in Cursor",
+        });
     });
 });

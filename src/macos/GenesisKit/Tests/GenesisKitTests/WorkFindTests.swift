@@ -188,8 +188,8 @@ final class WorkFindTests: XCTestCase {
         XCTAssertEqual(fields["userSees"], "Text becomes blurred")
         XCTAssertEqual(fields["production"], "true")
         XCTAssertEqual(fields["cost"], "4")
-        XCTAssertEqual(fields["optional"], "null")
-        XCTAssertEqual(fields["measured"], #"{"height":80,"width":120}"#)
+        XCTAssertEqual(fields["optional"], "")
+        XCTAssertEqual(fields["measured"], "Height: 80, Width: 120")
         XCTAssertNil(fields["remind"], "reminders have their own section")
         XCTAssertEqual(detail.item.reminders, [WorkReminder(at: "2026-12-01T09:00:00Z", label: "Check again")])
         XCTAssertEqual(detail.members?.map(\.ref), ["w_child0001"])
@@ -986,5 +986,44 @@ extension WorkFindTests {
         for expected in ["Blocked", "Snoozed until Dec 15"] {
             XCTAssertTrue(drawn.contains(expected), "missing \(expected) in:\n\(drawn)")
         }
+    }
+}
+
+@MainActor
+extension WorkFindTests {
+    /// The worker facet: the find bar names the worker by its session's title, beside a clear control; a filter with
+    /// no worker has no facet.
+    func testTheFindBarShowsTheWorkerFacetByName() throws {
+        let sessions = [WorkSessionValue(sessionId: "a1b2c3d4-1111-4222-8333-444455556666", harness: "claude-code",
+                                         harnessLabel: "Claude Code", title: "Tidy the parser", items: 1)]
+        func drawn(_ worker: String?) throws -> String {
+            var filter = WorkFilter.default
+            filter.worker = worker
+            let bar = WorkFindBar(filter: Binding(get: { filter }, set: { filter = $0 }), matchedCount: 1, totalCount: 9,
+                                  sessions: sessions, onClear: {}, onSubmit: {})
+                .frame(width: 740, alignment: .topLeading)
+                .background(Color.black)
+                .environment(\.colorScheme, .dark)
+            let (window, host) = HostedShot.host(bar, size: CGSize(width: 740, height: 160))
+            defer { window.close() }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(HostedShot.bitmap(host))
+            if let folder = ProcessInfo.processInfo.environment["WORK_SHOTS"] {
+                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("work-findbar-worker-\(worker == nil ? "none" : "set").png"))
+            }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            try recognizeText(in: try XCTUnwrap(bitmap.cgImage), with: request)
+            return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        }
+        let shown = try drawn("claude-code a1b2c3d4")
+        XCTAssertTrue(shown.contains("Worker"), "the facet names what it filters by:\n\(shown)")
+        XCTAssertTrue(shown.contains("Tidy the parser"), "the worker reads by its session's title:\n\(shown)")
+        XCTAssertFalse(shown.contains("claude-code"), "never by the store's label:\n\(shown)")
+        let none = try drawn(nil)
+        XCTAssertFalse(none.contains("Tidy the parser"), "no worker, no facet:\n\(none)")
     }
 }

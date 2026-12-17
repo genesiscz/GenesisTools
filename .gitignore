@@ -266,3 +266,6 @@ test-worker-log.jsonl
 
 # Scenario evaluation transcripts and immutable run records
 .evals/
+
+# Watchman writes a cookie file into a watched root for a moment; it is never ours to commit.
+.watchman-cookie-*

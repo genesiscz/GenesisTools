@@ -4,6 +4,7 @@
  * put that value back. A comment shows its mentions as links, and your own ones take Edit and Delete.
  */
 import { InlineError, retryOf } from "@app/work/ui/components/Failure";
+import { PairedWords } from "@app/work/ui/components/PairingLink";
 import { usePeople, useSessions } from "@app/work/ui/components/pickers/data";
 import { WorkerFaceView } from "@app/work/ui/components/WorkerName";
 import { faceTooltip, faceWords, type WorkerFace, workerFace } from "@app/work/ui/components/worker-face";
@@ -14,6 +15,7 @@ import { CommentComposer, type CommentComposerHandle } from "@app/work/ui/featur
 import { closeNotesOf, metaWithoutNote } from "@app/work/ui/features/comments/close-notes";
 import { activityDay, activityMoment } from "@app/work/ui/lib/dates";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
+import { knownPairing } from "@app/work/ui/lib/pairing";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQueries } from "@tanstack/react-query";
@@ -22,7 +24,7 @@ import { Button } from "@ui/vitrinka/atoms/button";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { revealText, useEditAnswer, withEditor } from "./edit-place";
 import { CopyLineLink, lineLink, logAnchor, useLineAnchor } from "./LineLink";
-import { actorLabel, type ChangeLine, changeLine, type TextDiff, valuesBefore } from "./model";
+import { actorLabel, type ChangeLine, changeLine, oneRowPerAction, type TextDiff, valuesBefore } from "./model";
 import { Hint } from "./parts";
 
 const MINUTE_MS = 60_000;
@@ -255,9 +257,11 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
     // titleKey stands for the titles map, which is new on every render.
     // A person or a session in a line reads by its name, never by its whole id (V-05).
     const names = useCallback((who: string) => workerWords(who, sessions.data), [sessions.data]);
+    // One row for one action: the move a claim or a give-back wrote beside it joins its row, as on the native History.
+    const log = useMemo(() => oneRowPerAction(data.log), [data.log]);
     const lines = useMemo(
-        () => data.log.map((change) => changeLine(change, { titles, names, before: before.get(change.seq) })),
-        [data.log, before, titleKey, names]
+        () => log.map((change) => changeLine(change, { titles, names, before: before.get(change.seq) })),
+        [log, before, titleKey, names]
     );
     // The note of a close (a proof, the reason of a drop or a reopen) reads as a comment: under Comments too, by a setting.
     const notes = useMemo(() => closeNotesOf(data.log), [data.log]);
@@ -268,6 +272,7 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
     const lastOwn = [...commentById.values()].filter((entry) => entry.own && entry.deleted !== true).at(-1);
     const itemRef = data.item.id;
     const project = data.item.project;
+    const pairings = data.pairings;
     const events = useMemo<TimelineEvent[]>(
         () =>
             shown.map((line) => {
@@ -324,6 +329,10 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
                     // session or the owner), and a copy control for the whole session id (w_rzfsqo8k).
                     actorView: <WorkerFaceView face={face} link={face.kind !== "name"} copy />,
                     title: said?.deleted === true ? "deleted a comment" : line.title,
+                    // A pairing line links its outside item, by the name and the address the item's read gives it.
+                    ...(line.pairing !== undefined
+                        ? { titleView: <PairedWords pairing={knownPairing(line.pairing, pairings)} /> }
+                        : {}),
                     // The marker carries the line's anchor: the feed has no slot for an id on the row (M2-24).
                     icon: (
                         <span
@@ -341,7 +350,20 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
                     quiet: line.own,
                 };
             }),
-        [shown, itemRef, project, commentById, notes, people, editing, onOpenItem, links, sessions.data, stamps]
+        [
+            shown,
+            itemRef,
+            project,
+            commentById,
+            notes,
+            people,
+            editing,
+            onOpenItem,
+            links,
+            sessions.data,
+            stamps,
+            pairings,
+        ]
     );
 
     useLineAnchor(events.length);

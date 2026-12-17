@@ -1,15 +1,35 @@
 import { describe, expect, test } from "bun:test";
-import { faceTooltip, faceWords, personRows, pickerNames, workerFace } from "@app/work/ui/components/worker-face";
+import {
+    faceTooltip,
+    faceWords,
+    harnessName,
+    personRows,
+    pickerNames,
+    workerFace,
+} from "@app/work/ui/components/worker-face";
 import { workerWords } from "@app/work/ui/components/worker-words";
+import { WORKER_FACES_PATH, workerFaceText } from "@app/work/ui/lib/__fixtures__/make-worker-faces";
 import { activityMoment } from "@app/work/ui/lib/dates";
 import { parseSettings } from "@app/work/ui/lib/settings";
 import { gripReach } from "@genesiscz/utils/ui/components/reading-column";
 import { dropWords } from "@genesiscz/utils/ui/vitrinka/core/drag";
 import type { Change } from "@genesiscz/utils/work/model/change";
 import type { Actor, ItemId, Reference } from "@genesiscz/utils/work/model/item";
+import { OPEN_STATES } from "@genesiscz/utils/work/model/vocab";
 import { Timeline } from "@ui/arc/timeline/timeline";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import {
+    belowWords,
+    childFindOf,
+    childTree,
+    levelChoice,
+    levelChoices,
+    levelsBelow,
+    siblingRefs,
+    type TreeNode,
+    withChildFind,
+} from "./children-model";
 import {
     actorLabel,
     addTags,
@@ -21,9 +41,11 @@ import {
     dialogReadingMax,
     drawerBounds,
     drawerWidth,
+    feedRowPerAction,
     fieldRows,
     groupRefs,
     middleSplit,
+    oneRowPerAction,
     parseHours,
     pointerView,
     progressOf,
@@ -124,7 +146,8 @@ describe("item detail model", () => {
             model: null,
         };
         expect(workerWords(stamp, [])).toBe("Fix the login (3f4e9da4)");
-        expect(workerWords({ ...stamp, sessionTitle: null }, [])).toBe("claude-code 3f4e9da4");
+        // No title and no read: the harness by the name a person says, never the store's word.
+        expect(workerWords({ ...stamp, sessionTitle: null }, [])).toBe("Claude Code 3f4e9da4");
         expect(workerWords("Owner · web", [])).toBe("Owner · web");
     });
 
@@ -244,6 +267,58 @@ describe("item detail model", () => {
         expect(childTypes("epic")).not.toContain("epic");
         expect(childTypes("task")[0]).toBe("task");
         expect(childTypes("task")).toContain("epic");
+    });
+});
+
+describe("one row for one action (the native History reads the same rule)", () => {
+    const agent: Actor = {
+        ...owner,
+        kind: "agent",
+        harness: "claude-code",
+        sessionId: "5e55a0b1-1111-4111-8111-111111111111",
+    };
+    const by = (entry: Change, actor: Actor = agent): Change => ({ ...entry, actor });
+
+    test("a claim and the move it wrote read as one row; a move at another moment keeps its own", () => {
+        const log = [
+            by(change("created", { type: "bug", state: "open" }, 1)),
+            by(change("claimed", {}, 2)),
+            by(change("moved", { from: "open", to: "active" }, 3)),
+            by({ ...change("moved", { from: "open", to: "active" }, 5), ts: "2026-12-08T09:00:00.000Z" }),
+        ];
+        const rows = oneRowPerAction(log);
+        expect(rows.map((entry) => entry.seq)).toEqual([1, 2, 5]);
+        expect(rows.map((entry) => changeLine(entry).title)).toEqual(["created it as bug", "claimed it", "claimed it"]);
+    });
+
+    test("a give-back joins its move; a claim by one and a move by another stay two rows", () => {
+        const given = [by(change("released", {}, 7)), by(change("moved", { from: "active", to: "open" }, 8))];
+        expect(oneRowPerAction(given).map((entry) => changeLine(entry).title)).toEqual(["released it"]);
+        const two = [by(change("claimed", {}, 9)), by(change("moved", { from: "open", to: "active" }, 10), owner)];
+        expect(oneRowPerAction(two).map((entry) => entry.seq)).toEqual([9, 10]);
+    });
+
+    test("the changes feed of the activity page joins the same pair", () => {
+        const row = (seq: number, kind: string, data: unknown) => ({
+            seq,
+            ts: "2026-12-07T12:00:00.000Z",
+            item: "w_a",
+            project: "Proj",
+            kind,
+            actor: "Fix the export",
+            surface: "claude-code",
+            session: agent.sessionId ?? undefined,
+            summary: "",
+            data,
+        });
+        const feed = [row(12, "moved", { from: "open", to: "active" }), row(11, "claimed", {})];
+        expect(feedRowPerAction(feed).map((entry) => entry.seq)).toEqual([11]);
+    });
+});
+
+describe("the native session face (worker-faces.json, native P2)", () => {
+    test("the table the native Work screen checks its session names against is what workerFace answers today", async () => {
+        expect(await Bun.file(WORKER_FACES_PATH).text()).toBe(workerFaceText());
     });
 });
 
@@ -518,8 +593,13 @@ describe("detail layout helpers", () => {
         expect(faceWords(face)).toBe("Claude Code 3f4e9da4");
         expect(faceTooltip(face).split("\n")[0]).toBe("Claude Code");
         expect(faceTooltip(face).split("\n")[1]).toBe(`Session ${rows[0].sessionId}`);
-        // Nothing is known of it: the store's words, the harness still first.
-        expect(workerFace("claude-code 3f4e9da4", null).text).toBe("claude-code 3f4e9da4");
+        // No read knows it yet: the harness by its name all the same, and the label keeps the store's word (F3).
+        expect(workerFace("claude-code 3f4e9da4", null).text).toBe("Claude Code 3f4e9da4");
+        expect(workerFace("claude-code 3f4e9da4", null).label).toBe("claude-code 3f4e9da4");
+        expect(harnessName("codex")).toBe("Codex");
+        expect(harnessName("claude")).toBe("Claude Code");
+        // A word no driver claims stays the store's word.
+        expect(workerFace("other-agent 3f4e9da4", null).text).toBe("other-agent 3f4e9da4");
         expect(faceTooltip(workerFace({ ...rows[0], kind: "agent", sessionTitle: "Fix the login" }, rows))).toMatch(
             /^Fix the login\nSession 3f4e9da4-.*\nClaude Code/
         );
@@ -568,5 +648,169 @@ describe("detail layout helpers", () => {
         expect(bad.detailAside).toEqual({});
         expect(parseSettings({}).detailAside).toEqual({});
         expect(parseSettings({}).activityTime).toBe("dayTime");
+    });
+});
+
+describe("the tree under an item's Children heading", () => {
+    /**
+     * A node by its path from the item ("epic>a>a1"), with its state and the states of what hangs below it, counted
+     * as the store's rollup counts them (`total`, `open` and one count per state).
+     */
+    const at = ({
+        path,
+        title,
+        state = "open",
+        below = {},
+        via = "parent",
+    }: {
+        path: string;
+        title: string;
+        state?: TreeNode["state"];
+        below?: Partial<Record<TreeNode["state"], number>>;
+        via?: TreeNode["via"];
+    }): TreeNode => {
+        const refs = path.split(">");
+        const open = OPEN_STATES.reduce((sum, name) => sum + (below[name] ?? 0), 0);
+        const total = Object.values(below).reduce((sum, n) => sum + (n ?? 0), 0);
+
+        return {
+            key: path,
+            ref: refs.at(-1) ?? path,
+            title,
+            state,
+            depth: refs.length - 1,
+            above: refs.at(-2) ?? null,
+            via: refs.length === 1 ? "root" : via,
+            rollup: { total, open, states: below },
+        };
+    };
+    const nodes: TreeNode[] = [
+        at({ path: "epic", title: "Probe epic", below: { open: 4, done: 2, dropped: 1 } }),
+        at({ path: "epic>a", title: "Alpha", below: { open: 2, done: 1 } }),
+        // A closed row with an open item below it.
+        at({ path: "epic>a>a1", title: "Alpha one", state: "done", below: { open: 1 } }),
+        at({ path: "epic>a>a1>x", title: "Deep leaf" }),
+        at({ path: "epic>a>a2", title: "Alpha two" }),
+        at({ path: "epic>b", title: "Beta", state: "done" }),
+        at({ path: "epic>c", title: "Gamma", below: { dropped: 1 } }),
+        at({ path: "epic>c>c1", title: "Gamma one", state: "dropped" }),
+    ];
+    const ask = { levels: 2, closed: true, find: "", opened: {} } as const;
+    /** The shown rows as lines: two spaces per level, then the ref. */
+    const lines = (rows: ReturnType<typeof childTree>["rows"]): string[] =>
+        rows.flatMap((row) => [`${"  ".repeat(row.level - 1)}${row.ref}`, ...lines(row.rows)]);
+
+    test("the asked levels show open, and a row that a hand opened or folded wins over them", () => {
+        expect(levelsBelow(nodes)).toBe(3);
+        expect(lines(childTree(nodes, ask).rows)).toEqual(["a", "  a1", "  a2", "b", "c", "  c1"]);
+        expect(lines(childTree(nodes, { ...ask, levels: 1 }).rows)).toEqual(["a", "b", "c"]);
+        expect(lines(childTree(nodes, { ...ask, levels: "all" }).rows)).toEqual([
+            "a",
+            "  a1",
+            "    x",
+            "  a2",
+            "b",
+            "c",
+            "  c1",
+        ]);
+        expect(lines(childTree(nodes, { ...ask, levels: 1, opened: { "epic>a": true } }).rows)).toEqual([
+            "a",
+            "  a1",
+            "  a2",
+            "b",
+            "c",
+        ]);
+        expect(lines(childTree(nodes, { ...ask, levels: "all", opened: { "epic>a": false } }).rows)).toEqual([
+            "a",
+            "b",
+            "c",
+            "  c1",
+        ]);
+    });
+
+    test("a folded row still says how many rows hang under it and how far they are", () => {
+        const [alpha, beta] = childTree(nodes, { ...ask, levels: 1 }).rows;
+        expect({ below: alpha.below, open: alpha.open, rows: alpha.rows.length }).toEqual({
+            below: 2,
+            open: false,
+            rows: 0,
+        });
+        expect(alpha.progress).toEqual({ closed: 1, done: 1, total: 3, share: 1 / 3 });
+        expect({ below: beta.below, progress: beta.progress }).toEqual({ below: 0, progress: null });
+    });
+
+    test("Open only takes the closed rows out, but a closed row stays while something open hangs below it", () => {
+        const tree = childTree(nodes, { ...ask, levels: "all", closed: false });
+        expect(lines(tree.rows)).toEqual(["a", "  a1", "    x", "  a2", "c"]);
+        expect(tree.hiddenClosed).toBe(2);
+        // Gamma lost its only row, so it has nothing to open.
+        expect(tree.rows.at(-1)).toMatchObject({ ref: "c", below: 0, open: false });
+    });
+
+    test("a find keeps the found rows of every level with the rows above them, and marks those as the way only", () => {
+        const deep = childTree(nodes, { ...ask, levels: 1, find: " deep " });
+        expect(lines(deep.rows)).toEqual(["a", "  a1", "    x"]);
+        expect(deep.found).toBe(1);
+        expect(deep.rows[0].path).toBe(true);
+        expect(deep.rows[0].rows[0].rows[0].path).toBe(false);
+        // Every word must be there, in the title or the ref, in any case.
+        expect(lines(childTree(nodes, { ...ask, find: "ALPHA a2" }).rows)).toEqual(["a", "  a2"]);
+        const none = childTree(nodes, { ...ask, find: "nothing" });
+        expect({ rows: none.rows, found: none.found }).toEqual({ rows: [], found: 0 });
+        expect(childTree(nodes, ask).found).toBeNull();
+    });
+
+    test("the level choices follow the depth of the tree, and a saved number that reaches the last level is All", () => {
+        expect(levelChoices(1)).toEqual([]);
+        expect(levelChoices(2)).toEqual([1, "all"]);
+        expect(levelChoices(3)).toEqual([1, 2, "all"]);
+        expect(levelChoices(6)).toEqual([1, 2, 3, "all"]);
+        expect(levelChoice(2, 3)).toBe(2);
+        expect(levelChoice(2, 2)).toBe("all");
+        expect(levelChoice("all", 5)).toBe("all");
+        expect(parseSettings({}).detailChildren).toEqual({ levels: 2, closed: true });
+        expect(parseSettings({ detailChildren: { levels: 9, closed: false } }).detailChildren).toEqual({
+            levels: 2,
+            closed: false,
+        });
+        expect(parseSettings({ detailChildren: { levels: "all" } }).detailChildren.levels).toBe("all");
+    });
+
+    test("the line beside the bar names the levels its count covers, and what closed means", () => {
+        expect(belowWords({ closed: 7, done: 7, total: 46, share: 7 / 46 }, 3)).toBe("46 items in 3 levels · 7 done");
+        expect(belowWords({ closed: 7, done: 5, total: 8, share: 7 / 8 }, 1)).toBe(
+            "8 items in 1 level · 7 closed (2 dropped)"
+        );
+        expect(belowWords({ closed: 0, done: 0, total: 1, share: 0 }, undefined)).toBe(
+            "1 item in all levels · none closed"
+        );
+    });
+
+    test("a move reads the siblings of one row in the store's order, without the slots of a handoff", () => {
+        // The store lists the slots of a row before its children.
+        const withSlot = [
+            ...nodes.slice(0, 2),
+            at({ path: "epic>a>t1", title: "A task in a slot", via: "member" }),
+            ...nodes.slice(2),
+        ];
+        expect(siblingRefs(withSlot, "a")).toEqual(["a1", "a2"]);
+        expect(siblingRefs(withSlot, "epic")).toEqual(["a", "b", "c"]);
+        expect(childTree(withSlot, { ...ask }).rows[0].rows.map((row) => [row.ref, row.member])).toEqual([
+            ["t1", true],
+            ["a1", false],
+            ["a2", false],
+        ]);
+    });
+});
+
+describe("the find of the Children block in the address", () => {
+    test("it belongs to one item: Back to that item finds it, another item starts clean, and empty words leave", () => {
+        const kept = withChildFind({ item: "w_parent", view: "list" }, "w_parent", "beds");
+        expect(kept).toEqual({ item: "w_parent", view: "list", childFind: "beds", childFindOf: "w_parent" });
+        expect(childFindOf(kept, "w_parent")).toBe("beds");
+        expect(childFindOf(kept, "w_child")).toBe("");
+        // The router reads a find of digits only back as a number.
+        expect(childFindOf({ childFind: 12, childFindOf: "w_parent" }, "w_parent")).toBe("12");
+        expect(withChildFind(kept, "w_parent", "")).toEqual({ item: "w_parent", view: "list" });
     });
 });

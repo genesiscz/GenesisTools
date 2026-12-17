@@ -88,20 +88,6 @@ enum WorkPropertyWords {
         return rounded == rounded.rounded() ? "\(Int(rounded)) h" : "\(rounded) h"
     }
 
-    /// How far a day is from today: "today", "tomorrow", "in 3 days", "yesterday", "4 days ago".
-    static func distance(_ iso: String, now: Date = Date(), calendar: Calendar = .current) -> String? {
-        guard let date = WorkWaitWords.date(iso) else { return nil }
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
-                                           to: calendar.startOfDay(for: date)).day ?? 0
-        switch days {
-        case 0: return "today"
-        case 1: return "tomorrow"
-        case -1: return "yesterday"
-        case let days where days > 1: return "in \(days) days"
-        default: return "\(-days) days ago"
-        }
-    }
-
     /// `fields.production`: whether a live user can hit it.
     static func production(_ text: String) -> String {
         switch text {
@@ -136,6 +122,14 @@ struct WorkItemProperties<Assignee: View>: View {
     let projectRoot: String?
     /// The assignee row's control; nil leaves the row out.
     let assignee: Assignee?
+    /// The looks of the type, severity and project labels (`WorkScreenModel.labelWorld`).
+    var world: WorkLabelWorld = .empty
+    /// The open project's sessions, so a worker or a maker reads by its session's title.
+    var sessions: [WorkSessionValue] = []
+    /// The web's saved settings: the time tones of the Start, Due and Dates rows.
+    var settings: WorkWebSettings = .defaults
+    /// Shows the list filtered to a worker (`WorkScreenModel.showWorker`); nil leaves the Worker's name a plain value.
+    var showWorker: ((String) -> Void)?
 
     var body: some View {
         let shown = Group.allCases.filter(has)
@@ -203,7 +197,9 @@ struct WorkItemProperties<Assignee: View>: View {
     @ViewBuilder private func rows(_ group: Group) -> some View {
         switch group {
         case .item:
-            WorkPropertyRow("Type") { Text(WorkWords.type(item.type)) }
+            WorkPropertyRow("Type") {
+                WorkLabelChip(kind: .type, value: item.type, world: world).frameProbe("work.detail.label.type")
+            }
             WorkPropertyRow("State") {
                 Label(WorkWords.state(item.state), systemImage: WorkStateLook.symbol(item.state))
                     .foregroundStyle(WorkStateLook.color(item.state))
@@ -212,8 +208,7 @@ struct WorkItemProperties<Assignee: View>: View {
             if item.severity != nil || ["bug", "incident"].contains(item.type) {
             WorkPropertyRow("Severity") {
                 if let severity = item.severity {
-                    Badge(WorkWords.severity(severity),
-                          color: ["critical", "high"].contains(severity) ? KitPalette.removed : KitPalette.dim, look: .tone)
+                    WorkLabelChip(kind: .severity, value: severity, world: world).frameProbe("work.detail.label.severity")
                 } else {
                     Text("Not judged").foregroundStyle(.secondary)
                 }
@@ -227,19 +222,23 @@ struct WorkItemProperties<Assignee: View>: View {
                 WorkPropertyRow("Assignee", combines: false) { assignee }
             }
             if let worker = item.worker, !worker.isEmpty {
-                WorkPropertyRow("Worker") { Text(verbatim: worker) }
-            }
-            if let by = item.createdByLabel {
-                WorkPropertyRow("Created by") { Text(verbatim: by) }
-            }
-        case .plan:
-            if let start = field("start") { WorkPropertyRow("Start") { Text(verbatim: WorkWaitWords.day(start)) } }
-            if let due = field("due") {
-                WorkPropertyRow("Due") {
-                    Text(verbatim: [WorkWaitWords.day(due), WorkPropertyWords.distance(due)].compactMap { $0 }
-                        .joined(separator: " · "))
+                let face = WorkSessionFace(actor: item.workerActor, label: worker, sessions: sessions)
+                // The name filters the list to this worker; the chip copies the whole session id.
+                WorkPropertyRow("Worker", combines: false) {
+                    WorkSessionName(face: face, copy: true, showModel: true,
+                                    onOpen: showWorker.map { show in { show(face.sessionId ?? face.label) } })
+                        .frameProbe("work.detail.worker")
+                        .accessibilityIdentifier("work.detail.worker")
                 }
             }
+            if let by = item.createdByLabel {
+                WorkPropertyRow("Created by") {
+                    WorkSessionName(face: WorkSessionFace(actor: item.createdByActor, label: by, sessions: sessions))
+                }
+            }
+        case .plan:
+            if let start = field("start") { WorkPropertyRow("Start") { time("start", start) } }
+            if let due = field("due") { WorkPropertyRow("Due") { time("due", due) } }
             if let estimate = field("estimate") {
                 WorkPropertyRow("Estimate") { Text(verbatim: WorkPropertyWords.hours(estimate)) }
             }
@@ -255,9 +254,9 @@ struct WorkItemProperties<Assignee: View>: View {
                 WorkPropertyRow("In production") { Text(verbatim: WorkPropertyWords.production(production)) }
             }
         case .dates:
-            if let created = item.createdTs { WorkPropertyRow("Created") { moment(created) } }
-            if let updated = item.updatedTs { WorkPropertyRow("Updated") { moment(updated) } }
-            if let closed = item.closedTs { WorkPropertyRow("Closed") { moment(closed) } }
+            if let created = item.createdTs { WorkPropertyRow("Created") { time("created", created) } }
+            if let updated = item.updatedTs { WorkPropertyRow("Updated") { time("updated", updated) } }
+            if let closed = item.closedTs { WorkPropertyRow("Closed") { time("closed", closed) } }
         }
     }
 
@@ -265,11 +264,11 @@ struct WorkItemProperties<Assignee: View>: View {
         Text(verbatim: value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }
 
-    /// "Dec 9, 10:00" and how long ago, kept current.
-    private func moment(_ iso: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(verbatim: WorkWaitWords.day(iso, time: true))
-            LiveAgo(date: WorkWaitWords.date(iso), style: .brief).foregroundStyle(.secondary)
-        }
+    /// One time of the item as the web's settings say: its text, a tone with a glyph and words when it is late, due
+    /// soon or stale ("3 d late"), and the exact moment in the tooltip.
+    private func time(_ kind: String, _ at: String) -> some View {
+        WorkTimeCell(kind: kind, at: at, state: item.state, options: settings.time, room: .row,
+                     stateDays: settings.stateDays)
+            .accessibilityIdentifier("work.detail.time.\(kind)")
     }
 }

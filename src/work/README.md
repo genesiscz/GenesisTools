@@ -44,6 +44,7 @@ tools work edit <ref> [--type] [--severity | --no-severity] [--parent | --no-par
 tools work move <ref> [--parent <ref> | --no-parent] [--before <ref>] [--after <ref>] [--project <p>] [--if-rev <n>]
 tools work outline [--project <p>] [--root <ref>] [--depth <n>] [--q "<text>"] [--closed] [--state] [--type] [--tag]
 tools work facets [--project <p> | --projects <p,…>] [--root <ref>]
+tools work openers   (how a path of this Mac opens from a link: the openers, and the opener of each kind of path)
 tools work sessions [--project <p>] [--q "<text>"] [--live] [--hours <n>] [--limit <n>]   (sessions by name, live first;
      a session T3 Code runs goes by the title of its T3 thread)
 tools work changes [--project <p>] [--item <ref>] [--actor <who>] [--kinds <k,…>] [--since <seq|time>] [--before <seq>]
@@ -98,12 +99,14 @@ to stderr.
 
 An item hangs under its `parent`, on any number of levels, or in a slot of a handoff. `outline` gives the whole tree
 of a project or of one item (`--root`) in order: each row has its depth, the row above it and the count of open and
-all items below it. A filter keeps the path to each match and marks it `(path)`. `list --under <ref> --deep` gives
+all items below it. `truncated` says that the row limit cut the list, and `deeper` that items lie below the deepest
+level it read (`--depth`, 32 at most). A filter keeps the path to each match and marks it `(path)`. `list --under <ref> --deep` gives
 every level as a flat list, `list --top` only the tops, and `show` prints the path above an item and its children.
 
 `move` puts an item under another parent (`--no-parent` takes it out) and gives it a place in the manual order
 (`--before <ref>`, `--after <ref>`). The order is one for the whole store, so the tree and a board column agree. A
-move changes no revision and no update time, and a connector does not send it. `--start`, `--due` (both
+caller that reorders siblings passes `ifParent`, the parent it saw them under, and a move made from a stale tree is
+refused with `MOVE_STALE`. A move changes no revision and no update time, and a connector does not send it. `--start`, `--due` (both
 `YYYY-MM-DD`) and `--estimate` (hours) are optional planning fields; `--no-due` clears one. Every door that makes an
 item takes them: `add`, `spot`, `handoff` (for its tasks), `batch`, the MCP tools (`work_spot`, `work_write`), and
 each task of `handoff_post` and of the `add_tasks` action of `handoff_action` (`start`, `due`, `estimate`).
@@ -157,7 +160,7 @@ The tag a state gives (`awaits-owner`) is the store's and is not in the registry
 ## The dashboard
 
 `tools work dashboard up` starts the web project manager on http://127.0.0.1:3078 (`down`, `restart`, `status`,
-`open`, `logs`, `dev`, `install` and `uninstall` work as for every dashboard; `WORK_UI_PORT` moves the port). It
+`open`, `logs`, `attach`, `install` and `uninstall` work as for every dashboard; `WORK_UI_PORT` moves the port). It
 has no store of its own: every read and write goes through the method table above, as the owner at the surface
 `web`, and a change that the CLI or an agent makes shows in an open tab within about a second.
 
@@ -177,7 +180,16 @@ has no store of its own: every read and write goes through the method table abov
   command menu, `?` lists the keys.
 - **Item detail** (a side panel, a dialog or a page of its own, by setting): the path, the state with the verbs it
   allows, every property with an edit in place, the text and the acceptance, the children, the references, the
-  commits, the outside copies and one timeline of comments, work log and changes.
+  commits, the outside copies and one timeline of comments, work log and changes. The children are a tree of the
+  levels below the item, down to 32 (a line says when items lie deeper): Levels (1, 2, 3, All) says how many show open, a chevron opens or folds one row, Open only
+  hides the closed rows, and a find keeps the rows whose title or ref has the words.
+- **Links to files**: a link whose target comes from stored data (a link in a text, an attachment, a pointer, the
+  Where of an item, a `File.ts:12` in a comment) goes through one component, `BackendLink`. A path of this Mac opens
+  in the app its kind takes (a note, a source file, a folder, another file). `tools work openers` answers the
+  openers (Genesis Markdown, Cursor, VS Code, Zed, Finder, no link) with their link templates and the opener of each
+  kind. The choice has three layers: the built-in one, this Mac's machine file
+  (`tools work config set machine.links.paths.code '"vscode"'`, the value is JSON), and the person's own on the Settings page (kept with
+  the web settings). The store names the file and never the app, so a change of opener changes every link.
 - **Triage** (`/p/<project>/triage`): the groups of `tools work triage`, first what waits for the owner's confirm,
   with a bulk accept, a bulk confirm and a bulk drop.
 - **Settings** (`/settings`): theme, component colours, density, the default view, where the detail opens, how many
@@ -186,7 +198,7 @@ has no store of its own: every read and write goes through the method table abov
 
 The code is `src/work/ui/` (routes, `lib/` for the client data layer, one folder per feature) and the web door
 `src/work/lib/server/http.ts`. To work on it against a store that is not the live one, set `GENESIS_TOOLS_HOME` to
-a scratch HOME folder before `./tools work dashboard dev`; the store is then
+a scratch HOME folder before `./tools work dashboard up --foreground` (with `WORK_UI_PORT` for a free port); the store is then
 `$GENESIS_TOOLS_HOME/.genesis-tools/work/work.db`. The decisions are in `docs/adr/0053` to `0056`.
 
 ## Batch
@@ -404,6 +416,11 @@ which new items it makes: the tasks of a handoff only with `scope.handoffTasks: 
 syncs. The tracker connector sends an item's parent as the outside task's parent, its links as task links (a link the item
 drops is deleted outside when the connector made it; a link made by hand there stays), and cuts a title over `settings.titleLimit` (500) with the full title at the top of the body.
 
+- **Links.** `linkTemplate` (beside `settings`) is the web address of one outside item: `{key}` is the item's key,
+  and any other `{name}` is a value of `settings`, for example
+  `https://tracker.example/w/{workspace}/p/{project}/t/{key}`. Each pairing of `show`, `list`, `tree` and `triage`
+  then carries `url`, and each `paired` row of `changes` carries `pairing` (the tracker's name, the key, the address),
+  so the web shows the outside item as a link (`PairingLink`). Without it, or when a value is missing, the key is text.
 - **Types.** `settings.types` maps a local type to the tracker's type (defaults: feature story, incident bug, test
   qa, check qa, risk watch, epic, bug, task and todo as they are, the rest task). When the two differ, the task gets
   the label `settings.typeLabel` (`type:{type}`; an empty string turns it off), and a pull reads the local type

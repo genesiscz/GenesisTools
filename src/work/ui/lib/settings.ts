@@ -16,6 +16,7 @@ import { LABEL_FILLS } from "@app/work/ui/lib/labels";
 import { followOtherTabs } from "@app/work/ui/lib/other-tabs";
 import { WORK_VIEWS } from "@app/work/ui/lib/search";
 import { TIME_DEFAULTS, TIME_TEXTS } from "@app/work/ui/lib/time-tone";
+import { PATH_OPENER_IDS, type PathKind } from "@genesiscz/utils/app-links/path-links";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { type ReactNode, useEffect, useMemo, useSyncExternalStore } from "react";
@@ -24,6 +25,19 @@ import { z } from "zod/mini";
 export const WORK_LOOKS = ["native", "vitrinka"] as const;
 export const WORK_DENSITIES = ["compact", "comfortable"] as const;
 export const DETAIL_PLACEMENTS = ["drawer", "page", "modal"] as const;
+/** The levels of the tree below an item that its Children block shows open. */
+export const CHILD_LEVELS = [1, 2, 3, "all"] as const;
+export type ChildLevels = (typeof CHILD_LEVELS)[number];
+/** What a person picks as the app that opens one kind of path: an opener, or "default" for the server's choice. */
+export const PATH_LINK_CHOICES = ["default", ...PATH_OPENER_IDS] as const;
+export type PathLinkChoice = (typeof PATH_LINK_CHOICES)[number];
+const pathLinkChoice = z.catch(z.enum(PATH_LINK_CHOICES), "default");
+const PATH_LINK_DEFAULTS: Record<PathKind, PathLinkChoice> = {
+    note: "default",
+    code: "default",
+    folder: "default",
+    file: "default",
+};
 export const BOARD_CARD_FIELDS = ["type", "ref", "severity", "worker", "tags", "due", "parent", "progress"] as const;
 export const GRID_COLUMNS = [
     "type",
@@ -102,6 +116,14 @@ const settingsShape = {
     showClosed: z.catch(z.boolean(), false),
     /** How many levels of the tree are open at first. */
     treeOpenLevels: z.catch(z.int().check(z.minimum(0), z.maximum(8)), 2),
+    /** The Children block of an item: the levels of its tree that show open, and whether closed items are listed. */
+    detailChildren: z.catch(
+        z.object({
+            levels: z.catch(z.literal([...CHILD_LEVELS]), 2),
+            closed: z.catch(z.boolean(), true),
+        }),
+        { levels: 2, closed: true }
+    ),
     /** A quiet toast when another session or the CLI changes an item on screen. */
     toastOnRemoteChange: z.catch(z.boolean(), true),
     /** Ask before an item is dropped. */
@@ -282,6 +304,19 @@ const settingsShape = {
         }),
         {}
     ),
+    /**
+     * Links to things of this Mac. `paths`: the app that opens each kind of path (a note, source, a folder, another
+     * file) from a link in a text, an attachment or a field; "default" takes the server's choice (`tools work openers`).
+     */
+    links: z.catch(
+        z.object({
+            paths: z.catch(
+                z.object({ note: pathLinkChoice, code: pathLinkChoice, folder: pathLinkChoice, file: pathLinkChoice }),
+                { ...PATH_LINK_DEFAULTS }
+            ),
+        }),
+        { paths: { ...PATH_LINK_DEFAULTS } }
+    ),
     /** People and workers (work UX round 4): how recent an agent session must be for the pickers to offer it. */
     people: z.catch(
         z.object({
@@ -314,6 +349,8 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
         "What Escape or a click outside does to a New item dialog with typed words: close it and keep the words for the next New, or ask first. Cancel always throws them away.",
     showClosed: "Show done and dropped items when the address does not say.",
     treeOpenLevels: "How many levels of the tree are open when a project opens.",
+    detailChildren:
+        "The Children block of an item: how many levels of the tree below it show open, and whether done and dropped items are listed. The block's own Levels and Open only change the same setting.",
     toastOnRemoteChange: "A short note when another session or the CLI changes an item on screen.",
     confirmDrop: "Ask for a reason before an item is dropped.",
     boardCardFields: "The fields a board card shows.",
@@ -351,6 +388,7 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
         "A row of an item's activity and of the Activity page shows its day and time (9. 12. 17:48), the time alone under a day's heading, or for today's rows how long ago (54 min ago). The exact time is on hover in each.",
     detailAside:
         "Where the two columns of an item on its own page and in the dialog meet, as the grip between them left it; the side column is 20rem before the first drag.",
+    links: "The app that opens a path of this Mac from a link in a text, an attachment or a field: one choice for notes, source files, folders and other files. Default takes the server's choice.",
     people: "Which agent sessions the person pickers offer (the ones active in the last hours, live ones first), and what the Workers page opens with.",
 };
 
@@ -410,17 +448,27 @@ export function settingsFor(doc: WebSettingsDoc, project?: string): WebSettings 
 
 export type SettingsScope = "global" | "project";
 
+/**
+ * A change of the settings: the fields to set, or a function of the settings it lands on. The function form is for a
+ * field inside a nested setting (`detailChildren.levels`): a write that meets a newer document (another tab wrote
+ * first) runs it again on that document, so the other tab's change of a sibling field stays.
+ */
+export type SettingsPatch = Partial<WebSettings> | ((current: WebSettings) => Partial<WebSettings>);
+
 export function patchDoc(
     doc: WebSettingsDoc,
-    patch: Partial<WebSettings>,
+    patch: SettingsPatch,
     scope: SettingsScope,
     project?: string
 ): WebSettingsDoc {
-    if (scope === "project" && project !== undefined) {
-        return { ...doc, projects: { ...doc.projects, [project]: { ...doc.projects[project], ...patch } } };
+    const projectScope = scope === "project" && project !== undefined;
+    const fields = typeof patch === "function" ? patch(projectScope ? settingsFor(doc, project) : doc.global) : patch;
+
+    if (projectScope) {
+        return { ...doc, projects: { ...doc.projects, [project]: { ...doc.projects[project], ...fields } } };
     }
 
-    return { ...doc, global: parseSettings({ ...doc.global, ...patch }) };
+    return { ...doc, global: parseSettings({ ...doc.global, ...fields }) };
 }
 
 export interface SettingsStorage {
@@ -441,7 +489,7 @@ export interface WorkSettingsStore {
     subscribe(listener: () => void): () => void;
     /** Reads the server once; later calls return the same promise. */
     start(): Promise<void>;
-    update(patch: Partial<WebSettings>, scope: SettingsScope, project?: string): Promise<void>;
+    update(patch: SettingsPatch, scope: SettingsScope, project?: string): Promise<void>;
     /** Takes a document another tab of this browser wrote (W3-8). Nothing is written back. */
     adopt(doc: WebSettingsDoc): void;
 }
@@ -480,6 +528,8 @@ export function createWorkSettingsStore(options: {
     /** The server's revision of "web.settings"; undefined while the server has none. */
     let rev: number | undefined;
     let started: Promise<void> | undefined;
+    /** The changes made while the server's document was being read: they go on top of it when it comes. */
+    let early: { patch: SettingsPatch; scope: SettingsScope; project?: string }[] | undefined = [];
     let writes: Promise<void> = Promise.resolve();
     const listeners = new Set<() => void>();
 
@@ -518,12 +568,7 @@ export function createWorkSettingsStore(options: {
         return found ? { doc: parseSettingsDoc(found.value), rev: found.rev } : {};
     };
 
-    const writeServer = async (
-        doc: WebSettingsDoc,
-        patch: Partial<WebSettings>,
-        scope: SettingsScope,
-        project?: string
-    ) => {
+    const writeServer = async (doc: WebSettingsDoc, patch: SettingsPatch, scope: SettingsScope, project?: string) => {
         const send = (value: WebSettingsDoc) =>
             options.call("uiSet", { key: WEB_SETTINGS_KEY, value, ...(rev === undefined ? {} : { ifRev: rev }) });
         let reply = await send(doc);
@@ -551,18 +596,30 @@ export function createWorkSettingsStore(options: {
             started ??= readServer().then(
                 (server) => {
                     if (server === undefined) {
+                        early = undefined;
                         return;
                     }
 
                     rev = server.rev;
-                    // An empty server keeps this browser's values; the first write copies them up.
-                    set({ doc: server.doc ?? state.doc, source: "server" });
+                    // An empty server keeps this browser's values; the first write copies them up. A change made
+                    // while the read ran goes on top of the server's values, so the write it queued sends it.
+                    const changes = early ?? [];
+                    early = undefined;
+                    const doc =
+                        server.doc === undefined
+                            ? state.doc
+                            : changes.reduce(
+                                  (base, change) => patchDoc(base, change.patch, change.scope, change.project),
+                                  server.doc
+                              );
+                    set({ doc, source: "server" });
 
                     if (server.doc !== undefined) {
-                        keepLocal(server.doc);
+                        keepLocal(doc);
                     }
                 },
                 (error: unknown) => {
+                    early = undefined;
                     console.debug("[work] the server settings could not be read; local ones stay", error);
                 }
             );
@@ -576,6 +633,7 @@ export function createWorkSettingsStore(options: {
             set({ ...state, doc });
         },
         update(patch, scope, project) {
+            early?.push({ patch, scope, project });
             const doc = patchDoc(state.doc, patch, scope, project);
             set({ ...state, doc });
             keepLocal(doc);
@@ -661,7 +719,7 @@ export function workSettingsStore(): WorkSettingsStore {
     return store;
 }
 
-export type SettingsWriter = (patch: Partial<WebSettings>, scope?: SettingsScope) => void;
+export type SettingsWriter = (patch: SettingsPatch, scope?: SettingsScope) => void;
 
 /**
  * The settings of a project (or the global ones), and the writer. It reads as a pair, `[settings, set]`, and as an
@@ -670,7 +728,7 @@ export type SettingsWriter = (patch: Partial<WebSettings>, scope?: SettingsScope
  */
 export type WorkSettingsHandle = [WebSettings, SettingsWriter] & {
     settings: WebSettings;
-    updateSettings: (patch: Partial<WebSettings>) => void;
+    updateSettings: (patch: SettingsPatch) => void;
     /** "server" once the server answered with its uiGet. */
     source: WorkSettingsState["source"];
 };
@@ -688,7 +746,7 @@ export function useWorkSettings(project?: string): WorkSettingsHandle {
         const write: SettingsWriter = (patch, scope = "global") => void store.update(patch, scope, project);
         return Object.assign([settings, write] as [WebSettings, SettingsWriter], {
             settings,
-            updateSettings: (patch: Partial<WebSettings>) => write(patch, "global"),
+            updateSettings: (patch: SettingsPatch) => write(patch, "global"),
             source: state.source,
         });
     }, [state, project, store]);

@@ -3,6 +3,7 @@
  * client (work-items P7, P8) carry types and not a bare JSON value. The types in `read.ts` and `handlers.ts` stay the
  * source of the code; `wire.test.ts` parses real results with these schemas, so the two cannot drift apart unseen.
  */
+import { PATH_KINDS, PATH_OPENER_IDS } from "@genesiscz/utils/app-links/path-links";
 import { z } from "zod";
 import { PAIRING_STATES } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS, WAIT_KINDS } from "./model/vocab";
@@ -53,7 +54,18 @@ const pairingRowSchema = z.object({
     state: z.enum(PAIRING_STATES),
     driftDirection: z.enum(["local", "remote"]).optional(),
     note: z.string().optional(),
+    /** The web address of the outside item, when the connector's config gives a `linkTemplate` that fills. */
+    url: z.string().optional(),
 });
+
+/** The outside item of a pairing as a reader names and links it: the tracker's name, the item's key, its address. */
+export const pairingFaceSchema = pairingRowSchema.pick({
+    connector: true,
+    displayName: true,
+    remoteKey: true,
+    url: true,
+});
+export type PairingFace = z.infer<typeof pairingFaceSchema>;
 
 /**
  * A list row; with `fields` the caller picks columns, so each one is optional on the wire. `updated` comes with
@@ -133,6 +145,8 @@ export const outlineResultSchema = z.object({
     project: z.string().optional(),
     nodes: z.array(outlineNodeSchema),
     truncated: z.boolean(),
+    /** True when items lie below the deepest level that came back: `depth` cut the tree. Absent otherwise. */
+    deeper: z.boolean().optional(),
 });
 
 const counts = z.record(z.string(), z.number().int());
@@ -192,6 +206,7 @@ export const changeRowSchema = z.object({
     title: z.string().optional(),
     toTitle: z.string().optional(),
     session: z.string().optional(),
+    pairing: pairingFaceSchema.optional(),
 });
 
 export const changesResultSchema = z.object({ changes: z.array(changeRowSchema), head: z.number().int() });
@@ -289,6 +304,27 @@ export const triggersResultSchema = z.object({
 
 /** A value of one machine setting: a switch, a number of minutes, hours or days, or the battery mode. */
 export const machineSettingValueSchema = z.union([z.boolean(), z.number(), z.string()]);
+
+const pathKind = z.enum(PATH_KINDS);
+const pathOpenerId = z.enum(PATH_OPENER_IDS);
+
+/** What `openers` answers: the apps that open a path of this Mac from a link, and the opener of each kind of path. */
+export const openersResultSchema = z.object({
+    home: z.string(),
+    openers: z.array(
+        z.object({
+            id: pathOpenerId,
+            label: z.string(),
+            opens: z.array(pathKind),
+            open: z.string().optional(),
+            openAtLine: z.string().optional(),
+            off: z.string().optional(),
+        })
+    ),
+    defaults: z.object({ note: pathOpenerId, code: pathOpenerId, folder: pathOpenerId, file: pathOpenerId }),
+    /** The first checkout of each project the machine file names: a path with no start ("src/a.ts:3") is in it. */
+    roots: z.record(z.string(), z.string()),
+});
 
 /** `machineSet`: the setting, its value before (null: the default applied) and after, and the file it wrote. */
 export const machineSetResultSchema = z.object({

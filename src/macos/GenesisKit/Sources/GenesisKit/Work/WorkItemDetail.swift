@@ -33,16 +33,23 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         public var updatedTs: String?
         public var closedTs: String?
         public var createdByLabel: String?
+        /// The whole stamp of who claimed it and of who made it, for the session face; `worker` keeps its short label.
+        public var workerActor: WorkDetailActor?
+        public var createdByActor: WorkDetailActor?
 
         public init(id: String, title: String, type: String, state: String, project: String? = nil,
                     body: String? = nil, acceptance: String? = nil, severity: String? = nil,
                     worker: String? = nil, tags: [String]? = nil, rev: Int? = nil,
                     fields: [String: String]? = nil, wait: WorkWait? = nil, closeCheck: WorkCloseCheck? = nil,
-                    triggers: [WorkTriggerDef] = []) {
+                    triggers: [WorkTriggerDef] = [], workerActor: WorkDetailActor? = nil,
+                    createdByActor: WorkDetailActor? = nil) {
             self.id = id; self.title = title; self.type = type; self.state = state
             self.project = project; self.body = body; self.acceptance = acceptance
-            self.severity = severity; self.worker = worker; self.tags = tags; self.rev = rev; self.fields = fields
+            self.severity = severity; self.worker = worker ?? workerActor?.label; self.tags = tags; self.rev = rev
+            self.fields = fields
             self.wait = wait; self.closeCheck = closeCheck; self.triggers = triggers
+            self.workerActor = workerActor; self.createdByActor = createdByActor
+            self.createdByLabel = createdByActor?.label
         }
 
         /// The fields with a section of their own in the inspector; the others show as text. A value of another shape
@@ -101,14 +108,16 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
                origin.repoRoot?.hasPrefix("/") == true {
                 checkoutPath = origin.repoRoot
             }
-            createdByLabel = (try? box.decodeIfPresent(WorkDetailActor.self, forKey: .createdBy))?.label
+            createdByActor = (try? box.decodeIfPresent(WorkDetailActor.self, forKey: .createdBy)) ?? nil
+            createdByLabel = createdByActor?.label
             createdTs = try? box.decodeIfPresent(String.self, forKey: .createdTs)
             updatedTs = try? box.decodeIfPresent(String.self, forKey: .updatedTs)
             closedTs = try? box.decodeIfPresent(String.self, forKey: .closedTs)
             body = try box.decodeIfPresent(String.self, forKey: .body)
             acceptance = try box.decodeIfPresent(String.self, forKey: .acceptance)
             severity = try box.decodeIfPresent(String.self, forKey: .severity)
-            worker = try box.decodeIfPresent(WorkDetailActor.self, forKey: .worker)?.label
+            workerActor = try box.decodeIfPresent(WorkDetailActor.self, forKey: .worker)
+            worker = workerActor?.label
             tags = try box.decodeIfPresent([String].self, forKey: .tags)
             rev = try box.decodeIfPresent(Int.self, forKey: .rev)
             let typed = try box.decodeIfPresent(TypedFields.self, forKey: .fields)
@@ -130,10 +139,13 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         public var other: String
         public var outgoing: Bool
         public var byTitle: String?
+        /// Who linked it, whole.
+        public var byActor: WorkDetailActor?
         public var id: String { (outgoing ? "out:" : "in:") + kind + ":" + other }
 
-        public init(kind: String, other: String, outgoing: Bool, byTitle: String? = nil) {
-            self.kind = kind; self.other = other; self.outgoing = outgoing; self.byTitle = byTitle
+        public init(kind: String, other: String, outgoing: Bool, byTitle: String? = nil, byActor: WorkDetailActor? = nil) {
+            self.kind = kind; self.other = other; self.outgoing = outgoing
+            self.byTitle = byTitle ?? byActor?.sessionTitle; self.byActor = byActor
         }
 
         private enum CodingKeys: String, CodingKey { case kind, other, outgoing, byTitle, to, from, by }
@@ -143,16 +155,31 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             outgoing = try box.decodeIfPresent(Bool.self, forKey: .outgoing) ?? box.contains(.to)
             if let value = try box.decodeIfPresent(String.self, forKey: .other) { other = value }
             else { other = try box.decode(String.self, forKey: outgoing ? .to : .from) }
-            byTitle = try box.decodeIfPresent(String.self, forKey: .byTitle)
-                ?? box.decodeIfPresent(WorkDetailActor.self, forKey: .by)?.sessionTitle
+            byActor = try box.decodeIfPresent(WorkDetailActor.self, forKey: .by)
+            byTitle = try box.decodeIfPresent(String.self, forKey: .byTitle) ?? byActor?.sessionTitle
         }
     }
 
     public struct Pointer: Decodable, Equatable, Sendable, Identifiable {
         public var kind: String
         public var target: String
+        /// What the pointer is, as `point` saved it beside the target (`meta.label`); nil when nobody named it.
+        public var label: String?
+        /// Everything the store keeps beside the target (`label`, `title`, `filename`, `mime`).
+        public var meta: [String: String]
         public var id: String { kind + ":" + target }
-        public init(kind: String, target: String) { self.kind = kind; self.target = target }
+        public init(kind: String, target: String, label: String? = nil, meta: [String: String] = [:]) {
+            self.kind = kind; self.target = target; self.meta = meta
+            self.label = label ?? meta["label"]
+        }
+
+        private enum CodingKeys: String, CodingKey { case kind, target, meta }
+        public init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            let meta = (try? box.decodeIfPresent([String: GenesisToolsJSON].self, forKey: .meta)) ?? nil
+            self.init(kind: try box.decode(String.self, forKey: .kind), target: try box.decode(String.self, forKey: .target),
+                      meta: (meta ?? [:]).compactMapValues(\.workDetailString))
+        }
     }
 
     public struct Event: Decodable, Equatable, Sendable, Identifiable {
@@ -160,14 +187,21 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         public var ts: Date
         public var kind: String
         public var actor: String
+        /// Who did it, whole: the session face reads it.
+        public var byActor: WorkDetailActor?
         public var summary: String?
         /// The event's verb and subject, derived from its payload before the view reads it.
         public var action: String
+        /// The other item a link names (`linked`, `unlinked`): the history writes its title after the action, so the
+        /// row names the item and not its ref.
+        public var subject: String?
         public var id: Int { seq }
 
         public init(seq: Int, ts: Date, kind: String, actor: String, summary: String? = nil,
-                    action: String? = nil) {
+                    action: String? = nil, byActor: WorkDetailActor? = nil, subject: String? = nil) {
             self.seq = seq; self.ts = ts; self.kind = kind; self.actor = actor; self.summary = summary
+            self.byActor = byActor
+            self.subject = subject
             self.action = action ?? Self.action(kind, payload: [:])
         }
 
@@ -183,7 +217,9 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             }
             ts = date
             kind = try box.decode(String.self, forKey: .kind)
-            actor = try box.decode(WorkDetailActor.self, forKey: .actor).label
+            let who = try box.decode(WorkDetailActor.self, forKey: .actor)
+            actor = who.label
+            byActor = who
             let payload = try box.decodeIfPresent([String: GenesisToolsJSON].self, forKey: .payload) ?? [:]
             summary = try box.decodeIfPresent(String.self, forKey: .summary)
                 ?? payload["text"]?.workDetailString ?? payload["why"]?.workDetailString
@@ -195,6 +231,9 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             // A firing says what happened and where: "MR !17 was approved" and the MR's address.
             if kind == "triggered", let url = payload["url"]?.workDetailString {
                 summary = [summary, url].compactMap { $0 }.joined(separator: "\n")
+            }
+            if kind == "linked" || kind == "unlinked" {
+                subject = payload["to"]?.workDetailString.flatMap { $0.isEmpty ? nil : $0 }
             }
             action = Self.action(kind, payload: payload)
         }
@@ -221,24 +260,38 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
                 }
                 return names.isEmpty ? "edited it" : "edited " + names.map(WorkWords.field).joined(separator: ", ")
             case "linked", "unlinked":
+                // The other item is `subject`: the view names it by its title after these words.
+                let verb = kind == "linked" ? "linked it" : "removed a link"
+                guard payload["to"]?.workDetailString?.isEmpty == false else { return verb }
                 let relationship = WorkWords.ref(kind: payload["kind"]?.workDetailString ?? "related", outgoing: true)
-                let target = payload["to"]?.workDetailString ?? ""
-                return "\(kind == "linked" ? "linked" : "unlinked") \(relationship.lowercased()) \(target)".trimmingCharacters(in: .whitespaces)
+                return "\(verb): \(relationship.lowercased())"
             case "commented": return "commented"
             case "pointed":
                 guard let pointer = payload["pointer"]?.workDetailObject else { return "added a reference" }
                 let label = WorkWords.pointer(pointer["kind"]?.workDetailString ?? "reference").lowercased()
+                // A pointer somebody named reads by its name, as its attachment row does.
+                if let named = pointer["meta"]?.workDetailObject?["label"]?.workDetailString, !named.isEmpty {
+                    return "added \(label) “\(named)”"
+                }
                 return "added \(label) \(pointer["target"]?.workDetailString ?? "")".trimmingCharacters(in: .whitespaces)
             case "logged":
-                let outcome = payload["result"]?.workDetailString.map(WorkWords.word) ?? "unknown"
-                return "logged an attempt: \(outcome.lowercased())"
+                // An attempt with no known result says only that it was logged.
+                guard let result = payload["result"]?.workDetailString, !result.isEmpty, result != "unknown" else {
+                    return "logged an attempt"
+                }
+                return "logged an attempt: \(WorkWords.word(result).lowercased())"
             case "delivered":
                 let receipt = payload["receipt"]?.workDetailObject
-                if let target = receipt?["to"]?.workDetailObject {
-                    let label = target["sessionTitle"]?.workDetailString ?? target["harness"]?.workDetailString
-                    if let label { return "delivered to \(label)" }
+                let target = receipt?["to"]?.workDetailObject
+                let label = (target?["sessionTitle"]?.workDetailString ?? target?["harness"]?.workDetailString)
+                    .flatMap { $0.isEmpty ? nil : $0 }
+                // The outcomes of the store's receipt (ports.ts `DeliveryReceipt`); an unknown one leaves the outcome out.
+                switch receipt?["outcome"]?.workDetailString {
+                case "delivered": return label.map { "delivered to \($0)" } ?? "delivered a message"
+                case "queued": return label.map { "queued a message for \($0)" } ?? "queued a message"
+                case "nobody-alive": return label.map { "could not reach \($0): it is not live" } ?? "could not reach a live session"
+                default: return label.map { "sent a message to \($0)" } ?? "sent a message"
                 }
-                return "delivery: " + (receipt?["outcome"]?.workDetailString.map(WorkWords.word) ?? "Unknown").lowercased()
             case "paired": return "paired it"
             case "triggered": return "fired a trigger"
             // A reminder of the triggers run: its text (the summary) says what it told.
@@ -261,6 +314,23 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
     public var pointers: [Pointer]
     public var log: [Event]
 
+    /// The rows of the History: one row for one action (`oneRowPerAction`).
+    public var history: [Event] { Self.oneRowPerAction(log) }
+
+    /// One row for one action. A claim or a give-back writes its own change and the state move it causes, in one moment
+    /// with the next seq; the move says the same words again ("claimed it"), so it joins the row of its claim. A move
+    /// with other words, by someone else or at another moment keeps its own row. The work web reads the same rule
+    /// (`oneRowPerAction` in src/work/ui/features/detail/model.ts), so both screens show one row for one claim.
+    public static func oneRowPerAction(_ events: [Event]) -> [Event] {
+        let bySeq = Dictionary(events.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
+        return events.filter { event in
+            guard event.kind == "moved", let cause = bySeq[event.seq - 1], ["claimed", "released"].contains(cause.kind)
+            else { return true }
+            return !(cause.ts == event.ts && cause.actor == event.actor && cause.byActor == event.byActor
+                     && cause.action == event.action)
+        }
+    }
+
     public init(item: Item, members: [WorkRowValue]? = nil, refs: [Ref] = [], pointers: [Pointer] = [], log: [Event] = [],
                 ancestors: [WorkRowValue] = [], children: [WorkRowValue] = [], rollup: WorkRollupValue? = nil) {
         self.item = item; self.members = members; self.refs = refs; self.pointers = pointers; self.log = log
@@ -276,8 +346,8 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         children = try box.decodeIfPresent([WorkRowValue].self, forKey: .children) ?? []
         rollup = try box.decodeIfPresent(WorkRollupValue.self, forKey: .rollup)
         let relationships = try box.decodeIfPresent(References.self, forKey: .refs)
-        refs = (relationships?.out ?? []).map { Ref(kind: $0.kind, other: $0.to, outgoing: true, byTitle: $0.by?.sessionTitle) }
-            + (relationships?.incoming ?? []).map { Ref(kind: $0.kind, other: $0.from, outgoing: false, byTitle: $0.by?.sessionTitle) }
+        refs = (relationships?.out ?? []).map { Ref(kind: $0.kind, other: $0.to, outgoing: true, byActor: $0.by) }
+            + (relationships?.incoming ?? []).map { Ref(kind: $0.kind, other: $0.from, outgoing: false, byActor: $0.by) }
         pointers = try box.decodeIfPresent([Pointer].self, forKey: .pointers) ?? []
         log = try box.decodeIfPresent([Event].self, forKey: .log) ?? []
     }
@@ -291,30 +361,84 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
     }
 }
 
-private struct WorkDetailActor: Decodable {
-    var sessionTitle: String?
-    var label: String
-    private enum CodingKeys: String, CodingKey { case sessionTitle, kind, harness }
-    init(from decoder: Decoder) throws {
+/// Who did something, as the store stamps it: a session (its id, title, harness and model), the owner at a surface
+/// ("web"), a connector, or a person's name kept as plain words. `WorkSessionFace` turns it into the name a person
+/// reads; `label` is the short word the inspector used before that face.
+public struct WorkDetailActor: Decodable, Equatable, Sendable {
+    /// "agent", "owner", "connector" or "legacy"; nil for a name kept as plain words.
+    public var kind: String?
+    /// The harness word of a session ("claude-code"), or the surface the owner acted from ("web").
+    public var harness: String?
+    public var sessionId: String?
+    public var sessionTitle: String?
+    public var model: String?
+    /// A person or an older label, kept as plain words ("dana", "claude-code 3f4e9da4").
+    public var name: String?
+
+    public init(kind: String? = nil, harness: String? = nil, sessionId: String? = nil, sessionTitle: String? = nil,
+                model: String? = nil, name: String? = nil) {
+        self.kind = kind; self.harness = harness; self.sessionId = sessionId; self.sessionTitle = sessionTitle
+        self.model = model; self.name = name
+    }
+
+    /// The surface the owner acted from; nil for anyone else.
+    public var surface: String? { kind == "owner" ? harness : nil }
+
+    /// The session's title, "you" for the owner, else the harness: the inspector's word before the session face.
+    public var label: String {
+        if let name { return name }
+        if let sessionTitle, !sessionTitle.isEmpty { return sessionTitle }
+        return kind == "owner" ? "you" : harness ?? "Unknown"
+    }
+
+    private enum CodingKeys: String, CodingKey { case kind, harness, sessionId, sessionTitle, model }
+    public init(from decoder: Decoder) throws {
         if let string = try? decoder.singleValueContainer().decode(String.self) {
-            sessionTitle = nil; label = string; return
+            self.init(name: string)
+            return
         }
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        sessionTitle = try box.decodeIfPresent(String.self, forKey: .sessionTitle)
-        let kind = try box.decodeIfPresent(String.self, forKey: .kind)
-        let harness = try box.decodeIfPresent(String.self, forKey: .harness)
-        label = sessionTitle.flatMap { $0.isEmpty ? nil : $0 } ?? (kind == "owner" ? "you" : harness ?? "Unknown")
+        self.init(kind: try box.decodeIfPresent(String.self, forKey: .kind),
+                  harness: try box.decodeIfPresent(String.self, forKey: .harness),
+                  sessionId: try box.decodeIfPresent(String.self, forKey: .sessionId),
+                  sessionTitle: try box.decodeIfPresent(String.self, forKey: .sessionTitle),
+                  model: try box.decodeIfPresent(String.self, forKey: .model))
     }
 }
 
 private extension GenesisToolsJSON {
     var workDetailString: String? { if case .string(let value) = self { return value }; return nil }
     var workDetailObject: [String: GenesisToolsJSON]? { if case .object(let value) = self { return value }; return nil }
+    /// A field's value as words: a list of plain values as its items, a small record of plain values as its pairs
+    /// ("Height: 80, Width: 120"), anything deeper as how many entries it has, never as JSON; null as nothing, so the
+    /// row is left out.
     var workDetailText: String {
-        if let value = workDetailString { return value }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard let data = try? encoder.encode(self) else { return "null" }
-        return String(decoding: data, as: UTF8.self)
+        switch self {
+        case let .string(value): return value
+        case .null: return ""
+        case let .array(items):
+            let words = items.compactMap(\.workDetailScalar)
+            return words.count == items.count ? words.joined(separator: ", ") : Plural.count(items.count, "entry", "entries")
+        case let .object(fields):
+            let pairs = fields.keys.sorted().compactMap { key in
+                fields[key]?.workDetailScalar.map { "\(WorkWords.field(key)): \($0)" }
+            }
+            return pairs.count == fields.count && pairs.count <= 4 ? pairs.joined(separator: ", ")
+                : Plural.count(fields.count, "entry", "entries")
+        case .bool, .number: return workDetailScalar ?? ""
+        }
+    }
+
+    /// A string, a number or a flag as its text ("2", "1.5", "true"); nil for null, a list or a record.
+    var workDetailScalar: String? {
+        switch self {
+        case let .string(value): return value
+        case let .bool(flag): return flag ? "true" : "false"
+        case let .number(number):
+            let encoder = JSONEncoder()
+            guard let data = try? encoder.encode(number) else { return nil }
+            return String(decoding: data, as: UTF8.self)
+        case .null, .array, .object: return nil
+        }
     }
 }

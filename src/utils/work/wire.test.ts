@@ -155,7 +155,15 @@ describe("the wire schemas of the read methods match what the handlers return", 
             c.rules = resolveWorkRules([
                 {
                     layer: "config.project",
-                    rules: { connectors: { tracker: { enabled: true, settings: { server: "Issue desk" } } } },
+                    rules: {
+                        connectors: {
+                            tracker: {
+                                enabled: true,
+                                settings: { server: "Issue desk", project: "desk" },
+                                linkTemplate: "https://tracker.example/p/{project}/t/{key}",
+                            },
+                        },
+                    },
                 },
             ]);
             const create = async (command: WorkCommand) => data(await write(c, command)).items[0].id;
@@ -206,7 +214,14 @@ describe("the wire schemas of the read methods match what the handlers return", 
             const tree = workMethods.tree.result.parse(data(await callWork("tree", {}, session)));
             expect(tree.containers).toHaveLength(1);
             expect(tree.containers[0].pairings).toEqual([
-                { connector: "tracker", displayName: "Issue desk", enabled: true, remoteKey: "EP-1", state: "in-sync" },
+                {
+                    connector: "tracker",
+                    displayName: "Issue desk",
+                    enabled: true,
+                    remoteKey: "EP-1",
+                    state: "in-sync",
+                    url: "https://tracker.example/p/desk/t/EP-1",
+                },
             ]);
             expect(tree.containers[0].members[0].pairings).toEqual([
                 {
@@ -215,6 +230,7 @@ describe("the wire schemas of the read methods match what the handlers return", 
                     enabled: true,
                     remoteKey: "TK-2",
                     state: "drift",
+                    url: "https://tracker.example/p/desk/t/TK-2",
                     driftDirection: "local",
                     note: "changed here, owned outside: title",
                 },
@@ -228,10 +244,23 @@ describe("the wire schemas of the read methods match what the handlers return", 
                     enabled: true,
                     remoteKey: "BG-3",
                     state: "drift",
+                    url: "https://tracker.example/p/desk/t/BG-3",
                     driftDirection: "remote",
                     note: "changed outside, owned here: state",
                 },
             ]);
+            // The feed names the outside item of a paired change as the rows do: the tracker's name and its address.
+            const feed = workMethods.changes.result.parse(
+                data(await callWork("changes", { kinds: ["paired"] }, session))
+            );
+            const named = feed.changes.filter((row) => row.item === bug).map((row) => row.pairing);
+            expect(named).toContainEqual({
+                connector: "tracker",
+                displayName: "Issue desk",
+                remoteKey: "BG-3",
+                url: "https://tracker.example/p/desk/t/BG-3",
+            });
+            expect(named).toContainEqual({ connector: "mirror", remoteKey: "M-4" });
             const plainRow = rows.find((row) => row.ref === unpaired);
             expect(plainRow).toBeDefined();
             expect(plainRow).not.toHaveProperty("pairings");

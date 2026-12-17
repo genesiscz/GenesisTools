@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathTarget } from "@genesiscz/utils/app-links/path-links";
 import type { CommandRunner } from "@genesiscz/utils/git/origins/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
@@ -29,7 +30,7 @@ import { openWorkDb } from "./store/db";
 import { selectChangesAfter, selectItem } from "./store/rows";
 import { WORK_MIGRATIONS } from "./store/schema";
 import { SIBLING_ORDER } from "./store/view";
-import { noteTexts, resolveTextLinks } from "./text-links";
+import { noteTexts, pathFileLink, resolveTextLinks } from "./text-links";
 import { reminderRuleOf, resolveReminderSettings } from "./triggers/reminders";
 import { nextCheckAt, OBSERVE_TIMEOUT_MS, resolveTriggerSettings, runTriggersOnce } from "./triggers/run";
 import {
@@ -283,6 +284,30 @@ describe("writes", () => {
         const wrong = await write(c, { verb: "move", ref: d, after: b, before: a });
         expect(wrong.ok).toBe(false);
         expect(wrong.diagnostics[0].code).toBe("MOVE_ORDER");
+    });
+
+    test("a move among siblings is refused when a row no longer sits under the parent the caller saw", async () => {
+        const c = ctx("s1");
+        const [p, q, a, b] = [
+            await spotted(c, "p"),
+            await spotted(c, "q"),
+            await spotted(c, "a"),
+            await spotted(c, "b"),
+        ];
+        expect((await write(c, { verb: "move", ref: a, parent: p })).ok).toBe(true);
+        expect((await write(c, { verb: "move", ref: b, parent: p })).ok).toBe(true);
+        expect((await write(c, { verb: "move", ref: b, before: a, ifParent: p })).ok).toBe(true);
+
+        // Another client puts a under q; a tree read before that still shows a and b under p.
+        expect((await write(c, { verb: "move", ref: a, parent: q })).ok).toBe(true);
+        const stale = await write(c, { verb: "move", ref: b, after: a, ifParent: p });
+        expect(stale.ok).toBe(false);
+        expect(stale.diagnostics[0].code).toBe("MOVE_STALE");
+
+        expect((await write(c, { verb: "move", ref: q, after: p, ifParent: null })).ok).toBe(true);
+        const moved = await write(c, { verb: "move", ref: a, after: p, ifParent: null });
+        expect(moved.ok).toBe(false);
+        expect(moved.diagnostics[0].code).toBe("MOVE_STALE");
     });
 
     test("a move next to a row with no rank gives that row the next key at the end", async () => {
@@ -984,6 +1009,43 @@ describe("triggers (P3)", () => {
                 { tty: false, width: 120 }
             )
         ).toEqual([`set machine.reminders.due.hour to 11 (was 8) in ${file}`]);
+    });
+
+    test("openers answers this Mac's openers, and the machine file's opener of a kind where it opens that kind", async () => {
+        const s = session(fakePort(new Map()));
+        const read = async () =>
+            ok(await callWork("openers", {}, s), (value) => workMethods.openers.result.parse(value));
+        const first = await read();
+        expect(first.defaults).toEqual({ note: "genesis-md", code: "cursor", folder: "finder", file: "finder" });
+        expect(first.openers.map((opener) => opener.id)).toEqual([
+            "genesis-md",
+            "cursor",
+            "vscode",
+            "zed",
+            "finder",
+            "none",
+        ]);
+        expect(first.openers.find((opener) => opener.id === "cursor")).toMatchObject({
+            open: "cursor://file{path}",
+            openAtLine: "cursor://file{path}:{line}",
+        });
+        expect(await callWork("machineSet", { path: "links.paths.code", value: "emacs" }, s)).toMatchObject({
+            ok: false,
+        });
+        expect(await callWork("machineSet", { path: "links.paths.code", value: "vscode" }, s)).toMatchObject({
+            ok: true,
+            data: { from: null, to: "vscode" },
+        });
+        // Genesis Markdown shows no folder, so the built-in opener of folders stays.
+        expect(await callWork("machineSet", { path: "links.paths.folder", value: "genesis-md" }, s)).toMatchObject({
+            ok: true,
+        });
+        expect((await read()).defaults).toEqual({
+            note: "genesis-md",
+            code: "vscode",
+            folder: "finder",
+            file: "finder",
+        });
     });
 
     const report = (reply: Reply<unknown>) => ok(reply, (value) => workMethods.triggersRun.result.parse(value));
@@ -2262,6 +2324,16 @@ describe("bare references in proofs and comments (linkify, text-links)", () => {
         expect(textRefsOf("1234567 deadbeef 17:48 w_ab12cd34 a/../b.ts:2 &#123;")).toEqual([]);
     });
 
+    test("a file's target is its whole path with its line, so each reader opens it in the app of its own choice", async () => {
+        const links = await resolveTextLinks({
+            texts: ["see src/Page.tsx:40"],
+            repositories: [gitlab],
+            runner,
+            now: 1,
+        });
+        expect(links).toEqual({ "src/Page.tsx:40": "/repos/atlas-web/src/Page.tsx#L40" });
+    });
+
     test("a reference links only when it resolves, and the rest stays as it was written", async () => {
         const text =
             "atlas-web !17 and other-repo !18, !19, see #12, c964dc1 and d00d123, src/Page.tsx:40, Twice.ts:3 and Gone.ts:1";
@@ -2340,5 +2412,13 @@ describe("bare references in proofs and comments (linkify, text-links)", () => {
         expect(linkifyRefs(text, links)).toBe(
             "`c964dc1` and [the fix](https://h/x/c964dc1)\n```\nc964dc1\n```\n[c964dc1](<https://h/c>)"
         );
+    });
+    test("a file link of a drive path survives markdown and reads back as the drive path with its line", () => {
+        expect(pathFileLink("/repos/atlas-web/src/Page.tsx", 40)).toBe("/repos/atlas-web/src/Page.tsx#L40");
+        const drive = pathFileLink("C:\\repos\\atlas-web\\src\\Page.tsx", 40);
+        expect(drive).toBe("/C:/repos/atlas-web/src/Page.tsx#L40");
+        // The markdown filter reads it as a path under the dashboard, so it keeps the link.
+        expect(new URL(drive, "https://relative.invalid/").protocol).toBe("https:");
+        expect(pathTarget(drive)).toEqual({ path: "C:/repos/atlas-web/src/Page.tsx", line: 40 });
     });
 });

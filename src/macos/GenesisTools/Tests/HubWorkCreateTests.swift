@@ -1,8 +1,27 @@
 import AppKit
-import GenesisKit
+@testable import GenesisKit
+import GenesisKitTestSupport
 import SwiftUI
 import XCTest
 @testable import GenesisToolsHub
+
+/// A store of one project that records every write; the create sheet tests below never send one.
+@MainActor
+private final class CreateDraftSource: WorkSource {
+    var performed: [WorkScreenAction] = []
+
+    func projects() async throws -> [String] { ["App"] }
+    func snapshot(project: String) async throws -> WorkSnapshotValue {
+        WorkSnapshotValue(project: project, containers: [], triage: [])
+    }
+    func detail(ref: String) async throws -> WorkItemDetail { throw WorkSourceError("No fixture item \(ref)") }
+    func notify(project: String) async throws -> [WorkNotifyRow] { [] }
+    func perform(_ action: WorkScreenAction, project: String) async throws -> WorkActionOutcome {
+        performed.append(action)
+        return WorkActionOutcome(ok: true, message: action.done)
+    }
+    func changes() -> AsyncStream<WorkSourceEvent> { AsyncStream { _ in } }
+}
 
 /// The create sheet against a real store, run by hand: `WORK_CREATE_LIVE=1` with `GENESIS_TOOLS_HOME` on a sandbox
 /// home and `GENESIS_TOOLS_BIN` on the checkout's `tools`. Return in the sheet (a key equivalent sent to a window that
@@ -69,6 +88,49 @@ final class HubWorkCreateTests: XCTestCase {
             picker.settle(0.5)
             if let view = picker.window.contentView { try Self.png(view, to: path.replacingOccurrences(of: ".png", with: "-tags.png")) }
         }
+    }
+
+    /// The sheet as the hub opens it (`WorkCreateSheet(model:item:close:)`, HubWork.swift): typed words wait in the
+    /// screen's drafts store when Esc closes it, a new sheet of the same screen opens with them and its "Not created
+    /// yet" line, and Cancel throws them away. The source is never asked to write.
+    func testTheHubsCreateSheetKeepsTypedWordsForTheNextOpeningAndCancelThrowsThemAway() async throws {
+        let source = CreateDraftSource()
+        let screen = WorkScreenModel(source: source)
+        let store = WorkItemInspectorDrafts.store(for: screen)
+        XCTAssertTrue(store === WorkItemInspectorDrafts.store(for: screen), "one drafts store for each screen")
+        var closed = 0
+        let size = NSSize(width: 480, height: 720)
+        let first = QuietWindow(AnyView(WorkCreateSheet(model: screen, item: WorkNewItem(project: "App")) { closed += 1 }
+            .environment(\.colorScheme, .dark)), size: size)
+        first.claimKey()
+        await first.settle(0.5)
+        XCTAssertNotNil(first.editingText, "the title takes the keys when the sheet opens")
+        first.type("Keep the typed title")
+        await first.settle(0.2)
+        first.press(.escape)
+        await first.settle(0.2)
+        first.close()
+        XCTAssertEqual(closed, 1, "Esc closes the sheet")
+        XCTAssertEqual(store.createDraft?.item.title, "Keep the typed title", "Esc keeps the typed words")
+
+        FrameProbe.reset()
+        FrameProbe.enabled = true
+        defer { FrameProbe.enabled = false; FrameProbe.reset() }
+        let again = QuietWindow(AnyView(WorkCreateSheet(model: screen, item: WorkNewItem(project: "App")) { closed += 1 }
+            .environment(\.colorScheme, .dark)), size: size)
+        defer { again.close() }
+        again.claimKey()
+        await again.settle(0.5)
+        XCTAssertEqual(again.editingText?.string, "Keep the typed title", "the next opening shows the kept title")
+        if let path = ProcessInfo.processInfo.environment["WORK_CREATE_SNAPSHOT"], let view = again.window.contentView {
+            try Self.png(view, to: path.replacingOccurrences(of: ".png", with: "-kept.png"))
+        }
+        let cancel = try XCTUnwrap(FrameProbe.frames["work.create.cancel"], "the Cancel button")
+        await again.click(at: NSPoint(x: cancel.midX, y: size.height - cancel.midY))
+        await again.settle(0.2)
+        XCTAssertEqual(closed, 2, "Cancel closes the sheet")
+        XCTAssertNil(store.createDraft, "Cancel throws the typed words away")
+        XCTAssertTrue(source.performed.isEmpty, "no write reached the store")
     }
 
     private static func png(_ view: NSView, to path: String) throws {

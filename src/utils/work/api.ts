@@ -18,6 +18,7 @@ import {
     listRowSchema,
     machineSetResultSchema,
     machineSettingValueSchema,
+    openersResultSchema,
     outlineResultSchema,
     sessionsResultSchema,
     sprintDeleteResultSchema,
@@ -289,6 +290,14 @@ export const workMethods = {
         effect: "read",
         doc: "List the distinct projects that have work items.",
     }),
+    openers: defineMethod({
+        name: "openers",
+        params: z.object({}),
+        result: openersResultSchema,
+        resultName: `${reply}, data: { home, openers: { id, label, opens, open?, openAtLine?, off? }[], defaults: { note, code, folder, file }, roots }`,
+        effect: "read",
+        doc: "How a path of this Mac opens from a link: every opener (Genesis Markdown, an editor, Finder, no link) with the kinds of path it opens and its link template ({path}, {line}) or why it opens nothing here, and the opener of each kind of path (machine.links.paths in the machine file, else the built-in one). The dashboard builds its file links from it.",
+    }),
     show: defineMethod({
         name: "show",
         params: z.object({ ref, section: z.enum(["all", "body", "log", "refs", "context"]).optional() }),
@@ -331,7 +340,7 @@ export const workMethods = {
             limit: z.number().int().positive().max(20000).optional(),
         }),
         result: outlineResultSchema,
-        resultName: `${reply}, data: { project?, nodes: { ref, state, type, title, project, assignee?, key, above, via, depth, children, rollup: { total, open, states }, match, rank?, tags, for?, start?, due?, estimate?, updatedTs, createdTs, stateSinceTs, blockedBy, blocks, outsideBlockers?, ready, hours? }[], truncated }`,
+        resultName: `${reply}, data: { project?, nodes: { ref, state, type, title, project, assignee?, key, above, via, depth, children, rollup: { total, open, states }, match, rank?, tags, for?, start?, due?, estimate?, updatedTs, createdTs, stateSinceTs, blockedBy, blocks, outsideBlockers?, ready, hours? }[], truncated, deeper? }`,
         effect: "read",
         doc: "The whole tree of a project, of every project (one node of type project above each), or of one item: every level in order, each node with its depth, the counts below it, blockers and readiness.",
     }),
@@ -538,6 +547,11 @@ export const workMethods = {
             before: z.string().optional().describe("place it before this item in the manual order"),
             after: z.string().optional().describe("place it after this item in the manual order"),
             project: z.string().min(1).optional().describe("move it and everything below it to this project"),
+            ifParent: z
+                .string()
+                .nullable()
+                .optional()
+                .describe("the parent the caller saw it and its neighbours under; a stale move is refused"),
             ifRev,
         }),
         result: z.unknown(),

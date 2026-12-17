@@ -84,6 +84,34 @@ private final class FakeWorkSource: WorkSource {
             if serviceDown { $0.finish() }
         }
     }
+    var sessionRows: [WorkSessionValue] = []
+    var sessionsToFail = 0
+    var sessionProjects: [String?] = []
+    func sessions(project: String?, query: String?) async throws -> [WorkSessionValue] {
+        sessionProjects.append(project)
+        if sessionsToFail > 0 {
+            sessionsToFail -= 1
+            throw WorkSourceError("Fixture sessions read failed")
+        }
+        return sessionRows
+    }
+    var documents: [String: Data] = [:]
+    var documentsToFail = 0
+    var documentReads: [[String]] = []
+    func uiState(keys: [String]) async throws -> [String: Data] {
+        documentReads.append(keys)
+        if documentsToFail > 0 {
+            documentsToFail -= 1
+            throw WorkSourceError("Fixture documents read failed")
+        }
+        return documents.filter { keys.contains($0.key) }
+    }
+    /// The project index; nil reads as a source without one.
+    var listRows: [WorkRowValue]?
+    func list(project: String) async throws -> [WorkRowValue] {
+        guard let listRows else { throw WorkSourceError("This source cannot read the project index.") }
+        return listRows
+    }
     func tick() { continuation?.yield(.serviceChange) }
     func end() { continuation?.finish() }
 }
@@ -125,12 +153,15 @@ final class WorkScreenTests: XCTestCase {
                        "params": ["payload": ["method": "edit", "items": ["w_fixture01"]],
                                   "at": "2026-11-19T06:00:00Z"]])
         }.value
-        await fulfillment(of: [subscribed], timeout: 3)
+        // Each wait ends at its event, so only a missing one waits this long. The socket events came within 3 ms; on
+        // a Mac with three Swift builds running, FSEvents delivered the WAL change after 3.1 s in one run and 14.6 s
+        // in the next, so that wait has the most room.
+        await fulfillment(of: [subscribed], timeout: 30)
         peer.stop()
         peerStopped = true
-        await fulfillment(of: [disconnected], timeout: 3)
+        await fulfillment(of: [disconnected], timeout: 30)
         try Data("fixture WAL".utf8).write(to: wal)
-        await fulfillment(of: [fileChanged], timeout: 3)
+        await fulfillment(of: [fileChanged], timeout: 60)
     }
 
     func testNotifyUsesTheTypedSourceAndEncodesInheritanceAsNull() async throws {
@@ -189,6 +220,161 @@ final class WorkScreenTests: XCTestCase {
         trigger()
         await fulfillment(of: [received], timeout: 3)
         watch.cancel()
+    }
+
+    // MARK: - Sessions, label looks, the web's settings and the worker facet
+
+    private static let titledSession = "a1b2c3d4-1111-4222-8333-444455556666"
+    private static let otherSession = "e5f6a7b8-9999-4aaa-8bbb-ccccdddd0001"
+    private static let savedLooks = Data(#"{"v":1,"kinds":{"severity":{"high":{"color":"chart-3","icon":"zap","fill":"solid"}}}}"#.utf8)
+    private static let savedSettings = Data(#"""
+        {"global":{"labels":{"fill":"outline"},"activityTime":"relative"},"projects":{"Other":{"labels":{"fill":"solid"}}}}
+        """#.utf8)
+
+    private func session(_ id: String, title: String?, project: String = "App") -> WorkSessionValue {
+        WorkSessionValue(sessionId: id, harness: "claude-code", harnessLabel: "Claude Code", title: title, project: project,
+                         items: 1, projects: [project])
+    }
+
+    /// The index rows of the worker facet: one per kind of worker label, and one nobody claimed.
+    private let workerRows = [
+        WorkRowValue(ref: "w_alpha001", state: "open", type: "task", worker: "claude-code a1b2c3d4", title: "Made by the titled session"),
+        WorkRowValue(ref: "w_alpha002", state: "active", type: "bug", worker: "codex e5f6a7b8", title: "Made by another session"),
+        WorkRowValue(ref: "w_alpha003", state: "open", type: "task", worker: "Owner · web", title: "Claimed by the owner"),
+        WorkRowValue(ref: "w_alpha004", state: "open", type: "task", title: "Nobody claimed it"),
+    ]
+
+    func testTheModelPublishesTheSessionsAndAWorldWithTheSavedLooksWhenAProjectOpens() async throws {
+        let source = FakeWorkSource(fixture())
+        source.sessionRows = [session(Self.titledSession, title: "Tidy the parser")]
+        source.documents = ["web.labels": Self.savedLooks, "web.settings": Self.savedSettings]
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        var worlds = 0
+        let watch = model.$labelWorld.dropFirst().sink { _ in worlds += 1 }
+        defer { watch.cancel() }
+        await awaitSnapshot(model) { model.activate() }
+        await model.looksRead?.value
+        XCTAssertEqual(source.sessionProjects, ["App"], "a project that opens reads its own sessions once")
+        XCTAssertEqual(source.documentReads, [["web.labels", "web.settings"]])
+        XCTAssertEqual(model.sessions.map(\.sessionId), [Self.titledSession])
+        XCTAssertEqual(WorkSessionFace(actor: nil, label: "claude-code a1b2c3d4", sessions: model.sessions).name,
+                       "Tidy the parser", "a row's worker label reads by the session's title")
+        XCTAssertEqual(model.webSettings.labelFill, .outline)
+        XCTAssertEqual(model.webSettings.historyTime, .relative)
+        XCTAssertEqual(model.labelWorld.look(.severity, "high"), WorkLabelLook(color: "chart-3", icon: "zap", fill: .solid),
+                       "a saved look wins")
+        XCTAssertEqual(model.labelWorld.look(.type, "bug").fill, .outline, "a value with no saved look takes the web's fill")
+        XCTAssertEqual(model.labelWorld, WorkLabelWorld(doc: WorkLabelsDoc(jsonData: Self.savedLooks),
+                                                        projects: ["App", "Other"], fill: .outline))
+
+        // A change of the store reads the list again, not the sessions or the looks.
+        await awaitSnapshot(model) {
+            source.snapshotValue.triage.removeLast()
+            source.tick()
+        }
+        XCTAssertEqual(source.sessionProjects, ["App"])
+
+        // The screen shows again after time away: one more read, and equal documents build no new world.
+        let built = worlds
+        model.setVisible(false)
+        model.setVisible(true)
+        await model.looksRead?.value
+        XCTAssertEqual(source.sessionProjects, ["App", "App"])
+        XCTAssertEqual(worlds, built, "equal documents and project names keep the world")
+
+        // Another project takes its own settings at once and reads its own sessions.
+        source.sessionRows = []
+        model.project = "Other"
+        XCTAssertEqual(model.webSettings.labelFill, .solid, "a project's own value wins over the global one")
+        XCTAssertEqual(model.labelWorld.look(.type, "bug").fill, .solid)
+        await model.looksRead?.value
+        XCTAssertEqual(source.sessionProjects.last, "Other")
+        XCTAssertEqual(model.sessions, [])
+        model.deactivate()
+    }
+
+    func testAWorkerFilterKeepsThatWorkersRowsByIdLabelOrNameAndClears() async throws {
+        let empty = WorkSnapshotValue(project: "App", containers: [], triage: [
+            WorkTriageValue(ref: "w_spot0101", group: "spotted", type: "bug", state: "spotted", title: "Seen by the session",
+                            worker: "claude-code a1b2c3d4"),
+            WorkTriageValue(ref: "w_spot0102", group: "spotted", type: "bug", state: "spotted", title: "Seen by another",
+                            worker: "codex e5f6a7b8"),
+        ])
+        func shown(_ worker: String?) -> [String] {
+            var filter = WorkFilter.default
+            filter.worker = worker
+            let found = WorkItemsProjection(snapshot: empty, filter: filter, index: workerRows)
+            return found.spotted.map(\.ref) + found.other.map(\.ref)
+        }
+        XCTAssertEqual(shown(Self.titledSession), ["w_spot0101", "w_alpha001"], "a whole id finds the rows of its short id")
+        XCTAssertEqual(shown("claude-code a1b2c3d4"), ["w_spot0101", "w_alpha001"])
+        XCTAssertEqual(shown(Self.otherSession.uppercased()), ["w_spot0102", "w_alpha002"])
+        XCTAssertEqual(shown("owner · WEB"), ["w_alpha003"], "a name matches by its words")
+        XCTAssertEqual(shown("dana"), [])
+
+        let source = FakeWorkSource(fixture())
+        source.listRows = workerRows
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        model.showWorker("  \(Self.titledSession) ")
+        XCTAssertEqual(model.filter.worker, Self.titledSession)
+        XCTAssertTrue(model.filter.isActive)
+        XCTAssertTrue(model.filter.requiresIndex, "a container's own worker is in the index")
+        await settle { model.results?.other.map(\.ref) == ["w_alpha001"] && model.results?.containers.isEmpty == true }
+        model.showWorker("claude ae3ac312")
+        await settle { model.results?.containers.first?.members.map(\.ref) == ["h_build001:t2"] }
+        XCTAssertEqual(model.results?.other, [])
+        model.showWorker(" ")
+        XCTAssertNil(model.filter.worker, "blank words clear the facet")
+        model.showWorker("dana")
+        model.showWorker(nil)
+        XCTAssertEqual(model.filter, .default)
+        model.pane = .notify
+        model.showWorker("dana")
+        XCTAssertEqual(model.pane, .items, "the facet shows in the item list")
+        model.deactivate()
+    }
+
+    func testAFailedSessionsReadKeepsTheListTheLastSessionsAndTheLooks() async throws {
+        let source = FakeWorkSource(fixture())
+        source.sessionRows = [session(Self.titledSession, title: "Tidy the parser")]
+        source.documents = ["web.labels": Self.savedLooks, "web.settings": Self.savedSettings]
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        await model.looksRead?.value
+        let sessions = model.sessions, world = model.labelWorld, settings = model.webSettings
+        XCTAssertFalse(sessions.isEmpty)
+
+        source.sessionsToFail = 1
+        source.documentsToFail = 1
+        model.setVisible(false)
+        model.setVisible(true)
+        await model.looksRead?.value
+        XCTAssertEqual(source.sessionProjects.count, 2)
+        XCTAssertEqual(model.sessions, sessions, "a failed read keeps the last sessions of the project")
+        XCTAssertEqual(model.labelWorld, world)
+        XCTAssertEqual(model.webSettings, settings)
+        XCTAssertNil(model.failure, "the list sets no failure for the names")
+        XCTAssertNil(model.listFailure)
+        await settle { model.snapshot != nil && !model.isLoading }
+        XCTAssertNil(model.failure)
+
+        // Retry reads them again while the last read failed; a reload with nothing failed does not.
+        model.reload()
+        await model.looksRead?.value
+        XCTAssertEqual(source.sessionProjects.count, 3)
+        model.reload()
+        await model.looksRead?.value
+        XCTAssertEqual(source.sessionProjects.count, 3)
+
+        // A project whose first read fails names nobody: the sessions of App are not those of Other.
+        source.sessionsToFail = 1
+        model.project = "Other"
+        await model.looksRead?.value
+        XCTAssertEqual(model.sessions, [])
+        XCTAssertEqual(model.labelWorld.look(.severity, "high").color, "chart-3", "the looks are the store's, not a project's")
+        XCTAssertNil(model.failure)
+        model.deactivate()
     }
 
     func testTheModelLoadsTheFirstProjectReloadsOnAChangeAndRunsAWrite() async throws {
@@ -1174,6 +1360,35 @@ final class WorkScreenTests: XCTestCase {
         XCTAssertEqual(model.results?.containers.map(\.ref), ["h_build001", "w_epic0001"])
     }
 
+    /// F6: in a narrow list a row with a short title keeps its state and its type before the title on its first line.
+    func testANarrowListKeepsTheStateAndTypeBeforeAShortTitle() async throws {
+        let (snapshot, outline) = planFixture()
+        let items = WorkItemsProjection(snapshot: snapshot, outline: outline, openDepth: .max)
+        let suite = "genesiskit-tests-work-narrow-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = WorkOutlinePreferences(store: defaults)
+        preferences.dragToMove = false
+        FrameProbe.reset()
+        FrameProbe.enabled = true
+        defer { FrameProbe.enabled = false; FrameProbe.reset() }
+        let size = NSSize(width: 300, height: 900)
+        let view = WorkItemsView(snapshot: snapshot, projection: items, filter: .default, selection: nil,
+                                 pending: [], outlinePreferences: preferences, select: { _ in },
+                                 toggleExpansion: { _, _ in }, showMore: {}, clearFilters: {}, retryIndex: {},
+                                 perform: { _ in false })
+            .frame(width: size.width, height: size.height, alignment: .top)
+            .environment(\.colorScheme, .dark)
+        let window = QuietWindow(AnyView(view), size: size)
+        defer { window.close() }
+        await window.settle(0.6)
+        let state = try XCTUnwrap(FrameProbe.frames["work.row.state.w_feat0002"], "the compact row's state")
+        let title = try XCTUnwrap(FrameProbe.frames["work.row.title.w_feat0002"], "the compact row's title")
+        XCTAssertLessThanOrEqual(state.maxX, title.minX + 0.5, "the state stands before the title: \(state) \(title)")
+        XCTAssertLessThan(state.midY, title.minY + 16, "the state stands on the title's first line: \(state) \(title)")
+        XCTAssertLessThan(title.height, 22, "a short title keeps to one line at 300 pt: \(title)")
+    }
+
     func testThePlanTreeRendersItsLevelsAndCounts() throws {
         let (snapshot, outline) = planFixture()
         let items = WorkItemsProjection(snapshot: snapshot, outline: outline, openDepth: .max)
@@ -1276,5 +1491,159 @@ extension WorkScreenTests {
         var expected = WorkFilter.default
         expected.showsSnoozed = true
         XCTAssertEqual(model.filter, expected, "only the snoozed items are added; nothing else of the filter changes")
+    }
+}
+
+extension WorkScreenTests {
+    // MARK: - The item list's rows, an item found elsewhere and a failed second read
+
+    private static let pragueCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Prague") ?? .current
+        return calendar
+    }()
+
+    /// The split of a row's line: the facts take what the title leaves, at most 40% when the title needs more and
+    /// never less than their least; the title wraps instead of losing words.
+    func testARowLineGivesTheTitleTheRoomAndTheFactsTheirLeast() {
+        func split(_ width: CGFloat, lead: CGFloat, trail: CGFloat, least: CGFloat) -> [CGFloat] {
+            let parts = WorkRowLine.widths(available: width, leadIdeal: lead, trailIdeal: trail, trailLeast: least,
+                                           spacing: 8)
+            return [parts.lead, parts.trail]
+        }
+        XCTAssertEqual(split(608, lead: 300, trail: 200, least: 80), [300, 200], "both whole when they fit")
+        XCTAssertEqual(split(508, lead: 450, trail: 300, least: 80), [300, 200], "a long title leaves the facts 40%")
+        XCTAssertEqual(split(508, lead: 450, trail: 120, least: 80), [380, 120],
+                       "small facts stay whole and the title takes the rest")
+        XCTAssertEqual(split(208, lead: 450, trail: 300, least: 120), [80, 120], "a narrow line keeps the facts' least")
+        XCTAssertEqual(split(100, lead: 450, trail: 300, least: 120), [0, 92],
+                       "a line narrower than the facts' least gives them the room, never more")
+        XCTAssertEqual(split(400, lead: 900, trail: 0, least: 0), [400, 0], "a row with no facts gives the title the line")
+    }
+
+    /// A row with a long title, a severity, a due day and a session as its worker: wide, the worker shows its name and
+    /// its model; narrow, the title keeps every word (it wraps) and the worker keeps its name while the model gives
+    /// way first.
+    func testARowWithALongTitleKeepsItsWordsAndItsWorkerGivesWayByTheModelFirst() throws {
+        let title = "Repair the receipt export so every archived invoice keeps its images and totals"
+        let row = WorkRowValue(ref: "w_long0001", state: "open", type: "bug", severity: "high",
+                               worker: "claude-code a1b2c3d4", title: title, due: "2026-12-18")
+        let snapshot = WorkSnapshotValue(project: "App", containers: [
+            WorkContainerValue(ref: "h_long0001", type: "handoff", state: "active", title: "Receipts", open: 1, total: 1,
+                               members: [row]),
+        ], triage: [])
+        let looks = WorkRowLooks(sessions: [
+            WorkSessionValue(sessionId: Self.titledSession, harness: "claude-code", harnessLabel: "Claude Code",
+                             title: "Polish the parser", model: "sonnet-9", items: 1),
+        ])
+        func drawn(_ width: CGFloat) throws -> String {
+            let list = WorkItemsView(snapshot: snapshot,
+                                     projection: WorkItemsProjection(snapshot: snapshot, expanded: ["h_long0001"]),
+                                     filter: .default, selection: nil, pending: [], select: { _ in },
+                                     toggleExpansion: { _, _ in }, showMore: {}, clearFilters: {}, retryIndex: {},
+                                     looks: looks, perform: { _ in true })
+            return try render(list.frame(width: width, alignment: .topLeading), name: "work-row-long-\(Int(width))")
+        }
+        let wide = try drawn(1400)
+        XCTAssertTrue(wide.contains("Polish the parser"), "a wide row names its worker by the session's title:\n\(wide)")
+        XCTAssertTrue(wide.contains("sonnet"), "a wide row has room for the model:\n\(wide)")
+        let narrow = try drawn(600)
+        let read = Set(narrow.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted))
+        for word in title.lowercased().split(separator: " ") {
+            XCTAssertTrue(read.contains(String(word)), "the title keeps \"\(word)\":\n\(narrow)")
+        }
+        XCTAssertTrue(narrow.contains("Polish the parser"), "the worker keeps its name:\n\(narrow)")
+        XCTAssertFalse(narrow.contains("sonnet"), "the model gives way first:\n\(narrow)")
+        XCTAssertFalse(narrow.contains("claude-code"), "the worker never reads as the store's label:\n\(narrow)")
+    }
+
+    /// A spotted item whose maker is a session with no title reads by the harness and the short id, never by the
+    /// whole id.
+    func testATriageRowWithAnUntitledSessionShowsTheHarnessAndTheShortId() throws {
+        let untitled = WorkSessionValue(sessionId: Self.otherSession, harness: "claude-code", harnessLabel: "Claude Code",
+                                        items: 1)
+        let looks = WorkRowLooks(sessions: [untitled])
+        let face = try XCTUnwrap(looks.maker(by: Self.otherSession, harness: "claude"))
+        XCTAssertEqual(face.name, "Claude Code")
+        XCTAssertEqual(face.shortId, "e5f6a7b8")
+        XCTAssertEqual(face.sessionId, Self.otherSession, "the whole id stays behind the name, for its tooltip and copy")
+        let unknown = try XCTUnwrap(WorkRowLooks.plain.maker(by: Self.otherSession, harness: "claude"))
+        XCTAssertEqual(unknown.name, "Claude Code",
+                       "a session the read does not name reads as the harness that spotted it, by the harness's name")
+        XCTAssertEqual(unknown.shortId, "e5f6a7b8")
+        XCTAssertEqual(WorkRowLooks.plain.maker(by: "Tidy the parser", harness: "claude")?.name, "Tidy the parser")
+
+        let snapshot = WorkSnapshotValue(project: "App", containers: [], triage: [
+            WorkTriageValue(ref: "w_spot0201", group: "spotted", type: "bug", state: "spotted",
+                            title: "Seen by a session with no title", spottedBy: Self.otherSession,
+                            spottedHarness: "claude", createdTs: "2026-12-14T08:30:00Z"),
+        ])
+        let list = WorkItemsView(snapshot: snapshot, projection: WorkItemsProjection(snapshot: snapshot), filter: .default,
+                                 selection: nil, pending: [], select: { _ in }, toggleExpansion: { _, _ in },
+                                 showMore: {}, clearFilters: {}, retryIndex: {}, looks: looks, perform: { _ in true })
+        let drawn = try render(list.frame(width: 900, alignment: .topLeading), name: "work-row-untitled-maker")
+        XCTAssertTrue(drawn.contains("Claude Code"), "the maker reads by its harness:\n\(drawn)")
+        XCTAssertFalse(drawn.contains("ccccdddd0001"), "the maker never shows its whole id:\n\(drawn)")
+    }
+
+    /// "<title> is in <project>": an item found by its ref in another project reads by its title.
+    func testAnItemFoundInAnotherProjectIsNamedByItsTitle() throws {
+        let detail = try JSONDecoder().decode(WorkItemDetail.self, from: Data(#"""
+        {"item": {"id": "w_else0001", "title": "Repair the export", "type": "bug", "state": "open", "project": "Other"},
+         "refs": {"out": [], "in": []}, "pointers": [], "log": []}
+        """#.utf8))
+        XCTAssertEqual(WorkItemsView.foundElsewhereWords(detail.item, home: "Other"),
+                       "\u{201C}Repair the export\u{201D} is in Other")
+    }
+
+    /// A failed read after a first read keeps the rows under one line that says so, from when and why, with Try
+    /// again; a first read that failed stands alone, with no such line.
+    func testAFailedSecondReadKeepsTheRowsUnderOneLineThatSaysFromWhen() async throws {
+        let at = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-15T21:18:00Z"))
+        let line = WorkStaleRead(reason: "the work service is not running", readAt: at)
+            .words(now: at, calendar: Self.pragueCalendar)
+        XCTAssertEqual(line.lead, "The items could not be read again; this is from Dec 15, 22:18.")
+        XCTAssertEqual(line.detail, "The work service is not running.")
+        XCTAssertEqual(WorkStaleRead(reason: "x", readAt: nil).words().lead,
+                       "The items could not be read again; this is from the last read.")
+        XCTAssertEqual(WorkStaleRead.sentence("Not read: the socket closed\nat line 4"), "The socket closed.")
+
+        let failing = FakeWorkSource(fixture())
+        failing.readsToFail = 100
+        let first = WorkScreenModel(source: failing, reloadInterval: 0.2, settle: 0.05)
+        first.activate()
+        await settle { first.failure != nil }
+        XCTAssertNil(first.snapshot)
+        XCTAssertNil(first.staleRead, "a first read that failed has no rows to keep")
+        first.deactivate()
+
+        let source = FakeWorkSource(fixture())
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        let readAt = try XCTUnwrap(model.listReadAt)
+        XCTAssertNil(model.staleRead)
+        source.readsToFail = 100
+        model.reload()
+        await settle { model.staleRead != nil }
+        let stale = try XCTUnwrap(model.staleRead)
+        XCTAssertNotNil(model.snapshot, "the rows of the first read stay")
+        XCTAssertEqual(stale.readAt, readAt)
+        XCTAssertEqual(stale.words().detail, "Fixture read failed.")
+
+        let rows = try XCTUnwrap(model.results)
+        let snapshot = try XCTUnwrap(model.snapshot)
+        let list = WorkItemsView(snapshot: snapshot, projection: rows, filter: model.filter, selection: nil, pending: [],
+                                 select: { _ in }, toggleExpansion: { _, _ in }, showMore: {}, clearFilters: {},
+                                 retryIndex: {}, staleRead: stale, retryRead: {}, perform: { _ in true })
+        let drawn = try render(list.frame(width: 800, alignment: .topLeading), name: "work-items-stale")
+        XCTAssertTrue(drawn.contains("could not be read again"), "the line over the rows:\n\(drawn)")
+        XCTAssertTrue(drawn.contains("Fixture read failed"), "the reason as its own sentence:\n\(drawn)")
+        XCTAssertTrue(drawn.contains("Build the work items"), "the rows stay:\n\(drawn)")
+
+        source.readsToFail = 0
+        model.retryList()
+        await settle { model.staleRead == nil }
+        XCTAssertGreaterThan(try XCTUnwrap(model.listReadAt), readAt, "Try again reads the list again")
     }
 }

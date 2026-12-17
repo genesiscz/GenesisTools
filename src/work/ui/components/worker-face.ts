@@ -5,6 +5,7 @@
  */
 
 import { formatDate } from "@app/work/ui/lib/dates";
+import { HARNESS_NAMES } from "@app/work/ui/lib/harness-names.generated";
 import { mentionName, OWNER_NAMES } from "@genesiscz/utils/work/mentions";
 import type { ROLES } from "@genesiscz/utils/work/model/vocab";
 import type { SessionRow } from "@genesiscz/utils/work/sessions";
@@ -33,6 +34,7 @@ export interface WorkerFace {
     /** The store's worker label: the key of the worker's card on the Workers page. */
     label: string;
     harness: string | null;
+    /** The harness's name ("Claude Code"): the `sessions` read's, else the drivers' (`harnessName`). */
     harnessLabel: string | null;
     shortId: string | null;
     /** The whole id, when the stamp or the read knows it. */
@@ -61,18 +63,37 @@ function nameFace(text: string, kind: "owner" | "name"): WorkerFace {
     };
 }
 
+/**
+ * A harness's name by the word the store writes ("claude-code") or its id ("claude"), from the drivers' generated table,
+ * so a face names its harness before the `sessions` read ends and for a session no read knows; null for a word no
+ * driver claims. The native mirror is `WorkSessionFace.harnessName`.
+ */
+export function harnessName(word: string | null): string | null {
+    if (word === null) {
+        return null;
+    }
+
+    const key = word.toLowerCase();
+    const named = HARNESS_NAMES.find(
+        (harness) => harness.agent.toLowerCase() === key || harness.id.toLowerCase() === key
+    );
+    return named?.label ?? null;
+}
+
 function sessionFace(input: {
     harness: string | null;
     id: string;
     title: string | null;
     model: string | null;
     row: SessionRow | undefined;
+    /** `id` is a whole session id (a stamp's, a UUID or a row's), not the short id of a worker label. */
+    whole: boolean;
 }): WorkerFace {
     const { row } = input;
     const harness = input.harness ?? row?.harness ?? null;
-    const harnessLabel = row?.harnessLabel ?? null;
+    const harnessLabel = row?.harnessLabel ?? harnessName(harness);
     const shortId = input.id.slice(0, 8);
-    const sessionId = row?.sessionId ?? (input.id.length > 8 ? input.id : null);
+    const sessionId = row?.sessionId ?? (input.whole ? input.id : null);
     // A person says the harness by its name ("Claude Code"); the label keeps the store's word, the key of its card.
     const said = harnessLabel ?? harness;
     return {
@@ -118,6 +139,7 @@ export function workerFace(
             title: who.sessionTitle,
             model: who.model,
             row: rows.find((row) => row.sessionId === id),
+            whole: true,
         });
     }
 
@@ -133,28 +155,28 @@ export function workerFace(
         return nameFace(text.replace(/^(owner|me)/i, "Owner"), "owner");
     }
 
-    if (SESSION_ID.test(text)) {
-        return sessionFace({
-            harness: null,
-            id: text,
-            title: null,
-            model: null,
-            row: rows.find((row) => row.sessionId.toLowerCase() === text.toLowerCase()),
-        });
+    // A row of the sessions read by its whole id first: an id that is no UUID ("s-plain") is a session too.
+    const exact = rows.find((row) => row.sessionId.toLowerCase() === text.toLowerCase());
+
+    if (exact !== undefined || SESSION_ID.test(text)) {
+        return sessionFace({ harness: null, id: text, title: null, model: null, row: exact, whole: true });
     }
 
     const label = SESSION_LABEL.exec(text);
 
     if (label !== null) {
         const [, harness, shortId] = label;
+        const matches = rows.filter(
+            (row) => row.sessionId.startsWith(shortId.toLowerCase()) && sameHarness(harness, row.harness)
+        );
+        // Two sessions that share the short id: the label names neither for sure, so no row lends its title or id.
         return sessionFace({
             harness,
             id: shortId,
             title: null,
             model: null,
-            row: rows.find(
-                (row) => row.sessionId.startsWith(shortId.toLowerCase()) && sameHarness(harness, row.harness)
-            ),
+            row: matches.length === 1 ? matches[0] : undefined,
+            whole: false,
         });
     }
 

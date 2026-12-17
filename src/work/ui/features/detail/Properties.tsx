@@ -1,5 +1,6 @@
 /** The properties of an item: its type, severity, owner, tags, parent, dates and the facts the store keeps. */
 
+import { BackendLink } from "@app/work/ui/components/BackendLink";
 import { InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { LabelChip, LabelField, LabelIcon } from "@app/work/ui/components/LabelChip";
@@ -8,6 +9,7 @@ import { TimeCell } from "@app/work/ui/components/TimeCell";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { RegistryTagChip } from "@app/work/ui/features/tags/colors";
 import type { WorkInput } from "@app/work/ui/lib/api";
+import { backendTarget } from "@app/work/ui/lib/backend-links";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { severityFace, typeFace } from "@app/work/ui/lib/vocab";
@@ -16,7 +18,7 @@ import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQuery } from "@tanstack/react-query";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
-import { ChevronDown, Pencil, X } from "lucide-react";
+import { ChevronDown, ExternalLink, Pencil, X } from "lucide-react";
 import { type ReactElement, useMemo, useState } from "react";
 import { ItemPicker } from "./ItemPicker";
 import { actorLabel, actorTitle, fieldRows, formatHours, parseHours, shortSha } from "./model";
@@ -108,6 +110,8 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
     };
 
     const facts = SPOTTED.filter((field) => fields[field.key] !== undefined || (recommended && field.recommended));
+    const whereIsPath =
+        typeof fields.where === "string" && backendTarget(fields.where, { relative: true }).kind === "path";
     const production = fields.production !== undefined || recommended;
     const others = fieldRows(item.fields).filter((row) => !SPOTTED_KEYS.has(row.key));
     // Where it was made: the branch and the commit, beside the name of who made it.
@@ -357,14 +361,29 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                 <PropGroup title={FACTS_TITLE[item.type] ?? "Facts"} group="facts">
                     {facts.map((field) => (
                         <PropRow key={field.key} label={field.label} field={`fields.${field.key}`}>
-                            <InlineText
-                                cell
-                                label={field.label}
-                                multiline={field.multiline}
-                                value={typeof fields[field.key] === "string" ? String(fields[field.key]) : ""}
-                                placeholder={field.empty}
-                                onSave={(next) => save({ [field.key]: next.length > 0 ? next : null })}
-                            />
+                            <div className="flex min-w-0 items-center gap-1">
+                                <div className="min-w-0 flex-1">
+                                    <InlineText
+                                        cell
+                                        label={field.label}
+                                        multiline={field.multiline}
+                                        value={typeof fields[field.key] === "string" ? String(fields[field.key]) : ""}
+                                        placeholder={field.empty}
+                                        onSave={(next) => save({ [field.key]: next.length > 0 ? next : null })}
+                                    />
+                                </div>
+                                {/* A press on the value edits it, so the file it names opens from a mark of its own. */}
+                                {field.key === "where" && whereIsPath && typeof fields.where === "string" && (
+                                    <BackendLink
+                                        target={fields.where}
+                                        relative
+                                        label={`Open ${fields.where}`}
+                                        className="work-glyph flex-none rounded text-muted-foreground hover:text-foreground"
+                                    >
+                                        <ExternalLink className="size-3.5" aria-hidden="true" />
+                                    </BackendLink>
+                                )}
+                            </div>
                         </PropRow>
                     ))}
                     {production && (
