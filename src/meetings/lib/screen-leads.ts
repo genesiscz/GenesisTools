@@ -48,7 +48,7 @@ const WORD_END_MIN_SCORE = 85;
 
 const CONTEXT_OCR_CONFIDENCE = 0.85;
 
-function screenTokens(text: string) {
+function screenTokens(text: string): string[] {
     return text.normalize("NFC").match(/[\p{L}\p{N}\p{M}_-]+(?:\.[\p{L}\p{N}\p{M}_-]+)*/gu) ?? [];
 }
 
