@@ -9,6 +9,7 @@ import {
     WEBP_LOSSLESS_QUALITY,
 } from "@genesiscz/utils/image";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 
 export interface AnnotateImageArgs {
     input: string;
@@ -43,7 +44,8 @@ export async function handleAnnotateImage(args: AnnotateImageArgs): Promise<stri
         annotations: args.annotations,
         preset: args.preset,
     });
-    await Bun.write(output, await encodeImage(result.png, format, { quality: WEBP_LOSSLESS_QUALITY }));
+    // A finished temporary file replaces the output, so a failed write never leaves half an image under its name.
+    atomicWriteFileSync(output, await encodeImage(result.png, format, { quality: WEBP_LOSSLESS_QUALITY }));
 
     return SafeJSON.stringify({
         ok: true,

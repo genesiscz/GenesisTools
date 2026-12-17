@@ -56,8 +56,9 @@ before you edit any recording that you did not just record with demo mode.
   of a variable-frame-rate screen recording drift by seconds. Editors who surveyed with ffmpeg placed boxes up to 2 s
   wrong.
 - When the editor cannot show you the frames (an HDR movie whose `sheet()` and `still()` come out black), survey the
-  EXPORTED file, never the source file, and turn each time into a source second with the editor:
-  `(await m.itemsAt(outputSeconds)).source`. Cut and speed by those source seconds, export again and look at the same
+  EXPORTED file, never the source file. Subtract `info().exportTime.introSeconds` from each export time to get an output
+  second (a time inside the intro or the end card has no place in the movie), then turn it into a source second with
+  the editor: `(await m.itemsAt(outputSeconds)).source`. Cut and speed by those source seconds, export again and look at the same
   place in the new export before you move on. On 2026-12-15 an editor cut by `ffmpeg -ss` times of the source file
   (a joined iPhone recording, 240 fps then 60 fps): those times were 1.5 s off the editor's source clock, and two cuts
   missed the text they were meant to remove. The offset is not caused by the cuts.
