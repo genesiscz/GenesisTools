@@ -5,20 +5,34 @@ import { composeNote, type NoteWindow } from "./compose";
 import { resolveMediaFile } from "./media";
 import { parseNoteBody } from "./note-body";
 import type { NoteStore } from "./note-store";
-import type { ComposedNote, NoteSummary } from "./types";
+import type { AttachmentRecord, ComposedNote, NoteBody, NoteSummary } from "./types";
 
 export interface ReadNoteOptions {
     ref: string;
-    outDir?: string;
     window?: NoteWindow;
 }
 
 export interface ReadNoteResult {
     note: NoteSummary;
-    outDir: string;
     composed: ComposedNote;
-    exported: number;
+    /** Listed attachments whose original file is not on disk. */
     missing: number;
+}
+
+export interface ExportNoteOptions extends ReadNoteOptions {
+    /** Default: a new temp folder. */
+    outDir?: string;
+}
+
+export interface ExportNoteResult extends ReadNoteResult {
+    outDir: string;
+    exported: number;
+}
+
+interface LoadedNote {
+    note: NoteSummary;
+    body: NoteBody;
+    attachments: Map<string, AttachmentRecord>;
 }
 
 function formatCandidates(candidates: NoteSummary[]): string {
@@ -43,9 +57,8 @@ export function pickNote(store: NoteStore, ref: string): NoteSummary {
     return candidates[0];
 }
 
-/** Reads one note, writes the images of the printed part into the output folder, returns the text with markers. */
-export function readNote(store: NoteStore, options: ReadNoteOptions): ReadNoteResult {
-    const note = pickNote(store, options.ref);
+function loadNote(store: NoteStore, ref: string): LoadedNote {
+    const note = pickNote(store, ref);
 
     if (note.locked) {
         throw new Error(`The note "${note.title}" is password protected. Notes cannot be read without its password.`);
@@ -59,16 +72,39 @@ export function readNote(store: NoteStore, options: ReadNoteOptions): ReadNoteRe
 
     const body = parseNoteBody(data);
     const attachments = store.readAttachments(body.runs.map((run) => run.identifier));
+    return { note, body, attachments };
+}
+
+function compose(
+    store: NoteStore,
+    loaded: LoadedNote,
+    options: { window?: NoteWindow; outDir?: string }
+): ComposedNote {
+    const mediaRoots = store.mediaRoots();
+    return composeNote({
+        body: loaded.body,
+        attachments: loaded.attachments,
+        outDir: options.outDir,
+        window: options.window,
+        resolveSource: (attachment) => resolveMediaFile(mediaRoots, attachment),
+    });
+}
+
+/** Reads one note and returns its text with a marker that names each original file. It writes nothing. */
+export function readNote(store: NoteStore, options: ReadNoteOptions): ReadNoteResult {
+    const loaded = loadNote(store, options.ref);
+    const composed = compose(store, loaded, { window: options.window });
+    const missing = composed.items.filter((item) => !item.sourcePath).length;
+    return { note: loaded.note, composed, missing };
+}
+
+/** Reads one note like readNote, then copies the files of the printed part into the output folder. */
+export function exportNote(store: NoteStore, options: ExportNoteOptions): ExportNoteResult {
+    const loaded = loadNote(store, options.ref);
     const outDir = options.outDir ?? mkdtempSync(join(tmpdir(), "notes-"));
     mkdirSync(outDir, { recursive: true });
 
-    const composed = composeNote({
-        body,
-        attachments,
-        outDir,
-        window: options.window,
-        resolveSource: (attachment) => resolveMediaFile(store.mediaRoot, attachment),
-    });
+    const composed = compose(store, loaded, { window: options.window, outDir });
     let exported = 0;
     let missing = 0;
 
@@ -81,5 +117,5 @@ export function readNote(store: NoteStore, options: ReadNoteOptions): ReadNoteRe
         }
     }
 
-    return { note, outDir, composed, exported, missing };
+    return { note: loaded.note, outDir, composed, exported, missing };
 }

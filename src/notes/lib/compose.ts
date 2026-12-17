@@ -1,4 +1,5 @@
 import { extname, join } from "node:path";
+import { formatLocal } from "./dates";
 import type { AttachmentRecord, ComposedNote, ExportedItem, NoteBody } from "./types";
 
 const OBJECT_REPLACEMENT = "\uFFFC";
@@ -14,7 +15,10 @@ const IMAGE_UTIS = new Set([
 ]);
 
 export interface NoteWindow {
-    /** Keep the part of the note after the last older attachment that precedes the first newer one. */
+    /**
+     * Start after the last older attachment that precedes the first newer one, and list only the attachments created
+     * on or after this time. An older one inside the printed part keeps its number and is not listed.
+     */
     since?: Date;
     /** 1-based line of the full note text where the printed part starts. */
     fromLine?: number;
@@ -23,9 +27,20 @@ export interface NoteWindow {
 export interface ComposeInput {
     body: NoteBody;
     attachments: Map<string, AttachmentRecord>;
+    /** Called only for the attachments that are listed, never for the rest of the note. */
     resolveSource: (attachment: AttachmentRecord) => string | null;
-    outDir: string;
+    /** Folder the files will be copied to. Without it a marker names the original file. */
+    outDir?: string;
     window?: NoteWindow;
+}
+
+/** A file attachment of the note before any disk access: its place, its note-wide number and its record. */
+interface FileRun {
+    offset: number;
+    index: number;
+    kind: ExportedItem["kind"];
+    typeUti: string | null;
+    attachment: AttachmentRecord;
 }
 
 export function isImageUti(uti: string | null): boolean {
@@ -52,37 +67,37 @@ function pad(index: number, total: number): string {
     return String(index).padStart(Math.max(2, String(total).length), "0");
 }
 
-function buildItems(input: ComposeInput): Map<number, ExportedItem> {
-    const byOffset = new Map<number, ExportedItem>();
-    const fileRuns = input.body.runs.filter((run) => input.attachments.get(run.identifier)?.mediaIdentifier);
+function isOlder(run: FileRun, since: Date): boolean {
+    const createdAt = run.attachment.createdAt;
+    return !(createdAt && createdAt.getTime() >= since.getTime());
+}
+
+function collectFileRuns(input: ComposeInput): Map<number, FileRun> {
+    const byOffset = new Map<number, FileRun>();
     let index = 0;
 
-    for (const run of fileRuns) {
+    for (const run of input.body.runs) {
         const attachment = input.attachments.get(run.identifier);
 
-        if (!attachment) {
+        if (!attachment?.mediaIdentifier) {
             continue;
         }
 
         index++;
-        const kind = isImageUti(attachment.typeUti ?? run.typeUti) ? "image" : "file";
-        const sourcePath = input.resolveSource(attachment);
-        const extension = extname(attachment.mediaFilename ?? sourcePath ?? "").toLowerCase();
+        const typeUti = attachment.typeUti ?? run.typeUti;
         byOffset.set(run.offset, {
+            offset: run.offset,
             index,
-            kind,
-            identifier: attachment.identifier,
-            typeUti: attachment.typeUti ?? run.typeUti,
-            createdAt: attachment.createdAt,
-            sourcePath,
-            exportPath: sourcePath ? join(input.outDir, `${kind}-${pad(index, fileRuns.length)}${extension}`) : null,
+            kind: isImageUti(typeUti) ? "image" : "file",
+            typeUti,
+            attachment,
         });
     }
 
     return byOffset;
 }
 
-function windowStart(input: ComposeInput, items: Map<number, ExportedItem>): number {
+function windowStart(input: ComposeInput, runs: Map<number, FileRun>): number {
     const { text } = input.body;
     const window = input.window ?? {};
     let start = 0;
@@ -92,33 +107,49 @@ function windowStart(input: ComposeInput, items: Map<number, ExportedItem>): num
     }
 
     if (window.since) {
-        const sinceMs = window.since.getTime();
-        const ordered = [...items.entries()].sort((a, b) => a[0] - b[0]);
-        const firstNew = ordered.find(([, item]) => item.createdAt && item.createdAt.getTime() >= sinceMs);
+        const since = window.since;
+        const ordered = [...runs.values()].sort((a, b) => a.offset - b.offset);
+        const firstNew = ordered.find((run) => !isOlder(run, since));
 
         if (!firstNew) {
             return text.length;
         }
 
-        const olderBefore = ordered.filter(
-            ([offset, item]) => offset < firstNew[0] && !(item.createdAt && item.createdAt.getTime() >= sinceMs)
-        );
+        const olderBefore = ordered.filter((run) => run.offset < firstNew.offset && isOlder(run, since));
         const last = olderBefore[olderBefore.length - 1];
 
         if (last) {
-            start = Math.max(start, last[0] + 1);
+            start = Math.max(start, last.offset + 1);
         }
     }
 
     return start;
 }
 
+function listItem(input: ComposeInput, run: FileRun, total: number): ExportedItem {
+    const sourcePath = input.resolveSource(run.attachment);
+    const extension = extname(run.attachment.mediaFilename ?? sourcePath ?? "").toLowerCase();
+
+    return {
+        index: run.index,
+        kind: run.kind,
+        identifier: run.attachment.identifier,
+        typeUti: run.typeUti,
+        createdAt: run.attachment.createdAt,
+        sourcePath,
+        exportPath:
+            sourcePath && input.outDir ? join(input.outDir, `${run.kind}-${pad(run.index, total)}${extension}`) : null,
+    };
+}
+
 function markerFor(item: ExportedItem): string {
-    if (!item.exportPath) {
+    const path = item.exportPath ?? item.sourcePath;
+
+    if (!path) {
         return `[${item.kind} ${item.index}: file missing on disk]`;
     }
 
-    return `[${item.kind} ${item.index}: ${item.exportPath}]`;
+    return `[${item.kind} ${item.index}: ${path}]`;
 }
 
 function placeholderFor(input: ComposeInput, offset: number): string {
@@ -137,11 +168,15 @@ function placeholderFor(input: ComposeInput, offset: number): string {
     return `[attachment: ${attachment?.typeUti ?? run.typeUti ?? "unknown"}]`;
 }
 
-/** Replaces each U+FFFC in the chosen part of the note with a marker or the attachment's own text. */
+/**
+ * Replaces each U+FFFC in the chosen part of the note with a marker or the attachment's own text. It reads the disk
+ * only through resolveSource, and only for the attachments it lists.
+ */
 export function composeNote(input: ComposeInput): ComposedNote {
-    const items = buildItems(input);
+    const runs = collectFileRuns(input);
     const { text } = input.body;
-    const start = windowStart(input, items);
+    const since = input.window?.since;
+    const start = windowStart(input, runs);
     const parts: string[] = [];
     const used: ExportedItem[] = [];
     let cursor = start;
@@ -152,18 +187,21 @@ export function composeNote(input: ComposeInput): ComposedNote {
         offset = text.indexOf(OBJECT_REPLACEMENT, offset + 1)
     ) {
         parts.push(text.slice(cursor, offset));
-        const item = items.get(offset);
+        const run = runs.get(offset);
 
-        if (item) {
+        if (!run) {
+            parts.push(placeholderFor(input, offset));
+        } else if (since && isOlder(run, since)) {
+            parts.push(`[${run.kind} ${run.index}: created before ${formatLocal(since)}]`);
+        } else {
+            const item = listItem(input, run, runs.size);
             parts.push(markerFor(item));
             used.push(item);
-        } else {
-            parts.push(placeholderFor(input, offset));
         }
 
         cursor = offset + 1;
     }
 
     parts.push(text.slice(cursor));
-    return { text: parts.join("").replace(/^\n/, ""), items: used, totalItems: items.size };
+    return { text: parts.join("").replace(/^\n/, ""), items: used, totalItems: runs.size };
 }

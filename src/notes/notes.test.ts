@@ -1,14 +1,15 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { encodeWire, wireBytes, wireVarint } from "@genesiscz/utils/protobuf/wire";
+import { composeNote } from "./lib/compose";
 import { parseDateOption } from "./lib/dates";
 import { parseNoteBody } from "./lib/note-body";
 import { NoteStore } from "./lib/note-store";
-import { readNote } from "./lib/read-note";
+import { exportNote, readNote } from "./lib/read-note";
 
 const APPLE_EPOCH_OFFSET = 978307200;
 const FFFC = "\uFFFC";
@@ -38,14 +39,25 @@ function buildBody(pieces: Piece[]): Uint8Array {
 
 let container: string;
 
-function addMedia(
-    db: Database,
-    options: { pk: number; mediaPk: number; identifier: string; created: number; name: string }
-) {
+interface MediaFixture {
+    pk: number;
+    mediaPk: number;
+    identifier: string;
+    created: number;
+    name: string;
+    /** Default: note 1. */
+    note?: number;
+    /** Folder under the container that holds the media folders. Default: "Media". */
+    root?: string;
+    /** false leaves the media row without a file on disk. */
+    onDisk?: boolean;
+}
+
+function addMedia(db: Database, options: MediaFixture) {
     const generation = "1_GEN";
     db.run(
-        "INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, ZIDENTIFIER, ZNOTE, ZMEDIA, ZTYPEUTI, ZCREATIONDATE) VALUES (?, ?, 1, ?, 'public.png', ?)",
-        [options.pk, options.identifier, options.mediaPk, options.created]
+        "INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, ZIDENTIFIER, ZNOTE, ZMEDIA, ZTYPEUTI, ZCREATIONDATE) VALUES (?, ?, ?, ?, 'public.png', ?)",
+        [options.pk, options.identifier, options.note ?? 1, options.mediaPk, options.created]
     );
     db.run("INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, ZIDENTIFIER, ZFILENAME, ZGENERATION1) VALUES (?, ?, ?, ?)", [
         options.mediaPk,
@@ -53,7 +65,12 @@ function addMedia(
         options.name,
         generation,
     ]);
-    const folder = join(container, "Media", `media-${options.identifier}`, generation);
+
+    if (options.onDisk === false) {
+        return;
+    }
+
+    const folder = join(container, options.root ?? "Media", `media-${options.identifier}`, generation);
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, options.name), `bytes of ${options.identifier}`);
 }
@@ -95,6 +112,57 @@ beforeAll(() => {
         { text: "\nend" },
     ]);
     db.run("INSERT INTO ZICNOTEDATA (Z_PK, ZNOTE, ZDATA) VALUES (1, 1, ?)", [body]);
+
+    // Note 4: one original under an account's Media folder, one with no file on disk.
+    db.run(
+        "INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, ZIDENTIFIER, ZTITLE1, ZFOLDER, ZNOTEDATA, ZMODIFICATIONDATE1) VALUES (4, 'N4', 'Account Note', 100, 4, ?)",
+        [DAY_ONE]
+    );
+    addMedia(db, {
+        pk: 21,
+        mediaPk: 22,
+        identifier: "att-acct",
+        created: DAY_TWO,
+        name: "acct.png",
+        note: 4,
+        root: join("Accounts", "ACCT-1", "Media"),
+    });
+    addMedia(db, {
+        pk: 23,
+        mediaPk: 24,
+        identifier: "att-gone",
+        created: DAY_TWO,
+        name: "gone.png",
+        note: 4,
+        onDisk: false,
+    });
+    const accountBody = buildBody([
+        { text: "Account Note\n" },
+        { text: FFFC, attachment: { identifier: "att-acct", uti: "public.png" } },
+        { text: "\n" },
+        { text: FFFC, attachment: { identifier: "att-gone", uti: "public.png" } },
+        { text: "\nend" },
+    ]);
+    db.run("INSERT INTO ZICNOTEDATA (Z_PK, ZNOTE, ZDATA) VALUES (4, 4, ?)", [accountBody]);
+
+    // Note 5: new, old, new in body order, so an older image sits inside the --since part.
+    db.run(
+        "INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, ZIDENTIFIER, ZTITLE1, ZFOLDER, ZNOTEDATA, ZMODIFICATIONDATE1) VALUES (5, 'N5', 'Mixed Note', 100, 5, ?)",
+        [DAY_ONE]
+    );
+    addMedia(db, { pk: 31, mediaPk: 32, identifier: "mix-new-1", created: DAY_TWO, name: "a.png", note: 5 });
+    addMedia(db, { pk: 33, mediaPk: 34, identifier: "mix-old", created: DAY_ONE, name: "b.png", note: 5 });
+    addMedia(db, { pk: 35, mediaPk: 36, identifier: "mix-new-2", created: DAY_TWO, name: "c.png", note: 5 });
+    const mixedBody = buildBody([
+        { text: "Mixed Note\n" },
+        { text: FFFC, attachment: { identifier: "mix-new-1", uti: "public.png" } },
+        { text: "\nbetween\n" },
+        { text: FFFC, attachment: { identifier: "mix-old", uti: "public.png" } },
+        { text: "\nlater\n" },
+        { text: FFFC, attachment: { identifier: "mix-new-2", uti: "public.png" } },
+        { text: "\nend" },
+    ]);
+    db.run("INSERT INTO ZICNOTEDATA (Z_PK, ZNOTE, ZDATA) VALUES (5, 5, ?)", [mixedBody]);
     db.close();
 });
 
@@ -133,10 +201,24 @@ describe("parseDateOption", () => {
 });
 
 describe("notes reader", () => {
-    test("replaces each placeholder with a marker in body order and exports the originals", () => {
+    test("show writes nothing and its markers name the original files", () => {
+        const before = readdirSync(container).sort();
+        const store = new NoteStore(container);
+        const result = readNote(store, { ref: "sample note" });
+        store.close();
+
+        expect(readdirSync(container).sort()).toEqual(before);
+        expect(result.composed.items.every((item) => item.exportPath === null)).toBe(true);
+        expect(result.composed.text).toContain(
+            `[image 1: ${join(container, "Media", "media-att-old", "1_GEN", "Pasted Graphic.png")}]`
+        );
+        expect(result.missing).toBe(0);
+    });
+
+    test("export replaces each placeholder with a marker in body order and copies the originals", () => {
         const store = new NoteStore(container);
         const out = join(container, "export-all");
-        const result = readNote(store, { ref: "sample note", outDir: out });
+        const result = exportNote(store, { ref: "sample note", outDir: out });
         store.close();
 
         expect(result.composed.text).not.toContain(FFFC);
@@ -148,9 +230,9 @@ describe("notes reader", () => {
         expect(result.exported).toBe(3);
     });
 
-    test("--since keeps the text after the last older attachment and only newer images", () => {
+    test("--since keeps the text after the last older attachment and lists only newer images", () => {
         const store = new NoteStore(container);
-        const result = readNote(store, {
+        const result = exportNote(store, {
             ref: "1",
             outDir: join(container, "export-since"),
             window: { since: new Date(Date.UTC(2026, 0, 11)) },
@@ -162,9 +244,65 @@ describe("notes reader", () => {
         expect(result.exported).toBe(2);
     });
 
+    test("--since does not list or copy an older image that sits after a newer one", () => {
+        const store = new NoteStore(container);
+        const out = join(container, "export-mixed");
+        const result = exportNote(store, {
+            ref: "Mixed Note",
+            outDir: out,
+            window: { since: new Date(Date.UTC(2026, 0, 11)) },
+        });
+        store.close();
+
+        expect(result.composed.text.startsWith("Mixed Note")).toBe(true);
+        expect(result.composed.text).toContain("[image 2: created before ");
+        expect(result.composed.items.map((item) => item.index)).toEqual([1, 3]);
+        expect(result.exported).toBe(2);
+        expect(existsSync(join(out, "image-02.png"))).toBe(false);
+        expect(readFileSync(join(out, "image-03.png"), "utf8")).toBe("bytes of mix-new-2");
+    });
+
+    test("resolves the files of the listed attachments only", () => {
+        const store = new NoteStore(container);
+        const data = store.readBody(1);
+
+        if (!data) {
+            throw new Error("the fixture note has no body");
+        }
+
+        const body = parseNoteBody(data);
+        const attachments = store.readAttachments(body.runs.map((run) => run.identifier));
+        store.close();
+        const resolved: string[] = [];
+        composeNote({
+            body,
+            attachments,
+            window: { since: new Date(Date.UTC(2026, 0, 11)) },
+            resolveSource: (attachment) => {
+                resolved.push(attachment.identifier);
+                return null;
+            },
+        });
+
+        expect(resolved).toEqual(["att-new", "att-late"]);
+    });
+
+    test("finds an original under an account's Media folder, and counts a missing one without copying it", () => {
+        const store = new NoteStore(container);
+        const result = exportNote(store, { ref: "Account Note", outDir: join(container, "export-account") });
+        store.close();
+
+        expect(result.composed.items[0].sourcePath).toBe(
+            join(container, "Accounts", "ACCT-1", "Media", "media-att-acct", "1_GEN", "acct.png")
+        );
+        expect(result.composed.text).toContain("[image 2: file missing on disk]");
+        expect(result.exported).toBe(1);
+        expect(result.missing).toBe(1);
+    });
+
     test("--from-line starts at that line of the full text", () => {
         const store = new NoteStore(container);
-        const result = readNote(store, { ref: "1", outDir: join(container, "export-line"), window: { fromLine: 3 } });
+        const result = readNote(store, { ref: "1", window: { fromLine: 3 } });
         store.close();
 
         expect(result.composed.text.startsWith("[image 1:")).toBe(true);
@@ -185,5 +323,16 @@ describe("notes reader", () => {
 
         expect(notes).toHaveLength(1);
         expect(notes[0]).toMatchObject({ id: 1, title: "Sample Note", folder: "Work", attachmentCount: 3 });
+    });
+
+    test("a limit keeps the newest notes with their counts, and a note with no attachments counts 0", () => {
+        const store = new NoteStore(container);
+        const newest = store.listNotes({ limit: 1 });
+        const twins = store.findNotes("twin");
+        store.close();
+
+        expect(newest).toHaveLength(1);
+        expect(newest[0]).toMatchObject({ id: 1, attachmentCount: 3 });
+        expect(twins.map((note) => note.attachmentCount)).toEqual([0, 0]);
     });
 });
