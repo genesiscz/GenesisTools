@@ -1267,6 +1267,55 @@ test("room-only records only the stated microphone users, refuses to replace oth
     }
 });
 
+test("a seat preview can recover one recorder from two matching local fields without assuming the rest of the room", async () => {
+    const store = new MeetingStore();
+    const ref = { sourceId: "wisprflow", sourceMeetingId: "missing-roster" };
+    const owner = "Rae Finch";
+    const record = await store.create(
+        {
+            title: "Missing participants",
+            start: "2026-01-01T12:00:00Z",
+            createdBy: "new",
+            sources: { wisprflow: { meetingId: ref.sourceMeetingId } },
+        },
+        { command: "test", change: "seat preview" }
+    );
+    const folder = store.folder(record.id);
+    const copy = {
+        sourceMeetingId: ref.sourceMeetingId,
+        title: record.title,
+        start: record.start,
+        participants: [
+            { name: owner, self: true, from: ["wisprflow"] },
+            { name: "Elm Example", from: ["wisprflow"] },
+        ],
+        speakers: [],
+        folders: [],
+        transcript: [],
+    };
+    const save = (selfName: string) =>
+        saveSourceCopy(folder, "evidence", ref, { selfName, segments: [], speaking: [], files: [] });
+    saveSourceCopy(folder, "meeting", ref, copy);
+    save("Another Example");
+    const client = new InProcessMeetingsClient({ deps: { store: () => store } });
+    const preview = async () => (await client.call("meeting.seats.suggest", { meeting: record.id })).suggestion.seats;
+    try {
+        expect((await preview()).room).toEqual([]);
+        save(owner);
+        expect(await preview()).toEqual({ room: [owner], remote: [] });
+        expect(store.read(record.id)?.seats).toBeUndefined();
+        saveSourceCopy(folder, "meeting", ref, { ...copy, recordedBy: { owner: false } });
+        expect((await preview()).room).toEqual([]);
+        saveSourceCopy(folder, "meeting", ref, {
+            ...copy,
+            participants: copy.participants.map((p) => ({ ...p, self: true })),
+        });
+        expect((await preview()).room).toEqual([]);
+    } finally {
+        client.close();
+    }
+});
+
 test("a platform control is never seated and an empty seat write reports why nothing was saved", async () => {
     const store = new MeetingStore();
     const record = await store.create(
