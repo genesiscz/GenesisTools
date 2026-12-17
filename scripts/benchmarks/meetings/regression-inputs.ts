@@ -14,7 +14,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
+import { genesisToolsDir, genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 
 export interface HistoricalInput {
@@ -171,7 +171,8 @@ function within(root: string, file: string) {
 export async function inspectInventory(input: string) {
     const source = resolve(input);
     plainFile(source);
-    const index = inventory.parse(readJson(source));
+    const inventoryBytes = readFileSync(source);
+    const index = inventory.parse(SafeJSON.parse(inventoryBytes.toString("utf8"), { strict: true }));
     let vault = dirname(source);
     while (!existsSync(join(vault, ".obsidian")) && dirname(vault) !== vault) {
         vault = dirname(vault);
@@ -191,7 +192,7 @@ export async function inspectInventory(input: string) {
             taken.has(file) ||
             (archived
                 ? !within(join(live, "improve"), file) || a.role !== "reference-only"
-                : within(live, file) || !within(vault, file))
+                : within(live, file) || within(genesisToolsDir(), file) || !within(vault, file))
         ) {
             throw new Error("unsafe or shared input path");
         }
@@ -233,7 +234,7 @@ export async function inspectInventory(input: string) {
             unavailable: rows.filter((f) => f.status !== "ok").map((f) => [f.type, f.status]),
         };
     });
-    return { checkout: index.checkout, inventoryHash: await sha256FileAsync(source), families, files };
+    return { checkout: index.checkout, inventoryHash: Bun.SHA256.hash(inventoryBytes, "hex"), families, files };
 }
 export function writeReceipt(file: string, report: unknown) {
     writeFileSync(file, `${SafeJSON.stringify(report, null, 2)}\n`, { flag: "wx", mode: 0o400 });
@@ -254,7 +255,11 @@ export async function freezeInventory({
         throw new Error("missing, changed or ambiguous family");
     }
     const folder = resolve(destination);
-    if (realpathSync(dirname(folder)) !== dirname(folder) || within(genesisToolsDirIn(homedir()), folder)) {
+    if (
+        realpathSync(dirname(folder)) !== dirname(folder) ||
+        within(genesisToolsDirIn(homedir()), folder) ||
+        within(genesisToolsDir(), folder)
+    ) {
         throw new Error("unsafe destination");
     }
     mkdirSync(folder, { mode: 0o700 });
@@ -317,18 +322,28 @@ export async function readArchive(file: string) {
             throw new Error("archive drift");
         }
     }
-    function read(type: string): unknown {
+    function referenceRow(type: string) {
         const matches = sealed.filter((x) => x.type === type && x.role === "reference-only");
         if (matches.length !== 1) {
             throw new Error(`missing or ambiguous reference: ${type}`);
         }
-        const data = readFileSync(join(dirname(manifest), matches[0]!.sha256), "utf8").trim();
+        return matches[0]!;
+    }
+    function read(type: string): unknown {
+        const row = referenceRow(type);
+        const file = join(dirname(manifest), row.sha256);
+        plainFile(file);
+        const bytes = readFileSync(file);
+        if (bytes.length !== row.bytes || Bun.SHA256.hash(bytes, "hex") !== row.sha256) {
+            throw new Error("archive drift");
+        }
+        const data = bytes.toString("utf8").trim();
         const body = data.startsWith("[") || data.startsWith("{") ? data : data.slice(data.search(/^\{\s*$/m));
         return SafeJSON.parse(body, { strict: true });
     }
     return {
         read,
         family: group.family,
-        reference: sealed.find((r) => r.type === "archived-reference-transcript")?.sha256,
+        referenceFor: (type: string) => referenceRow(type).sha256,
     };
 }
