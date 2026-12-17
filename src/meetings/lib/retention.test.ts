@@ -14,8 +14,9 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { env } from "@genesiscz/utils/env";
-import type { WebpRunner } from "@genesiscz/utils/image/webp";
+import { cwebpArgs, type WebpRunner } from "@genesiscz/utils/image/webp";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { protectsMeetingSourceAudio } from "@genesiscz/utils/meetings/source-audio-paths";
 import * as removal from "@genesiscz/utils/rm";
@@ -25,6 +26,7 @@ import { Storage } from "@genesiscz/utils/storage/storage";
 import {
     compressFrames,
     compressMeetingFrames,
+    frameCwebpOptions,
     planFrameCompression,
     resetDueFrameCheck,
     startDueFrameCompression,
@@ -368,7 +370,15 @@ function meetingWithFrames(
 }
 
 describe("frame compression", () => {
-    const settings = { enabled: true, maxKb: 200, quality: 80, afterMinutes: 60, sharpYuv: false, siblingPercent: 0 };
+    const settings = {
+        enabled: true,
+        maxKb: 200,
+        quality: 80,
+        afterMinutes: 60,
+        sharpYuv: false,
+        method: 1,
+        siblingPercent: 0,
+    };
     const run: WebpRunner = async ({ quality }) => fakeWebp(64, 48, quality * 10);
 
     test("frames become WebP, every row names the WebP, the JPEGs go, and the meeting keeps its age", async () => {
@@ -549,6 +559,25 @@ describe("frame compression", () => {
         });
 
         expect(encoded.sort()).toEqual(["a-d1.jpg", "c-d1.jpg"]);
+    });
+
+    test("the meeting pass and the store pass encode with the settings: -m 1 and no -sharp_yuv by default", () => {
+        const defaults = meetingsConfigSchema.parse({}).global.capture.frameCompression;
+        expect(cwebpArgs({ ...frameCwebpOptions(defaults), source: "a.jpg", quality: 80 })).toEqual([
+            "cwebp",
+            "-quiet",
+            "-q",
+            "80",
+            "-m",
+            "1",
+            "-metadata",
+            "icc",
+            "a.jpg",
+            "-o",
+            "-",
+        ]);
+        expect(frameCwebpOptions({ ...defaults, sharpYuv: true }, true)).toMatchObject({ sharpYuv: true, method: 1 });
+        expect(frameCwebpOptions(defaults, true).prefix?.length).toBeGreaterThan(0);
     });
 
     test("the originals of a batch are gone before the next batch is encoded", async () => {

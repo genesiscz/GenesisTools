@@ -43,41 +43,50 @@ export function cwebpInstalled(): boolean {
     return Bun.which("cwebp") !== null;
 }
 
-/**
- * The cwebp run behind `encodeWebp`: the colour profile stays (`-metadata icc`), and the picture keeps its size in
- * pixels. `sharpYuv` (on unless set) adds `-sharp_yuv`, which keeps the edges of coloured text sharp and doubles the
- * encode time. `prefix` goes before the program (`taskpolicy -b`).
- */
-export function cwebpRunner({
+/** How a cwebp run encodes, beside the quality the size search picks. */
+export interface CwebpOptions {
+    /** Goes before the program (`taskpolicy -b`). */
+    prefix?: readonly string[];
+    /** `-sharp_yuv` (on unless set): sharper edges of coloured text, about twice the encode time. */
+    sharpYuv?: boolean;
+    /** `-m`: 0 is the fastest, 6 the smallest; absent, cwebp's own 4. */
+    method?: number;
+}
+
+/** The argv of one cwebp run that writes the WebP to stdout; the colour profile stays and the size in pixels too. */
+export function cwebpArgs({
+    source,
+    quality,
     prefix = [],
     sharpYuv = true,
-}: {
-    prefix?: readonly string[];
-    sharpYuv?: boolean;
-} = {}): WebpRunner {
+    method,
+}: CwebpOptions & { source: string; quality: number }): string[] {
+    return [
+        ...prefix,
+        "cwebp",
+        "-quiet",
+        "-q",
+        String(quality),
+        ...(method !== undefined ? ["-m", String(method)] : []),
+        "-metadata",
+        "icc",
+        ...(sharpYuv ? ["-sharp_yuv"] : []),
+        source,
+        "-o",
+        "-",
+    ];
+}
+
+/** The cwebp run behind `encodeWebp`, with `cwebpArgs`. */
+export function cwebpRunner(options: CwebpOptions = {}): WebpRunner {
     return async ({ source, quality, signal }) => {
-        const proc = Bun.spawn(
-            [
-                ...prefix,
-                "cwebp",
-                "-quiet",
-                "-q",
-                String(quality),
-                "-metadata",
-                "icc",
-                ...(sharpYuv ? ["-sharp_yuv"] : []),
-                source,
-                "-o",
-                "-",
-            ],
-            {
-                stdin: "ignore",
-                stdout: "pipe",
-                stderr: "pipe",
-                timeout: CWEBP_TIMEOUT_MS,
-                ...(signal ? { signal } : {}),
-            }
-        );
+        const proc = Bun.spawn(cwebpArgs({ ...options, source, quality }), {
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "pipe",
+            timeout: CWEBP_TIMEOUT_MS,
+            ...(signal ? { signal } : {}),
+        });
         const [data, stderr, code] = await Promise.all([
             new Response(proc.stdout).arrayBuffer(),
             new Response(proc.stderr).text(),
