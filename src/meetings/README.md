@@ -145,7 +145,7 @@ Run `bun scripts/benchmarks/meetings/regression.ts probe --out "$new_report"` fo
 overlap. The generated signal checks which samples a selector keeps. It cannot establish how well
 a recognizer identifies a person. A missing reference backend is reported as unavailable.
 
-The private probe runs four sampling controls and four [diarizers](lib/engine/diarization/registry.ts).
+The private probe runs four sampling controls and five [diarizers](lib/engine/diarization/registry.ts).
 `sherpa` uses the installed segmentation and CAM++ files. `sherpa-wespeaker` changes the clustering
 encoder to the local WeSpeaker ResNet34 LM asset. `constrained` checks exclusive CAM++ speech for
 possible joins while retaining the original time boundaries. `frame-aware` uses the native CAM++ turns
@@ -154,6 +154,17 @@ ONNX Runtime binding already present in the shared package store. A missing bind
 as unavailable. No model is downloaded. A frame warning only excludes audio from the exclusive
 sampler. It cannot change a speaker group or supply another identity vote. Compare `detectionChecks` for repeated outputs in reverse order.
 A repeated failure is unavailable. The synthetic timing mask alone is unsuitable for ranking voices.
+
+The [windowed adapter](lib/engine/diarization/WindowedTurns.ts) anchors each 30-second core
+to the recording clock, with ten seconds of context on either side. It uses shared exclusive
+speech to align the anonymous groups of adjacent windows. Silence and uncertain matches cannot
+carry a group across the boundary. Keep this arm experimental. Changing the real audio context
+can still change the clustering even when moving digital silence has no effect.
+
+Use [comparePlacements](../../scripts/benchmarks/meetings/turn-reference.ts) to check stability
+under both changes. Supply the same clock, the common byte-identical physical span and the same
+nonoverlapping target intervals. Compare which pairs belong together within each run. Keep lost
+coverage and changed speech intervals visible alongside the pair count.
 
 For a real local comparison, pass one verified channel at a time to
 [probeTurnBackends](../../scripts/benchmarks/meetings/turn-reference.ts). Give only the scorer the
