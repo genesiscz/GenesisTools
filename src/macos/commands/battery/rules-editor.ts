@@ -12,7 +12,7 @@ import * as p from "@genesiscz/utils/prompts/p";
 import pc from "picocolors";
 import { ruleSetOp } from "./args";
 import { CLI_BY, type PowerCli } from "./context";
-import { heldGates, presetText, ruleText } from "./format";
+import { heldGates, presetText, ruleText, savedStatus } from "./format";
 import { renderGateTable } from "./render";
 
 const { log } = logger.scoped("power");
@@ -37,7 +37,7 @@ async function apply(cli: PowerCli, op: PolicyOpInput): Promise<void> {
     try {
         const view = await cli.methods.apply({ ops: [op], by: CLI_BY });
         log.debug({ op }, "power: rules changed in the editor");
-        p.log.success(`Saved. ${heldGates(view).length} gates held right now.`);
+        p.log.success(`Saved. ${savedStatus(view)}`);
     } catch (err) {
         log.debug({ err, op }, "power: the editor's change was refused");
         p.log.error(err instanceof Error ? err.message : String(err));
@@ -240,7 +240,11 @@ async function editPreset(cli: PowerCli, view: PowerView): Promise<void> {
 
         holdWhen.push(condition);
         const more = await p.confirm({ message: "Add another group (OR)?", initialValue: false, cancel: "back" });
-        if (p.isCancel(more) || !more) {
+        if (p.isCancel(more)) {
+            return;
+        }
+
+        if (!more) {
             break;
         }
     }

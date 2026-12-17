@@ -283,14 +283,14 @@ hold prints one `warning: <gate> at <where> did not run …` sentence, goes into
 |---|---|
 | `battery [--json]` | Power now (source, percent, time left, wall, system and battery watts, adapter, lid, keep-awake apps, power mode, thermal), the rules' state, config problems, and the gates held right now |
 | `battery monitor [--every 5s] [--for 1h] [--record] [--json]` | One status line per read and one event line per transition (source, charging, lid, keep-awake, power mode, thermal, a battery threshold a preset uses). `--record` writes samples and `power.event` into metrics. Ctrl-C stops |
-| `battery sample` | One reading into metrics (`power.battery_percent`, `power.wall_w`, `power.system_w`, `power.battery_w`); quiet |
+| `battery sample` | One reading into metrics (`power.battery_percent`, `power.wall_w`, `power.system_w`, `power.battery_w`); quiet, and exit 1 when the battery read fails |
 | `battery sampler [on\|off] [--every 10m]` | Shows, registers or removes the daemon task `power-sample`, which runs `battery sample`. The rules never hold it |
 | `battery rules [--json]` | In a terminal: an editor for domain defaults, gates, presets, and a preview under an assumed power state. Elsewhere: presets, every gate with its rule and decision, and the commands that change them |
 | `battery rules set <target> <preset\|off\|inherit>` | The rule of `dev`, `tooling`, one gate (`pre-push.typecheck`) or a pattern (`pre-push.guard.*`). `off` never holds, `inherit` drops the entry |
-| `battery rules preset <name> --when <conditions> [--when …] [--description <text>]` | Create or replace a preset. Each `--when` is one AND-group; the groups are OR-ed |
+| `battery rules preset <name> --when <conditions> [--when …] [--description <text>]` | Create or replace a preset. Each `--when` is one AND-group; the groups are OR-ed. `inherit` and `keep` are not preset names (the editors offer them beside the presets) |
 | `battery rules preset <name> --remove [--replace-with <preset>]` | Remove a preset; its users switch to `--replace-with` |
 | `battery check [gate] [--assume battery,40] [--json]` | What each gate (or one gate, pattern or family) decides now or under assumed power. Reads only, records nothing |
-| `battery gate <gate> --command <text> [--where <text>] [--json]` | The door for shells: exit 0 runs, 75 held (after the sentence), 2 for an unknown gate |
+| `battery gate <gate> --command <text> [--where <text>] [--json]` | The door for shells: exit 0 runs, 75 held (after the sentence), 2 for an unknown gate or a daemon gate (the daemon decides those) |
 | `battery pause [<duration>] [--scope all\|dev\|tooling] [--reason <text>]` | Every gate of the scope runs, for the duration or until `start` |
 | `battery start` / `battery resume` `[--scope …]` | End the pause (both verbs do the same) |
 

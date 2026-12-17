@@ -1,6 +1,7 @@
 import { isInteractive, suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
+import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
 import {
     createPowerStore,
     describeVerdict,
@@ -16,7 +17,7 @@ import { Command } from "commander";
 import pc from "picocolors";
 import { type Parsed, parseDurationFlag, presetOp, ruleSetOp } from "./args";
 import { CLI_BY, openPower, readSignals } from "./context";
-import { clock, daemonEvery, heldGates, matchGates, pauseLines } from "./format";
+import { clock, daemonEvery, matchGates, pauseLines, savedStatus } from "./format";
 import { runMonitor } from "./monitor";
 import { renderCheck, renderRules, renderStatus } from "./render";
 import { runRulesEditor } from "./rules-editor";
@@ -25,7 +26,7 @@ import { scopeFlag } from "./scope-flag";
 
 const { log, out } = logger.scoped("power");
 
-/** `tools macos battery gate`: an unknown gate id (a held gate exits 75, `HELD_EXIT_CODE`). */
+/** `tools macos battery gate`: an unknown gate id, or a daemon gate (a held gate exits 75, `HELD_EXIT_CODE`). */
 const UNKNOWN_GATE_EXIT_CODE = 2;
 const SAMPLER_STATES = ["on", "off"] as const;
 
@@ -59,7 +60,7 @@ async function applyOp(parsed: Parsed<PolicyOpInput>): Promise<void> {
     try {
         const view = await methods.apply({ ops: [op], by: CLI_BY });
         log.debug({ op }, "power: rules changed from the CLI");
-        out.log.success(`Saved (${op.op}). ${heldGates(view).length} gates held right now.`);
+        out.log.success(`Saved (${op.op}). ${savedStatus(view)}`);
     } catch (err) {
         log.debug({ err, op }, "power: the change was refused");
         fail(err instanceof Error ? err.message : String(err));
@@ -170,9 +171,25 @@ export function registerBatteryCommand(program: Command): void {
         .command("sample")
         .description("Record one power reading into tools metrics (the sampler daemon task runs this)")
         .action(async () => {
-            const snapshot = await readSignals();
+            let snapshot: PowerSnapshot;
+            try {
+                snapshot = await readSignals(["battery"]);
+            } catch (err) {
+                fail(`power: the battery read failed: ${err instanceof Error ? err.message : String(err)}`);
+                return;
+            }
+
+            const read = snapshot.signals.battery;
+            if (read === undefined || !read.ok) {
+                fail(`power: the battery read failed: ${read?.reason ?? "no battery reading"}`);
+                return;
+            }
+
             const recorded = recordPowerSample(snapshot, "daemon");
-            log.debug({ recorded }, "power: sample recorded");
+            log.debug(
+                { recorded },
+                recorded === 0 ? "power: the reading has no battery value to record" : "power: sample recorded"
+            );
         });
 
     battery
@@ -265,7 +282,7 @@ export function registerBatteryCommand(program: Command): void {
     battery
         .command("gate")
         .description(
-            `The enforcement door for shells: exit 0 runs, ${HELD_EXIT_CODE} held, ${UNKNOWN_GATE_EXIT_CODE} unknown gate`
+            `The enforcement door for shells: exit 0 runs, ${HELD_EXIT_CODE} held, ${UNKNOWN_GATE_EXIT_CODE} for an unknown gate or a daemon gate (the daemon decides those)`
         )
         .argument("<gate>", "a gate id: pre-push.typecheck, run.test.suite, job.build-purge")
         .requiredOption("--command <text>", "the command the gate guards (named in the hold sentence)")

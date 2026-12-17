@@ -1,4 +1,4 @@
-import { abortableSleep } from "@genesiscz/utils/async";
+import { abortableSleep, withTimeout } from "@genesiscz/utils/async";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -25,6 +25,8 @@ export interface MonitorOptions {
     forMs: number | null;
     record: boolean;
     json: boolean;
+    /** The reading of each tick; tests pass a fake. Default: every signal, bounded by `READ_DEADLINE_MS`. */
+    readSignals?: () => Promise<PowerSnapshot>;
 }
 
 function printTick(snapshot: PowerSnapshot, json: boolean): void {
@@ -46,13 +48,33 @@ function printEvent(event: PowerEvent, json: boolean): void {
     out.println(pc.cyan(`${clockSeconds(event.at)} event: ${sentence}`));
 }
 
-/** Reads one snapshot, or null when the read failed (said on stderr and in the day log). */
-async function readOnce(json: boolean): Promise<PowerSnapshot | null> {
+/** What `readOnce` answers when the monitor's duration ended before the read did: no tick, the loop just ends. */
+const ENDED = "ended" as const;
+
+/**
+ * Reads one snapshot, or null when the read failed (said on stderr and in the day log). With a monitor deadline the
+ * read is bounded by the time left, and `ENDED` says the duration ran out first.
+ */
+async function readOnce(input: {
+    json: boolean;
+    deadline: number | null;
+    read: () => Promise<PowerSnapshot>;
+}): Promise<PowerSnapshot | null | typeof ENDED> {
+    const left = input.deadline === null ? null : input.deadline - Date.now();
+    if (left !== null && left <= 0) {
+        return ENDED;
+    }
+
+    const ended = new Error("the monitor duration ended");
     try {
-        return await readSignals();
+        return left === null ? await input.read() : await withTimeout(input.read(), left, ended);
     } catch (err) {
+        if (err === ended) {
+            return ENDED;
+        }
+
         log.warn({ err }, "power: monitor read failed");
-        if (!json) {
+        if (!input.json) {
             out.printlnErr(pc.yellow(`${clockSeconds(Date.now())} the power read failed: ${String(err)}`));
         }
 
@@ -76,7 +98,15 @@ export async function runMonitor(options: MonitorOptions): Promise<{ ticks: numb
     await withInterrupt(async (signal) => {
         let prev: PowerSnapshot | null = null;
         while (!signal.aborted) {
-            const snapshot = await readOnce(options.json);
+            const snapshot = await readOnce({
+                json: options.json,
+                deadline,
+                read: options.readSignals ?? (() => readSignals()),
+            });
+            if (snapshot === ENDED) {
+                break;
+            }
+
             if (snapshot) {
                 ticks++;
                 printTick(snapshot, options.json);
