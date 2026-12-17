@@ -152,6 +152,7 @@ describe("the watchman driver's deadline", () => {
 class FakeDaemon {
     readonly roots = new Set<string>();
     readonly subscribed = new Set<string>();
+    readonly triggered = new Set<string>();
     readonly commands: unknown[][] = [];
 
     client(): WatchmanClient {
@@ -171,7 +172,9 @@ class FakeDaemon {
                 } else if (name === "debug-get-subscriptions" && typeof root === "string") {
                     done(null, { subscriptions: daemon.subscribed.has(root) ? [{ name: "metro" }] : [] });
                 } else if (name === "trigger-list") {
-                    done(null, { triggers: [] });
+                    done(null, {
+                        triggers: typeof root === "string" && daemon.triggered.has(root) ? [{ name: "build" }] : [],
+                    });
                 } else if (name === "watch-del" && typeof root === "string") {
                     daemon.roots.delete(root);
                     done(null, { "watch-del": true });
@@ -268,6 +271,20 @@ describe("the watchman driver releases only the idle watches it added", () => {
         const later = await driver.release({ idleMs: 0 });
         expect(later.ok && later.kept).toEqual([{ root: "/metro", reason: "subscribed" }]);
         expect(daemon.commands.filter(([name]) => name === "watch-del")).toEqual([["watch-del", "/deleted"]]);
+    });
+
+    it("keeps a root another client holds only by a trigger", async () => {
+        const { daemon, driver } = setup();
+        const opened = await driver.open({ root: "/built", gitDir: "/built/.git" });
+
+        if (opened.ok) {
+            await opened.watched.close();
+        }
+
+        daemon.triggered.add("/built");
+        const answer = await driver.release({ idleMs: 0 });
+        expect(answer.ok && answer.kept).toEqual([{ root: "/built", reason: "subscribed" }]);
+        expect(daemon.roots.has("/built")).toBe(true);
     });
 
     it("forgets a ledger root the daemon no longer watches, and touches nothing it never added", async () => {

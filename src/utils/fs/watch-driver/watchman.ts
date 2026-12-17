@@ -1,10 +1,12 @@
 import { existsSync } from "node:fs";
 import { relative, sep } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
 import watchman from "fb-watchman";
 import type { WatchChange, WatchChanges, WatchDriver, WatchedRoot, WatchLoss, WatchRelease } from "./types";
 import { fileLedger, type WatchmanLedger } from "./watchman-ledger";
 
 const COOKIE_PREFIX = ".watchman-cookie-";
+const log = logger.child({ component: "watchman-driver" });
 
 /** The part of a Watchman client the driver uses; `watchmanDriver({ client })` passes another one (a test's fake). */
 export interface WatchmanClient {
@@ -172,11 +174,13 @@ export function watchmanDriver(
             const answer = await send((c, done) => c.command(["watch-list"], done), { timeoutMs: openMs });
 
             if (!isRecord(answer) || !Array.isArray(answer.roots)) {
+                log.debug({ command: "watch-list", answer }, "Watchman answered watch-list without a roots list");
                 return null;
             }
 
             return new Set(answer.roots.filter((root): root is string => typeof root === "string"));
-        } catch {
+        } catch (error) {
+            log.debug({ command: "watch-list", error }, "Watchman did not answer watch-list");
             return null;
         }
     };
@@ -195,11 +199,19 @@ export function watchmanDriver(
                 !isRecord(triggers) ||
                 !Array.isArray(triggers.triggers)
             ) {
+                log.debug(
+                    { commands: ["debug-get-subscriptions", "trigger-list"], root, subscriptions, triggers },
+                    "Watchman answered without a subscriptions or a triggers list"
+                );
                 return null;
             }
 
             return subscriptions.subscriptions.length + triggers.triggers.length;
-        } catch {
+        } catch (error) {
+            log.debug(
+                { commands: ["debug-get-subscriptions", "trigger-list"], root, error },
+                "Watchman did not say who holds the root"
+            );
             return null;
         }
     };
