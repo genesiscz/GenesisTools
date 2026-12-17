@@ -1650,8 +1650,6 @@ test("readToolCalls: timed shell and patch calls from the rollout, in the sessio
     expect(full.supported && full.calls.at(-1)?.cwd).toBe("/work/lib");
 });
 
-
-
 test("lastPrompt is the newest typed message event; injected context, a handoff summary and a compaction are none", () => {
     const { lastPrompt } = createCodexHistoryOperations();
     const { rows, prompt, lastActivityAt, before } = CODEX_LAST_PROMPT;

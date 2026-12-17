@@ -842,7 +842,6 @@ test("readSpawnLink answers null: a Grok sub-agent's files name no lead session"
     expect(await grokHistoryReader.readSpawnLink(source)).toBeNull();
 });
 
-
 test("lastPrompt is the newest typed query; synthetic rows, the compaction summary included, are none, and rows carry no time", () => {
     const { lastPrompt } = createGrokHistoryOperations();
     const { rows, prompt, lastActivityAt, before } = GROK_LAST_PROMPT;
