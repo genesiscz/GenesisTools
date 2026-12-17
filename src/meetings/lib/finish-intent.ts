@@ -24,8 +24,7 @@ import type { FinishContext, FinishParams, FinishResult } from "./finish";
 import { OpenedMeeting } from "./opened-meeting";
 import { automaticCorrectionRecord } from "./polish/automatic";
 import { errorText } from "./shared";
-import { copyBackedSource } from "./source-copy";
-import { linkedSource } from "./sources";
+import { localCompletionSource } from "./sources";
 import { applySuggestionChanges, StaleSuggestionError, SUGGEST_RULES, type SuggestChanges } from "./suggest";
 import { previewForFinish } from "./suggest-run";
 import { correctedTranscriptRead } from "./window-reads";
@@ -93,20 +92,8 @@ function readReceipt(file: string): Receipt | undefined {
 }
 
 async function sourceSnapshot(store: MeetingStore, record: MeetingRecord) {
-    // Restrict the underlying reader itself. The usual copy-backed reader permits a remote
-    // fallback on a first read, even when saving the local copy is disabled.
-    const linked = await linkedSource(record, record.join ? store : undefined);
-    const source = record.join
-        ? linked.source
-        : copyBackedSource(
-              {
-                  ...linked.source,
-                  load: (id) => linked.source.load(id, { remote: false }),
-                  recordingClock: (id) => linked.source.recordingClock(id, { remote: false }),
-              },
-              store.folder(record.id),
-              { save: false }
-          );
+    const linked = await localCompletionSource(record, store);
+    const { source } = linked;
     const words = await source.dictionary();
     const clock = await source.recordingClock(linked.sourceMeetingId);
     const opened = OpenedMeeting.of(store, record, {
@@ -333,6 +320,7 @@ export async function runFinishIntent(input: Request, context: FinishContext): P
             record: corrections.record,
             meeting: source.meeting,
             config: source.config,
+            transcriptZeroMs: (await source.opened.timeline()).zeroMs,
         });
         // Screen text is a lead only. Do not copy it into a claim, user
         // instruction or the glossary without an addressed human decision.

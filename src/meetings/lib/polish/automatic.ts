@@ -207,6 +207,11 @@ function statements(text: string) {
 
 // A provider turn can contain a question, a reply and a sign-off. Extract
 // only one complete first-person promise. Keep the original line citation.
+function statements(text: string) {
+    // A title or an initial inside a commitment is not a sentence boundary.
+    return text.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|Prof|Ing|Mgr|PhDr|MUDr|Bc|Jr|Sr)\.)(?<!\s\p{Lu}\.)\s+/u);
+}
+
 function firstPersonPromise(text: string): string | undefined {
     if (
         /[„“”"«»…]|\.{2}|[—–]|(?<!\p{L})(?:ne|nie|raději ne|ale|jenže|ledaže|pokiaľ)(?!\p{L})/iu.test(text) ||
@@ -231,7 +236,7 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     const action = ((individual || WE_WILL.test(text)) && !FUTURE_STATE.test(text)) || ACTION_AGREEMENT.test(text);
     const suggestion = SUGGESTION.test(text);
     const nearCommitment = decision || action || importanceOf(text).decision;
-    const statement = text.split(/(?<=[.!?])\s+/u, 1)[0]!;
+    const statement = statements(text)[0]!;
     const evidence = { quote, citation };
     if (
         NO_DECISION.test(text) ||

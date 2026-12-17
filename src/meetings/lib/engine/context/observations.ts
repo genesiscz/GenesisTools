@@ -201,7 +201,12 @@ export async function loadMeetingContext(
         const zeroMs = input.transcriptZeroMs ?? (await CallTimeline.forRecord(record, store)).zeroMs;
         return extractMeetingContext({
             ...input,
-            screen: readScreenRecord({ store, record, zeroMs, savedOnly: true }),
+            screen: readScreenRecord({
+                store,
+                record,
+                zeroMs: input.transcriptZeroMs ?? Date.parse(clock.startedAt),
+                savedOnly: true,
+            }),
         });
     } catch (error) {
         logger.warn({ error, meeting: record.id }, "screen record unreadable; context comes from metadata only");

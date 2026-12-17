@@ -929,6 +929,9 @@ describe("authorless document", () => {
             }),
         ]);
         expect(claimsFor("I will send the draft? Thanks.")).toEqual([]);
+        expect(claimsFor("I will call Dr. Smith by 2028-04-20. Thanks.")).toMatchObject([
+            { quote: "I will call Dr. Smith by 2028-04-20.", due: "2028-04-20" },
+        ]);
         expect(claimsFor("I will send the draft. The audit is due by 2028-04-20.")).toMatchObject([
             { quote: "I will send the draft.", due: null },
         ]);
