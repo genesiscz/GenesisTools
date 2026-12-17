@@ -316,6 +316,12 @@ async function main() {
         return arg;
     };
     switch (positionals[0]) {
+        case "placement": {
+            const { comparePlacement } = await import("./placement");
+            const report = await comparePlacement(readJson(need("manifest")));
+            writeReceipt(need("out"), report);
+            return report;
+        }
         case "probe": {
             const { compareAcoustics } = await import("./regression-probe");
             const { DIARIZE_MODEL_DIR, EMBEDDING_MODEL, SEGMENTATION_MODEL } = await import(
@@ -383,7 +389,7 @@ async function main() {
             return { repeats: report.runs.length, hash: report.runs[0]?.semanticHash };
         }
         default:
-            throw new Error("use inspect, freeze, archive, probe, compare or self-test");
+            throw new Error("use inspect, freeze, archive, placement, probe, compare or self-test");
     }
 }
 const result = await main();
