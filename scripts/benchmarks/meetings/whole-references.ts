@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { removeRecursive } from "@genesiscz/utils/fs/remove";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { participantNamer, sameParticipant } from "@genesiscz/utils/meetings/participant-names";
 import { nameKey } from "@genesiscz/utils/meetings/people";
 import { type MeetingItem, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
@@ -17,6 +18,28 @@ import { sourceRefOf } from "../../../src/meetings/lib/sources";
 import { readJson } from "./regression-inputs";
 import { stageCase } from "./whole-meeting";
 import { rangeCovers } from "./whole-observations";
+
+/** Explain an account rendered as a display name separately from the raw score.
+ * Neither evidence nor an answer can choose between two possible aliases. */
+export function rosterLinks(roster: readonly string[]) {
+    const people = roster.map((name) => ({ name, from: [] }));
+    const resolve = participantNamer(people);
+    const partners = people.map((p) =>
+        people.flatMap((other, i) =>
+            p.name.includes("@") !== other.name.includes("@") && sameParticipant(p, other) ? [i] : []
+        )
+    );
+    return people.flatMap(({ name }, account) => {
+        const [display, rival] = partners[account]!;
+        return name.includes("@") &&
+            display !== undefined &&
+            rival === undefined &&
+            partners[display]?.length === 1 &&
+            resolve(name) === roster[display]
+            ? [{ account, display }]
+            : [];
+    });
+}
 
 type Reference = { index: number; from: number; to: number; answer: number };
 type Grade = "listen" | "window" | "grouped";
@@ -174,7 +197,12 @@ export function historicalReferences(folder: string, journalFile: string) {
             roster: prepared.participants.map((p) => p.name),
             transcript: source.value.transcript,
         });
-        return { input, journalDigest: sha256Json(journal), ...grades };
+        return {
+            input,
+            journalDigest: sha256Json(journal),
+            ...grades,
+            aliases: rosterLinks(prepared.participants.map((p) => p.name)),
+        };
     } finally {
         removeRecursive(scratch);
     }
