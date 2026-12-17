@@ -37,7 +37,7 @@ import type { Hearing } from "./engine/input/RecordingObservations";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
 import { indicatorLabels } from "./indicator-facts";
-import { addQualityQuestions, uncertainSharedCallRanges } from "./listen-quality";
+import { addQualityQuestions, longStretches, qualityLines, uncertainSharedCallRanges } from "./listen-quality";
 import { type LocalSpeech, localSpeechLines } from "./local-speech";
 import type { NewItem } from "./new-item";
 import { personStays, rosterPresence, speechAfter } from "./person-stays";
@@ -1518,7 +1518,18 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
 
     // Only the unsure items that matter become questions for `tools meetings listen`, clustered and ranked.
     const policy = reviewPolicies.create(options.reviewPolicy ?? "ordinary");
+    const longWords = policy.material && options.rules.includes("evidence") && options.quality?.longStretchWords;
+    const stretchTargets = longWords
+        ? new Set(
+              longStretches(
+                  qualityLines({ ...record, items: taken }, options.meeting.transcript),
+                  Math.max(0.7, applyAbove),
+                  longWords
+              ).flatMap((part) => part.flatMap((line) => line.item ?? []))
+          )
+        : undefined;
     const context = {
+        stretchTargets,
         materialReview: policy.material,
         ...(policy.material && attribution.heard?.size ? { recording: { record, heard: attribution.heard } } : {}),
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
@@ -1609,12 +1620,18 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
             options.rules.includes("terms")
                 ? wordQuestions(taken, context, options.wordQuestions?.minOccurrences ?? DEFAULT_WORD_MIN_OCCURRENCES)
                 : [],
-        ask(question) {
+        ask(question, focus) {
             const key = questionKey(question);
             if (known.has(key)) {
                 return false;
             }
             known.add(key);
+            if (focus) {
+                const target = meetingItemSchema.parse({ ...focus, id: nextId("i", taken), suggestedAt: options.now });
+                taken.push(target);
+                fresh.push(target);
+                question.decides = [target.id];
+            }
             const asked = meetingItemSchema.parse({ ...question, id: nextId("i", taken), suggestedAt: options.now });
             taken.push(asked);
             fresh.push(asked);
@@ -1622,7 +1639,7 @@ function buildSuggestions(options: SuggestInputs, assignment: AttributionPolicy)
         },
     });
     record.items.push(...fresh);
-    if (options.quality && options.rules.includes("evidence")) {
+    if (!policy.material && options.quality && options.rules.includes("evidence")) {
         addQualityQuestions({
             record,
             entries: options.meeting.transcript,
