@@ -22,7 +22,7 @@ interface Ticket {
     authorize: () => boolean;
 }
 type Options = { ledger: Ledger; workers: WorkerBinding[]; clock?: () => number };
-const keyOf = (owner: string, intent: string) => owner + ":" + intent;
+const keyOf = (owner: string, intent: string) => `${owner}:${intent}`;
 
 /** No job may leave its original principal, even if a credential changes during processing. */
 export class ComputeHost {
@@ -153,7 +153,7 @@ export class ComputeHost {
             if (
                 t.row.status.state !== "queued" ||
                 !t.data ||
-                Array.from(this.#running.keys()).some((k) => k.startsWith(t.row.owner + ":"))
+                Array.from(this.#running.keys()).some((k) => k.startsWith(`${t.row.owner}:`))
             ) {
                 continue;
             }
