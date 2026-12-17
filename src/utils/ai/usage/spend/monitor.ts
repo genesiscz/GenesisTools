@@ -557,12 +557,13 @@ interface ParseChunkOptions {
     entry: FileCacheEntry;
     chunk: string;
     pricing: PricingTable;
+    /** The ids of `entry.events`, built once per file scan: every read window adds to the same set. */
+    seen: Set<string>;
 }
 
 function parseChunk(options: ParseChunkOptions): void {
-    const { driver, entry, chunk, pricing } = options;
+    const { driver, entry, chunk, pricing, seen } = options;
     const parser = driver.createParser({ file: options.file, state: entry.state });
-    const seen = new Set(entry.events.map((event) => event.id));
 
     const emit = (event: DriverUsageEvent): void => {
         const when = new Date(event.timestamp);
@@ -709,13 +710,14 @@ function scanAgent(options: ScanOptions): ScanResult {
         // fragment is re-read whole once the writer finishes it. Advancing to
         // stat.size instead would split that line across two runs, and neither
         // half would parse, so the request would never be counted.
+        const seen = new Set(entry.events.map((event) => event.id));
         entry.offset = readCompleteLines({
             file,
             offset: entry.offset,
             size: stat.size,
             tailReader,
             windowBytes: options.windowBytes,
-            onLines: (chunk) => parseChunk({ driver, file, entry, chunk, pricing }),
+            onLines: (chunk) => parseChunk({ driver, file, entry, chunk, pricing, seen }),
         });
         entry.size = stat.size;
         entry.mtimeMs = stat.mtimeMs;
