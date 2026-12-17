@@ -2,7 +2,45 @@ import { basename, dirname } from "node:path";
 import { whoIsCallingHere } from "@genesiscz/utils/agent/caller-identity";
 import { gitCommonRoot } from "@genesiscz/utils/agent/identity";
 import type { IdentityFacet } from "@genesiscz/utils/agent/identity/types";
+import type { Caller } from "@genesiscz/utils/work/door";
 import type { Actor } from "@genesiscz/utils/work/model/item";
+import type { Access } from "@genesiscz/utils/work/people/types";
+
+/**
+ * The only place an `Actor` is built for a call: this process, the owner at a surface of this Mac, or a person a
+ * server entry admitted (with the claims of the agent or browser that speaks for them). `access` is the caller's
+ * standing in a store with people; null for the owner of a Mac.
+ */
+export function actorOf(
+    caller: Caller,
+    options: { model?: boolean } = {}
+): { actor: Actor; project: string; access: Access | null } {
+    if (caller.kind === "person") {
+        const { admitted, claims, project } = caller;
+        // The claims are what the caller says of its session; the person and the access come from the entry's proof.
+        const actor: Actor = {
+            kind: claims.kind,
+            harness: claims.harness,
+            sessionId: claims.sessionId,
+            sessionTitle: claims.sessionTitle,
+            model: claims.model,
+            host: claims.host,
+            subagentId: claims.subagentId,
+            project,
+            repoRoot: null,
+            branch: claims.branch,
+            commitSha: claims.commitSha,
+            person: admitted.person,
+        };
+        return { actor, project, access: admitted.access };
+    }
+
+    if (caller.kind === "surface") {
+        return { ...ownerAtSurface(caller.project, caller.surface), access: null };
+    }
+
+    return { ...actorHere(options), access: null };
+}
 
 /** The calling session as an actor, and its project: the folder name of the main checkout. */
 export function actorHere(options: { model?: boolean } = {}): { actor: Actor; project: string } {
