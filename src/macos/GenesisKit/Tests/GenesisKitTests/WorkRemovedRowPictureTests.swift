@@ -73,10 +73,23 @@ final class WorkScreenTestsRemoval: XCTestCase {
         }
         XCTAssertNotNil(screen.snapshot)
         let reads = source.reads
-        let frames = try await WorkMotionPictureEvidence.recordLive(
+        var crop = CGRect.zero
+        let recording = try await WorkMotionPictureEvidence.recordLive(
             WorkRemovalPictureView(screen: screen)
                 .environment(\.nativeSettingsReduceMotion, reduceMotion),
-            size: CGSize(width: 760, height: 420), mutate: {
+            size: CGSize(width: 760, height: 420), region: { before in
+                let request = GenesisKitFixtureTextRequest()
+                try recognizeText(in: before, with: request)
+                let text = try XCTUnwrap(request.results?.first {
+                    $0.topCandidates(1).first?.string.contains("Fading evidence row") == true
+                }, "The removed row must really be drawn before the mutation")
+                let box = text.boundingBox
+                crop = CGRect(x: box.minX * CGFloat(before.width),
+                              y: (1 - box.maxY) * CGFloat(before.height),
+                              width: box.width * CGFloat(before.width),
+                              height: box.height * CGFloat(before.height)).integral
+                return crop
+            }, mutate: {
                 source.value.triage.removeLast()
                 source.tick()
             })
@@ -84,25 +97,14 @@ final class WorkScreenTestsRemoval: XCTestCase {
         XCTAssertEqual(screen.project, "Orchard")
         XCTAssertEqual(screen.snapshot?.triage.count, 1)
         XCTAssertFalse(screen.isLoading, "background reload stays quiet")
-        let before = try XCTUnwrap(frames.first?.image)
-        let after = try XCTUnwrap(frames.last?.image)
-        XCTAssertTrue(try recognizedText(before).contains("Expanded member retained"), "container starts expanded")
-        XCTAssertTrue(try recognizedText(after).contains("Expanded member retained"),
+        XCTAssertTrue(try recognizedText(recording.before).contains("Expanded member retained"), "container starts expanded")
+        XCTAssertTrue(try recognizedText(recording.after).contains("Expanded member retained"),
                       "the same container stays expanded after the model replaces the project snapshot")
-        let request = GenesisKitFixtureTextRequest()
-        try recognizeText(in: before, with: request)
-        let text = try XCTUnwrap(request.results?.first {
-            $0.topCandidates(1).first?.string.contains("Fading evidence row") == true
-        }, "The removed row must really be drawn before the mutation")
-        let box = text.boundingBox
-        let crop = CGRect(x: box.minX * CGFloat(before.width),
-                          y: (1 - box.maxY) * CGFloat(before.height),
-                          width: box.width * CGFloat(before.width),
-                          height: box.height * CGFloat(before.height)).integral
-        let samples = try WorkMotionPictureEvidence.fadeSamples(frames, crop: crop)
+        XCTAssertFalse(try recognizedText(recording.after).contains("Fading evidence row"), "the removed row is gone")
+        let samples = try WorkMotionPictureEvidence.fadeSamples(recording.frames)
         if let folder = ProcessInfo.processInfo.environment["WIDGET_SHOTS"] {
             let stem = reduceMotion ? "work-removed-row-reduced" : "work-removed-row"
-            try WorkMotionPictureEvidence.write(frames, folder: folder, stem: stem)
+            try WorkMotionPictureEvidence.write(recording.frames, folder: folder, stem: stem)
             let values = samples.map { ["elapsedMS": $0.time, "oldInk": $0.oldInk, "residual": $0.residual] }
             try JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys])
                 .write(to: URL(fileURLWithPath: folder).appendingPathComponent(stem + "-samples.json"))
