@@ -22,6 +22,7 @@ import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { JournalEntry } from "./decision-actions";
+import { windowKey } from "./engine/learning/material";
 import { recordPeople } from "./listen-answers";
 import type { OpenedMeeting } from "./opened-meeting";
 import { NONE_OF_THESE } from "./questions";
@@ -189,7 +190,14 @@ export function answeredVoiceTargets(entry: JournalEntry, people: readonly strin
     if (entry.action.kind === "answer" && entry.action.knownAnswer) {
         return [];
     }
-    return confirmedVoices(entry, people).map((voice) => ({ entry, voice }));
+    return confirmedVoices(entry, people).flatMap((voice) => {
+        const item = entry.changes.find((row) => row.id === voice.item)?.after;
+        // A direct decision can correct the transcript even when the audio is unusable.
+        if (item?.evidence?.cleanWindow === false) {
+            return [];
+        }
+        return [{ entry, voice }];
+    });
 }
 
 /** Frozen before inference and compared per line at publication, including the next start which can set its end. */
@@ -353,6 +361,7 @@ async function printsOf(options: {
     versions?: ReadonlyMap<string, string>;
 }): Promise<VoicePrintChange[]> {
     const { project, entry, voice, hashes } = options;
+    const expected = entry.changes.find((row) => row.id === voice.item)?.after?.evidence?.cleanWindow;
     const changes: VoicePrintChange[] = [];
     for (const line of options.lines) {
         const channel = line.channels[0];
@@ -390,6 +399,9 @@ async function printsOf(options: {
             confirmedAt: entry.at,
             question: voice.item,
         };
+        if (expected !== undefined && expected !== windowKey(after, options.keys[line.index]!, channel.channel)) {
+            continue;
+        }
         const change: VoicePrintChange = {
             project,
             owner: options.owner,
