@@ -2,29 +2,19 @@ import { describe, expect, test } from "bun:test";
 import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
 import { createPowerStore } from "@genesiscz/utils/power";
 import { createPowerMethods } from "@genesiscz/utils/power/api";
-import { CANCEL_ANSWER, makeTestBackend } from "@genesiscz/utils/prompts/p/__tests__/test-backend";
+import {
+    CANCEL_ANSWER,
+    makeScriptedBackend,
+    type ScriptedStep,
+    step,
+} from "@genesiscz/utils/prompts/p/__tests__/test-backend";
 import { setPromptBackend } from "@genesiscz/utils/testing/prompt-mock";
 import type { PowerCli } from "./context";
 
-const answers: unknown[] = [];
-const asked: string[] = [];
-const answer = (kind: string): unknown => {
-    asked.push(kind);
-    if (answers.length === 0) {
-        throw new Error(`the editor asked one ${kind} more than the test queued`);
-    }
-
-    return answers.shift();
-};
-
-// The scripted answers are untyped on purpose: each prompt hands back what the test queued, CANCEL included.
-setPromptBackend({
-    ...makeTestBackend(),
-    select: async () => answer("select") as never,
-    multiselect: async () => answer("multiselect") as never,
-    text: async () => answer("text") as never,
-    confirm: async () => answer("confirm") as never,
-});
+// Each step names the prompt it answers, so a script that drifts from the editor fails at the first wrong prompt.
+const prompts = makeScriptedBackend();
+setPromptBackend(prompts.backend);
+const { select, multiselect, text, confirm } = step;
 
 const { runRulesEditor } = await import("./rules-editor");
 
@@ -64,25 +54,36 @@ function powerCli(): PowerCli {
     return { store, methods };
 }
 
-async function edit(script: unknown[]): Promise<PowerCli> {
-    answers.length = 0;
-    asked.length = 0;
-    answers.push(...script);
+async function edit(script: ScriptedStep[]): Promise<PowerCli> {
+    prompts.play(script);
     const cli = powerCli();
     await runRulesEditor(cli);
-    expect(answers).toEqual([]);
+    expect(prompts.left()).toBe(0);
     return cli;
+}
+
+function askedKinds(): string[] {
+    return prompts.asked.map((prompt) => prompt.kind);
 }
 
 describe("tools macos battery rules, the TTY editor", () => {
     test("a domain default is saved as the domain's preset", async () => {
-        const cli = await edit(["domain", "dev", "on-battery", "done"]);
+        const cli = await edit([select("domain"), select("dev"), select("on-battery"), select("done")]);
 
         expect(cli.store.read().policy.dev.preset).toBe("on-battery");
     });
 
     test("one gate, then a typed pattern, each get their own rule", async () => {
-        const cli = await edit(["gate", "pre-push.biome", "off", "gate", "", "pre-push.guard.*", "on-battery", "done"]);
+        const cli = await edit([
+            select("gate"),
+            select("pre-push.biome"),
+            select("off"),
+            select("gate"),
+            select(""),
+            text("pre-push.guard.*"),
+            select("on-battery"),
+            select("done"),
+        ]);
         const gates = cli.store.read().policy.dev.gates;
 
         expect(gates["pre-push.biome"]).toEqual({ preset: "off" });
@@ -91,25 +92,25 @@ describe("tools macos battery rules, the TTY editor", () => {
 
     test("a pattern the catalog refuses changes nothing and returns to the menu", async () => {
         const before = powerCli().store.read().revision;
-        const cli = await edit(["gate", "", "nope", "on-battery", "done"]);
+        const cli = await edit([select("gate"), select(""), text("nope"), select("on-battery"), select("done")]);
 
         expect(cli.store.read().revision).toBe(before);
     });
 
     test("a new preset of two OR-ed groups, each from the condition prompts", async () => {
         const cli = await edit([
-            "preset",
-            "",
-            "editor-low",
-            "Low or lid closed",
-            ["batteryBelow"],
-            "30",
-            true,
-            ["on", "lidClosed"],
-            "battery",
-            true,
-            false,
-            "done",
+            select("preset"),
+            select(""),
+            text("editor-low"),
+            text("Low or lid closed"),
+            multiselect(["batteryBelow"]),
+            text("30"),
+            confirm(true),
+            multiselect(["on", "lidClosed"]),
+            select("battery"),
+            confirm(true),
+            confirm(false),
+            select("done"),
         ]);
 
         expect(cli.store.read().policy.presets["editor-low"]).toEqual({
@@ -126,7 +127,7 @@ describe("tools macos battery rules, the TTY editor", () => {
             ],
             "rules-editor test"
         );
-        const cli = await edit(["remove", "editor-gone", "off", "done"]);
+        const cli = await edit([select("remove"), select("editor-gone"), select("off"), select("done")]);
         const policy = cli.store.read().policy;
 
         expect(Object.hasOwn(policy.presets, "editor-gone")).toBe(false);
@@ -135,17 +136,37 @@ describe("tools macos battery rules, the TTY editor", () => {
 
     test("a preview under an assumed power state reads only", async () => {
         const before = powerCli().store.read().revision;
-        const cli = await edit(["preview", "ac,90", "done"]);
+        const cli = await edit([select("preview"), text("ac,90"), select("done")]);
 
-        expect(asked).toEqual(["select", "text", "select"]);
+        expect(askedKinds()).toEqual(["select", "text", "select"]);
         expect(cli.store.read().revision).toBe(before);
     });
 
     test("Escape inside a flow returns to the menu, and Escape at the menu ends the editor", async () => {
         const before = powerCli().store.read().revision;
-        const cli = await edit(["preset", "", CANCEL_ANSWER, CANCEL_ANSWER]);
+        const cli = await edit([select("preset"), select(""), text(CANCEL_ANSWER), select(CANCEL_ANSWER)]);
 
-        expect(asked).toEqual(["select", "select", "text", "select"]);
+        expect(askedKinds()).toEqual(["select", "select", "text", "select"]);
         expect(cli.store.read().revision).toBe(before);
+    });
+
+    test("Escape at 'Add another group' leaves the preset unsaved", async () => {
+        const cli = await edit([
+            select("preset"),
+            select(""),
+            text("editor-escaped"),
+            text(""),
+            multiselect(["batteryBelow"]),
+            text("30"),
+            confirm(CANCEL_ANSWER),
+            select("done"),
+        ]);
+
+        expect(Object.hasOwn(cli.store.read().policy.presets, "editor-escaped")).toBe(false);
+    });
+
+    test("a script step of the wrong kind fails at that prompt", async () => {
+        prompts.play([text("domain")]);
+        await expect(runRulesEditor(powerCli())).rejects.toThrow("asked a select");
     });
 });
