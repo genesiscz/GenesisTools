@@ -30,6 +30,28 @@ A turn-only observation is available for comparison. It cannot identify a comple
 another match or authorize a voice print. These restrictions also cover a detector that reports
 one apparent group without independent overlap verification.
 
+## When a recording can change an answer
+
+The opt-in finish modes build [recording inputs](../../src/meetings/lib/engine/input/RecordingInputs.ts)
+even for a meeting without a voice library. [Recording turns](../../src/meetings/lib/engine/diarization/RecordingTurns.ts)
+reuse a fixed grid on each physical input. The windows share context. Each core owns its samples
+once. A group can connect two questions on the same input. It has no meaning in another recording.
+
+A single clean passage is insufficient to identify a personal microphone. The
+[personal input check](../../src/meetings/lib/engine/evidence/RecordingSupport.ts) requires an existing
+recorder hypothesis, a distinct active call channel and sustained, dominant, isolated microphone speech.
+A second persistent group blocks that route. So do explicit seats, a joined recording and an outside
+recorder. [Paired inputs](../../src/meetings/lib/engine/evidence/PairedInputs.ts) can instead support a
+current activity reading on a two-account call when the recording identifies neither account as local.
+The proposal still needs current evidence. A roster alone cannot place a participant at a microphone.
+
+[Attribution](../../src/meetings/lib/engine/evidence/CorroboratedAttribution.ts) checks support on each
+line before letting a named range cross it. Echo, overlap and multiple groups withhold the attribution.
+A detector can miss a guest or merge two speakers. A proposed name stays automatic. A direct listening
+answer applies only to its addressed clip. [Linked readings](../../src/meetings/lib/engine/review/RecurringReview.ts)
+are tentative, revocable and excluded from action owners and enrollment. A commitment keeps its own
+review target. The publisher counts unnamed lines even if the review budget has run out.
+
 ## Consequences
 
 Compare the same audio in both orders. Check splits and incorrect joins separately with
