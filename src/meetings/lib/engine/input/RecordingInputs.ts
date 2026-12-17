@@ -1,10 +1,6 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
-import {
-    DIARIZE_MODEL_DIR,
-    EMBEDDING_MODEL,
-    SEGMENTATION_MODEL,
-} from "@genesiscz/utils/ai/local/runtimes/sherpa/models";
+
+import { EMBEDDING_MODEL, SEGMENTATION_MODEL } from "@genesiscz/utils/ai/local/runtimes/sherpa/models";
 import { toFloat32AudioTrack } from "@genesiscz/utils/audio/converter";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import type { SourceAudioPiece } from "@genesiscz/utils/meetings/record";
@@ -17,7 +13,7 @@ import { recordSourceAudio } from "../../source-audio";
 import { channelFor } from "../../speaker-eligibility";
 import type { SamplingEvidence } from "../../speaker-labels/voice";
 import type { SuggestInputs } from "../../suggest";
-import { installedVoiceWindowEncoder } from "../embedding/encode";
+import { weSpeakerFile } from "../embedding/WindowEncoding";
 import { windowKey } from "../learning/material";
 import type { MeetingEngine } from "../MeetingEngine";
 import { channelForSeat } from "../signal/channel";
@@ -260,7 +256,7 @@ export class RecordingInputs {
         const models = {
             embedding: EMBEDDING_MODEL.file,
             segmentation: SEGMENTATION_MODEL.file,
-            wespeaker: join(DIARIZE_MODEL_DIR, "wespeaker_en_voxceleb_resnet34_LM.onnx"),
+            wespeaker: weSpeakerFile(),
         };
         const route = await scope
             .measureAsync("detect.recording", () =>
@@ -328,7 +324,7 @@ export class RecordingInputs {
         if (!this.observations.size) {
             return async () => [];
         }
-        const encoder = installedVoiceWindowEncoder();
+        const encoder = engine.embedding.open();
         if (encoder.kind !== "ok") {
             this.report.unavailable.push("no installed identity encoder");
             return async () => [];
