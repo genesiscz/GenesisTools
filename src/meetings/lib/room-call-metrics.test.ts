@@ -1182,3 +1182,15 @@ test("a listening reference is local to one addressed line and a grouped answer 
     expect(read([contrary]).window).toHaveLength(1);
     expect(read([{ ...contrary, origin: "agent" }]).window).toEqual([]);
 });
+
+test("the historical comparison can explain a unique account alias without merging two distinct roster positions", async () => {
+    const { rosterLinks } = await import("../../../scripts/benchmarks/meetings/whole-references");
+    const account = "iris.pike@example.com";
+    expect(rosterLinks([owner, guest, account])).toEqual([{ account: 2, display: 1 }]);
+    expect(rosterLinks([account, remote, guest])).toEqual([{ account: 0, display: 2 }]);
+    expect(rosterLinks([guest, "Pike Iris"])).toEqual([]);
+    expect(rosterLinks([guest, "Pike Iris", account])).toEqual([]);
+    expect(rosterLinks([guest, account, "iris.pike@example.org"])).toEqual([]);
+    expect(rosterLinks([guest, guest, account])).toEqual([]);
+    expect(rosterLinks([owner, account])).toEqual([]);
+});

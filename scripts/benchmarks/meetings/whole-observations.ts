@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { sha256Json } from "@genesiscz/utils/hash";
 import { nameKey } from "@genesiscz/utils/meetings/people";
 import { strongestRange } from "@genesiscz/utils/meetings/range-strength";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import type { Hearing } from "../../../src/meetings/lib/engine/input/RecordingObservations";
 import type { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
+import { reviewEvidenceOf } from "../../../src/meetings/lib/questions";
 import { seatSupportsName } from "../../../src/meetings/lib/speaker-eligibility";
 import { LineSpeakers } from "../../../src/meetings/lib/speaker-evidence";
 import type { Observation } from "../../../src/meetings/lib/testing/behavior-driver";
@@ -53,7 +56,9 @@ export async function observeSpeakers({
     record,
     saved,
     observed,
+    hearings,
 }: {
+    hearings?: readonly Hearing[];
     opened: OpenedMeeting;
     record: MeetingRecord;
     saved: MeetingRecord;
@@ -90,7 +95,13 @@ export async function observeSpeakers({
     const lines = new TranscriptLines(source.transcript);
     const pending = saved.items.filter((item) => item.status === "suggested");
     const open = pending.filter((item) => item.kind === "question");
-    const requested = new Set(open.flatMap((q) => q.decides));
+    const hearingAt = new Map(hearings?.map((row) => [row.index, row]));
+    const owners = Map.groupBy(
+        open.flatMap((q, i) =>
+            q.decides.map((id) => ({ id, i, material: reviewEvidenceOf(q)?.consequential === true }))
+        ),
+        (row) => row.id
+    );
     const ranges = saved.items
         .filter((item) => item.status !== "rejected")
         .filter((item) => item.kind === "speaker-range");
@@ -101,6 +112,9 @@ export async function observeSpeakers({
         const active = ranges.filter((r) => rangeCovers(r, index, label, row.from));
         const best = strongestRange(active);
         const guard = best?.evidence?.attributionGuard;
+        const hearing = hearingAt.get(index);
+        const requests = active.flatMap((r) => owners.get(r.id) ?? []);
+        const anchor = best && sha256Json([best.id, best.fromSec, best.toSec, best.evidence?.transcriptLine]);
         const line = byIndex.get(index);
         const eligible = speakers.eligibility.get(index);
         return {
@@ -109,8 +123,30 @@ export async function observeSpeakers({
             to: row.to ?? lines.span(index)?.toSec ?? null,
             band: row.disposition,
             assigned: row.disposition === "supported" ? slot(row.name) : null,
-            requested: active.some((r) => requested.has(r.id)),
+            requested: requests.length > 0,
             trace: {
+                ...(hearing
+                    ? {
+                          hearing: {
+                              side: hearing.side,
+                              verified: hearing.verified,
+                              kind: hearing.kind,
+                              group: hearing.group,
+                              seconds: hearing.seconds,
+                              samples: hearing.samples,
+                              share: hearing.share,
+                          },
+                      }
+                    : {}),
+                review: {
+                    asks: [...new Set(requests.map((r) => r.i))],
+                    material: requests.some((r) => r.material),
+                    conflicting: active.some(
+                        (r) => r.evidence?.labelConflict === true || r.evidence?.channelConflict === true
+                    ),
+                    proposals: active.length,
+                    address: anchor,
+                },
                 candidate: slot(best?.speaker),
                 provider: slot(label),
                 label: labels.indexOf(label),

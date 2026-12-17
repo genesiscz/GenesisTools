@@ -212,6 +212,7 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     let documentBytes: number | undefined;
     let actions: ReturnType<typeof publishedActions> | undefined;
     let warnings: readonly string[];
+    let hearings: RecordingReport["hearings"] = [];
     let acoustic:
         | (Omit<RecordingReport, "hearings"> & {
               counts: Record<string, number>;
@@ -227,7 +228,8 @@ export async function replayWhole(scratch: string, mode: ModeName) {
             capture: existsSync(join(scratch, "turns.json"))
                 ? RecordingCapture.read(readJson(join(scratch, "turns.json")))
                 : undefined,
-            onRecording: ({ hearings, ...report }) => {
+            onRecording: ({ hearings: measuredRows, ...report }) => {
+                hearings = measuredRows;
                 const counts: Record<string, number> = {};
                 for (const row of hearings) {
                     counts[row.kind] = (counts[row.kind] ?? 0) + 1;
@@ -290,7 +292,8 @@ export async function replayWhole(scratch: string, mode: ModeName) {
     assert.equal(sha256File(path), audio.sha256);
     const open = observed.questions.filter((q) => q.state === "suggested");
     const count = (kind: string) => observed.lines.filter((l) => l.disposition === kind).length;
-    const audit = packet === undefined ? await observeSpeakers({ opened, record, saved, observed }) : undefined;
+    const audit =
+        packet === undefined ? await observeSpeakers({ opened, record, saved, observed, hearings }) : undefined;
     const observations = audit?.observations ?? [];
     const usage = process.resourceUsage();
     return {
