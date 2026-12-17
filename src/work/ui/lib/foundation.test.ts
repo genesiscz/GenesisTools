@@ -59,6 +59,7 @@ import {
     LOCAL_DOC_KEY,
     parseSettings,
     parseSettingsDoc,
+    patchDoc,
     type SettingsStorage,
     settingsFor,
     type WebSettings,
@@ -250,6 +251,23 @@ describe("settings on the server", () => {
         const store = createWorkSettingsStore({ call: (m, p) => callWorkLoose(m, p), storage: memoryStorage() });
         await store.start();
         expect(store.get().doc.global.detailPlacement).toBe("page");
+    });
+});
+
+describe("a change of one field of a nested setting", () => {
+    test("the function form lands on the document it meets, so another tab's sibling field stays", () => {
+        const doc = parseSettingsDoc({ v: 1, global: { detailChildren: { levels: 2, closed: true } }, projects: {} });
+        // Another tab hid the closed items; this one picks three levels from the settings it read before that.
+        const newer = patchDoc(doc, { detailChildren: { levels: 2, closed: false } }, "global");
+        const mine = patchDoc(newer, (now) => ({ detailChildren: { ...now.detailChildren, levels: 3 } }), "global");
+        expect(mine.global.detailChildren).toEqual({ levels: 3, closed: false });
+        const project = patchDoc(
+            doc,
+            (now) => ({ detailChildren: { ...now.detailChildren, levels: 1 } }),
+            "project",
+            "atlas"
+        );
+        expect(settingsFor(project, "atlas").detailChildren).toEqual({ levels: 1, closed: true });
     });
 });
 
@@ -1034,5 +1052,23 @@ describe("links from stored data (BackendLink)", () => {
             "No link: the path starts at a checkout that this item does not name."
         );
         expect(pathLinkView({ path: "/repo/a.md" }, { own }).href).toBeUndefined();
+        expect(pathLinkView({ path: "/repo/a.md" }, { own, failed: "the service is down" }).note).toBe(
+            "No link: the apps that open a path on this Mac could not be read (the service is down)."
+        );
+    });
+
+    test("a chosen opener that is off on this Mac gives way to the server's, so the link still opens", () => {
+        const noVscode: PathLinkFacts = {
+            ...facts,
+            openers: facts.openers.map((opener) =>
+                opener.id === "vscode" ? { ...opener, off: "VS Code is not installed" } : opener
+            ),
+        };
+        expect(
+            pathLinkView({ path: "/repo/src/a.ts" }, { facts: noVscode, own: { ...own, code: "vscode" } })
+        ).toMatchObject({
+            href: "cursor://file/repo/src/a.ts",
+            note: "Opens in Cursor",
+        });
     });
 });

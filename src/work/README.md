@@ -99,12 +99,14 @@ to stderr.
 
 An item hangs under its `parent`, on any number of levels, or in a slot of a handoff. `outline` gives the whole tree
 of a project or of one item (`--root`) in order: each row has its depth, the row above it and the count of open and
-all items below it. A filter keeps the path to each match and marks it `(path)`. `list --under <ref> --deep` gives
+all items below it. `truncated` says that the row limit cut the list, and `deeper` that items lie below the deepest
+level it read (`--depth`, 32 at most). A filter keeps the path to each match and marks it `(path)`. `list --under <ref> --deep` gives
 every level as a flat list, `list --top` only the tops, and `show` prints the path above an item and its children.
 
 `move` puts an item under another parent (`--no-parent` takes it out) and gives it a place in the manual order
 (`--before <ref>`, `--after <ref>`). The order is one for the whole store, so the tree and a board column agree. A
-move changes no revision and no update time, and a connector does not send it. `--start`, `--due` (both
+caller that reorders siblings passes `ifParent`, the parent it saw them under, and a move made from a stale tree is
+refused with `MOVE_STALE`. A move changes no revision and no update time, and a connector does not send it. `--start`, `--due` (both
 `YYYY-MM-DD`) and `--estimate` (hours) are optional planning fields; `--no-due` clears one. Every door that makes an
 item takes them: `add`, `spot`, `handoff` (for its tasks), `batch`, the MCP tools (`work_spot`, `work_write`), and
 each task of `handoff_post` and of the `add_tasks` action of `handoff_action` (`start`, `due`, `estimate`).
@@ -178,15 +180,15 @@ has no store of its own: every read and write goes through the method table abov
   command menu, `?` lists the keys.
 - **Item detail** (a side panel, a dialog or a page of its own, by setting): the path, the state with the verbs it
   allows, every property with an edit in place, the text and the acceptance, the children, the references, the
-  commits, the outside copies and one timeline of comments, work log and changes. The children are a tree of every
-  level below the item: Levels (1, 2, 3, All) says how many show open, a chevron opens or folds one row, Open only
+  commits, the outside copies and one timeline of comments, work log and changes. The children are a tree of the
+  levels below the item, down to 32 (a line says when items lie deeper): Levels (1, 2, 3, All) says how many show open, a chevron opens or folds one row, Open only
   hides the closed rows, and a find keeps the rows whose title or ref has the words.
 - **Links to files**: a link whose target comes from stored data (a link in a text, an attachment, a pointer, the
   Where of an item, a `File.ts:12` in a comment) goes through one component, `BackendLink`. A path of this Mac opens
   in the app its kind takes (a note, a source file, a folder, another file). `tools work openers` answers the
   openers (Genesis Markdown, Cursor, VS Code, Zed, Finder, no link) with their link templates and the opener of each
   kind. The choice has three layers: the built-in one, this Mac's machine file
-  (`tools work config set machine.links.paths.code vscode`), and the person's own on the Settings page (kept with
+  (`tools work config set machine.links.paths.code '"vscode"'`, the value is JSON), and the person's own on the Settings page (kept with
   the web settings). The store names the file and never the app, so a change of opener changes every link.
 - **Triage** (`/p/<project>/triage`): the groups of `tools work triage`, first what waits for the owner's confirm,
   with a bulk accept, a bulk confirm and a bulk drop.

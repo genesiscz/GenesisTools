@@ -342,7 +342,8 @@ export function describeChange(change: { kind: string; payload: unknown }, conte
         case "paired": {
             const pairing = record(p.pairing);
             const connector = text(pairing.connector);
-            const remoteKey = text(pairing.remoteKey);
+            // An empty key is a state of its own (the parent has no outside key yet), so it stays for the link words.
+            const remoteKey = typeof pairing.remoteKey === "string" ? pairing.remoteKey : undefined;
             return {
                 title: `${PAIRED_WORDS} ${connector ?? "?"} ${remoteKey ?? ""}`.trim(),
                 ...(connector !== undefined && remoteKey !== undefined ? { pairing: { connector, remoteKey } } : {}),

@@ -259,6 +259,8 @@ export interface OutlineMove {
     parent?: string | null;
     before?: string;
     after?: string;
+    /** A move among siblings: the parent the mover saw them under. The store refuses the move when it is stale. */
+    ifParent?: string | null;
 }
 
 /**

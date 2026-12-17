@@ -85,14 +85,15 @@ export function backendTarget(raw: string, options: { relative?: boolean } = {})
 
 /**
  * The opener of each kind of path after every layer: the person's own choice, else the server's. A choice that cannot
- * open the kind (a setting written by hand) gives way to the server's.
+ * open the kind (a setting written by hand), or that is off on this Mac (its app is not installed), gives way to the
+ * server's, so the link still opens; the settings row says the choice is off.
  */
 export function chosenOpeners(facts: PathLinkFacts, own: PathChoices): Record<PathKind, PathOpenerFact | undefined> {
     const byId = new Map(facts.openers.map((opener) => [opener.id, opener]));
     const pick = (kind: PathKind): PathOpenerFact | undefined => {
         const choice = own[kind];
         const mine = choice === "default" ? undefined : byId.get(choice);
-        return mine?.opens.includes(kind) ? mine : byId.get(facts.defaults[kind]);
+        return mine?.opens.includes(kind) && mine.off === undefined ? mine : byId.get(facts.defaults[kind]);
     };
 
     return { note: pick("note"), code: pick("code"), folder: pick("folder"), file: pick("file") };
@@ -119,6 +120,8 @@ export interface PathLinkView {
 export interface PathLinkContext {
     /** What the server said about this Mac's openers. Absent until it answered. */
     facts?: PathLinkFacts;
+    /** Why the read of the openers failed; absent while it reads and once it answered. */
+    failed?: string;
     own: PathChoices;
     /** The checkout a path with no start is in: the item's own. */
     root?: string;
@@ -132,7 +135,11 @@ export function pathLinkView(target: { path: string; line?: number }, context: P
     const kind = pathKind(whole ?? target.path);
 
     if (facts === undefined) {
-        return { path: target.path, ...line, kind, note: "The apps that open a path on this Mac are not read yet." };
+        const note =
+            context.failed === undefined
+                ? "The apps that open a path on this Mac are not read yet."
+                : `No link: the apps that open a path on this Mac could not be read (${context.failed}).`;
+        return { path: target.path, ...line, kind, note };
     }
 
     if (whole === null) {
