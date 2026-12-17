@@ -1,3 +1,4 @@
+import { withTimeout } from "@genesiscz/utils/async";
 import { sha256Json } from "@genesiscz/utils/hash";
 import {
     type Failure,
@@ -20,21 +21,51 @@ interface Ticket {
     abort: AbortController;
     timer?: ReturnType<typeof setTimeout>;
     authorize: () => boolean;
+    lease?: symbol;
+    detach?: () => void;
 }
-type Options = { ledger: Ledger; workers: WorkerBinding[]; clock?: () => number };
+interface Upload {
+    signal: AbortSignal;
+    bytes: number;
+    accept(body: Uint8Array): Outcome;
+    release(): void;
+}
+type Options = {
+    ledger: Ledger;
+    workers: WorkerBinding[];
+    clock?: () => number;
+    ownerBytes?: number;
+    totalBytes?: number;
+};
 const keyOf = (owner: string, intent: string) => `${owner}:${intent}`;
 
 /** No job may leave its original principal, even if a credential changes during processing. */
 export class ComputeHost {
     readonly #work = new Map<string, Ticket>();
-    readonly #outputs = new Map<string, { result: Result; timer: ReturnType<typeof setTimeout> }>();
+    readonly #outputs = new Map<
+        string,
+        { result: Result; timer: ReturnType<typeof setTimeout>; authorize: () => boolean; detach?: () => void }
+    >();
     readonly #running = new Map<string, Promise<void>>();
     readonly #subscribers = new Map<string, (row: Receipt) => void>();
     readonly #ledger: Ledger;
     readonly #workers: Map<string, WorkerBinding>;
     readonly #now: () => number;
+    readonly #ownerBytes: number;
+    readonly #totalBytes: number;
     #closed = false;
-    constructor({ ledger, workers, clock = Date.now }: Options) {
+    constructor({
+        ledger,
+        workers,
+        clock = Date.now,
+        ownerBytes = 2 * limits.audio,
+        totalBytes = 8 * 1024 * 1024,
+    }: Options) {
+        if (![ownerBytes, totalBytes].every((n) => Number.isSafeInteger(n) && n > 0)) {
+            throw new RangeError("Invalid compute budget");
+        }
+        this.#ownerBytes = ownerBytes;
+        this.#totalBytes = totalBytes;
         this.#ledger = ledger;
         this.#now = clock;
         this.#workers = new Map(workers.map((w) => [w.profile.id, w]));
@@ -46,13 +77,26 @@ export class ComputeHost {
     get bufferedBytes() {
         let total = 0;
         for (const t of this.#work.values()) {
-            total += t.data?.length ?? 0;
+            total += t.lease ? t.submission.bytes : (t.data?.length ?? 0);
         }
         return total;
     }
     read(owner: string, intent: string): Outcome {
+        const key = keyOf(owner, intent);
+        const ticket = this.#work.get(key);
+        if (ticket && !ticket.authorize()) {
+            this.stop(ticket.row, "cancelled");
+        }
+        const stored = this.#outputs.get(key);
+        if (stored && !stored.authorize()) {
+            this.release(key);
+        }
         const row = this.#ledger.read(owner, intent);
-        if ("fault" in row || row.expiresMs > this.#now()) {
+        if ("fault" in row) {
+            this.release(key);
+            return row;
+        }
+        if (row.expiresMs > this.#now()) {
             return row;
         }
         if (terminal(row)) {
@@ -61,8 +105,8 @@ export class ComputeHost {
         }
         return this.stop(row, "timeout");
     }
-    submit(owner: string, value: Submission, authorize: () => boolean = () => true): Outcome {
-        if (this.#closed || !authorize()) {
+    submit(owner: string, value: Submission, authorize: () => boolean = () => true, revoked?: AbortSignal): Outcome {
+        if (this.#closed || revoked?.aborted || !authorize()) {
             return fail("unavailable");
         }
         const parsed = submissionSchema.safeParse(value);
@@ -73,13 +117,23 @@ export class ComputeHost {
         if (this.#workers.get(submission.profile)?.profile.kind !== submission.spec.kind) {
             return fail("unavailable");
         }
+        for (const t of this.#work.values()) {
+            if (!terminal(t.row) && t.row.expiresMs <= this.#now()) {
+                this.stop(t.row, "timeout");
+            }
+        }
         const row = this.#ledger.claim(owner, submission);
         if ("fault" in row) {
             return row;
         }
         const key = keyOf(owner, row.intent);
         if (!this.#work.has(key) && row.status.state === "awaiting") {
-            const ticket = { row, submission, authorize, abort: new AbortController() };
+            const ticket: Ticket = { row, submission, authorize, abort: new AbortController() };
+            if (revoked) {
+                const revoke = () => this.cancel(owner, row.intent);
+                revoked.addEventListener("abort", revoke, { once: true });
+                ticket.detach = () => revoked.removeEventListener("abort", revoke);
+            }
             this.#work.set(key, ticket);
             this.schedule(ticket);
         }
@@ -90,31 +144,74 @@ export class ComputeHost {
         t.timer = setTimeout(() => this.stop(t.row, "timeout"), Math.max(1, t.row.expiresMs - this.#now()));
         t.timer.unref();
     }
-    descriptor(owner: string, id: string) {
-        return this.#work.get(keyOf(owner, id))?.submission;
+    uploading(owner: string, id: string) {
+        return !!this.#work.get(keyOf(owner, id))?.lease;
+    }
+    lease(owner: string, id: string): Upload | Failure {
+        const t = this.#work.get(keyOf(owner, id));
+        if (!t) {
+            return fail("missing");
+        }
+        if (t.lease || t.row.status.state !== "awaiting" || !t.authorize()) {
+            return fail("conflict");
+        }
+        if (t.row.expiresMs <= this.#now()) {
+            this.stop(t.row, "timeout");
+            return fail("expired");
+        }
+        const bytes = t.submission.bytes;
+        const owned = Array.from(this.#work.values()).filter((x) => x.row.owner === owner);
+        const retained = owned.reduce((total, x) => total + (x.data?.length ?? 0), 0);
+        if (
+            this.bufferedBytes + bytes > this.#totalBytes ||
+            retained + bytes > this.#ownerBytes ||
+            owned.some((x) => x.lease || x.row.status.state === "queued")
+        ) {
+            return fail("limit");
+        }
+        const token = Symbol();
+        t.lease = token;
+        const release = () => {
+            if (t.lease === token) {
+                t.lease = undefined;
+            }
+        };
+        return {
+            bytes,
+            signal: t.abort.signal,
+            release,
+            accept: (body) => {
+                if (t.lease !== token || t.abort.signal.aborted) {
+                    return fail("conflict");
+                }
+                release();
+                return this.enqueue(t, body);
+            },
+        };
     }
     accept(owner: string, job: Job): Outcome {
         const t = this.#work.get(keyOf(owner, job.submission.intent));
         if (!t) {
             return fail("missing");
         }
-        if (t.row.status.state !== "awaiting" || !t.authorize()) {
-            return fail("conflict");
-        }
-        if (!validateJob(job) || !Bun.deepEquals(job.submission, t.submission)) {
+        if (!Bun.deepEquals(job.submission, t.submission)) {
             return fail("invalid");
         }
-        if (
-            this.bufferedBytes + job.body.length > 8 * 1024 * 1024 ||
-            Array.from(this.#work.values()).some((x) => x.row.owner === owner && x.row.status.state === "queued")
-        ) {
-            return fail("limit");
+        const upload = this.lease(owner, job.submission.intent);
+        return "fault" in upload ? upload : upload.accept(job.body);
+    }
+    private enqueue(t: Ticket, body: Uint8Array): Outcome {
+        if (!t.authorize()) {
+            return this.stop(t.row, "cancelled");
+        }
+        if (!validateJob({ submission: t.submission, body })) {
+            return fail("invalid");
         }
         const queued = this.transition(t, { state: "queued" });
         if ("fault" in queued || terminal(queued)) {
             return queued;
         }
-        t.data = Uint8Array.from(job.body);
+        t.data = Uint8Array.from(body);
         this.dispatch();
         return queued;
     }
@@ -139,6 +236,8 @@ export class ComputeHost {
     }
     private clear(t: Ticket) {
         t.data?.fill(0);
+        t.lease = undefined;
+        t.detach?.();
         clearTimeout(t.timer);
         this.#work.delete(keyOf(t.row.owner, t.row.intent));
     }
@@ -166,6 +265,7 @@ export class ComputeHost {
                 continue;
             }
             const data = t.data;
+            let workerExit: Promise<unknown> | undefined;
             const task = Promise.resolve()
                 .then(async () => {
                     if (t.abort.signal.aborted || !t.authorize()) {
@@ -173,7 +273,14 @@ export class ComputeHost {
                         return;
                     }
                     const worker = this.#workers.get(t.submission.profile)!;
-                    const reply = await localCompute(worker).run(
+                    const reply = await localCompute({
+                        profile: worker.profile,
+                        execute(job, scope) {
+                            const execution = worker.execute(job, scope);
+                            workerExit = execution;
+                            return execution;
+                        },
+                    }).run(
                         { submission: t.submission, body: data },
                         {
                             deadlineMs: Date.now() + Math.max(0, running.expiresMs - this.#now()),
@@ -190,7 +297,8 @@ export class ComputeHost {
                     }
                     const timer = setTimeout(() => this.release(key), limits.retrieval);
                     timer.unref();
-                    this.#outputs.set(key, { result: reply, timer });
+                    this.#outputs.set(key, { result: reply, timer, authorize: t.authorize, detach: t.detach });
+                    t.detach = undefined;
                     const saved = this.transition(t, { state: "done", resultHash: sha256Json(reply) });
                     if ("fault" in saved || saved.status.state !== "done") {
                         this.release(key);
@@ -200,7 +308,11 @@ export class ComputeHost {
                     this.release(key);
                     this.stop(t.row, "failed");
                 })
-                .finally(() => {
+                .finally(async () => {
+                    // Aborting a wait may precede the worker's own cleanup. Keep its slot until then.
+                    if (workerExit) {
+                        await Promise.allSettled([workerExit]);
+                    }
                     this.clear(t);
                     this.#running.delete(key);
                     this.dispatch();
@@ -217,7 +329,9 @@ export class ComputeHost {
         return this.transition(ticket, { state: "stopped", fault: reason });
     }
     private release(key: string) {
-        clearTimeout(this.#outputs.get(key)?.timer);
+        const output = this.#outputs.get(key);
+        clearTimeout(output?.timer);
+        output?.detach?.();
         this.#outputs.delete(key);
     }
     cancel(owner: string, intent: string): Outcome {
@@ -227,6 +341,18 @@ export class ComputeHost {
         }
         this.release(keyOf(owner, intent));
         return terminal(row) ? row : this.stop(row, "cancelled");
+    }
+    async cancelAndWait(owner: string, intent: string): Promise<Outcome> {
+        const outcome = this.cancel(owner, intent);
+        const running = this.#running.get(keyOf(owner, intent));
+        if (running) {
+            try {
+                await withTimeout(running, 2000);
+            } catch {
+                return fail("unknown");
+            }
+        }
+        return outcome;
     }
     result(owner: string, intent: string): Result | Failure {
         const row = this.read(owner, intent);
@@ -247,11 +373,16 @@ export class ComputeHost {
             return;
         }
         this.#subscribers.set(key, emit);
-        return () => this.#subscribers.delete(key);
+        return () => {
+            if (this.#subscribers.get(key) === emit) {
+                this.#subscribers.delete(key);
+            }
+        };
     }
     async settled() {
+        const deadline = Date.now() + limits.lifetime + 2000;
         while (this.#running.size) {
-            await Promise.all(this.#running.values());
+            await withTimeout(Promise.all(this.#running.values()), Math.max(1, deadline - Date.now()));
         }
     }
     [Symbol.dispose]() {

@@ -5370,7 +5370,7 @@ test("compute receipts fence concurrent claims, forgotten replies, cancellation 
                 async execute(job, scope) {
                     calls++;
                     begun.resolve();
-                    await gate.promise;
+                    await withTimeout(gate.promise, 2000);
                     return fixtureWorker.execute(job, scope);
                 },
             },
@@ -5381,11 +5381,15 @@ test("compute receipts fence concurrent claims, forgotten replies, cancellation 
     expect(host.submit(owner, active.submission)).toMatchObject({ seq: 0 });
     expect(host.submit(owner, active.submission)).toMatchObject({ seq: 0 });
     expect(host.accept(owner, active)).toMatchObject({ seq: 1 });
-    await begun.promise;
+    await withTimeout(begun.promise, 2000);
     expect(host.accept(owner, active)).toMatchObject({ fault: "conflict" });
     expect(host.cancel(rival, id)).toMatchObject({ fault: "missing" });
     expect(host.cancel(owner, id)).toMatchObject({ status: { fault: "cancelled" } });
+    const releasing = host.cancelAndWait(owner, id);
+    expect(host.bufferedBytes).toBe(active.body.length);
     gate.resolve();
+    expect(await releasing).toMatchObject({ status: { fault: "cancelled" } });
+    expect(host.bufferedBytes).toBe(0);
     await host.settled();
     expect(calls).toBe(1);
     expect(host.read(owner, id)).toMatchObject({ status: { fault: "cancelled" } });
@@ -5425,4 +5429,66 @@ test("compute host bounds awaiting uploads, enforces expiry and rejects altered 
     }
     expect(host.bufferedBytes).toBe(0);
     expect(host.submit(owner, jobs[4]!.submission)).toMatchObject({ seq: 0 });
+});
+
+test("compute upload leases reserve bytes across owners and cannot outlive cancellation or expiry", async () => {
+    const { Database } = await import("bun:sqlite");
+    const { openLedger } = await import("../compute/ledger");
+    const { ComputeHost } = await import("../compute/jobs");
+    const { audioJob } = await import("../compute/contract");
+    const { fixturePcm, fixtureProfile, fixtureWorker } = await import("../testing/compute");
+    const make = () => audioJob(fixturePcm(), fixtureProfile.id);
+    const first = make();
+    const second = make();
+    const third = make();
+    const fourth = make();
+    const alice = "a".repeat(64);
+    const bob = "b".repeat(64);
+    const carol = "c".repeat(64);
+    using db = new Database(":memory:");
+    let now = Date.now();
+    const clock = () => now;
+    using host = new ComputeHost({
+        ledger: openLedger(db, clock),
+        clock,
+        workers: [fixtureWorker],
+        ownerBytes: first.body.length,
+        totalBytes: 2 * first.body.length,
+    });
+    for (const [owner, job] of [
+        [alice, first],
+        [alice, second],
+        [bob, third],
+        [carol, fourth],
+    ] as const) {
+        expect(host.submit(owner, job.submission)).toMatchObject({ seq: 0 });
+    }
+    const a = host.lease(alice, first.submission.intent);
+    if ("fault" in a) {
+        throw new Error(a.fault);
+    }
+    expect(host.lease(alice, first.submission.intent)).toMatchObject({ fault: "conflict" });
+    expect(host.accept(alice, first)).toMatchObject({ fault: "conflict" });
+    expect(host.lease(alice, second.submission.intent)).toMatchObject({ fault: "limit" });
+    const b = host.lease(bob, third.submission.intent);
+    if ("fault" in b) {
+        throw new Error(b.fault);
+    }
+    expect(host.bufferedBytes).toBe(2 * first.body.length);
+    expect(host.lease(carol, fourth.submission.intent)).toMatchObject({ fault: "limit" });
+    host.cancel(alice, first.submission.intent);
+    expect(a.signal.aborted).toBeTrue();
+    expect(a.accept(first.body)).toMatchObject({ fault: "conflict" });
+    b.release();
+    expect(host.bufferedBytes).toBe(0);
+    expect(host.accept(bob, third)).toMatchObject({ seq: 1 });
+    await host.settled();
+    expect(host.result(bob, third.submission.intent)).toMatchObject({ output: { kind: "turns" } });
+    const c = host.lease(carol, fourth.submission.intent);
+    if ("fault" in c) {
+        throw new Error(c.fault);
+    }
+    now += 10001;
+    expect(c.accept(fourth.body)).toMatchObject({ status: { fault: "timeout" } });
+    expect(host.bufferedBytes).toBe(0);
 });

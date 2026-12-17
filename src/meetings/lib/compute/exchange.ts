@@ -8,6 +8,7 @@ export interface Principal {
     subject: string;
     project: string;
     grants: readonly Submission["spec"]["kind"][];
+    revoked?: AbortSignal;
 }
 interface Options {
     host: ComputeHost;
@@ -42,7 +43,8 @@ function respond(row: Outcome, status = 200) {
 }
 export async function boundedBody(message: Request | Response, max: number, signal: AbortSignal) {
     const size = message.headers.get("content-length");
-    if (size && (!/^\d+$/.test(size) || Number(size) > max)) {
+    if (size !== null && (!/^\d+$/.test(size) || Number(size) > max)) {
+        void message.body?.cancel().catch(() => undefined);
         throw new RangeError();
     }
     const reader = message.body?.getReader();
@@ -85,7 +87,6 @@ export async function boundedBody(message: Request | Response, max: number, sign
 
 /** In-memory request adapter. No listener, cookie, caller-supplied principal or inference URL. */
 export class ComputeExchange {
-    readonly #uploads = new Map<string, number>();
     readonly #requests = new Map<string, { until: number; count: number }>();
     constructor(private options: Options) {
         if (options.secret.length < 32) {
@@ -118,7 +119,7 @@ export class ComputeExchange {
         const { host, authenticate } = this.options;
         const credential = request.headers.get("authorization") ?? "";
         const principal = authenticate(credential);
-        if (!principal) {
+        if (!principal || principal.revoked?.aborted) {
             return error("unauthenticated");
         }
         const owner = this.owner(principal);
@@ -127,7 +128,7 @@ export class ComputeExchange {
         }
         const authorized = (op: Receipt["operation"]) => {
             const live = authenticate(credential);
-            return !!live && this.owner(live) === owner && live.grants.includes(op);
+            return !!live && !live.revoked?.aborted && this.owner(live) === owner && live.grants.includes(op);
         };
         const url = new URL(request.url);
         const match = /^\/v1\/jobs\/([^/]+)(?:\/(input|events|result))?$/.exec(url.pathname);
@@ -147,14 +148,17 @@ export class ComputeExchange {
         const endpoint = match[2];
         const { method } = request;
         const media = request.headers.get("content-type");
-        const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
+        const signal = principal.revoked ? AbortSignal.any([request.signal, principal.revoked]) : request.signal;
+        if (signal.aborted) {
+            return error("cancelled");
+        }
         let body: Uint8Array | undefined;
         try {
             if (method === "PUT" && !endpoint) {
                 if (media !== "application/json") {
                     return error("invalid");
                 }
-                body = await boundedBody(request, limits.header, signal);
+                body = await boundedBody(request, limits.header, AbortSignal.any([signal, AbortSignal.timeout(10000)]));
                 const parsed = submissionSchema.safeParse(parse(body));
                 if (!parsed.success || parsed.data.intent !== id) {
                     return error("invalid");
@@ -165,7 +169,7 @@ export class ComputeExchange {
                 }
                 const prior = host.read(owner, id);
                 return respond(
-                    host.submit(owner, job, () => authorized(job.spec.kind)),
+                    host.submit(owner, job, () => authorized(job.spec.kind), principal.revoked),
                     "fault" in prior ? 201 : 200
                 );
             }
@@ -177,51 +181,43 @@ export class ComputeExchange {
                 if (media !== "application/octet-stream") {
                     return error("invalid");
                 }
-                const key = owner + id;
-                if (
-                    row.status.state !== "awaiting" ||
-                    this.#uploads.has(key) ||
-                    request.headers.get("if-match") !== row.requestHash
-                ) {
+                if (row.status.state !== "awaiting" || request.headers.get("if-match") !== row.requestHash) {
                     return error("conflict");
                 }
-                const descriptor = host.descriptor(owner, id);
-                if (!descriptor) {
-                    return error("expired");
+                const upload = host.lease(owner, id);
+                if ("fault" in upload) {
+                    return error(upload.fault);
                 }
-                const reserved = [...this.#uploads.values()].reduce((a, b) => a + b, host.bufferedBytes);
-                if (reserved + descriptor.bytes > 8 * 1024 * 1024 || this.#uploads.size >= 4) {
-                    return error("limit");
-                }
-                this.#uploads.set(key, descriptor.bytes);
                 try {
-                    body = await boundedBody(request, descriptor.bytes, signal);
+                    const deadline = AbortSignal.any([signal, upload.signal, AbortSignal.timeout(10000)]);
+                    body = await boundedBody(request, upload.bytes, deadline);
                     if (!authorized(row.operation)) {
                         return error("missing");
                     }
-                    return respond(host.accept(owner, { submission: descriptor, body }), 202);
+                    return respond(upload.accept(body), 202);
                 } finally {
-                    this.#uploads.delete(key);
+                    upload.release();
                 }
             }
             if (request.body) {
                 return error("invalid");
             }
             if (method === "DELETE" && !endpoint) {
-                return respond(host.cancel(owner, id));
+                const result = await host.cancelAndWait(owner, id);
+                return authorized(row.operation) ? respond(result) : error("missing");
             }
             if (method !== "GET") {
                 return error("invalid");
             }
             if (!endpoint) {
-                return respond(row);
+                return host.uploading(owner, id) ? error("conflict") : respond(row);
             }
             if (endpoint === "result") {
                 const result = host.result(owner, id);
                 return "fault" in result ? error(result.fault) : response(result);
             }
             if (endpoint === "events") {
-                return this.events(row, () => authorized(row.operation), request.signal);
+                return this.events(row, () => authorized(row.operation), signal);
             }
             return error("invalid");
         } catch (e) {
@@ -234,9 +230,13 @@ export class ComputeExchange {
         let pending: Receipt | undefined = initial;
         let stream: ReadableStreamDefaultController<Uint8Array>;
         let done = false;
+        let demand = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         const cleanup = () => {
             if (!done) {
                 done = true;
+                pending = undefined;
+                clearTimeout(timer);
                 unsubscribe?.();
                 signal.removeEventListener("abort", close);
             }
@@ -248,13 +248,14 @@ export class ComputeExchange {
             }
         };
         const pump = () => {
-            if (done || !pending || (stream.desiredSize ?? 0) <= 0) {
+            if (done || !pending || !demand) {
                 return;
             }
             if (!authorized() || signal.aborted) {
                 close();
                 return;
             }
+            demand = false;
             const row = pending;
             pending = undefined;
             stream.enqueue(new TextEncoder().encode(`data: ${new TextDecoder().decode(encode(statusOf(row)))}\n\n`));
@@ -264,20 +265,33 @@ export class ComputeExchange {
         };
         const unsubscribe = this.options.host.subscribe(initial.owner, initial.intent, (row) => {
             pending = row;
+            if (terminal(row)) {
+                unsubscribe?.();
+            }
             pump();
         });
         if (!unsubscribe) {
             return error("limit");
         }
-        const body = new ReadableStream<Uint8Array>({
-            start(controller) {
-                stream = controller;
-                signal.addEventListener("abort", close, { once: true });
-                pump();
+        const body = new ReadableStream<Uint8Array>(
+            {
+                start(controller) {
+                    stream = controller;
+                    signal.addEventListener("abort", close, { once: true });
+                    if (terminal(initial)) {
+                        unsubscribe?.();
+                    }
+                    timer = setTimeout(close, limits.lifetime);
+                    timer.unref();
+                },
+                pull() {
+                    demand = true;
+                    pump();
+                },
+                cancel: cleanup,
             },
-            pull: pump,
-            cancel: cleanup,
-        });
+            { highWaterMark: 0 }
+        );
         return new Response(body, { headers: { "cache-control": "no-store", "content-type": "text/event-stream" } });
     }
 }
