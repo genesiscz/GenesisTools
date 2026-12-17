@@ -6,7 +6,7 @@ import { readJsonlBackward, readJsonlTurnBoundary } from "@genesiscz/utils/agent
 import { readJsonlForward } from "@genesiscz/utils/agent-sessions/read-forward";
 import type { JsonRecord, JsonValue } from "@genesiscz/utils/agent-sessions/source-scan";
 import { asRecord, blocksMetadata, scanJsonlRecords } from "@genesiscz/utils/agent-sessions/source-scan";
-import { isWrapperUserText } from "@genesiscz/utils/agent-sessions/user-text";
+import { ownSessionText } from "@genesiscz/utils/agent-sessions/user-text";
 import { readLastLines, splitLines } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { profiler } from "@genesiscz/utils/profile";
@@ -34,6 +34,7 @@ import type {
 import { claudeCurrentModel } from "./claude-model";
 import { scanClaudeNative } from "./claude-native-scan";
 import { claudeNativeId, claudeProjectDirectory, claudeProjectName, isClaudeSubagentPath } from "./claude-paths";
+import { claudeLastPrompt } from "./claude-prompt";
 import { claudeCustomTitleOfRow } from "./claude-title";
 import { claudeToolCalls } from "./claude-tool-calls";
 import { anchorRecord, anchorStrings, historyEntryBuilder, type ToolContext } from "./history-entry";
@@ -506,9 +507,9 @@ function foldClaudeMetadataRow(fold: ClaudeMetadataFold, row: JsonRecord): void 
         fold.lastTimestamp = stamp;
     }
 
-    const text = userText(row);
+    const text = ownSessionText(userText(row));
 
-    if (!text || isWrapperUserText(text)) {
+    if (!text) {
         return;
     }
     fold.firstPrompt ??= text;
@@ -816,6 +817,7 @@ export function createClaudeHistoryOperations(): ClaudeHistoryOperations {
         readForward: readClaudeForward,
         continuedIn: readClaudeContinuedIn,
         currentModel: claudeCurrentModel,
+        lastPrompt: claudeLastPrompt,
         readToolCalls: claudeToolCalls,
         scanInsights: (text) => ({ native: scanClaudeNative(text), defaultModel: null }),
         rowAnchors: claudeRowAnchors,

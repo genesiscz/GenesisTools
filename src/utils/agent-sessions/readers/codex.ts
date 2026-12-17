@@ -7,7 +7,7 @@ import { readJsonlBackward, readJsonlTurnBoundary } from "@genesiscz/utils/agent
 import { readJsonlForward } from "@genesiscz/utils/agent-sessions/read-forward";
 import type { JsonRecord, JsonValue } from "@genesiscz/utils/agent-sessions/source-scan";
 import { asRecord, blocksMetadata, scanJsonlRecords } from "@genesiscz/utils/agent-sessions/source-scan";
-import { isWrapperUserText } from "@genesiscz/utils/agent-sessions/user-text";
+import { ownSessionText } from "@genesiscz/utils/agent-sessions/user-text";
 import { eachLine } from "@genesiscz/utils/ai/transcripts/native-scan";
 import { isRecord } from "@genesiscz/utils/ai/usage/transcripts/parse-helpers";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -42,6 +42,7 @@ import {
     projectionFileState,
     sqliteColumns,
 } from "./codex-projection";
+import { codexLastPrompt } from "./codex-prompt";
 import { codexToolCalls } from "./codex-tool-calls";
 import { anchorRecord, anchorStrings, historyEntryBuilder, type ToolContext } from "./history-entry";
 
@@ -815,8 +816,10 @@ function foldProjection(args: {
 }
 
 /** The same bound the rollout fold keeps for its user text. */
-function foldProjectionUserText(fold: ProjectionFold, text: string): void {
-    if (!text || isWrapperUserText(text)) {
+function foldProjectionUserText(fold: ProjectionFold, userText: string): void {
+    const text = ownSessionText(userText);
+
+    if (!text) {
         return;
     }
 
@@ -1046,8 +1049,8 @@ function foldRolloutRow(fold: RolloutMetadataFold, row: JsonRecord): void {
         fold.lastTimestamp = timestamp;
     }
 
-    const text = userMessage(row);
-    if (!text || isWrapperUserText(text)) {
+    const text = ownSessionText(userMessage(row));
+    if (!text) {
         return;
     }
     fold.firstPrompt ??= text;
@@ -1503,6 +1506,7 @@ export function createCodexHistoryOperations(): CodexHistoryOperations {
         // carries no pointer to another session.
         continuedIn: async () => undefined,
         currentModel: codexCurrentModel,
+        lastPrompt: codexLastPrompt,
         readToolCalls: codexToolCalls,
         scanInsights: (text) => {
             let defaultModel: string | null = null;
