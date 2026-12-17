@@ -64,6 +64,8 @@ export interface UnclearPassage {
      * where its guess names the person the label already gives.
      */
     asked?: boolean;
+    /** A withheld attribution disputes the label even if the review queue deferred its question. */
+    doubtsLabel?: boolean;
 }
 
 /** A mark on the passage `heard` of the line that starts at `atSec`. */
@@ -422,7 +424,8 @@ export function applyCorrections(entries: TranscriptEntry[], corrections: Transc
     for (const line of lines) {
         const label = sourceLabel.get(line) ?? line.speaker;
         const doubted = speakerPassages.some(
-            (passage) => (passage.guess === undefined || passage.asked === true) && passageCovers(passage, line)
+            (passage) =>
+                (passage.guess === undefined || passage.asked || passage.doubtsLabel) && passageCovers(passage, line)
         );
 
         if (!doubted) {
