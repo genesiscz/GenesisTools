@@ -72,7 +72,7 @@ import { claimChange } from "./claim";
 import { classifyChange, type DiffCategory } from "./classify";
 import { type ChangedFile, changedFiles } from "./collect";
 import { namedArguments, workDirs } from "./command-paths";
-import { type FullDiffPart, fullDiffLine, overflowPart, writeFullDiff } from "./full";
+import { type FullDiffPart, fullDiffLine, overflowPart, partsPastBudget, writeFullDiff } from "./full";
 import {
     activeSessions,
     appendMentions,
@@ -2157,7 +2157,18 @@ export function runDiffPost({
             const hunkless = blocks
                 .filter((block) => !/^@@ /m.test(block.source?.patch ?? ""))
                 .map((block) => block.head);
-            const message = [...hunkless, ...notes, ...(undrawn ? [`Full diff: ${path}`] : [])].join("\n");
+            // A file past the mod's budget is not drawn at all: it keeps its header line with its counts here, or
+            // a 2,000-line rewrite left only the link, and the next call's small change to that file read as its whole
+            // change.
+            const heads = new Map(
+                blocks.flatMap(
+                    (block): Array<[FullDiffPart, string]> => (block.source ? [[block.source, block.head]] : [])
+                )
+            );
+            const pastBudget = partsPastBudget(parts, MOD_MAX_PATCH_CHARS).map((part) => heads.get(part) ?? part.label);
+            const message = [...hunkless, ...pastBudget, ...notes, ...(undrawn ? [`Full diff: ${path}`] : [])].join(
+                "\n"
+            );
 
             return {
                 decision: message ? "noted" : "silent",

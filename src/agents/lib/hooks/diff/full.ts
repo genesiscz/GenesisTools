@@ -55,6 +55,41 @@ export function overflowPart(path: string, patch: string): FullDiffPart {
     return { label: `${path} (+${added} -${removed})`, path, patch };
 }
 
+/**
+ * The parts the full-diff mod leaves out of its view, by the mod's own count (`sectionsOfCalls` and `sectionsOf` in
+ * plugins/genesis-tools-mods/hooks/sections.ts): it reads a note's files in order, skips one with no hunk or one the
+ * note holds twice, and draws each while the hunks fit `budget` together. From the first file that does not fit, it
+ * draws none. Only this call's own note is counted; a group of calls shares the budget, and the mod names those notes.
+ */
+export function partsPastBudget(parts: readonly FullDiffPart[], budget: number): FullDiffPart[] {
+    const seen = new Set<string>();
+    const past: FullDiffPart[] = [];
+    let spent = 0;
+
+    for (const part of parts) {
+        // The note holds the patch without its trailing newlines, and the mod draws it from its first hunk header.
+        const text = part.patch.replace(/\n+$/, "");
+        const at = text.search(/^@@ /m);
+        const hunks = at < 0 ? "" : text.slice(at);
+        const key = `${part.label}\n${hunks}`;
+
+        if (hunks.length === 0 || seen.has(key)) {
+            continue;
+        }
+
+        seen.add(key);
+
+        if (past.length === 0 && spent + hunks.length <= budget) {
+            spent += hunks.length;
+            continue;
+        }
+
+        past.push(part);
+    }
+
+    return past;
+}
+
 /** Writes the call's full diff as markdown and returns its path, or `null` when it could not. */
 /**
  * The note of a background call written when its task ends: the mod draws `<call>.md` under that call's row, which a
