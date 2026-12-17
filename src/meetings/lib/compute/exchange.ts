@@ -19,7 +19,7 @@ const headers = { "content-type": "application/json", "cache-control": "no-store
 function response(value: unknown, status = 200) {
     return new Response(encode(value), { headers, status });
 }
-const codes = {
+export const codes = {
     invalid: 400,
     unauthenticated: 401,
     missing: 404,

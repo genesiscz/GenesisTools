@@ -80,14 +80,22 @@ export const stateSchema = z.discriminatedUnion("state", [
     z.strictObject({ state: z.literal("done"), resultHash: hash }),
     z.strictObject({ state: z.literal("stopped"), fault }),
 ]);
-export const statusSchema = z.strictObject({
-    v: z.literal(1),
-    intent,
-    seq: count,
-    requestHash: hash,
-    expiresMs: count,
-    status: stateSchema,
-});
+export const statusSchema = z
+    .strictObject({
+        v: z.literal(1),
+        intent,
+        seq: count,
+        requestHash: hash,
+        expiresMs: count,
+        status: stateSchema,
+    })
+    .refine(({ seq, status }) => {
+        if (status.state === "stopped") {
+            return seq >= 1 && seq <= 3;
+        }
+        // Only the three accepted transitions advance an active job's version.
+        return seq === { awaiting: 0, queued: 1, running: 2, done: 3 }[status.state];
+    });
 export type Status = z.infer<typeof statusSchema>;
 export type Submission = z.infer<typeof submissionSchema>;
 export type Result = z.infer<typeof resultSchema>;
