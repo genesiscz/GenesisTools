@@ -7,7 +7,8 @@ import { isTraceId } from "@genesiscz/utils/trace";
  *
  *   → {"id":1,"op":"call","argv":["hub","agents","counts",…],"rootsKey":"…"}
  *   ← {"id":1,"ok":true,"stdout":"…","stderr":"","exit":0,"ms":12,"cpuMs":9}
- *   → {"id":2,"op":"subscribe","argv":["ai","sessions","tail","X","--live","--offset","10"]}
+ *   → {"id":2,"op":"subscribe","argv":["ai","sessions","tail","X","--live","--offset","10"],"rootsKey":"…"}
+ *   ← {"id":2,"accepted":true}          (a door took the stream; the client's start deadline ends here)
  *   ← {"id":2,"lines":["…"]}            (one message per burst)
  *   ← {"id":2,"end":true,"exit":0,"stderr":"","reason":"done"|"cancelled"|"restart"|"error"}
  *   → {"id":2,"op":"cancel"}
@@ -17,12 +18,12 @@ import { isTraceId } from "@genesiscz/utils/trace";
  *   ← {"id":4,"ok":true}
  *   ← {"id":N,"ok":false,"code":"unsupported"|"bad-request"|"draining"|"other-roots"}
  *
- * A call's optional `rootsKey` is the caller's `nativeRootsKey()` (its provider homes and session roots); a server
- * whose own key differs answers `other-roots`, and the caller does the work with its own environment.
+ * A call's or a subscription's optional `rootsKey` is the caller's `nativeRootsKey()` (its provider homes and session
+ * roots); a server whose own key differs answers `other-roots`, and the caller does the work with its own environment.
  */
 export type HubServerRequest =
     | { id: number; op: "call"; argv: string[]; timeoutMs?: number; traceId?: string; rootsKey?: string }
-    | { id: number; op: "subscribe"; argv: string[]; traceId?: string }
+    | { id: number; op: "subscribe"; argv: string[]; traceId?: string; rootsKey?: string }
     | { id: number; op: "cancel" }
     | { id: number; op: "health" }
     | { id: number; op: "drain" };
@@ -93,7 +94,15 @@ export function parseRequest(line: string): HubServerRequest | null {
                 rootsKey: typeof record.rootsKey === "string" ? record.rootsKey : undefined,
             };
         case "subscribe":
-            return argv ? { id, op: "subscribe", argv, traceId } : null;
+            return argv
+                ? {
+                      id,
+                      op: "subscribe",
+                      argv,
+                      traceId,
+                      rootsKey: typeof record.rootsKey === "string" ? record.rootsKey : undefined,
+                  }
+                : null;
         case "cancel":
             return { id, op: "cancel" };
         case "health":
