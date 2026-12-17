@@ -1,5 +1,5 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runWho } from "@app/ai/lib/accounts/run-who";
@@ -741,9 +741,11 @@ describe("codex and grok who show the last typed prompt", () => {
         ]);
     });
 
-    test("grok: the newest typed query, never a compaction summary; its rows carry no time, so the clock is the file's", async () => {
+    test("grok: the newest typed query, never a compaction summary; its rows carry no time, so the clock is the file's, read now", async () => {
         const filePath = writeTranscript(GROK_LAST_PROMPT.rows);
-        const mtimeMs = 1_765_000_000_000;
+        const written = statSync(filePath).mtimeMs;
+        // The index listed the transcript before its newest turn was written.
+        const mtimeMs = written - 60_000;
         const rows = await whoRows(
             {
                 alias: "grok",
@@ -755,7 +757,7 @@ describe("codex and grok who show the last typed prompt", () => {
         );
 
         expect(rows).toEqual([
-            expect.objectContaining({ sessionId, lastUserMessage: GROK_LAST_PROMPT.prompt, lastActivityAt: mtimeMs }),
+            expect.objectContaining({ sessionId, lastUserMessage: GROK_LAST_PROMPT.prompt, lastActivityAt: written }),
         ]);
     });
 });
