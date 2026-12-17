@@ -21,15 +21,6 @@ import { harnessDriver } from "@genesiscz/utils/ai/providers/harness-index";
  */
 export type ClaudeProcessKind = "tui" | "sdk" | "launcher" | "mcp";
 
-/**
- * The text a HUMAN typed, ignoring tool results.
- *
- * Every tool return is also recorded as a `type: "user"` record whose content is
- * `tool_result` blocks, so a plain text extraction reports the last command's stdout
- * ("Bash completed with no output") as the user's last message — which is exactly
- * backwards for a column meant to answer "who asked this session to do something".
- */
-export { humanTextOf } from "@genesiscz/utils/claude/session.utils";
 // The ps / lsof / account-env scan is the same on every coding agent. Re-exported so the tests that pin the
 // parsers keep their import.
 export { type PsProcessRow, parseLsofCwd, parsePsLine };

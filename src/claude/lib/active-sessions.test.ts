@@ -35,6 +35,7 @@ import {
     sessionsFromAdapter,
     withoutHelpers,
 } from "@genesiscz/utils/ai/active-sessions";
+import { humanTextOf } from "@genesiscz/utils/claude/session.utils";
 import type { ContentBlock } from "@genesiscz/utils/claude/types";
 import { CmuxCommandError } from "@genesiscz/utils/cmux/lib/command-error";
 import type { SessionCmuxRefs } from "@genesiscz/utils/cmux/session-refs";
@@ -47,7 +48,6 @@ import {
     CLAUDE_WHO_SOURCE,
     classifyClaudeArgs,
     extractLaunchDetails,
-    humanTextOf,
     isHelperChild,
     parseAccountEnv,
     parseLsofCwd,
