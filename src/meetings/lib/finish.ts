@@ -1,5 +1,6 @@
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { z } from "zod";
+import type { RecordingEvidence } from "./engine/diarization/RecordingEvidence";
 import { blindReviewPacketSchema, blindReviewSubmissionSchema } from "./engine/review/blind";
 
 const mode = z.enum(["automatic", "three-pass"]);
@@ -31,6 +32,8 @@ export const finishResultSchema = z.strictObject({
 export type FinishParams = z.infer<typeof finishParamsSchema>;
 export type FinishResult = z.infer<typeof finishResultSchema>;
 export interface FinishContext {
+    /** Local comparison capability. Never accepted in the RPC payload. */
+    speakerEvidence?: RecordingEvidence;
     store: MeetingStore;
     signal?: AbortSignal;
     /** Notify the local service once on a real record write, including a write followed by interrupted publication. */
