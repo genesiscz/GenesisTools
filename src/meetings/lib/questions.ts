@@ -180,13 +180,25 @@ export function reviewEvidenceOf(question: Pick<NewQuestion, "evidence">): Revie
 }
 
 /** Record-clock interval for the target, independent of the question's longer listening context. */
-export function reviewTargetBounds(item: MeetingItem, question: Pick<NewQuestion, "fromSec" | "toSec">) {
+export function reviewTargetBounds(item: MeetingItem, question: Pick<NewQuestion, "fromSec" | "toSec" | "clip">) {
     const fromSec = "fromSec" in item ? item.fromSec : "atSec" in item ? item.atSec : undefined;
     if (fromSec === undefined || !Number.isFinite(fromSec) || fromSec < 0) {
         return undefined;
     }
 
     const end = item.evidence?.endSec;
+    const clip = question.clip;
+    if (
+        item.kind === "term" &&
+        end === undefined &&
+        clip &&
+        clip.fromSec <= fromSec &&
+        clip.toSec > fromSec &&
+        clip.fromSec >= question.fromSec &&
+        clip.toSec <= question.toSec
+    ) {
+        return { fromSec, toSec: clip.toSec };
+    }
     const toSec = Math.max(
         fromSec,
         "toSec" in item ? item.toSec : fromSec,

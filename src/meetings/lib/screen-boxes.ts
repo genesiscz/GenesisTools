@@ -86,13 +86,17 @@ export function readOcrRows(path: string): OcrRow[] {
 export function readScreenRows(folder: string, verifyCapture = false): { rows: OcrRow[]; pending: number } {
     const path = join(folder, "ocr.jsonl");
     const indexed = readIndexRows(folder);
-    const captures = verifyCapture ? new Map(indexed.map((row) => [row.file, row])) : undefined;
+    const captures = verifyCapture ? Map.groupBy(indexed, (row) => row.file) : undefined;
     const focused = new Map(
         indexed.filter((row) => row.focusedDisplayId !== undefined).map((row) => [row.file, row.focusedDisplayId!])
     );
     // A still-running older OCR worker may omit this capture metadata; the frame index is authoritative.
     const rows = (existsSync(path) ? readOcrRows(path) : []).map((row): OcrRow => {
-        const capture = captures?.get(row.file);
+        const matches = captures?.get(row.file);
+        if (verifyCapture && matches?.length !== 1) {
+            return { ...row, text: "", blocks: [], pending: true };
+        }
+        const capture = matches?.[0];
         if (capture) {
             const agrees =
                 Date.parse(row.at) === Date.parse(capture.at) &&
