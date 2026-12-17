@@ -104,6 +104,26 @@ export type ItemPlan = Pick<ItemFields, "start" | "due" | "estimate">;
 /** A patch of the field bag; `null` clears a field. */
 export type ItemFieldsPatch = { [K in keyof ItemFields]?: ItemFields[K] | null };
 
+/**
+ * The fields that only their own params or verbs write (the wait, the close check, triggers, outside blockers), since
+ * each keeps other state in step: a wait its since and the triggers it armed. A command's plain field bag omits them.
+ */
+export const OWNED_FIELDS = ["waitingFor", "closeCheck", "triggers", "blockers"] as const;
+export type OwnedField = (typeof OWNED_FIELDS)[number];
+export type PlainFields = Omit<ItemFields, OwnedField>;
+export type PlainFieldsPatch = Omit<ItemFieldsPatch, OwnedField>;
+
+/** The bag without the owned fields, for a caller that reached the store without its types (JSON, a cast). */
+export function plainFields<T extends PlainFields | PlainFieldsPatch>(fields: T | undefined): T {
+    const out: Record<string, unknown> = { ...fields };
+
+    for (const key of OWNED_FIELDS) {
+        delete out[key];
+    }
+
+    return out as T;
+}
+
 export function mergeFields(fields: ItemFields, patch: ItemFieldsPatch | undefined): ItemFields {
     const out: Record<string, unknown> = { ...fields };
 
