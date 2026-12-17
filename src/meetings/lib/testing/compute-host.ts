@@ -3,11 +3,12 @@ import { writeSync } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
 import { RpcPeer } from "@genesiscz/utils/rpc/peer";
 import { z } from "zod";
-import { limits } from "../compute/contract";
+import { encode, fail, limits } from "../compute/contract";
 import { ComputeExchange } from "../compute/exchange";
 import { ComputeHost } from "../compute/jobs";
 import { openLedger } from "../compute/ledger";
-import { fixturePrincipal, fixtureWorker } from "./compute";
+import { selectionWorker } from "../compute/selection";
+import { fixturePrincipal, fixtureSelectionProfile, fixtureWorker } from "./compute";
 
 const message = z.strictObject({
     method: z.enum(["PUT", "GET", "DELETE"]),
@@ -17,12 +18,38 @@ const message = z.strictObject({
 });
 if (import.meta.main) {
     using db = new Database(":memory:");
-    using host = new ComputeHost({ ledger: openLedger(db), workers: [fixtureWorker] });
+    const ownerGrant = new AbortController();
+    const selector = selectionWorker({
+        profile: fixtureSelectionProfile,
+        approved: () => true,
+        async open() {
+            return {
+                id: fixtureSelectionProfile.id,
+                async choose({ signal }) {
+                    signal.throwIfAborted();
+                    return [0];
+                },
+                dispose() {},
+            };
+        },
+    });
+    using host = new ComputeHost({ ledger: openLedger(db), workers: [fixtureWorker, selector] });
     const exchange = new ComputeExchange({
         host,
         secret: crypto.getRandomValues(new Uint8Array(32)),
-        authenticate: fixturePrincipal,
+        authenticate(credential) {
+            const principal = fixturePrincipal(credential);
+            return principal && credential === "owner" ? { ...principal, revoked: ownerGrant.signal } : principal;
+        },
     });
+    const checkBudget = () => {
+        const usage = process.cpuUsage();
+        if (process.memoryUsage.rss() > 512 * 1024 * 1024 || usage.user + usage.system > 30_000_000) {
+            throw new RangeError("Synthetic host exceeded its resource budget");
+        }
+    };
+    const watchdog = setInterval(checkBudget, 250);
+    watchdog.unref();
     const peer = new RpcPeer({
         label: "synthetic compute",
         invalid: "answer",
@@ -40,6 +67,11 @@ if (import.meta.main) {
             return bytes.length;
         },
         async handle({ method, params }, { signal }) {
+            checkBudget();
+            if (method === "revoke-owner" && params === null) {
+                ownerGrant.abort();
+                return true;
+            }
             const m = message.safeParse(params);
             if (!m.success || method !== "exchange") {
                 throw new Error("Invalid synthetic request");
@@ -54,6 +86,14 @@ if (import.meta.main) {
                 })
             );
             const content = await response.text();
+            checkBudget();
+            if (input.headers.authorization === "owner" && ownerGrant.signal.aborted) {
+                return {
+                    status: 401,
+                    media: "application/json",
+                    content: new TextDecoder().decode(encode(fail("unauthenticated"))),
+                };
+            }
             if (Buffer.byteLength(content) > limits.output) {
                 throw new Error("Oversized response");
             }
@@ -66,5 +106,6 @@ if (import.meta.main) {
             break;
         }
     }
+    clearInterval(watchdog);
     peer.close("fixture ended");
 }

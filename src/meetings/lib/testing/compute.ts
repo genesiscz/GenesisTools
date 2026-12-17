@@ -9,6 +9,12 @@ export const fixtureProfile: Profile = {
     implementationHash: sha256Json("fixture"),
     modelHashes: [sha256Json("synthetic")],
 };
+export const fixtureSelectionProfile: Profile = {
+    id: "synthetic-select-v1",
+    kind: "select",
+    implementationHash: sha256Json("fixture-select"),
+    modelHashes: [sha256Json("synthetic-select")],
+};
 export function fixtureScope(): Scope {
     return { signal: new AbortController().signal, deadlineMs: Date.now() + 10000, onProgress: () => {} };
 }

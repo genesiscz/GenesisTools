@@ -7,6 +7,7 @@ import { connectChildStdio } from "@genesiscz/utils/rpc/child-stdio";
 import { z } from "zod";
 import { encode, limits } from "../compute/contract";
 import { boundedBody } from "../compute/exchange";
+import { fixturePrincipal } from "./compute";
 
 const reply = z.strictObject({
     status: z.number().int().min(200).max(599),
@@ -17,7 +18,7 @@ function fixtureCommand() {
     const root = realpathSync(resolve(import.meta.dir, "../../../.."));
     const launch = [process.execPath, "--no-install", "--no-env-file", join(import.meta.dir, "compute-host.ts")];
     if (process.platform !== "darwin") {
-        return launch;
+        throw new Error("Private compute requires the macOS process sandbox");
     }
     const quote = (file: string) => SafeJSON.stringify(realpathSync(file));
     const policy = `(version 1) (allow default) (deny network*) (deny process-fork) (deny file-write*)
@@ -46,17 +47,35 @@ export function openPipe() {
         dialect: { maxLineBytes: 200000, errorEvidence: false },
         handle: async () => null,
     });
+    const watchdog = setTimeout(() => child.kill("SIGKILL"), limits.lifetime + limits.retrieval);
+    watchdog.unref();
     let bytes = 0;
     return {
         get bytes() {
             return bytes;
         },
+        async revokeOwner() {
+            await peer.request("revoke-owner", null, { timeoutMs: 2000 });
+        },
         async exchange(request: Request) {
             const u = new URL(request.url);
-            if (u.origin !== "https://compute.invalid" || u.search || u.hash) {
+            const token = request.headers.get("authorization");
+            if (
+                u.origin !== "https://compute.invalid" ||
+                u.search ||
+                u.hash ||
+                !/^\/v1\/jobs\/[a-fA-F0-9-]{36}(?:\/(input|events|result))?$/.test(u.pathname) ||
+                (token && token !== "expired" && !fixturePrincipal(token)) ||
+                [...request.headers.keys()].some(
+                    (key) => !["authorization", "content-type", "if-match", "content-length"].includes(key)
+                ) ||
+                encode([...request.headers]).length > limits.header
+            ) {
                 throw new Error("Private exchange only");
             }
-            const data = request.body ? await boundedBody(request, limits.audio, request.signal) : undefined;
+            const signal = AbortSignal.any([request.signal, AbortSignal.timeout(12000)]);
+            const max = u.pathname.endsWith("/input") ? limits.audio : limits.header;
+            const data = request.body ? await boundedBody(request, max, signal) : undefined;
             const input = {
                 method: request.method,
                 pathname: u.pathname,
@@ -65,7 +84,7 @@ export function openPipe() {
             };
             data?.fill(0);
             bytes += encode(input).length;
-            const r = reply.parse(await peer.request("exchange", input, { signal: request.signal, timeoutMs: 12000 }));
+            const r = reply.parse(await peer.request("exchange", input, { signal, timeoutMs: 12000 }));
             bytes += encode(r).length;
             return new Response(r.content, {
                 status: r.status,
@@ -76,9 +95,12 @@ export function openPipe() {
         async [Symbol.asyncDispose]() {
             peer.close("fixture complete");
             try {
-                await child.stdin.end();
-                await withTimeout(ended, 2000);
+                await withTimeout(
+                    Promise.resolve(child.stdin.end()).then(() => ended),
+                    2000
+                );
             } finally {
+                clearTimeout(watchdog);
                 if (child.exitCode === null && child.signalCode === null) {
                     child.kill("SIGKILL");
                 }
