@@ -41,12 +41,26 @@ export interface DeviceStoreOptions {
     now?: () => number;
 }
 
+export interface PairingCodeOptions {
+    ttlMs?: number;
+    /** Carried to the device the code makes (a person id); a pending code stays in memory only. */
+    subject?: string;
+}
+
+/** A device's token is returned once, here; the store keeps only its hash. */
+export interface IssuedDevice {
+    deviceId: string;
+    token: string;
+    subject?: string;
+}
+
 /**
  * The devices that may access this service. Each holds a token the server stores only as a hash; a device
- * gets its token by trading a one-time pairing code (`createPairingCode`), which lives in this process's memory only.
+ * gets its token by trading a one-time pairing code (`createPairingCode`), which lives in this process's memory only,
+ * or from `issue` when the service has already proven who asks.
  */
 export class DeviceStore {
-    private pending: Array<{ codeHash: string; expiresAt: number }> = [];
+    private pending: Array<{ codeHash: string; expiresAt: number; subject?: string }> = [];
     private failures = 0;
 
     private readonly file: string;
@@ -61,18 +75,22 @@ export class DeviceStore {
         this.invalidateCodesAfterFailures = options.invalidateCodesAfterFailures ?? true;
     }
 
-    createPairingCode(ttlMs = PAIR_CODE_TTL_MS): { code: string; expiresAt: string } {
+    createPairingCode(options: PairingCodeOptions = {}): { code: string; expiresAt: string } {
         const code = makeCode();
-        const expiresAt = this.now() + ttlMs;
+        const expiresAt = this.now() + (options.ttlMs ?? PAIR_CODE_TTL_MS);
         this.pending = this.pending.filter((entry) => entry.expiresAt > this.now());
-        this.pending.push({ codeHash: hashToken(code), expiresAt });
+        this.pending.push({
+            codeHash: hashToken(code),
+            expiresAt,
+            ...(options.subject === undefined ? {} : { subject: options.subject }),
+        });
         this.failures = 0;
 
         return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expiresAt: new Date(expiresAt).toISOString() };
     }
 
     /** Trade a pairing code for a new device and its token; null for a wrong, used or expired code. */
-    async pair(code: string, deviceName: string): Promise<{ deviceId: string; token: string } | null> {
+    async pair(code: string, deviceName: string): Promise<IssuedDevice | null> {
         const codeHash = hashToken(normalizeCode(code));
         const at = this.now();
         const match = this.pending.find((entry) => entry.expiresAt > at && safeEqual(entry.codeHash, codeHash));
@@ -90,17 +108,34 @@ export class DeviceStore {
         }
 
         this.pending = this.pending.filter((entry) => entry !== match);
+        const issued = await this.addDevice({ name: deviceName, subject: match.subject });
+        log.info({ deviceId: issued.deviceId }, "share device paired");
+
+        return issued;
+    }
+
+    /** Make a device without a code, for a caller that has already proven who asks (a passkey, an admin). */
+    async issue(input: { name: string; subject?: string }): Promise<IssuedDevice> {
+        const issued = await this.addDevice(input);
+        log.info({ deviceId: issued.deviceId }, "device issued");
+
+        return issued;
+    }
+
+    private async addDevice(input: { name: string; subject?: string }): Promise<IssuedDevice> {
         const token = `${this.tokenPrefix}${randomBytes(32).toString("base64url")}`;
         const device: PairedDevice = {
             id: randomBytes(6).toString("hex"),
-            name: deviceName,
+            name: input.name,
             tokenHash: hashToken(token),
-            createdAt: new Date(at).toISOString(),
+            createdAt: new Date(this.now()).toISOString(),
+            ...(input.subject === undefined ? {} : { subject: input.subject }),
         };
         await this.withWriteLock(async () => this.write([...(await this.read()), device]));
-        log.info({ deviceId: device.id }, "share device paired");
 
-        return { deviceId: device.id, token };
+        return input.subject === undefined
+            ? { deviceId: device.id, token }
+            : { deviceId: device.id, token, subject: input.subject };
     }
 
     /** Identify a token for a read-only request, without recording use. */
@@ -154,6 +189,22 @@ export class DeviceStore {
             log.info({ deviceId: id }, "share device revoked");
 
             return true;
+        });
+    }
+
+    /** Revoke every device of a subject; the number revoked. */
+    async revokeSubject(subject: string): Promise<number> {
+        return this.withWriteLock(async () => {
+            const devices = await this.read();
+            const next = devices.filter((device) => device.subject !== subject);
+            const revoked = devices.length - next.length;
+
+            if (revoked > 0) {
+                await this.write(next);
+                log.info({ revoked }, "devices of a subject revoked");
+            }
+
+            return revoked;
         });
     }
 
