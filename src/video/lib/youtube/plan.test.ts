@@ -31,16 +31,29 @@ describe("youtube download plan", () => {
 
     it("selects video by height and rejects a bad quality", () => {
         expect(formatSelector({ kind: "video", quality: "best" })).toBe("bv*");
-        expect(formatSelector({ kind: "video", quality: "720" })).toBe("bv*[height<=720]/bv*");
+        expect(formatSelector({ kind: "video", quality: "720" })).toBe("bv*[height<=720]");
         expect(formatSelector({ kind: "audio", quality: "720" })).toBe("ba");
         expect(() => formatSelector({ kind: "video", quality: "hd" })).toThrow("--quality");
     });
 
     it("adds --live-from-start only when asked", () => {
-        const base = { kind: "video" as const, url: "u", partsDir: "/p", quality: "best", fragments: 8 };
+        const base = { kind: "video" as const, url: "u", partsDir: "/p", quality: "best", fragments: 8, live: false };
         expect(buildYtDlpArgs({ ...base, fromStart: true })).toContain("--live-from-start");
         expect(buildYtDlpArgs({ ...base, fromStart: false })).not.toContain("--live-from-start");
         expect(buildYtDlpArgs({ ...base, fromStart: false })).toContain("/p/video.%(ext)s");
+    });
+
+    it("fails on a missing fragment, except in a broadcast still on air whose last fragment is not there yet", () => {
+        const base = {
+            kind: "audio" as const,
+            url: "u",
+            partsDir: "/p",
+            quality: "best",
+            fragments: 8,
+            fromStart: true,
+        };
+        expect(buildYtDlpArgs({ ...base, live: false })).toContain("--abort-on-unavailable-fragments");
+        expect(buildYtDlpArgs({ ...base, live: true })).not.toContain("--abort-on-unavailable-fragments");
     });
 
     it("reads progress lines with and without fragments", () => {

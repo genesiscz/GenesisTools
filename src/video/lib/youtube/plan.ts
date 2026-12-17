@@ -36,7 +36,7 @@ export function canStartFromBeginning(status: YoutubeLiveStatus): boolean {
     return status === "is_live" || status === "post_live";
 }
 
-/** The yt-dlp format selector for one track: `best`, or the best one not taller than a height such as `720`. */
+/** The yt-dlp format selector for one track: `best`, or the best one not taller than a height such as `720` (none taller, ever). */
 export function formatSelector({ kind, quality }: { kind: TrackKind; quality: string }): string {
     if (kind === "audio") {
         return "ba";
@@ -52,7 +52,7 @@ export function formatSelector({ kind, quality }: { kind: TrackKind; quality: st
         throw new Error(`--quality must be "best" or a height such as 720, not "${quality}"`);
     }
 
-    return `bv*[height<=${height}]/bv*`;
+    return `bv*[height<=${height}]`;
 }
 
 export function buildYtDlpArgs({
@@ -62,6 +62,7 @@ export function buildYtDlpArgs({
     quality,
     fragments,
     fromStart,
+    live,
 }: {
     kind: TrackKind;
     url: string;
@@ -69,6 +70,8 @@ export function buildYtDlpArgs({
     quality: string;
     fragments: number;
     fromStart: boolean;
+    /** A broadcast still on air: its last fragment is asked for before it exists, so a missing fragment is skipped. */
+    live: boolean;
 }): string[] {
     const args = [
         "yt-dlp",
@@ -86,6 +89,12 @@ export function buildYtDlpArgs({
 
     if (fromStart) {
         args.push("--live-from-start");
+    }
+
+    // Anything but a running broadcast fails on a fragment that never arrives, so a track with a hole in the middle
+    // is never finished, joined and published.
+    if (!live) {
+        args.push("--abort-on-unavailable-fragments");
     }
 
     args.push(url);

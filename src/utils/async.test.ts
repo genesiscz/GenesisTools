@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest, test } from "bun:test";
 import {
+    allOrAbort,
     concurrentMap,
     debounce,
     KeyedRerun,
@@ -490,6 +491,51 @@ describe("rateLimitAwareDelay", () => {
 
         expect(getDelay(1, new Error("RESOURCE_EXHAUSTED"))).toBe(10000);
         expect(getDelay(1, new Error("quota exceeded"))).toBe(10000);
+    });
+});
+
+describe("allOrAbort", () => {
+    it("returns every result in task order", async () => {
+        const signal = new AbortController().signal;
+        const tasks = [async () => "video", async () => "audio"];
+        expect(await allOrAbort({ signal, tasks })).toEqual(["video", "audio"]);
+    });
+
+    it("aborts the other task when one fails, and throws the first error only after both ended", async () => {
+        const events: string[] = [];
+        const failing = async () => {
+            await Bun.sleep(5);
+            events.push("audio failed");
+            throw new Error("audio playlist is encrypted");
+        };
+        const running = (signal: AbortSignal) =>
+            new Promise<string>((resolve) => {
+                signal.addEventListener("abort", () => {
+                    events.push("video stopped");
+                    resolve("partial");
+                });
+            });
+
+        await expect(allOrAbort({ signal: new AbortController().signal, tasks: [running, failing] })).rejects.toThrow(
+            "audio playlist is encrypted"
+        );
+        expect(events).toEqual(["audio failed", "video stopped"]);
+    });
+
+    it("passes the caller's abort on to every task", async () => {
+        const caller = new AbortController();
+        const seen: boolean[] = [];
+        const task = (signal: AbortSignal) =>
+            new Promise<number>((resolve) => {
+                signal.addEventListener("abort", () => {
+                    seen.push(true);
+                    resolve(0);
+                });
+            });
+        const all = allOrAbort({ signal: caller.signal, tasks: [task, task] });
+        caller.abort();
+        expect(await all).toEqual([0, 0]);
+        expect(seen).toEqual([true, true]);
     });
 });
 

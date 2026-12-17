@@ -386,3 +386,40 @@ export async function mapPool<T, R>({
 
     return results.filter((_, index) => finished[index]);
 }
+
+// ============= All or abort =============
+
+/**
+ * Runs the tasks at the same time, each with a signal that follows `signal`. When one task throws, the signal of the
+ * others is aborted, every task is awaited, and then the first error is thrown: no task still runs or writes after
+ * the caller sees the failure. The results keep the task order.
+ */
+export async function allOrAbort<T>({
+    signal,
+    tasks,
+}: {
+    signal: AbortSignal;
+    tasks: readonly ((signal: AbortSignal) => Promise<T>)[];
+}): Promise<T[]> {
+    const controller = new AbortController();
+    const shared = AbortSignal.any([signal, controller.signal]);
+    const results: T[] = new Array(tasks.length);
+    const errors: unknown[] = [];
+
+    await Promise.all(
+        tasks.map(async (task, index) => {
+            try {
+                results[index] = await task(shared);
+            } catch (error) {
+                errors.push(error);
+                controller.abort(error);
+            }
+        })
+    );
+
+    if (errors.length > 0) {
+        throw errors[0];
+    }
+
+    return results;
+}

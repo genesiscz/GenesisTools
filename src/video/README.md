@@ -418,7 +418,10 @@ It reads the video's details, then downloads the best video and the best audio a
 processes, `--fragments` each, default 8) into `<out-dir>/<id>.parts`, and joins them with `ffmpeg -c copy` into
 `<channel> - <title> [<id>].mp4`. A live stream (`is_live`) and the replay of an ended one (`post_live`) are taken
 from their first second unless `--no-from-start`. The joined file is checked (a video and an audio track, not
-shorter than its input) before it gets its name, and the parts then go to the `tools rm` trash. Run the same
+shorter than its input, and the video and the audio within 3 s of each other's length) before it gets its name, and
+the parts then go to the `tools rm` trash. A fragment that never arrives fails its track, except in a broadcast still
+on air, whose newest fragment is asked for before it exists; there yt-dlp skips it and the day log names it.
+`--quality 720` takes the best video not taller than 720 and fails when the video has none that low. Run the same
 command again to resume; a finished file is not downloaded again. `--max-hours` (default 12) stops a stream that
 never ends. `--progress-every <seconds>` (default 1) sets how often the progress line updates; it updates in place. Needs `yt-dlp` and `ffmpeg`; when one is missing, the command stops at once and prints the `brew install` line
 for it. When YouTube changes its player, run `yt-dlp -U` first.
