@@ -331,6 +331,83 @@ describe("optional review policy", () => {
         expect(read(fx.read())[peer.index]).toEqual(before[peer.index]);
     });
 
+    test("a broad rule cannot turn one answer into a confirmation of unplayed speech", async () => {
+        const { MeetingEngine } = await import("./engine/MeetingEngine");
+        const { applySuggestionChanges } = await import("./suggest");
+        const text = ["The first part.", "I will check the balance.", "What happened?", "Pošlu to dnes.", "Thanks."];
+        const rows = text.map((word, index) => ({
+            index,
+            label: "Shared",
+            text: word,
+            startSec: index * 5,
+            endSec: index * 5 + 4,
+            micShare: 1,
+            energyMic: 0.98,
+            speaking: {},
+        }));
+        const entries = rows.map(({ startSec, endSec, text }) => ({ speaker: "Shared", startSec, endSec, text }));
+        const fx = await fixture([
+            speaker("i1", 0, "Alice Example", {
+                label: "Shared",
+                confidence: 0.55,
+                toSec: 20,
+                rules: [MeetingRule.Channel],
+                evidence: { reviewOnly: true, endSec: 24, transcriptLine: 0 },
+            }),
+        ]);
+        await fx.store.update(fx.meeting.id, { command: "test", change: "room members" }, (record) => {
+            record.seats = { room: ["Alice Example", "Bob Example"], remote: [] };
+            record.participants = record.seats.room.map((name) => ({ name: String(name), from: ["user"] }));
+        });
+        const plan = (record: MeetingRecord) =>
+            MeetingEngine.named("automatic").plan({
+                meeting: {
+                    title: "One range",
+                    start: now,
+                    sourceMeetingId: "fixture",
+                    transcript: entries,
+                    participants: record.participants,
+                    speakers: [],
+                    folders: [],
+                },
+                record,
+                measuredLines: rows,
+                now,
+                dictionary: { abbrExpansion: "every", entries: [] },
+                sourceWords: [],
+                rules: ["speakers", "evidence"],
+                quality: { longStretchWords: 1 },
+                questionBudget: 0,
+            });
+        await fx.store.update(fx.meeting.id, { command: "test", change: "review" }, (record) =>
+            applySuggestionChanges(record, plan(record))
+        );
+        const after = fx.read();
+        const asks = openQuestions(after).sort((a, b) => a.fromSec - b.fromSec);
+        expect(asks.map((q) => q.clip)).toEqual([
+            { fromSec: 5, toSec: 9 },
+            { fromSec: 15, toSec: 19 },
+        ]);
+        expect(asks.flatMap((q) => q.decides)).not.toContain("i1");
+        expect(
+            prepareMeetingReview({ record: after, sourceRevision: "one", entries }).packet.targets.map((t) => t.fromSec)
+        ).toEqual([5, 15]);
+        expect(plan(after).fresh.filter((item) => item.kind === "question")).toHaveLength(0);
+        const journal = new DecisionJournal({ store: fx.store, ledger: () => {} });
+        const response = await journal.apply({
+            meeting: after.id,
+            actor: { kind: "window" },
+            action: { kind: "answer", question: asks[0]!.id, answer: "Bob Example" },
+        });
+        expect(fx.item("i1")?.status).toBe("suggested");
+        expect(fx.read().items.filter((item) => item.kind === "speaker-range" && item.status === "confirmed")).toEqual([
+            expect.objectContaining({ fromSec: 5, toSec: 5, speaker: "Bob Example" }),
+        ]);
+        expect(openQuestions(fx.read())).toHaveLength(1);
+        await journal.revert({ meeting: after.id, actor: { kind: "window" }, token: response.entry!.token });
+        expect(fx.read().items).toEqual(after.items);
+    });
+
     test("a second question plays a remaining target when a higher-priority question consumed its clip", async () => {
         const { meeting } = await fixture([speaker("i1", 10, "Alice Example"), speaker("i2", 30, "Bob Example")]);
         const selected = selectReviewQuestions(
