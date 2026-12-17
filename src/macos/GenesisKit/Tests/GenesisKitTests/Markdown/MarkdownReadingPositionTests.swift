@@ -15,14 +15,26 @@ final class MarkdownReadingPositionTests: XCTestCase {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done?.fulfill() }
     }
 
+    /// The scroll positions the page posted to Swift.
+    private final class Bridge: NSObject, WKScriptMessageHandler {
+        var scrolls: [Double] = []
+        func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any], body["type"] as? String == "scroll" else { return }
+            scrolls.append((body["top"] as? NSNumber)?.doubleValue ?? .nan)
+        }
+    }
+
     private var web: WKWebView!
     private var loaded: Loaded!
+    private var bridge: Bridge!
     private var window: NSWindow!
     private var tag = 0
 
     override func setUp() async throws {
         loaded = Loaded()
+        bridge = Bridge()
         let config = WKWebViewConfiguration()
+        config.userContentController.add(bridge, name: "bridge")
         config.setURLSchemeHandler(MarkdownWebView.AssetSchemeHandler(), forURLScheme: MarkdownWebView.assetScheme)
         config.userContentController.addUserScript(WKUserScript(
             source: "window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16); window.cancelAnimationFrame = (id) => clearTimeout(id);",
@@ -39,9 +51,11 @@ final class MarkdownReadingPositionTests: XCTestCase {
     }
 
     override func tearDown() {
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "bridge")
         window?.contentView = nil
         window = nil
         web = nil
+        bridge = nil
         source = nil
     }
 
@@ -94,6 +108,23 @@ final class MarkdownReadingPositionTests: XCTestCase {
           for(var i=0;i<ps.length;i++){if(ps[i].textContent.indexOf(\(MarkdownWebView.jsString(prefix)))===0){
             sc.scrollTop=ps[i].getBoundingClientRect().top+sc.scrollTop-(\(top));return true;}}return false;})()
         """, as: Bool.self)
+    }
+
+    /// A kept page that comes back says where it is, also when that is where it said last: the message may have been
+    /// dropped while the page was parked, and Swift would keep an older position for the tab.
+    func testAWakingPagePostsItsPositionEveryTime() async throws {
+        try await render(Self.note)
+        _ = try await js("document.scrollingElement.scrollTop=600;true", as: Bool.self)
+        let top = try await scrollTop()
+        XCTAssertGreaterThan(top, 100)
+        for wake in 1...2 {
+            bridge.scrolls.removeAll()
+            _ = try await js("window.gnWake();true", as: Bool.self)
+            for _ in 0..<100 where !bridge.scrolls.contains(top) {
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            XCTAssertTrue(bridge.scrolls.contains(top), "wake \(wake) posts the position")
+        }
     }
 
     func testLinesAddedAboveKeepTheSameParagraphAtTheSameOffset() async throws {

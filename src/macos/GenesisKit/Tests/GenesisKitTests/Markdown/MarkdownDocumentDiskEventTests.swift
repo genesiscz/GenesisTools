@@ -67,4 +67,24 @@ final class MarkdownDocumentDiskEventTests: XCTestCase {
         try "# Mote\nmore\n".write(to: url, atomically: true, encoding: .utf8)
         wait("an atomic save shows") { doc.text == "# Mote\nmore\n" }
     }
+
+    /// A writer that keeps the size and puts the old modification time back before the watcher runs: the stamp says
+    /// nothing changed, and only the watcher's write flag says the bytes did.
+    func testAWriteThatRestoresTheModificationTimeIsStillRead() throws {
+        let url = try note("# Note\n")
+        let doc = MarkdownDocument(url: url)
+        var before = stat()
+        XCTAssertEqual(stat(url.path, &before), 0)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.write(contentsOf: Data("# Mote\n".utf8))
+        try handle.close()
+        var times = [before.st_atimespec, before.st_mtimespec]
+        XCTAssertEqual(utimensat(AT_FDCWD, url.path, &times, 0), 0)
+        var after = stat()
+        XCTAssertEqual(stat(url.path, &after), 0)
+        XCTAssertEqual(after.st_size, before.st_size)
+        XCTAssertEqual(after.st_mtimespec.tv_sec, before.st_mtimespec.tv_sec)
+        XCTAssertEqual(after.st_mtimespec.tv_nsec, before.st_mtimespec.tv_nsec)
+        wait("the rewritten text shows") { doc.text == "# Mote\n" }
+    }
 }

@@ -233,10 +233,11 @@ final class MarkdownDocument: ObservableObject, Identifiable {
     /// The file's watcher fired. Most events change no byte: a sync client or Spotlight writes an extended
     /// attribute, and each one used to read the whole file again on the main thread (18 ms a tab switch on a
     /// 1.1 MB note in a synced folder, 2026-12-07). One `stat` says what the event was: nothing (no work), the
-    /// attributes alone (the dates and the write access are read again), or the content (the file is read).
-    private func diskEvent() {
+    /// attributes alone (the dates and the write access are read again), or the content (the file is read). A write
+    /// is always read: a writer can put the old size and modification time back, and the stamp would call it unchanged.
+    private func diskEvent(_ flags: DispatchSource.FileSystemEvent) {
         RenderProbe.hit("md.doc.diskEvent")
-        guard !missing, !binary, let last = readStamp, let now = FileStamp(url) else {
+        guard flags.isDisjoint(with: [.write, .extend]), !missing, !binary, let last = readStamp, let now = FileStamp(url) else {
             reload()
             return
         }
@@ -379,7 +380,7 @@ final class MarkdownDocument: ObservableObject, Identifiable {
         src.setEventHandler { [weak self] in
             guard let self else { return }
             let flags = self.source?.data ?? []
-            self.diskEvent()
+            self.diskEvent(flags)
             if flags.contains(.rename) || flags.contains(.delete) {
                 // The descriptor now points at the dead inode. Drop it; the
                 // folder watcher re-arms once the path exists again.
