@@ -26,6 +26,7 @@ import { personConfigSchema } from "../areas/person/deliveries";
 import {
     NOTICE_SETTLE,
     type NoticeSettle,
+    noticeFirstDue,
     noticesDueTogether,
     REQUEST_GROUP_NOTICE_ID,
     requestGroupNotice,
@@ -294,6 +295,8 @@ export async function startGenesisToolsService(
     let burst: NoticeBurst | null = null;
     /** One burst shows at a time, so a banner never races the one before it. */
     let showing: Promise<void> = Promise.resolve();
+    /** The requests whose first notification waits in a burst here; the repeat pass leaves them to their burst. */
+    const awaitingBanner = new Set<string>();
 
     /** One banner for several waiting requests; true when it showed. */
     async function showTogether(views: RequestView[]): Promise<boolean> {
@@ -332,9 +335,11 @@ export async function startGenesisToolsService(
     }
 
     /**
-     * Takes a waiting request's first notification; the caller records its delivery. The banner shows once the burst
-     * has been quiet for a while (NOTICE_SETTLE): alone when the request is the burst's only waiting one, else as one
-     * banner for all of them, so an agent batch of 16 meeting notices shows one banner, not 16.
+     * Takes a waiting request's first notification; the caller records its delivery as `queued`. The banner shows once
+     * the burst has been quiet for a while (NOTICE_SETTLE): alone when the request is the burst's only waiting one, else
+     * as one banner for all of them, so an agent batch of 16 meeting notices shows one banner, not 16. The service
+     * records each banner that shows; a queued one that never showed (the service stopped, the banner failed) shows on
+     * a later repeat pass.
      */
     function queueFirstNotice(id: string): boolean {
         if (stopping.signal.aborted || journal.get(id)?.state !== "waiting") {
@@ -356,6 +361,7 @@ export async function startGenesisToolsService(
         }
 
         current.queued.add(id);
+        awaitingBanner.add(id);
         current.lastAt = now;
         if (current.timer) {
             clearTimeout(current.timer);
@@ -389,8 +395,11 @@ export async function startGenesisToolsService(
                 return;
             }
 
+            // The group banner names every waiting request of the burst: for one that showed before, it is one more
+            // showing, and it counts toward repeatTimes like a repeat does.
             const { grouping } = personConfigSchema.parse(config.resolve("person")).notification;
             if (grouping === "grouped" && waiting.length > 1 && (await showTogether(waiting))) {
+                recordShown(waiting, REQUEST_GROUP_NOTICE_ID);
                 current.shown = true;
                 return;
             }
@@ -402,11 +411,16 @@ export async function startGenesisToolsService(
                 }
 
                 if (journal.get(view.id)?.state === "waiting" && (await showAlone(view))) {
+                    recordShown([view], view.id);
                     current.shown = true;
                 }
             }
         } catch (error) {
             logger.warn({ error }, "GenesisTools first request notification failed");
+        } finally {
+            for (const id of queued) {
+                awaitingBanner.delete(id);
+            }
         }
     }
 
@@ -418,11 +432,14 @@ export async function startGenesisToolsService(
         repeating = true;
         try {
             const policy = personConfigSchema.parse(config.resolve("person")).notification;
-            if (policy.repeatAfterMinutes <= 0 || policy.repeatTimes <= 0) {
-                return;
-            }
-
-            const due = noticesDueTogether(journal.pending(), policy, Date.now());
+            const pending = journal.pending();
+            const now = Date.now();
+            // A first notification queued but never shown shows now, also with repeatTimes 0; one that still waits in a
+            // burst here shows with its burst.
+            const first = pending.filter(
+                (view) => !awaitingBanner.has(view.id) && noticeFirstDue(view, now, settle.windowMs)
+            );
+            const due = [...first, ...noticesDueTogether(pending, policy, now)];
             if (policy.grouping === "grouped" && due.length > 1) {
                 if (await showTogether(due)) {
                     recordShown(due, REQUEST_GROUP_NOTICE_ID);
