@@ -2052,20 +2052,26 @@ export class DecisionJournal {
     /** Makes one decision and saves it. `entry` is absent when it changed nothing (`skipped` says why). */
     async apply(request: DecisionRequest): Promise<Decided> {
         if (request.retryToken !== undefined) {
-            const matches = this.entries(request.meeting).filter((entry) => entry.token === request.retryToken);
-            const [entry] = matches;
-            if (
-                matches.length !== 1 ||
-                !entry ||
-                entry.meeting !== request.meeting ||
-                !isDeepStrictEqual(request.action, entry.action) ||
-                !isDeepStrictEqual(request.actor, entry.actor) ||
-                (request.reason?.trim() || undefined) !== entry.reason
-            ) {
-                throw new Error("No matching decision receipt for this token and payload.");
-            }
+            // The journal append can still roll back until the record lock is released.
+            return this.options.store.withRecords({
+                ids: [request.meeting],
+                fn: async () => {
+                    const matches = this.entries(request.meeting).filter((entry) => entry.token === request.retryToken);
+                    const [entry] = matches;
+                    if (
+                        matches.length !== 1 ||
+                        !entry ||
+                        entry.meeting !== request.meeting ||
+                        !isDeepStrictEqual(request.action, entry.action) ||
+                        !isDeepStrictEqual(request.actor, entry.actor) ||
+                        (request.reason?.trim() || undefined) !== entry.reason
+                    ) {
+                        throw new Error("No matching decision receipt for this token and payload.");
+                    }
 
-            return { entry, skipped: entry.skipped };
+                    return { entry, skipped: entry.skipped };
+                },
+            });
         }
 
         return this.run(request.meeting, request.action, request, true);

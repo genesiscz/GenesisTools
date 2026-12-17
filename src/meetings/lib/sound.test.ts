@@ -782,6 +782,10 @@ describe("MeetingSound.slice", () => {
         const voice = sound.slice({ seat: "mic", fromSec: 40, toSec: 42, purpose: "voice" });
         expect(voice).toMatchObject({ track: "mic-raw", clock: "measured" });
         expect(voice?.fileFromSec).toBeCloseTo(10.14, 6);
+        expect(sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 40, toSec: 42 })?.sourceClockZeroSec).toBeCloseTo(
+            29.86,
+            6
+        );
     });
 
     test("a voice sample over a muted or lost recorder span falls back to the source's microphone", () => {

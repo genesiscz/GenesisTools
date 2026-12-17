@@ -347,7 +347,13 @@ describe("speaker answers and their project voice prints", () => {
         const request = { meeting, actor: person, action: { kind: "confirm" as const, items: ["i1"] } };
         const a = (await fx.journal.apply(request)).entry!;
         const retry = { ...request, retryToken: a.token };
-        expect((await fx.journal.apply(retry)).entry?.token).toBe(a.token);
+        const locked = spyOn(fx.store, "withRecords");
+        try {
+            expect((await fx.journal.apply(retry)).entry?.token).toBe(a.token);
+            expect(locked).toHaveBeenCalledWith(expect.objectContaining({ ids: [meeting] }));
+        } finally {
+            locked.mockRestore();
+        }
         await expect(fx.journal.apply({ ...retry, action: { ...request.action, items: ["i2"] } })).rejects.toThrow(
             "payload"
         );
