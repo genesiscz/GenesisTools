@@ -240,6 +240,7 @@ function itemFromSection(section: MdSection, warnings: JudgementWarning[]): Judg
         } else if (field.paragraphs.length > 0) {
             warn(field.line, `the text under "${name}" is not in a fence; it is read as written`);
             item.fences.set(name, dedent(field.paragraphs.join("\n")).trim());
+            fenceLines.set(name, field.paragraphsLine ?? field.line);
         } else if (field.value.trim()) {
             item.fences.set(name, field.value.trim());
             fenceLines.set(name, field.line);
