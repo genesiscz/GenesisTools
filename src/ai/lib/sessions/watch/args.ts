@@ -4,6 +4,7 @@ import { activeSessions } from "./active";
 import { readWatchSource } from "./source";
 import {
     DEFAULT_WATCH_WINDOW,
+    isWatchStateId,
     WATCH_SOURCES,
     type WatchOrigin,
     type WatchSessionView,
@@ -116,7 +117,7 @@ export interface WatchRunSettings extends SessionsFilter {
 export function watchRunSettings(flags: WatchRunFlags): WatchRunSettings {
     const batch = Number(flags.batch ?? "10");
     const tickMs = parseDuration(flags.tick ?? "2s");
-    const untilMs = flags.until ? parseDuration(flags.until) : 0;
+    const untilMs = flags.until !== undefined ? parseDuration(flags.until) : 0;
 
     if (!Number.isInteger(batch) || batch < 1) {
         throw new Error(`--batch takes a whole number above 0, not "${flags.batch}"`);
@@ -126,8 +127,13 @@ export function watchRunSettings(flags: WatchRunFlags): WatchRunSettings {
         throw new Error(`--tick takes a duration of at least 500ms, not "${flags.tick}"`);
     }
 
-    if (!(untilMs >= 0)) {
+    // parseDuration reads an unknown value as 0, which the loop would take for "no deadline".
+    if (flags.until !== undefined && !(untilMs > 0)) {
         throw new Error(`--until takes a duration such as 30m, not "${flags.until}"`);
+    }
+
+    if (flags.stateId !== undefined && !isWatchStateId(flags.stateId)) {
+        throw new Error(`--state-id takes letters, digits, "_", "." and "-" only, not "${flags.stateId}"`);
     }
 
     return {

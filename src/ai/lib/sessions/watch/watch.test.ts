@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentParent, AgentsTree } from "@app/hub/lib/agents/types";
+import { SafeJSON } from "@genesiscz/utils/json";
 import type { AgentSessionRow } from "../agent-session-rows";
-import { selectSessions, withProcess } from "./active";
+import { closedSessions, selectSessions, withProcess } from "./active";
+import { watchRunSettings } from "./args";
 import { eventLine, renderEvent } from "./format";
 import type { WatchSource } from "./source";
 import { emptyWatchState, type WatchAgentView, type WatchEvent, type WatchSessionView } from "./types";
-import { diffTick } from "./watch";
+import { diffTick, loadWatchState, promptOpensTurn, watchStatePath } from "./watch";
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
 const MIN = 60_000;
@@ -310,5 +315,99 @@ describe("prompts", () => {
         const old = { ...first.state, sessions: { s1: { ...first.state.sessions.s1, turnStartedAt: undefined } } };
         const quiet = diffTick({ state: old, views: [prompted], now: NOW + 1, fresh: false, agentText });
         expect(quiet.events.map((event) => event.kind)).toEqual(["turn-start"]);
+    });
+});
+
+describe("turns, exits and checkpoints", () => {
+    const agentText = (a: WatchAgentView) => `result of ${a.id}`;
+
+    test("two turns in a row that end with the same reply are two turn ends; the same turn read again is none", () => {
+        const done = (turnStartedAt: number) =>
+            view("s1", { state: "waiting-for-you", lastText: "Done.", turnStartedAt });
+        const first = diffTick({
+            state: emptyWatchState(),
+            views: [done(NOW - 60_000)],
+            now: NOW,
+            fresh: true,
+            agentText,
+        });
+        const next = diffTick({
+            state: first.state,
+            views: [done(NOW - 1_000)],
+            now: NOW + 1,
+            fresh: false,
+            agentText,
+        });
+        expect(next.events.map((event) => event.kind)).toEqual(["turn-end", "prompt"]);
+
+        const same = diffTick({ state: next.state, views: [done(NOW - 1_000)], now: NOW + 2, fresh: false, agentText });
+        expect(same.events).toEqual([]);
+    });
+
+    test("a session kept in only by its process is told as ended when the process closes, and only with proof", () => {
+        const rows = [row("aaaaaa01", 90)];
+        const options = { now: NOW, sinceMs: 20 * MIN, sessionIds: ["aaaaaa01"] };
+        const gone = closedSessions({ ...options, source: source(rows, [parent("aaaaaa01", false)]) });
+        expect(gone.map((entry) => [entry.sessionId, entry.live])).toEqual([["aaaaaa01", false]]);
+
+        const before = diffTick({
+            state: emptyWatchState(),
+            views: [view("aaaaaa01", { live: true })],
+            now: NOW,
+            fresh: true,
+            agentText,
+        });
+        const after = diffTick({ state: before.state, views: gone, now: NOW + 1, fresh: false, agentText });
+        expect(after.events.map((event) => event.kind)).toContain("ended");
+
+        // Still open, gone from the roster, or left out by a filter: no proof of an exit.
+        expect(closedSessions({ ...options, source: source(rows, [parent("aaaaaa01", true)]) })).toEqual([]);
+        expect(closedSessions({ ...options, source: source([], []) })).toEqual([]);
+        expect(
+            closedSessions({ ...options, providers: ["codex"], source: source(rows, [parent("aaaaaa01", false)]) })
+        ).toEqual([]);
+    });
+
+    test("a state id names its own checkpoint, and a checkpoint the diff cannot read starts a new watch", () => {
+        expect(() => watchStatePath("work/a")).toThrow("--state-id");
+        expect(watchStatePath("work_a").endsWith("work_a.json")).toBe(true);
+
+        const file = join(mkdtempSync(join(tmpdir(), "gt-watch-state-")), "state.json");
+        writeFileSync(file, SafeJSON.stringify({ version: 1, sessions: {} }, { strict: true }));
+        expect(loadWatchState(file)).toMatchObject({ fresh: true, state: { nextTag: 1 } });
+
+        const memory = {
+            tag: "S1",
+            state: "working",
+            textHash: "",
+            questionKey: null,
+            live: true,
+            agents: {},
+            decisions: [],
+        };
+        writeFileSync(file, SafeJSON.stringify({ version: 1, nextTag: 2, sessions: { s1: memory } }, { strict: true }));
+        expect(loadWatchState(file)).toMatchObject({ fresh: false, state: { nextTag: 2 } });
+
+        writeFileSync(
+            file,
+            SafeJSON.stringify({ version: 1, nextTag: 2, sessions: { s1: { tag: "S1" } } }, { strict: true })
+        );
+        expect(loadWatchState(file).fresh).toBe(true);
+    });
+
+    test("--until and --state-id refuse a value they cannot read instead of running without an end", () => {
+        expect(() => watchRunSettings({ until: "30x" })).toThrow("--until");
+        expect(() => watchRunSettings({ until: "0s" })).toThrow("--until");
+        expect(watchRunSettings({ until: "30s" }).untilMs).toBe(30_000);
+        expect(watchRunSettings({}).untilMs).toBe(0);
+        expect(() => watchRunSettings({ stateId: "work/a" })).toThrow("--state-id");
+    });
+
+    test("a prompt is told only for the turn it opened", () => {
+        expect(promptOpensTurn(NOW - 1_000, NOW)).toBe(true);
+        expect(promptOpensTurn(NOW + 60_000, NOW)).toBe(false);
+        expect(promptOpensTurn(NOW - 60_000, NOW)).toBe(false);
+        expect(promptOpensTurn(Number.NaN, NOW)).toBe(false);
+        expect(promptOpensTurn(NOW, null)).toBe(false);
     });
 });

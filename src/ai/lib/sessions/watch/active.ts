@@ -67,12 +67,23 @@ export function selectSessions(source: WatchSource, options: SelectOptions): Sel
         .sort((a, b) => b.row.mtime - a.row.mtime);
 }
 
+/** Least recently used first (each use moves an entry to the end), so a session that left the window drops out. */
 const turnCache = new Map<string, { mtime: number; size: number; readAt: number; snapshot: TurnSnapshot | null }>();
 /** An unchanged file is read again after this, so a turn that went quiet can turn into "stalled". */
 const TURN_REREAD_MS = 30_000;
+/** Transcripts whose turn state is kept: far above the sessions one watch shows at a time. */
+const TURN_CACHE_MAX = 256;
 
 /** The turn state of a transcript, read again only when the file changed or the last read is 30 s old. */
-export function turnStateOf(provider: AccountProviderAlias, filePath: string, now: number): TurnSnapshot | null {
+export function turnStateOf({
+    provider,
+    filePath,
+    now,
+}: {
+    provider: AccountProviderAlias;
+    filePath: string;
+    now: number;
+}): TurnSnapshot | null {
     let stat: { mtimeMs: number; size: number };
     try {
         stat = statSync(filePath);
@@ -83,11 +94,23 @@ export function turnStateOf(provider: AccountProviderAlias, filePath: string, no
 
     const cached = turnCache.get(filePath);
     if (cached && cached.mtime === stat.mtimeMs && cached.size === stat.size && now - cached.readAt < TURN_REREAD_MS) {
+        turnCache.delete(filePath);
+        turnCache.set(filePath, cached);
         return cached.snapshot;
     }
 
     const snapshot = readTurnState(provider, filePath, { now, stallTimeoutMs: LIVE_STALL_MS });
+    turnCache.delete(filePath);
     turnCache.set(filePath, { mtime: stat.mtimeMs, size: stat.size, readAt: now, snapshot });
+
+    for (const oldest of turnCache.keys()) {
+        if (turnCache.size <= TURN_CACHE_MAX) {
+            break;
+        }
+
+        turnCache.delete(oldest);
+    }
+
     return snapshot;
 }
 
@@ -131,12 +154,16 @@ function agentViews(nodes: readonly AgentNode[]): WatchAgentView[] {
     ]);
 }
 
-export function sessionView(
-    { row, parent }: SelectedSession,
-    decisions: ReadonlyMap<string, WatchDecisionView[]>,
-    now: number
-): WatchSessionView {
-    const snapshot = turnStateOf(row.provider, row.filePath, now);
+export function sessionView({
+    selected: { row, parent },
+    decisions,
+    now,
+}: {
+    selected: SelectedSession;
+    decisions: ReadonlyMap<string, WatchDecisionView[]>;
+    now: number;
+}): WatchSessionView {
+    const snapshot = turnStateOf({ provider: row.provider, filePath: row.filePath, now });
     const live = parent?.open ?? false;
     const fromTranscript = withProcess(stateOf(snapshot), live);
     // A permission prompt shows in the transcript only as a tool call with no result ("working", then "stalled");
@@ -189,10 +216,11 @@ export function agentLastText(agent: WatchAgentView, now: number): string {
         return "";
     }
 
-    return turnStateOf(agent.provider, agent.filePath, now)?.lastText ?? "";
+    return turnStateOf({ provider: agent.provider, filePath: agent.filePath, now })?.lastText ?? "";
 }
 
 interface DecisionCache {
+    file: string;
     mtime: number;
     size: number;
     bySession: Map<string, WatchDecisionView[]>;
@@ -223,7 +251,12 @@ function readDecisionCache(file: string): DecisionCache | undefined {
         return undefined;
     }
 
-    if (decisionCache && decisionCache.mtime === stat.mtimeMs && decisionCache.size === stat.size) {
+    if (
+        decisionCache &&
+        decisionCache.file === file &&
+        decisionCache.mtime === stat.mtimeMs &&
+        decisionCache.size === stat.size
+    ) {
         return decisionCache;
     }
 
@@ -254,7 +287,7 @@ function readDecisionCache(file: string): DecisionCache | undefined {
         bySession.set(row.sessionId, list);
     }
 
-    decisionCache = { mtime: stat.mtimeMs, size: stat.size, bySession, byId };
+    decisionCache = { file, mtime: stat.mtimeMs, size: stat.size, bySession, byId };
     return decisionCache;
 }
 
@@ -285,6 +318,29 @@ export function activeSessions({ source, now = Date.now(), ...options }: ActiveS
     const decisions = openDecisionsBySession();
     const cutoff = now - options.sinceMs;
     return selectSessions(source, { ...options, now })
-        .map((selected) => sessionView(selected, decisions, now))
+        .map((selected) => sessionView({ selected, decisions, now }))
         .filter((view) => view.live || view.lastAt >= cutoff);
+}
+
+/**
+ * The sessions of `sessionIds` whose process ended, whatever their age: a session an old transcript kept in only while
+ * its process ran leaves the window with that process, and the watch still tells its end. Only a session the roster
+ * lists, that passes the filters and that no process holds now counts: one the roster lost is no proof of an exit.
+ */
+export function closedSessions({
+    source,
+    now = Date.now(),
+    sessionIds,
+    ...options
+}: ActiveSessionsOptions & { sessionIds: readonly string[] }): WatchSessionView[] {
+    if (sessionIds.length === 0) {
+        return [];
+    }
+
+    const wanted = new Set(sessionIds);
+    const decisions = openDecisionsBySession();
+    return selectSessions(source, { ...options, sinceMs: Number.POSITIVE_INFINITY, now })
+        .filter(({ row }) => wanted.has(row.sessionId))
+        .map((selected) => sessionView({ selected, decisions, now }))
+        .filter((view) => !view.live);
 }
