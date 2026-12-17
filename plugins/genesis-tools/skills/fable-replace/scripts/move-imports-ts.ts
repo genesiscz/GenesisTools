@@ -226,25 +226,113 @@ const LOAD_FREE_LINE =
     /^(?:(?:export[ \t]+)?(?:default[ \t]+)?(?:declare[ \t]+)?(?:abstract[ \t]+)?(?:async[ \t]+)?(?:const|let|var|function|class|interface|type|enum|namespace|module|global)(?=[ \t{*])|export[ \t]*(?:\{|\*|type[ \t]*\{|=)|export[ \t]+default[ \t]+[\w$.]+[ \t]*;?[ \t]*$|[)}\];"'`])/;
 const STYLESHEET = /\.(?:css|scss|sass|less|styl|pcss)$/i;
 
+const VARIABLE = /^(?:export[ \t]+)?(?:const|let|var)\b/;
+
+/** `code` with the bracket block that opens at `open` blanked; the index after it. */
+const blankBlock = (code: string, open: number): { code: string; end: number } => {
+    let depth = 0;
+    for (let k = open; k < code.length; k++) {
+        if ("{[(".includes(code[k])) {
+            depth++;
+        } else if ("}])".includes(code[k]) && --depth === 0) {
+            return { code: `${code.slice(0, open + 1)}${" ".repeat(k - open - 1)}${code.slice(k)}`, end: k + 1 };
+        }
+    }
+
+    return { code: code.slice(0, open + 1) + " ".repeat(code.length - open - 1), end: code.length };
+};
+
+/**
+ * Whether a top-level `const`, `let` or `var` statement (masked) runs code while its module loads: a call, `new`,
+ * `await` or a tagged template in an initializer. The bodies of the functions, methods and classes it defines run
+ * only when called, so they are blanked first. A literal, an object or array of literals, or a function is load-free.
+ */
+const initializerRuns = (statement: string): boolean => {
+    // The initializer starts at the first `=` outside brackets and generic angles: a type annotation can hold `=>`.
+    let depth = 0;
+    let start = -1;
+    for (let k = 0; k < statement.length && start === -1; k++) {
+        const char = statement[k];
+        if ("{[(<".includes(char)) {
+            depth++;
+        } else if ("}])".includes(char) || (char === ">" && statement[k - 1] !== "=")) {
+            depth--;
+        } else if (
+            char === "=" &&
+            depth === 0 &&
+            !/[=>]/.test(statement[k + 1] ?? "") &&
+            !/[=!<>]/.test(statement[k - 1] ?? "")
+        ) {
+            start = k + 1;
+        }
+    }
+
+    if (start === -1) {
+        return false;
+    }
+
+    let code = statement.slice(start);
+    // Function and class bodies with their headers, arrow block bodies, and method bodies (`{ f() { … } }`).
+    for (const pattern of [
+        /\bfunction\b[^{]*\{|\bclass\b[^{]*\{/g,
+        /=>\s*\{/g,
+        /[\w$\]]\s*\([^()]*\)\s*(?::[^{=;]*)?\{/g,
+    ]) {
+        for (let match = pattern.exec(code); match !== null; match = pattern.exec(code)) {
+            const open = match.index + match[0].length - 1;
+            const blanked = blankBlock(code, open);
+            code = `${code.slice(0, match.index)}${" ".repeat(open - match.index)}${blanked.code.slice(open)}`;
+            pattern.lastIndex = blanked.end;
+        }
+    }
+
+    // An arrow with an expression body: up to the end of its expression.
+    for (let arrow = code.indexOf("=>"); arrow !== -1; arrow = code.indexOf("=>", arrow + 2)) {
+        let end = arrow + 2;
+        let level = 0;
+        for (; end < code.length; end++) {
+            if ("{[(".includes(code[end])) {
+                level++;
+            } else if ("}])".includes(code[end])) {
+                if (--level < 0) {
+                    break;
+                }
+            } else if (level === 0 && (code[end] === "," || code[end] === ";")) {
+                break;
+            }
+        }
+
+        code = `${code.slice(0, arrow + 2)}${" ".repeat(end - arrow - 2)}${code.slice(end)}`;
+    }
+
+    // A call (not `async (`, `typeof (`), an IIFE's `)(`, `new`, `await`, or a tagged template.
+    return /(?<![\w$])(?!(?:async|typeof|void|return|in|of|instanceof|delete|yield)\b)[\w$]+\s*(?:<[\w$,\s.<>[\]|&]*>)?\s*\(|[)\]]\s*\(|\bnew\b|\bawait\b|[\w$)\]]\s*`/.test(
+        code
+    );
+};
+
 /**
  * Whether loading a module runs code: a top-level statement that is not an import, a declaration (or an export of
  * one), a closing bracket or a directive. `registerAll();` at the top makes it true, and so do a decorator,
- * `export default make()` and a top-level `await`; `export const x = make();` counts as a declaration. A statement
- * starts at depth 0, at column 0 or after a line that ended one (`;` or `}`), so an indented `.chain()` is not one.
- * Comments and literals are masked first.
+ * `export default make()`, a top-level `await`, and a variable whose initializer calls something
+ * (`export const installed = registry.set("ready", true);`); a literal or a function written inline does not. A
+ * statement starts at depth 0, at column 0 or after a line that ended one (`;` or `}`), so an indented `.chain()`
+ * belongs to the statement above it. Comments and literals are masked first.
  */
 export const runsAtLoadText = (text: string): boolean => {
     const masked = maskNonCode(text);
     const body = blankStatements(masked, parseImports(text, masked));
+    const statements: string[][] = [];
+    let current: string[] | undefined;
     let depth = 0;
     let ended = true;
     for (const line of body.split("\n")) {
         const code = line.trim();
-        if (depth === 0 && code !== "" && !code.startsWith("#!")) {
-            const starts = /^\S/.test(line) || ended;
-            if (starts && (!LOAD_FREE_LINE.test(code) || /\bawait\b/.test(code))) {
-                return true;
-            }
+        if (depth === 0 && code !== "" && !code.startsWith("#!") && (/^\S/.test(line) || ended)) {
+            current = [line];
+            statements.push(current);
+        } else {
+            current?.push(line);
         }
 
         for (const char of line) {
@@ -260,7 +348,14 @@ export const runsAtLoadText = (text: string): boolean => {
         }
     }
 
-    return false;
+    return statements.some((lines) => {
+        const code = lines[0].trim();
+        return (
+            !LOAD_FREE_LINE.test(code) ||
+            /\bawait\b/.test(code) ||
+            (VARIABLE.test(code) && initializerRuns(lines.join("\n")))
+        );
+    });
 };
 
 export interface DeclarationInfo {
@@ -1005,10 +1100,26 @@ const addTo = (plan: FilePlan, addition: Addition): void => {
                 willResolveTo(plan, index) === addition.resolvedAbs
         );
         if (joinable !== -1) {
-            // A statement kept bare gets its first binding back, so the module is still imported once.
-            const current = plan.bare.delete(joinable)
-                ? []
-                : (plan.named.get(joinable) ?? plan.statements[joinable].named ?? []);
+            // A statement kept bare gets its first binding back, so the module is still imported once. Its default
+            // and namespace bindings were dropped on the way to bare, and stay dropped.
+            const revived = plan.bare.delete(joinable);
+            if (revived) {
+                const statement = plan.statements[joinable];
+                const dropped = plan.droppedHeads.get(joinable) ?? new Set<"default" | "namespace">();
+                if (statement.defaultName !== undefined) {
+                    dropped.add("default");
+                }
+
+                if (statement.namespace !== undefined) {
+                    dropped.add("namespace");
+                }
+
+                if (dropped.size > 0) {
+                    plan.droppedHeads.set(joinable, dropped);
+                }
+            }
+
+            const current = revived ? [] : (plan.named.get(joinable) ?? plan.statements[joinable].named ?? []);
             plan.named.set(joinable, mergeNamed(current, addition.named));
             return;
         }
@@ -1111,7 +1222,10 @@ const planOps = (plan: FilePlan, label: string): Op[] => {
                       namespace: dropped.has("namespace") ? undefined : statement.namespace,
                   };
         const own = bare
-            ? [`import ${statement.quote}${specifier}${statement.quote}${statement.semicolon ? ";" : ""}`]
+            ? [
+                  // `with { type: "json" }` stays: the runtime refuses the module without it.
+                  `import ${statement.quote}${specifier}${statement.quote}${statement.attributes === undefined ? "" : ` ${statement.attributes}`}${statement.semicolon ? ";" : ""}`,
+              ]
             : removed
               ? []
               : [
@@ -1410,20 +1524,57 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
         return plan;
     };
 
-    // An import whose bindings all leave goes, unless its module runs code at load: then it stays bare.
+    // An import whose bindings all leave goes, unless loading its module runs code: then it stays bare. The module's
+    // own top level counts, and so does every project module it loads in turn (`facade.ts` re-exporting from a
+    // `setup.ts` that registers a handler), followed once each so a cycle ends. A package imported by name is read as
+    // a library, load-free; a bare `import "pkg";` is a top-level statement of its own and counts.
+    const ownLoad = new Map<string, boolean>();
     const loadCache = new Map<string, boolean>();
     const runsAtLoad = (moduleAbs: string | null, specifier: string): boolean => {
         if (moduleAbs === null) {
             return isRelative(specifier) && STYLESHEET.test(specifier);
         }
 
-        let known = loadCache.get(moduleAbs);
-        if (known === undefined) {
-            known = !moduleAbs.endsWith(".d.ts") && runsAtLoadText(read(moduleAbs) ?? "");
-            loadCache.set(moduleAbs, known);
-        }
+        const seen = new Set<string>();
+        const visit = (abs: string): boolean => {
+            const known = loadCache.get(abs);
+            if (known !== undefined || seen.has(abs)) {
+                return known === true;
+            }
 
-        return known;
+            seen.add(abs);
+            if (abs.endsWith(".d.ts") || /\.json$/i.test(abs) || abs.includes(`${path.sep}node_modules${path.sep}`)) {
+                return false;
+            }
+
+            const text = read(abs) ?? "";
+            let own = ownLoad.get(abs);
+            if (own === undefined) {
+                own = runsAtLoadText(text);
+                ownLoad.set(abs, own);
+            }
+
+            return (
+                own ||
+                parseImports(text).some((statement) => {
+                    const named = statement.named ?? [];
+                    const typesOnly =
+                        statement.typeOnly ||
+                        (statement.defaultName === undefined &&
+                            statement.namespace === undefined &&
+                            !statement.star &&
+                            named.length > 0 &&
+                            named.every((entry) => /^type\s/.test(entry.raw.trim())));
+                    const next = typesOnly ? null : (resolver.resolve(abs, statement.specifier)?.abs ?? null);
+                    return next === null
+                        ? !typesOnly && isRelative(statement.specifier) && STYLESHEET.test(statement.specifier)
+                        : visit(next);
+                })
+            );
+        };
+        const result = visit(moduleAbs);
+        loadCache.set(moduleAbs, result);
+        return result;
     };
     /** A default or namespace binding in `gone` leaves its statement; the other bindings stay. */
     const dropHeads = (plan: FilePlan, index: number, gone: string[]): void => {
@@ -1440,6 +1591,25 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
         if (dropped.size > 0) {
             plan.droppedHeads.set(index, dropped);
         }
+    };
+    /** Whether the module at `abs` loads `moduleAbs` once the batch lands: a kept value import, or an added one. */
+    const willLoad = (abs: string, moduleAbs: string | null): boolean => {
+        const plan = plans.get(abs);
+        const values = (named: NamedSpecifier[] | undefined): boolean =>
+            named === undefined || named.length === 0 || named.some((entry) => !/^type\s/.test(entry.raw.trim()));
+        return (
+            plan !== undefined &&
+            moduleAbs !== null &&
+            (plan.additions.some((a) => a.resolvedAbs === moduleAbs && !a.typeOnly && values(a.named)) ||
+                plan.statements.some(
+                    (s, i) =>
+                        s.keyword === "import" &&
+                        !plan.removed.has(i) &&
+                        !s.typeOnly &&
+                        willResolveTo(plan, i) === moduleAbs &&
+                        values(plan.named.get(i) ?? s.named)
+                ))
+        );
     };
     const dropOrBare = (plan: FilePlan, index: number): void => {
         const statement = plan.statements[index];
@@ -1575,6 +1745,17 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
 
         const usedBefore = reader.uses(source.text, sourceAbs);
         const usedAfter = reader.uses(remainingText, sourceAbs);
+        // The source's imports serve its final text: what stays, plus every block this batch pastes into it. A block
+        // copied in can use a binding that only the cut code used before, and its planner counts on that binding.
+        const incoming = moves.filter((m) => m.toAbs === sourceAbs);
+        let finalText = remainingText;
+        for (const move of incoming.filter((m) => m.replacedText !== undefined)) {
+            finalText = finalText.replace(move.replacedText ?? "", () => move.blockText);
+        }
+
+        const appendedHere = incoming.filter((m) => m.replacedText === undefined).map((m) => m.blockText);
+        const usedInFinal =
+            incoming.length === 0 ? usedAfter : reader.uses([finalText, ...appendedHere].join("\n"), sourceAbs);
         const remainingDeclarations = reader.declarations(remainingText, sourceAbs).names;
         const sourceStyle = styleOf(source);
 
@@ -1584,7 +1765,7 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                 continue;
             }
 
-            const gone = (name: string): boolean => usedBefore(name) && !usedAfter(name);
+            const gone = (name: string): boolean => usedBefore(name) && !usedInFinal(name);
             const all = statement.named ?? [];
             const named = all.filter((entry) => !gone(entry.local));
             const heads = [statement.defaultName, statement.namespace].filter(
@@ -2000,8 +2181,11 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                     only !== undefined &&
                     only !== file &&
                     !plan.named.has(index) &&
-                    // A module that runs code at load must still be imported: the line stays bare beside the new one.
-                    (statement.typeOnly || !runsAtLoad(plan.resolved[index], statement.specifier));
+                    // A module that runs code at load must still be imported: the line stays bare beside the new one,
+                    // unless the new module imports the old one itself, which runs that code just the same.
+                    (statement.typeOnly ||
+                        willLoad(only, plan.resolved[index]) ||
+                        !runsAtLoad(plan.resolved[index], statement.specifier));
                 if (whole) {
                     // Every name follows one move: swap the module path in place, so the line keeps
                     // its position and its bytes, which is the diff a person would write.
@@ -2055,9 +2239,12 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
 
             const all = target.named.get(index) ?? statement.named ?? [];
             const named = all.filter((entry) => !gone(entry.local));
-            const heads = [statement.defaultName, statement.namespace].filter(
-                (name): name is string => name !== undefined
-            );
+            // A head an earlier cleanup dropped (a cut) is gone already: with no named binding left, the statement goes.
+            const dropped = target.droppedHeads.get(index);
+            const heads = [
+                dropped?.has("default") ? undefined : statement.defaultName,
+                dropped?.has("namespace") ? undefined : statement.namespace,
+            ].filter((name): name is string => name !== undefined);
             const headsGone = heads.filter(gone);
             if (named.length === all.length && headsGone.length === 0) {
                 continue;
