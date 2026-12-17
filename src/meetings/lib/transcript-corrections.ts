@@ -94,6 +94,13 @@ function unclearPassages(
     // A held name still doubts the source when review deliberately chose a different question.
     // Leave independent provider names alone for ordinary low scores.
     const related = opts.guesses && opts.applied ? relatedReadings(record) : undefined;
+    const readings = new Map<string, UnclearPassage[]>();
+    for (const [line, { name, target, fromSec }] of related ?? []) {
+        const label = opts.name(name);
+        const entries = readings.get(target) ?? [];
+        entries.push({ line, fromSec, toSec: fromSec, guess: { name: label }, readings: [label], doubtsLabel: true });
+        readings.set(target, entries);
+    }
     const unaskedRanges = [
         ...strongestFirst(ranges.filter((item) => item.speaker)),
         ...ranges.filter((item) => !item.speaker),
@@ -105,16 +112,15 @@ function unclearPassages(
         if (!held && (!opts.applied || (item.speaker && !unaskedLow(item)))) {
             return [];
         }
-        const lead = related?.get(item.id);
-        const guess = lead
-            ? { name: opts.name(lead), confidence: undefined }
-            : opts.guesses && item.speaker
-              ? {
-                    name: opts.name(item.speaker),
-                    confidence: held && (item.confidence ?? 1) >= opts.below ? undefined : item.confidence,
-                }
-              : undefined;
+        const guess =
+            opts.guesses && item.speaker
+                ? {
+                      name: opts.name(item.speaker),
+                      confidence: held && (item.confidence ?? 1) >= opts.below ? undefined : item.confidence,
+                  }
+                : undefined;
         return [
+            ...(readings.get(item.id) ?? []).map((passage) => ({ ...passage, speaker: item.label })),
             {
                 fromSec: item.fromSec,
                 toSec: item.toSec,
@@ -124,11 +130,9 @@ function unclearPassages(
                 ...(guess ? { guess } : {}),
                 readings: !opts.guesses
                     ? []
-                    : lead
-                      ? [opts.name(lead)]
-                      : item.speaker
-                        ? withConfidence([opts.name(item.speaker)], guess?.confidence)
-                        : people(item.candidates ?? []),
+                    : item.speaker
+                      ? withConfidence([opts.name(item.speaker)], guess?.confidence)
+                      : people(item.candidates ?? []),
             },
         ];
     });

@@ -56,6 +56,8 @@ export function previouslyAskedReviewTargets(items: readonly MeetingItem[], reco
                 const target = targets.get(peer.targetId);
                 if (
                     target?.status === "suggested" &&
+                    target.kind === "speaker-range" &&
+                    target.fromSec === target.toSec &&
                     !target.decision &&
                     reviewTargetVersion(target) === peer.version
                 ) {

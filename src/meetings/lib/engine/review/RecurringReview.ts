@@ -193,11 +193,57 @@ export class RecurringReview {
     }
 }
 
+/** The draft may change without an answer. Keep an open question about its own clip,
+ * but remove a promise about other clips as soon as its evidence is stale. */
+export function refreshVoiceOffers(items: MeetingItem[], record?: MeetingRecord) {
+    const byId = new Map(items.map((item) => [item.id, item]));
+    const versions = new Map<string, string>();
+    const current = (id: string, version: string) => {
+        const item = byId.get(id);
+        if (!item || item.status !== "suggested" || item.decision) {
+            return false;
+        }
+        if (!versions.has(id)) {
+            versions.set(id, reviewTargetVersion(item));
+        }
+        return versions.get(id) === version;
+    };
+    let scope: string | undefined;
+    for (const question of items) {
+        if (
+            question.kind !== "question" ||
+            question.status !== "suggested" ||
+            question.decision ||
+            !question.evidence
+        ) {
+            continue;
+        }
+        const review = reviewEvidenceOf(question);
+        if (!review?.voice) {
+            continue;
+        }
+        if (record) {
+            scope ??= voiceReviewScope(record);
+        }
+        if (
+            scope === review.voice.scope &&
+            Object.entries(review.parents ?? review.versions ?? {}).every(([id, version]) => current(id, version)) &&
+            review.voice.related.every((peer) => current(peer.targetId, peer.version))
+        ) {
+            continue;
+        }
+        delete review.voice;
+        delete review.counterexample;
+        question.evidence.review = review;
+        question.question = "Who speaks in this passage? This answer applies only to the clip.";
+    }
+}
+
 /** Rebuild proposals at read time. Undo, a reassigned input or a changed target invalidates the link.
  * The voice library, actions and confirmed transcript never read these guesses. */
 export function relatedReadings(record: MeetingRecord) {
-    const suggestions = new Map<string, string>();
-    const blocked = new Set<string>();
+    const suggestions = new Map<number, { name: string; target: string; fromSec: number }>();
+    const blocked = new Set<number>();
     let byId: Map<string, MeetingItem> | undefined;
     let scope: string | undefined;
     for (const question of record.items) {
@@ -212,12 +258,21 @@ export function relatedReadings(record: MeetingRecord) {
         ) {
             continue;
         }
-        const voice = reviewEvidenceOf(question)?.voice;
+        const review = reviewEvidenceOf(question);
+        const voice = review?.voice;
         scope ??= voiceReviewScope(record);
         if (!voice || voice.scope !== scope) {
             continue;
         }
         byId ??= new Map(record.items.map((item) => [item.id, item]));
+        if (
+            Object.entries(review?.parents ?? {}).some(([id, version]) => {
+                const parent = byId!.get(id);
+                return parent?.status !== "suggested" || reviewTargetVersion(parent) !== version;
+            })
+        ) {
+            continue;
+        }
         const direct = byId.get(question.decides[0]!);
         if (
             direct?.kind !== "speaker-range" ||
@@ -237,17 +292,18 @@ export function relatedReadings(record: MeetingRecord) {
                 item.decision ||
                 item.evidence?.recordingClip === undefined ||
                 item.label !== direct.label ||
-                item.fromSec !== peer.fromSec ||
-                item.toSec !== peer.fromSec ||
+                item.fromSec > peer.fromSec ||
+                item.toSec < peer.fromSec ||
+                (item.fromSec !== item.toSec && (!review?.parents || item.speaker)) ||
                 reviewTargetVersion(item) !== peer.version
             ) {
                 continue;
             }
-            const previous = suggestions.get(item.id);
-            if (previous && previous !== question.answer) {
-                blocked.add(item.id);
+            const previous = suggestions.get(peer.index);
+            if (previous && previous.name !== question.answer) {
+                blocked.add(peer.index);
             }
-            suggestions.set(item.id, question.answer);
+            suggestions.set(peer.index, { name: question.answer, target: item.id, fromSec: peer.fromSec });
         }
     }
     for (const id of blocked) {
