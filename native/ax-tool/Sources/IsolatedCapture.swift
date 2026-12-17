@@ -193,7 +193,8 @@ final class RecordingIndicator {
 
 /// NSApplication owns real event sources throughout this bounded session. SIGINT/SIGTERM
 /// finalize the movie and tear down panels instead of leaving an orphaned recorder.
-func runRecordingLoop(duration: Double, refresh: @escaping () -> Bool) -> Bool {
+/// A nil `duration` runs until `refresh` answers false or a signal comes (`--until-stop`).
+func runRecordingLoop(duration: Double?, refresh: @escaping () -> Bool) -> Bool {
     _ = NSApplication.shared
     var cancelled = false
     func stop() {
@@ -203,7 +204,7 @@ func runRecordingLoop(duration: Double, refresh: @escaping () -> Bool) -> Bool {
             NSApp.postEvent(event, atStart: true)
         }
     }
-    let deadline = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { _ in stop() }
+    let deadline = duration.map { Timer.scheduledTimer(withTimeInterval: $0, repeats: false) { _ in stop() } }
     let geometry = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
         if !refresh() { stop() }
     }
@@ -215,7 +216,7 @@ func runRecordingLoop(duration: Double, refresh: @escaping () -> Bool) -> Bool {
         return source
     }
     defer {
-        deadline.invalidate()
+        deadline?.invalidate()
         geometry.invalidate()
         sources.forEach { $0.cancel() }
     }
