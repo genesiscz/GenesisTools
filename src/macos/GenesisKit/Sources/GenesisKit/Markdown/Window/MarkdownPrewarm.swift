@@ -13,7 +13,8 @@
 //  A tab the pointer rests on is drawn the same way (`tabHovered`): the click that follows finds its page.
 //
 //  The hidden page shows the note's text with this window's theme and width and has no verbs: its links, its scroll
-//  and its section reach nobody. The real pane gives it its own when it takes the page.
+//  and its section reach nobody. The real pane gives it its own when it takes the page. Its property controls are
+//  drawn editable, as the pane draws them, so the page the pane takes needs no render to edit them.
 //
 
 import SwiftUI
@@ -134,6 +135,9 @@ private struct MarkdownPrewarmPage: View {
             columnResizable: model.mode != .split,
             restoreScroll: model.scrollOffset(for: doc.id, pane: .preview),
             lineNumbers: !native && DocumentPreview.presentation(for: doc.url) != .table,
+            propertyVocabulary: { MarkdownVaultSuggestions.shared.propertyVocabularyJSON() },
+            // Never called: nobody reaches the hidden page. The pane that takes it brings its own.
+            onProperties: { _ in },
             keepKey: model.keptPageKeyWhileOpen(for: doc, native: native),
             documentURL: doc.url,
             vaultRoot: GenesisKit.host?.markdownVaultRoot,

@@ -349,10 +349,15 @@ struct MarkdownWebView: NSViewRepresentable {
             c.applyTaskMode()
         }
         let shown = c.shownText(for: markdown)
-        if extrasNeedRender || c.lastMarkdown != shown || c.lastMediaContext != mediaContext || c.lastLineNumbers != lineNumbers {
+        // The render draws the property controls, editable or not: a page drawn for a view that could not edit them
+        // (a kept page of another pane) is drawn again for one that can.
+        let propertiesEditable = onProperties != nil
+        if extrasNeedRender || c.lastMarkdown != shown || c.lastMediaContext != mediaContext || c.lastLineNumbers != lineNumbers
+            || c.lastPropertiesEditable != propertiesEditable {
             c.lastMarkdown = shown
             c.lastMediaContext = mediaContext
             c.lastLineNumbers = lineNumbers
+            c.lastPropertiesEditable = propertiesEditable
             c.render(shown)
         }
         if let sync = syncLine, c.lastSyncLine != sync {
@@ -554,6 +559,8 @@ struct MarkdownWebView: NSViewRepresentable {
         var lastSyncLine: MarkdownLineSync?
         var lastReverseSync: Bool?
         var lastLineNumbers: Bool?
+        /// Whether the last render drew editable property controls (`onProperties` was set).
+        var lastPropertiesEditable: Bool?
         var lastLineHighlight: LineHighlight?
         var lastGitMarks: [GitMark] = []
         var lastDiffMarks: [DiffMark] = []
