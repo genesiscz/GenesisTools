@@ -2423,6 +2423,85 @@ describe("provisional occupancy and independent voice evidence", () => {
     const other = target(4, [1, 0]);
     const request = { model, references, gate, targets: [weak, good, other] };
 
+    test("one bound detector drives the selected windows, eligibility and independent and group matches", async () => {
+        const { fitPieceClock } = await import("../engine/signal/clock");
+        const origin = { sourceRevision: "1".repeat(64), pieceId: "r", presentationId: "r", sampleRate: 10 };
+        const markers = [0, 5, 10].map((transcriptSec) => ({ transcriptSec, sample: 10 * transcriptSec }));
+        const measuring = { ...origin, markers, source: "source" as const, maxErrorSec: 0 };
+        const missing = markers.slice();
+        Reflect.deleteProperty(missing, 1);
+        expect(fitPieceClock("fixed-offset", { ...measuring, markers: missing }).kind).toBe("unavailable");
+        const fit = fitPieceClock("fixed-offset", measuring);
+        if (fit.kind !== "ok") {
+            throw new Error(fit.reason);
+        }
+        const pcm = VerifiedPcm.create(
+            Float32Array.from({ length: 100 }, (_, i) => i / 100),
+            {
+                ...origin,
+                fromSample: 0,
+                track: "source-mic",
+                channel: 0,
+                decodeOrigin: "start",
+                clockMapId: fit.value.id,
+            }
+        );
+        const spans = [0, 3, 6].map((fromSec, index) => ({
+            line: { index, fromSec, toSec: fromSec + 3 },
+            before: facts,
+            after: facts,
+        }));
+        const params = {
+            turns: {
+                request: {
+                    pcm,
+                    lines: [{ fromSample: 0, toSample: 90, group: "a" }],
+                    models: { embedding: "absent", segmentation: "absent" },
+                    timeoutMs: 1000,
+                },
+            },
+            pcm,
+            clock: fit.value,
+            lines: spans,
+            masks: [{ fromSample: 0, toSample: 90, kind: "speech" as const }],
+            encoder: {
+                model,
+                id: "synthetic",
+                sampleRate: 10,
+                embed: (samples: Float32Array) => ({
+                    kind: "ok" as const,
+                    embedding: samples[0]! < 0.2 ? [0.85, 0.5] : [1, 0],
+                }),
+            },
+            evidence: { gate, references },
+        };
+        const mode = substitute(substitute(modes.automatic, { operation: "sample", adapter: "exclusive-turn" }), {
+            operation: "identity",
+            adapter: "independent",
+        });
+        const independent = new MeetingEngine(mode);
+        const first = await independent.compareRecording(params);
+        expect(first.selected.map((w) => [w.fromSample, w.toSample])).toEqual([
+            [1, 29],
+            [31, 59],
+            [61, 89],
+        ]);
+        expect(first.matches.map((row) => row.kind)).toEqual(["unresolved", "supported", "supported"]);
+        const grouped = new MeetingEngine(substitute(mode, { operation: "identity", adapter: "group-supported" }));
+        const second = await grouped.compareRecording(params);
+        expect(second.selected).toEqual(first.selected);
+        expect(second.matches.map((row) => row.kind)).toEqual(["proposed", "supported", "supported"]);
+        const masked = await grouped.compareRecording({
+            ...params,
+            masks: [...params.masks, { fromSample: 30, toSample: 60, kind: "echo" }],
+        });
+        expect(masked.matches.map((row) => row.kind)).toEqual(["unresolved", "supported"]);
+        expect(masked.unavailable).toEqual([{ line: 1, reason: "no clean window" }]);
+        await expect(
+            grouped.compareRecording({ ...params, clock: { ...params.clock, pieceId: "foreign" } })
+        ).rejects.toThrow("recording clock");
+    });
+
     test("a personal mute does not mute the shared room, and a stay must still cover the line after refinement", () => {
         expect(occupancy.eligible).toEqual([a, b]);
         const refined = provisionalOccupancy({
