@@ -3100,6 +3100,52 @@ test("an unreadable config omits the row patch without blocking a decision", asy
     }
 });
 
+test("parallel confirms and their Undo wait through progress and keep separate decision tokens", async () => {
+    const { service, store } = await startService();
+    const sent = spyOn(RpcSocketClient.prototype, "call");
+    try {
+        const receipts = await Promise.all(
+            Array.from({ length: 15 }, async (_, index) => {
+                const id = `parallel-check-${index}`;
+                mkdirSync(store.folder(id), { recursive: true });
+                writeFileSync(store.path(id), SafeJSON.stringify({ ...REVIEW, id, sources: {}, project: undefined }));
+                const client = await SocketMeetingsClient.connect(service.entry, hello);
+                closing.push(() => client.close());
+                const { entry } = await client.call("decision.apply", {
+                    meeting: id,
+                    action: { kind: "confirm", items: ["i1"] },
+                });
+                if (!entry || store.read(id)?.items[0]?.decision?.token !== entry.token) {
+                    throw new Error("Missing or inconsistent receipt");
+                }
+                return { client, id, token: entry.token };
+            })
+        );
+        expect(new Set(receipts.map((row) => row.token)).size).toBe(15);
+        await Promise.all(
+            receipts.map(async ({ client, id, token }) => {
+                const { entry } = await client.call("decision.revert", { meeting: id, token });
+                expect(entry?.action).toEqual({ kind: "revert", token });
+                expect(store.read(id)?.items[0]?.status).toBe("suggested");
+            })
+        );
+        const writes = sent.mock.calls.filter(
+            ([method]) => method === "decision.apply" || method === "decision.revert"
+        );
+        expect(writes).toHaveLength(30);
+        expect(writes.every(([, , opts]) => (opts?.timeoutMs ?? 0) > MEETINGS_CALL_BEAT_MS)).toBe(true);
+        const first = receipts[0]!;
+        await first.client.call(
+            "decision.apply",
+            { meeting: first.id, action: { kind: "confirm", items: ["i1"] } },
+            { timeoutMs: 8000 }
+        );
+        expect(sent.mock.calls.at(-1)?.[2]?.timeoutMs).toBe(8000);
+    } finally {
+        sent.mockRestore();
+    }
+});
+
 test("the last listener's stop leaves the connection subscribed to nothing, not to every event", async () => {
     const { service } = await startService();
     const sent = spyOn(RpcSocketClient.prototype, "call");
