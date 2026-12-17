@@ -3,6 +3,7 @@
  * items below a watched epic. It reads the changes feed, so a CLI edit shows here without a reload.
  */
 import { ReadError } from "@app/work/ui/components/Failure";
+import { PairedWords } from "@app/work/ui/components/PairingLink";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { type ChangeRow, changeWho, pointedTitles } from "@app/work/ui/features/activity/activity-model";
@@ -149,7 +150,11 @@ export function WatchedBlock() {
                                                 </span>
                                                 <span className="min-w-0 truncate">
                                                     <WorkerName who={changeWho(row)} className="text-foreground" />{" "}
-                                                    {changeWords(row)}
+                                                    {row.pairing !== undefined ? (
+                                                        <PairedWords pairing={row.pairing} />
+                                                    ) : (
+                                                        changeWords(row)
+                                                    )}
                                                     {row.item !== ref &&
                                                         ` · on ${watch.titles.get(row.item)?.title ?? row.item}`}
                                                 </span>
