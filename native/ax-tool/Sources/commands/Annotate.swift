@@ -137,10 +137,10 @@ func writePNG(_ image: CGImage, to path: String) {
     if !CGImageDestinationFinalize(dest) { errorExit("failed to write PNG to \(path)") }
 }
 
-func runOCR(on image: CGImage) -> [String: Any] {
+func runOCR(on image: CGImage, fast: Bool = false) -> [String: Any] {
     let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = true
+    request.recognitionLevel = fast ? .fast : .accurate
+    request.usesLanguageCorrection = !fast
     let handler = VNImageRequestHandler(cgImage: image, options: [:])
     do { try handler.perform([request]) } catch {
         errorExit("OCR failed: \(error.localizedDescription)")
