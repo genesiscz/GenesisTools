@@ -7,6 +7,7 @@ import { toMcpTools } from "@genesiscz/utils/api-descriptor";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
+import { z } from "zod";
 import { createComputerMcpServer, invokeComputerTool, isComputerTool } from "../../mcp/server";
 import type { Observation } from "../decision/observation";
 import type { AxResult } from "../runner";
@@ -124,6 +125,67 @@ function fixture(options: { evaluate?: Evaluator } = {}) {
     };
     return { calls, timeouts, native, computer: new ComputerUse({ native, evaluate: options.evaluate }), snapshot };
 }
+function liveFixture(onWake?: (snapshot: ReturnType<typeof fixture>["snapshot"]) => void) {
+    const f = fixture();
+    const bridge = new LiveBridge("Fixture", {
+        async request({ input }) {
+            const args = z.array(z.string()).parse(input.args);
+            if (args[0] === "wake") {
+                onWake?.(f.snapshot);
+                return { ok: true };
+            }
+            return f.native.run({ args });
+        },
+        close() {},
+    });
+    const owner = new ComputerUse({ liveFactory: () => bridge });
+    return { ...f, owner, live: owner.live({ app: "Fixture" }) };
+}
+
+const nameField = { identifier: "name" };
+const saveButton = { identifier: "save" };
+
+test("live mixed actions verify the refreshed value and wait for an AX change without another click", async () => {
+    const f = liveFixture((snapshot) => {
+        snapshot.elements[2].AXValue = "done";
+    });
+    const result = await f.live.run([
+        { op: "set", target: nameField, value: "new", expect: { target: nameField, value: "new" } },
+        { op: "click", target: saveButton, expect: { target: nameField, value: "done" } },
+    ]);
+    expect(result).toMatchObject({ ok: true, completed: 2 });
+    expect(f.live.timings.map((t) => t.command)).toEqual(["see", "act", "act", "wake", "see"]);
+    f.owner.close_session();
+    await expect(f.live.observe()).rejects.toThrow("closed");
+});
+
+test("live runner prevalidates the entire batch and stops at ambiguous or covered controls", async () => {
+    const f = liveFixture();
+    const click = { op: "click" as const, target: saveButton, expect: { target: nameField } };
+    await expect(f.live.run([click, { ...click, target: {} }])).rejects.toThrow();
+    expect(f.calls).toHaveLength(0);
+    f.snapshot.elements.push({ ...f.snapshot.elements[1], index: 4 });
+    expect(await f.live.run([click])).toMatchObject({ ok: false, completed: 0, effect: "none" });
+    f.snapshot.elements[4].role = "AXSheet";
+    expect(await f.live.run([click])).toMatchObject({ ok: false, error: expect.stringContaining("modal") });
+    expect(f.calls.map((args) => args[0])).toEqual(["see", "see"]);
+    f.live.close();
+});
+
+test("live race refuses competing outcomes and cancellation stops after the dispatched step", async () => {
+    const cancel = new AbortController();
+    const f = liveFixture(() => cancel.abort());
+    await expect(f.live.race([{ target: nameField }, { target: saveButton }])).rejects.toThrow("Multiple");
+    const step = { op: "click" as const, target: saveButton, expect: { target: { label: "Results" } } };
+    expect(await f.live.run([step, step], cancel.signal)).toMatchObject({
+        ok: false,
+        completed: 0,
+        effect: "dispatched",
+    });
+    expect(f.calls.filter((args) => args[0] === "act")).toHaveLength(1);
+    f.live.close();
+});
+
 test("timed scroll extends the default timeout but preserves an explicit timeout", async () => {
     for (const explicit of [undefined, 4000]) {
         const f = fixture();
