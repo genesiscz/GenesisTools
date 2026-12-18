@@ -258,12 +258,28 @@ private func isolatedWindowRows(_ rows: [[CFString: Any]]) -> [IsolatedWindowRow
 }
 
 @available(macOS 14.0, *)
+func isolatedStreamConfiguration(size: CGSize, fps: Double) -> SCStreamConfiguration {
+    let configuration = SCStreamConfiguration()
+    configuration.width = Int(size.width)
+    configuration.height = Int(size.height)
+    configuration.pixelFormat = kCVPixelFormatType_32BGRA
+    configuration.backgroundColor = captureClearColor
+    configuration.ignoreShadowsSingleWindow = true
+    configuration.scalesToFit = true
+    configuration.preservesAspectRatio = false
+    configuration.showsCursor = false
+    configuration.queueDepth = 3
+    configuration.minimumFrameInterval = CMTime(seconds: 1 / fps, preferredTimescale: 600)
+    return configuration
+}
+
+@available(macOS 14.0, *)
 // Stream samples, frames, geometry and resize completion are serialized on compositor.queue.
 private final class IsolatedWindowSource: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let target: SelectedWindow
     private let filter: SCContentFilter
     private let fps: Double
-    lazy var stream = SCStream(filter: filter, configuration: Self.configuration(size: pixelSize, fps: fps), delegate: self)
+    lazy var stream = SCStream(filter: filter, configuration: isolatedStreamConfiguration(size: pixelSize, fps: fps), delegate: self)
     weak var compositor: IsolatedCompositor?
     var contentRect: CGRect?
     var nativeScale: CGFloat
@@ -281,26 +297,12 @@ private final class IsolatedWindowSource: NSObject, SCStreamOutput, SCStreamDele
         self.configuredFps = fps
         super.init()
     }
-    static func configuration(size: CGSize, fps: Double) -> SCStreamConfiguration {
-        let configuration = SCStreamConfiguration()
-        configuration.width = Int(size.width)
-        configuration.height = Int(size.height)
-        configuration.pixelFormat = kCVPixelFormatType_32BGRA
-        configuration.backgroundColor = captureClearColor
-        configuration.ignoreShadowsSingleWindow = true
-        configuration.scalesToFit = true
-        configuration.preservesAspectRatio = false
-        configuration.showsCursor = false
-        configuration.queueDepth = 3
-        configuration.minimumFrameInterval = CMTime(seconds: 1 / fps, preferredTimescale: 600)
-        return configuration
-    }
     func updateSize(bounds: CGRect, fps: Double) {
         let size = CGSize(width: max(2, (bounds.width * nativeScale).rounded()),
                           height: max(2, (bounds.height * nativeScale).rounded()))
         guard size != pixelSize || fps != configuredFps, !updating else { return }
         updating = true
-        let configuration = Self.configuration(size: size, fps: fps)
+        let configuration = isolatedStreamConfiguration(size: size, fps: fps)
         Task { [weak self] in
             guard let self else { return }
             do {

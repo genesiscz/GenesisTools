@@ -27,6 +27,22 @@ final class OcrReuseTests: XCTestCase {
 
     // MARK: tiles and change detection
 
+    func testLiveHistoryKeepsOnlyRecentChangesAndRejectsLateFrames() {
+        var history = LiveFrameHistory()
+        let dark = painted(width: 64, height: 64)
+        XCTAssertTrue(history.record(dark, captured: 1))
+        XCTAssertFalse(history.record(dark, captured: 2))
+        for index in 3...8 {
+            let frame = painted(width: 64, height: 64, boxes: index.isMultiple(of: 2) ? [] : [box(2, 2, 12, 12)])
+            XCTAssertTrue(history.record(frame, captured: Double(index)))
+        }
+        XCTAssertFalse(history.record(painted(width: 100, height: 64), captured: 4))
+        XCTAssertEqual(history.frames.map(\.sequence), [4, 5, 6, 7])
+        XCTAssertEqual(history.frames.last?.changes, [box(0, 0, 32, 32)])
+        XCTAssertTrue(history.record(painted(width: 100, height: 64), captured: 9))
+        XCTAssertEqual(history.frames.last?.changes, [box(0, 0, 100, 64)])
+    }
+
     func testTilesCoverTheRegionAlignedToItsOrigin() {
         let tiles = ocrTiles(in: box(100, 100, 700, 400))
         XCTAssertEqual(tiles.count, 6)
