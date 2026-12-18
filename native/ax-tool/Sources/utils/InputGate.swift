@@ -31,8 +31,14 @@ private func pointerTakeover() -> Bool {
 }
 
 /// The gate every synthetic event of this process passes through.
-let inputGate = SyntheticInputGate(tookOver: pointerTakeover)
-let foregroundInputGate = ForegroundInputGate(check: checkForegroundAllowed)
+private(set) var inputGate = SyntheticInputGate(tookOver: pointerTakeover)
+private(set) var foregroundInputGate = ForegroundInputGate(check: checkForegroundAllowed)
+
+/// Admission and posted-event accounting belong to one command, even in a resident process.
+func resetLiveInputGates() {
+    inputGate = SyntheticInputGate(tookOver: pointerTakeover)
+    foregroundInputGate = ForegroundInputGate(check: checkForegroundAllowed)
+}
 
 private let foregroundEnvironment = ProcessInfo.processInfo.environment
 /// Read once per process: the agent's run cannot change these under a running command.
