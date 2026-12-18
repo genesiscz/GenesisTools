@@ -118,7 +118,7 @@ import {
     watchClockLag,
 } from "./shared";
 import { focusOf, forgetFocus, noteFocus } from "./sidebar";
-import { progressSuffix, spinner } from "./spinner";
+import { notePoll, progressSuffix, spinner } from "./spinner";
 import { clearStall, noteStop, stallCatcher, stallRow } from "./stall";
 import { tmpRow, tmpUsage } from "./tmp-usage";
 import { callTimeOf, noteCallTime } from "./tool-time";
@@ -1218,6 +1218,28 @@ export const register: Register = (on) => {
         } finally {
             for (const end of ends) {
                 end();
+            }
+        }
+    });
+
+    // Code mode's own Poll reaches only a hook whose matcher spells its name, so the hook above never hears it. The
+    // spinner names it, so a wait for script results or agents does not read as a wait on something else.
+    on("tool.call", { tool: "Poll" }, async ($, e, next) => {
+        const host = hostOf($);
+        const end = (await settingsOf(host)).spinner.enabled
+            ? notePoll({ id: e.tool_use_id ?? `poll-${Date.now()}`, agentId: e.agentId })
+            : undefined;
+
+        if (end) {
+            host.redraw("spinner");
+        }
+
+        try {
+            return await next(e);
+        } finally {
+            if (end) {
+                end();
+                host.redraw("spinner");
             }
         }
     });
