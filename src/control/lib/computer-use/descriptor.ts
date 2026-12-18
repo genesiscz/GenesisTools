@@ -3,6 +3,8 @@ import { z } from "zod";
 import { type ComputerMethod, computerSchemas } from "./schemas";
 
 export const computerDescriptions: Record<ComputerMethod, string> = {
+    run_live:
+        "Run up to 50 ordered actions or waits in one native window. Give session.app and exact targets with fresh expect conditions. Stops on ambiguity, unexpected modal, timeout or unknown delivery. No model unless session.jev and a click fallback are explicit. OCR and frame tracking opt in separately.",
     assist_task:
         "Observe, choose, act and verify a bounded goal in one pinned native app/window without host round trips per click. Exact mode needs exact completion readback and makes no AI calls. chooser:jev/auto requires jev:true. Optional bounded recovery uses only permitted remedies and stops on unknown delivery. expected_url pins the document, including action readback. Shared action/request/deadline caps apply to the whole task.",
     run_workflow:

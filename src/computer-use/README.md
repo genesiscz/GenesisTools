@@ -33,7 +33,7 @@ nodeRepl.write(result.state?.text);
 - `prepare`: compiles the native backend (`ax-tool`) now, so the first UI call does not pay for the build. It prints
   `{ ok: true, binary: "<path>" }`. First-use compilation can take longer than an ordinary action deadline, so run it
   before latency-sensitive work.
-- `mcp`: the native Computer Use MCP server over stdio: 28 tools, one per API method (`read_image` is REPL and Bun
+- `mcp`: the native Computer Use MCP server over stdio: one tool per advertised method (`live` and `read_image` are REPL and Bun
   only).
   - `--repl`: serve the four node-repl tools (`js`, `js_reset`, `js_add_node_module_dir`, `turn_ended`) instead, with
     `computer` preloaded. This is `tools node-repl mcp --toolset computer`.
@@ -61,10 +61,86 @@ tools jev control computer-run --file task.ts
 
 The MCP server, the REPL's `computer` global and `run` expose one API. Every method except `read_image` takes one
 argument object with snake_case keys. The exceptions are `disableDiff`, the nested `recovery` and `plan` objects
-(`maxRecoveries`, `stopOnFail`, `windowTitle`) and all of `press_sequence`, which uses camelCase. Every method returns a Promise except `find`,
+(`maxRecoveries`, `stopOnFail`, `windowTitle`) and all of `press_sequence`, which uses camelCase. Every method returns a Promise except `live`, `find`,
 `get_elements` and `close_session`, which work on the retained observation in process. `help("computer")` in the
 REPL prints every method from the same descriptor that the MCP server lists its tools from
 (`src/control/lib/computer-use/descriptor.ts`).
+
+### Live window sessions
+
+Use `computer.live` in a script or REPL when several actions depend on each other. A single Swift
+process owns the window and listens for Accessibility notifications while the script thinks.
+Observation defaults to AX only. Each call to `run` starts with a fresh observation, uses each
+action's returned state for the next step and stops if it cannot prove the requested condition.
+
+This example uses the repository's ControlFixture with its delayed Save button enabled. Replace
+the app name, window index and identifiers with the ones observed in your own app.
+
+```ts
+const live = computer.live({ app: "ControlFixture", window_index: 0 });
+try {
+    const field = { identifier: "input" };
+    const result = await live.run([
+        { op: "set", target: field, value: "draft", expect: { target: field, value: "draft" } },
+        { op: "click", target: { identifier: "save-later" },
+          expect: { target: { identifier: "save-status" }, value: "Saved" } },
+    ]);
+    nodeRepl.write({ ok: result.ok, completed: result.completed, timings: live.timings });
+} finally {
+    live.close();
+}
+```
+
+For one MCP call, send `run_live({session: {app, window_id}, steps})` with the same steps.
+It closes the session and returns a summary without expired element references. Both paths accept
+one window ID or index. Without either, the ordinary window selection rules apply. A live session
+pins the process launch and window, accepts one operation at a time and expires after five minutes.
+Each operation has its own `timeout_ms` in the session options (10,000 by default, up to 120,000).
+Use `computer.close_session({app})` to dispose of a retained live session.
+
+- `observe()` reads the current state and its diff from the preceding observation.
+  `race([condition, ...])` returns the matching zero-based index and state. Multiple matches stop the wait.
+- `run(steps)` checks the entire batch of 1–50 steps before acting. Each step needs an `expect`.
+  Use `click`, `focus`, `set` with a value, `paste` or `type` with text, `key` with a key name,
+  `scroll` with a direction, or `wait` with only the expectation. Choose a unique target by exact
+  identifier or label and optionally role. An AX expectation takes a target and optional `value`,
+  `focused`, `selected` or `expanded`. Presence alone cannot prove a save, so check the resulting value.
+  A wake triggers a fresh read, with a 250 ms fallback for apps that miss notifications.
+- On a runtime failure, inspect `completed`, `effect` and `error`. The current step may have dispatched
+  even if verification failed. Never blindly replay a failed batch. A native refusal or lost connection
+  requires closing and reopening. The transport caps a request at 64 KB and a response at one million
+  characters. Oversized trees, incomplete observations, authentication barriers and modals stop execution.
+- `frame_rate` (1–30) starts a ScreenCaptureKit stream on first observation, for this window only.
+  It requires macOS 14 and Screen Recording access. The worker keeps up to four changed grayscale
+  previews in memory. `live.frames` exposes the last sampled metadata with presentation times and
+  changed rectangles in preview pixels. Changes wake waits. They never authorize input.
+- `perception: "ocr"` separately enables temporary screenshots and incremental Vision OCR.
+  Use `{ocr: "Ready"}` as a condition or `{op: "click_ocr", text: "Next", expect: ...}`.
+  OCR reads use current window captures and the existing per-window cache. A covered AX element
+  takes precedence over coordinates. Both visual options are off by default.
+
+#### Reuse a verified interaction
+
+`await live.learn(steps)` **executes the steps**. On success it also returns a versioned routine
+and parameter names. A first-step field write becomes `input1`. Reuse it with
+`await live.replay(result.routine, {input1: "another draft"})`. The runner replaces set, type
+and paste inputs and their matching same-step value checks. Review other labels and expectations
+before saving a routine. Nothing saves automatically.
+
+A click may have `fallback: {intent: "Save the draft", allowed: [{identifier: "save"}]}`.
+Only with `jev: true` in the session and a missing exact target may Jev choose from observed
+candidates. The runner admits only a listed enabled reference and refuses ambiguous matches.
+Learning records the actual selector and drops the fallback. Replay then needs no chooser.
+
+#### Stream choices from a provider
+
+`live.stream({model, goal, choices})` uses the repository model resolver. Each choice supplies
+`{id, description, step}`. Only the goal, IDs and descriptions are sent to the streaming model.
+The provider can choose any subset in any order, so only offer steps already authorized in that
+context. A complete ID line starts local execution while generation continues. Each ID can run
+once. Unknown IDs, repeats, a missing END marker or an interrupted stream stop the run and cannot
+undo a completed prefix. A separately enabled Jev fallback can send observed UI evidence.
+Pass an AbortSignal as the last argument to cancel a live operation.
 
 ### Observe
 
@@ -178,7 +254,7 @@ on `get_app_state`. Cached pages keep the original observation timestamp and rej
 ### Parameters that actions share
 
 - `revision`: the observation an action must act on. `timeout_ms`: at most 120000 on every method except `list_windows`, `list_apps`, `find` and `close_session`, which refuse
-  it (`REQUEST_FAILED` over MCP). `press_sequence` takes `timeoutMs`.
+  it (`REQUEST_FAILED` over MCP). `press_sequence` takes `timeoutMs`. `run_live` takes `session.timeout_ms`.
 - `window_id`: the window the call means. A call is refused with `WRONG_WINDOW` when the app's latest observation is
   of another window, so it never acts on another window's references or pixels.
 - `allow_foreground`: see [Keep out of the user's way](#keep-out-of-the-users-way).
@@ -193,7 +269,7 @@ on `get_app_state`. Cached pages keep the original observation timestamp and rej
 
 ### AI use
 
-Ordinary UI calls use no AI. The only AI request path is Jev, through `provider:"typesafe"` (the default) or
+Ordinary UI calls use no AI. `live.stream` calls the model you select. Other model requests use Jev through `provider:"typesafe"` (the default) or
 `"vercel"`, and only where a call says `jev:true` or `chooser:"jev"|"auto"`. An uncertain chooser returns evidence for
 the current host; it never starts another model.
 
@@ -448,7 +524,7 @@ outlive the current state.
   and a display-local point, and refreshes placement when displays change. The overlay is feedback for a watching
   person, not proof of input. `tools jev control cursor preview --coords 500,500` shows feedback without clicking or
   moving the hardware pointer.
-- **What costs money.** Only Jev calls (see [AI use](#ai-use)), each under its method's request cap. Ordinary
+- **What costs money.** Jev calls and explicit `live.stream` provider calls can cost money (see [AI use](#ai-use)). Ordinary
   observation and actions are free and local.
 - **What it needs.** macOS, Bun, this repository, and the Accessibility and Screen Recording grants. No OpenAI runtime
   is required.

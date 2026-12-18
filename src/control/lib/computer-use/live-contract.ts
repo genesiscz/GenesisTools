@@ -1,0 +1,81 @@
+import { z } from "zod";
+
+export const appSchema = z.string().trim().min(1).max(300);
+export const liveOptions = z
+    .object({
+        app: appSchema,
+        jev: z.boolean().default(false),
+        window_index: z.number().int().nonnegative().optional(),
+        frame_rate: z.number().int().min(1).max(30).optional(),
+        perception: z.literal("ocr").optional(),
+        window_id: z.number().int().positive().optional(),
+        timeout_ms: z.number().int().min(1).max(120000).default(10000),
+    })
+    .strict()
+    .refine((o) => o.window_index === undefined || o.window_id === undefined, "Choose one window selector");
+
+export const name = z.string().min(1).max(500);
+export const selector = z
+    .object({ identifier: name.optional(), label: name.optional(), role: name.optional() })
+    .strict()
+    .refine((s) => s.identifier !== undefined || s.label !== undefined, "Name the exact label or identifier");
+const axCondition = z
+    .object({
+        target: selector,
+        value: z.union([z.string().max(500), z.number(), z.boolean()]).optional(),
+        focused: z.boolean().optional(),
+        selected: z.boolean().optional(),
+        expanded: z.boolean().optional(),
+    })
+    .strict();
+const visualText = z.string().min(1).max(499);
+export const condition = z.union([axCondition, z.object({ ocr: visualText }).strict()]);
+export const framesSchema = z
+    .array(
+        z.object({
+            sequence: z.number().int().positive(),
+            captured: z.number().finite(),
+            width: z.number().positive(),
+            height: z.number().positive(),
+            changed: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])),
+        })
+    )
+    .max(4);
+const action = { target: selector, expect: condition };
+export const stepSchema = z.discriminatedUnion("op", [
+    z.object({ op: z.literal("wait"), expect: condition }).strict(),
+    z
+        .object({
+            op: z.literal("click"),
+            ...action,
+            fallback: z
+                .object({
+                    intent: z.string().trim().min(1).max(4000),
+                    allowed: z.array(selector).min(1).max(32),
+                    provider: z.enum(["vercel", "typesafe"]).optional(),
+                })
+                .strict()
+                .optional(),
+        })
+        .strict(),
+    z.object({ op: z.literal("click_ocr"), text: visualText, expect: condition }).strict(),
+    z.object({ op: z.literal("focus"), ...action }).strict(),
+    z.object({ op: z.literal("set"), ...action, value: z.string().max(16000) }).strict(),
+    z.object({ op: z.literal("paste"), ...action, text: z.string().max(16000) }).strict(),
+    z
+        .object({
+            op: z.literal("type"),
+            ...action,
+            text: z
+                .string()
+                .min(1)
+                .max(256)
+                .regex(/^[^\n\r]+$/),
+        })
+        .strict(),
+    z.object({ op: z.literal("key"), ...action, key: z.string().min(1).max(200) }).strict(),
+    z.object({ op: z.literal("scroll"), ...action, direction: z.enum(["up", "down", "left", "right"]) }).strict(),
+]);
+export const batch = z.array(stepSchema).min(1).max(50);
+export type LiveStep = z.input<typeof stepSchema>;
+export type Condition = z.infer<typeof condition>;

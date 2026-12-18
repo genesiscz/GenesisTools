@@ -1318,6 +1318,9 @@ only) `VERCEL_OIDC_TOKEN`.
   script. App and window inventory, menu refs, state and diffs, paging, input, sequences and OCR share the same
   backend. Run `tools computer-use prepare` once before latency-sensitive work. See
   [the Computer Use guide](../computer-use/README.md).
+- **Mixed live batches.** `tools control mcp` offers `run_live`. In `--repl`, `computer.live({app})` keeps one
+  native window session across calls. It checks each step locally and can watch for changes with AX notifications
+  or a window-only ScreenCaptureKit stream. See [live sessions and routines](../computer-use/README.md#live-window-sessions).
 - **Persistent native session in the REPL.** Import `NativeControlSession` from
   `src/control/lib/decision/native-session.ts` inside `tools node-repl` and keep the instance across calls:
 
