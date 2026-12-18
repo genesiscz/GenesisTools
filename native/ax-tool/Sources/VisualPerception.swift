@@ -5,6 +5,7 @@ import SnapshotSupport
 
 struct VisualPerceptionOptions {
     let ocr: Bool
+    let fast: Bool
     let crop: VisualRect?
     let width: Int?
     /// `--perception-reuse`: the cache file of the previous OCR read, so only changed regions are read.
@@ -48,7 +49,7 @@ func visualPerception(image: CGImage, png: Data, gray: GrayImage?, pid: pid_t, l
             context.interpolationQuality = .high
             context.draw(cropped, in: CGRect(x: 0, y: 0, width: outWidth, height: outHeight))
             guard let processed = context.makeImage() else { throw VisualCaptureError.invalid("cannot render OCR image") }
-            let blocks = runOCR(on: processed)["blocks"] as? [[String: Any]] ?? []
+            let blocks = runOCR(on: processed, fast: options?.fast == true)["blocks"] as? [[String: Any]] ?? []
             // Multiply before dividing, as VisualTransform.sourceRect does, so a full read maps
             // back to exactly the source rects it always produced.
             return blocks.compactMap { block in
