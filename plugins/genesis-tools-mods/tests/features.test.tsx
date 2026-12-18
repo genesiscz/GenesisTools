@@ -130,7 +130,7 @@ import {
     sessionMessages,
 } from "../hooks/shared";
 import { cliLacks, sharedRun, sharedRunClock, sharedRunFiles } from "../hooks/shared-run";
-import { toolLabel } from "../hooks/spinner";
+import { notePoll, progressSuffix, toolLabel } from "../hooks/spinner";
 import {
     checkStall,
     clearStall,
@@ -1802,6 +1802,15 @@ test("ask quote and spinner label", async () => {
     );
     expect(toolLabel("Bash", { command: "bun run test", description: "Run the suite" })).toBe("Bash Run the suite");
     expect(toolLabel("Read", {})).toBe("Read");
+});
+
+test("the spinner line names a running Poll of the main loop, not a subagent's", () => {
+    const end = notePoll({ id: "poll-1", at: 1_000 });
+
+    expect(notePoll({ id: "poll-2", agentId: "agent-1", at: 1_000 })).toBeUndefined();
+    expect(progressSuffix("Waddling…", 131_000)).toBe("Waddling… · Poll: waiting 2m 10s");
+    end?.();
+    expect(progressSuffix("Waddling…", 131_000)).toBe("Waddling…");
 });
 
 test("late usage cannot restore the countdown of a cancelled or superseded idle timer", async () => {
