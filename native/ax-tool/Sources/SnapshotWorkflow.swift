@@ -155,6 +155,7 @@ func cmdLiveSession(appName: String) {
             workflowPhaseDeadline = nil
             workflowInput = nil
             resetLiveInputGates()
+            ActionCursor.resetForLiveCommand()
             guard line.utf8.count <= 65536,
                   let request = try? JSONDecoder().decode([String: [String]].self, from: Data(line.utf8)),
                   let argv = request["args"], let op = argv.first, resolveAppPid(appName) == pid,

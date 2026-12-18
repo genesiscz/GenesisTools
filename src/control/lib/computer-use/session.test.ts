@@ -13,6 +13,7 @@ import type { Observation } from "../decision/observation";
 import type { AxResult } from "../runner";
 import { computerApi, computerDescriptions } from "./descriptor";
 import { LiveBridge } from "./live-bridge";
+import type { ChoiceProvider } from "./live-provider";
 import { NativeMenuSession } from "./menu";
 import { computerSchemas } from "./schemas";
 import { ComputerUse, type NativeBridge } from "./session";
@@ -125,8 +126,12 @@ function fixture(options: { evaluate?: Evaluator } = {}) {
     };
     return { calls, timeouts, native, computer: new ComputerUse({ native, evaluate: options.evaluate }), snapshot };
 }
-function liveFixture(onWake?: (snapshot: ReturnType<typeof fixture>["snapshot"]) => void) {
+function liveFixture(
+    onWake?: (snapshot: ReturnType<typeof fixture>["snapshot"]) => void,
+    options: { liveProvider?: ChoiceProvider; evaluate?: Evaluator } = {}
+) {
     const f = fixture();
+    f.snapshot.elements[3].AXSubrole = undefined;
     const bridge = new LiveBridge("Fixture", {
         async request({ input }) {
             const args = z.array(z.string()).parse(input.args);
@@ -138,8 +143,8 @@ function liveFixture(onWake?: (snapshot: ReturnType<typeof fixture>["snapshot"])
         },
         close() {},
     });
-    const owner = new ComputerUse({ liveFactory: () => bridge });
-    return { ...f, owner, live: owner.live({ app: "Fixture" }) };
+    const owner = new ComputerUse({ liveFactory: () => bridge, ...options });
+    return { ...f, owner, live: owner.live({ app: "Fixture", jev: !!options.evaluate }) };
 }
 
 const nameField = { identifier: "name" };
@@ -186,12 +191,24 @@ test("live race refuses competing outcomes and cancellation stops after the disp
     f.live.close();
 });
 
+test("live execution halts on a secure field before selecting or dispatching", async () => {
+    const f = liveFixture();
+    f.snapshot.elements[3].AXSubrole = "AXSecureTextField";
+    expect(await f.live.run([{ op: "click", target: saveButton, expect: { target: nameField } }])).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("Authentication"),
+    });
+    expect(f.calls.map((args) => args[0])).toEqual(["see"]);
+    f.live.close();
+});
+
 test("live frame history is opt-in and OCR uses the same cache for repeated fresh reads", async () => {
     const plain = liveFixture();
     await expect(plain.live.run([{ op: "wait", expect: { ocr: "Ready" } }])).rejects.toThrow("Enable perception");
     expect(plain.calls).toHaveLength(0);
     plain.live.close();
     const f = fixture();
+    f.snapshot.elements[3].AXSubrole = undefined;
     const source = { x: 20, y: 20, width: 80, height: 20 };
     const crop = { x: 0, y: 0, width: 800, height: 600 };
     const capture = {
@@ -249,6 +266,151 @@ test("live frame history is opt-in and OCR uses the same cache for repeated fres
     expect(caches[0]).toBe(caches[1]);
     expect(live.frames[0].changed).toEqual([[0, 0, 400, 300]]);
     live.close();
+});
+
+test("live routines learn only verified runs and bind input without changing the action", async () => {
+    const f = liveFixture();
+    const value = "draft";
+    const learned = await f.live.learn([{ op: "set", target: nameField, value, expect: { target: nameField, value } }]);
+    if (!learned.ok) {
+        throw new Error(learned.error);
+    }
+    expect(learned.parameters).toEqual(["input1"]);
+    expect(SafeJSON.stringify(learned.routine)).not.toContain("draft");
+    await expect(f.live.replay(learned.routine, {})).rejects.toThrow("Missing routine");
+    await expect(f.live.replay({ ...learned.routine, app: "Other" }, { input1: "x" })).rejects.toThrow(
+        "another application"
+    );
+    expect(await f.live.replay(learned.routine, { input1: "new" })).toMatchObject({ ok: true, completed: 1 });
+    expect(f.snapshot.elements[2].AXValue).toBe("new");
+    const refused = await f.live.learn([
+        { op: "click", target: { identifier: "missing" }, expect: { target: saveButton } },
+    ]);
+    expect(refused).not.toHaveProperty("routine");
+    f.live.close();
+});
+
+test("live Jev fallback only runs on an exact miss and cannot select beyond allowed references", async () => {
+    let requests = 0;
+    const f = liveFixture(undefined, {
+        evaluate: async () => {
+            requests++;
+            return evaluation({ target: { type: "choice", choice: "c0", probabilities: { c0: 1, abstain: 0 } } });
+        },
+    });
+    const step = {
+        op: "click" as const,
+        target: saveButton,
+        expect: { target: nameField },
+        fallback: { intent: "Save", allowed: [saveButton] },
+    };
+    expect(await f.live.run([step])).toMatchObject({ ok: true, metrics: { requests: 0 } });
+    const missing = { ...step, target: { label: "Store" } };
+    const learned = await f.live.learn([missing]);
+    if (!learned.ok) {
+        throw new Error(learned.error);
+    }
+    expect(learned.metrics.requests).toBe(1);
+    expect(learned.routine.steps[0]).toEqual({ op: "click", target: saveButton, expect: step.expect });
+    expect(await f.live.replay(learned.routine)).toMatchObject({ ok: true, metrics: { requests: 0 } });
+    expect(await f.live.run([{ ...missing, fallback: { intent: "Save", allowed: [nameField] } }])).toMatchObject({
+        ok: false,
+        effect: "none",
+    });
+    expect(requests).toBe(2);
+    expect(f.calls.filter((args) => args[0] === "act")).toHaveLength(3);
+    f.live.close();
+});
+
+const streamingFixture = {
+    model: "fixture",
+    goal: "Update name",
+    choices: [
+        {
+            id: "write",
+            description: "Fill name",
+            step: {
+                op: "set" as const,
+                target: nameField,
+                value: "local-only",
+                expect: { target: nameField, value: "local-only" },
+            },
+        },
+    ],
+};
+
+test("live provider dispatch begins on a complete choice while generation continues", async () => {
+    const first = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const f = liveFixture(undefined, {
+        liveProvider: async ({ onChunk, choices }) => {
+            expect(SafeJSON.stringify(choices)).not.toContain("local-only");
+            onChunk("wri");
+            expect(f.calls.some((args) => args[0] === "act")).toBe(false);
+            onChunk("te\n");
+            await finish.promise;
+            onChunk("END");
+        },
+    });
+    const run = f.native.run;
+    f.native.run = async (call) => {
+        const reply = await run(call);
+        if (call.args[0] === "act") {
+            first.resolve();
+        }
+        return reply;
+    };
+    const pending = f.live.stream(streamingFixture);
+    await first.promise;
+    expect(f.snapshot.elements[2].AXValue).toBe("local-only");
+    finish.resolve();
+    expect(await pending).toMatchObject({ ok: true, completed: 1, metrics: { requests: 1, actions: 1 } });
+    f.live.close();
+});
+
+test("live streams reject incomplete, duplicate and unauthorized choices without replaying the prefix", async () => {
+    for (const text of ["write", "other\nEND", "write\nwrite\nEND", "END", "write\n"]) {
+        const f = liveFixture(undefined, { liveProvider: async ({ onChunk }) => onChunk(text) });
+        const result = await f.live.stream(streamingFixture);
+        expect(result.ok).toBe(false);
+        const actions = f.calls.filter((args) => args[0] === "act");
+        expect(actions.length).toBeLessThanOrEqual(text.startsWith("write\n") ? 1 : 0);
+        expect(result.completed).toBe(actions.length);
+        f.live.close();
+    }
+});
+
+test("run_live through MCP releases its child and exposes no disposable references", async () => {
+    const f = fixture();
+    f.snapshot.elements[3].AXSubrole = undefined;
+    let closed = 0;
+    const computer = new ComputerUse({
+        liveFactory: (app) =>
+            new LiveBridge(app, {
+                async request({ input }) {
+                    return f.native.run({ args: z.array(z.string()).parse(input.args) });
+                },
+                close() {
+                    closed++;
+                },
+            }),
+    });
+    const step = { op: "click", target: saveButton, expect: { target: nameField } };
+    const invoke = (steps: unknown[]) =>
+        invokeComputerTool({
+            computer,
+            name: "run_live",
+            input: { session: { app: "Fixture", window_index: 0 }, steps },
+        });
+    await expect(invoke([{ ...step, fallback: { intent: "Save", allowed: [saveButton] } }])).rejects.toThrow(
+        "jev:true"
+    );
+    expect(f.calls).toHaveLength(0);
+    const result = await invoke([step]);
+    expect(result).toMatchObject({ ok: true, completed: 1 });
+    expect(result).not.toHaveProperty("state");
+    expect(f.calls[0]).toContain("--window-index");
+    expect(closed).toBe(2);
 });
 
 test("timed scroll extends the default timeout but preserves an explicit timeout", async () => {
