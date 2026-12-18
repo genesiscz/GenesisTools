@@ -19,6 +19,7 @@ type ComputerHandler = (options: { computer: ComputerUse; input: unknown; signal
 // Typed by the schema table, so a tool listed in computerSchemas without a handler is a compile error,
 // not an `undefined` answered as a success.
 const computerHandlers: Record<ComputerMethod, ComputerHandler> = {
+    run_live: ({ computer, input, signal }) => computer.run_live({ ...computerSchemas.run_live.parse(input), signal }),
     assist_task: ({ computer, input, signal }) =>
         computer.assist_task({ ...computerSchemas.assist_task.parse(input), signal }),
     run_workflow: ({ computer, input, signal }) =>
@@ -86,7 +87,7 @@ export async function invokeComputerTool(options: {
 export function createComputerMcpServer(options: { computer?: ComputerUse } = {}): Server {
     const computer = options.computer ?? new ComputerUse();
     const server = new Server({ name: "genesis-computer-use", version: "1.0.0" }, { capabilities: { tools: {} } });
-    // Built once: the descriptor is a module constant, so re-deriving 27 JSON Schemas per `tools/list` buys nothing.
+    // Built once: the descriptor is a module constant, so re-deriving the JSON Schemas per `tools/list` buys nothing.
     const tools = toMcpTools(computerApi) as ListToolsResult["tools"];
     server.setRequestHandler("tools/list", async (): Promise<ListToolsResult> => ({ tools }));
     server.setRequestHandler("tools/call", async (request, context): Promise<CallToolResult> => {

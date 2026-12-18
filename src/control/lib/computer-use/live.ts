@@ -1,73 +1,66 @@
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { z } from "zod";
 import type { LiveBridge } from "./live-bridge";
-import { appSchema } from "./schemas";
+import {
+    appSchema,
+    batch,
+    type Condition,
+    condition,
+    framesSchema,
+    type LiveStep,
+    type liveOptions,
+    name,
+    type selector,
+    stepSchema,
+} from "./live-contract";
+import { type ChoiceProvider, choiceId, selectedIds, streamChoices } from "./live-provider";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
 
-export const liveOptions = z
-    .object({
-        app: appSchema,
-        frame_rate: z.number().int().min(1).max(30).optional(),
-        perception: z.literal("ocr").optional(),
-        window_id: z.number().int().positive().optional(),
-        timeout_ms: z.number().int().min(1).max(120000).default(10000),
-    })
-    .strict();
+export type { LiveStep } from "./live-contract";
 
-const name = z.string().min(1).max(500);
-const selector = z
-    .object({ identifier: name.optional(), label: name.optional(), role: name.optional() })
+const streamingPlan = z
+    .object({
+        model: z.string().trim().min(1).max(300),
+        goal: z.string().trim().min(1).max(4000),
+        choices: z
+            .array(z.object({ id: choiceId, description: name, step: stepSchema }).strict())
+            .min(1)
+            .max(50),
+    })
     .strict()
-    .refine((s) => s.identifier !== undefined || s.label !== undefined, "Name the exact label or identifier");
-const axCondition = z
-    .object({
-        target: selector,
-        value: z.union([z.string().max(500), z.number(), z.boolean()]).optional(),
-        focused: z.boolean().optional(),
-        selected: z.boolean().optional(),
-        expanded: z.boolean().optional(),
-    })
-    .strict();
-const visualText = z.string().min(1).max(499);
-const condition = z.union([axCondition, z.object({ ocr: visualText }).strict()]);
-const framesSchema = z
-    .array(
-        z.object({
-            sequence: z.number().int().positive(),
-            captured: z.number().finite(),
-            width: z.number().positive(),
-            height: z.number().positive(),
-            changed: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])),
-        })
-    )
-    .max(4);
-const action = { target: selector, expect: condition };
-const stepSchema = z.discriminatedUnion("op", [
-    z.object({ op: z.literal("wait"), expect: condition }).strict(),
-    z.object({ op: z.literal("click"), ...action }).strict(),
-    z.object({ op: z.literal("click_ocr"), text: visualText, expect: condition }).strict(),
-    z.object({ op: z.literal("focus"), ...action }).strict(),
-    z.object({ op: z.literal("set"), ...action, value: z.string().max(16000) }).strict(),
-    z.object({ op: z.literal("paste"), ...action, text: z.string().max(16000) }).strict(),
-    z
-        .object({
-            op: z.literal("type"),
-            ...action,
-            text: z
-                .string()
-                .min(1)
-                .max(256)
-                .regex(/^[^\n\r]+$/),
-        })
-        .strict(),
-    z.object({ op: z.literal("key"), ...action, key: z.string().min(1).max(200) }).strict(),
-    z.object({ op: z.literal("scroll"), ...action, direction: z.enum(["up", "down", "left", "right"]) }).strict(),
-]);
-const batch = z.array(stepSchema).min(1).max(50);
-export type LiveStep = z.input<typeof stepSchema>;
-type Condition = z.infer<typeof condition>;
+    .refine(
+        (plan) => new Set(plan.choices.map((choice) => choice.id)).size === plan.choices.length,
+        "Duplicate choice ID"
+    );
 
-function unique(state: ComputerState, target: z.infer<typeof selector>) {
+const routineSchema = z.object({ version: z.literal(1), app: appSchema, steps: batch }).strict();
+type LiveRoutine = z.infer<typeof routineSchema>;
+
+function parameterize(steps: LiveStep[], values?: Record<string, string>) {
+    const keys: string[] = [];
+    const bound = steps.map((step, index) => {
+        if (step.op !== "set" && step.op !== "type" && step.op !== "paste") {
+            return step;
+        }
+        const key = `input${index + 1}`;
+        keys.push(key);
+        const original = step.op === "set" ? step.value : step.text;
+        const token = `{{${key}}}`;
+        if (values && (original !== token || !Object.hasOwn(values, key))) {
+            throw new Error(`Missing routine parameter ${key}`);
+        }
+        const value = values ? values[key] : token;
+        const expect =
+            "value" in step.expect && step.expect.value === original ? { ...step.expect, value } : step.expect;
+        return step.op === "set" ? { ...step, value, expect } : { ...step, text: value, expect };
+    });
+    if (values && Object.keys(values).length !== keys.length) {
+        throw new Error("Unexpected routine parameters");
+    }
+    return { keys, steps: batch.parse(bound) };
+}
+
+function unique(state: ComputerState, target: z.infer<typeof selector>): ComputerElement | undefined {
     const matches = state.elements.filter(
         (row) =>
             row.visible !== false &&
@@ -124,12 +117,16 @@ export class LiveSession {
         private readonly options: z.output<typeof liveOptions>,
         private readonly computer: ComputerUse,
         private readonly bridge: LiveBridge,
-        private readonly release: () => void
+        private readonly release: () => void,
+        private readonly provider: ChoiceProvider = streamChoices
     ) {
         this.windowId = options.window_id;
     }
 
     private accept(state: ComputerState) {
+        if (state.authenticationRequired) {
+            throw new Error("Authentication requires the user. Live execution stopped.");
+        }
         this.windowId ??= state.window.id;
         this.pid ??= state.pid;
         if (
@@ -149,6 +146,7 @@ export class LiveSession {
             await this.computer.get_app_state({
                 app: this.options.app,
                 window_id: this.windowId,
+                window_index: this.windowId === undefined ? this.options.window_index : undefined,
                 image: this.options.perception === "ocr",
                 perception: this.options.perception,
                 element_limit: 4000,
@@ -258,8 +256,65 @@ export class LiveSession {
         }
     }
 
+    /** Return a portable, editable routine only after all steps verified.
+     * Input literals are replaced with positional parameters. No local persistence. */
+    async learn(steps: LiveStep[], signal?: AbortSignal) {
+        const plan = batch.parse(steps);
+        const result = await this.execute(plan, () => plan, signal, true);
+        if (!result.ok) {
+            return result;
+        }
+        const template = parameterize(plan);
+        const routine: LiveRoutine = { version: 1, app: this.options.app, steps: template.steps };
+        return { ...result, routine, parameters: template.keys };
+    }
+
+    async replay(routine: LiveRoutine, values: Record<string, string> = {}, signal?: AbortSignal) {
+        const parsed = routineSchema.parse(routine);
+        if (parsed.app !== this.options.app) {
+            throw new Error("Routine belongs to another application");
+        }
+        return this.run(parameterize(parsed.steps, z.record(z.string(), z.string()).parse(values)).steps, signal);
+    }
+
     async run(steps: LiveStep[], signal?: AbortSignal) {
         const plan = batch.parse(steps);
+        return this.execute(plan, () => plan, signal);
+    }
+
+    async stream(input: z.input<typeof streamingPlan>, signal?: AbortSignal) {
+        const { model, goal, choices } = streamingPlan.parse(input);
+        const byId = new Map(choices.map((c) => [c.id, c.step]));
+        const provider = this.provider;
+        return this.execute(
+            choices.map((c) => c.step),
+            async function* (budget) {
+                budget.take("request");
+                const descriptions = choices.map(({ id, description }) => ({ id, description }));
+                for await (const id of selectedIds(
+                    { model, goal, choices: descriptions, signal: budget.signal },
+                    provider
+                )) {
+                    const step = byId.get(id);
+                    if (!step) {
+                        throw new Error("Unknown live choice");
+                    }
+                    yield step;
+                }
+            },
+            signal
+        );
+    }
+
+    private async execute(
+        plan: LiveStep[],
+        source: (budget: OperationBudget) => Iterable<LiveStep> | AsyncIterable<LiveStep>,
+        signal?: AbortSignal,
+        learning = false
+    ) {
+        if (!this.options.jev && plan.some((step) => step.op === "click" && step.fallback)) {
+            throw new Error("Enable jev:true to authorize semantic target fallback");
+        }
         this.checkVision(
             plan.flatMap((step) => (step.op === "click_ocr" ? [step.expect, { ocr: step.text }] : [step.expect]))
         );
@@ -268,7 +323,8 @@ export class LiveSession {
             let effect: "none" | "dispatched" | "unknown" | "not_started" = "none";
             try {
                 let state = await this.read(budget);
-                for (const step of plan) {
+                for await (const step of source(budget)) {
+                    budget.remaining();
                     effect = "none";
                     if (step.op === "click_ocr") {
                         if (!state.visual) {
@@ -294,12 +350,43 @@ export class LiveSession {
                         }
                         state = this.accept(result.state);
                     } else if (step.op !== "wait") {
-                        const row = unique(state, step.target);
+                        let resolvedTarget = step.target;
+                        let row = unique(state, step.target);
+                        if (!row && step.op === "click" && step.fallback) {
+                            const fallback = step.fallback;
+                            const allowed = fallback.allowed
+                                .map((target) => unique(state, target))
+                                .filter((candidate) => candidate?.enabled);
+                            if (allowed.length) {
+                                budget.take("request");
+                                const decision = await this.computer.resolve_target({
+                                    app: this.options.app,
+                                    revision: state.revision,
+                                    chooser: "jev",
+                                    intent: fallback.intent,
+                                    provider: fallback.provider,
+                                    timeout_ms: budget.remaining(),
+                                    signal: budget.signal,
+                                });
+                                row = allowed.find((candidate) => candidate?.ref === decision.ref);
+                                if (row) {
+                                    resolvedTarget =
+                                        fallback.allowed.find(
+                                            (candidate) => unique(state, candidate)?.ref === row?.ref
+                                        ) ?? step.target;
+                                }
+                            }
+                        }
                         if (!row?.enabled) {
                             throw new Error("Missing or disabled live target");
                         }
                         budget.take("action");
                         effect = "unknown";
+                        if (learning && step.op === "click") {
+                            // Persist the admitted selector only. Replaying a learned routine
+                            // never grants new permission to contact the chooser.
+                            plan[completed] = { op: "click", target: resolvedTarget, expect: step.expect };
+                        }
                         const result = await this.dispatch(step, row, budget);
                         effect = result.action.effect;
                         if (!result.ok || !result.state) {
@@ -309,6 +396,10 @@ export class LiveSession {
                     }
                     state = (await this.wait(state, [step.expect], budget)).state;
                     completed++;
+                    effect = "none";
+                }
+                if (!completed) {
+                    throw new Error("No live choice selected");
                 }
                 return { ok: true as const, completed, state, metrics: budget.snapshot() };
             } catch (error) {

@@ -1,3 +1,4 @@
+import { assertGenesisAppNotUpdating } from "@genesiscz/utils/macos/genesis-app";
 import { JsonLineProcess, type JsonLineTransport } from "@genesiscz/utils/process/json-line-process";
 import { z } from "zod";
 import { axCommandLine, ensureBinary, withNativeBudget } from "../runner";
@@ -9,9 +10,11 @@ const reply = z.object({ ok: z.boolean(), error: z.string().optional() }).passth
 export class LiveBridge implements NativeBridge {
     private readonly transport: JsonLineTransport;
     private closed = false;
+    private readonly real: boolean;
     readonly timings: Array<{ command: string; ms: number }> = [];
 
     constructor(app: string, transport?: JsonLineTransport) {
+        this.real = !transport;
         this.transport =
             transport ??
             new JsonLineProcess({ command: axCommandLine(ensureBinary(), ["live-session", "--app", app]) });
@@ -23,6 +26,9 @@ export class LiveBridge implements NativeBridge {
         }
         const start = performance.now();
         try {
+            if (this.real) {
+                assertGenesisAppNotUpdating();
+            }
             const result = reply.parse(
                 await this.transport.request({ input: { args: withNativeBudget(args, timeoutMs) }, timeoutMs, signal })
             );

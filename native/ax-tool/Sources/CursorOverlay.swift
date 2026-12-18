@@ -58,6 +58,15 @@ enum ActionCursor {
     /// The line under the label: the text a set, paste or type writes, or the keys a key act sends.
     private static var detail: String?
 
+    static func resetForLiveCommand() {
+        suppressedForNonActivatingPanel = false
+        targetApp = nil
+        targetRole = nil
+        targetName = nil
+        targetSecure = false
+        detail = nil
+    }
+
     /// Names what this act writes, after `describe(_:)` has said whether the field is secure.
     static func describeInput(action: String, text: String?) {
         detail = CursorFeedbackText.detail(action: action, text: text, secure: targetSecure)

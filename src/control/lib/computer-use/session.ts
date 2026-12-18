@@ -24,6 +24,7 @@ import {
     sameScope,
 } from "../decision/observation";
 import { NativeObservationSource } from "../decision/observation-source";
+import { authenticationBarrier } from "../decision/recovery";
 import { runNativeSequence } from "../decision/sequence";
 import { ControlSession } from "../decision/session";
 import { resolveVisualTarget, type VisualObservation, visualObservationSchema } from "../decision/visual";
@@ -41,8 +42,10 @@ import {
 } from "../native-protocol";
 import { type AxResult, runAxAsync } from "../runner";
 import { diffSnapshots, type SnapshotDiff } from "../snapshot-diff";
-import { LiveSession, liveOptions } from "./live";
+import { LiveSession } from "./live";
 import { LiveBridge } from "./live-bridge";
+import { liveOptions } from "./live-contract";
+import type { ChoiceProvider } from "./live-provider";
 import { NativeMenuSession } from "./menu";
 import { type ComputerArgs, type ComputerCall, type ComputerMethod, computerSchemas } from "./schemas";
 
@@ -119,6 +122,7 @@ export interface ComputerElement {
     };
 }
 export interface ComputerState {
+    authenticationRequired?: boolean;
     observationRecovery?: { retries: number };
     unreadableSubtrees?: number;
     app: string;
@@ -419,8 +423,27 @@ export class ComputerUse {
     private readonly native: NativeBridge;
     private readonly menus: NativeMenuSession;
     private readonly liveSessions = new Map<string, LiveSession>();
+    private readonly liveProvider?: ChoiceProvider;
     private readonly liveFactory?: (app: string) => LiveBridge;
     private readonly artifactDirectory?: string;
+
+    async run_live(input: ComputerCall<"run_live">) {
+        const { options, signal } = parseCall("run_live", input);
+        return this.exclusive(async () => {
+            const live = this.live(options.session);
+            try {
+                const result = await live.run(options.steps, signal);
+                if (!result.ok) {
+                    return { ...result, timings: live.timings };
+                }
+                // Closing invalidates refs and screenshot artifacts. Never publish dead handles.
+                const { state, ...report } = result;
+                return { ...report, window: state.window, changes: state.changeCounts, timings: live.timings };
+            } finally {
+                live.close();
+            }
+        });
+    }
 
     live(input: z.input<typeof liveOptions>) {
         const options = liveOptions.parse(input);
@@ -433,7 +456,13 @@ export class ComputerUse {
             evaluate: this.evaluate,
             artifactDirectory: this.artifactDirectory,
         });
-        const session = new LiveSession(options, child, bridge, () => this.liveSessions.delete(options.app));
+        const session = new LiveSession(
+            options,
+            child,
+            bridge,
+            () => this.liveSessions.delete(options.app),
+            this.liveProvider
+        );
         this.liveSessions.set(options.app, session);
         return session;
     }
@@ -449,6 +478,7 @@ export class ComputerUse {
     constructor(
         options: {
             native?: NativeBridge;
+            liveProvider?: ChoiceProvider;
             liveFactory?: (app: string) => LiveBridge;
             timeoutMs?: number;
             artifactDirectory?: string;
@@ -457,6 +487,7 @@ export class ComputerUse {
     ) {
         this.native = options.native ?? { run: runAxAsync };
         this.liveFactory = options.liveFactory;
+        this.liveProvider = options.liveProvider;
         this.artifactDirectory = options.artifactDirectory;
         this.evaluate =
             options.evaluate ??
@@ -635,6 +666,8 @@ export class ComputerUse {
         return {
             app,
             revision: record.revision,
+            authenticationRequired:
+                this.native instanceof LiveBridge && authenticationBarrier(snapshot) ? true : undefined,
             observationRecovery: snapshot.observationRecovery,
             unreadableSubtrees: snapshot.unreadableSubtrees,
             pid: snapshot.pid,
