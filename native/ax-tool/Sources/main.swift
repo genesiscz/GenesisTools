@@ -296,6 +296,8 @@ case "menu-see", "menu-act":
     cmdMenu(command)
 case "wait-change":
     cmdWaitChange(appName: appName)
+case "live-session":
+    cmdLiveSession(appName: appName)
 case "control-session":
     cmdControlSession(appName: appName)
 case "see":

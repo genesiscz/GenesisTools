@@ -11,9 +11,34 @@ import { createComputerMcpServer, invokeComputerTool, isComputerTool } from "../
 import type { Observation } from "../decision/observation";
 import type { AxResult } from "../runner";
 import { computerApi, computerDescriptions } from "./descriptor";
+import { LiveBridge } from "./live-bridge";
 import { NativeMenuSession } from "./menu";
 import { computerSchemas } from "./schemas";
 import { ComputerUse, type NativeBridge } from "./session";
+
+test("live bridge reuses its transport and never replays an uncertain action", async () => {
+    const commands: unknown[] = [];
+    let closes = 0;
+    const bridge = new LiveBridge("Fixture", {
+        async request({ input }) {
+            commands.push(input.args);
+            if (commands.length === 2) {
+                throw new Error("disconnected");
+            }
+            return { ok: true };
+        },
+        close() {
+            closes++;
+        },
+    });
+    await bridge.run({ args: ["see", "--app", "Fixture"], timeoutMs: 800 });
+    expect(commands[0]).toEqual(["see", "--app", "Fixture", "--budget-ms", "800"]);
+    await expect(bridge.run({ args: ["act"] })).rejects.toThrow("disconnected");
+    await expect(bridge.run({ args: ["act"] })).rejects.toThrow("ended");
+    expect(commands).toHaveLength(2);
+    expect(bridge.timings.map((t) => t.command)).toEqual(["see", "act"]);
+    expect(closes).toBe(1);
+});
 
 function fixture(options: { evaluate?: Evaluator } = {}) {
     const elements: Observation["elements"] = [
