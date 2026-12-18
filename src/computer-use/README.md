@@ -116,7 +116,10 @@ Use `computer.close_session({app})` to dispose of a retained live session.
   changed rectangles in preview pixels. Changes wake waits. They never authorize input.
 - `perception: "ocr"` separately enables temporary screenshots and incremental Vision OCR.
   Use `{ocr: "Ready"}` as a condition or `{op: "click_ocr", text: "Next", expect: ...}`.
-  OCR reads use current window captures and the existing per-window cache. A covered AX element
+  Live sessions use Vision’s fast recognition without language correction to reduce startup time.
+  This can misread small labels. Prefer an AX identifier when available. Ordinary `get_app_state`
+  observations outside live sessions keep accurate recognition. OCR reads use current window
+  captures and the existing per-window cache. A covered AX element
   takes precedence over coordinates. Both visual options are off by default.
 
 #### Reuse a verified interaction
