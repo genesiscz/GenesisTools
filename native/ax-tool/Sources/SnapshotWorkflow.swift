@@ -134,6 +134,40 @@ private func onscreenWindowBounds(_ id: CGWindowID, pid: pid_t) -> CGRect? {
 }
 
 private var workflowInput: WorkflowArguments?
+private var liveArguments: [String]?
+
+/// Reuse the CLI parser, snapshot verification, modal checks and dispatch. A refusal that
+/// exits the CLI also ends this connection. The owner never replays the failed request.
+func cmdLiveSession(appName: String) {
+    let pid = resolveApp(appName)
+    let launch = workflowLaunch(pid)
+    DispatchQueue.global().asyncAfter(deadline: .now() + 300) { exit(0) }
+    while let line = readLine() {
+        autoreleasepool {
+            workflowDispatchState = nil
+            workflowTruncate = false
+            workflowQuery = nil
+            workflowQueryReport = nil
+            workflowDeadline = nil
+            workflowPhaseDeadline = nil
+            workflowInput = nil
+            resetLiveInputGates()
+            guard line.utf8.count <= 65536,
+                  let request = try? JSONDecoder().decode([String: [String]].self, from: Data(line.utf8)),
+                  let argv = request["args"], let op = argv.first, ["see", "act"].contains(op),
+                  let parsed = try? WorkflowArguments(Array(argv.dropFirst()), command: op),
+                  parsed.values["--app"] == appName, resolveAppPid(appName) == pid,
+                  workflowLaunch(pid) == launch else {
+                errorExit("invalid live command or application instance changed")
+            }
+            liveArguments = Array(argv.dropFirst())
+            if op == "see" { cmdSee(appName: appName) }
+            else { cmdAct(appName: appName) }
+            liveArguments = nil
+            fflush(stdout)
+        }
+    }
+}
 
 /// The caller's deadline (`--budget-ms`), less a margin for printing the result and exiting.
 private var workflowDeadline: TimeInterval?
@@ -165,7 +199,7 @@ private func workflowFlag(_ flag: String) -> Bool {
 
 private func workflowParse(_ command: String) -> String {
     do {
-        let parsed = try WorkflowArguments(Array(args.dropFirst(2)), command: command)
+        let parsed = try WorkflowArguments(liveArguments ?? Array(args.dropFirst(2)), command: command)
         workflowInput = parsed
         if let budget = parsed.values["--budget-ms"].flatMap(Double.init) {
             workflowDeadline = ProcessInfo.processInfo.systemUptime + budget / 1000 - min(0.35, budget / 4000)
