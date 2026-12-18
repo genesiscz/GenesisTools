@@ -142,6 +142,8 @@ private var liveNotifications: LiveNotifications?
 func cmdLiveSession(appName: String) {
     let pid = resolveApp(appName)
     let launch = workflowLaunch(pid)
+    var frames: LiveFrames?
+    defer { frames?.stop() }
     DispatchQueue.global().asyncAfter(deadline: .now() + 300) { exit(0) }
     while let line = readLine() {
         autoreleasepool {
@@ -158,6 +160,20 @@ func cmdLiveSession(appName: String) {
                   let argv = request["args"], let op = argv.first, resolveAppPid(appName) == pid,
                   workflowLaunch(pid) == launch else {
                 errorExit("invalid live command or application instance changed")
+            }
+            if op == "frames", let liveNotifications, argv.count == 2,
+               let fps = Int(argv[1]), (1...30).contains(fps) {
+                let id = liveNotifications.windowID
+                if frames == nil {
+                    let capture = LiveFrames(wake: liveNotifications)
+                    do { try capture.start(pid: pid, id: id, fps: fps) }
+                    catch { errorExit(error.localizedDescription) }
+                    frames = capture
+                }
+                guard let frames else { errorExit("window capture unavailable") }
+                jsonOutput(frames.report())
+                fflush(stdout)
+                return
             }
             if op == "wake", argv.count == 2, let ms = Int(argv[1]), (1...1000).contains(ms),
                let liveNotifications {
@@ -857,7 +873,7 @@ func cmdSee(appName _: String) {
         if let liveNotifications {
             guard CFEqual(liveNotifications.window, window.ax) else { workflowFailure("live window changed") }
         } else {
-            liveNotifications = LiveNotifications(pid: pid, window: window.ax)
+            liveNotifications = LiveNotifications(pid: pid, window: window.ax, id: window.id)
         }
     }
     let depth = workflowInteger("--depth", defaultValue: 20)

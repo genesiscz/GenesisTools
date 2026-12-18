@@ -10,7 +10,10 @@ final class LiveNotifications: @unchecked Sendable {
     private let observer: AXObserver?
     let window: AXUIElement
 
-    init(pid: pid_t, window: AXUIElement) {
+    let windowID: CGWindowID
+
+    init(pid: pid_t, window: AXUIElement, id: CGWindowID) {
+        windowID = id
         self.window = window
         var source: AXObserver?
         let status = AXObserverCreate(pid, { _, _, _, context in

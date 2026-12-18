@@ -186,6 +186,71 @@ test("live race refuses competing outcomes and cancellation stops after the disp
     f.live.close();
 });
 
+test("live frame history is opt-in and OCR uses the same cache for repeated fresh reads", async () => {
+    const plain = liveFixture();
+    await expect(plain.live.run([{ op: "wait", expect: { ocr: "Ready" } }])).rejects.toThrow("Enable perception");
+    expect(plain.calls).toHaveLength(0);
+    plain.live.close();
+    const f = fixture();
+    const source = { x: 20, y: 20, width: 80, height: 20 };
+    const crop = { x: 0, y: 0, width: 800, height: 600 };
+    const capture = {
+        id: crypto.randomUUID(),
+        pid: 7,
+        windowID: 10,
+        launch: 123,
+        created: Date.now() / 1000,
+        bounds: f.snapshot.window,
+        pixelHash: "a".repeat(64),
+        pngHash: "b".repeat(64),
+        regions: [{ id: "v0", source }],
+        transform: { sourceWidth: 800, sourceHeight: 600, processedWidth: 800, processedHeight: 600, crop },
+    };
+    const bridge = new LiveBridge("Fixture", {
+        async request({ input }) {
+            const args = z.array(z.string()).parse(input.args);
+            if (args[0] === "frames") {
+                expect(args[1]).toBe("5");
+                return {
+                    ok: true,
+                    frames: [{ sequence: 1, captured: 1, width: 400, height: 300, changed: [[0, 0, 400, 300]] }],
+                };
+            }
+            const state = await f.native.run({ args });
+            return {
+                ...state,
+                perception: {
+                    capture,
+                    method: "vision-ocr",
+                    expiresInSeconds: 30,
+                    regions: [
+                        {
+                            id: "v0",
+                            text: "Ready",
+                            confidence: 0.99,
+                            source,
+                            screen: { x: -490, y: 110, width: 40, height: 10 },
+                        },
+                    ],
+                },
+            };
+        },
+        close() {},
+    });
+    const live = new ComputerUse({ liveFactory: () => bridge }).live({
+        app: "Fixture",
+        perception: "ocr",
+        frame_rate: 5,
+    });
+    expect((await live.race([{ ocr: "Ready" }])).index).toBe(0);
+    await live.observe();
+    const caches = f.calls.map((args) => args[args.indexOf("--perception-reuse") + 1]);
+    expect(f.calls.every((args) => args.includes("--perception-reuse"))).toBe(true);
+    expect(caches[0]).toBe(caches[1]);
+    expect(live.frames[0].changed).toEqual([[0, 0, 400, 300]]);
+    live.close();
+});
+
 test("timed scroll extends the default timeout but preserves an explicit timeout", async () => {
     for (const explicit of [undefined, 4000]) {
         const f = fixture();

@@ -7,6 +7,8 @@ import type { ComputerElement, ComputerState, ComputerUse } from "./session";
 export const liveOptions = z
     .object({
         app: appSchema,
+        frame_rate: z.number().int().min(1).max(30).optional(),
+        perception: z.literal("ocr").optional(),
         window_id: z.number().int().positive().optional(),
         timeout_ms: z.number().int().min(1).max(120000).default(10000),
     })
@@ -17,7 +19,7 @@ const selector = z
     .object({ identifier: name.optional(), label: name.optional(), role: name.optional() })
     .strict()
     .refine((s) => s.identifier !== undefined || s.label !== undefined, "Name the exact label or identifier");
-const condition = z
+const axCondition = z
     .object({
         target: selector,
         value: z.union([z.string().max(500), z.number(), z.boolean()]).optional(),
@@ -26,10 +28,24 @@ const condition = z
         expanded: z.boolean().optional(),
     })
     .strict();
+const visualText = z.string().min(1).max(499);
+const condition = z.union([axCondition, z.object({ ocr: visualText }).strict()]);
+const framesSchema = z
+    .array(
+        z.object({
+            sequence: z.number().int().positive(),
+            captured: z.number().finite(),
+            width: z.number().positive(),
+            height: z.number().positive(),
+            changed: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])),
+        })
+    )
+    .max(4);
 const action = { target: selector, expect: condition };
 const stepSchema = z.discriminatedUnion("op", [
     z.object({ op: z.literal("wait"), expect: condition }).strict(),
     z.object({ op: z.literal("click"), ...action }).strict(),
+    z.object({ op: z.literal("click_ocr"), text: visualText, expect: condition }).strict(),
     z.object({ op: z.literal("focus"), ...action }).strict(),
     z.object({ op: z.literal("set"), ...action, value: z.string().max(16000) }).strict(),
     z.object({ op: z.literal("paste"), ...action, text: z.string().max(16000) }).strict(),
@@ -51,7 +67,7 @@ const batch = z.array(stepSchema).min(1).max(50);
 export type LiveStep = z.input<typeof stepSchema>;
 type Condition = z.infer<typeof condition>;
 
-function unique(state: ComputerState, target: Condition["target"]) {
+function unique(state: ComputerState, target: z.infer<typeof selector>) {
     const matches = state.elements.filter(
         (row) =>
             row.visible !== false &&
@@ -65,7 +81,18 @@ function unique(state: ComputerState, target: Condition["target"]) {
     return matches[0];
 }
 
+function region(state: ComputerState, text: string) {
+    const matches = state.visual?.regions.filter((row) => row.text === text) ?? [];
+    if (matches.length > 1) {
+        throw new Error("Ambiguous OCR target");
+    }
+    return matches[0];
+}
+
 function holds(state: ComputerState, expected: Condition) {
+    if ("ocr" in expected) {
+        return region(state, expected.ocr) !== undefined;
+    }
     const row = unique(state, expected.target);
     return (
         row !== undefined &&
@@ -82,6 +109,17 @@ export class LiveSession {
     private windowId?: number;
     private pid?: number;
     private disposed = false;
+    private history: z.output<typeof framesSchema> = [];
+
+    get frames() {
+        return structuredClone(this.history);
+    }
+
+    private checkVision(conditions: Condition[]) {
+        if (!this.options.perception && conditions.some((c) => "ocr" in c)) {
+            throw new Error("Enable perception: ocr before requesting visual evidence");
+        }
+    }
     constructor(
         private readonly options: z.output<typeof liveOptions>,
         private readonly computer: ComputerUse,
@@ -107,16 +145,32 @@ export class LiveSession {
     }
 
     private async read(budget: OperationBudget) {
-        return this.accept(
+        const state = this.accept(
             await this.computer.get_app_state({
                 app: this.options.app,
                 window_id: this.windowId,
-                image: false,
+                image: this.options.perception === "ocr",
+                perception: this.options.perception,
                 element_limit: 4000,
                 signal: budget.signal,
                 timeout_ms: budget.remaining(),
             })
         );
+        if (this.options.perception && !state.visual) {
+            throw new Error("OCR evidence unavailable");
+        }
+        if (this.options.frame_rate) {
+            const report = await this.bridge.run({
+                args: ["frames", String(this.options.frame_rate)],
+                signal: budget.signal,
+                timeoutMs: budget.remaining(),
+            });
+            if (!report.ok) {
+                throw new Error(report.error ?? "Window capture failed");
+            }
+            this.history = framesSchema.parse(report.frames);
+        }
+        return state;
     }
 
     private async exclusive<T>(run: (budget: OperationBudget) => Promise<T>, signal?: AbortSignal) {
@@ -144,6 +198,9 @@ export class LiveSession {
     }
 
     private async wait(state: ComputerState, conditions: Condition[], budget: OperationBudget) {
+        if (!state.visual && conditions.some((c) => "ocr" in c)) {
+            state = await this.read(budget);
+        }
         for (;;) {
             const matches = conditions.flatMap((c, index) => (holds(state, c) ? [index] : []));
             if (matches.length > 1) {
@@ -167,10 +224,15 @@ export class LiveSession {
 
     race(conditions: Condition[], signal?: AbortSignal) {
         const choices = z.array(condition).min(1).max(16).parse(conditions);
+        this.checkVision(choices);
         return this.exclusive(async (budget) => this.wait(await this.read(budget), choices, budget), signal);
     }
 
-    private dispatch(step: Exclude<LiveStep, { op: "wait" }>, row: ComputerElement, budget: OperationBudget) {
+    private dispatch(
+        step: Exclude<LiveStep, { op: "wait" | "click_ocr" }>,
+        row: ComputerElement,
+        budget: OperationBudget
+    ) {
         const target = {
             app: this.options.app,
             element_ref: row.ref,
@@ -198,6 +260,9 @@ export class LiveSession {
 
     async run(steps: LiveStep[], signal?: AbortSignal) {
         const plan = batch.parse(steps);
+        this.checkVision(
+            plan.flatMap((step) => (step.op === "click_ocr" ? [step.expect, { ocr: step.text }] : [step.expect]))
+        );
         return this.exclusive(async (budget) => {
             let completed = 0;
             let effect: "none" | "dispatched" | "unknown" | "not_started" = "none";
@@ -205,7 +270,30 @@ export class LiveSession {
                 let state = await this.read(budget);
                 for (const step of plan) {
                     effect = "none";
-                    if (step.op !== "wait") {
+                    if (step.op === "click_ocr") {
+                        if (!state.visual) {
+                            state = await this.read(budget);
+                        }
+                        const match = region(state, step.text);
+                        if (!match) {
+                            throw new Error("Missing OCR target");
+                        }
+                        budget.take("action");
+                        effect = "unknown";
+                        const result = await this.computer.click({
+                            app: this.options.app,
+                            window_id: this.windowId,
+                            ...(match.element_ref ? { element_ref: match.element_ref } : { region_ref: match.ref }),
+                            background: true,
+                            signal: budget.signal,
+                            timeout_ms: budget.remaining(),
+                        });
+                        effect = result.action.effect;
+                        if (!result.ok || !result.state) {
+                            throw new Error(result.error ?? "Visual action refresh unavailable");
+                        }
+                        state = this.accept(result.state);
+                    } else if (step.op !== "wait") {
                         const row = unique(state, step.target);
                         if (!row?.enabled) {
                             throw new Error("Missing or disabled live target");
