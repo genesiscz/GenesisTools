@@ -41,6 +41,8 @@ import {
 } from "../native-protocol";
 import { type AxResult, runAxAsync } from "../runner";
 import { diffSnapshots, type SnapshotDiff } from "../snapshot-diff";
+import { LiveSession, liveOptions } from "./live";
+import { LiveBridge } from "./live-bridge";
 import { NativeMenuSession } from "./menu";
 import { type ComputerArgs, type ComputerCall, type ComputerMethod, computerSchemas } from "./schemas";
 
@@ -100,6 +102,11 @@ export interface ComputerElement {
     childrenUnreadable?: string;
     enabled: boolean;
     focused: boolean;
+    focusKnown?: boolean;
+    visible?: boolean;
+    modal?: boolean;
+    selected?: boolean;
+    expanded?: boolean;
     actions: Array<{
         raw: string;
         name: string;
@@ -226,6 +233,11 @@ function projectRow({
         value: typeof row.AXValue === "string" ? row.AXValue.slice(0, textLimit) : row.AXValue,
         enabled: ![false, 0, "0", "false"].includes(row.AXEnabled ?? ""),
         focused: trueValue(row.AXFocused),
+        focusKnown: row.AXFocused !== undefined,
+        visible: row.visible === false || row.drawn === false ? false : undefined,
+        modal: row.visible !== false && (row.role === "AXSheet" || trueValue(row.AXModal)),
+        selected: row.AXSelected === undefined ? undefined : trueValue(row.AXSelected),
+        expanded: row.AXExpanded === undefined ? undefined : trueValue(row.AXExpanded),
         actions: (row.actions ?? []).map((raw) => ({ raw, name: normalizeAction(raw) })),
         bounds: [row.x, row.y, row.width, row.height].every((value) => typeof value === "number")
             ? { x: Number(row.x), y: Number(row.y), width: Number(row.width), height: Number(row.height) }
@@ -406,6 +418,25 @@ export class ComputerUse {
     readonly target = "mac";
     private readonly native: NativeBridge;
     private readonly menus: NativeMenuSession;
+    private readonly liveSessions = new Map<string, LiveSession>();
+    private readonly liveFactory?: (app: string) => LiveBridge;
+    private readonly artifactDirectory?: string;
+
+    live(input: z.input<typeof liveOptions>) {
+        const options = liveOptions.parse(input);
+        if (this.liveSessions.has(options.app) || this.liveSessions.size >= 8) {
+            throw new Error("Close the existing live session before opening another");
+        }
+        const bridge = this.liveFactory?.(options.app) ?? new LiveBridge(options.app);
+        const child = new ComputerUse({
+            native: bridge,
+            evaluate: this.evaluate,
+            artifactDirectory: this.artifactDirectory,
+        });
+        const session = new LiveSession(options, child, bridge, () => this.liveSessions.delete(options.app));
+        this.liveSessions.set(options.app, session);
+        return session;
+    }
     private readonly records = new Map<string, AppRecord>();
     private readonly artifacts: TemporaryArtifacts;
     /** One OCR reuse cache per app, kept apart from screenshots so their rotation cannot evict it. */
@@ -418,12 +449,15 @@ export class ComputerUse {
     constructor(
         options: {
             native?: NativeBridge;
+            liveFactory?: (app: string) => LiveBridge;
             timeoutMs?: number;
             artifactDirectory?: string;
             evaluate?: Evaluator;
         } = {}
     ) {
         this.native = options.native ?? { run: runAxAsync };
+        this.liveFactory = options.liveFactory;
+        this.artifactDirectory = options.artifactDirectory;
         this.evaluate =
             options.evaluate ??
             (async (call) => (await import("@genesiscz/utils/ai/evaluation/service")).evaluateRequest(call));
@@ -2007,6 +2041,11 @@ export class ComputerUse {
         const { options } = parseCall("close_session", input);
         if (this.busy) {
             throw new ComputerUseError("BUSY", "Wait for the current operation before closing its session.");
+        }
+        for (const [app, session] of this.liveSessions) {
+            if (!options.app || app === options.app) {
+                session.close();
+            }
         }
         this.menus.close(options.app);
         if (options.app) {

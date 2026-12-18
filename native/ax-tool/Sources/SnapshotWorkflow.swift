@@ -135,6 +135,7 @@ private func onscreenWindowBounds(_ id: CGWindowID, pid: pid_t) -> CGRect? {
 
 private var workflowInput: WorkflowArguments?
 private var liveArguments: [String]?
+private var liveNotifications: LiveNotifications?
 
 /// Reuse the CLI parser, snapshot verification, modal checks and dispatch. A refusal that
 /// exits the CLI also ends this connection. The owner never replays the failed request.
@@ -154,11 +155,20 @@ func cmdLiveSession(appName: String) {
             resetLiveInputGates()
             guard line.utf8.count <= 65536,
                   let request = try? JSONDecoder().decode([String: [String]].self, from: Data(line.utf8)),
-                  let argv = request["args"], let op = argv.first, ["see", "act"].contains(op),
-                  let parsed = try? WorkflowArguments(Array(argv.dropFirst()), command: op),
-                  parsed.values["--app"] == appName, resolveAppPid(appName) == pid,
+                  let argv = request["args"], let op = argv.first, resolveAppPid(appName) == pid,
                   workflowLaunch(pid) == launch else {
                 errorExit("invalid live command or application instance changed")
+            }
+            if op == "wake", argv.count == 2, let ms = Int(argv[1]), (1...1000).contains(ms),
+               let liveNotifications {
+                jsonOutput(["ok": true, "sequence": liveNotifications.wait(milliseconds: ms)])
+                fflush(stdout)
+                return
+            }
+            guard ["see", "act"].contains(op),
+                  let parsed = try? WorkflowArguments(Array(argv.dropFirst()), command: op),
+                  parsed.values["--app"] == appName, op == "see" || (liveNotifications != nil && parsed.values["--snapshot"] != nil) else {
+                errorExit("observe the live application before acting")
             }
             liveArguments = Array(argv.dropFirst())
             if op == "see" { cmdSee(appName: appName) }
@@ -662,6 +672,9 @@ private struct SettleExpectation {
 private func workflowSettle(_ window: AXUIElement, depth: Int, scope: String,
                             awaiting: SettleExpectation? = nil) throws -> ObservedTreeData {
     var previous = try observedTree(window, depth: depth, scope: scope)
+    // The live runner checks a concrete predicate on this first read and waits
+    // for notifications if it fails. Preserve the menu-specific settling contract.
+    if liveArguments != nil, awaiting == nil { return previous }
     let deadline = Date().addingTimeInterval(awaiting?.timeout ?? 1)
     while Date() < deadline {
         Thread.sleep(forTimeInterval: 0.05)
@@ -839,6 +852,13 @@ func cmdSee(appName _: String) {
             workflowFailure("--window-index outside current window list")
         }
         window = workflowWindow(windows[index], pid: pid)
+    }
+    if liveArguments != nil {
+        if let liveNotifications {
+            guard CFEqual(liveNotifications.window, window.ax) else { workflowFailure("live window changed") }
+        } else {
+            liveNotifications = LiveNotifications(pid: pid, window: window.ax)
+        }
     }
     let depth = workflowInteger("--depth", defaultValue: 20)
     let scope = workflowArgument("--scope") ?? "window"
@@ -1177,6 +1197,9 @@ func cmdAct(appName _: String) {
             workflowFailure(error)
         }
         window = workflowWindowByID(token.window, pid: pid)
+        if let liveNotifications, !CFEqual(liveNotifications.window, window.ax) {
+            workflowFailure("live action left its observed window")
+        }
         tree = workflowTree(window.ax, depth: token.depth, scope: token.effectiveScope)
     }
     var rawCoords = workflowArgument("--coords")
