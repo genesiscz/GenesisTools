@@ -16,6 +16,7 @@
  *   snapshot, click, fill, scroll — read a tab and act on it by label (the page agent)
  *   shots        annotated page shots from a shot book (run, list, check, rehearse); shot --mark for one
  *   snap         the whole page as one image, lazy images loaded first (shot --full: no scroll)
+ *   archive      pages saved as folders: one full image, MHTML, HTML, text and meta.json each
  *   open, restart — launch/relaunch a browser WITH the debugging flag
  *   scaffold, cheatsheet, mcp — scripting doors
  */
