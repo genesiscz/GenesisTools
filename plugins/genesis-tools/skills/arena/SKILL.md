@@ -29,6 +29,7 @@ counts the orchestrator; for an arena that already runs, add it with `track --ev
 | `<Topic>.ledger.md` | orchestrator | One row per question the seats answer differently: each seat's position, status `open`/`settled`/`decided`/`dropped`, the round that settled it. |
 | `<Topic>.master.arena.md` | orchestrator | The agreed design. |
 | `<Topic>.track.jsonl` | `arena.ts track` | Every spawn, resume, fresh start and done, with time, phase and agent id. |
+| `waits/<Topic>.<n>.json` | `arena.ts wait` | When seat n's current wait began and how it ended, so the 30-minute limit counts every call of it. |
 | `<Topic>.usage.md` | `arena.ts usage --write` | Tokens and cache breaks per seat, role and phase; cost and warm, cold and unknown resumes per seat and role; plus the orchestrator. |
 
 Put the folder where the user keeps design notes (a vault, `docs/`), not in `/tmp`: the files are
@@ -60,22 +61,42 @@ applies them for you:
    agent id the spawn returned. `usage` moves each start to the prompt row in the transcript
    nearest in time (up to 120 s either side), so a late log does not shift tokens into the wrong
    phase. A role that is not a seat (the judge) is tracked as `--seat judge --agent <id>`.
-4. **A seat that finishes before its peers keeps its own cache warm by polling.** A round needs
-   every seat's file before the next snapshot, so a fast seat would sit idle until the slowest one
-   ends, and its cache goes cold after 5 minutes. Its brief therefore tells it not to end its turn
-   but to run `arena.ts wait --seat <n> --until round=<R>` (`status=grounded` after phase 2) again
-   and again. Each call returns within 170 s (under the 180 s after which Claude Code moves a
+4. **A seat that finished its step keeps its own cache warm by polling, until its next step comes.**
+   Two gaps would let it go cold after 5 minutes: the wait for the slowest seat (a round needs every
+   seat's file before the next snapshot), and the time you need for the snapshot, the ledger and the
+   next brief (for the master, 10 minutes or more). Its brief therefore tells it not to end its turn
+   but to run `arena.ts wait --seat <n> --until round=<R> --hold` (`status=grounded` after phase 2)
+   again and again. Each call returns within 170 s (under the 180 s after which Claude Code moves a
    subagent's foreground command to the background and ends its turn), so the seat makes an API
-   call at least every 4 minutes, and each call reads the cache and keeps it alive. Exit 0 means
-   every peer is there: the seat ends its turn with its report. Exit 3 means it waits on: it runs
-   the same command again at once. Exit 4 means the seat has not set its own field yet: waiting
-   then could deadlock two seats that each wait for the other, so the script refuses, and the seat
-   finishes its step first. After 30 minutes of polling it ends its turn anyway and names
-   the seat it waited for, because that peer has likely stopped (a rate limit, an error). The cost
-   is one cache read of the seat's context per poll, about a tenth of the cold resume it saves.
-   The orchestrator then gets every seat's completion within about 3 minutes of the last one, and
-   each resume after the snapshot is warm (Martin, 2026-12-08: "every 4 minutes it should wakeup
-   until the second one is rdy").
+   call at least every 4 minutes, and each call reads the cache and keeps it alive. The exit codes:
+   - **3: run the same command again at once.** The seat waits for a peer, or it holds for you.
+   - **0: stop waiting.** With `--hold` this is the release: you logged the seat's next start
+     (`track --event resume`, which rule 3 puts right before the `SendMessage` anyway), and the
+     call returns about 13 s after that log. The message is then in front of the seat, or the seat
+     ends its turn and the message resumes it within seconds; both are warm. Without `--hold`, 0
+     means that every peer is there and the seat ends its turn (the older contract: the resume is
+     warm only when you are fast).
+   - **4: refused.** The seat has not set its own field yet. Waiting then could deadlock two seats
+     that each wait for the other, so the script refuses, and the seat finishes its step first.
+   - **5: gave up.** The seat ends its turn and names what it waited for.
+
+   **No wait can last for ever, and the script counts the time, not the seat.** Three facts hold
+   that. A seat waits only after its own field is set (exit 4), so no two seats wait for each other.
+   A newer start of the seat in the track ends its wait at once, whatever it waits for, so you can
+   always free a seat: when a peer died and you go on without it, log `resume` and send the message.
+   And the script keeps the time of the first call in `waits/<Topic>.<n>.json` and answers 5 after
+   30 minutes (`--give-up`), also when the seat calls again. Thirty minutes is the break-even: one
+   wake costs about a tenth of the seat's context, so 30 minutes of wakes cost about the one cold
+   resume they avoid.
+
+   **Your own signal changes with `--hold`.** A holding seat does not end its turn, so no completion
+   notice tells you that a round is complete. Right after you send a round's briefs, start
+   `arena.ts wait --seat main --until round=<R>` in the background. It blocks up to 45 minutes and
+   exits 0 when every seat shows the value; its exit is your signal to snapshot. A completion notice
+   from a seat now means that it gave up or stopped: read its report, then resume it (`advise`
+   first) or replace it. A notice that arrives right after you released a seat is its report of the
+   step before, not of the new one. (Martin, 2026-12-08: "every 4 minutes it should wakeup until the
+   second one is rdy"; 2026-12-19: "they stall kinda but can never like deadlock".)
 
 ## Code the seats write: one place, marked blocks, lifted without retyping
 
@@ -132,7 +153,8 @@ of its own file and stops. Log `spawn` per seat.
 On each completion: log `done`, then resume that seat at once with the grounding brief. It reads
 brief 2 and writes section 2: the design again, with what the case changed and why. It does not
 edit section 1. Section 1 against section 2 shows how much the case pulled the design, which is
-the check that the design did not overfit. When every seat is grounded, run `arena.ts snapshot
+the check that the design did not overfit. When every seat is grounded (your background
+`arena.ts wait --seat main --until status=grounded` exits 0; cache rule 4), run `arena.ts snapshot
 --round 0`.
 
 ### 3. Review rounds
@@ -144,7 +166,8 @@ peers' snapshots of the previous round, `rounds/<Topic>.<k>.r<R-1>.md`, and the 
 log (per peer: agree, disagree with evidence, adopt), rewrites section 3, and ends with its
 position on every question where the seats differ.
 
-When every seat finished round R, run `arena.ts snapshot --round R`, then update the ledger: a row
+When every seat finished round R (your background `arena.ts wait --seat main --until round=R` exits
+0), run `arena.ts snapshot --round R`, then update the ledger: a row
 is `settled` when every seat holds the same position, `open` otherwise. A row **moved** when a seat
 changed its position on it in this round to one it had not held before. The next round briefs name only the open rows.
 
@@ -226,7 +249,7 @@ sections, rounds, snapshots and sign-offs exist.
 
 ## Scripts
 
-`arena.ts` subcommands: `init`, `track`, `advise`, `snapshot`, `status`, `usage`. Tests: `bun test
+`arena.ts` subcommands: `init`, `track`, `advise`, `snapshot`, `status`, `wait`, `blocks`, `usage`. Tests: `bun test
 "${CLAUDE_PLUGIN_ROOT}/skills/arena/scripts/arena.test.ts"`. `usage` reads Claude Code transcripts
 and prices them through `tools ai sessions report <file> --provider claude --json` when `tools` is
 on PATH; it prints `n/a` for cost otherwise, and it flags a report whose output tokens differ from

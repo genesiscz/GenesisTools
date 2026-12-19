@@ -18,6 +18,7 @@ import {
     anchorStarts,
     cacheBreaks,
     codeBlocks,
+    latestStart,
     mainUsage,
     pendingPeers,
     readCalls,
@@ -25,7 +26,9 @@ import {
     readTranscript,
     seatUsage,
     signOff,
+    waitRecord,
     waitSeconds,
+    waitStep,
 } from "./arena";
 
 const SCRIPT = join(import.meta.dir, "arena.ts");
@@ -706,6 +709,144 @@ describe("waitSeconds", () => {
         expect(waitSeconds(240)).toBe(170);
         expect(waitSeconds(170)).toBe(170);
         expect(waitSeconds(30)).toBe(30);
+    });
+});
+
+describe("waitStep", () => {
+    const firstAt = "2026-01-01T00:00:00.000Z";
+    const record = { until: "round=1", firstAt, lastAt: firstAt, startAt: firstAt };
+    const look = (o: { minutes?: number; pending?: number; hold?: boolean; startAt?: string }) =>
+        waitStep({
+            record,
+            now: Date.parse(firstAt) + (o.minutes ?? 1) * 60_000,
+            startAt: o.startAt ?? firstAt,
+            pending: o.pending ?? 0,
+            hold: o.hold ?? false,
+            giveUpSeconds: 1800,
+        });
+
+    test("without --hold a seat waits for its peers only", () => {
+        expect(look({ pending: 1 })).toBe("waiting");
+        expect(look({ pending: 0 })).toBe("ready");
+    });
+
+    test("with --hold it stays after its peers, until the orchestrator logs its next start", () => {
+        expect(look({ pending: 1, hold: true })).toBe("waiting");
+        expect(look({ pending: 0, hold: true })).toBe("holding");
+        expect(look({ pending: 0, hold: true, startAt: "2026-01-01T00:05:00.000Z" })).toBe("released");
+    });
+
+    test("the limit ends a wait and a hold; a release wins over the limit and over a slow peer", () => {
+        expect(look({ pending: 1, minutes: 29 })).toBe("waiting");
+        expect(look({ pending: 1, minutes: 30 })).toBe("gave-up");
+        expect(look({ pending: 0, hold: true, minutes: 31 })).toBe("gave-up");
+        expect(look({ pending: 0, minutes: 31 })).toBe("ready");
+        expect(look({ pending: 1, minutes: 31, startAt: "2026-01-01T00:31:00.000Z" })).toBe("released");
+    });
+});
+
+describe("waitRecord", () => {
+    const now = Date.parse("2026-01-01T00:20:00.000Z");
+    const at = "2026-01-01T00:20:00.000Z";
+    const prev = {
+        until: "round=1",
+        firstAt: "2026-01-01T00:00:00.000Z",
+        lastAt: "2026-01-01T00:18:00.000Z",
+        startAt: "s0",
+    };
+
+    test("the same wait keeps its first time, so the limit counts every call", () => {
+        expect(waitRecord(prev, { until: "round=1", now, startAt: "s1" })).toBe(prev);
+    });
+
+    test("another target, an ended wait, or a record no call touched for 10 minutes starts a new wait", () => {
+        const fresh = { until: "round=2", firstAt: at, lastAt: at, startAt: "s1" };
+
+        expect(waitRecord(undefined, { until: "round=2", now, startAt: "s1" })).toEqual(fresh);
+        expect(waitRecord(prev, { until: "round=2", now, startAt: "s1" })).toEqual(fresh);
+        expect(waitRecord({ ...prev, ended: "released" }, { until: "round=1", now, startAt: "s1" }).firstAt).toBe(at);
+        expect(
+            waitRecord({ ...prev, lastAt: "2026-01-01T00:09:00.000Z" }, { until: "round=1", now, startAt: "s1" })
+                .firstAt
+        ).toBe(at);
+    });
+});
+
+describe("cli wait", () => {
+    const setField = (file: string, key: string, value: string) =>
+        writeFileSync(file, readFileSync(file, "utf8").replace(new RegExp(`^${key}: .*$`, "m"), `${key}: ${value}`));
+    const arena = () => {
+        const dir = scratch();
+        const base = ["--dir", dir, "--topic", "T"];
+
+        expect(cli("init", ...base, "--seats", "a,b").code).toBe(0);
+
+        return {
+            dir,
+            base,
+            seat: (n: number) => join(dir, `T.${n}.arena.md`),
+            wait: (seat: string, ...extra: string[]) =>
+                cli("wait", ...base, "--seat", seat, "--until", "round=1", "--max", "1", ...extra),
+        };
+    };
+
+    test("a seat is refused before its own field is set, waits for a peer, and is ready when the peer is there", () => {
+        const a = arena();
+
+        expect(a.wait("1").code).toBe(4);
+        setField(a.seat(1), "round", "1");
+        const waiting = a.wait("1");
+        expect(waiting.code).toBe(3);
+        expect(waiting.out).toContain("waiting: seat 2 has round: 0");
+        setField(a.seat(2), "round", "1");
+        const ready = a.wait("1");
+        expect(ready.code).toBe(0);
+        expect(ready.out).toContain("ready: every other seat shows round=1");
+    });
+
+    test("with --hold a seat stays until the orchestrator logs its next start, and only its own start releases it", () => {
+        const a = arena();
+
+        setField(a.seat(1), "round", "1");
+        setField(a.seat(2), "round", "1");
+        const holding = a.wait("1", "--hold");
+        expect(holding.code).toBe(3);
+        expect(holding.out).toContain("holding: every seat shows round=1");
+        expect(latestStart(readTrack(join(a.dir, "T.track.jsonl")), 1)).toBe("");
+        expect(cli("track", ...a.base, "--event", "resume", "--seat", "1", "--phase", "round2").code).toBe(0);
+        const released = a.wait("1", "--hold", "--grace", "0.01");
+        expect(released.code).toBe(0);
+        expect(released.out).toContain("released:");
+        expect(a.wait("2", "--hold").code).toBe(3);
+    });
+
+    test("the limit counts every call of one wait, and a seat that calls again after it is told again", () => {
+        const a = arena();
+
+        setField(a.seat(1), "round", "1");
+        expect(a.wait("1").code).toBe(3);
+        const file = join(a.dir, "waits", "T.1.json");
+        const record = JSON.parse(readFileSync(file, "utf8"));
+        writeFileSync(file, JSON.stringify({ ...record, firstAt: new Date(Date.now() - 31 * 60_000).toISOString() }));
+        const gaveUp = a.wait("1");
+        expect(gaveUp.code).toBe(5);
+        expect(gaveUp.out).toContain("gave up after 31");
+        expect(gaveUp.out).toContain("seat 2 has round: 0");
+        expect(a.wait("1").code).toBe(5);
+    });
+
+    test("the orchestrator waits as --seat main for every seat, and cannot hold", () => {
+        const a = arena();
+
+        setField(a.seat(1), "round", "1");
+        const waiting = a.wait("main");
+        expect(waiting.code).toBe(3);
+        expect(waiting.out).toContain("seat 2 has round: 0");
+        setField(a.seat(2), "round", "1");
+        const ready = a.wait("main");
+        expect(ready.code).toBe(0);
+        expect(ready.out).toContain("ready: every seat shows round=1");
+        expect(a.wait("main", "--hold").code).toBe(2);
     });
 });
 

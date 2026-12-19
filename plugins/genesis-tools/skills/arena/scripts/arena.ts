@@ -11,7 +11,7 @@
  *   arena.ts advise   --dir <d> --topic <T> --seat <n> [--warm-seconds 240] [--fresh-start 66000]
  *   arena.ts snapshot --dir <d> --topic <T> --round <R> [--force]
  *   arena.ts status   --dir <d> --topic <T>
- *   arena.ts wait     --dir <d> --topic <T> --seat <n> --until <field>=<value> [--max 170]
+ *   arena.ts wait     --dir <d> --topic <T> --seat <n|main> --until <field>=<value> [--hold] [--max 170] [--give-up 1800]
  *   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds 240]
  *   arena.ts blocks   --dir <d> --topic <T> --seat <n> [--round <R> | --file <path>] [--json]
  *
@@ -24,7 +24,8 @@
  * limited to the arena's time window) and, when `tools` is on PATH, prices them with
  * `tools ai sessions report`; a report whose output tokens differ from this script's own count is flagged.
  *
- * Exit codes: 0 ok · 1 a lookup failed (no seat, no transcript, a frozen snapshot) · 2 usage.
+ * Exit codes: 0 ok · 1 a lookup failed (no seat, no transcript, a frozen snapshot) · 2 usage. `wait` adds
+ * 3 not yet, run it again · 4 refused, the seat's own field is not set · 5 gave up, the seat ends its turn.
  */
 
 import {
@@ -97,6 +98,17 @@ const CACHE_TTL_SECONDS = 300;
 /** Under the 180 s after which Claude Code moves a subagent's foreground command to the background. */
 const WAIT_MAX_SECONDS = 170;
 const WAIT_STEP_MS = 5000;
+/**
+ * A seat stops waiting after this long. One wake costs about a tenth of the seat's context, so 30 minutes of
+ * wakes cost about the one cold resume the wait exists to avoid; past that, waiting loses.
+ */
+const WAIT_GIVE_UP_SECONDS = 1800;
+/** A wait record that no call touched for this long belongs to a run that stopped; the next call starts a new wait. */
+const WAIT_STALE_SECONDS = 600;
+/** The orchestrator logs a seat's next start right before it sends the message; the message gets this long to arrive. */
+const RELEASE_GRACE_SECONDS = 8;
+/** The orchestrator's own wait runs in the background, so one call may block this long. */
+const MAIN_WAIT_MAX_SECONDS = 2700;
 const ANCHOR_MS = 120_000;
 const MAIN = "main";
 const ARENA = "arena";
@@ -112,7 +124,7 @@ const USAGE = `usage:
   arena.ts advise   --dir <d> --topic <T> --seat <n> [--warm-seconds ${WARM_SECONDS}] [--fresh-start 66000]
   arena.ts snapshot --dir <d> --topic <T> --round <R> [--force]
   arena.ts status   --dir <d> --topic <T>
-  arena.ts wait     --dir <d> --topic <T> --seat <n> --until <field>=<value> [--max ${WAIT_MAX_SECONDS}]
+  arena.ts wait     --dir <d> --topic <T> --seat <n|main> --until <field>=<value> [--hold] [--max ${WAIT_MAX_SECONDS}] [--give-up ${WAIT_GIVE_UP_SECONDS}] [--grace ${RELEASE_GRACE_SECONDS}]
   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds ${WARM_SECONDS}]
   arena.ts blocks   --dir <d> --topic <T> --seat <n> [--round <R> | --file <path>] [--json]
 `;
@@ -123,7 +135,7 @@ function fail(message: string, code = 2): never {
 }
 
 /** Flags that take no operand; every other flag needs one. */
-const BOOLEAN_FLAGS = new Set(["json", "write", "record", "force"]);
+const BOOLEAN_FLAGS = new Set(["json", "write", "record", "force", "hold"]);
 
 function parseArgs(argv: string[]): { command: string; flags: Map<string, string> } {
     const [command = "", ...rest] = argv;
@@ -219,6 +231,7 @@ function paths(dir: string, topic: string) {
         code: (n: number) => join(dir, "code", `seat-${n}`),
         final: (n: number) => join(dir, "code", `seat-${n}`, "final.ts"),
         codeSnapshot: (n: number, round: number) => join(dir, "rounds", `${topic}.${n}.r${round}.final.ts`),
+        wait: (n: number) => join(dir, "waits", `${topic}.${n}.json`),
     };
 }
 
@@ -983,15 +996,156 @@ export function pendingPeers(opts: { files: Map<number, string>; seat: number; k
     return pending;
 }
 
-/** One `wait` call blocks at most WAIT_MAX_SECONDS, whatever --max asks, so it stays a foreground command. */
+/** One `wait` call of a seat blocks at most WAIT_MAX_SECONDS, whatever --max asks, so it stays a foreground command. */
 export function waitSeconds(requested: number): number {
     return Math.min(requested, WAIT_MAX_SECONDS);
+}
+
+type WaitEnd = "ready" | "released";
+export type WaitStep = WaitEnd | "gave-up" | "waiting" | "holding";
+
+/** What a seat's wait keeps between its calls (`waits/<T>.<n>.json`), so the limit counts all of them. */
+export interface WaitRecord {
+    until: string;
+    /** When the first call of this wait began; the give-up limit counts from here. */
+    firstAt: string;
+    /** When the last call ended; a record that no call touched for WAIT_STALE_SECONDS belongs to a stopped run. */
+    lastAt: string;
+    /** The seat's latest start in the track when the wait began; a newer one is the orchestrator's release. */
+    startAt: string;
+    ended?: WaitEnd;
+}
+
+/** The time of the seat's latest start (spawn, resume, fresh) in the track, or "" when it has none. */
+export function latestStart(events: TrackEvent[], seat: SeatKey): string {
+    let latest = "";
+
+    for (const e of events) {
+        if (e.seat === seat && START_EVENTS.includes(e.event) && e.ts > latest) {
+            latest = e.ts;
+        }
+    }
+
+    return latest;
+}
+
+/** The record this call works with: the stored one while the same wait goes on, else a new one that starts now. */
+export function waitRecord(
+    prev: WaitRecord | undefined,
+    opts: { until: string; now: number; startAt: string }
+): WaitRecord {
+    if (
+        prev &&
+        prev.until === opts.until &&
+        !prev.ended &&
+        opts.now - Date.parse(prev.lastAt) <= WAIT_STALE_SECONDS * 1000
+    ) {
+        return prev;
+    }
+
+    const at = new Date(opts.now).toISOString();
+
+    return { until: opts.until, firstAt: at, lastAt: at, startAt: opts.startAt };
+}
+
+/**
+ * What one look at the arena means for a waiting seat. A newer start of the seat in the track is the
+ * orchestrator's word and wins over everything, so the orchestrator can end any wait. The limit ends the rest:
+ * a peer that stopped, or an orchestrator that never comes. Two seats cannot wait for each other, because a
+ * seat waits only after its own field is set (exit 4 before that).
+ */
+export function waitStep(opts: {
+    record: WaitRecord;
+    now: number;
+    startAt: string;
+    pending: number;
+    hold: boolean;
+    giveUpSeconds: number;
+}): WaitStep {
+    if (opts.startAt > opts.record.startAt) {
+        return "released";
+    }
+
+    if (opts.pending === 0 && !opts.hold) {
+        return "ready";
+    }
+
+    if (opts.now - Date.parse(opts.record.firstAt) >= opts.giveUpSeconds * 1000) {
+        return "gave-up";
+    }
+
+    return opts.pending > 0 ? "waiting" : "holding";
+}
+
+function readWaitRecord(file: string): WaitRecord | undefined {
+    if (!existsSync(file)) {
+        return undefined;
+    }
+
+    let data: unknown;
+
+    try {
+        data = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+        return undefined;
+    }
+
+    if (
+        !isRecord(data) ||
+        typeof data.until !== "string" ||
+        typeof data.startAt !== "string" ||
+        typeof data.firstAt !== "string" ||
+        typeof data.lastAt !== "string" ||
+        Number.isNaN(Date.parse(data.firstAt)) ||
+        Number.isNaN(Date.parse(data.lastAt))
+    ) {
+        return undefined;
+    }
+
+    const ended = data.ended === "ready" || data.ended === "released" ? data.ended : undefined;
+
+    return { until: data.until, firstAt: data.firstAt, lastAt: data.lastAt, startAt: data.startAt, ended };
+}
+
+function writeWaitRecord(file: string, record: WaitRecord): void {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify(record)}\n`);
+}
+
+function pendingList(pending: { seat: number; has: string | undefined }[], key: string): string {
+    return pending.map((s) => `seat ${s.seat} has ${key}: ${s.has ?? "(none)"}`).join(", ");
+}
+
+/** The orchestrator's own wait: it ends when every seat shows the value, and its exit is the orchestrator's signal. */
+async function waitAsMain(opts: {
+    files: Map<number, string>;
+    key: string;
+    value: string;
+    until: string;
+    maxSeconds: number;
+}): Promise<void> {
+    const all = { files: opts.files, seat: -1, key: opts.key, value: opts.value };
+    const deadline = Date.now() + opts.maxSeconds * 1000;
+    let pending = pendingPeers(all);
+
+    while (pending.length > 0 && Date.now() < deadline) {
+        await Bun.sleep(Math.min(WAIT_STEP_MS, Math.max(0, deadline - Date.now())));
+        pending = pendingPeers(all);
+    }
+
+    if (pending.length === 0) {
+        process.stdout.write(`ready: every seat shows ${opts.until}\n`);
+        return;
+    }
+
+    process.stdout.write(`waiting: ${pendingList(pending, opts.key)}. Run the same command again now.\n`);
+    process.exit(3);
 }
 
 async function cmdWait(flags: Map<string, string>): Promise<void> {
     const dir = need(flags, "dir");
     const topic = need(flags, "topic");
-    const seat = Number(need(flags, "seat"));
+    const seatArg = need(flags, "seat");
     const until = need(flags, "until");
     const eq = until.indexOf("=");
 
@@ -999,11 +1153,28 @@ async function cmdWait(flags: Map<string, string>): Promise<void> {
         fail("--until must be <field>=<value>, e.g. round=1 or status=grounded");
     }
 
-    const maxSeconds = waitSeconds(positiveNumber(flags, "max", WAIT_MAX_SECONDS));
     const p = paths(dir, topic);
     const seats = seatNumbers(readTrack(p.track));
     const files = new Map(seats.map((n) => [n, p.seat(n)] as [number, string]));
-    const opts = { files, seat, key: until.slice(0, eq), value: until.slice(eq + 1) };
+    const key = until.slice(0, eq);
+    const value = until.slice(eq + 1);
+    const hold = flags.has("hold");
+
+    if (seatArg === MAIN) {
+        if (hold) {
+            fail("--hold is for a seat: the orchestrator's own wait ends when every seat shows the value");
+        }
+
+        const maxSeconds = positiveNumber(flags, "max", MAIN_WAIT_MAX_SECONDS);
+        await waitAsMain({ files, key, value, until, maxSeconds });
+        return;
+    }
+
+    const seat = Number(seatArg);
+    const maxSeconds = waitSeconds(positiveNumber(flags, "max", WAIT_MAX_SECONDS));
+    const giveUpSeconds = positiveNumber(flags, "give-up", WAIT_GIVE_UP_SECONDS);
+    const graceSeconds = positiveNumber(flags, "grace", RELEASE_GRACE_SECONDS);
+    const opts = { files, seat, key, value };
     const self = pendingPeers({ ...opts, files: new Map([[0, p.seat(seat)]]), seat: -1 });
 
     if (self.length > 0) {
@@ -1014,20 +1185,57 @@ async function cmdWait(flags: Map<string, string>): Promise<void> {
     }
 
     const deadline = Date.now() + maxSeconds * 1000;
-    let pending = pendingPeers(opts);
+    const look = () => ({ pending: pendingPeers(opts), startAt: latestStart(readTrack(p.track), seat) });
+    let seen = look();
+    const stored = readWaitRecord(p.wait(seat));
+    const record = waitRecord(stored, { until, now: Date.now(), startAt: seen.startAt });
 
-    while (pending.length > 0 && Date.now() < deadline) {
-        await Bun.sleep(Math.min(WAIT_STEP_MS, Math.max(0, deadline - Date.now())));
-        pending = pendingPeers(opts);
+    if (record !== stored) {
+        writeWaitRecord(p.wait(seat), record);
     }
 
-    if (pending.length === 0) {
+    const stepNow = () =>
+        waitStep({ record, now: Date.now(), startAt: seen.startAt, pending: seen.pending.length, hold, giveUpSeconds });
+    let step = stepNow();
+
+    while ((step === "waiting" || step === "holding") && Date.now() < deadline) {
+        await Bun.sleep(Math.min(WAIT_STEP_MS, Math.max(0, deadline - Date.now())));
+        seen = look();
+        step = stepNow();
+    }
+
+    const ended = step === "ready" || step === "released" ? step : undefined;
+    writeWaitRecord(p.wait(seat), { ...record, lastAt: new Date().toISOString(), ended });
+
+    if (step === "ready") {
         process.stdout.write(`ready: every other seat shows ${until}\n`);
         return;
     }
 
-    const list = pending.map((s) => `seat ${s.seat} has ${opts.key}: ${s.has ?? "(none)"}`).join(", ");
-    process.stdout.write(`waiting: ${list}. Run the same command again now.\n`);
+    if (step === "released") {
+        await Bun.sleep(graceSeconds * 1000);
+        process.stdout.write(
+            "released: the orchestrator logged your next step. If its message is in front of you, do that step now. If not, end your turn with your report: the message resumes you.\n"
+        );
+        return;
+    }
+
+    const spent = `${((Date.now() - Date.parse(record.firstAt)) / 60_000).toFixed(1)} of ${Math.round(giveUpSeconds / 60)} min`;
+
+    if (step === "gave-up") {
+        const missing =
+            seen.pending.length > 0 ? pendingList(seen.pending, key) : "no next step came from the orchestrator";
+        process.stdout.write(
+            `gave up after ${spent}: ${missing}. Do not run this command again. End your turn now with your report, and name what you waited for.\n`
+        );
+        process.exit(5);
+    }
+
+    const state =
+        step === "waiting"
+            ? `waiting: ${pendingList(seen.pending, key)}`
+            : `holding: every seat shows ${until}, and the orchestrator prepares your next step`;
+    process.stdout.write(`${state} (${spent}). Run the same command again now.\n`);
     process.exit(3);
 }
 

@@ -34,12 +34,14 @@ the real output.
 > design in `final.ts` with each block between `// @arena-block <name> -> <repo path>` and `// @arena-end`.
 > In the seat file, show signatures and cite full blocks as `code/seat-<n>/final.ts#<name>`; do not paste them.
 >
-> If you finish before the other seats, do not end your turn. Set the field below in your own
-> frontmatter first (the command refuses with exit 4 until you do), then run
-> `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until status=grounded` and run it again
-> each time it exits 3. It returns within 170 s, so your context stays in the prompt cache while
-> you wait. When it exits 0, end your turn with your report. After 30 minutes of waiting, end your
-> turn anyway and name the seat you waited for.
+> When your step is done, do not end your turn. Set `status: grounded` in your own frontmatter first (the
+> command refuses with exit 4 until you do), then run
+> `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until status=grounded --hold` and run it
+> again each time it exits 3. Each call returns within 170 s, so your context stays in the prompt
+> cache while the other seats finish and while the orchestrator prepares your next step. That step
+> arrives as a message: when you see it, stop waiting and do it. When the command exits 0 or 5, do
+> what its line says; with no new message in front of you, that is to end your turn with your
+> report. Do not count the time yourself: the command gives up for you after 30 minutes.
 
 ## Phase 3: review round R (resume, or fresh when `advise` says so)
 
@@ -63,12 +65,14 @@ the real output.
 > design in `final.ts` with each block between `// @arena-block <name> -> <repo path>` and `// @arena-end`.
 > In the seat file, show signatures and cite full blocks as `code/seat-<n>/final.ts#<name>`; do not paste them.
 >
-> If you finish before the other seats, do not end your turn. Set the field below in your own
-> frontmatter first (the command refuses with exit 4 until you do), then run
-> `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until round=<R>` and run it again
-> each time it exits 3. It returns within 170 s, so your context stays in the prompt cache while
-> you wait. When it exits 0, end your turn with your report. After 30 minutes of waiting, end your
-> turn anyway and name the seat you waited for.
+> When your step is done, do not end your turn. Set `round: <R>` in your own frontmatter first (the
+> command refuses with exit 4 until you do), then run
+> `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until round=<R> --hold` and run it
+> again each time it exits 3. Each call returns within 170 s, so your context stays in the prompt
+> cache while the other seats finish and while the orchestrator prepares your next step. That step
+> arrives as a message: when you see it, stop waiting and do it. When the command exits 0 or 5, do
+> what its line says; with no new message in front of you, that is to end your turn with your
+> report. Do not count the time yourself: the command gives up for you after 30 minutes.
 
 ## Fresh seat (replaces a cold resume)
 
