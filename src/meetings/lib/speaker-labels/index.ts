@@ -101,12 +101,17 @@ export function mergeLineLabels(
         .sort(([a], [b]) => a - b)
         .map(([, labels]) => {
             const guarded = attributionMode === "guarded";
+            // A voice group's guess never overrides a name another labeler gives the line; it may replace a guess.
+            const namedElsewhere = labels.some(
+                (label) => label.labeler !== "voice" && label.person && !label.reviewOnly
+            );
             const matched = labels.find(
                 (label) =>
                     label.labeler === "voice" &&
                     label.reason === "named" &&
                     label.person &&
-                    (!guarded || !label.reviewOnly)
+                    (!guarded || !label.reviewOnly) &&
+                    (label.voiceGroup === undefined || !namedElsewhere)
             );
             if (
                 matched &&

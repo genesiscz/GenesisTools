@@ -75,6 +75,15 @@ export function labeledItems(options: {
     // The lines a range covers: a binary search over the lines by start, then its own label.
     const coveredLines = (item: Extract<NewItem, { kind: "speaker-range" }>) =>
         spans.startingBetween(item.fromSec, item.toSec).filter(({ entry }) => entry.speaker === item.label);
+    const people = [...record.participants, ...meeting.participants].map((person) => person.name);
+    // A source label that names a participant, with no other range or label item over its line, is the line's name.
+    const open = [...options.found, ...record.items].filter(
+        (item): item is Extract<NewItem, { kind: "speaker-range" | "label" }> =>
+            (item.kind === "speaker-range" || item.kind === "label") && item.status !== "rejected"
+    );
+    const sourceNames = (speaker: string, at: number) =>
+        people.some((name) => sameName(name, speaker)) &&
+        !open.some((item) => item.label === speaker && item.fromSec <= at && item.toSec >= at);
 
     for (const label of [...options.labels].sort((a, b) => a.index - b.index)) {
         const entry = meeting.transcript[label.index];
@@ -152,6 +161,11 @@ export function labeledItems(options: {
         }
 
         if (!label.person) {
+            continue;
+        }
+
+        // A voice group's guess fills only a line nothing names: never a line its source label names.
+        if (label.voiceGroup !== undefined && sourceNames(entry.speaker, at)) {
             continue;
         }
 

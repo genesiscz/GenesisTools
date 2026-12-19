@@ -717,6 +717,36 @@ describe("seat labeler", () => {
         expect(mergeLineLabels(new Map([["seat", [named, owned]]]))).toEqual([owned]);
         const veto: LineLabel = { ...owned, person: undefined, reason: "not-the-seat-person", score: 0.2 };
         expect(mergeLineLabels(new Map([["seat", [owned, veto]]]))).toEqual([veto]);
+        // A voice name of the line itself wins over the seat; a voice group's guess never does.
+        const voice: LineLabel = { ...named, labeler: "voice" };
+        expect(
+            mergeLineLabels(
+                new Map([
+                    ["seat", [owned]],
+                    ["voice", [voice]],
+                ])
+            )
+        ).toEqual([voice]);
+        const guess: LineLabel = { ...voice, reviewOnly: true, band: "check", voiceGroup: "g1" };
+        expect(
+            mergeLineLabels(
+                new Map([
+                    ["seat", [owned]],
+                    ["voice", [guess]],
+                ])
+            )
+        ).toEqual([owned]);
+        expect(mergeLineLabels(new Map([["voice", [guess]]]))).toEqual([guess]);
+        // A seat's own guess is no name: the group's guess may take its place.
+        const seatGuess: LineLabel = { ...owned, reason: "seat-shared", reviewOnly: true };
+        expect(
+            mergeLineLabels(
+                new Map([
+                    ["seat", [seatGuess]],
+                    ["voice", [guess]],
+                ])
+            )
+        ).toEqual([guess]);
     });
 
     test("no stranger question for a line 95 % on the microphone of the only room person, or for a filler", () => {

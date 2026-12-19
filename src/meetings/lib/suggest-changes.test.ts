@@ -226,6 +226,87 @@ test("R3 planning on frozen input preserves old range edits, choices and departu
     expect(replay.fresh).toEqual([]);
 });
 
+test("a voice group's guess never takes a line whose source label already names a person", () => {
+    const now = "2026-11-01T09:00:00Z";
+    const record = meetingRecordSchema.parse({
+        id: "group-guess",
+        title: "Planning",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [{ name: "Alice Example" }, { name: "Bob Example" }],
+        items: [],
+    });
+    const meeting: SourceMeeting = {
+        title: "Planning",
+        sourceMeetingId: "group-guess",
+        start: now,
+        participants: [],
+        speakers: [],
+        folders: [],
+        transcript: [
+            { speaker: "Alice Example", startSec: 0, text: "We ship the release on Friday morning." },
+            { speaker: "Speaker 2", startSec: 10, text: "Then I test the release on Thursday." },
+        ],
+    };
+    const guess = (index: number) => ({
+        index,
+        labeler: "voice" as const,
+        seat: "call" as const,
+        reason: "named" as const,
+        person: "Bob Example",
+        score: 0.7,
+        reviewOnly: true,
+        band: "check" as const,
+        voiceGroup: "g1",
+    });
+    const changes = planSuggestions({
+        record,
+        meeting,
+        now,
+        rules: ["speakers"],
+        dictionary: { abbrExpansion: "every", entries: [] },
+        sourceWords: [],
+        labels: [guess(0), guess(1)],
+    });
+    const ranges = changes.fresh.filter((item) => item.kind === "speaker-range");
+    expect(ranges.map((item) => [item.evidence?.transcriptLine, item.speaker, item.evidence?.voiceGroup])).toEqual([
+        [1, "Bob Example", "g1"],
+    ]);
+    // A source name that another range already doubts is no name: the guess may take the line.
+    const doubted = meetingRecordSchema.parse({
+        ...record,
+        items: [
+            {
+                id: "i1",
+                kind: "speaker-range",
+                status: "suggested",
+                label: "Alice Example",
+                fromSec: 0,
+                toSec: 5,
+                confidence: 0.4,
+                candidates: ["Bob Example"],
+                rules: [],
+                suggestedAt: now,
+            },
+        ],
+    });
+    const contested = planSuggestions({
+        record: doubted,
+        meeting,
+        now,
+        rules: ["speakers"],
+        dictionary: { abbrExpansion: "every", entries: [] },
+        sourceWords: [],
+        labels: [guess(0), guess(1)],
+    });
+    expect(
+        contested.fresh.flatMap((item) =>
+            item.kind === "speaker-range" && item.evidence?.voiceGroup ? [item.evidence.transcriptLine] : []
+        )
+    ).toEqual([0, 1]);
+});
+
 describe("callers read line eligibility when it is given", () => {
     const at = "2026-11-01T09:00:00Z";
     const meeting: SourceMeeting = {

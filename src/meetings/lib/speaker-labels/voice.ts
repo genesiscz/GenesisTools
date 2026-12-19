@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
+import { logger } from "@genesiscz/utils/logger";
 import { measureCpuBusyPercent, readPerformanceCores } from "@genesiscz/utils/macos/host-stats";
 import {
     type MeetingsConfig,
@@ -560,6 +561,16 @@ export function voiceLabeler(options: {
                     : undefined;
             const grouping = options.groups && Object.keys((guess ?? prediction).store.people).length > 0;
             if (!Object.keys(store.people).length && !context.certain?.size && !grouping) {
+                if (options.groups) {
+                    logger.debug(
+                        {
+                            meeting: options.opened.record.id,
+                            guessLibrary: options.guessLibrary?.library.samples.length,
+                            guessPeople: guess ? Object.keys(guess.store.people).length : undefined,
+                        },
+                        "voice group naming: no prints for the people of the meeting"
+                    );
+                }
                 return [];
             }
             const collect =
@@ -676,7 +687,28 @@ export function voiceLabeler(options: {
                 }
             }
             const scored = receipt ? new Map(lines.map((line) => [line.index, line])) : undefined;
-            return nameByVoice({ ...inputs, certain }).map((label) => {
+            const named = nameByVoice({ ...inputs, certain });
+            if (options.groups) {
+                logger.debug(
+                    {
+                        meeting: options.opened.record.id,
+                        grouping,
+                        model: store.model,
+                        people: Object.keys(store.people).length,
+                        guessPeople: guess ? Object.keys(guess.store.people).length : undefined,
+                        guessModel: guess?.store.model,
+                        groupVoices: options.groups.voices.size,
+                        groupModels: [...new Set([...options.groups.voices.values()].map((voice) => voice.model))],
+                        lines: lines.length,
+                        groupedLines: lines.filter((line) => line.group !== undefined).length,
+                        labels: named.length,
+                        groupLabels: named.filter((label) => label.voiceGroup !== undefined).length,
+                    },
+                    "voice group naming"
+                );
+            }
+
+            return named.map((label) => {
                 const support = supports.get(label.index);
                 const result = vetoes.get(label.index) ?? (support ? { ...label, voiceSupport: support } : label);
                 const line = scored?.get(result.index);
