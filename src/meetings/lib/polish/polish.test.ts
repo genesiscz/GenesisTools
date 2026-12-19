@@ -1081,6 +1081,29 @@ describe("authorless document", () => {
         expect(current.markdown).toContain("(question i4, [warehouse");
     });
 
+    test("optional screen spelling checks link to corrected positions without inserting unconfirmed words", () => {
+        const source = {
+            ...input,
+            transcript: {
+                ...input.transcript,
+                entries: [
+                    { speaker: "Speaker 1", startSec: 1, sourceIndex: 5, text: "The queue is ready." },
+                    { speaker: "Speaker 1", startSec: 2, sourceIndex: 7, text: "The second queue is ready." },
+                ],
+            },
+        };
+        const clean = buildAutomaticPolished(source);
+        const review = buildAutomaticPolished({ ...source, screenSpellingLines: [7, 7, 1, 23] });
+        expect(review.claims).toEqual(clean.claims);
+        expect(review.status).toBe(clean.status);
+        expect(clean.markdown).not.toContain("Screen spelling");
+        const note = review.markdown.split("\n").find((line) => line.includes("Screen spelling"));
+        expect(note).toContain("warehouse-v1#L2@00:02");
+        expect(note?.match(/#transcript-line-/gu)).toHaveLength(1);
+        expect(note).not.toContain("L1@");
+        expect(buildAutomaticPolished({ ...source, screenSpellingLines: [1] }).markdown).toBe(clean.markdown);
+    });
+
     test("a retraction in the same source turn blocks the positive claim, even with no owner", () => {
         for (const text of [
             "I will send the draft. I changed my mind and will not send it.",
