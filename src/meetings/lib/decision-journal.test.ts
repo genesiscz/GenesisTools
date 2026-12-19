@@ -5358,6 +5358,77 @@ describe("relayed answers: the user confirms what an agent relayed (D443)", () =
         });
     }
 
+    async function relayQuestions() {
+        const fx = await fixture([question("i1"), question("i2", { heard: "Bob" }), question("i3", { heard: "Carl" })]);
+        for (const id of ["i1", "i2", "i3"]) {
+            await fx.journal.apply({
+                meeting: fx.meeting.id,
+                action: { kind: "answer", question: id, answer: "ADA" },
+                actor: relayer,
+                reason: 'In chat: "ADA"',
+            });
+        }
+        return fx;
+    }
+
+    test("a pasted period is harmless and a bad reference stops the entire request before any effect", async () => {
+        const fx = await relayQuestions();
+        const { journal } = requestJournal();
+        const door = personDoor(journal);
+        const invalid = await confirmRun(fx, ["Q1", "Q99."], door, journal);
+        expect(invalid.instructions?.text).toContain('"Q99"');
+        expect(invalid.instructions?.stop).toBe(true);
+        expect(door.posted).toHaveLength(0);
+        const valid = await confirmRun(fx, ["Q1,", "Q2;", "Q3:", "Q3."], door, journal);
+        expect(valid.skipped).toEqual([]);
+        expect(door.posted[0]?.rows).toHaveLength(3);
+    });
+
+    test("a list recovers each accepted row and asks only for what the person has never seen", async () => {
+        const fx = await relayQuestions();
+        const { journal } = requestJournal();
+        const door = personDoor(journal);
+        for (const ref of ["Q1", "Q2"]) {
+            const single = await confirmRun(fx, [ref], door, journal);
+            await journal.settle(single.request!, "done", null, {
+                via: "app-window",
+                method: "click",
+                picked: journal.get(single.request!)!.request.rows!.map((row) => row.id),
+            });
+        }
+        const partial = await confirmRun(fx, ["Q1", "Q2", "Q3"], door, journal);
+        expect(partial.adopted.flatMap((row) => row.items)).toEqual(["Q1", "Q2"]);
+        expect(door.posted[2]?.rows?.map((row) => row.title)).toEqual(["Q3 · ADA"]);
+        await journal.settle(partial.request!, "done", null, {
+            via: "app-window",
+            method: "click",
+            picked: [door.posted[2]!.rows![0]!.id],
+        });
+        for (let i = 0; i < 2; i++) {
+            const result = await confirmRun(fx, ["Q3", "Q2", "Q1"], door, journal);
+            expect(result.adopted.flatMap((row) => row.items).sort()).toEqual(["Q1", "Q2", "Q3"]);
+            expect(result.skipped).toEqual([]);
+        }
+        expect(door.posted).toHaveLength(3);
+        expect(fx.journal.read(fx.meeting.id).filter((e) => e.actor.kind === "request")).toHaveLength(3);
+        await fx.journal.revert({ meeting: fx.meeting.id, token: partial.adopted[0]!.token, actor: person });
+        const undo = await confirmRun(fx, ["Q1"], door, journal);
+        expect(undo.adopted).toEqual([]);
+        expect(fx.item("i1")?.decision?.actor?.kind).toBe("agent");
+        expect(door.posted).toHaveLength(3);
+    });
+
+    test("checking off a notification in the generic waiting list never grants permission to use a voice", async () => {
+        const { fx, family } = await relayedRange();
+        const { journal } = requestJournal();
+        const door = personDoor(journal);
+        await confirmRun(fx, ["i7"], door, journal);
+        await journal.settle(family, "done", null, { via: "request-list", method: "click" });
+        const result = await confirmRun(fx, ["i7"], door, journal);
+        expect(result.adopted).toEqual([]);
+        expect(fx.item("i7")?.decision?.actor?.kind).toBe("agent");
+    });
+
     test("one window lists each agent decision with its quote and Play; the ticked ones become the user's, in one entry each", async () => {
         const fx = await fixture([
             question("i3", { decides: ["i1"] }),

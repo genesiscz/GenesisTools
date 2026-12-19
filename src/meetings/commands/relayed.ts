@@ -8,6 +8,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { shellWord } from "@genesiscz/utils/shell/quote";
+import { callerActor } from "../lib/decision-journal";
 import { confirmRelayed, type RelayedResult, relayedGroups } from "../lib/relayed";
 import { withMeetingsClient } from "../lib/service/client";
 import { TOOL } from "../lib/shared";
@@ -102,6 +103,10 @@ export function printRelayed(result: RelayedResult, options: { json?: boolean; l
     }
 
     if (instructions) {
-        outputAgentInstructions(instructions);
+        if (callerActor().kind === "agent") {
+            outputAgentInstructions(instructions);
+        } else {
+            out.println(instructions.text);
+        }
     }
 }
