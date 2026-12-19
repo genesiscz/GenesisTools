@@ -2446,6 +2446,34 @@ describe("enum refusals print a command that runs", () => {
  * table entry, would silently fall back to loading every tree: the old 320 ms, with nothing to see.
  */
 describe("MEETINGS_REGISTRARS", () => {
+    test("help for a missing command fails, while root and alias help stay available", async () => {
+        const base = new Storage("meetings-help-fixture").getBaseDir();
+        const help = async (...args: string[]) => {
+            const child = Bun.spawn(
+                [process.execPath, "--no-env-file", join(moduleDir(import.meta), "..", "index.ts"), ...args],
+                {
+                    env: { ...process.env, HOME: base, GENESIS_TOOLS_HOME: base, TMPDIR: base },
+                    stdout: "pipe",
+                    stderr: "pipe",
+                }
+            );
+            const [status, stdout, stderr] = await Promise.all([
+                child.exited,
+                new Response(child.stdout).text(),
+                new Response(child.stderr).text(),
+            ]);
+            return { status, stdout, stderr };
+        };
+        const missing = await help("-v", "nosuchcommand", "--help");
+        expect(missing.status).toBe(1);
+        expect(missing.stderr).toContain("unknown command 'nosuchcommand'");
+        expect(await help("--help")).toMatchObject({ status: 0, stdout: expect.stringContaining("Usage: meetings") });
+        expect(await help("ls", "-h")).toMatchObject({
+            status: 0,
+            stdout: expect.stringContaining("Usage: meetings list"),
+        });
+    }, 20000);
+
     test("every entry names exactly the commands its registrar adds", async () => {
         for (const entry of MEETINGS_REGISTRARS) {
             const program = new Command();
