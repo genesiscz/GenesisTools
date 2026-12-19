@@ -297,6 +297,72 @@ describe("optional review policy", () => {
         expect(selectReviewQuestions(requests, meeting.items, { context }).questions).toHaveLength(3);
     });
 
+    test("the review ceiling cannot force a spare, unlinked long passage into the listening queue", async () => {
+        const { reviewPolicies } = await import("./engine/review/registry");
+        const { modes } = await import("./engine/modes");
+        const transcript = [
+            "The first appendix is ready.",
+            "The colors on this slide are dark.",
+            "I will check it.",
+        ].map((text, index) => ({
+            text,
+            startSec: index * 5,
+            endSec: index * 5 + 4,
+            speaker: "Host channel",
+        }));
+        const { meeting } = await fixture([
+            speaker("i1", 0, "Alice Example", { toSec: 5, evidence: { reviewOnly: true, endSec: 9 } }),
+            speaker("i2", 10, "Alice Example", { evidence: { reviewOnly: true, endSec: 14 } }),
+        ]);
+        const heard = new Map(
+            transcript.map((line, index) => [
+                index,
+                {
+                    index,
+                    fromSec: line.startSec,
+                    toSec: line.endSec,
+                    kind: "single" as const,
+                    side: "call" as const,
+                    verified: true,
+                    samples: 48000,
+                    seconds: 20,
+                    share: 0.6,
+                    digest: "c".repeat(64),
+                    group: "e".repeat(64),
+                },
+            ])
+        );
+        const context = {
+            listenBelow: 0.6,
+            transcript,
+            points: [],
+            materialReview: true,
+            recording: { record: meeting, heard },
+        };
+        const run = (mode: typeof modes.automatic.parts.review) => {
+            const asks: number[] = [];
+            const report = reviewPolicies.create(mode).schedule({
+                taken: meeting.items,
+                context,
+                voiceQuestions: [candidate("i1", 0, { toSec: 9 }), candidate("i2", 10)],
+                candidates: [],
+                budget: 10,
+                words: () => [],
+                ask: (q) => {
+                    asks.push(q.fromSec);
+                    return true;
+                },
+            });
+            return { asks, report };
+        };
+        const before = structuredClone(meeting.items);
+        expect(run("consequential").asks).toHaveLength(2);
+        const result = run(modes.automatic.parts.review);
+        expect(result.asks).toEqual([10]);
+        expect(result.report?.deferred).toEqual([{ reason: "low-consequence", targetIds: ["i1"] }]);
+        expect(meeting.items).toEqual(before);
+    });
+
     test("three voices at 300 different times have three representatives and only the answered clip can be confirmed", async () => {
         const { MeetingEngine } = await import("./engine/MeetingEngine");
         const { applySuggestionChanges } = await import("./suggest");
