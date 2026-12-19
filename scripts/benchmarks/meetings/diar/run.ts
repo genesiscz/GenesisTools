@@ -4,7 +4,7 @@
  *
  *   bun scripts/benchmarks/meetings/diar/run.ts prepare --corpus ami-sdm|own --split test|dev [--limit n]
  *   bun scripts/benchmarks/meetings/diar/run.ts diarize --corpus ami-sdm|own --split test|dev --diarizer <id>
- *       [--limit n] [--jobs 2] [--resume]
+ *       [--limit n] [--jobs 2] [--resume] [--max-voices n --label <hypothesis name>]
  *   bun scripts/benchmarks/meetings/diar/run.ts score --corpus ami-sdm --split test --hypothesis <diarizer or tool>
  *       --out <report.json> [--collar 0] [--skip-overlap]
  *   bun scripts/benchmarks/meetings/diar/run.ts lines --hypothesis <diarizer or tool> --out <report.json>
@@ -12,7 +12,8 @@
  * `diarize` runs one child process per item (`diarize-one`), `--jobs` at a time, so each item's wall time and peak
  * memory are its own. A refusal or a failure is written as an item with `failed`, and `score` counts it as all
  * missed. `--bench <dir>` moves BENCH (needed when GENESIS_TOOLS_HOME is a scratch copy, as `prepare --corpus own`
- * requires).
+ * requires). `--max-voices` gives every item that roster bound (only the `global` diarizer reads it); `--label` names
+ * the hypothesis folder, so a bounded run does not replace the plain one.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,6 +53,8 @@ const { values: args } = parseArgs({
         out: { type: "string" },
         collar: { type: "string", default: "0" },
         "skip-overlap": { type: "boolean", default: false },
+        "max-voices": { type: "string" },
+        label: { type: "string" },
     },
 });
 
@@ -99,6 +102,10 @@ function required(name: "diarizer" | "hypothesis" | "out" | "item"): string {
     return value;
 }
 
+function bounds(): { maxVoices: number } | undefined {
+    return args["max-voices"] === undefined ? undefined : { maxVoices: Number(args["max-voices"]) };
+}
+
 function commit(): string {
     const git = (argv: string[]) =>
         Bun.spawnSync(["git", ...argv], { stderr: "pipe" })
@@ -143,7 +150,7 @@ async function diarizeOne(): Promise<void> {
         throw new Error(`No prepared item ${args.item} in ${corpus.id} ${split()}`);
     }
 
-    const dir = hypothesisDir({ tool: id, corpus: corpus.id, split: split() });
+    const dir = hypothesisDir({ tool: args.label ?? id, corpus: corpus.id, split: split() });
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const started = performance.now();
     const sha256 = await sha256FileAsync(item.audio);
@@ -158,7 +165,7 @@ async function diarizeOne(): Promise<void> {
         segmentation: SEGMENTATION_MODEL.file,
         wespeaker: weSpeakerFile(),
     };
-    const result = await detectTurns(id, { pcm, models, lines: [], timeoutMs: TIMEOUT_MS });
+    const result = await detectTurns(id, { pcm, models, lines: [], bounds: bounds(), timeoutMs: TIMEOUT_MS });
     const detected = performance.now();
     const turns: SpeakerTurn[] =
         "turns" in result
@@ -190,7 +197,7 @@ async function diarizeOne(): Promise<void> {
 async function diarize(): Promise<void> {
     const corpus = corpusOf(args.corpus);
     const id = diarizerId();
-    const dir = hypothesisDir({ tool: id, corpus: corpus.id, split: split() });
+    const dir = hypothesisDir({ tool: args.label ?? id, corpus: corpus.id, split: split() });
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const items = (await corpus.items(split())).slice(0, limit());
     const head = commit();
@@ -217,6 +224,8 @@ async function diarize(): Promise<void> {
                     item.id,
                     "--bench",
                     benchRoot(),
+                    ...(args.label ? ["--label", args.label] : []),
+                    ...(args["max-voices"] ? ["--max-voices", args["max-voices"]] : []),
                 ],
                 { stdout: "inherit", stderr: "inherit", signal: AbortSignal.timeout(TIMEOUT_MS + 300_000) }
             );
@@ -259,6 +268,7 @@ async function diarize(): Promise<void> {
         wallMs: Math.round(performance.now() - started),
         settings: {
             diarizer: id,
+            ...bounds(),
             timeoutMs: TIMEOUT_MS,
             jobs,
             segmentation: SEGMENTATION_MODEL.file.split("/").at(-1),
