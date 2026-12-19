@@ -498,6 +498,13 @@ describe("speaker answers and their project voice prints", () => {
             expect(view({ ...next, id: fx.meeting.id })?.view.library.samples).toHaveLength(0);
             expect(view({ ...next, voiceRootMeeting: fx.meeting.id })?.view.library.samples).toHaveLength(0);
             expect(view({ ...next, project: undefined })).toBeUndefined();
+            // The second tier, for guesses only, takes a sample refused only for the project or the date, and never
+            // a sample of the same recording.
+            expect(view(next)?.guess).toBeUndefined();
+            expect(view({ ...next, project: "different" })?.guess?.eligible).toBe(1);
+            expect(view({ ...next, start: "2026-11-08T17:00:00Z" })?.guess?.eligible).toBe(1);
+            expect(view({ ...next, id: fx.meeting.id })?.guess).toBeUndefined();
+            expect(view({ ...next, voiceRootMeeting: fx.meeting.id })?.guess).toBeUndefined();
             const { captureSuggestionRevision } = await import("./engine/input/snapshot");
             const guard = captureSuggestionRevision({ store: fx.store, record: next, profileHistory: true });
             const other = captureSuggestionRevision({

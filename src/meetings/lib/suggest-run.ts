@@ -598,11 +598,11 @@ async function readSuggestInputs(
             };
         }
         const enabled = config.global.speakerLabels.voice.enabled;
-        const profiles = options.learning
-            ? await options.engine.knowledge(options.learning)
-            : enabled
-              ? RecordingProfiles.read(store, record, options.engine.mode.parts.learn)
-              : undefined;
+        const read =
+            !options.learning && enabled
+                ? RecordingProfiles.read(store, record, options.engine.mode.parts.learn)
+                : undefined;
+        const profiles = options.learning ? await options.engine.knowledge(options.learning) : read;
         const settings = profiles
             ? {
                   ...config.global.speakerLabels,
@@ -629,6 +629,7 @@ async function readSuggestInputs(
             eligible: profiles?.view.library.samples.length ?? 0,
             excluded: profiles?.excluded.length ?? 0,
             excludedBy: profiles?.exclusions,
+            ...(read?.guess ? { guess: { eligible: read.guess.eligible, excludedBy: read.guess.exclusions } } : {}),
             cleanWindows: inputs.hearings.filter((row) => row.cleanWindow).length,
             voiceLabels: inputs.labels.filter((row) => row.labeler === "voice").length,
         };

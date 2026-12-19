@@ -67,6 +67,8 @@ export interface RecordingReport {
         excluded: number;
         /** Library samples left out, by reason (`RecordingProfiles` names why a proof is missing). */
         excludedBy?: Record<string, number>;
+        /** The second tier: samples that may support a guess only, and why the rest stay out of it. */
+        guess?: { eligible: number; excludedBy: Record<string, number> };
         cleanWindows: number;
         voiceLabels: number;
     };

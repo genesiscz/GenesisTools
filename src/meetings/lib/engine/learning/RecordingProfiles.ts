@@ -61,6 +61,7 @@ export class RecordingProfiles {
             ]),
         ].map((name) => meetingVoiceOwner(record, name));
         const proofs: LearningProof[] = [];
+        const guessProofs: LearningProof[] = [];
         const checkedAt = new Date().toISOString();
         const refusal = proofRefusal(store, record);
         const refusals = new Map<SampleId, ProofRefusal>();
@@ -68,9 +69,13 @@ export class RecordingProfiles {
             const why = refusal(sample);
             if (why) {
                 refusals.set(sample.id, why);
+            }
+
+            if (why && !GUESS_ONLY.has(why)) {
                 continue;
             }
-            proofs.push({
+
+            (why ? guessProofs : proofs).push({
                 id: sample.id,
                 checkedAt,
                 digest: learningMaterialDigest(sample, view.library.model),
@@ -79,17 +84,20 @@ export class RecordingProfiles {
             });
         }
         // Revalidate the actor, active receipt, exact after-image, vetoes and model before any vector can be read.
-        return readLearningSnapshot({
-            store,
-            project,
-            meeting: record.id,
-            model: view.library.model,
-            owners,
-            policy,
-            proofs,
-            refusals,
-            scope: "project",
-        });
+        const selection = { store, project, meeting: record.id, model: view.library.model, owners, policy };
+        const strict = readLearningSnapshot({ ...selection, proofs, refusals, scope: "project" });
+        // The second tier, for guesses only: the same checks with the guess-only refusals waived, in every project.
+        const guess = guessProofs.length
+            ? readLearningSnapshot({ ...selection, proofs: [...proofs, ...guessProofs], scope: "all" })
+            : undefined;
+        return {
+            ...strict,
+            guess: guess && {
+                voiceLibrary: guess.voiceLibrary,
+                eligible: guess.view.library.samples.length,
+                exclusions: guess.exclusions,
+            },
+        };
     }
 }
 
@@ -107,6 +115,19 @@ export type ProofRefusal =
     | "later"
     | "other-project"
     | "later-and-other-project";
+
+/**
+ * A human-confirmed sample refused only for these may support a guess (never an applied name, never learning): it
+ * was confirmed after the scored meeting started, it belongs to another project, or its item was confirmed before the
+ * clean-window key existed. A sample of the scored recording, an unconfirmed or contradicted item, and a sample the
+ * strict validator refuses (mixed, disputed, unproven, without its receipt) stay out.
+ */
+const GUESS_ONLY: ReadonlySet<ProofRefusal> = new Set([
+    "later",
+    "other-project",
+    "later-and-other-project",
+    "clean-window-absent",
+]);
 
 /** The strict proof of a library sample for one meeting: the human confirmed its line in a clean window of an
  * earlier meeting of the same project. A second copy of this recording is never its own reference. */
