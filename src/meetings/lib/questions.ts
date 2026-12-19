@@ -16,6 +16,7 @@ import { citesPoint, keyWords, type SummaryPoint } from "@genesiscz/utils/transc
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import type { MutedCallLines } from "./call-mutes";
+import { actionMentions } from "./engine/review/ActionMentions";
 import { needsCommitmentReview } from "./polish/commitments";
 import type { LineSpeakers } from "./speaker-evidence";
 import { needsSpeakerReview, speakerScoresOf } from "./speaker-scores";
@@ -56,6 +57,7 @@ export interface QuestionContext {
     listenBelow: number;
     /** The opt-in policy preserves short uncertainty that can change a decision or its owner. */
     materialReview?: boolean;
+    actionMentions?: ReadonlySet<number>;
     /** A long uncertain stretch is eligible for the same queue, even if its individual lines are short. */
     stretchTargets?: ReadonlySet<string>;
     /** Internal, opt-in observation index. No voice vector or identity travels with a group. */
@@ -154,12 +156,11 @@ export function rangeLines(context: QuestionContext, item: RangeItem) {
     );
 }
 
-export function commitmentAt(text: string, context: QuestionContext) {
-    if (needsCommitmentReview(text)) {
-        return true;
-    }
-    const words = new Set(keyWords(text));
-    return context.points.some((point) => point.kind === "action" && point.person && citesPoint(words, point));
+export function commitmentAt(line: { index: number; text: string }, context: QuestionContext) {
+    return (
+        needsCommitmentReview(line.text) ||
+        (context.actionMentions ?? actionMentions(context.transcript, context.points)).has(line.index)
+    );
 }
 
 /** How much the answer changes: the words at stake, decisions, cited summary points, and an action's owner. */
@@ -266,8 +267,7 @@ export function consequentialQuestion(
     if (context.materialReview && question.about === "speaker" && targets.length) {
         return targets.some(
             (item) =>
-                item.kind === "speaker-range" &&
-                rangeLines(context, item).some((line) => commitmentAt(line.text, context))
+                item.kind === "speaker-range" && rangeLines(context, item).some((line) => commitmentAt(line, context))
         );
     }
 
@@ -542,7 +542,7 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
         const text = lines.map((line) => line.text).join(" ");
         const importance = importanceOf(text);
         const material = impactOf(text, item.label, context);
-        const commitment = context.materialReview ? lines.find((line) => commitmentAt(line.text, context)) : undefined;
+        const commitment = context.materialReview ? lines.find((line) => commitmentAt(line, context)) : undefined;
         const consequential =
             commitment !== undefined || (context.materialReview && item.evidence?.labelConflict === true);
 

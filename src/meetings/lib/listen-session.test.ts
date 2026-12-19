@@ -211,6 +211,40 @@ describe("optional review policy", () => {
         expect(selectReviewQuestions(requests, meeting.items, { budget: 7, context }).questions).toHaveLength(7);
     });
 
+    test("an assigned summary action cannot turn every partial word match into another commitment", async () => {
+        const statements = [
+            "The release calendar lists the sample.",
+            "The release calendar lists the sample export.",
+            "I will check the release calendar.",
+            "Another release calendar lists the sample export.",
+            "The warehouse inventory snapshot.",
+        ];
+        const transcript = statements.map((text, i) => ({
+            speaker: "Host channel",
+            text,
+            startSec: i * 5,
+            endSec: i * 5 + 4,
+        }));
+        const { meeting } = await fixture(
+            statements.map((_, i) =>
+                speaker(`i${i + 1}`, i * 5, "Alice Example", {
+                    evidence: { transcriptLine: i, endSec: i * 5 + 4 },
+                })
+            )
+        );
+        const points = ["release calendar sample export", "warehouse inventory snapshot"].map((text) => ({
+            kind: "action" as const,
+            person: "Alice Example",
+            text,
+            keyWords: text.split(" "),
+        }));
+        const context = { listenBelow: 0.6, transcript, points, materialReview: true };
+        const requests = statements.map((_, i) => candidate(`i${i + 1}`, i * 5));
+        const result = selectReviewQuestions(requests, meeting.items, { context, budget: 0 });
+        expect(result.questions.flatMap((q) => q.decides).sort()).toEqual(["i2", "i3", "i4", "i5"]);
+        expect(result.deferred.flatMap((d) => d.targetIds)).toEqual(["i1"]);
+    });
+
     test("three voices at 300 different times have three representatives and only the answered clip can be confirmed", async () => {
         const { MeetingEngine } = await import("./engine/MeetingEngine");
         const { applySuggestionChanges } = await import("./suggest");
