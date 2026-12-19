@@ -17,7 +17,8 @@ export class CallActivity {
         protected readonly record: MeetingRecord,
         protected readonly speakers: LineSpeakers,
         hearings: readonly Hearing[],
-        captions: readonly import("../context/ScreenActivity").ScreenSpeakerCue[] = []
+        captions: readonly import("../context/ScreenActivity").ScreenSpeakerCue[] = [],
+        protected readonly alternatives: ReadonlyMap<number, Hearing> = new Map()
     ) {
         this.cues = new Map(captions.map((cue) => [cue.index, cue]));
         this.heard = new Map(hearings.map((row) => [row.index, row]));

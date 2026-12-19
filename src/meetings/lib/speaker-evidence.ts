@@ -291,7 +291,7 @@ const CHANNEL_SHARE = 0.9;
 const EVIDENCE_GAP_SEC = 120;
 
 export interface EvidenceFinding {
-    activity?: "current" | "paired" | "recurring" | "stale" | "disputed";
+    activity?: "current" | "paired" | "recurring" | "declared-input" | "possible-input" | "stale" | "disputed";
     screen?: string;
     screenConflict?: boolean;
     speaker?: string;
@@ -1526,7 +1526,9 @@ function rangesOf(evidence: EvaluatedEvidence): { items: NewItem[]; swaps: SwapS
                             ? {
                                   callActivity: finding.activity,
                                   transcriptLine: line.index,
-                                  ...(finding.activity === "stale" || finding.activity === "disputed"
+                                  ...(finding.activity === "stale" ||
+                                  finding.activity === "disputed" ||
+                                  finding.activity === "possible-input"
                                       ? { reviewOnly: true }
                                       : {}),
                               }

@@ -4,11 +4,11 @@ import { guarded } from "./guarded";
 export const automatic = defineMeetingsMode({
     extends: guarded,
     parts: {
-        channel: "measured",
+        channel: "physical",
         speech: "recording",
         diarize: "recording",
         sample: "exclusive-turn",
-        assign: "recurring",
+        assign: "declared",
         observe: "stored-ocr",
         terms: "contextual",
         review: "consequential",

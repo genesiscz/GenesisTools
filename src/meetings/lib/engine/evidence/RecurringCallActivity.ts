@@ -11,7 +11,7 @@ import { persistent } from "./RecordingSupport";
  * supplied line name during a gap in the indicator. A cluster never supplies
  * a missing name, and a continuation never becomes another anchor. */
 export class RecurringCallActivity extends CallActivity {
-    private readonly anchors = new Map<string, string>();
+    protected readonly anchors = new Map<string, string>();
 
     constructor(...args: ConstructorParameters<typeof CallActivity>) {
         super(...args);
