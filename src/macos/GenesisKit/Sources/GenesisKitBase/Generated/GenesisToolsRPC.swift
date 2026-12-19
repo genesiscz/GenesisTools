@@ -35059,6 +35059,22 @@ public struct ConfigPersonAreaNotification: Codable, Sendable {
     }
 }
 
+public struct ConfigPersonAreaRelay: Codable, Sendable {
+    public var `batchSeconds`: Double?
+    public init(`batchSeconds`: Double? = nil) {
+        self.`batchSeconds` = `batchSeconds`
+    }
+    private enum CodingKeys: String, CodingKey { case `batchSeconds` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`batchSeconds` = try box.decodeIfPresent(Double.self, forKey: .`batchSeconds`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`batchSeconds`, forKey: .`batchSeconds`)
+    }
+}
+
 public struct ConfigPersonAreaDialog: Codable, Sendable {
     public var `takesFocus`: Bool?
     public init(`takesFocus`: Bool? = nil) {
@@ -35077,20 +35093,24 @@ public struct ConfigPersonAreaDialog: Codable, Sendable {
 
 public struct ConfigPersonArea: Codable, Sendable {
     public var `notification`: ConfigPersonAreaNotification?
+    public var `relay`: ConfigPersonAreaRelay?
     public var `dialog`: ConfigPersonAreaDialog?
-    public init(`notification`: ConfigPersonAreaNotification? = nil, `dialog`: ConfigPersonAreaDialog? = nil) {
+    public init(`notification`: ConfigPersonAreaNotification? = nil, `relay`: ConfigPersonAreaRelay? = nil, `dialog`: ConfigPersonAreaDialog? = nil) {
         self.`notification` = `notification`
+        self.`relay` = `relay`
         self.`dialog` = `dialog`
     }
-    private enum CodingKeys: String, CodingKey { case `notification`; case `dialog` }
+    private enum CodingKeys: String, CodingKey { case `notification`; case `relay`; case `dialog` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`notification` = try box.decodeIfPresent(ConfigPersonAreaNotification.self, forKey: .`notification`)
+        self.`relay` = try box.decodeIfPresent(ConfigPersonAreaRelay.self, forKey: .`relay`)
         self.`dialog` = try box.decodeIfPresent(ConfigPersonAreaDialog.self, forKey: .`dialog`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encodeIfPresent(`notification`, forKey: .`notification`)
+        try box.encodeIfPresent(`relay`, forKey: .`relay`)
         try box.encodeIfPresent(`dialog`, forKey: .`dialog`)
     }
 }

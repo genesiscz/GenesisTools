@@ -5438,7 +5438,7 @@ describe("relayed answers: the user confirms what an agent relayed (D443)", () =
         items: string[],
         door: { gt: RelayedConfirmDoor },
         requests: RelayedRequests,
-        extra: { askAgain?: boolean; lines?: TranscriptEntry[] } = {}
+        extra: { askAgain?: boolean; lines?: TranscriptEntry[]; fresh?: boolean } = {}
     ) {
         return confirmRelayed({
             groups: relayedGroups(fx.meeting.id, items),
@@ -5450,6 +5450,7 @@ describe("relayed answers: the user confirms what an agent relayed (D443)", () =
             requests,
             // A fixture keeps no source: the test hands the meeting's lines in, or none.
             transcript: async () => extra.lines,
+            fresh: extra.fresh,
             ...(extra.askAgain ? { askAgain: true } : {}),
         });
     }
@@ -5620,6 +5621,9 @@ describe("relayed answers: the user confirms what an agent relayed (D443)", () =
         let clicks = 0;
         const client = {
             call: async (method: string, params: { id: string }) => {
+                if (method === "config.get") {
+                    return { relay: { batchSeconds: 0 } };
+                }
                 expect(params.id).toBe(id);
                 const view = journal.get(id)!;
                 if (method === "requests.get") {
@@ -5641,7 +5645,7 @@ describe("relayed answers: the user confirms what an agent relayed (D443)", () =
         const run = async () => {
             const command = new Command();
             registerRequestCommand(command);
-            await command.parseAsync(["request", "run", "--from-notification", "--", id], { from: "user" });
+            await command.parseAsync(["request", "run", "--", id], { from: "user" });
         };
         try {
             await run();
@@ -5654,6 +5658,82 @@ describe("relayed answers: the user confirms what an agent relayed (D443)", () =
         } finally {
             rpc.mockRestore();
         }
+    });
+
+    test("concurrent relays from one session leave one request with only the final answer per question", async () => {
+        const fx = await relayQuestions();
+        const { journal } = requestJournal();
+        const door = personDoor(journal);
+        const post = (ref: string) => confirmRun(fx, [ref], door, journal, { fresh: true });
+        await Promise.all(["Q1", "Q2", "Q3"].map(post));
+        expect(journal.pending()).toHaveLength(1);
+        const original = journal.pending()[0]!;
+        expect(original.request.rows).toHaveLength(3);
+        const before = fx.item("i1")!.decision!.token;
+        await fx.journal.apply({
+            meeting: fx.meeting.id,
+            action: { kind: "answer", question: "i1", answer: "ADO", replaces: before },
+            actor: relayer,
+        });
+        await post("Q1");
+        expect(journal.pending()).toHaveLength(1);
+        const current = journal.pending()[0]!;
+        expect(current.request.rows?.map((row) => row.title).sort()).toEqual(["Q1 · ADO", "Q2 · ADA", "Q3 · ADA"]);
+        expect(journal.get(original.id)?.state).toBe("withdrawn");
+        await journal.settle(original.id, "done", null, {
+            via: "app-window",
+            method: "click",
+            picked: original.request.rows!.map((row) => row.id),
+        });
+        expect(journal.get(original.id)?.state).toBe("withdrawn");
+        const query = await confirmRun(fx, ["Q2"], door, journal);
+        expect(query.request).toBe(current.id);
+        expect(journal.pending()).toHaveLength(1);
+        expect(fx.item("i1")?.decision?.actor).toEqual(relayer);
+    });
+
+    test("an already visible request is left alone until its answer is replaced", async () => {
+        const fx = await relayQuestions();
+        const { journal } = requestJournal();
+        const door = personDoor(journal);
+        const post = (ref: string) => confirmRun(fx, [ref], door, journal, { fresh: true });
+        const first = await post("Q1");
+        await journal.claim(first.request!, async () => {
+            await post("Q2");
+            expect(journal.pending()).toHaveLength(2);
+            const replaces = fx.item("i1")!.decision!.token;
+            await fx.journal.apply({
+                meeting: fx.meeting.id,
+                action: { kind: "answer", question: "i1", answer: "ADO", replaces },
+                actor: relayer,
+            });
+            await post("Q1");
+            expect(journal.get(first.request!)?.state).toBe("withdrawn");
+            expect(
+                journal
+                    .pending()
+                    .flatMap((view) => view.request.rows?.map((row) => row.title))
+                    .sort()
+            ).toEqual(["Q1 · ADO", "Q2 · ADA"]);
+        });
+    });
+
+    test("waiting rows from a different agent session or an old request stay separate", async () => {
+        const fx = await relayQuestions();
+        const { journal, clock } = requestJournal();
+        const door = personDoor(journal);
+        const post = (ref: string) => confirmRun(fx, [ref], door, journal, { fresh: true });
+        clock.at -= 2 * RELAYED_WINDOW_START_MS;
+        await post("Q1");
+        clock.at = Date.now();
+        await post("Q2");
+        await fx.journal.apply({
+            meeting: fx.meeting.id,
+            action: { kind: "answer", question: "i3", answer: "ADO", replaces: fx.item("i3")!.decision!.token },
+            actor: { ...relayer, session: "different" },
+        });
+        await post("Q3");
+        expect(journal.pending().map((view) => view.request.rows?.length)).toEqual([1, 1, 1]);
     });
 
     test("one window lists each agent decision with its quote and Play; the ticked ones become the user's, in one entry each", async () => {
