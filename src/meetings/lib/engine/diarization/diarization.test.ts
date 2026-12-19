@@ -292,6 +292,13 @@ describe("all voices of one recording grouped at once", () => {
         expect(voiceBounds(seats, "call")).toEqual({ maxVoices: 2 });
         expect(voiceBounds({ room: [], remote: [] }, "mic")).toBeUndefined();
         expect(voiceBounds(undefined, "call")).toBeUndefined();
+
+        // One person under two spellings, and a joined label of two seated people, add no voice to the room.
+        const same = (a: string, b: string) => [a, b].sort().join("|") === "Avery|avery@example.com";
+        const twice = { room: ["Avery", "Blake", "avery@example.com", "Avery,Blake"], remote: [] };
+        expect(voiceBounds(twice, "mic")).toEqual({ maxVoices: 5 });
+        expect(voiceBounds(twice, "mic", same)).toEqual({ maxVoices: 3 });
+        expect(voiceBounds({ room: ["Avery,Blake"], remote: [] }, "mic", same)).toEqual({ maxVoices: 2 });
     });
 
     test("a stretch without its own channel order takes the declared one only under one-sided microphone tags", async () => {

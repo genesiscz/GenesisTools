@@ -11,7 +11,12 @@ import {
     readCachedChannelEnergy,
 } from "@genesiscz/utils/meetings/energy";
 import type { SourceAudioPiece } from "@genesiscz/utils/meetings/record";
-import { type MeetingSeats, roomSeatNames } from "@genesiscz/utils/meetings/seats";
+import {
+    type MeetingSeats,
+    remoteSeatNames,
+    roomSeatNames,
+    type SameSeatPerson,
+} from "@genesiscz/utils/meetings/seats";
 import { voiceLineKeys } from "@genesiscz/utils/meetings/voice-library";
 import { profiler } from "@genesiscz/utils/profile";
 import { probeAudio } from "../../audio";
@@ -20,6 +25,7 @@ import type { Seat } from "../../sound";
 import { recordSourceAudio } from "../../source-audio";
 import { channelFor } from "../../speaker-eligibility";
 import type { SamplingEvidence } from "../../speaker-labels/voice";
+import { mergeMatcher } from "../../speaker-scores";
 import type { SuggestInputs } from "../../suggest";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
 import { windowKey } from "../learning/material";
@@ -33,9 +39,14 @@ import { type GroupVoiceRow, type Hearing, RecordingObservations, type SamplingT
 const scope = profiler.scope("meetings-parts");
 const rate = 16000;
 
-/** The people the record seats on one side, plus one spare voice. No bound when the record seats nobody there. */
-export function voiceBounds(seats: MeetingSeats | undefined, seat: Seat): VoiceBounds | undefined {
-    const people = seat === "mic" ? roomSeatNames(seats).length : new Set(seats?.remote.map((row) => row.name)).size;
+/** The people the record seats on one side, plus one spare voice. No bound when the record seats nobody there.
+ * `same` folds one person under two spellings into one voice. */
+export function voiceBounds(
+    seats: MeetingSeats | undefined,
+    seat: Seat,
+    same?: SameSeatPerson
+): VoiceBounds | undefined {
+    const people = (seat === "mic" ? roomSeatNames(seats, same) : remoteSeatNames(seats, same)).length;
     return people ? { maxVoices: people + 1 } : undefined;
 }
 
@@ -389,7 +400,7 @@ export class RecordingInputs {
                         pcm,
                         models,
                         lines: capture,
-                        bounds: voiceBounds(inputs.record.seats, seat),
+                        bounds: voiceBounds(inputs.record.seats, seat, mergeMatcher(this.request.opened.peopleMerges)),
                         timeoutMs: 240000,
                         capture: this.request.capture,
                     },

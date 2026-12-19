@@ -28,6 +28,7 @@ import { channelForSeat } from "../../../../src/meetings/lib/engine/signal/chann
 import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
 import { recordSourceAudio } from "../../../../src/meetings/lib/source-audio";
 import { sourceRefOf } from "../../../../src/meetings/lib/sources";
+import { mergeMatcher } from "../../../../src/meetings/lib/speaker-scores";
 import { collectTruth } from "../truth";
 import { benchPath, freeBytes } from "./corpus";
 import { SEVERAL, SOMEONE_ELSE } from "./ledger";
@@ -238,7 +239,7 @@ export async function roomTruth(input: {
         pieces,
         lines: room,
         sides,
-        ...voiceBounds(record.seats, "mic"),
+        ...voiceBounds(record.seats, "mic", mergeMatcher(opened.peopleMerges)),
     };
 }
 
