@@ -103,6 +103,18 @@ final class ObservedTreeBuilderTests: XCTestCase {
         return source
     }
 
+    func testExpansionCanBeVerifiedOnTheFirstObservation() throws {
+        let fake = source()
+        fake.nodes[3]?.attributes["AXExpanded"] = NSNumber(value: false)
+        let closed = try buildObservedTree(root: fake.element(1), source: fake, depth: 5, scope: "window")
+        XCTAssertNil(closed.rows[1]["AXExpanded"])
+        XCTAssertEqual(closed.rows[2]["AXExpanded"] as? String, "0")
+        fake.nodes[3]?.attributes["AXExpanded"] = NSNumber(value: true)
+        let open = try buildObservedTree(root: fake.element(1), source: fake, depth: 5, scope: "window")
+        XCTAssertEqual(open.rows[2]["AXExpanded"] as? String, "1")
+        XCTAssertNotEqual(closed.digest, open.digest)
+    }
+
     func testRowsAreIndexedInPreOrderWithTheContractFields() throws {
         let fake = source()
         let tree = try buildObservedTree(root: fake.element(1), source: fake, depth: 5, scope: "window")
