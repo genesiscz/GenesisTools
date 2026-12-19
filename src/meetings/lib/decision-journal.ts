@@ -985,14 +985,22 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 now,
                 except,
             });
-            if (
-                question.about === "speaker" &&
-                question.status === "confirmed" &&
-                question.evidence &&
-                reviewEvidenceOf(question)?.voice
-            ) {
+            const review = question.about === "speaker" ? reviewEvidenceOf(question) : undefined;
+            const correctedInput =
+                review?.inputChoices !== undefined && !review.inputChoices.includes(question.answer ?? action.answer);
+            if (question.evidence && correctedInput) {
+                // Correcting the transcript contradicts the selected physical sample.
+                question.evidence.cleanWindow = false;
+            }
+            if (question.status === "confirmed" && question.evidence && review?.voice) {
                 // A related guess is calculated by the reader. It never writes to the other ranges.
-                if (action.lookAlikes !== "leave" && !action.knownAnswer && !action.segments && !except.length) {
+                if (
+                    !correctedInput &&
+                    action.lookAlikes !== "leave" &&
+                    !action.knownAnswer &&
+                    !action.segments &&
+                    !except.length
+                ) {
                     question.evidence.offerRelated = true;
                 } else {
                     delete question.evidence.offerRelated;
@@ -1009,7 +1017,11 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 (item) => item.kind === "speaker-range" && decided.has(item.id) && (item.voices?.length ?? 0) > 1
             );
             const alike =
-                action.knownAnswer || action.lookAlikes === "leave" || question.status !== "confirmed" || severalVoices
+                correctedInput ||
+                action.knownAnswer ||
+                action.lookAlikes === "leave" ||
+                question.status !== "confirmed" ||
+                severalVoices
                     ? { settled: [], corrections: [] }
                     : settleLookAlikes(record, propagationSource, {
                           answer: question.answer ?? action.answer,

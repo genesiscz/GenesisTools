@@ -1730,6 +1730,43 @@ describe("speaker answers and their project voice prints", () => {
             fx.restore();
         }
     });
+    test("a direct correction of the physical side changes the line without enrolling the other voice", async () => {
+        const fx = await voiceAnswerFixture(undefined, [
+            speakerRange("i6", 10),
+            question("i7", {
+                about: "speaker",
+                heard: undefined,
+                fromSec: 10,
+                toSec: 10,
+                choices: ["Alice Example", "Bob Example"],
+                decides: ["i6"],
+                evidence: {
+                    labels: ["Voice"],
+                    cleanWindow: true,
+                    review: {
+                        rank: 1,
+                        consequential: true,
+                        inputChoices: ["Alice Example"],
+                        voice: { scope: "a".repeat(64), group: "c".repeat(64), side: "mic", related: [] },
+                    },
+                },
+            }),
+        ]);
+        try {
+            const { entry } = await fx.journal.apply({
+                meeting: fx.meeting.id,
+                actor: person,
+                action: { kind: "answer", question: "i7", answer: "Bob Example" },
+            });
+            const answered = entry!.changes.find((row) => row.id === "i7")!.after;
+            expect(answered).toMatchObject({ status: "confirmed", answer: "Bob Example" });
+            expect(answered?.evidence?.offerRelated).not.toBe(true);
+            expect(answeredVoiceTargets(entry!, ["Alice Example", "Bob Example"])).toEqual([]);
+            expect(entry!.settled).toEqual([]);
+        } finally {
+            fx.restore();
+        }
+    });
     test("a Listen replay of a known answer is not a second voice confirmation", async () => {
         const fx = await voiceAnswerFixture();
         try {
