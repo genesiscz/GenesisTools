@@ -5,6 +5,7 @@ import { findSuspectTerms, findUnknownWords, rawTermEvidence } from "@genesiscz/
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { CZECH } from "./cs";
 import { ensureDownload } from "./downloads";
+import { DEV_WORDS } from "./en";
 import { macos } from "./spell/macos";
 import type { SpellEngine } from "./spell/types";
 import { createWordCheck, type WordCheck } from "./word-check";
@@ -38,6 +39,24 @@ function entry(text: string, startSec = 0): TranscriptEntry {
 }
 
 describe("word check", () => {
+    test("a familiar software or business word can be inflected while a new name still needs review", () => {
+        const words = createWordCheck({
+            provider: "fixture",
+            language: "cs",
+            rules: CZECH,
+            engine: engine([]),
+            loanEngine: engine([]),
+            counts: new Map(),
+            loanWords: new Set(DEV_WORDS.map((word) => word.toLowerCase())),
+        });
+        for (const word of ["onboarding", "roadmapu", "roadmapy", "upsell", "LLM", "GPT", "copywritingu"]) {
+            expect(words.verdict(word).class).toBe("loan");
+        }
+        for (const word of ["Zebblor", "TivQ", "roomvex"]) {
+            expect(words.verdict(word).class).toBe("unknown");
+        }
+        words.dispose();
+    });
     test("each layer accepts its kind of word and the rest stays unknown", () => {
         const words = check();
         const verdict = (word: string) => {
