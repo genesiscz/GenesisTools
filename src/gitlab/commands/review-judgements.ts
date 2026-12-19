@@ -167,8 +167,14 @@ async function runSkeleton(iid: string, opts: JudgementOptions): Promise<void> {
         throw new Error(`${file} exists; pass --force to start over, or edit it.`);
     }
 
-    const items = await reviewItems(api, Number(iid), { mode, persist: true });
-    const input = { iid: Number(iid), mode, headSha: items.headSha, items: items.known };
+    const [items, config] = await Promise.all([reviewItems(api, Number(iid), { mode, persist: true }), loadConfig()]);
+    const input = {
+        iid: Number(iid),
+        mode,
+        headSha: items.headSha,
+        items: items.known,
+        hypotheses: config.review.hypotheses === "warn",
+    };
     const body = format === "json" ? `${SafeJSON.stringify(skeletonJson(input), null, 2)}\n` : skeletonText(input);
 
     if (opts.print) {
@@ -200,6 +206,7 @@ async function runCheck(iid: string, opts: JudgementOptions): Promise<void> {
         known: items.known,
         files,
         rules: config.review.draftRules,
+        hypotheses: mode === "give" && config.review.hypotheses === "warn",
         iid: Number(iid),
     });
 
@@ -339,6 +346,7 @@ async function runRender(iid: string, opts: RenderOptions): Promise<void> {
         known: ctx.known,
         files: ctx.files,
         rules: config.review.draftRules,
+        hypotheses: mode === "give" && config.review.hypotheses === "warn",
         iid: Number(iid),
     });
 
