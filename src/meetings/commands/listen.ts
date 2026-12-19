@@ -777,7 +777,9 @@ class TerminalAdapter implements ListenAdapter {
             return;
         }
 
-        ui.ok(`${note.decided} decided; ${note.open} open questions stay, marked in ${TOOL} transcript ${meeting.id}.`);
+        const remaining = note.open === 1 ? "1 question remains open" : `${note.open} questions remain open`;
+        const skipped = note.skipped ? `, ${note.skipped} skipped` : "";
+        ui.ok(`${note.decided} decided${skipped}. ${remaining}. See ${TOOL} transcript ${meeting.id}.`);
 
         if (note.reason === "budget" && note.open > 0) {
             ui.info(
