@@ -79,6 +79,11 @@ applies them for you:
    - **4: refused.** The seat has not set its own field yet. Waiting then could deadlock two seats
      that each wait for the other, so the script refuses, and the seat finishes its step first.
    - **5: gave up.** The seat ends its turn and names what it waited for.
+   - **6: refused, a loop runs it.** The call started within 2 s of the last exit, so a script or a shell
+     loop runs the command with no model call in between. Such a loop keeps the process waiting, not the
+     cache: only a new model call reads it. The seat runs the command once in each tool call. (Seen
+     2026-12-19: a seat in code mode put the wait in `do … while (exit === 3)` inside one script and
+     made no model call for 206 s.)
 
    **No wait can last for ever, and the script counts the time, not the seat.** Three facts hold
    that. A seat waits only after its own field is set (exit 4), so no two seats wait for each other.

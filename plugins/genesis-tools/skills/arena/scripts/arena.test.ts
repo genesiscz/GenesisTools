@@ -17,6 +17,7 @@ import {
     advise,
     anchorStarts,
     cacheBreaks,
+    calledByLoop,
     codeBlocks,
     latestStart,
     mainUsage,
@@ -745,6 +746,18 @@ describe("waitStep", () => {
     });
 });
 
+describe("calledByLoop", () => {
+    test("a call inside the gap after an earlier call ended is a loop; a first call and a call after a model turn are not", () => {
+        const first = "2026-01-01T00:00:00.000Z";
+        const ended = "2026-01-01T00:02:50.000Z";
+        const record = { until: "round=1", firstAt: first, lastAt: ended, startAt: "" };
+
+        expect(calledByLoop(record, Date.parse(ended) + 200, 2)).toBe(true);
+        expect(calledByLoop(record, Date.parse(ended) + 5000, 2)).toBe(false);
+        expect(calledByLoop({ ...record, lastAt: first }, Date.parse(first) + 200, 2)).toBe(false);
+    });
+});
+
 describe("waitRecord", () => {
     const now = Date.parse("2026-01-01T00:20:00.000Z");
     const at = "2026-01-01T00:20:00.000Z";
@@ -786,7 +799,19 @@ describe("cli wait", () => {
             base,
             seat: (n: number) => join(dir, `T.${n}.arena.md`),
             wait: (seat: string, ...extra: string[]) =>
-                cli("wait", ...base, "--seat", seat, "--until", "round=1", "--max", "1", ...extra),
+                cli(
+                    "wait",
+                    ...base,
+                    "--seat",
+                    seat,
+                    "--until",
+                    "round=1",
+                    "--max",
+                    "1",
+                    "--min-gap",
+                    "0.001",
+                    ...extra
+                ),
         };
     };
 
@@ -833,6 +858,17 @@ describe("cli wait", () => {
         expect(gaveUp.out).toContain("gave up after 31");
         expect(gaveUp.out).toContain("seat 2 has round: 0");
         expect(a.wait("1").code).toBe(5);
+    });
+
+    test("a call right after an exit 3 is a loop with no model call in between, and it is refused", () => {
+        const a = arena();
+        const once = () => cli("wait", ...a.base, "--seat", "1", "--until", "round=1", "--max", "1");
+
+        setField(a.seat(1), "round", "1");
+        expect(once().code).toBe(3);
+        const looped = once();
+        expect(looped.code).toBe(6);
+        expect(looped.out).toContain("a script or a shell loop runs it");
     });
 
     test("the orchestrator waits as --seat main for every seat, and cannot hold", () => {

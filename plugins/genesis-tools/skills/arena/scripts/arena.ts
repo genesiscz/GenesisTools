@@ -11,7 +11,7 @@
  *   arena.ts advise   --dir <d> --topic <T> --seat <n> [--warm-seconds 240] [--fresh-start 66000]
  *   arena.ts snapshot --dir <d> --topic <T> --round <R> [--force]
  *   arena.ts status   --dir <d> --topic <T>
- *   arena.ts wait     --dir <d> --topic <T> --seat <n|main> --until <field>=<value> [--hold] [--max 170] [--give-up 1800]
+ *   arena.ts wait     --dir <d> --topic <T> --seat <n|main> --until <field>=<value> [--hold] [--max 170] [--give-up 1800] [--min-gap 2]
  *   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds 240]
  *   arena.ts blocks   --dir <d> --topic <T> --seat <n> [--round <R> | --file <path>] [--json]
  *
@@ -25,7 +25,8 @@
  * `tools ai sessions report`; a report whose output tokens differ from this script's own count is flagged.
  *
  * Exit codes: 0 ok · 1 a lookup failed (no seat, no transcript, a frozen snapshot) · 2 usage. `wait` adds
- * 3 not yet, run it again · 4 refused, the seat's own field is not set · 5 gave up, the seat ends its turn.
+ * 3 not yet, run it again · 4 refused, the seat's own field is not set · 5 gave up, the seat ends its turn ·
+ * 6 refused, a loop runs it without a model call in between.
  */
 
 import {
@@ -109,6 +110,11 @@ const WAIT_STALE_SECONDS = 600;
 const RELEASE_GRACE_SECONDS = 8;
 /** The orchestrator's own wait runs in the background, so one call may block this long. */
 const MAIN_WAIT_MAX_SECONDS = 2700;
+/**
+ * A model call between two wait calls takes longer than this. A call that starts sooner was started by a script
+ * or a shell loop, which keeps the process waiting but makes no model call, so the prompt cache expires anyway.
+ */
+const WAIT_MIN_GAP_SECONDS = 2;
 const ANCHOR_MS = 120_000;
 const MAIN = "main";
 const ARENA = "arena";
@@ -124,7 +130,7 @@ const USAGE = `usage:
   arena.ts advise   --dir <d> --topic <T> --seat <n> [--warm-seconds ${WARM_SECONDS}] [--fresh-start 66000]
   arena.ts snapshot --dir <d> --topic <T> --round <R> [--force]
   arena.ts status   --dir <d> --topic <T>
-  arena.ts wait     --dir <d> --topic <T> --seat <n|main> --until <field>=<value> [--hold] [--max ${WAIT_MAX_SECONDS}] [--give-up ${WAIT_GIVE_UP_SECONDS}] [--grace ${RELEASE_GRACE_SECONDS}]
+  arena.ts wait     --dir <d> --topic <T> --seat <n|main> --until <field>=<value> [--hold] [--max ${WAIT_MAX_SECONDS}] [--give-up ${WAIT_GIVE_UP_SECONDS}] [--grace ${RELEASE_GRACE_SECONDS}] [--min-gap ${WAIT_MIN_GAP_SECONDS}]
   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds ${WARM_SECONDS}]
   arena.ts blocks   --dir <d> --topic <T> --seat <n> [--round <R> | --file <path>] [--json]
 `;
@@ -1049,6 +1055,14 @@ export function waitRecord(
 }
 
 /**
+ * True when this call starts right after an earlier call of the same wait ended: no model call fits into the gap,
+ * so a loop in a script or a shell runs the command, and the seat's cache gets no read while it loops.
+ */
+export function calledByLoop(record: WaitRecord, now: number, minGapSeconds: number): boolean {
+    return record.lastAt !== record.firstAt && now - Date.parse(record.lastAt) < minGapSeconds * 1000;
+}
+
+/**
  * What one look at the arena means for a waiting seat. A newer start of the seat in the track is the
  * orchestrator's word and wins over everything, so the orchestrator can end any wait. The limit ends the rest:
  * a peer that stopped, or an orchestrator that never comes. Two seats cannot wait for each other, because a
@@ -1174,6 +1188,7 @@ async function cmdWait(flags: Map<string, string>): Promise<void> {
     const maxSeconds = waitSeconds(positiveNumber(flags, "max", WAIT_MAX_SECONDS));
     const giveUpSeconds = positiveNumber(flags, "give-up", WAIT_GIVE_UP_SECONDS);
     const graceSeconds = positiveNumber(flags, "grace", RELEASE_GRACE_SECONDS);
+    const minGapSeconds = positiveNumber(flags, "min-gap", WAIT_MIN_GAP_SECONDS);
     const opts = { files, seat, key, value };
     const self = pendingPeers({ ...opts, files: new Map([[0, p.seat(seat)]]), seat: -1 });
 
@@ -1189,6 +1204,13 @@ async function cmdWait(flags: Map<string, string>): Promise<void> {
     let seen = look();
     const stored = readWaitRecord(p.wait(seat));
     const record = waitRecord(stored, { until, now: Date.now(), startAt: seen.startAt });
+
+    if (stored && record === stored && calledByLoop(stored, Date.now(), minGapSeconds)) {
+        process.stdout.write(
+            "refused: this command started right after its last exit, so a script or a shell loop runs it. A loop keeps the process waiting, not your prompt cache: only a new model call reads the cache. Run the command once in one tool call, and start the next call yourself each time it exits 3.\n"
+        );
+        process.exit(6);
+    }
 
     if (record !== stored) {
         writeWaitRecord(p.wait(seat), record);

@@ -38,10 +38,15 @@ the real output.
 > command refuses with exit 4 until you do), then run
 > `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until status=grounded --hold` and run it
 > again each time it exits 3. Each call returns within 170 s, so your context stays in the prompt
-> cache while the other seats finish and while the orchestrator prepares your next step. That step
-> arrives as a message: when you see it, stop waiting and do it. When the command exits 0 or 5, do
-> what its line says; with no new message in front of you, that is to end your turn with your
-> report. Do not count the time yourself: the command gives up for you after 30 minutes.
+> cache while the other seats finish and while the orchestrator prepares your next step. Run each
+> call as its own tool call, and start the next one yourself: never put the command in a loop inside
+> a script or a shell command. A loop keeps the process waiting, but only a new model call reads
+> your cache, so the command refuses a looped call (exit 6). This is the one command that a rule
+> like "await a long run inside one script" does not cover. Your next step arrives as a message:
+> when you see it, stop waiting and do it. When the command exits with any code but 3, read its
+> line and do what it says; with no new message in front of you, exit 0 and exit 5 mean that you
+> end your turn with your report. Do not count the time yourself: the command gives up for you
+> after 30 minutes.
 
 ## Phase 3: review round R (resume, or fresh when `advise` says so)
 
@@ -69,10 +74,15 @@ the real output.
 > command refuses with exit 4 until you do), then run
 > `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until round=<R> --hold` and run it
 > again each time it exits 3. Each call returns within 170 s, so your context stays in the prompt
-> cache while the other seats finish and while the orchestrator prepares your next step. That step
-> arrives as a message: when you see it, stop waiting and do it. When the command exits 0 or 5, do
-> what its line says; with no new message in front of you, that is to end your turn with your
-> report. Do not count the time yourself: the command gives up for you after 30 minutes.
+> cache while the other seats finish and while the orchestrator prepares your next step. Run each
+> call as its own tool call, and start the next one yourself: never put the command in a loop inside
+> a script or a shell command. A loop keeps the process waiting, but only a new model call reads
+> your cache, so the command refuses a looped call (exit 6). This is the one command that a rule
+> like "await a long run inside one script" does not cover. Your next step arrives as a message:
+> when you see it, stop waiting and do it. When the command exits with any code but 3, read its
+> line and do what it says; with no new message in front of you, exit 0 and exit 5 mean that you
+> end your turn with your report. Do not count the time yourself: the command gives up for you
+> after 30 minutes.
 
 ## Fresh seat (replaces a cold resume)
 
