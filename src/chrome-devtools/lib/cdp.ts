@@ -7,6 +7,8 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { BROWSER_DEVTOOLS_PORT } from "@genesiscz/utils/net/ports";
+import { cdpLikeOf } from "./cdp-like-adapter.ts";
+import { captureFullPage } from "./full-page.ts";
 
 const log = logger.child({ component: "chrome-devtools:cdp" });
 
@@ -355,7 +357,12 @@ export class Page {
         return r.result?.value;
     }
 
+    /** `fullPage` writes the whole page as one image at any height (`captureFullPage`); without it, the viewport. */
     async screenshot(path: string, fullPage = false, options: CdpCallOptions = {}): Promise<string> {
+        if (fullPage) {
+            return (await captureFullPage(cdpLikeOf(this), path)).path;
+        }
+
         const r = (await this.send(
             "Page.captureScreenshot",
             { format: "png", captureBeyondViewport: fullPage },

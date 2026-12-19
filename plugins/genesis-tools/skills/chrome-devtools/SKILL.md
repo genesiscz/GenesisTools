@@ -263,7 +263,9 @@ The tool runs on macOS, Linux and Windows; on Windows the capture root is
 | One-shot per-request assertion table (method/status/sizes/auth scheme) | `har --last 10m --match token --summary` |
 | Read page state | `eval '() => ({url: location.href, ls: {...localStorage}, ss: {...sessionStorage}})'` — quoting trouble or a hook blocking inline eval? write the JS to a file and use `eval --file <path>` |
 | Console messages incl. load-time ones | `console --match <substr> --reload` (attaches first — the MCP `list_console_messages` misses everything before ITS attach) |
-| Navigate / screenshot | `nav <url>` (reuses a tab) · `nav <url> --new` (opens one) · `shot /tmp/x.png [--full]` |
+| Navigate / screenshot | `nav <url>` (reuses a tab) · `nav <url> --new` (opens one) · `shot /tmp/x.png` (what the tab shows now) · `shot /tmp/x.png --full` (ONE image of the whole page at any height, no scroll first) |
+| The whole page as ONE image, lazy images loaded first (scrolls, then puts the scroll back) | `snap /tmp/page.png --match <substr> [--timeout 30000] [--step <px>] [--max-height <px>] [--json]`; it prints the size and how many images did not load. Not `snapshot`, which reads controls and text |
+| Save pages to keep: per URL a folder with ONE full image, MHTML, rendered HTML, text and meta.json (HTTP status, final URL, notes such as a login wall or a captcha), and a README.md of the run | `archive <url...> --out <dir> [--no-image] [--timeout 30000] [--max-height <px>] [--json] --port <n>`. Each page gets a new tab that closes when it is saved; no open tab is touched. Exit 1 when a page failed |
 | See the page's controls the way a person does (open shadow roots included) | `snapshot --match <substr> [--text] [--json]` |
 | Click, pick an option, fill, scroll by LABEL (guard + hit test, real input events) | `click "Save" [--nth 2] [--role button]` · `fill "Search" "text"` (or `--stdin`) · `scroll down` |
 | Surgical cookie delete | `rm-cookie --name X --domain Y --path /cas` |
