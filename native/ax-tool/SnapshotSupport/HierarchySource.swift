@@ -62,7 +62,7 @@ public struct ObservedTreeData {
 /// Attributes copied verbatim into every row, in this order.
 public let observedAttributeKeys = [
     "AXIdentifier", "AXTitle", "AXDescription", "AXSubrole", "AXRoleDescription", "AXValue", "AXURL",
-    "AXEnabled", "AXFocused", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXModal",
+    "AXEnabled", "AXFocused", "AXSelected", "AXExpanded", "AXSelectedText", "AXSelectedTextRange", "AXModal",
 ]
 public let observedElementLimit = 4000
 /// The deepest `--depth` see accepts.
