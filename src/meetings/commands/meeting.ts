@@ -525,6 +525,12 @@ async function duplicate(
         }
 
         ui.ok(`Duplicated ${result.from} as ${result.id} ("${result.title}")`);
+        if (result.omittedFromId) {
+            ui.info(`ID length limit omitted "${result.omittedFromId}". The full title is saved.`);
+        }
+        if (result.kept) {
+            ui.info(`Fresh copy without speaker decisions or seats. Kept ${result.kept.join(", ")}.`);
+        }
     } catch (err) {
         fail(err);
     }
@@ -745,7 +751,10 @@ export function registerMeetingCommands(program: Command): void {
         .description("Copy a meeting into a new record: its fields, items, context, frames and sound")
         .option("--title <text>", 'the copy\'s title (default: the title with " (copy)")')
         .option("--json", "print the copy's id and title as JSON")
-        .option("--without-items", "copy without items or the decision journal, ready for an independent suggest run")
+        .option(
+            "--without-items",
+            "copy without items, journal, prior answers, seats or speaker mappings, ready for an independent suggest run"
+        )
         .option("--no-items", "alias for --without-items")
         .action(duplicate);
 

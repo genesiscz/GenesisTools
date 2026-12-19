@@ -1674,6 +1674,16 @@ describe("speaker answers and their project voice prints", () => {
             expect(readVoiceLibrary().library.samples).toEqual([]);
             const { duplicateMeeting } = await import("./duplicate");
             const copy = await duplicateMeeting({ store: fx.store, ref: fx.meeting.id, withoutItems: true });
+            expect(fx.store.read(copy.id)?.seats).toBeUndefined();
+            // The empty copy has no occupancy decisions. Supply the same seats
+            // explicitly so the refusal test still reaches the sample gate.
+            const seats = fx.store.read(fx.meeting.id)!.seats!;
+            expect(seats).toBeDefined();
+            await new DecisionJournal({ store: fx.store }).apply({
+                meeting: copy.id,
+                actor: { kind: "listen" },
+                action: { kind: "set", seats },
+            });
             const originalSource = await fx.opened.meeting();
             const retimed = spyOn(fx.opened, "meeting").mockResolvedValue({
                 ...originalSource,
