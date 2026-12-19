@@ -1000,6 +1000,64 @@ test("a listening question only covers the same label and source index at a time
     expect(rangeCovers({ ...range, toSec: 4 }, 3, "speaker", 5)).toBe(false);
 });
 
+test("a point request has a playable span, and a short representative changes the measured work", async () => {
+    const { makeCall, ordinary } = await import("./testing/scenarios");
+    const { localCompletionSource } = await import("./sources");
+    const { OpenedMeeting } = await import("./opened-meeting");
+    const { observeCall } = await import("./testing/behavior-driver");
+    const { observeSpeakers } = await import("../../../scripts/benchmarks/meetings/whole-observations");
+    const { store, record } = await makeCall({ scenario: ordinary, project: false });
+    const base = {
+        status: "suggested" as const,
+        label: "Speaker 1",
+        fromSec: 0,
+        toSec: 0,
+        suggestedAt: record.start,
+        rules: [],
+    };
+    const measure = async (excerpt: boolean) => {
+        await store.update(record.id, { command: "test", change: "request" }, (draft) => {
+            draft.items = [
+                {
+                    ...base,
+                    id: "i1",
+                    kind: "speaker-range",
+                    speaker: owner,
+                    evidence: { transcriptLine: 0, reviewOnly: true },
+                },
+                {
+                    ...base,
+                    id: "i2",
+                    kind: "question",
+                    about: "speaker",
+                    question: "Who speaks?",
+                    choices: [owner, guest],
+                    decides: ["i1"],
+                    ...(excerpt && {
+                        clip: { fromSec: 0, toSec: 10 },
+                        evidence: {
+                            review: { rank: 1, consequential: true, representative: { fromSec: 0, toSec: 2 } },
+                        },
+                    }),
+                },
+            ];
+        });
+        const saved = store.read(record.id)!;
+        const linked = await localCompletionSource(saved, store);
+        const opened = OpenedMeeting.of(store, saved, linked);
+        const observed = await observeCall({ store, record: saved, linked });
+        return (await observeSpeakers({ opened, record, saved, observed })).summary;
+    };
+    expect(await measure(false)).toMatchObject({
+        questionSpanSeconds: 10,
+        requestedLines: 1,
+        directClipOverlaps: 1,
+        unaskedWithoutSupport: 1,
+        unaskedWithoutName: 1,
+    });
+    expect(await measure(true)).toMatchObject({ questionSpanSeconds: 2, requestedLines: 1, directClipOverlaps: 1 });
+});
+
 test("a listening reference is local to one addressed line and a grouped answer has a different grade", async () => {
     const { referenceRows } = await import("../../../scripts/benchmarks/meetings/whole-references");
     const { meetingItemSchema } = await import("@genesiscz/utils/meetings/record");
@@ -1041,6 +1099,16 @@ test("a listening reference is local to one addressed line and a grouped answer 
     expect(read([answered, { ...target, token: "older" }]).listen).toEqual([]);
     expect(read([{ ...answered, origin: "unverified" }, target]).listen).toEqual([]);
     expect(read([{ ...answered, actor: { kind: "window" } }, target]).listen).toEqual([]);
+    const excerpt = (toSec: number) => ({
+        ...answered,
+        target: meetingItemSchema.parse({
+            ...question,
+            clip: { fromSec: 0, toSec: 1 },
+            evidence: { review: { rank: 1, consequential: true, representative: { fromSec: 0, toSec } } },
+        }),
+    });
+    expect(read([excerpt(1), target]).listen).toHaveLength(1);
+    expect(read([excerpt(0.25), target])).toMatchObject({ listen: [], grouped: [{ index: 0, answer: 0 }] });
     const several = meetingItemSchema.parse({ ...range, toSec: 2 });
     const grouped = read([answered, { ...target, target: several }]);
     expect(grouped.listen).toEqual([]);

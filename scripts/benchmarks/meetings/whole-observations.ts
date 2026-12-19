@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { sha256Json } from "@genesiscz/utils/hash";
+import { listenPads } from "@genesiscz/utils/meetings/config";
 import { nameKey } from "@genesiscz/utils/meetings/people";
 import { strongestRange } from "@genesiscz/utils/meetings/range-strength";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
@@ -7,6 +8,7 @@ import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { Hearing } from "../../../src/meetings/lib/engine/input/RecordingObservations";
+import { questionClip } from "../../../src/meetings/lib/listen-clips";
 import type { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
 import { reviewEvidenceOf } from "../../../src/meetings/lib/questions";
 import { seatSupportsName } from "../../../src/meetings/lib/speaker-eligibility";
@@ -108,6 +110,11 @@ export async function observeSpeakers({
     const open = pending.filter((item) => item.kind === "question");
     const hearingAt = new Map(hearings?.map((row) => [row.index, row]));
     const reviews = open.map(reviewEvidenceOf);
+    // Resolve point ranges, target lines and the actual representative the same way as listen.
+    // These are one planned play per prompt, before any optional replays or file-end clipping.
+    const listen = (await opened.config()).global.playback.listen;
+    const pads = listenPads(listen) ?? { beforeSec: 0, afterSec: 0 };
+    const clips = open.map((question) => questionClip({ record: saved, question, transcript: lines, listen, pads }));
     const related = new Set(
         reviews.flatMap((review) => review?.voice?.related.map((row) => `${row.targetId}/${row.index}`) ?? [])
     );
@@ -144,7 +151,7 @@ export async function observeSpeakers({
             trace: {
                 represented: active.some((r) => related.has(`${r.id}/${index}`)),
                 playedByRequest: requests.some(({ i }) => {
-                    const span = open[i]!.clip ?? open[i]!;
+                    const span = clips[i]!;
                     return (
                         row.from !== undefined &&
                         row.from !== null &&
@@ -210,7 +217,16 @@ export async function observeSpeakers({
         summary: {
             speakerQuestions: open.filter((q) => q.about === "speaker").length,
             termQuestions: open.filter((q) => q.about === "term" || q.about === "dictionary").length,
-            questionSpanSeconds: open.reduce((n, q) => n + Math.max(0, (q.clip ?? q).toSec - (q.clip ?? q).fromSec), 0),
+            questionSpanSeconds: clips.reduce((n, clip) => n + Math.max(0, clip.toSec - clip.fromSec), 0),
+            plannedPlaybackSeconds: clips.reduce(
+                (n, clip) =>
+                    n +
+                    Math.max(
+                        0,
+                        clip.toSec + (clip.padAfterSec ?? clip.padSec) - Math.max(0, clip.fromSec - clip.padSec)
+                    ),
+                0
+            ),
             suggestedItems: pending.length - open.length,
             suggestedRanges: pending.filter((item) => item.kind === "speaker-range").length,
             reviewOnlyRanges: ranges.filter((r) => r.evidence?.reviewOnly === true).length,
@@ -220,6 +236,17 @@ export async function observeSpeakers({
             consequential: reviews.filter((review) => review?.consequential).length,
             relatedOnly: unresolved.filter((r) => r.trace.represented && !r.requested).length,
             unaskedDoubts: unresolved.filter((r) => !r.requested).length,
+            unaskedWithoutSupport: observations.filter(
+                (r) => !r.requested && r.band !== "confirmed" && r.band !== "supported"
+            ).length,
+            unaskedWithoutName: observations.filter(
+                (r) =>
+                    !r.requested &&
+                    (r.band === "unknown" ||
+                        r.band === "mixed" ||
+                        (r.band === "source" && r.trace.provider === null) ||
+                        (r.band === "guess" && r.guessed == null))
+            ).length,
             unmappedSource: observations.filter((r) => r.band === "source" && r.trace.provider === null).length,
             unmappedSupported: observations.filter((r) => r.band === "supported" && r.assigned === null).length,
         },
