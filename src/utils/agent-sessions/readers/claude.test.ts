@@ -18,6 +18,7 @@ import { claudeHistoryReader, grokHistoryReader } from "../compact-readers";
 import { searchHistorySource } from "../search-source";
 import type { NativeSessionSource } from "../types";
 import { createClaudeHistoryOperations, readClaudeMetadata, readClaudeRecords, scanClaudeRecords } from "./claude";
+import { claudeActiveSince } from "./claude-active";
 import {
     appendClaudeCodeModePin,
     checkCodeModePair,
@@ -1254,4 +1255,22 @@ test("a resume keeps the last real turn's model, with [1m] when that turn read m
     expect(claudeResumeModel(transcript("long-result.jsonl", [turn("claude-opus-5-5", 40_000), toolResult]))).toBe(
         "claude-opus-5-5"
     );
+});
+
+test("activeSince names a live Claude session that is busy now or changed its registry entry since the moment", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gt-claude-active-"));
+    const since = Date.parse("2026-12-16T20:00:00Z");
+    const entry = (pid: number, fields: Record<string, unknown>) =>
+        writeFileSync(join(dir, `${pid}.json`), SafeJSON.stringify({ pid, cwd: "/repo", ...fields }, { strict: true }));
+    entry(process.pid, { sessionId: "busy-one", status: "busy", updatedAt: since - 3_600_000 });
+    entry(process.ppid, { sessionId: "idle-recent", status: "idle", updatedAt: since + 1_000 });
+    // NEGATIVE CONTROLS: a dead process, and a parked conversation (its id is frozen).
+    entry(999_999, { sessionId: "dead", status: "busy", updatedAt: since + 1_000 });
+    entry(1, { sessionId: "parked", status: "busy", updatedAt: since + 1_000, parkedJobId: "job" });
+
+    const read = claudeActiveSince(since, dir);
+    expect(read.supported ? read.sessions.map((session) => session.sessionId).sort() : read).toEqual([
+        "busy-one",
+        "idle-recent",
+    ]);
 });

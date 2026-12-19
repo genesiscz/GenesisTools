@@ -36,6 +36,8 @@ export const MOD_SWITCHES: Record<string, string[]> = {
     hooksDedupe: ["mods.hooks.dedupe"],
     stall: ["mods.stall.enabled"],
     resumeGuard: ["mods.resumeGuard.enabled"],
+    view: ["mods.view.enabled"],
+    codemode: ["mods.codemode.enabled"],
 };
 
 /** The keys of the named mods (`all` is every one), and the names that are no mod. */

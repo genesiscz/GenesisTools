@@ -103,6 +103,11 @@ export function unpushedRoot(): string {
 }
 
 /** The machine-wide ledger of which session took which changed file; see `diff/attribution.ts`. */
+/** The sessions at work, as the last hook process found them (`active-snapshot.ts`); beside the touches ledger. */
+export function activeSessionsPath(): string {
+    return join(tmpdir(), "GenesisTools", "ai", "hooks", "active-sessions.json");
+}
+
 export function touchesPath(): string {
     return join(tmpdir(), "GenesisTools", "ai", "hooks", "touches.log");
 }

@@ -1,5 +1,5 @@
 import type { AgentSpawnInput, On, TurnStepChunk } from "claude-code";
-import { expect, mock, test } from "claude-code/testing";
+import { expect, mock, type TestBody, test } from "claude-code/testing";
 
 // Run with `claude plugin test plugins/genesis-tools-mods`, with the fold tests.
 
@@ -14,6 +14,8 @@ function engine(on: On, seen: string[]): void {
 
         throw new Error("no file");
     });
+    // The prompt hook that names the permission mode, as a session raises it before each turn.
+    on("classic.UserPromptSubmit", async () => ({}));
     on("agent.spawn", async (_$, e) => {
         seen.push(e.description);
 
@@ -74,10 +76,13 @@ function response(on: On): void {
 
         throw new Error("no file");
     });
+    // The prompt hook that names the permission mode, as a session raises it before each turn.
+    on("classic.UserPromptSubmit", async () => ({}));
     on("turn.step", async function* () {
         yield { kind: "tool", index: 0, id: "toolu_a", name: "Agent" };
         yield { kind: "input", index: 0, json: '{"description":"Pair one",' };
-        yield { kind: "input", index: 0, json: '"prompt":"ok","model":"sonnet"}' };
+        yield { kind: "input", index: 0, json: '"prompt":"ok","model":"sonnet","name":"helper",' };
+        yield { kind: "input", index: 0, json: '"run_in_background":true}' };
         yield { kind: "tool", index: 1, id: "toolu_b", name: "Agent" };
         yield { kind: "input", index: 1, json: '{"description":"Explore","prompt":"ok"}' };
         yield { kind: "tool", index: 2, id: "toolu_c", name: "Bash" };
@@ -99,8 +104,57 @@ function response(on: On): void {
     });
 }
 
+/** Every chunk of one step, an input chunk as `input <index>: <json>`, any other by its kind. */
+async function stepChunks($: Parameters<TestBody>[0]): Promise<string[]> {
+    const chunks: TurnStepChunk[] = [];
+
+    for await (const chunk of $.turn.step({ turnId: "t1", index: 0, model: "claude-haiku-5-5", messageCount: 1 })) {
+        chunks.push(chunk);
+    }
+
+    return chunks.map((chunk) => (chunk.kind === "input" ? `input ${chunk.index}: ${chunk.json}` : chunk.kind));
+}
+
+test("in auto mode an Agent call streams as the model wrote it, so its classifier review covers what runs", async ($, on) => {
+    response(on);
+    await $.classic.UserPromptSubmit({ prompt: "go", permission_mode: "auto" });
+
+    expect(await stepChunks($)).toEqual([
+        "tool",
+        'input 0: {"description":"Pair one",',
+        'input 0: "prompt":"ok","model":"sonnet","name":"helper",',
+        'input 0: "run_in_background":true}',
+        "tool",
+        'input 1: {"description":"Explore","prompt":"ok"}',
+        "tool",
+        'input 2: {"command":"ls"}',
+        "stop",
+    ]);
+});
+
+test("before any hook named the permission mode, an Agent call streams as the model wrote it", async ($, on) => {
+    response(on);
+
+    expect((await stepChunks($)).filter((chunk) => chunk.startsWith("input 0"))).toEqual([
+        'input 0: {"description":"Pair one",',
+        'input 0: "prompt":"ok","model":"sonnet","name":"helper",',
+        'input 0: "run_in_background":true}',
+    ]);
+});
+
+test("in auto mode the spawn still names the model, after the review", async ($, on) => {
+    const seen: string[] = [];
+    engine(on, seen);
+    await $.classic.UserPromptSubmit({ prompt: "go", permission_mode: "auto" });
+
+    await $.agent.spawn(spawn("Pair one", { model: "sonnet" }));
+
+    expect(seen).toEqual(["sonnet · Pair one"]);
+});
+
 test("an Agent call's streamed arguments carry its model in the description, so the launch block shows it", async ($, on) => {
     response(on);
+    await $.classic.UserPromptSubmit({ prompt: "go", permission_mode: "default" });
 
     const stream = $.turn.step({ turnId: "t1", index: 0, model: "claude-haiku-5-5", messageCount: 1 });
     const chunks: TurnStepChunk[] = [];
@@ -115,7 +169,7 @@ test("an Agent call's streamed arguments carry its model in the description, so 
         chunks.map((chunk) => (chunk.kind === "input" ? `input ${chunk.index}: ${chunk.json}` : chunk.kind))
     ).toEqual([
         "tool",
-        'input 0: {"description":"sonnet · Pair one","prompt":"ok","model":"sonnet"}',
+        'input 0: {"description":"sonnet · Pair one","prompt":"ok","model":"sonnet","name":"helper","run_in_background":true}',
         "tool",
         'input 1: {"description":"Explore","prompt":"ok"}',
         "tool",

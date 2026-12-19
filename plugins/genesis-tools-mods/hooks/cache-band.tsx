@@ -111,7 +111,7 @@ async function scan(host: Host): Promise<void> {
 
     if (!settings.enabled || !dir) {
         rows = [];
-        host.redraw();
+        host.redraw("cache-band");
         return;
     }
 
@@ -168,7 +168,7 @@ async function scan(host: Host): Promise<void> {
         rows.unshift(own);
     }
 
-    host.redraw();
+    host.redraw("cache-band");
 }
 
 export const cacheBand: Feature = {

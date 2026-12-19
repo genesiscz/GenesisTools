@@ -57,6 +57,25 @@ export const RESUME_DEFINITION = {
     },
 } as const satisfies MetricDefinition;
 
+export const CODEMODE_METRIC = "codemode.intervention";
+
+/**
+ * What the code-mode mod did (`codemode.tsx`), one event each: `kind` `hint` (a note handed to a loop; `value` its
+ * characters, about four to a token), `probe` (a one-line Read of a script; `detail` `missing` or `found`, and
+ * `hinted` whether that loop had the note already), `fold` (a script folded to one row; `value` its calls then),
+ * `repeat` (a script's call reached the repeat mark; `value` the count then).
+ */
+export const CODEMODE_DEFINITION = {
+    v: METRICS_SPOOL_VERSION,
+    define: {
+        project: INJECTION_PROJECT,
+        metric: CODEMODE_METRIC,
+        unit: "count",
+        description: "One thing the code-mode mod did: a hint to a loop, a probe seen, a fold, a repeat mark",
+        dims: ["session", "agent", "kind", "tool", "detail", "hinted"],
+    },
+} as const satisfies MetricDefinition;
+
 export const RESUME_RESULT_METRIC = "agent.resume.result";
 
 /**
