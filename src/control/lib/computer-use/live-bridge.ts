@@ -41,7 +41,9 @@ export class LiveBridge implements NativeBridge {
             ) {
                 dispatchMs = result.dispatchMs;
             }
-            if (!result.ok) {
+            const repaint =
+                args[0] === "act" && result.frameInvalidated === true && result.dispatchState === "not_started";
+            if (!result.ok && !repaint) {
                 this.close();
             }
             return result;

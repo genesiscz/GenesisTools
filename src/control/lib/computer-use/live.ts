@@ -7,6 +7,7 @@ import {
     batch,
     type Condition,
     condition,
+    driveSchema,
     framesSchema,
     type LiveStep,
     type liveOptions,
@@ -16,9 +17,11 @@ import {
     stepSchema,
 } from "./live-contract";
 import { LiveDecision, type LiveDecisionAdapter } from "./live-decision";
+import { driveWindow } from "./live-drive";
 import { nativeStep } from "./live-native";
 import { predictContinuation, type ScheduledStep } from "./live-prediction";
 import { type ChoiceProvider, choiceId, selectedIds, streamChoices } from "./live-provider";
+import { type VisionFactory, visionAdapter } from "./live-vision";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
 
 export type { LiveStep } from "./live-contract";
@@ -126,7 +129,8 @@ export class LiveSession {
         private readonly release: () => void,
         private readonly evaluate: Evaluator,
         private readonly provider: ChoiceProvider = streamChoices,
-        apple?: () => LiveDecisionAdapter
+        apple?: () => LiveDecisionAdapter,
+        private readonly vision: VisionFactory = visionAdapter
     ) {
         this.decision = new LiveDecision(options.planner ?? (options.jev ? { kind: "jev" } : { kind: "apple" }), {
             evaluate,
@@ -154,14 +158,14 @@ export class LiveSession {
         return state;
     }
 
-    private async read(budget: OperationBudget, visual = true) {
+    private async read(budget: OperationBudget, visual = true, drive = false) {
         const perception = visual ? this.options.perception : undefined;
         const state = this.accept(
             await this.computer.get_app_state({
                 app: this.options.app,
                 window_id: this.windowId,
                 window_index: this.windowId === undefined ? this.options.window_index : undefined,
-                image: perception === "ocr",
+                image: drive || perception === "ocr",
                 perception,
                 element_limit: 4000,
                 signal: budget.signal,
@@ -171,28 +175,32 @@ export class LiveSession {
         if (perception && !state.visual) {
             throw new Error("OCR evidence unavailable");
         }
-        if (this.options.frame_rate) {
-            const report = await this.bridge.run({
-                args: ["frames", String(this.options.frame_rate)],
-                signal: budget.signal,
-                timeoutMs: budget.remaining(),
-            });
-            if (!report.ok) {
-                throw new Error(report.error ?? "Window capture failed");
-            }
-            this.history = framesSchema.parse(report.frames);
+        if (this.options.frame_rate && !drive) {
+            await this.captureFrames(budget, this.options.frame_rate);
         }
         return state;
     }
 
-    private async exclusive<T>(run: (budget: OperationBudget) => Promise<T>, signal?: AbortSignal) {
+    private async captureFrames(budget: OperationBudget, fps: number) {
+        const report = await this.bridge.run({
+            args: ["frames", String(fps)],
+            signal: budget.signal,
+            timeoutMs: budget.remaining(),
+        });
+        if (!report.ok) {
+            throw new Error(report.error ?? "Window capture failed");
+        }
+        this.history = framesSchema.parse(report.frames);
+    }
+
+    private async exclusive<T>(run: (budget: OperationBudget) => Promise<T>, signal?: AbortSignal, maxActions = 50) {
         if (this.busy || this.disposed) {
             throw new Error("Live session busy or closed");
         }
         this.busy = true;
         const budget = new OperationBudget({
             timeoutMs: this.options.timeout_ms,
-            maxActions: 50,
+            maxActions,
             signal: signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal,
         });
         try {
@@ -294,6 +302,38 @@ export class LiveSession {
     async run(steps: LiveStep[], signal?: AbortSignal) {
         const plan = batch.parse(steps);
         return this.execute(plan, () => plan, signal);
+    }
+
+    async drive(input: z.input<typeof driveSchema>, signal?: AbortSignal) {
+        const plan = driveSchema.parse(input);
+        if (this.options.planner || this.options.jev) {
+            throw new Error("Specify drive.model for vision. Session planners only select text choices.");
+        }
+        this.checkVision(plan.until ? [plan.until] : []);
+        return this.exclusive(
+            (budget) =>
+                driveWindow(plan, {
+                    budget,
+                    model: this.vision(plan.model),
+                    computer: this.computer,
+                    bridge: this.bridge,
+                    read: () => this.read(budget, true, true),
+                    accept: (state) => this.accept(state),
+                    satisfied: (state) => Boolean(plan.until && holds(state, plan.until)),
+                    startFrames: () => this.captureFrames(budget, this.options.frame_rate ?? 10),
+                    stopFrames: this.options.frame_rate
+                        ? undefined
+                        : async () => {
+                              await this.bridge.run({
+                                  args: ["stop-frames"],
+                                  timeoutMs: budget.remaining(),
+                                  signal: budget.signal,
+                              });
+                          },
+                }),
+            signal,
+            plan.max_actions
+        );
     }
 
     async predict(input: z.input<typeof predictionSchema>, signal?: AbortSignal) {
