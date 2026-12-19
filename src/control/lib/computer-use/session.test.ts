@@ -13,6 +13,7 @@ import type { Observation } from "../decision/observation";
 import type { AxResult } from "../runner";
 import { computerApi, computerDescriptions } from "./descriptor";
 import { LiveBridge } from "./live-bridge";
+import { AppleDecision, LiveDecision } from "./live-decision";
 import type { ChoiceProvider } from "./live-provider";
 import { NativeMenuSession } from "./menu";
 import { computerSchemas } from "./schemas";
@@ -352,9 +353,69 @@ test("live Jev fallback only runs on an exact miss and cannot select beyond allo
         ok: false,
         effect: "none",
     });
-    expect(requests).toBe(2);
+    // The text field has no AXPress. Refuse before consulting a model.
+    expect(requests).toBe(1);
     expect(f.calls.filter((args) => args[0] === "act")).toHaveLength(3);
     f.live.close();
+});
+
+test("live decisions validate Apple output, reuse the isolated worker and never fall through to a cloud adapter", async () => {
+    let starts = 0,
+        closes = 0;
+    const replies = ["c1", "abstain", "invented"];
+    const adapter = new LiveDecision(
+        { kind: "apple" },
+        {
+            apple: () =>
+                new AppleDecision(async () => {
+                    starts++;
+                    return {
+                        async request({ input }) {
+                            expect(Object.keys(input).sort()).toEqual(["descriptions", "goal"]);
+                            return { ok: true, choice: replies.shift() };
+                        },
+                        close() {
+                            closes++;
+                        },
+                    };
+                }),
+            chat: async () => {
+                throw new Error("Unexpected paid request");
+            },
+            evaluate: async () => {
+                throw new Error("Unexpected evaluation");
+            },
+        }
+    );
+    const input = {
+        signal: new AbortController().signal,
+        timeoutMs: 1000,
+        goal: "Increase",
+        descriptions: ["Decrease", "Increase"],
+    };
+    expect(await adapter.choose(input)).toBe(1);
+    await expect(adapter.choose(input)).rejects.toThrow("abstained");
+    await expect(adapter.choose(input)).rejects.toThrow("outside");
+    adapter.close();
+    expect([starts, closes]).toEqual([1, 1]);
+});
+
+test("chat decisions require one complete result, and Jev retains its probability gate", async () => {
+    const input = {
+        signal: new AbortController().signal,
+        timeoutMs: 1000,
+        goal: "Save",
+        descriptions: ["Save", "Cancel"],
+    };
+    const deps = {
+        chat: async ({ onChunk }: Parameters<ChoiceProvider>[0]) => onChunk("c0\nc1\nEND"),
+        evaluate: async () =>
+            evaluation({ target: { type: "choice", choice: "c0", probabilities: { c0: 0.6, c1: 0.4, abstain: 0 } } }),
+    };
+    await expect(new LiveDecision({ kind: "chat", model: "fixture" }, deps).choose(input)).rejects.toThrow(
+        "one decision"
+    );
+    await expect(new LiveDecision({ kind: "jev" }, deps).choose(input)).rejects.toThrow("abstained");
 });
 
 const streamingFixture = {

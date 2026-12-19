@@ -45,6 +45,7 @@ import { diffSnapshots, type SnapshotDiff } from "../snapshot-diff";
 import { LiveSession } from "./live";
 import { LiveBridge } from "./live-bridge";
 import { liveOptions } from "./live-contract";
+import type { LiveDecisionAdapter } from "./live-decision";
 import type { ChoiceProvider } from "./live-provider";
 import { NativeMenuSession } from "./menu";
 import { type ComputerArgs, type ComputerCall, type ComputerMethod, computerSchemas } from "./schemas";
@@ -424,6 +425,7 @@ export class ComputerUse {
     private readonly menus: NativeMenuSession;
     private readonly liveSessions = new Map<string, LiveSession>();
     private readonly liveProvider?: ChoiceProvider;
+    private readonly liveApple?: () => LiveDecisionAdapter;
     private readonly liveFactory?: (app: string) => LiveBridge;
     private readonly artifactDirectory?: string;
 
@@ -461,7 +463,9 @@ export class ComputerUse {
             child,
             bridge,
             () => this.liveSessions.delete(options.app),
-            this.liveProvider
+            this.evaluate,
+            this.liveProvider,
+            this.liveApple
         );
         this.liveSessions.set(options.app, session);
         return session;
@@ -479,6 +483,7 @@ export class ComputerUse {
         options: {
             native?: NativeBridge;
             liveProvider?: ChoiceProvider;
+            liveApple?: () => LiveDecisionAdapter;
             liveFactory?: (app: string) => LiveBridge;
             timeoutMs?: number;
             artifactDirectory?: string;
@@ -488,6 +493,7 @@ export class ComputerUse {
         this.native = options.native ?? { run: runAxAsync };
         this.liveFactory = options.liveFactory;
         this.liveProvider = options.liveProvider;
+        this.liveApple = options.liveApple;
         this.artifactDirectory = options.artifactDirectory;
         this.evaluate =
             options.evaluate ??
