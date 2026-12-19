@@ -1195,7 +1195,27 @@ test("a declared pair can challenge a coarse channel tag without learning or app
         l.index === 19 ? { ...l, liveName: remote, speakingUnknown: false, speaking: { [remote]: 4, [local]: 1 } } : l
     );
     expect(run({ ...data, measuredLines: dual }).rows[19]).toMatchObject({ band: "applied", speaker: remote });
+    // The segment can be tagged as the recorder even while the recorder's microphone is silent.
+    const tagged = { ...data, measuredLines: dual.map((l) => (l.index === 19 ? { ...l, liveName: local } : l)) };
+    expect(
+        run(tagged, substitute(modes.automatic, { operation: "assign", adapter: "declared" })).rows[19]?.band
+    ).not.toBe("applied");
+    const seen = run(tagged);
+    expect(seen.rows[19]).toMatchObject({ band: "applied", speaker: remote });
+    for (const patch of [
+        { liveName: "Extra Guest" },
+        { speakingUnknown: true },
+        { speaking: { [local]: 1 } },
+        { muted: [remote] },
+        { energyMicRaw: 0.19 },
+        { energyMic: 0.19 },
+        { tie: true },
+    ]) {
+        const changed = tagged.measuredLines.map((l) => (l.index === 19 ? { ...l, ...patch } : l));
+        expect(run({ ...tagged, record: seen.proposed, measuredLines: changed }).rows[19]?.band).not.toBe("applied");
+    }
     const interrupted = data.hearings!.map((h) => (h.index === 19 ? { ...h, opposite: "speech" as const } : h));
+    expect(run({ ...tagged, hearings: interrupted }).rows[19]?.band).not.toBe("applied");
     expect(run({ ...data, measuredLines: dual, hearings: interrupted }).rows[19]?.band).not.toBe("applied");
     const outsider = dual.map((l) => (l.index === 19 ? { ...l, speaking: { [remote]: 4, "Other Guest": 1 } } : l));
     expect(run({ ...data, measuredLines: outsider }).rows[19]?.band).not.toBe("applied");
