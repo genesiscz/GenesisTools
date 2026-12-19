@@ -1,5 +1,8 @@
+import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { checkoutsAt, discoverCheckouts, type LocalCheckout } from "@genesiscz/utils/git/local-checkouts";
 import { getMainRepoRootSync } from "@genesiscz/utils/git/worktree";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import {
     EDITOR_DRIVER_IDS,
@@ -392,6 +395,17 @@ export async function loadConfig(): Promise<BrowserExtensionConfig> {
     const raw = await browserExtensionStorage().getConfig<Record<string, unknown>>();
     log.debug({ path: configPath(), exists: raw !== null }, "load config");
     return raw === null ? defaultConfig() : parseConfig(raw);
+}
+
+/** `loadConfig` for a caller that cannot wait (the widget snapshot's commit links); a broken file throws as there. */
+export function loadConfigSync(): BrowserExtensionConfig {
+    const path = configPath();
+    return existsSync(path) ? parseConfig(SafeJSON.parse(readFileSync(path, "utf8"))) : defaultConfig();
+}
+
+/** Main checkouts and worktrees under `repoRoots`, plus the repos the config maps by hand. */
+export function configuredCheckouts(config: BrowserExtensionConfig): LocalCheckout[] {
+    return [...discoverCheckouts({ roots: config.repoRoots }), ...Object.values(config.repos).flatMap(checkoutsAt)];
 }
 
 export async function saveConfig(value: unknown): Promise<BrowserExtensionConfig> {

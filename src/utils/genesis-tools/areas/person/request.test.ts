@@ -40,9 +40,18 @@ import {
 } from "./journal";
 import {
     type NoticeInput,
+    noticeFirstDue,
     noticeInputSchema,
+    noticeRepeatDue,
+    noticesDueTogether,
     type PersonRequest,
     presentPostedRequest,
+    presentWaitingRequests,
+    REQUEST_GROUP_MAX_IDS,
+    REQUEST_GROUP_NOTICE_ID,
+    type RequestGroupNotice,
+    requestGroupNotice,
+    requestGroupNoticeSchema,
     requestPlainText,
     requestSchema,
     requestWindowDeadline,
@@ -160,6 +169,155 @@ test("stateOf defines every prefix, including a dead runner and every terminal s
             event.type === "finished" ? "failed" : event.type
         );
     }
+});
+
+test("an unanswered notification shows again after the interval, at most repeatTimes times", () => {
+    const at = (minutes: number) => new Date(now().getTime() + minutes * 60_000).toISOString();
+    const shown = (minutes: number): RequestEvent => ({
+        type: "delivered",
+        at: at(minutes),
+        channel: "notification",
+        noticeId: input.id,
+    });
+    const view = (...events: RequestEvent[]) => {
+        const posted: RequestEvent = {
+            type: "posted",
+            at: at(0),
+            request: { ...input, createdAt: at(0) },
+            asker: null,
+        };
+        const folded = stateOf([posted, ...events], () => true);
+        if (!folded) {
+            throw new Error("fixture request did not fold");
+        }
+
+        return folded;
+    };
+    const policy = { repeatAfterMinutes: 30, repeatTimes: 2 };
+    const minute = (minutes: number) => Date.parse(at(minutes));
+
+    expect(noticeRepeatDue(view(shown(0)), policy, minute(29))).toBe(false);
+    expect(noticeRepeatDue(view(shown(0)), policy, minute(30))).toBe(true);
+    expect(noticeRepeatDue(view(shown(0), shown(30)), policy, minute(60))).toBe(true);
+    expect(noticeRepeatDue(view(shown(0), shown(30), shown(60)), policy, minute(600))).toBe(false);
+    expect(noticeRepeatDue(view(shown(0)), { ...policy, repeatTimes: 0 }, minute(600))).toBe(false);
+    expect(noticeRepeatDue(view(shown(0)), { ...policy, repeatAfterMinutes: 0 }, minute(600))).toBe(false);
+    expect(
+        noticeRepeatDue(
+            view({ type: "delivered", at: at(0), channel: "dialog", noticeId: input.id }),
+            policy,
+            minute(600)
+        )
+    ).toBe(false);
+    const declined: RequestEvent = { type: "declined", at: at(1), via: "fixture", note: "Later" };
+    expect(noticeRepeatDue(view(shown(0), declined), policy, minute(600))).toBe(false);
+
+    // A first notification the service only queued is no showing: the interval starts at the banner it showed.
+    const queued = (minutes: number): RequestEvent => ({
+        type: "delivered",
+        at: at(minutes),
+        channel: "notification",
+        noticeId: input.id,
+        queued: true,
+    });
+    expect(noticeRepeatDue(view(queued(0)), policy, minute(600))).toBe(false);
+    expect(noticeRepeatDue(view(queued(0), shown(1)), policy, minute(30))).toBe(false);
+    expect(noticeRepeatDue(view(queued(0), shown(1)), policy, minute(31))).toBe(true);
+    expect(noticeRepeatDue(view(queued(0), shown(1), shown(31), shown(61)), policy, minute(600))).toBe(false);
+
+    // A queued one that never showed shows once its grace passed, whatever repeatTimes says.
+    expect(noticeFirstDue(view(queued(0)), minute(4), 5 * 60_000)).toBe(false);
+    expect(noticeFirstDue(view(queued(0)), minute(5), 5 * 60_000)).toBe(true);
+    expect(noticeFirstDue(view(queued(0), shown(1)), minute(600), 5 * 60_000)).toBe(false);
+    expect(noticeFirstDue(view(shown(0)), minute(600), 5 * 60_000)).toBe(false);
+    expect(noticeFirstDue(view(queued(0), declined), minute(600), 5 * 60_000)).toBe(false);
+});
+
+test("requests that fall due within the group window show as one banner that names the count", () => {
+    const at = (minutes: number) => new Date(now().getTime() + minutes * 60_000).toISOString();
+    const notifiedAt = (id: string, title: string, minutes: number): RequestView => {
+        const events: RequestEvent[] = [
+            { type: "posted", at: at(minutes), request: { ...input, id, title, createdAt: at(minutes) }, asker: null },
+            { type: "delivered", at: at(minutes), channel: "notification", noticeId: id },
+        ];
+        const folded = stateOf(events, () => true);
+        if (!folded) {
+            throw new Error("fixture request did not fold");
+        }
+
+        return folded;
+    };
+    const views = [
+        notifiedAt("notice:a", "Meeting words need your review", 0),
+        notifiedAt("notice:b", "Meeting words need your review", 2),
+        notifiedAt("notice:c", "Export complete", 20),
+    ];
+    const policy = { repeatAfterMinutes: 30, repeatTimes: 2 };
+    const ids = (due: RequestView[]) => due.map((view) => view.id);
+    const minute = (minutes: number) => Date.parse(at(minutes));
+
+    expect(ids(noticesDueTogether(views, { ...policy, grouping: "separate" }, minute(30)))).toEqual(["notice:a"]);
+    expect(ids(noticesDueTogether(views, { ...policy, grouping: "grouped" }, minute(30)))).toEqual([
+        "notice:a",
+        "notice:b",
+    ]);
+    expect(noticesDueTogether(views, { ...policy, grouping: "grouped" }, minute(29))).toEqual([]);
+    expect(ids(noticesDueTogether(views, { ...policy, grouping: "grouped" }, minute(50)))).toEqual([
+        "notice:a",
+        "notice:b",
+        "notice:c",
+    ]);
+    expect(requestGroupNotice(views)).toEqual({
+        title: "3 requests wait for you",
+        message: "Meeting words need your review (2)\nExport complete\nClick to see the list.",
+        ids: ["notice:a", "notice:b", "notice:c"],
+    });
+
+    // A burst over the action's id limit still shows one banner with the whole count.
+    const many = Array.from({ length: REQUEST_GROUP_MAX_IDS + 1 }, (_, index) =>
+        notifiedAt(`notice:many-${index}`, "Meeting words need your review", 0)
+    );
+    const big = requestGroupNotice(many);
+    expect(big.title).toBe(`${REQUEST_GROUP_MAX_IDS + 1} requests wait for you`);
+    expect(big.ids).toEqual(many.slice(0, REQUEST_GROUP_MAX_IDS).map((view) => view.id));
+    expect(requestGroupNoticeSchema.safeParse(big).success).toBe(true);
+});
+
+test("the list a group banner opens settles only the ticked requests, and Not now leaves every one waiting", async () => {
+    const journal = createRequestJournal({ dir: scratch(), now });
+    await journal.post({ input });
+    await journal.post({ input: { ...input, id: "notice:second", title: "Second notice" } });
+    const shown: PersonRequest[] = [];
+    const notNow = await presentWaitingRequests({
+        views: journal.pending(),
+        journal,
+        show: async (request) => {
+            shown.push(request);
+            return { id: request.id, status: "declined", reason: null };
+        },
+        now,
+    });
+    expect(notNow.done).toEqual([]);
+    expect(journal.pending()).toHaveLength(2);
+    expect(
+        requestSchema
+            .parse(shown[0])
+            .rows?.map((row) => row.title)
+            .sort()
+    ).toEqual(["Export complete", "Second notice"]);
+
+    const views = journal.pending();
+    const secondRow = `request-${views.findIndex((view) => view.id === "notice:second") + 1}`;
+    const ticked = await presentWaitingRequests({
+        views,
+        journal,
+        show: async (request) => ({ id: request.id, status: "done", reason: null, picked: [secondRow] }),
+        now,
+    });
+    expect(ticked.done).toEqual(["notice:second"]);
+    expect(ticked.waiting).toEqual([input.id]);
+    expect(journal.get("notice:second")?.state).toBe("done");
+    expect(journal.get(input.id)?.state).toBe("waiting");
 });
 
 test("a caller deadline returns pending, leaves the request open, and a later answer wakes a waiter", async () => {
@@ -1049,6 +1207,228 @@ test("a client cannot hand in a person's answer; the service records what its ow
     } finally {
         client.close();
         face.close();
+        start.host.stop("test complete");
+        await start.host.stopped;
+    }
+});
+
+test("first notifications that come together show as one banner that names the count, and a late one joins it", async () => {
+    const dir = scratch();
+    // The fake notify.post: each banner the service would show, in order.
+    type Banner = { id: string; title: string; ids?: string[] };
+    const banners: Banner[] = [];
+    let expected: { count: number; reached: () => void } | null = null;
+    const show = (banner: Banner): void => {
+        banners.push(banner);
+        if (expected && banners.length >= expected.count) {
+            expected.reached();
+        }
+    };
+    const bannersReach = (count: number): Promise<void> => {
+        if (banners.length >= count) {
+            return Promise.resolve();
+        }
+
+        const reached = Promise.withResolvers<void>();
+        expected = { count, reached: reached.resolve };
+        return withTimeout(reached.promise, 3_000, new Error(`${banners.length} of ${count} banners showed`));
+    };
+    const actions = AREAS.person.actions;
+    const areas = {
+        ...AREAS,
+        person: {
+            ...AREAS.person,
+            actions: {
+                ...actions,
+                notifyThenAsk: {
+                    ...actions.notifyThenAsk,
+                    native: ({ args }: { args: PersonRequest }) => {
+                        show({ id: args.id, title: args.title });
+                        return { id: args.id, status: "pending" as const, reason: null };
+                    },
+                },
+                notifyGroup: {
+                    ...actions.notifyGroup,
+                    native: ({ args }: { args: RequestGroupNotice }) => {
+                        show({ id: REQUEST_GROUP_NOTICE_ID, title: args.title, ids: args.ids });
+                        return { id: REQUEST_GROUP_NOTICE_ID };
+                    },
+                },
+            },
+        },
+    };
+    const hostCall = mock((): never => {
+        throw new Error("A first notification reached the app");
+    });
+    const settle = { firstMs: 150, burstMs: 250, windowMs: 450 };
+    const start = await startGenesisToolsService({
+        dir,
+        areas,
+        noticeSettle: settle,
+        deps: { app: { rpc: hostCall } },
+    });
+    if (start.status !== "started") {
+        throw new Error("fixture service did not start");
+    }
+
+    const client = await connectGenesisToolsService({ dir });
+    if (!client) {
+        throw new Error("fixture client did not connect");
+    }
+
+    // An agent batch posts its requests; each caller then hands its first banner to the service.
+    const journal = createRequestJournal({ dir: join(dir, "requests") });
+    const title = "Meeting words need your review";
+    const meetings = (batch: string): string[] =>
+        Array.from({ length: 16 }, (_, index) => `meeting-questions:${batch}-${index + 1}`);
+    const atOnce = meetings("at-once");
+    const apart = meetings("apart");
+    for (const id of [...atOnce, ...apart]) {
+        await journal.post({ input: { ...input, id, title } });
+    }
+
+    const handIn = async (ids: string[]): Promise<void> => {
+        const answers = await Promise.all(ids.map((id) => client.call<{ queued: boolean }>("requests.notice", { id })));
+        expect(answers).toEqual(ids.map(() => ({ queued: true })));
+    };
+    const group = (ids: string[]): Banner => ({
+        id: REQUEST_GROUP_NOTICE_ID,
+        title: `${ids.length} requests wait for you`,
+        ids,
+    });
+    try {
+        expect(await client.call<{ queued: boolean }>("requests.notice", { id: "notice:missing" })).toEqual({
+            queued: false,
+        });
+
+        // 16 requests at once: one banner after the short quiet, not 16.
+        await handIn(atOnce);
+        await bannersReach(1);
+        expect(banners).toEqual([group(atOnce)]);
+        // The service records the banner as each request's showing; the caller's own record says only "queued".
+        const shownBy = (id: string) =>
+            journal.get(id)?.events.flatMap((event) => (event.type === "delivered" ? [event.noticeId] : [])) ?? [];
+        // The banner shows first and is recorded right after it; wait for the record of the burst's last request.
+        const recorded = async (id: string, count: number): Promise<void> => {
+            const deadline = Date.now() + 3_000;
+            while (shownBy(id).length < count && Date.now() < deadline) {
+                await Bun.sleep(20);
+            }
+        };
+        await recorded(atOnce.at(-1) ?? "", 1);
+        expect(atOnce.map(shownBy)).toEqual(atOnce.map(() => [REQUEST_GROUP_NOTICE_ID]));
+
+        // A new burst: its first request shows alone, and the rest of the batch, seconds later, joins it in one banner.
+        await Bun.sleep(settle.windowMs + 50);
+        await handIn(apart.slice(0, 1));
+        await bannersReach(2);
+        expect(banners[1]).toEqual({ id: apart[0], title });
+        await handIn(apart.slice(1));
+        await bannersReach(3);
+        expect(banners.slice(2)).toEqual([group(apart)]);
+        // The group banner names the request that showed alone too: one more showing toward its repeatTimes.
+        await recorded(apart.at(-1) ?? "", 1);
+        expect(shownBy(apart[0] ?? "")).toEqual([apart[0], REQUEST_GROUP_NOTICE_ID]);
+        expect(shownBy(apart[1] ?? "")).toEqual([REQUEST_GROUP_NOTICE_ID]);
+        expect(hostCall).not.toHaveBeenCalled();
+    } finally {
+        client.close();
+        start.host.stop("test complete");
+        await start.host.stopped;
+    }
+});
+
+test("a first notification the service queued and never showed shows on its next pass, also with repeatTimes 0", async () => {
+    const dir = scratch();
+    const banners: Array<{ id: string; ids?: string[] }> = [];
+    const actions = AREAS.person.actions;
+    const areas = {
+        ...AREAS,
+        person: {
+            ...AREAS.person,
+            actions: {
+                ...actions,
+                notifyThenAsk: {
+                    ...actions.notifyThenAsk,
+                    native: ({ args }: { args: PersonRequest }) => {
+                        banners.push({ id: args.id });
+                        return { id: args.id, status: "pending" as const, reason: null };
+                    },
+                },
+                notifyGroup: {
+                    ...actions.notifyGroup,
+                    native: ({ args }: { args: RequestGroupNotice }) => {
+                        banners.push({ id: REQUEST_GROUP_NOTICE_ID, ids: args.ids });
+                        return { id: REQUEST_GROUP_NOTICE_ID };
+                    },
+                },
+            },
+        },
+    };
+    const journal = createRequestJournal({ dir: join(dir, "services", "requests") });
+    // A service queued two first notifications and stopped before its quiet ended; a third request showed its banner.
+    const queuedAt = new Date(Date.now() - 1_000).toISOString();
+    const lost = ["notice:lost-1", "notice:lost-2"];
+    for (const id of [...lost, "notice:shown"]) {
+        await journal.post({ input: { ...input, id } });
+    }
+    for (const id of lost) {
+        journal.append(id, { type: "delivered", at: queuedAt, channel: "notification", noticeId: id, queued: true });
+    }
+    journal.append("notice:shown", {
+        type: "delivered",
+        at: queuedAt,
+        channel: "notification",
+        noticeId: "notice:shown",
+    });
+    await createConfigStore({ registry: areas, file: join(dir, "services", "config.json") }).set(
+        "person.notification",
+        { repeatTimes: 0 }
+    );
+
+    const start = await startGenesisToolsService({
+        dir: join(dir, "services"),
+        areas,
+        checkEveryMs: 100,
+        noticeSettle: { firstMs: 50, burstMs: 100, windowMs: 200 },
+        deps: {
+            app: {
+                rpc: mock((): never => {
+                    throw new Error("A banner reached the app");
+                }),
+            },
+        },
+    });
+    if (start.status !== "started") {
+        throw new Error("fixture service did not start");
+    }
+
+    const client = await connectGenesisToolsService({ dir: join(dir, "services") });
+    if (!client) {
+        throw new Error("fixture client did not connect");
+    }
+
+    try {
+        const deadline = Date.now() + 3_000;
+        while (lost.some((id) => (journal.get(id)?.events.length ?? 0) < 3) && Date.now() < deadline) {
+            await Bun.sleep(20);
+        }
+
+        expect(banners.map((banner) => ({ ...banner, ids: banner.ids?.toSorted() }))).toEqual([
+            { id: REQUEST_GROUP_NOTICE_ID, ids: lost },
+        ]);
+        for (const id of lost) {
+            expect(journal.get(id)?.events.at(-1)).toMatchObject({
+                type: "delivered",
+                noticeId: REQUEST_GROUP_NOTICE_ID,
+            });
+        }
+
+        // Shown once, nothing more: the next passes repeat none of them while repeatTimes is 0.
+        await Bun.sleep(300);
+        expect(banners).toHaveLength(1);
+    } finally {
+        client.close();
         start.host.stop("test complete");
         await start.host.stopped;
     }

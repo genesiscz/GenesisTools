@@ -32,6 +32,12 @@ export const requestEventSchema = z.discriminatedUnion("type", [
         at,
         channel: z.enum(["dialog", "notification", "terminal"]),
         noticeId: z.string().nullable(),
+        /**
+         * The GenesisTools service took the request's first notification into its burst queue (`requests.notice`), and
+         * no banner showed yet. The service records the banner as a `delivered` event of its own once it shows, and
+         * shows a queued one it never showed on a later pass. Missing in older journals: the banner showed.
+         */
+        queued: z.boolean().optional(),
     }),
     z.object({
         type: z.literal("accepted"),

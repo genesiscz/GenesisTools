@@ -216,6 +216,11 @@ export function genesisToolsRequestOpenCommand(id: string): string {
     return toolCommand("genesis-tools request open", "--", id);
 }
 
+/** Opens one window that lists every waiting request: the click on a banner that stands for several. */
+export function genesisToolsWaitingRequestsCommand(): string {
+    return toolCommand("genesis-tools request waiting");
+}
+
 /** CLI equivalents for the recorder REPL methods. These literal paths are checked against the command tree. */
 export const recorderCommands = {
     status: toolCommand("recorder status"),

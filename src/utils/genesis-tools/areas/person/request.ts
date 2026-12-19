@@ -174,6 +174,184 @@ function wasDelivered(view: RequestView): boolean {
     return view.events.some((event) => event.type === "delivered");
 }
 
+/**
+ * Whether a waiting request that went out as a notification should show again now: its last notification is at least
+ * `repeatAfterMinutes` old and it has shown at most `repeatTimes` times beyond the first. Without the limit, a request
+ * nobody answered showed again every 30 minutes for days (16 meeting notices, 168 times each, 2026-12-09 to 12-13).
+ */
+export function noticeRepeatDue(
+    view: RequestView,
+    policy: { repeatAfterMinutes: number; repeatTimes: number },
+    nowMs: number
+): boolean {
+    if (view.state !== "waiting" || policy.repeatAfterMinutes <= 0 || policy.repeatTimes <= 0) {
+        return false;
+    }
+
+    // A first notification the service only queued is no showing: it neither counts nor starts the interval.
+    const shown = shownDeliveries(view);
+    const notifications = shown.filter((event) => event.channel === "notification");
+    const last = shown.at(-1);
+    if (last?.channel !== "notification" || notifications.length > policy.repeatTimes) {
+        return false;
+    }
+
+    return nowMs - Date.parse(last.at) >= policy.repeatAfterMinutes * 60_000;
+}
+
+type DeliveredEvent = Extract<RequestView["events"][number], { type: "delivered" }>;
+
+/** The deliveries a surface showed, in order; a first notification the service only queued is left out. */
+function shownDeliveries(view: RequestView): DeliveredEvent[] {
+    return view.events.flatMap((event) => (event.type === "delivered" && !event.queued ? [event] : []));
+}
+
+/**
+ * Whether a waiting request's first notification went into the service's burst queue at least `graceMs` ago and
+ * never showed (the service stopped before its quiet ended, or the banner failed). It then shows on the service's next
+ * pass, also with `repeatTimes` 0: before, such a request was recorded as notified and never showed a banner.
+ */
+export function noticeFirstDue(view: RequestView, nowMs: number, graceMs: number): boolean {
+    const queued = view.events.find((event) => event.type === "delivered" && event.queued);
+    return (
+        view.state === "waiting" &&
+        queued !== undefined &&
+        shownDeliveries(view).length === 0 &&
+        nowMs - Date.parse(queued.at) >= graceMs
+    );
+}
+
+/** The id of the one banner that stands for several requests that fall due together: a newer one replaces it. */
+export const REQUEST_GROUP_NOTICE_ID = "genesis-tools-requests";
+
+/** A request whose notification falls due this soon after the first due one shows in the same banner. */
+export const NOTICE_GROUP_WINDOW_MS = 5 * 60_000;
+
+/**
+ * How the service shows the first notifications of a burst (`requests.notice`). A request whose first notification
+ * comes within `windowMs` of the one before joins that burst. The burst's first banner waits for `firstMs` of quiet
+ * (at most `burstMs`), so a batch posted at once shows as one banner. Once a banner showed, later requests wait for
+ * `burstMs` of quiet (at most `windowMs`), and the burst shows again as one banner for all its waiting requests.
+ * Before this, an agent batch that posted 13 meeting notices 6 to 31 s apart (2026-12-09) showed 13 banners.
+ */
+export const NOTICE_SETTLE = { firstMs: 2_000, burstMs: 60_000, windowMs: NOTICE_GROUP_WINDOW_MS };
+export type NoticeSettle = typeof NOTICE_SETTLE;
+/** What `requests.notice` answers: false when the request does not wait, and the caller then posts the banner. */
+export const noticeQueuedSchema = z.object({ queued: z.boolean() });
+/**
+ * The `via` of the outcome a first notification the service queued answers with: the caller then records its delivery
+ * as `queued`, and the service records the banner when it shows.
+ */
+export const NOTICE_QUEUED_VIA = "notification-queue";
+
+/**
+ * The waiting requests whose notification shows now. With `grouping: "grouped"`, a request that falls due within
+ * NOTICE_GROUP_WINDOW_MS of now comes along with the due ones, so an agent batch (16 meeting notices posted minutes
+ * apart) shows again as one banner, not as one banner per request.
+ */
+export function noticesDueTogether(
+    views: readonly RequestView[],
+    policy: { repeatAfterMinutes: number; repeatTimes: number; grouping: "grouped" | "separate" },
+    nowMs: number
+): RequestView[] {
+    const due = views.filter((view) => noticeRepeatDue(view, policy, nowMs));
+    if (due.length === 0 || policy.grouping !== "grouped") {
+        return due;
+    }
+
+    return views.filter((view) => noticeRepeatDue(view, policy, nowMs + NOTICE_GROUP_WINDOW_MS));
+}
+
+/** The most request ids one group banner names: the requests whose own banners it takes out of Notification Center. */
+export const REQUEST_GROUP_MAX_IDS = 500;
+
+export const requestGroupNoticeSchema = z.object({
+    title: z.string().min(1).max(200),
+    message: z.string().min(1).max(20_000),
+    ids: z.array(z.string().regex(REQUEST_ID_PATTERN)).min(2).max(REQUEST_GROUP_MAX_IDS),
+});
+export type RequestGroupNotice = z.infer<typeof requestGroupNoticeSchema>;
+export const requestGroupNoticeResultSchema = z.object({ id: z.string() });
+
+/** The kinds of request one group banner names; the rest is "and N more". */
+const GROUP_NOTICE_KINDS = 4;
+
+/**
+ * The one banner for several waiting requests: the count in its title, each title (with its count) in its text. Its
+ * ids are those of the first REQUEST_GROUP_MAX_IDS requests: a burst of more still shows one banner with the whole
+ * count, and the requests past the limit keep their own banners beside it.
+ */
+export function requestGroupNotice(views: readonly RequestView[]): RequestGroupNotice {
+    const counts = new Map<string, number>();
+    for (const view of views) {
+        counts.set(view.request.title, (counts.get(view.request.title) ?? 0) + 1);
+    }
+
+    const kinds = [...counts].map(([title, count]) => (count > 1 ? `${title} (${count})` : title));
+    const shown = kinds.slice(0, GROUP_NOTICE_KINDS);
+    const more = kinds.length - shown.length;
+    return {
+        title: `${views.length} requests wait for you`,
+        message: [...shown, ...(more > 0 ? [`and ${more} more`] : []), "Click to see the list."].join("\n"),
+        ids: views.slice(0, REQUEST_GROUP_MAX_IDS).map((view) => view.id),
+    };
+}
+
+/** The request window takes at most 40 rows, so the list shows the 40 oldest waiting requests. */
+export const WAITING_LIST_MAX_ROWS = 40;
+
+/**
+ * The list a group banner's click opens: one window with a ticked row per waiting request. Done settles the rows the
+ * person left ticked as done; Not now answers none of them, so each stays waiting.
+ */
+export async function presentWaitingRequests(options: {
+    views: readonly RequestView[];
+    journal: Pick<RequestJournal, "get" | "settle">;
+    show: (request: PersonRequest) => Promise<RequestOutcome>;
+    now?: () => Date;
+}): Promise<{ done: string[]; waiting: string[]; outcome: RequestOutcome | null }> {
+    const waiting = options.views
+        .filter((view) => view.state === "waiting")
+        .sort((a, b) => Date.parse(a.request.createdAt) - Date.parse(b.request.createdAt))
+        .slice(0, WAITING_LIST_MAX_ROWS);
+    if (waiting.length === 0) {
+        return { done: [], waiting: [], outcome: null };
+    }
+
+    // A request id may be longer than a row id may be, so the rows count.
+    const rowIds = waiting.map((_, index) => `request-${index + 1}`);
+    const outcome = await options.show({
+        kind: "notice",
+        id: "requests:waiting",
+        title: waiting.length === 1 ? "1 request waits for you" : `${waiting.length} requests wait for you`,
+        reason: "Tick the requests you have dealt with and press Done. Not now leaves every one of them waiting.",
+        buttons: { confirm: "Done", decline: "Not now" },
+        rows: waiting.map((view, index) => ({
+            id: rowIds[index],
+            title: view.request.title,
+            detail: view.request.reason.slice(0, 500),
+        })),
+        createdAt: (options.now?.() ?? new Date()).toISOString(),
+    });
+    const ids = waiting.map((view) => view.id);
+    if (outcome.status !== "done") {
+        return { done: [], waiting: ids, outcome };
+    }
+
+    const picked = new Set(outcome.picked ?? rowIds);
+    const done: string[] = [];
+    for (const [index, view] of waiting.entries()) {
+        if (!picked.has(rowIds[index]) || options.journal.get(view.id)?.state !== "waiting") {
+            continue;
+        }
+
+        await options.journal.settle(view.id, "done", null, { via: "request-list", method: "click" });
+        done.push(view.id);
+    }
+
+    return { done, waiting: ids.filter((id) => !done.includes(id)), outcome };
+}
+
 /** The surface that took the request, from the way that ran and what it answered. */
 function deliveredChannel(
     delivery: DeliveryName,
@@ -271,6 +449,8 @@ export function defineRequest<TArgs extends z.ZodType>(spec: {
                     at: new Date().toISOString(),
                     channel: deliveredChannel(ctx.config.delivery, ran, value),
                     noticeId: current.id,
+                    // The service shows the banner later and records it then; until it does, this is no showing.
+                    ...(value.via === NOTICE_QUEUED_VIA ? { queued: true } : {}),
                 });
                 if (value.status !== "pending") {
                     return journal.settle(current.id, value.status, value.reason, {

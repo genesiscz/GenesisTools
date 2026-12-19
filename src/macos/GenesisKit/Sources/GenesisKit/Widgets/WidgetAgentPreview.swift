@@ -175,9 +175,15 @@ struct AgentWidgetPreview: View {
         .onDisappear {
             if cmuxPanelKey != nil { cmuxPanelKey = nil; model.cmuxPopoverOpen = false }
             model.closePreviewEntry()
+            model.releaseKeptPreviewItems()
         }
         .onChange(of: showsItems) { _, items in
-            if items { cmuxPanelKey = nil } else { model.closePreviewEntry() }
+            if items {
+                cmuxPanelKey = nil
+            } else {
+                model.closePreviewEntry()
+                model.releaseKeptPreviewItems()
+            }
         }
         .onChange(of: model.inboxGeneration) { _, _ in
             if let id = model.previewOpenItemID, model.previewItem(id: id) == nil {

@@ -194,11 +194,15 @@ public final class WidgetModel: ObservableObject {
     @Published public var error: String? {
         didSet {
             guard error != oldValue else { return }
+            errorOccurrence &+= 1
             errorDetail = nil
             errorReport = nil
             if let error { GenAnnounce.post(error, priority: .high) }
         }
     }
+    /// Counts the errors put on screen, so a later error with the same sentence is told apart from an earlier one
+    /// (`settingsReadErrorOccurrence`).
+    private var errorOccurrence = 0
     /// The raw text behind `error` (a process's stderr), shown only behind a "Details" disclosure.
     @Published public var errorDetail: String?
     /// `error` as a report for the failure window ("Details": the error, the calls of the minute before, Report a bug),
@@ -261,6 +265,12 @@ public final class WidgetModel: ObservableObject {
         didSet { if oldValue != nil && previewOpenItemID == nil { resumeHoverExit() } }
     }
     public var previewEntryOpen: Bool { previewOpenItemID != nil }
+    /// The unread answers and results the reader opened in the hover list's Items view, by id, drawn read in their
+    /// own place until the reader leaves that list (`releaseKeptPreviewItems`). Opening one marks it read, and the
+    /// next snapshot lists it only among the read entries below every unread one, or nowhere once it is older than
+    /// the read window: with 99+ unread entries the row the reader had just opened left the screen (Martin,
+    /// 2026-12-07: "as soon as i open some answer / note it disappears from this view").
+    private(set) var keptPreviewItems: [String: WidgetInboxItem] = [:]
 
     func togglePreviewEntry(_ item: WidgetInboxItem) {
         if previewOpenItemID == item.id {
@@ -268,8 +278,21 @@ public final class WidgetModel: ObservableObject {
         } else {
             hoverTask?.cancel()
             previewOpenItemID = item.id
+            if item.isUnreadEntry {
+                var kept = item
+                kept.read = true
+                keptPreviewItems[item.id] = kept
+            }
             markPreviewItemRead(item)
         }
+    }
+
+    /// The reader left the Items list (the hover list closed, or it shows sessions again): the entries opened there
+    /// take their place among the read ones.
+    func releaseKeptPreviewItems() {
+        guard !keptPreviewItems.isEmpty else { return }
+        keptPreviewItems = [:]
+        refreshInboxFeeds()
     }
 
     private func markPreviewItemRead(_ item: WidgetInboxItem) {
@@ -465,7 +488,10 @@ public final class WidgetModel: ObservableObject {
 
     /// An error in one sentence, with the raw text behind it for "Details".
     public func fail(_ message: String, detail: String? = nil) {
+        let before = errorOccurrence
         error = message
+        // The same sentence again is still a new error: a settings read that answers must not take it away.
+        if errorOccurrence == before { errorOccurrence &+= 1 }
         let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines)
         errorDetail = trimmed?.isEmpty == false ? trimmed : nil
     }
@@ -815,6 +841,7 @@ public final class WidgetModel: ObservableObject {
                 let result = try await self.bridge.run(
                     subcommand: "hub", args: self.widgetArgs + ["snapshot", "--json"], timeoutSeconds: 30)
                 guard result.exitCode == 0 else { throw ToolsBridgeError.refused(result.stderr) }
+                self.clearSettingsReadError()
                 let current = clean && epoch == self.preferenceStore.writeEpoch
                 if !Task.isCancelled, current || self.snapshot == nil {
                     self.receive([result.stdout])
@@ -828,12 +855,33 @@ public final class WidgetModel: ObservableObject {
                     }
                 }
             } catch {
-                if !Task.isCancelled { self.report(error) }
+                if !Task.isCancelled {
+                    self.report(error)
+                    self.settingsReadErrorOccurrence = self.errorOccurrence
+                }
             }
             guard !Task.isCancelled else { return }
             self.settingsTask = nil
             if self.settingsRefreshAgain { self.refreshSettings() }
         }
+    }
+
+    /// The error a failed settings read put on screen, kept until a later read answers. A read error says the
+    /// hub did not answer then; once a read answers it is no longer true, so that read takes it away. Before
+    /// 2026-12-09 it stayed: a snapshot killed at 30 s at 23:53 showed as "A widget setting failed" the next morning,
+    /// after the settings window had read the settings again three times without a fault. An error of any other call
+    /// (a write that failed) is not touched: it stays until the user closes it. The error is held by its
+    /// `errorOccurrence`, not by its sentence: an error of another call with the same words, after the user closed
+    /// the read's, is that call's and stays.
+    private var settingsReadErrorOccurrence: Int?
+
+    /// True while the error on screen is the one a settings read left.
+    public var errorIsSettingsRead: Bool { error != nil && settingsReadErrorOccurrence == errorOccurrence }
+
+    private func clearSettingsReadError() {
+        guard let shown = settingsReadErrorOccurrence else { return }
+        settingsReadErrorOccurrence = nil
+        if errorOccurrence == shown { error = nil }
     }
 
     /// `state.json` of this model's widget root, the file `hub widget` reads preferences from
@@ -1395,7 +1443,10 @@ public final class WidgetModel: ObservableObject {
     /// A session segment writes its view and filter together. Items keeps the saved session filter.
     public func setPreview(view: String? = nil, filter: String? = nil, sort: String? = nil) {
         guard view != nil || filter != nil || sort != nil else { return }
-        if view == "sessions" { closePreviewEntry() }
+        if view == "sessions" {
+            closePreviewEntry()
+            releaseKeptPreviewItems()
+        }
         writePreferences { preferences in
             if let view { preferences.previewView = view }
             if let filter { preferences.previewFilter = filter }
@@ -1752,14 +1803,20 @@ public final class WidgetModel: ObservableObject {
     private func refreshInboxFeeds() {
         // The hub lists the read entries for the hours it last read; at 0 none show, also before its next snapshot.
         let read = preferences.previewReadHours > 0 ? inbox.recentlyRead ?? [] : []
-        inboxFeeds = WidgetInboxFeeds(inboxOverviewItems, read: read, by: preferences.inboxFeedRuns) {
+        // An entry the reader opened stays where it was, read, until the reader leaves the list; while the hub still
+        // lists it as unread, the hub's copy shows.
+        let listed = Set(inboxOverviewItems.map(\.id))
+        let kept = keptPreviewItems.values.filter { !listed.contains($0.id) }
+        inboxFeeds = WidgetInboxFeeds(inboxOverviewItems + kept, read: read.filter { keptPreviewItems[$0.id] == nil },
+                                      by: preferences.inboxFeedRuns) {
             sessionIndex[$0.key]?.project
         }
     }
 
     /// An entry of the hover list's Items view by its id: an unread or waiting one, else one already read.
     func previewItem(id: String) -> WidgetInboxItem? {
-        inboxOverviewItems.first { $0.id == id } ?? inboxFeeds.read.lazy.flatMap(\.items).first { $0.id == id }
+        inboxOverviewItems.first { $0.id == id } ?? keptPreviewItems[id]
+            ?? inboxFeeds.read.lazy.flatMap(\.items).first { $0.id == id }
     }
 
     nonisolated static func overviewItems(_ sessions: [WidgetInboxSession]) -> [WidgetInboxItem] {
