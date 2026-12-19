@@ -653,6 +653,7 @@ function visionFixture(
         secure?: boolean;
         interrupt?: boolean;
         repainted?: boolean;
+        completion?: string;
         stale?: boolean;
         uncertain?: boolean;
     } = {}
@@ -704,6 +705,19 @@ function visionFixture(
                         }
                         case "act": {
                             actions++;
+                            if (config.completion) {
+                                f.snapshot.elements.push({
+                                    index: 3,
+                                    depth: 1,
+                                    role: "AXStaticText",
+                                    AXValue: config.completion,
+                                    AXIdentifier: "status",
+                                    x: -420,
+                                    y: 120,
+                                    width: 80,
+                                    height: 25,
+                                });
+                            }
                             if (config.repainted && actions === 1) {
                                 return { ok: false, dispatchState: "not_started", frameInvalidated: true };
                             }
@@ -849,6 +863,27 @@ test("a repeat goal tracks the original patch only across a unique move in the s
         ).toBeUndefined();
     } finally {
         f.computer.close_session();
+    }
+});
+
+test("a goal can name its final visible text without a scripted condition", async () => {
+    for (const completion of ["Ready", "Not Ready"]) {
+        const f = visionFixture(
+            async ({ prompt }) => ({ command: prompt.includes('"visibleText":["') ? "DONE" : "A1" }),
+            { completion }
+        );
+        const result = await f.computer.run_live({
+            session: sessionInput,
+            drive: { goal: "Open the editor. Finish when Ready appears." },
+        });
+        expect(result.ok).toBe(completion === "Ready");
+        if (result.ok) {
+            expect(result).toMatchObject({
+                status: "verified",
+                verifiedBy: "goal_text",
+                metrics: { requests: 1, actions: 1 },
+            });
+        }
     }
 });
 

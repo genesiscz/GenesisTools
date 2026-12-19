@@ -128,6 +128,10 @@ class ChatVision implements VisionAdapter {
             maxTokens: 128,
             maxRetries: 0,
             abortSignal: signal,
+        }).catch(() => {
+            signal.throwIfAborted();
+            // Provider errors can contain the serialized window contents.
+            throw new Error("Configured vision request failed. Check image support and model access.");
         });
         return {
             command: codes[0] === "ANSWER" ? `ANSWER ${reply.content}` : reply.content,
