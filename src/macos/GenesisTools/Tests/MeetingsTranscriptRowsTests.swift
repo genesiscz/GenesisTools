@@ -186,6 +186,26 @@ final class MeetingsTranscriptRowsTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(block.lines.first).indicator, indicator, "the block line draws the glyph from it")
     }
 
+    func testVoiceSourceDoesNotOverrideAGuessOrAReviewHold() throws {
+        var voiced = line("Speaker 1", at: 5, confidence: 0.6, suggested: "Alice Example", band: "guess")
+        voiced.nameSource = "voice"
+        voiced.nameScore = 0.64
+        let below = TranscriptBlocksPane.shownLines([voiced], applyAbove: 70)
+        XCTAssertEqual(below.first?.who, .guess("Alice Example", percent: 60))
+        XCTAssertEqual(TranscriptBlocksPane.BandCount(below), .init(guesses: 1))
+        let block = try XCTUnwrap(TranscriptBlock.build(from: below).first)
+        XCTAssertTrue(try XCTUnwrap(block.lines.first).marks.contains(.byVoice))
+        XCTAssertEqual(block.lines.first?.voiceScore, 0.64)
+        XCTAssertEqual(TranscriptBlocksPane.shownLines([voiced], applyAbove: 50).first?.who, .voice("Alice Example"))
+
+        voiced.speakerReviewOnly = true
+        for threshold in [0.0, 50.0, 90.0] {
+            let held = TranscriptBlocksPane.shownLines([voiced], applyAbove: threshold)
+            XCTAssertEqual(held.first?.who, .guess("Alice Example", percent: 60))
+            XCTAssertEqual(TranscriptBlocksPane.BandCount(held), .init(guesses: 1))
+        }
+    }
+
     /// C15: a line an open question decides shows the guess form even above the threshold.
     func testAQuestionedLineStaysAGuess() throws {
         let shown = try XCTUnwrap(TranscriptBlocksPane.shownLines(
@@ -330,7 +350,7 @@ final class MeetingsTranscriptRowsTests: XCTestCase {
                        "an open question takes no person colour")
         XCTAssertEqual(TranscriptAvatar.initials(try XCTUnwrap(blocks.first).who.personName), "?")
         XCTAssertEqual(TranscriptBlocksPane.BandCount(TranscriptBlocksPane.shownLines(lines, applyAbove: 70)).words,
-                       "1 named · 1 guessed · 2 open lines", "a line no suggestion covers is not counted")
+                       "0 named · 1 guessed · 3 open lines", "mixed speakers remain visible without counting as individually assigned")
 
         // Drawn: the chip says "Who is this?" and the guess's percent, never the mark's words.
         let view = VStack(alignment: .leading) {

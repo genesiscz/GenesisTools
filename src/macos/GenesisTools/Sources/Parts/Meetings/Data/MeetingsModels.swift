@@ -320,6 +320,7 @@ struct TranscriptLine: Decodable, Equatable, Hashable, Identifiable {
     var nameScore: Double? = nil
     var sourceIndex: Int? = nil
     var questioned: Bool? = nil
+    var speakerReviewOnly: Bool? = nil
     var guess: Bool? = nil
     var band: String? = nil
     /// The open speaker question on the line: the source label it is about and the answers on offer. `speaker` holds
@@ -337,11 +338,11 @@ struct TranscriptLine: Decodable, Equatable, Hashable, Identifiable {
     /// question with the answers on offer. Read from the typed fields, never from the marks in `speaker`.
     var who: TranscriptSpeaker {
         if let voices, !voices.isEmpty { return .name(voices.joined(separator: " + ")) }
-        // A name the voice model gave is a suggestion of its own look (P7), whatever the threshold made of it.
-        if nameSource == "voice", band != "confirmed", let name = suggestedSpeaker { return .voice(name) }
-        if guess == true, let name = suggestedSpeaker {
+        // The source of a score cannot turn a tentative result into a named line.
+        if band != "confirmed", guess == true || band == "guess" || speakerReviewOnly == true, let name = suggestedSpeaker {
             return .guess(name, percent: confidence.map { Int(($0 * 100).rounded()) })
         }
+        if nameSource == "voice", band == "applied", let name = suggestedSpeaker { return .voice(name) }
         if band == "applied", let name = suggestedSpeaker { return .name(name) }
         if let unclear { return .open(label: unclear.label, candidates: unclear.readings) }
         if band == "open" { return .open(label: nil, candidates: []) }
