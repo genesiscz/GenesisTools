@@ -12,6 +12,7 @@ import type { Command } from "commander";
 import pc from "picocolors";
 import { collectAndReport } from "../lib/collect";
 import { contextFileRevision } from "../lib/context-file";
+import type { UnsetSpeakerFields } from "../lib/decision-actions";
 import { duplicateMeeting } from "../lib/duplicate";
 import { joinMeetings, repairJoin } from "../lib/join-recordings";
 import { linkSource } from "../lib/link";
@@ -254,7 +255,16 @@ import { meetingSeatsSchema } from "@genesiscz/utils/meetings/seats";
 
 async function set(
     ref: string,
-    opts: { project?: string; title?: string; label?: string[]; unlabel?: string[]; seats?: string }
+    opts: {
+        project?: string;
+        title?: string;
+        label?: string[];
+        unlabel?: string[];
+        seats?: string;
+        unsetSeats?: boolean;
+        unsetSpeakerLabels?: boolean;
+        unsetAssignments?: boolean;
+    }
 ): Promise<void> {
     const store = new MeetingStore();
     const record = requireMeeting(store, ref);
@@ -266,7 +276,17 @@ async function set(
     const labels = opts.label ?? [];
     const unlabel = opts.unlabel ?? [];
 
-    if (!opts.seats && !opts.project && !opts.title && labels.length === 0 && unlabel.length === 0) {
+    const unset: UnsetSpeakerFields = [];
+    if (opts.unsetSeats) {
+        unset.push("seats");
+    }
+    if (opts.unsetSpeakerLabels) {
+        unset.push("speaker-labels");
+    }
+    if (opts.unsetAssignments) {
+        unset.push("assignments");
+    }
+    if (!unset.length && !opts.seats && !opts.project && !opts.title && labels.length === 0 && unlabel.length === 0) {
         fail("Nothing to set: give --project <name>, --title <text>, --label <text> or --unlabel <text>.");
         return;
     }
@@ -282,6 +302,7 @@ async function set(
                 labels,
                 unlabel,
                 ...(opts.seats ? { seats: meetingSeatsSchema.parse(SafeJSON.parse(opts.seats)) } : {}),
+                ...(unset.length ? { unset } : {}),
             },
         });
         ui.ok(
@@ -700,6 +721,9 @@ export function registerMeetingCommands(program: Command): void {
             "--seats <json>",
             "room and remote seats as names or {name, fromSec?, toSec?}, with optional microphone groups"
         )
+        .option("--unset-seats", "return to no recorded seats or microphone groups")
+        .option("--unset-speaker-labels", "remove all speaker label renames from this record")
+        .option("--unset-assignments", "remove all speaker time assignments from this record")
         .action(set);
 
     program

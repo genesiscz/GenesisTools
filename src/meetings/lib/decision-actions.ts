@@ -27,7 +27,11 @@ import { meetingSeatsSchema, storedMeetingSeatsSchema } from "@genesiscz/utils/m
 
 const itemRef = z.string().min(1);
 
+export const unsetSpeakerFields = z.array(z.enum(["seats", "speaker-labels", "assignments"])).min(1);
+export type UnsetSpeakerFields = z.infer<typeof unsetSpeakerFields>;
+
 const setFieldsAction = z.object({
+    unset: unsetSpeakerFields.optional(),
     kind: z.literal("set"),
     seats: meetingSeatsSchema.optional(),
     seatsIfAbsent: z.literal(true).optional(),
@@ -187,6 +191,9 @@ export const decisionActionSchema = z
         action.kind === "add" ? { ...action, findings: action.findings.map(normalizeFindingReason) } : action
     )
     .superRefine((action, ctx) => {
+        if (action.kind === "set" && action.unset?.includes("seats") && (action.seats || action.seatsIfAbsent)) {
+            ctx.addIssue({ code: "custom", message: "Cannot both set and unset seats.", path: ["unset"] });
+        }
         if (action.kind !== "add") {
             return;
         }

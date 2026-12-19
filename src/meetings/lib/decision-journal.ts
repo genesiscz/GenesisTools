@@ -1243,12 +1243,26 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
             const removed = new Set(unlabel.map((label) => label.toLowerCase()));
             record.project = action.project ?? record.project;
             record.title = action.title ?? record.title;
-            record.seats = action.seats ?? record.seats;
+            if (action.unset?.includes("seats")) {
+                if (action.seats || action.seatsIfAbsent) {
+                    throw new Error("Cannot both set and unset seats.");
+                }
+                delete record.seats;
+            } else if (action.seats) {
+                record.seats = action.seats;
+            }
+            if (action.unset?.includes("speaker-labels")) {
+                record.speakers.labels = {};
+            }
+            if (action.unset?.includes("assignments")) {
+                delete record.speakers.assignments;
+            }
             record.labels = mergeLabels(record.labels, labels).filter((label) => !removed.has(label.toLowerCase()));
             const change = [
                 action.project ? `project ${action.project}` : "",
                 action.title ? `title "${action.title}"` : "",
                 action.seats ? "seats and microphone groups" : "",
+                ...(action.unset ?? []).map((field) => `unset ${field}`),
                 labels.length > 0 ? `labels + ${labels.join(", ")}` : "",
                 unlabel.length > 0 ? `labels - ${unlabel.join(", ")}` : "",
             ].filter(Boolean);
