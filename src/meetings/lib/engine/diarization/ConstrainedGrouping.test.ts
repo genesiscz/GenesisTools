@@ -548,6 +548,17 @@ describe("all voices of one recording grouped at once", () => {
             brief.separate([group]);
         }
         expect([...brief.assign()]).toEqual([["c", "a"]]);
+        // No vector at all: one voice for the channel, not one per window.
+        const silent = new GlobalVoices();
+        for (const window of [["a"], ["b", "c"], ["d"]]) {
+            silent.separate(window);
+        }
+        expect([...silent.assign()]).toEqual([
+            ["b", "a"],
+            ["c", "a"],
+            ["d", "a"],
+        ]);
+        expect([...new GlobalVoices().assign()]).toEqual([]);
         expect(() => new GlobalVoices({ maxVoices: 0 })).toThrow();
         expect(() => new GlobalVoices().add("a", [0, 0], long)).toThrow();
     });
@@ -631,6 +642,15 @@ describe("all voices of one recording grouped at once", () => {
         expect(calls).toBe(3);
         expect(turns).toHaveLength(1);
         expect(turns[0]!.toSample - turns[0]!.fromSample).toBeGreaterThan(14.9 * rate);
+        // The encoder gives no vector at all: still one voice, not one per 5 s window.
+        windows = 0;
+        const unheard = await new RecordingTurns(
+            infer,
+            () => undefined,
+            () => new GlobalVoices(),
+            globalLocalVoices
+        ).detect(samples);
+        expect(unheard.turns).toHaveLength(1);
         windows = 0;
         const chained = await new RecordingTurns(infer, () => [1, 0]).detect(samples);
         expect(new Set(chained.turns.map((t) => t.group)).size).toBe(1);

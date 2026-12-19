@@ -231,6 +231,14 @@ export class GlobalVoices implements VoiceLinker {
             .slice(0, rule.maxTrain);
         const aliases = new Map<string, string>();
         if (!train.length) {
+            // No burst was long enough for a vector, so nothing tells two voices apart: the channel is one voice,
+            // never one voice per window.
+            const [first, ...rest] = new Set(this.windows.flat());
+            for (const group of rest) {
+                aliases.set(group, first!);
+            }
+
+            this.windows.length = 0;
             return aliases;
         }
 
