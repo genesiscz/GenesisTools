@@ -1091,6 +1091,8 @@ The Meetings window offers Add question or term, clean duplication, question pri
 
 The transcript's native confidence selector defaults to 70 percent. The service loads the threshold previews together. Changing the selector chooses a loaded preview and saves the threshold in `global.suggest.applyAbove`. CLI `transcript --with-suggested --apply-above 70` uses the same corrections engine for a one-off preview. While a speaker question is open, the CLI keeps the name in brackets. It prints the percentage below the threshold and keeps the numeric confidence in JSON at every level.
 
+A name in brackets is a guess. Its percentage is the rule's score, not a measured probability. The voice match score is a separate cosine. In JSON, `speakerReviewOnly` keeps a guess tentative even when a lower display threshold would otherwise show a name. The same fields are available from the REPL's `lines()` reader. A line with multiple voices stays open for individual attribution until the words can be assigned.
+
 For a meeting-local room person, use `attendance <meeting> --add "Alice Example" --from 0 --to 600 --at-mic`. `--via "Bob Example"` instead names a remote device owner. These finite stays and canonical microphone groups reopen from the meeting record. The native people strip and `meeting.people.edit` use the same implementation. Imported platform speaking and muted names also join automatic question candidates. `Meeting.editPerson` exposes the same operation in the REPL.
 
 ## Listening with uncertain evidence

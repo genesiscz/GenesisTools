@@ -1941,10 +1941,13 @@ test("a deferred guarded guess cannot borrow certainty from the same provider na
     expect(preview.entries[2]).toMatchObject({
         band: "guess",
         guess: true,
-        speaker: "[Carol Example]",
+        speaker: "[Carol Example: 95 %]",
         confidence: 0.95,
+        speakerReviewOnly: true,
     });
     expect(preview.entries[2]?.questioned).toBeUndefined();
+    expect(preview.entries[2]?.suggestedSpeaker).toBe(name);
+    expect(read({ ...held, status: "confirmed" }, true).entries[2]?.speakerReviewOnly).toBeUndefined();
     expect(preview.guesses).toEqual([{ name, lines: 1 }]);
     expect(preview.entries[1]?.speaker).toBe(name);
     expect(read(held, false).entries[2]?.band).toBe("open");

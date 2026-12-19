@@ -117,7 +117,7 @@ function unclearPassages(
             opts.guesses && item.speaker
                 ? {
                       name: opts.name(item.speaker),
-                      confidence: held && (item.confidence ?? 1) >= opts.below ? undefined : item.confidence,
+                      confidence: item.confidence,
                   }
                 : undefined;
         return [
@@ -177,7 +177,8 @@ function unclearPassages(
                                         guess: {
                                             name: opts.name(item.speaker),
                                             confidence:
-                                                item.confidence !== undefined && item.confidence < opts.below
+                                                item.confidence !== undefined &&
+                                                (item.confidence < opts.below || guardedSpeakerReview(item))
                                                     ? item.confidence
                                                     : undefined,
                                         },
@@ -607,6 +608,11 @@ export function correctTranscript(options: {
                 }
             }
 
+            // A linked reading can show a different name from the undecided range.
+            // Never give it that range's confidence or promote it through a display threshold.
+            const guess = guessed.get(rawEntry)?.normalize("NFC");
+            const suggested = proposal?.speaker && nameOf(proposal.speaker);
+            const linkedGuess = guess !== undefined && guess !== suggested;
             const line: TranscriptEntry = {
                 ...entry,
                 // A mark (`[unclear: …]`, `[Name: 60 %]`) was built from names already resolved; a plain name is
@@ -626,9 +632,12 @@ export function correctTranscript(options: {
                     : {}),
                 ...(proposal && !assigned
                     ? {
-                          ...(confidence === undefined ? {} : { confidence }),
-                          ...(proposal.speaker ? { suggestedSpeaker: nameOf(proposal.speaker) } : {}),
-                          ...(voiceName
+                          ...(confidence === undefined || linkedGuess ? {} : { confidence }),
+                          ...((guess ?? suggested) ? { suggestedSpeaker: guess ?? suggested } : {}),
+                          ...(band === "guess" && (linkedGuess || needsSpeakerReview(proposal))
+                              ? { speakerReviewOnly: true }
+                              : {}),
+                          ...(voiceName && !linkedGuess
                               ? {
                                     nameSource: "voice" as const,
                                     ...(score === undefined ? {} : { nameScore: score }),
@@ -642,9 +651,8 @@ export function correctTranscript(options: {
                 attributed.add(line);
             }
 
-            const guess = guessed.get(rawEntry);
             if (guess !== undefined) {
-                guessedAs.set(line, guess.normalize("NFC"));
+                guessedAs.set(line, guess);
             }
 
             return [line];
