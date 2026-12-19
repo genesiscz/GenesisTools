@@ -882,9 +882,10 @@ contract:
 
 ## Jev semantic control
 
-Jev is the only AI model `tools control` calls, through direct TypeSafe or Vercel AI Gateway. Ordinary see/act,
-selector and plan commands make no AI call. Every Jev command is bounded by a deadline, a request budget and, where
-it acts, an action budget. The same commands run as `tools jev control <command>` from the Jev tool, and
+Ordinary see/act, selector and plan commands make no model calls. Semantic Jev commands use
+TypeSafe or Vercel API credentials. They require the [API account opt-in](#model-access) even if
+you already have a key or select a provider explicitly. Every Jev command has a deadline,
+a request budget and, where it acts, an action budget. The same commands run as `tools jev control <command>` from the Jev tool, and
 `--no-cursor` works there too.
 
 ### Read-only decisions
@@ -1265,8 +1266,40 @@ controls or submit forms. Hidden tabs and a changed tab inventory fail instead o
 
 ## Configuration
 
-`tools control config` reads and writes the saved Jev and control defaults. An explicit flag always wins, then the
-saved value, then the built-in default. Several keys belong to `tools jev listen` and share this file.
+`tools control config` reads and writes the saved Jev and control defaults. Several keys belong to
+`tools jev listen` and share this file.
+
+### Model access
+
+`control.models` applies to control and computer-use, including their CLI, MCP, REPL and control
+replay routes. The default is **subscriptions** even with no settings file. Exact actions, native
+inspection, OCR, and exact readback work without a model.
+
+| Setting | Allowed model use |
+| --- | --- |
+| `off` | Disable internal model calls, including Apple. |
+| `subscriptions` | Allow on-device Apple and AI accounts whose provider and billing mode both identify a subscription. |
+| `all` | Also allow other accounts, API keys, gateways and Jev. Requests may incur charges. |
+
+```bash
+tools control config show
+tools control config set control.models off
+tools control config set control.models subscriptions
+tools control config set control.models all
+tools control config unset control.models
+```
+
+Choose one setting. `unset` restores the subscription default. Use `./tools` from the root of a
+linked worktree to run that checkout's version. The value lives at `settings.control.models`
+in the shared Jev settings file. Other tools keep their own account selection.
+
+The controller checks the account behind the model reference, including aliases, bare names
+and explicit account IDs, before binding credentials. An API account stays blocked even if the
+model is also available on a subscription. A proxy cannot prove subscription billing and requires
+`all`. A provider flag or `jev:true` cannot override this setting. Allowing accounts still leaves
+each operation's own permissions in force, including `share_window: true` for external vision.
+
+### Other defaults
 
 ```bash
 tools control config show
@@ -1276,7 +1309,7 @@ tools control config unset focusStealGuard
 
 | Key | Default | What it sets |
 |---|---|---|
-| `provider` | `typesafe` | Evaluation provider for every paid Jev call (`vercel` or `typesafe`). |
+| `provider` | `typesafe` | Evaluation provider for each permitted Jev call (`vercel` or `typesafe`). |
 | `focusStealGuard` | `always` | When `type`, `set`, `hotkey` refuse while another app is in front (`always`, `agents`, `off`). |
 | `cursorOverlay` | `on` | Draw the cursor overlay where an act landed. |
 | `scope` | `auto` | listen: AX scope (`auto`, `window`, `chrome`). |
