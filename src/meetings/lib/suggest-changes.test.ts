@@ -920,6 +920,18 @@ test("a recurring call voice needs independent current anchors and a fresh compa
     expect(saved.rows[8]).toMatchObject({ band: "applied", speaker: person });
     expect(plan(inputs, modes["three-pass"]).rows).toEqual(saved.rows);
     expect(plan({ ...inputs, record: saved.proposed }).rows).toEqual(saved.rows);
+    // The same provider name and anonymous cluster may span the arrival of another remote speaker.
+    // Earlier observations on a one-person call cannot identify the later guest.
+    const arrival = { ...record, seats: { room: [], remote: [{ name: person }, { name: rival, fromSec: 80 }] } };
+    expect(plan({ ...inputs, record: arrival }).rows[8]?.band).not.toBe("applied");
+    expect(plan({ ...inputs, record: arrival }).rows[0]).toMatchObject({ band: "applied", speaker: person });
+    const guest = "Cedar Example";
+    const rotation = {
+        ...record,
+        participants: [...record.participants, { name: guest, from: ["platform-roster" as const] }],
+        seats: { room: [], remote: [{ name: person }, { name: rival, toSec: 80 }, { name: guest, fromSec: 80 }] },
+    };
+    expect(plan({ ...inputs, record: rotation }).rows[8]?.band).not.toBe("applied");
     const rivalLine = { liveName: rival, label: rival, speaking: { [rival]: 1 }, speakingUnknown: false };
     const disputed = measuredLines.map((line) => (line.index === 11 ? { ...line, ...rivalLine } : line));
     expect(plan({ ...inputs, measuredLines: disputed }).rows[8]?.band).not.toBe("applied");

@@ -1,6 +1,7 @@
 import { spawnToolDetached } from "@genesiscz/utils/cli";
 import type { ActionOutcome } from "@genesiscz/utils/genesis-tools/actions/define";
 import { person } from "@genesiscz/utils/genesis-tools/areas/person";
+import { personConfigSchema } from "@genesiscz/utils/genesis-tools/areas/person/deliveries";
 import { createRequestJournal, requestViewSchema } from "@genesiscz/utils/genesis-tools/areas/person/journal";
 import {
     type PersonRequest,
@@ -14,7 +15,7 @@ import {
     ensureGenesisToolsService,
     serviceActionClientTimeoutMs,
 } from "@genesiscz/utils/genesis-tools/service/clients";
-import { out } from "@genesiscz/utils/logger";
+import { logger, out } from "@genesiscz/utils/logger";
 import type { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
 import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
 import { type Command, Option } from "commander";
@@ -25,13 +26,48 @@ async function showRequestWindow(
     request: PersonRequest,
     fromNotification: boolean
 ): Promise<RequestOutcome> {
-    return requestOutcomeSchema.parse(
+    const result = requestOutcomeSchema.parse(
         await client.call(
             "requests.present",
             { id: request.id, ...(fromNotification ? { takesFocus: true } : {}) },
             { timeoutMs: serviceActionClientTimeoutMs(person.actions.showWindow.timeoutMs) }
         )
     );
+    // Only the presenter of this fresh click follows through. Reading or opening an old receipt has no effects.
+    if (
+        request.id.startsWith("relayed:") &&
+        result.status === "done" &&
+        result.via === "app-window" &&
+        result.method === "click"
+    ) {
+        try {
+            const [{ recordRelayedClick }, { withMeetingsClient }, { MeetingStore }] = await Promise.all([
+                import("@app/meetings/lib/relayed"),
+                import("@app/meetings/lib/service/client"),
+                import("@genesiscz/utils/meetings/record"),
+            ]);
+            const saved = await withMeetingsClient((meetings) =>
+                recordRelayedClick({
+                    id: request.id,
+                    requests: createRequestJournal(),
+                    store: new MeetingStore(),
+                    client: meetings,
+                })
+            );
+            if (saved?.skipped.length) {
+                logger.warn(
+                    { request: request.id, skipped: saved.skipped.length },
+                    "Some meeting answers changed before confirmation. Check their receipts with listen --confirm-relayed."
+                );
+            }
+        } catch (error) {
+            logger.warn(
+                { request: request.id, error },
+                "The window saved the confirmation. Recover it in Meetings with listen --confirm-relayed."
+            );
+        }
+    }
+    return result;
 }
 
 export function registerRequestCommand(program: Command): void {
@@ -80,6 +116,15 @@ export function registerRequestCommand(program: Command): void {
                 const view = requestViewSchema.nullable().parse(await client.call("requests.get", { id }));
                 if (!view) {
                     throw new Error(`Request ${id} does not exist.`);
+                }
+                if (!options.fromNotification && view.outcome.status === "pending" && id.startsWith("relayed:")) {
+                    const { relay } = personConfigSchema.parse(await client.call("config.get", { path: "person" }));
+                    const ms = relay.batchSeconds * 1000;
+                    const remaining = Math.min(ms, Date.parse(view.request.createdAt) + ms - Date.now());
+                    if (remaining > 0) {
+                        await Bun.sleep(remaining);
+                    }
+                    // presentPostedRequest rereads the journal under the claim. A superseded worker exits silently.
                 }
                 out.result(
                     await presentPostedRequest({

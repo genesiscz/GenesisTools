@@ -8,6 +8,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { shellWord } from "@genesiscz/utils/shell/quote";
+import { callerActor } from "../lib/decision-journal";
 import { confirmRelayed, type RelayedResult, relayedGroups } from "../lib/relayed";
 import { withMeetingsClient } from "../lib/service/client";
 import { TOOL } from "../lib/shared";
@@ -26,6 +27,7 @@ export async function runConfirmRelayed(options: {
     meeting: string;
     items: readonly string[];
     askAgain?: boolean;
+    fresh?: boolean;
 }): Promise<RelayedResult> {
     const groups = relayedGroups(options.meeting, options.items);
     const rerun = confirmRelayedCommand(options.meeting, options.items);
@@ -37,6 +39,7 @@ export async function runConfirmRelayed(options: {
             rerun,
             rerunAskingAgain: `${rerun} --ask-again`,
             askAgain: options.askAgain === true,
+            fresh: options.fresh,
         })
     );
 }
@@ -57,7 +60,7 @@ export async function tryConfirmRelayed(options: {
     items: readonly string[];
 }): Promise<{ relayed: RelayedResult; failure?: undefined } | { relayed?: undefined; failure: RelayFailure }> {
     try {
-        return { relayed: await runConfirmRelayed(options) };
+        return { relayed: await runConfirmRelayed({ ...options, fresh: true }) };
     } catch (error) {
         return {
             failure: {
@@ -102,6 +105,10 @@ export function printRelayed(result: RelayedResult, options: { json?: boolean; l
     }
 
     if (instructions) {
-        outputAgentInstructions(instructions);
+        if (callerActor().kind === "agent") {
+            outputAgentInstructions(instructions);
+        } else {
+            out.println(instructions.text);
+        }
     }
 }

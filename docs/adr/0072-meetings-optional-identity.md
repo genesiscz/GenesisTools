@@ -57,7 +57,9 @@ a disputed channel.
 
 An undisputed remote route can corroborate an existing provider name when
 the same dominant group has independent earlier or later active account
-anchors. Protect contrary live observations, muted participants, uncertain
+anchors. The same set of people must have been eligible when those observations
+were made. An early one-person channel cannot identify someone after a guest joins.
+A conflicting identity invalidates the entire group. Protect contrary live observations, muted participants, uncertain
 activity and direct decisions. A seat alone still cannot identify a speaker.
 
 ## Consequences
