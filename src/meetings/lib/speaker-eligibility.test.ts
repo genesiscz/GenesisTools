@@ -374,6 +374,46 @@ test("a recurring personal input needs corroboration and loses it on a shared mi
         )
     ).toBeUndefined();
     expect(supportForRecord(input).get(0)?.person).toBe(room);
+    const minor = {
+        record,
+        lines: rows.map((row) => (row.index === 0 ? { ...row, micShare: 0.84, energyMic: 0.96 } : row)),
+        heard: heard.map((h) => ({ ...h, opposite: "edge" as const })),
+    };
+    expect(supportForRecord(minor).get(0)?.person).toBe(room);
+    const change = (patch: Partial<import("./engine/input/RecordingObservations").Hearing>) =>
+        supportForRecord({ ...minor, heard: minor.heard.map((row) => (row.index ? row : { ...row, ...patch })) }).has(
+            0
+        );
+    expect(change({ opposite: "clear" })).toBe(true);
+    for (const patch of [
+        { opposite: undefined },
+        { opposite: "speech" },
+        { kind: "multiple" },
+        { kind: "echo" },
+        { kind: "overlap" },
+        { group: "other" },
+        { fromSec: 0.01 },
+        { samples: 3000 },
+        { verified: false },
+    ] as const) {
+        expect(change(patch)).toBe(false);
+    }
+    for (const patch of [
+        { energyMicRaw: 0.32 },
+        { micShare: 0.42 },
+        { liveName: remote },
+        { tie: true },
+        { echoOfCall: 0.31 },
+    ]) {
+        expect(
+            supportForRecord({ ...minor, lines: minor.lines.map((l) => (l.index ? l : { ...l, ...patch })) }).has(0)
+        ).toBe(false);
+    }
+    // A group cannot bootstrap itself from weak lines.
+    expect(
+        supportForRecord({ ...minor, lines: minor.lines.map((l) => (l.index < 12 ? { ...l, micShare: 0.84 } : l)) })
+            .size
+    ).toBe(0);
     expect(supportForRecord({ ...input, heard: heard.map((row) => ({ ...row, verified: false })) }).size).toBe(0);
     expect(supportForRecord({ ...input, heard: heard.map((row) => ({ ...row, share: 0.6 })) }).size).toBe(0);
     expect(supportForRecord({ ...input, lines: rows.map((row) => ({ ...row, echoOfCall: 0.8 })) }).size).toBe(0);

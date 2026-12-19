@@ -206,17 +206,18 @@ export class CorroboratedAttribution extends GuardedAttribution {
             sameName(proof.person, person) &&
             item.rules.includes(MeetingRule.Channel) &&
             item.rules.includes(MeetingRule.Energy) &&
-            (item.confidence ?? 0) >= 0.9 &&
             lines.every((line) => {
                 const label = labels?.get(line.index);
                 const choices = speakers.eligibility.get(line.index)?.choices;
+                const current = context.support?.get(line.index);
                 return (
+                    (item.confidence ?? 0) >= (current?.basis === "continuation" ? 0.8 : 0.9) &&
                     choices?.length === 1 &&
                     sameName(choices[0]!, person) &&
                     label?.reason !== "not-the-seat-person" &&
                     (!label?.person || sameName(label.person, person)) &&
                     (!line.voice?.person || sameName(line.voice.person, person)) &&
-                    context.support?.get(line.index)?.observation.group === proof.observation.group
+                    current?.observation.group === proof.observation.group
                 );
             })
         ) {

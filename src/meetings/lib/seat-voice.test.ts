@@ -1314,6 +1314,9 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     const clean = read(0, 3, 7);
     expect(measured.activityAt({ fromSec: 3, toSec: 4 })).toBe("speech");
     expect(measured.activityAt({ fromSec: 14, toSec: 15 })).toBe("clear");
+    // A word ending 30 ms into the next second is boundary evidence, never clean silence.
+    expect(measured.activityAt({ fromSec: 13.97, toSec: 14.97 })).toBe("edge");
+    expect(measured.activityAt({ fromSec: 13.91, toSec: 14.91 })).toBe("speech");
     expect(measured.activityAt({ fromSec: 14, toSec: 16 })).toBeUndefined();
     const provisional = new RecordingObservations({ pcm, clock, route, seat: "mic", verified: false });
     expect(provisional.activityAt({ fromSec: 14, toSec: 15 })).toBeUndefined();
