@@ -4,7 +4,7 @@ import { FileIdentityCache, fileIdentity } from "@genesiscz/utils/fs/identity-ca
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { languageSettings, type MeetingsConfig, resolveDictionary } from "@genesiscz/utils/meetings/config";
-import { type AcousticShare, collectEcho, echoForRange, readEchoCache } from "@genesiscz/utils/meetings/echo";
+import { collectEcho, readEchoCache } from "@genesiscz/utils/meetings/echo";
 import type { RoomDeviceOffer } from "@genesiscz/utils/meetings/people";
 import { peopleDirectory } from "@genesiscz/utils/meetings/people-directory";
 import {
@@ -25,8 +25,8 @@ import { mergeDictionaries } from "@genesiscz/utils/transcribe/dictionary";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
-
 import { contextEntryText } from "./context-file";
+import { previewShare } from "./energy";
 import { loadMeetingContext, type MeetingContextResult } from "./engine/context/observations";
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
 import { RecordingInputs } from "./engine/input/RecordingInputs";
@@ -388,6 +388,10 @@ async function readSuggestInputs(
         }
     }
 
+    if (preview && options.localRecording && needsSpeakerInputs && options.engine) {
+        const channel = options.engine.channel;
+        await prof.measureAsync("energy.prepare", () => opened.prepareChannels(channel, options.signal));
+    }
     const presenceRecord = opened.record;
     const presence = await prof.measureAsync("presence", () =>
         preview ? opened.presence() : opened.suggestionPresence({ ...options, warnings })
@@ -427,18 +431,7 @@ async function readSuggestInputs(
             "No saved echo evidence is available. A full run can collect it before scoring speaker proposals."
         );
     }
-    const share: AcousticShare | undefined = echo
-        ? Object.assign(
-              (fromSec: number, toSec: number) =>
-                  echoForRange(echo, fromSec, toSec)?.cleanMicShare ?? energy?.share?.(fromSec, toSec),
-              {
-                  acoustic: (fromSec: number, toSec: number) => echoForRange(echo, fromSec, toSec),
-                  raw: energy?.share?.raw ?? energy?.share,
-                  // The echo wrapper keeps the cached voice matches, or no line of a calibrated meeting has a voice.
-                  voice: energy?.share?.voice,
-              }
-          )
-        : energy?.share;
+    const share = previewShare(energy, echo);
     // The automatic reader already has measured turns. Only the legacy planner and
     // explicit projection trials use the older pitch pass.
     let features: LineVoice[] | undefined;
