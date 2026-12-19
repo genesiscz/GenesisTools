@@ -224,8 +224,9 @@ export class GlobalVoices implements VoiceLinker {
         this.finished = true;
         const { rule } = this;
         const most = Math.min(rule.maxVoices, this.bounds.maxVoices ?? rule.maxVoices);
-        const train = this.observations
-            .filter((row) => row.samples >= rule.trainSamples)
+        // A channel with short speech only still gets grouped, by the vectors it has.
+        const long = this.observations.filter((row) => row.samples >= rule.trainSamples);
+        const train = (long.length ? long : [...this.observations])
             .sort((a, b) => b.samples - a.samples)
             .slice(0, rule.maxTrain);
         const aliases = new Map<string, string>();

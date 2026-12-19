@@ -538,6 +538,16 @@ describe("all voices of one recording grouped at once", () => {
             expect(() => voices.assign()).toThrow();
         }
         const { GlobalVoices } = await import("./GlobalVoices");
+        const brief = new GlobalVoices();
+        for (const [group, axis] of [
+            ["a", 0],
+            ["b", 1],
+            ["c", 0],
+        ] as const) {
+            brief.add(group, voiceOf(axis, 1), 0.5 * rate);
+            brief.separate([group]);
+        }
+        expect([...brief.assign()]).toEqual([["c", "a"]]);
         expect(() => new GlobalVoices({ maxVoices: 0 })).toThrow();
         expect(() => new GlobalVoices().add("a", [0, 0], long)).toThrow();
     });

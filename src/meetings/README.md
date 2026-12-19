@@ -257,6 +257,13 @@ speech to align the anonymous groups of adjacent windows. Silence and uncertain 
 carry a group across the boundary. Keep this arm experimental. Changing the real audio context
 can still change the clustering even when moving digital silence has no effect.
 
+The [global diarizer](lib/engine/diarization/GlobalVoices.ts) (`global`) uses the segmentation grid of
+`recording` and groups every local voice of the recording at once. Each window names its voices anew.
+A spectral rule on the CAM++ vectors finds the number of voices, and a second pass places short
+speech and keeps two voices of one window apart. The people seated at a channel plus one cap the
+number of voices and never force it. No mode binds it yet. Measure it with
+`bun scripts/benchmarks/meetings/diar/run.ts diarize --diarizer global` and `score`.
+
 Use [comparePlacements](../../scripts/benchmarks/meetings/turn-reference.ts) to check stability
 under both changes. Supply the same clock, the common byte-identical physical span and the same
 nonoverlapping target intervals. Compare which pairs belong together within each run. Keep lost
