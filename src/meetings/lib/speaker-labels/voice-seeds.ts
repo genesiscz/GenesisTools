@@ -16,7 +16,7 @@ const human = isPersonActor;
 
 /** A current human choice outranks the independent rules. A split or a disagreement supplies no training audio. */
 export function meetingVoiceSeeds(options: {
-    opened: OpenedMeeting;
+    opened: Pick<OpenedMeeting, "record" | "store">;
     context: LabelContext;
     meeting: SourceMeeting;
     evidence: MeetingEvidence | null | undefined;
@@ -139,7 +139,9 @@ export function meetingVoiceSeeds(options: {
             range.evidence?.transcriptLine === line.index;
         const assignment = firstOf(assignmentsAt(label, line.fromSec));
         if (assignment) {
-            if (wholly(assignment) && assignedByPerson.has(`${assignment.id}|${assignment.at}`)) {
+            // An assignment gives every line that starts in its stretch to the person, whole: a line named by its
+            // start alone (a stretch of one second) is as much the person's as a long stretch.
+            if (assignedByPerson.has(`${assignment.id}|${assignment.at}`)) {
                 certain.set(line.index, assignment.person);
             }
             continue;

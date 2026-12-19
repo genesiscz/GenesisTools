@@ -20,6 +20,7 @@ import * as evidenceModule from "@genesiscz/utils/transcribe/evidence";
 import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check";
 import { groupTurns, transcriptMarkdown, transcriptTextLines } from "@genesiscz/utils/transcribe/render";
 import * as terms from "@genesiscz/utils/transcribe/terms";
+import { DecisionJournal } from "../decision-journal";
 import { alignTurns } from "../engine/diarization/alignment";
 import { detectTurns, diarizers } from "../engine/diarization/registry";
 import { nativeSegments, sherpaTurns } from "../engine/diarization/SherpaDiarizer";
@@ -50,6 +51,7 @@ import { mergeLineLabels, proposeSpeakerLabels, strangerSettled } from "./index"
 import { seatLabeler } from "./seat";
 import type { LabelContext, LineLabel, SpeakerLabelerId } from "./types";
 import { voiceWorkerSettings, voiceWorkerStart } from "./voice";
+import { meetingVoiceSeeds } from "./voice-seeds";
 
 const START = "2026-11-01T10:00:00.000Z";
 const spies: Array<{ mockRestore(): void }> = [];
@@ -97,6 +99,54 @@ async function runnerFixture(fields: Partial<MeetingRecord> = {}) {
     );
     return { store, record, opened, meeting, config };
 }
+
+test("a line a person gave to somebody seeds that voice in its meeting, and an agent's assignment does not", async () => {
+    const { store, record, meeting } = await runnerFixture();
+    meeting.transcript = [
+        { startSec: 10, speaker: "S1", text: "We start with the harbor." },
+        { startSec: 20, speaker: "S1", text: "Then we wait." },
+    ];
+    let tick = 0;
+    const journal = new DecisionJournal({
+        store,
+        ledger: () => undefined,
+        now: () => new Date(Date.parse(START) + 1000 * tick++),
+    });
+    // A line named by its start: a stretch of one second, shorter than the line.
+    const action = {
+        kind: "assign" as const,
+        person: "Dana Example",
+        stretches: [{ label: "S1", fromSec: 10, toSec: 10 }],
+    };
+    const context: LabelContext = {
+        lines: [
+            { index: 0, fromSec: 10, toSec: 18, seat: "mic" },
+            { index: 1, fromSec: 20, toSec: 28, seat: "mic" },
+        ],
+        attended: [],
+        project: undefined,
+    };
+    const seeds = () => [
+        ...(meetingVoiceSeeds({
+            opened: { record: store.read(record.id)!, store },
+            context,
+            meeting,
+            evidence: null,
+            energy: undefined,
+            seats: [],
+            applyAbove: 0.8,
+        }).certain ?? []),
+    ];
+
+    await journal.apply({
+        meeting: record.id,
+        action,
+        actor: { kind: "agent", harness: "fixture", session: null },
+    });
+    expect(seeds()).toEqual([]);
+    await journal.apply({ meeting: record.id, action, actor: { kind: "listen" } });
+    expect(seeds()).toEqual([[0, "Dana Example"]]);
+});
 
 describe("suggest runner word settings", () => {
     test("suggest reopens identical voice frames and decodes again only for stale or damaged evidence", async () => {
