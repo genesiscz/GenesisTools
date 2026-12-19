@@ -176,9 +176,10 @@ func cmdLiveSession(appName: String) {
                 fflush(stdout)
                 return
             }
-            if op == "wake", argv.count == 2, let ms = Int(argv[1]), (1...1000).contains(ms),
+            if op == "wake", (2...3).contains(argv.count), let ms = Int(argv[1]), (1...1000).contains(ms),
                let liveNotifications {
-                jsonOutput(["ok": true, "sequence": liveNotifications.wait(milliseconds: ms)])
+                let valueIndex = argv.count == 3 ? Int(argv[2]) : nil
+                jsonOutput(["ok": true, "sequence": liveNotifications.wait(milliseconds: ms, valueIndex: valueIndex)])
                 fflush(stdout)
                 return
             }
@@ -474,6 +475,7 @@ private func workflowSnapshot(appName: String, pid: pid_t, launch: Double, windo
 private func workflowSnapshotOnce(appName: String, pid: pid_t, launch: Double, window: ObservedWindow, index: Int,
                                   depth: Int, scope: String, path requestedPath: String?,
                                   settled: ObservedTreeData?, captureImage: Bool, perception: VisualPerceptionOptions?) throws -> [String: Any] {
+    if settled == nil { liveNotifications?.beginRead() }
     let tree = try settled ?? observedTree(window.ax, depth: depth, scope: scope)
     let image = captureImage ? CGWindowListCreateImage(.null, .optionIncludingWindow, window.id, [.boundsIgnoreFraming, .bestResolution]) : nil
     if captureImage && image == nil {
@@ -573,6 +575,7 @@ private func workflowSnapshotOnce(appName: String, pid: pid_t, launch: Double, w
         output["truncatedAt"] = tree.truncatedAt
     }
 
+    liveNotifications?.remember(tree)
     return output
 }
 
@@ -700,6 +703,7 @@ private struct SettleExpectation {
 /// So a caller that knows what it started says so, and stability alone stops being the proof.
 private func workflowSettle(_ window: AXUIElement, depth: Int, scope: String,
                             awaiting: SettleExpectation? = nil) throws -> ObservedTreeData {
+    liveNotifications?.beginRead()
     var previous = try observedTree(window, depth: depth, scope: scope)
     // The live runner checks a concrete predicate on this first read and waits
     // for notifications if it fails. Preserve the menu-specific settling contract.

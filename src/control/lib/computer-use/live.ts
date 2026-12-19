@@ -209,9 +209,27 @@ export class LiveSession {
             if (matches.length === 1) {
                 return { state, index: matches[0] };
             }
+            // If only a known value is outstanding, let Swift watch that element
+            // cheaply between notifications. Never use a hint as proof of success.
+            const only = conditions.length === 1 ? conditions[0] : undefined;
+            const candidate =
+                only && "target" in only && only.value !== undefined ? unique(state, only.target) : undefined;
+            const watch =
+                candidate &&
+                typeof candidate.value === "string" &&
+                !candidate.truncated?.includes("value") &&
+                only &&
+                "target" in only &&
+                candidate.value !== only.value
+                    ? candidate.index
+                    : undefined;
             const ms = budget.remaining();
             const result = await this.bridge.run({
-                args: ["wake", String(Math.min(250, ms))],
+                args: [
+                    "wake",
+                    String(Math.min(watch === undefined ? 250 : 750, ms)),
+                    ...(watch === undefined ? [] : [String(watch)]),
+                ],
                 signal: budget.signal,
                 timeoutMs: ms,
             });

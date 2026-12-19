@@ -106,7 +106,9 @@ Use `computer.close_session({app})` to dispose of a retained live session.
   `scroll` with a direction, or `wait` with only the expectation. Choose a unique target by exact
   identifier or label and optionally role. An AX expectation takes a target and optional `value`,
   `focused`, `selected` or `expanded`. Presence alone cannot prove a save, so check the resulting value.
-  A wake triggers a fresh read, with a 250 ms fallback for apps that miss notifications.
+  A wake triggers a fresh read. When one known value is pending, the worker checks that attribute
+  at 16–64 ms intervals between notifications and rereads the window at least every 750 ms plus
+  native read time. Other waits fall back to a fresh read after 250 ms.
 - On a runtime failure, inspect `completed`, `effect` and `error`. The current step may have dispatched
   even if verification failed. Never blindly replay a failed batch. A native refusal or lost connection
   requires closing and reopening. The transport caps a request at 64 KB and a response at one million

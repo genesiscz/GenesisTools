@@ -131,11 +131,13 @@ function liveFixture(
     options: { liveProvider?: ChoiceProvider; evaluate?: Evaluator } = {}
 ) {
     const f = fixture();
+    const wakes: string[][] = [];
     f.snapshot.elements[3].AXSubrole = undefined;
     const bridge = new LiveBridge("Fixture", {
         async request({ input }) {
             const args = z.array(z.string()).parse(input.args);
             if (args[0] === "wake") {
+                wakes.push(args);
                 onWake?.(f.snapshot);
                 return { ok: true };
             }
@@ -144,7 +146,7 @@ function liveFixture(
         close() {},
     });
     const owner = new ComputerUse({ liveFactory: () => bridge, ...options });
-    return { ...f, owner, live: owner.live({ app: "Fixture", jev: !!options.evaluate }) };
+    return { ...f, wakes, owner, live: owner.live({ app: "Fixture", jev: !!options.evaluate }) };
 }
 
 const nameField = { identifier: "name" };
@@ -159,6 +161,7 @@ test("live mixed actions verify the refreshed value and wait for an AX change wi
         { op: "click", target: saveButton, expect: { target: nameField, value: "done" } },
     ]);
     expect(result).toMatchObject({ ok: true, completed: 2 });
+    expect(f.wakes).toEqual([["wake", "750", "2"]]);
     expect(f.live.timings.map((t) => t.command)).toEqual(["see", "act", "act", "wake", "see"]);
     f.owner.close_session();
     await expect(f.live.observe()).rejects.toThrow("closed");
@@ -189,6 +192,26 @@ test("live race refuses competing outcomes and cancellation stops after the disp
     });
     expect(f.calls.filter((args) => args[0] === "act")).toHaveLength(1);
     f.live.close();
+});
+
+test("live value hints never admit a changed window, and missing controls use ordinary waits", async () => {
+    const changed = liveFixture((snapshot) => {
+        snapshot.window.id = 99;
+        snapshot.elements[2].AXValue = "done";
+    });
+    const result = await changed.live.run([
+        { op: "wait", expect: { target: nameField, value: "done" } },
+        { op: "click", target: saveButton, expect: { target: nameField } },
+    ]);
+    expect(result.ok).toBe(false);
+    expect(changed.calls.every((args) => args[0] === "see")).toBe(true);
+    changed.live.close();
+    const missing = liveFixture((snapshot) => {
+        snapshot.elements[1].AXTitle = "Arrived";
+    });
+    await missing.live.race([{ target: { label: "Arrived" } }]);
+    expect(missing.wakes).toEqual([["wake", "250"]]);
+    missing.live.close();
 });
 
 test("live execution halts on a secure field before selecting or dispatching", async () => {
