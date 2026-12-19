@@ -210,6 +210,8 @@ const sourceBaseShape = {
             liveWithinSec: z.number().int().positive().default(30),
             /** Post a notification when a recording starts by itself. */
             notify: z.boolean().default(true),
+            /** Seconds before warning about paused screen capture while the source is live. Zero disables it. */
+            pauseReminderSec: z.number().int().nonnegative().optional(),
             /** Keep a permission warning in the widget while this source records automatically. */
             permissionCard: z.boolean().default(true),
         })

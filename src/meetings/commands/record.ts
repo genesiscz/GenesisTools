@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { whoIsCallingHere } from "@genesiscz/utils/agent/caller-identity";
 import { suggestEnumFlag } from "@genesiscz/utils/cli";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -115,7 +116,9 @@ async function callRunning<T>(
 
 async function pauseOrResume(command: "pause" | "resume"): Promise<void> {
     const answer = await callRunning(new MeetingStore(), (recorder) =>
-        command === "pause" ? recorder.pause() : recorder.resume()
+        command === "pause"
+            ? recorder.pause({ requestedBy: whoIsCallingHere().isInAgent ? "agent" : "cli" })
+            : recorder.resume()
     );
 
     if (answer) {

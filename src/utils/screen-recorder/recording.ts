@@ -26,6 +26,7 @@ import {
     type DisplayEntry,
     type DisplayMode,
     type DisplaySelection,
+    type PauseOptions,
     RecorderControl,
     type RecorderMethod,
     type RecorderSettings,
@@ -231,7 +232,7 @@ export interface RecorderHooks {
     /** `beforeLoop`, a piece or a verdict threw: the recording ends and finishes. */
     onError?: (error: unknown) => void;
     /** `at`: when the pause was asked for; the running piece converts its frames after that. */
-    onPaused?: (at: string) => void;
+    onPaused?: (at: string, requestedBy: NonNullable<PauseOptions["requestedBy"]> | "control") => void;
     onResumed?: () => void;
     /** After each piece that did not end the recording. */
     afterPiece?: () => void;
@@ -786,7 +787,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         this.config.hooks.onCaptureBlockers?.(next);
     }
 
-    async pause(): Promise<{ state: RecorderState }> {
+    async pause(options?: PauseOptions): Promise<{ state: RecorderState }> {
         if (this.stopping) {
             throw new RpcError(RPC_ERRORS.alreadyStopped, "the recording is stopping");
         }
@@ -802,7 +803,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         // A capture with a live channel pauses in place; any other ends its piece.
         this.captures.pause();
         this.update({ state: "paused" });
-        this.config.hooks.onPaused?.(at);
+        this.config.hooks.onPaused?.(at, options?.requestedBy ?? "control");
         return { state: "paused" };
     }
 

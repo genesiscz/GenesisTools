@@ -22,6 +22,7 @@ import { setMeetingFields } from "../lib/meeting-fields";
 import { mergeMeetings } from "../lib/merge";
 import { OpenedMeeting } from "../lib/opened-meeting";
 import { resolveProject } from "../lib/project";
+import { screenPauses } from "../lib/recording-pauses";
 import { withMeetingsClient } from "../lib/service/client";
 import { fail, hintIfSeatsUnset, locateMeeting, TOOL, unknownMeetingText, warnOriginal } from "../lib/shared";
 import { showText } from "../lib/show-text";
@@ -229,8 +230,15 @@ function locate(ref: string): void {
 async function show(ref: string, opts: { json?: boolean }): Promise<void> {
     try {
         const record = await withMeetingsClient((client) => client.call("meeting.show", { ref }));
+        const pauses = screenPauses(record.recording, Date.now());
         if (opts.json) {
-            out.result(windowJson({ ...record, voice: voiceReadiness(record) }));
+            out.result(
+                windowJson({
+                    ...record,
+                    voice: voiceReadiness(record),
+                    ...(pauses.length ? { screenPauses: pauses } : {}),
+                })
+            );
             return;
         }
 
@@ -245,7 +253,7 @@ async function show(ref: string, opts: { json?: boolean }): Promise<void> {
             const origin = holder === "record" ? "this record" : `linked source app (${holder})`;
             return `- ${kind} (${clock}) from ${origin}`;
         });
-        const text = showText(record);
+        const text = [showText(record), ...pauses.map((p) => `\n${p.from} · ${p.summary}\n`)].join("");
         out.print(lines.length ? `${text}\n## Sound tracks\n\n${lines.join("\n")}\n` : text);
     } catch (err) {
         fail(err);
