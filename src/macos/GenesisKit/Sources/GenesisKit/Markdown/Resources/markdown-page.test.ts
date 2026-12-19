@@ -17,6 +17,43 @@ describe("markdown page text passes", () => {
         expect(html).not.toContain("@@GNCALLOUT");
     });
 
+    test("renders a callout indented under a list item inside that item, and keeps the list tight", () => {
+        const text = createMarkdownText(markdownit);
+        const note = [
+            "1. **First.** The question.",
+            "   > [!failure] Not answered",
+            "   > Nothing about it.",
+            "2. **Second.** Another question.",
+            "   > [!success] Answered",
+            "   > - point a",
+            "3. **Third.**",
+        ].join("\n");
+        const html = text.render(note);
+        expect(html).not.toContain("@@GNCALLOUT");
+        expect(html.match(/class="markdown-alert markdown-alert-/g)).toHaveLength(2);
+        expect(html).toContain(
+            '<li data-line="0" data-line-end="3"><strong>First.</strong> The question.<div class="markdown-alert markdown-alert-failure" data-callout="failure" data-line="1" data-line-end="3">'
+        );
+        expect(html).toContain('<ul data-line="5" data-line-end="6">');
+        expect(html).not.toContain('<li data-line="0" data-line-end="3">\n<p');
+        expect(html).toContain('<li data-line="6" data-line-end="7"><strong>Third.</strong></li>');
+    });
+
+    test("renders a callout right under a paragraph line, a callout in a callout, and none in a code fence", () => {
+        const text = createMarkdownText(markdownit);
+        const under = text.render("Text right above.\n> [!tip] Tip\n> tip body");
+        expect(under).toContain('<p data-line="0" data-line-end="1">Text right above.</p>');
+        expect(under).toContain('class="markdown-alert markdown-alert-tip" data-callout="tip" data-line="1"');
+        expect(under).toContain('<p data-line="2" data-line-end="3">tip body</p>');
+        const nested = text.render("> [!note] Outer\n> outer body\n> > [!warning] Inner\n> > inner body");
+        expect(nested).toContain('data-callout="note"');
+        expect(nested).toContain('data-callout="warning" data-line="2"');
+        expect(nested).toContain('<p data-line="3" data-line-end="4">inner body</p>');
+        const fenced = text.render("```md\n> [!note] Shown as text\n```");
+        expect(fenced).not.toContain("markdown-alert");
+        expect(fenced).toContain("[!note] Shown as text");
+    });
+
     test("renders wikilinks, aliases, heading links and note embeds with the page rules", () => {
         const text = createMarkdownText(markdownit);
         const html = text.render("[[Other#Heading|Alias]] [[#Here]] ![[Other]]");
