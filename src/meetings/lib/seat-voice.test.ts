@@ -1254,6 +1254,16 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         await writePcm16(audioPath, [Float32Array.from(call, (_, i) => (call[i - 672] ?? 0) * 0.7), call]);
         const source = await sha256FileAsync(audioPath);
         const input = { audioPath, cachePath, layout: "left-mic" as const };
+        for (const mode of ["automatic", "three-pass"] as const) {
+            const cold = await MeetingEngine.named(mode).channel.measure?.({ audioPath, source });
+            expect(cold?.left.length).toBeGreaterThan(0);
+            expect(cold?.right.length).toBe(cold?.left.length);
+        }
+        expect(MeetingEngine.named("legacy").channel.measure).toBeUndefined();
+        const measure = MeetingEngine.named("automatic").channel.measure!;
+        await expect(measure({ audioPath, source: "e".repeat(64) })).rejects.toThrow("recording");
+        await expect(measure({ audioPath, source }, AbortSignal.abort())).rejects.toThrow();
+        expect(readdirSync(folder)).toEqual(["recording.wav"]);
         expect(await MeetingEngine.named("legacy").channel.preview(input)).toBeUndefined();
         expect(await MeetingEngine.named("guarded").channel.preview(input)).toBeUndefined();
         for (const mode of ["automatic", "three-pass"] as const) {

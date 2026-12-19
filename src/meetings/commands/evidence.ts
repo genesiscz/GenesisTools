@@ -15,6 +15,7 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { Command } from "commander";
 import pc from "picocolors";
 import { channelEvidence, lineEligibilityFor } from "../lib/channel-operation";
+import { channels as channelAdapters } from "../lib/engine/signal/ChannelEvidence";
 import { liveMeetingLevels, savedMeetingLevels } from "../lib/levels";
 import { lineTableTsv, readLineTable } from "../lib/line-table";
 import { OpenedMeeting } from "../lib/opened-meeting";
@@ -152,6 +153,9 @@ async function evidence(
             const raw = await channelEvidence(opened, clockWindow(opts) ?? { fromSec: 0, toSec: Infinity });
             out.print(`${compactEvidence(raw)}\n`);
             return;
+        }
+        if (wantsVoice) {
+            await opened.previewChannels(channelAdapters.create("measured"));
         }
         const voice = wantsVoice
             ? new Map(

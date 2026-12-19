@@ -28,7 +28,8 @@ import { type SummaryPoint, summaryPoints } from "@genesiscz/utils/transcribe/su
 import { loadPresence } from "./attendance";
 import { CallTimeline } from "./call-timeline";
 import { identifiedDepartures, matchedCallVoices } from "./departure";
-import { callSilentSpans, energyMicShareFor, type MicEnergy, storeCalibration } from "./energy";
+import { callSilentSpans, energyMicShareFor, type MicEnergy, previewShare, storeCalibration } from "./energy";
+import type { ChannelEvidence } from "./engine/signal/ChannelEvidence";
 import { clockMove, movedValue, toJoinedSec, toPartSec } from "./join-clock";
 import { personStays, presenceOf, rosterPresence, speechAfter } from "./person-stays";
 import { MEETING_PLATFORMS, platformOfSourceName, speakingEvidence } from "./platforms";
@@ -576,6 +577,58 @@ export class OpenedMeeting {
             });
         });
         return this.energyOnce;
+    }
+
+    /** Fill this reader's in-memory calibration for an explicit recording analysis.
+     * Ordinary reads remain cache-only. A measured unknown is not a cache miss. */
+    async prepareChannels(backend: ChannelEvidence, signal?: AbortSignal): Promise<void> {
+        const audio = recordSourceAudio(this.current);
+        if (!backend.measure || !audio || audio.pieces || (await this.energy()).calibration) {
+            return;
+        }
+        const evidence = await this.sourceEvidence();
+        if (!evidence || evidence.audioPath !== audio.path) {
+            return;
+        }
+        const measured = await backend.measure({ audioPath: audio.path, source: audio.sha256 }, signal);
+        if (!measured) {
+            return;
+        }
+        const { global } = await this.config();
+        const { source } = await this.linked();
+        const energy = await energyMicShareFor(
+            this.store,
+            this.current,
+            evidence,
+            {
+                minSeparation: global.speakerLabels.channels.minSeparation,
+                sourceLayout: source.sourceLayout,
+            },
+            measured
+        );
+        signal?.throwIfAborted();
+        this.energyOnce = Promise.resolve(energy);
+    }
+
+    /** Read the physical channels for a requested diagnostic without warming the meeting's caches. */
+    async previewChannels(backend: ChannelEvidence, signal?: AbortSignal): Promise<void> {
+        await this.prepareChannels(backend, signal);
+        const energy = await this.energy();
+        const layout = energy.calibration?.layout;
+        const audioPath = (await this.sourceEvidence())?.audioPath;
+        if (!layout || layout === "unknown" || !audioPath) {
+            return;
+        }
+        const echo = await backend.preview(
+            {
+                audioPath,
+                layout,
+                cachePath: join(this.store.folder(this.current.id), "evidence", "echo.json"),
+            },
+            signal
+        );
+        signal?.throwIfAborted();
+        this.energyOnce = Promise.resolve({ ...energy, share: previewShare(energy, echo) });
     }
 
     /** The stretches where the call's channel stayed silent (the call played through the room); E1 says nothing there. */

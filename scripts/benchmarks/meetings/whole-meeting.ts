@@ -23,6 +23,7 @@ import { z } from "zod";
 import { RecordingCapture } from "../../../src/meetings/lib/engine/diarization/RecordingCapture";
 import type { RecordingReport } from "../../../src/meetings/lib/engine/input/RecordingInputs";
 import type { ModeName } from "../../../src/meetings/lib/engine/modes";
+import { channels } from "../../../src/meetings/lib/engine/signal/ChannelEvidence";
 import { type FinishContext, type FinishResult, finishMeeting } from "../../../src/meetings/lib/finish";
 import { runFinishIntent } from "../../../src/meetings/lib/finish-intent";
 import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
@@ -43,7 +44,6 @@ const requiredFiles = [
     "source-copy/evidence.json",
     "source-copy/clock.json",
     "recording.ogg",
-    "energy.bin",
 ] as const;
 const screen = ["frames.jsonl", "ocr.jsonl"] as const;
 const allFiles = [
@@ -71,6 +71,7 @@ const manifest = z.discriminatedUnion("version", [
 function included(pin: z.infer<typeof manifest>) {
     if (
         requiredFiles.some((file) => !pin.files[file]) ||
+        (!pin.files["energy.bin"] && (pin.version !== 2 || Boolean(pin.files["echo.json"]))) ||
         Boolean(pin.files["frames.jsonl"]) !== Boolean(pin.files["ocr.jsonl"])
     ) {
         throw new Error("Missing required evidence or unpaired capture indexes");
@@ -108,6 +109,9 @@ export function stageCase(folder: string, scratch: string, history?: string) {
         const copy = ref && readSourceCopy(data, "meeting", ref);
         assert.ok(copy && copy.sha256 === sha256Json(copy.value), "Invalid historical transcript");
         const blank = blindSourceRecord({ original, source: copy.value, withSeats: pin.role === "declared-seats" });
+        if (!pin.files["energy.bin"]) {
+            delete blank.evidence;
+        }
         if (history) {
             const file = realpathSync(history);
             const stat = lstatSync(history);
@@ -256,9 +260,12 @@ export async function replayWhole(scratch: string, mode: ModeName, seatDrill = f
         audio: { sources: { [ref.sourceId]: { ...audio, path } } },
     });
     writeFileSync(store.path(id), SafeJSON.stringify(record), { mode: 0o600, flag: "wx" });
-    copyFileSync(join(data, "energy.bin"), join(dir, "evidence", "energy.bin"));
-    const layout = record.evidence?.channels?.layout;
-    assert.ok(layout);
+    const cold = !pin.files["energy.bin"];
+    if (!cold) {
+        copyFileSync(join(data, "energy.bin"), join(dir, "evidence", "energy.bin"));
+    }
+    const layout = record.evidence?.channels?.layout ?? "unknown";
+    assert.ok(cold || record.evidence?.channels);
     if (pin.files["echo.json"]) {
         // The exported cache must identify the original media, including its original file stamp.
         const echo = z
@@ -282,12 +289,14 @@ export async function replayWhole(scratch: string, mode: ModeName, seatDrill = f
     const source = await opened.meeting();
     const seconds = (Date.parse(source.end ?? "") - Date.parse(source.start)) / 1000;
     assert.ok(seconds > 0 && source.transcript.length);
-    const measured = replayLayout(
-        pin.version,
-        layout,
-        (await opened.energy()).calibration?.layout,
-        Boolean(pin.files["echo.json"])
-    );
+    const measured = cold
+        ? "unknown"
+        : replayLayout(
+              pin.version,
+              layout,
+              (await opened.energy()).calibration?.layout,
+              Boolean(pin.files["echo.json"])
+          );
     const initial = await observeCall({ store, record: before, linked });
     assert.ok(
         !initial.receipts.length && Boolean(initial.samples.length) === Boolean(history) && !initial.questions.length
@@ -376,6 +385,11 @@ export async function replayWhole(scratch: string, mode: ModeName, seatDrill = f
     }
     const reopened = new MeetingStore();
     const saved = reopened.read(id)!;
+    if (cold) {
+        for (const name of ["energy.bin", "echo.json"]) {
+            assert.equal(existsSync(join(dir, "evidence", name)), false, "A cold preview wrote to the meeting");
+        }
+    }
     const observed = await observeCall({ store: reopened, record: saved, linked });
     assert.equal(initial.library, observed.library);
     if (history) {
@@ -399,6 +413,11 @@ export async function replayWhole(scratch: string, mode: ModeName, seatDrill = f
     const open = observed.questions.filter((q) => q.state === "suggested");
     const occupancyQuestions = warnings.filter((w) => w.startsWith(MICROPHONE_QUESTION)).length;
     const count = (kind: string) => observed.lines.filter((l) => l.disposition === kind).length;
+    if (cold && packet === undefined && acoustic?.layout && acoustic.layout !== "unknown") {
+        // Reconstruct independently only after the engine has committed and proven that it wrote no caches.
+        await opened.previewChannels(channels.create("measured"));
+        assert.equal((await opened.energy()).calibration?.layout, acoustic.layout);
+    }
     const audit =
         packet === undefined ? await observeSpeakers({ opened, record, saved, observed, hearings }) : undefined;
     const observations = audit?.observations ?? [];
@@ -476,7 +495,8 @@ export async function replayWhole(scratch: string, mode: ModeName, seatDrill = f
         scope: pin.role,
         ...(trial ? { variant, parts: trial.parts } : {}),
         ...(history ? { history: { digest: history, samples: initial.samples.length } } : {}),
-        channels: measured,
+        cold,
+        channels: acoustic?.layout ?? measured,
         storedChannels: layout,
         actions,
         acoustic,

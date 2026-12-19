@@ -57,7 +57,12 @@ export function readCachedChannelEnergy(path: string, audioPath: string): Channe
  * The energy of both channels, cached in `cachePath` (rebuilt when the audio is newer). Needs ffmpeg; without it, or
  * on a mono file, returns undefined and logs why, and callers leave the energy terms out.
  */
-export async function channelEnergy(audioPath: string, cachePath: string): Promise<ChannelEnergy | undefined> {
+export async function channelEnergy(
+    audioPath: string,
+    cachePath: string,
+    signal?: AbortSignal
+): Promise<ChannelEnergy | undefined> {
+    signal?.throwIfAborted();
     const cached = readCachedChannelEnergy(cachePath, audioPath);
 
     if (cached) {
@@ -101,10 +106,11 @@ export async function channelEnergy(audioPath: string, cachePath: string): Promi
                 "s16le",
                 rightRaw,
             ],
-            { stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 300_000, killSignal: "SIGKILL" }
+            { stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 300_000, killSignal: "SIGKILL", signal }
         );
         const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 
+        signal?.throwIfAborted();
         if (proc.signalCode === "SIGKILL") {
             throw new Error(`ffmpeg energy processing terminated for ${audioPath} (deadline 300 s)`);
         }
