@@ -1,5 +1,6 @@
 import ApplicationServices
 import Foundation
+import SnapshotSupport
 
 /// Notifications are hints. A lost or unsupported event costs one bounded wait,
 /// never a successful postcondition. The observer remains armed between JS calls.
@@ -12,6 +13,22 @@ final class LiveNotifications: @unchecked Sendable {
 
     let windowID: CGWindowID
     let ocrCache = LiveOcrCache()
+    // Only the command thread accesses these. Retain one observation, never across windows.
+    private var elements: [AXUIElement] = []
+    private var values: [String?] = []
+
+    func remember(_ tree: ObservedTreeData) {
+        elements = tree.elements
+        values = tree.rows.map { $0["AXValue"] as? String }
+    }
+
+    /// Signals that preceded a read are covered by it. Never clear a notification
+    /// that arrived during the read, since it can describe a subsequent change.
+    func beginRead() {
+        condition.lock()
+        pending = false
+        condition.unlock()
+    }
 
     init(pid: pid_t, window: AXUIElement, id: CGWindowID) {
         windowID = id
@@ -55,7 +72,27 @@ final class LiveNotifications: @unchecked Sendable {
         condition.unlock()
     }
 
-    func wait(milliseconds: Int) -> Int {
+    /// A retained value is a wake hint only. The caller must take a full fresh
+    /// observation on return, even on timeout, replacement or a failed AX read.
+    func wait(milliseconds: Int, valueIndex: Int?) -> Int {
+        guard let index = valueIndex, elements.indices.contains(index), let prior = values[index] else {
+            return waitForSignal(milliseconds: milliseconds)
+        }
+        let element = elements[index]
+        let end = ProcessInfo.processInfo.systemUptime + Double(milliseconds) / 1000
+        let start = revision
+        var delay = 16
+        while revision == start {
+            guard let raw = axAttribute(element, "AXValue"), snapshotValue(raw) == prior else { break }
+            let remaining = Int((end - ProcessInfo.processInfo.systemUptime) * 1000)
+            if remaining <= 0 { break }
+            if waitForSignal(milliseconds: min(delay, remaining)) != start { break }
+            delay = min(64, delay * 2)
+        }
+        return revision
+    }
+
+    private func waitForSignal(milliseconds: Int) -> Int {
         condition.lock()
         defer { condition.unlock() }
         if !pending {
