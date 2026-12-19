@@ -3,8 +3,9 @@
  *
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts run --scratch <dir>
  *       --arm <diarizer> --bench <BENCH> [--meeting <id,id>] [--library cold|as-is] [--label <name>] [--jobs 1]
+ *       [--ledger <ledger.json>]
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts score --bench <BENCH>
- *       --labels <a,b> [--out <report.json>]
+ *       --labels <a,b> [--ledger <ledger.json>] [--out <report.json>]
  *
  * `run` stages one replay per meeting in `<scratch>/meeting-replay-<label>-<n>`: an APFS clone of the store in which the
  * scored meeting holds a blind copy of its record (no items, no label mappings, no assignments, no context or history;
@@ -67,6 +68,7 @@ const { values: args } = parseArgs({
         jobs: { type: "string", default: "1" },
         bench: { type: "string" },
         out: { type: "string" },
+        ledger: { type: "string" },
     },
 });
 
@@ -148,8 +150,9 @@ function sourceStore(): MeetingStore {
     return store;
 }
 
+/** The truth ledger: `--ledger <file>` (a saved snapshot, so two arms are scored under one truth), else BENCH's. */
 function ledger(): TruthLedger {
-    return readJson<TruthLedger>(benchPath("truth", "ledger.json"));
+    return readJson<TruthLedger>(args.ledger ? resolve(args.ledger) : benchPath("truth", "ledger.json"));
 }
 
 /** Ledger meetings with enough person lines, in a stable order. */
