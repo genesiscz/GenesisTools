@@ -940,7 +940,7 @@ function scoreOwn(): void {
                 // People appear as numbers, so the output can be pasted into a note.
                 const alias = (person: string | undefined) =>
                     person ? `person ${people.findIndex((name) => sameName(name, person)) + 1}` : "nobody";
-                const all = nameGroupsWith({ groups: grouped.groups, candidates, cohort }, { ...rule, floor: -1e9 });
+                const open = { ...rule, floor: -1e9 };
                 for (const name of named.names) {
                     const inside = room.filter((_, i) => placed[i]!.group === name.group);
                     if (!inside.length) {
@@ -951,12 +951,20 @@ function scoreOwn(): void {
                     for (const line of inside) {
                         truth.set(alias(line.person), (truth.get(alias(line.person)) ?? 0) + 1);
                     }
-                    const best = all.find((one) => one.group === name.group)!;
-                    const seconds = grouped.groups.find((group) => group.group === name.group)?.seconds ?? 0;
+                    const voice = grouped.groups.find((group) => group.group === name.group)!;
+                    // Each person alone against the group, so the line shows every score and not only the match.
+                    const scores = candidates
+                        .flatMap((candidate) => {
+                            const [alone] = nameGroupsWith({ groups: [voice], candidates: [candidate], cohort }, open);
+                            return alone?.person
+                                ? [{ person: alone.person, score: alone.normalised, cosine: alone.cosine }]
+                                : [];
+                        })
+                        .sort((a, b) => b.score - a.score);
                     out.println(
-                        `    group with ${Math.round(seconds)} s: ${name.outcome} ${alias(name.person)}, best ${alias(best.person)} ` +
-                            `cosine ${best.cosine.toFixed(2)}, standardised ${best.normalised.toFixed(1)}, ` +
-                            `lead ${best.lead.toFixed(1)}, confidence ${Math.round(100 * best.confidence)} %; truth lines: ` +
+                        `    group with ${Math.round(voice.seconds)} s: ${name.outcome} ${alias(name.person)}, ` +
+                            `confidence ${Math.round(100 * name.confidence)} %; standardised score (cosine): ` +
+                            `${scores.map((one) => `${alias(one.person)} ${one.score.toFixed(1)} (${one.cosine.toFixed(2)})`).join(", ") || "no prints"}; truth lines: ` +
                             [...truth].map(([person, count]) => `${person} ${count}`).join(", ")
                     );
                 }
