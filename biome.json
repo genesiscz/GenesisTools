@@ -173,6 +173,16 @@
                     }
                 }
             }
+        },
+        {
+            "includes": ["scripts/benchmarks/meetings/diar/listen-page/*.tsx"],
+            "linter": {
+                "rules": {
+                    "style": {
+                        "noRestrictedGlobals": "off"
+                    }
+                }
+            }
         }
     ]
 }

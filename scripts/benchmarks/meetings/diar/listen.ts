@@ -7,14 +7,16 @@
  *
  *   bun scripts/benchmarks/meetings/diar/listen.ts prepare --cache <dir> --meeting <record id> [--bench <dir>]
  *   bun scripts/benchmarks/meetings/diar/listen.ts page --cache <dir> --people <file.json> --out <data.json>
- *        [--ledger <ledger.json>] [--exclude <file.json>] [--per 30] [--seed 1219]
+ *        [--ledger <ledger.json>] [--exclude <file.json>] [--per 30] [--seed 1219] [--me <the owner's name>]
  *
  * `prepare` decodes the room channel of one record into BENCH/own/<record id>/mic.wav (16 kHz mono, sample 0 is
  * second 0 of the record clock, silence between joined pieces) and writes the record's candidate lines into the
  * cache. `page` picks the lines and cuts each one with its context into an embedded Opus clip.
  *
  * `--people` maps a record id to `{ date, room: string[], call: string[] }`, the choices of that meeting. It holds
- * real names, so it lives outside the repository, like the page data it produces.
+ * real names, so it lives outside the repository, like the page data it produces. `--me` is the owner's name as
+ * the choices spell it; the page marks that choice "(me)". The page itself is `listen-page/RoomTruth.tsx`, and
+ * its header holds the steps from the data file to the checked HTML file.
  */
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -57,6 +59,7 @@ const args = parseArgs({
         exclude: { type: "string" },
         per: { type: "string", default: "30" },
         seed: { type: "string", default: "1219" },
+        me: { type: "string" },
     },
 }).values;
 
@@ -366,7 +369,12 @@ async function page(): Promise<void> {
             `${id}: ${items.length} items of ${open.length} open lines, ${(listen / 60).toFixed(1)} min of line audio`
         );
     }
-    writeJson(required("out"), { check: "room-truth-v1", seed: Number(args.seed), meetings });
+    writeJson(required("out"), {
+        check: "room-truth-v1",
+        seed: Number(args.seed),
+        ...(args.me ? { me: args.me } : {}),
+        meetings,
+    });
 }
 
 if (import.meta.main) {
