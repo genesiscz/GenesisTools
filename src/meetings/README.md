@@ -1238,8 +1238,10 @@ A term finding can supply `heardStem` and `proposedStem` together. For example, 
 keeping each ending. CLI flags are `--heard-stem` and `--proposed-stem`. The finding preview and correction outcomes
 list the lines it reaches. Line scope still limits its reach. An unrelated longer word is left alone.
 
-Automatic candidates come from the meeting's resolved dictionary, context documents, people and source user
-vocabulary. The shared developer-tool glossary is not injected. Known Czech words and known inflected stems are
+Automatic candidates come from the meeting's resolved dictionary, context documents and people.
+The provider's vocabulary spans projects. It contributes a spelling only when the meeting title
+or transcript contains it, or a phrase shares a word of at least four characters with the meeting.
+Raw evidence still includes the broader vocabulary for inspection. Known Czech words and known inflected stems are
 kept, and a run ending in a Czech copula is not glued into a technology name. An observed acronym candidate needs a
 stronger spelling in the same meeting and keeps its heard suffix. No missing context is invented to supply a proposal.
 

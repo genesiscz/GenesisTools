@@ -24,6 +24,7 @@ import {
     rawTermEvidence,
     scopedVocabulary,
     termsFromText,
+    transcriptWords,
     type VocabTerm,
 } from "@genesiscz/utils/transcribe/terms";
 import { contextEntryText } from "./context-file";
@@ -282,7 +283,24 @@ function termVocabulary(options: TermSources, docs: ReturnType<typeof contextDoc
     });
 }
 
-/** The term part of `evidence --raw`: the same vocabulary as the term rules, with no threshold of their own. */
+function proposalVocabulary(options: TermSources, docs: ReturnType<typeof contextDocuments>) {
+    if (!options.sourceWords.length) {
+        return termVocabulary(options, docs);
+    }
+    const entries = [...options.meeting.transcript, { speaker: "", text: options.meeting.title }];
+    const observed = new Set(Array.from(transcriptWords(entries), (word) => word.toLowerCase()));
+    const sourceWords = options.sourceWords.filter((word) => {
+        const spelling = (word.replacement ?? word.value).toLowerCase().trim();
+        if (observed.has(spelling)) {
+            return true;
+        }
+        const phrase = spelling.split(/\s+/u);
+        return phrase.length > 1 && phrase.some((part) => part.length >= 4 && observed.has(part));
+    });
+    return termVocabulary({ ...options, sourceWords }, docs);
+}
+
+/** The term part of `evidence --raw`: include provider-wide alternatives for inspection, before promotion filters. */
 export function rawTerms(
     options: TermSources & { wordCheck?: WordCheck; unavailable?: string }
 ): RawTermEvidence & { documents: DocumentEvidence } {
@@ -448,7 +466,10 @@ export function termItems(
 ): NewItem[] {
     const { meeting, dictionary, wordCheck } = options;
     const docs = contextDocuments(options.record);
-    const vocab = termVocabulary(options, docs);
+    // Source vocabulary belongs to the provider account, across every project.
+    // Keep an exact attestation, including the unchanged part of a clipped
+    // phrase. A bare sound-alike from another conversation is not evidence.
+    const vocab = proposalVocabulary(options, docs);
     // A word the dictionary keeps, or already replaces (a fix, a term's spoken form), needs no item and no question.
     const keep = dictionaryKeeps(dictionary);
     const context = termsFromText(meeting.title, "title");
