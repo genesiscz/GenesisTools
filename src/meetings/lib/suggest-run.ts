@@ -628,6 +628,7 @@ async function readSuggestInputs(
             policy: enabled ? (profiles?.support.policy ?? "no-project") : "disabled",
             eligible: profiles?.view.library.samples.length ?? 0,
             excluded: profiles?.excluded.length ?? 0,
+            excludedBy: profiles?.exclusions,
             cleanWindows: inputs.hearings.filter((row) => row.cleanWindow).length,
             voiceLabels: inputs.labels.filter((row) => row.labeler === "voice").length,
         };

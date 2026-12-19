@@ -21,7 +21,7 @@ import { MAX_RECORDING_SEC } from "../signal/ChannelEvidence";
 import { channelForSeat } from "../signal/channel";
 import { type PieceClockInput, sourceClock, transcriptToSamples } from "../signal/clock";
 import { acousticDigest, VerifiedPcm } from "../signal/VerifiedPcm";
-import { type Hearing, RecordingObservations } from "./RecordingObservations";
+import { type Hearing, RecordingObservations, type SamplingTally } from "./RecordingObservations";
 
 const scope = profiler.scope("meetings-parts");
 const rate = 16000;
@@ -37,7 +37,17 @@ export interface RecordingReport {
     layout?: import("@genesiscz/utils/meetings/energy").ChannelLayout;
     detector: string;
     sampler: string;
-    profiles?: { policy: string; eligible: number; excluded: number; cleanWindows: number; voiceLabels: number };
+    profiles?: {
+        policy: string;
+        eligible: number;
+        excluded: number;
+        /** Library samples left out, by reason (`RecordingProfiles` names why a proof is missing). */
+        excludedBy?: Record<string, number>;
+        cleanWindows: number;
+        voiceLabels: number;
+    };
+    /** Seconds of the sampler's intervals by reason, and the lines by the first reason they give no clean window. */
+    sampling: SamplingTally & { lines: Record<string, number> };
     screen?: {
         frames: number;
         cues: number;
@@ -142,10 +152,16 @@ export class RecordingInputs {
         this.report = {
             detector: request.engine.diarizer.id,
             sampler: request.engine.sampler.id,
+            sampling: { intervals: {}, excluded: {}, lines: {} },
             tracks: [],
             unavailable: [],
             hearings: [],
         };
+    }
+
+    private countLine(reason: string, lines = 1) {
+        const { lines: counts } = this.report.sampling;
+        counts[reason] = (counts[reason] ?? 0) + lines;
     }
     static async prepare(request: Request) {
         const session = new RecordingInputs(request);
@@ -191,11 +207,15 @@ export class RecordingInputs {
         let seconds = 0;
         for (const [index, piece] of pieces.entries()) {
             signal?.throwIfAborted();
+            const until = (pieces[index + 1]?.offsetMs ?? Infinity) / 1000;
             if (!piece.layout || piece.layout === "unknown") {
                 unavailable.push("unknown physical channel layout");
+                this.countLine(
+                    "no-layout",
+                    inputs.measuredLines.filter((l) => l.startSec >= piece.offsetMs / 1000 && l.endSec <= until).length
+                );
                 continue;
             }
-            const until = (pieces[index + 1]?.offsetMs ?? Infinity) / 1000;
             const bound = { ...piece, until, verified: audio.pieces ? true : verified };
             let stage = "probe";
             try {
@@ -233,19 +253,31 @@ export class RecordingInputs {
                         line = measured.get(row.index);
                     const channel = line && channelFor(line);
                     const physical = channelForSeat({ seat: row.side, layout: piece.layout });
-                    if (
-                        physical !== undefined &&
-                        !this.request.measurements &&
-                        row.wholeVoice &&
-                        status === "clear" &&
-                        key &&
-                        line &&
-                        !line.tie &&
-                        channel?.strong &&
-                        channel.source === "both" &&
-                        channel.side === row.side &&
-                        (row.side === "call" || (line.echoOfCall !== undefined && line.echoOfCall <= 0.1))
-                    ) {
+                    const refused =
+                        physical === undefined
+                            ? "no-physical-channel"
+                            : this.request.measurements
+                              ? "measured-clock"
+                              : !row.wholeVoice
+                                ? `whole-${row.notWhole ?? "unknown"}`
+                                : status !== "clear"
+                                  ? `opposite-${status ?? "unmeasured"}`
+                                  : !key || !line
+                                    ? "no-line-key"
+                                    : line.tie
+                                      ? "tie"
+                                      : !channel?.strong
+                                        ? "weak-channel"
+                                        : channel.source !== "both"
+                                          ? `channel-${channel.source}`
+                                          : channel.side !== row.side
+                                            ? "channel-side"
+                                            : row.side === "mic" &&
+                                                !(line.echoOfCall !== undefined && line.echoOfCall <= 0.1)
+                                              ? "echo-of-call"
+                                              : undefined;
+                    this.countLine(refused ?? "clean-window");
+                    if (!refused && physical !== undefined && key) {
                         row.cleanWindow = windowKey(
                             {
                                 ...row,
@@ -326,6 +358,7 @@ export class RecordingInputs {
                 throw error;
             });
         if (!route) {
+            this.countLine("no-detector-result", lines.length);
             return;
         }
         const observation = new RecordingObservations({
@@ -373,9 +406,11 @@ export class RecordingInputs {
             const hearing = observation.observe(
                 { index: line.index, fromSec: line.startSec, toSec: line.endSec },
                 engine.sampler,
-                echo
+                echo,
+                this.report.sampling
             );
             if (!hearing) {
+                this.countLine("outside-track");
                 continue;
             }
             this.report.hearings.push(hearing);

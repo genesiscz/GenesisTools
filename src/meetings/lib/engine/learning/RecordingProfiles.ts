@@ -1,7 +1,17 @@
 import { join } from "node:path";
-import { type MeetingRecord, type MeetingStore, voiceRootMeeting } from "@genesiscz/utils/meetings/record";
+import {
+    type MeetingItem,
+    type MeetingRecord,
+    type MeetingStore,
+    voiceRootMeeting,
+} from "@genesiscz/utils/meetings/record";
 import { roomSeatNames } from "@genesiscz/utils/meetings/seats";
-import { meetingVoiceOwner, readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
+import {
+    meetingVoiceOwner,
+    readVoiceLibrary,
+    type SampleId,
+    type VoiceSample,
+} from "@genesiscz/utils/meetings/voice-library";
 import { recordPeople } from "../../listen-answers";
 import { learningMaterialDigest, windowKey } from "./material";
 import { type LearningProof, type LearningSupport, readLearningSnapshot } from "./profile-view";
@@ -52,56 +62,21 @@ export class RecordingProfiles {
         ].map((name) => meetingVoiceOwner(record, name));
         const proofs: LearningProof[] = [];
         const checkedAt = new Date().toISOString();
-        const start = Date.parse(record.start);
-        const root = voiceRootMeeting(store, record);
-        const sources = new Set(
-            Object.values(record.audio?.sources ?? {}).flatMap((source) => [
-                source.sha256,
-                ...(source.pieces ?? []).map((piece) => piece.sha256),
-            ])
-        );
-        // Fail closed on missing decisions or projects. A second copy of this recording cannot be its own reference.
-        const earlier = view.library.samples.filter(
-            (sample) =>
-                sample.project === project &&
-                sample.meeting !== record.id &&
-                sample.source.rootMeeting !== root &&
-                !sources.has(sample.sourceSha) &&
-                Date.parse(sample.confirmedAt) < start
-        );
-        for (const [id, samples] of Map.groupBy(earlier, (sample) => sample.meeting)) {
-            if (!safeId(id)) {
+        const refusal = proofRefusal(store, record);
+        const refusals = new Map<SampleId, ProofRefusal>();
+        for (const sample of view.library.samples) {
+            const why = refusal(sample);
+            if (why) {
+                refusals.set(sample.id, why);
                 continue;
             }
-            const prior = store.read(id);
-            if (
-                !prior ||
-                prior.id !== id ||
-                prior.project !== project ||
-                !(Date.parse(prior.start) < start) ||
-                voiceRootMeeting(store, prior) === root
-            ) {
-                continue;
-            }
-            const items = new Map(prior.items.map((item) => [item.id, item]));
-            for (const sample of samples) {
-                const target = sample.question ? items.get(sample.question) : undefined;
-                if (
-                    target?.status !== "confirmed" ||
-                    !([0, 1] as const).some(
-                        (channel) => target.evidence?.cleanWindow === windowKey(sample, sample.source.lineKey, channel)
-                    )
-                ) {
-                    continue;
-                }
-                proofs.push({
-                    id: sample.id,
-                    checkedAt,
-                    digest: learningMaterialDigest(sample, view.library.model),
-                    route: "verified",
-                    speech: "single",
-                });
-            }
+            proofs.push({
+                id: sample.id,
+                checkedAt,
+                digest: learningMaterialDigest(sample, view.library.model),
+                route: "verified",
+                speech: "single",
+            });
         }
         // Revalidate the actor, active receipt, exact after-image, vetoes and model before any vector can be read.
         return readLearningSnapshot({
@@ -112,7 +87,85 @@ export class RecordingProfiles {
             owners,
             policy,
             proofs,
+            refusals,
             scope: "project",
         });
     }
+}
+
+/** Why the library offers a sample no proof for this meeting. The date and the project are checked last, so a
+ * sample refused only for them says so. */
+export type ProofRefusal =
+    | "same-recording"
+    | "source-meeting-missing"
+    | "item-not-confirmed"
+    | "no-clean-window"
+    | "later"
+    | "other-project"
+    | "later-and-other-project";
+
+/** The strict proof of a library sample for one meeting: the human confirmed its line in a clean window of an
+ * earlier meeting of the same project. A second copy of this recording is never its own reference. */
+function proofRefusal(store: MeetingStore, record: MeetingRecord): (sample: VoiceSample) => ProofRefusal | undefined {
+    const start = Date.parse(record.start);
+    const root = voiceRootMeeting(store, record);
+    const sources = new Set(
+        Object.values(record.audio?.sources ?? {}).flatMap((source) => [
+            source.sha256,
+            ...(source.pieces ?? []).map((piece) => piece.sha256),
+        ])
+    );
+    const priors = new Map<string, { record?: MeetingRecord; root?: string; items: Map<string, MeetingItem> }>();
+    const prior = (id: string) => {
+        let row = priors.get(id);
+        if (!row) {
+            const found = safeId(id) ? store.read(id) : undefined;
+            row =
+                found?.id === id
+                    ? {
+                          record: found,
+                          root: voiceRootMeeting(store, found),
+                          items: new Map(found.items.map((item) => [item.id, item])),
+                      }
+                    : { items: new Map() };
+            priors.set(id, row);
+        }
+
+        return row;
+    };
+    return (sample) => {
+        if (sample.meeting === record.id || sample.source.rootMeeting === root || sources.has(sample.sourceSha)) {
+            return "same-recording";
+        }
+
+        const source = prior(sample.meeting);
+        if (!source.record) {
+            return "source-meeting-missing";
+        }
+
+        if (source.root === root) {
+            return "same-recording";
+        }
+
+        const target = sample.question ? source.items.get(sample.question) : undefined;
+        if (target?.status !== "confirmed") {
+            return "item-not-confirmed";
+        }
+
+        if (
+            !([0, 1] as const).some(
+                (channel) => target.evidence?.cleanWindow === windowKey(sample, sample.source.lineKey, channel)
+            )
+        ) {
+            return "no-clean-window";
+        }
+
+        const later = !(Date.parse(sample.confirmedAt) < start) || !(Date.parse(source.record.start) < start);
+        const other = sample.project !== record.project || source.record.project !== record.project;
+        if (later && other) {
+            return "later-and-other-project";
+        }
+
+        return other ? "other-project" : later ? "later" : undefined;
+    };
 }

@@ -95,6 +95,12 @@ interface MeetingRun {
     readonly reasons: number;
     readonly wallMs: number;
     readonly recording?: Omit<RecordingReport, "hearings">;
+    /** Open questions after the finish, by `about` and group (`speaker/spot-check`), and the lines they decide. */
+    readonly questions?: {
+        readonly total: number;
+        readonly by: Readonly<Record<string, number>>;
+        readonly decides: number;
+    };
     readonly lines: readonly LineResult[];
     readonly failed?: string;
 }
@@ -406,6 +412,18 @@ async function one(): Promise<void> {
     const wallMs = Math.round(performance.now() - started);
     const record = store.read(meeting);
     assert.ok(record);
+    const asked = record.items.filter((item) => item.kind === "question" && item.status === "suggested");
+    const questions = {
+        total: asked.length,
+        by: Object.fromEntries(
+            [
+                ...Map.groupBy(asked, (item) =>
+                    item.kind === "question" ? `${item.about}/${item.group ?? "none"}` : ""
+                ),
+            ].map(([key, rows]) => [key, rows.length])
+        ),
+        decides: asked.reduce((sum, item) => sum + (item.kind === "question" ? item.decides.length : 0), 0),
+    };
     const linked = await localCompletionSource(record, store);
     const observed = await observeCall({ store, record, linked });
     // A line the engine leaves alone shows the provider's label.
@@ -433,6 +451,7 @@ async function one(): Promise<void> {
         reasons: result.reasons.length,
         wallMs,
         recording,
+        questions,
         lines,
     };
     writeJson(benchPath("finish", args.label ?? id, `${meeting}.json`), run);
@@ -445,10 +464,11 @@ interface Tally {
     none: number;
     guessRight: number;
     guessWrong: number;
+    questions: number;
 }
 
 function emptyTally(): Tally {
-    return { lines: 0, right: 0, wrong: 0, none: 0, guessRight: 0, guessWrong: 0 };
+    return { lines: 0, right: 0, wrong: 0, none: 0, guessRight: 0, guessWrong: 0, questions: 0 };
 }
 
 function add(into: Tally, from: Tally): void {
@@ -514,15 +534,38 @@ function scoreMeeting(input: {
     return tally;
 }
 
+type MeetingScore = Tally & {
+    status: string;
+    questionsBy?: Readonly<Record<string, number>>;
+    evidence: ReturnType<typeof evidenceOf>;
+};
+
+/** The voice evidence a replay had: library samples by exclusion reason, the sampler's seconds and lines by reason. */
+function evidenceOf(run: MeetingRun) {
+    const seconds = (row: Readonly<Record<string, number>> = {}) =>
+        Object.fromEntries(Object.entries(row).map(([reason, value]) => [reason, Math.round(value)]));
+    const recording = run.recording;
+    return {
+        eligible: recording?.profiles?.eligible ?? 0,
+        excludedBy: recording?.profiles?.excludedBy ?? {},
+        cleanWindows: recording?.profiles?.cleanWindows ?? 0,
+        voiceLabels: recording?.profiles?.voiceLabels ?? 0,
+        lines: recording?.sampling?.lines ?? {},
+        intervalSeconds: seconds(recording?.sampling?.intervals),
+        excludedSeconds: seconds(recording?.sampling?.excluded),
+        unavailable: [...new Set(recording?.unavailable ?? [])],
+    };
+}
+
 function score(): void {
     const source = sourceStore();
     const canonical = canonicalNames(source.root);
     const truth = ledger();
-    const report: Record<string, { meetings: Record<string, Tally & { status: string }>; total: Tally }> = {};
+    const report: Record<string, { meetings: Record<string, MeetingScore>; total: Tally }> = {};
     for (const label of required("labels").split(",")) {
         const dir = benchPath("finish", label);
         const total = emptyTally();
-        const meetings: Record<string, Tally & { status: string }> = {};
+        const meetings: Record<string, MeetingScore> = {};
         for (const file of readdirSync(dir)
             .filter((name) => name.endsWith(".json") && name !== "run.json")
             .sort()) {
@@ -530,19 +573,30 @@ function score(): void {
             const lines = truthOf(truth, run.meeting);
             const record = source.read(run.meeting);
             const roster = [...(record?.participants.map((p) => p.name) ?? []), ...new Set(lines.values())];
-            const tally = scoreMeeting({ run, truth: lines, roster, canonical });
-            meetings[run.meeting] = { ...tally, status: run.failed ?? run.status };
+            const tally = {
+                ...scoreMeeting({ run, truth: lines, roster, canonical }),
+                questions: run.questions?.total ?? 0,
+            };
+            const evidence = evidenceOf(run);
+            meetings[run.meeting] = {
+                ...tally,
+                status: run.failed ?? run.status,
+                questionsBy: run.questions?.by,
+                evidence,
+            };
             add(total, tally);
             out.log.info(
                 `${label} ${run.meeting}: ${tally.lines} lines, right ${tally.right}, wrong ${tally.wrong}, ` +
-                    `no name ${tally.none} (guesses right ${tally.guessRight}, wrong ${tally.guessWrong}), ${run.failed ?? run.status}`
+                    `no name ${tally.none} (guesses right ${tally.guessRight}, wrong ${tally.guessWrong}), ` +
+                    `questions ${run.questions ? tally.questions : "not recorded"}, ${run.failed ?? run.status}`
             );
+            out.log.info(`  evidence ${SafeJSON.stringify(evidence)}`);
         }
 
         report[label] = { meetings, total };
         out.log.info(
             `${label} total: ${total.lines} lines, right ${total.right}, wrong ${total.wrong}, no name ${total.none} ` +
-                `(guesses right ${total.guessRight}, wrong ${total.guessWrong})`
+                `(guesses right ${total.guessRight}, wrong ${total.guessWrong}), questions ${total.questions}`
         );
     }
 

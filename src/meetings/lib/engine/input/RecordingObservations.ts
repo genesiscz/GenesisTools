@@ -21,9 +21,17 @@ export interface Hearing extends LineSpan {
     /** Audio sent to the matching stage. It may include padding or trimmed sections. */
     selectedSamples?: number;
     group?: string;
+    /** Report only: the first reason the line is not one whole voice. */
+    notWhole?: "unverified" | "not-single" | "short" | `interval-${string}`;
     /** Total observed speech on this channel assigned to this anonymous group. */
     share: number;
     seconds: number;
+}
+
+/** Report only: seconds of the sampler's intervals and of its refused intervals, by reason. */
+export interface SamplingTally {
+    intervals: Record<string, number>;
+    excluded: Record<string, number>;
 }
 
 interface MeasuredTrack {
@@ -126,12 +134,24 @@ export class RecordingObservations {
         };
     }
 
-    observe(line: LineSpan, sampler: VoiceSampler, echo: boolean): Hearing | undefined {
+    observe(line: LineSpan, sampler: VoiceSampler, echo: boolean, tally?: SamplingTally): Hearing | undefined {
         const input = this.input(line, echo);
         if (!input) {
             return undefined;
         }
         const result = sampler.select(input);
+        const rate = input.pcm.address.sampleRate;
+        if (tally) {
+            for (const row of result.intervals) {
+                tally.intervals[row.reason] =
+                    (tally.intervals[row.reason] ?? 0) + (row.toSample - row.fromSample) / rate;
+            }
+
+            for (const row of result.excluded) {
+                tally.excluded[row.reason] = (tally.excluded[row.reason] ?? 0) + (row.toSample - row.fromSample) / rate;
+            }
+        }
+
         const groups = new Set(input.turns.map((t) => t.group));
         const overlap = result.intervals.some((i) => i.reason === "overlap");
         const selected = echo ? [] : result.windows;
@@ -159,16 +179,24 @@ export class RecordingObservations {
                   : "uncertain";
         const group = kind === "single" ? groups.values().next().value : undefined;
         const duration = group ? (this.duration.get(group) ?? 0) : 0;
+        const unclean = result.intervals.find((interval) => interval.reason !== "clean");
+        const notWhole: Hearing["notWhole"] = !this.track.verified
+            ? "unverified"
+            : kind !== "single"
+              ? "not-single"
+              : input.span.toSample - input.span.fromSample < 1.5 * rate
+                ? "short"
+                : !result.intervals.length
+                  ? "interval-none"
+                  : unclean
+                    ? `interval-${unclean.reason}`
+                    : undefined;
         return {
             ...line,
             side: this.side,
             verified: this.track.verified,
-            wholeVoice:
-                this.track.verified &&
-                kind === "single" &&
-                input.span.toSample - input.span.fromSample >= 1.5 * input.pcm.address.sampleRate &&
-                result.intervals.length > 0 &&
-                result.intervals.every((interval) => interval.reason === "clean"),
+            wholeVoice: notWhole === undefined,
+            ...(notWhole ? { notWhole } : {}),
             kind,
             digest,
             samples,

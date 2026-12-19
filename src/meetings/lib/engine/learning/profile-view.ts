@@ -104,6 +104,8 @@ interface Selection {
     owners: readonly VoiceOwner[];
     proofs: readonly LearningProof[];
     ratifications?: AuthorityInput["ratifications"];
+    /** Report only: why the caller offered a sample no proof. A missing proof is counted under this reason. */
+    refusals?: ReadonlyMap<SampleId, string>;
 }
 
 export interface FrozenLearning extends Selection {
@@ -354,7 +356,35 @@ export function learningSnapshot(input: FrozenLearning) {
     });
     support.viewDigest = viewDigest(frozen, support);
     const voiceLibrary = () => copyVoiceView(frozen);
-    return { view: voiceLibrary(), voiceLibrary, support, excluded };
+    return {
+        view: voiceLibrary(),
+        voiceLibrary,
+        support,
+        excluded,
+        exclusions: exclusionCounts(excluded, input.refusals),
+    };
+}
+
+/** Every library sample left out, by reason. A sample outside the scope is counted only when the caller names why. */
+function exclusionCounts(
+    excluded: ReadonlyArray<{ id: SampleId; reason: string }>,
+    refusals: ReadonlyMap<SampleId, string> = new Map()
+): Record<string, number> {
+    const counts: Record<string, number> = {};
+    const seen = new Set<SampleId>();
+    for (const row of excluded) {
+        seen.add(row.id);
+        const reason = row.reason === "missing-proof" ? (refusals.get(row.id) ?? row.reason) : row.reason;
+        counts[reason] = (counts[reason] ?? 0) + 1;
+    }
+
+    for (const [id, reason] of refusals) {
+        if (!seen.has(id)) {
+            counts[reason] = (counts[reason] ?? 0) + 1;
+        }
+    }
+
+    return counts;
 }
 
 /** Capture once. A retrospective caller must use an archived snapshot, never give today's directory an old date. */
