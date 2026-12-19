@@ -23,13 +23,24 @@ import { loadMeetingContext } from "./engine/context/observations";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
 import { MeetingEngine } from "./engine/MeetingEngine";
 import type { MeetingsMode } from "./engine/modes/catalog";
-import { prepareMeetingReview, reconcileBlindReview, reviewDeferralsSchema } from "./engine/review/blind";
+import {
+    applyReviewHolds,
+    prepareMeetingReview,
+    reconcileBlindReview,
+    reviewDeferralsSchema,
+} from "./engine/review/blind";
 import type { FinishContext, FinishParams, FinishResult } from "./finish";
 import { OpenedMeeting } from "./opened-meeting";
 import { automaticCorrectionRecord } from "./polish/automatic";
 import { errorText } from "./shared";
 import { localCompletionSource } from "./sources";
-import { applySuggestionChanges, StaleSuggestionError, SUGGEST_RULES, type SuggestChanges } from "./suggest";
+import {
+    applySuggestionChanges,
+    StaleSuggestionError,
+    SUGGEST_RULES,
+    type SuggestChanges,
+    suggestionItemChanges,
+} from "./suggest";
 import { previewForFinish } from "./suggest-run";
 import { correctTranscript } from "./transcript-corrections";
 
@@ -367,19 +378,8 @@ export async function runFinishIntent(
                 if (reconciled.status !== "reconciled") {
                     throw new FinishConflict("The blind review is stale or does not cover the requested targets.");
                 }
-                const affected = new Set(reconciled.dependentTargetIds);
-                for (const target of packet.targets) {
-                    if (target.about === "speaker" && affected.has(target.targetId)) {
-                        disputed.push(target);
-                    }
-                }
-                for (const observation of reconciled.observations) {
-                    if (observation.disposition !== "agrees") {
-                        issues.push(
-                            `Independent review ${observation.disposition} for ${observation.questionIds.join(", ")}.`
-                        );
-                    }
-                }
+                issues.push(...applyReviewHolds(proposed, packet, reconciled));
+                changes = { ...changes, ...suggestionItemChanges(record, proposed) };
             }
         }
 

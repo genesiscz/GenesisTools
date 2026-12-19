@@ -573,6 +573,29 @@ export function correctTranscript(options: {
                     { atSec, sourceIndex }
                 )
             );
+            // A reviewed point may overlap an earlier, higher-scoring automatic range.
+            // Keep the hold on the exact address even when that other range wins the normal ranking.
+            const dispute = proposals.find(
+                (item) =>
+                    item.status === "suggested" &&
+                    (item.evidence?.independentReview === "multiple" || item.evidence?.independentReview === "disputed")
+            );
+            if (dispute && !assigned && proposal?.status !== "confirmed") {
+                const why =
+                    dispute.evidence?.independentReview === "multiple"
+                        ? "possible multiple voices"
+                        : "speaker disputed";
+                return [
+                    {
+                        ...entry,
+                        speaker: `[${unclearLabel}: ${why}]`,
+                        band: "open",
+                        guess: false,
+                        questioned: true,
+                        unclear: { label: dispute.label, readings: [] },
+                    },
+                ];
+            }
             const voiceName =
                 (options.withSuggested || options.include?.includes(proposal?.id ?? "")) &&
                 !assigned &&
