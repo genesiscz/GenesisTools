@@ -1212,7 +1212,7 @@ export function registerItemCommands(program: Command): void {
         )
         .option(
             "--reason <text>",
-            "why: the facts and context it rests on, written in plain words in the meeting's language for the person who reviews the meeting; never a field name (meeting.indicatorGaps), a rule id (RA) or a labeler code (required for speaker-range, label, join and term)"
+            "why: the facts and context it rests on, written in plain words in the meeting's language for the person who reviews the meeting; a leading rule reference (RA:) is removed. Avoid field names, rule ids in prose and labeler codes (required for speaker-range, label, join and term)"
         )
         .option("--plan", "print each finding's affected transcript line indices and first words; write nothing")
         .option("--allow-duplicates", "append even when an equal open finding exists")
