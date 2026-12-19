@@ -95,8 +95,9 @@ struct TranscriptBlocksPane: View {
     /// The line keeps the speaker the engine sent, which a rename or an assignment acts on.
     static func shownLines(_ entries: [TranscriptLine], applyAbove: Double) -> [TranscriptLine] {
         entries.map { entry in
-            guard let confidence = entry.confidence, entry.band != "confirmed", let name = entry.suggestedSpeaker else { return entry }
-            let guess = entry.questioned == true || confidence * 100 < Double(applyAbove)
+            guard let confidence = entry.confidence, entry.band != "confirmed", entry.band != "open",
+                  let name = entry.suggestedSpeaker else { return entry }
+            let guess = entry.speakerReviewOnly == true || entry.questioned == true || confidence * 100 < applyAbove
             var shown = entry
             shown.confidence = confidence
             shown.suggestedSpeaker = name
@@ -118,7 +119,10 @@ struct TranscriptBlocksPane: View {
         init(_ shown: [TranscriptLine]) {
             for line in shown where line.band != nil {
                 let who = line.who
-                if who.isGuess { guesses += 1 } else if who.isOpen { open += 1 } else { applied += 1 }
+                // Both names can be visible while the individual words are still unassigned.
+                if line.band == "open" || who.isOpen { open += 1 }
+                else if who.isGuess { guesses += 1 }
+                else { applied += 1 }
             }
         }
 
