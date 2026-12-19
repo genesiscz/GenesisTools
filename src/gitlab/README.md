@@ -46,6 +46,7 @@ pr <iid> comments delete      delete pending drafts of mine
 pr <iid> comments resolve     resolve or reopen threads
 pr <iid> comments publish     submit my drafts as one review (dry run until --apply)
 pr <iid> comments post        post what the judgements file decided (dry run until --apply)
+pr <iid> fix-link <path>      the link that cites a fix: the MR diff of one file at its commit
 pr <iids> labels              add or remove labels on one MR or a comma list
 pr touching <files...>        open MRs whose diff changes these files
 pr stale <step>               the stale-MR sweep and two-phase cleanup (16 steps)
@@ -229,6 +230,13 @@ Fixed in the next push.
   differs, and names the line where that text really is.
 - **`check`** also wants a `[NN%]` badge on every verdict, the text each action sends, and the configured
   `review.draftRules`.
+- **Fix links.** `{{fixed <repo path>}}`, `{{test <repo path>}}` and `{{fixed <repo path>@<sha>}}` in a fenced text
+  become `<sup>[[fixed](url)]</sup>` (the MR diff of that file at the newest commit that changes it, or at the
+  sha) in `check`, `render` and `comments post`; the file keeps the tokens. `check` fails, with the line of the
+  token, on a path no commit of the MR changes, a sha that is not a commit of the MR or matches two, a path the
+  commit does not change, `[[fixed]](` (a wiki link) and a fixed or test link to a bare commit page. A re-run of
+  `comments post` after a push does not post a reply again because its link moved to a newer commit: the ledger
+  also records the reply as the file writes it. `pr <iid> fix-link <path> [--commit <sha>] [--test]` prints one link.
 - **`render`** writes the full layout beside the judgements file as `-report.md` (`--out` moves it; a path
   equal to the judgements file is refused), or prints `--digest` (one card per item), `--item T03,D01`, or
   `--proposal` (the proposal JSON for `tools hub proposal push -`). It runs `check` first: warnings go to
