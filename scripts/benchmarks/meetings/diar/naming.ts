@@ -237,7 +237,10 @@ function turnsOf(corpus: string, source: string, item: string): SpeakerTurn[] | 
     const folders =
         source === "reference"
             ? ["test", "dev"].map((split) => join(bench, "corpora", corpus, "reference", split))
-            : [join(bench, "hypotheses", source, corpus, corpus === "own" ? "all" : "test")];
+            : // `run.ts diarize --corpus own` writes the split `test`; the outside tools' runs wrote `all`.
+              (corpus === "own" ? ["test", "all"] : ["test"]).map((split) =>
+                  join(bench, "hypotheses", source, corpus, split)
+              );
     for (const folder of folders) {
         const path = join(folder, `${item}.rttm`);
         if (existsSync(path)) {
