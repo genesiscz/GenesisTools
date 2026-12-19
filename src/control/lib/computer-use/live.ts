@@ -141,20 +141,21 @@ export class LiveSession {
         return state;
     }
 
-    private async read(budget: OperationBudget) {
+    private async read(budget: OperationBudget, visual = true) {
+        const perception = visual ? this.options.perception : undefined;
         const state = this.accept(
             await this.computer.get_app_state({
                 app: this.options.app,
                 window_id: this.windowId,
                 window_index: this.windowId === undefined ? this.options.window_index : undefined,
-                image: this.options.perception === "ocr",
-                perception: this.options.perception,
+                image: perception === "ocr",
+                perception,
                 element_limit: 4000,
                 signal: budget.signal,
                 timeout_ms: budget.remaining(),
             })
         );
-        if (this.options.perception && !state.visual) {
+        if (perception && !state.visual) {
             throw new Error("OCR evidence unavailable");
         }
         if (this.options.frame_rate) {
@@ -196,7 +197,8 @@ export class LiveSession {
     }
 
     private async wait(state: ComputerState, conditions: Condition[], budget: OperationBudget) {
-        if (!state.visual && conditions.some((c) => "ocr" in c)) {
+        const visual = conditions.some((c) => "ocr" in c);
+        if (!state.visual && visual) {
             state = await this.read(budget);
         }
         for (;;) {
@@ -216,14 +218,25 @@ export class LiveSession {
             if (!result.ok) {
                 throw new Error(result.error ?? "Live observer failed");
             }
-            state = await this.read(budget);
+            state = await this.read(budget, visual);
         }
     }
 
     race(conditions: Condition[], signal?: AbortSignal) {
         const choices = z.array(condition).min(1).max(16).parse(conditions);
         this.checkVision(choices);
-        return this.exclusive(async (budget) => this.wait(await this.read(budget), choices, budget), signal);
+        return this.exclusive(
+            async (budget) =>
+                this.wait(
+                    await this.read(
+                        budget,
+                        choices.some((c) => "ocr" in c)
+                    ),
+                    choices,
+                    budget
+                ),
+            signal
+        );
     }
 
     private dispatch(
@@ -322,7 +335,9 @@ export class LiveSession {
             let completed = 0;
             let effect: "none" | "dispatched" | "unknown" | "not_started" = "none";
             try {
-                let state = await this.read(budget);
+                const first = plan[0];
+                const needsImage = first.op === "click_ocr" || (first.op === "wait" && "ocr" in first.expect);
+                let state = await this.read(budget, needsImage);
                 for await (const step of source(budget)) {
                     budget.remaining();
                     effect = "none";

@@ -202,7 +202,7 @@ test("live execution halts on a secure field before selecting or dispatching", a
     f.live.close();
 });
 
-test("live frame history is opt-in and OCR uses the same cache for repeated fresh reads", async () => {
+test("live perception keeps the cache in the worker and captures only for visual evidence", async () => {
     const plain = liveFixture();
     await expect(plain.live.run([{ op: "wait", expect: { ocr: "Ready" } }])).rejects.toThrow("Enable perception");
     expect(plain.calls).toHaveLength(0);
@@ -261,9 +261,21 @@ test("live frame history is opt-in and OCR uses the same cache for repeated fres
     });
     expect((await live.race([{ ocr: "Ready" }])).index).toBe(0);
     await live.observe();
-    const caches = f.calls.map((args) => args[args.indexOf("--perception-reuse") + 1]);
-    expect(f.calls.every((args) => args.includes("--perception-reuse"))).toBe(true);
-    expect(caches[0]).toBe(caches[1]);
+    expect(f.calls.every((args) => args.includes("--perception") && !args.includes("--perception-reuse"))).toBe(true);
+    const result = await live.run([
+        { op: "set", target: nameField, value: "local", expect: { target: nameField, value: "local" } },
+    ]);
+    expect(result.ok).toBe(true);
+    expect(f.calls.slice(2).map((args) => [args[0], args.includes("--no-image")])).toEqual([
+        ["see", true],
+        ["act", true],
+    ]);
+    expect((await live.run([{ op: "click_ocr", text: "Ready", expect: { ocr: "Ready" } }])).ok).toBe(true);
+    expect(f.calls.slice(-3).map((args) => [args[0], args.includes("--perception")])).toEqual([
+        ["see", true],
+        ["act", false],
+        ["see", true],
+    ]);
     expect(live.frames[0].changed).toEqual([[0, 0, 400, 300]]);
     live.close();
 });
