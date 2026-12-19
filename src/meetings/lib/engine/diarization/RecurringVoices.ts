@@ -1,4 +1,5 @@
 import { addVector, dot, unit } from "../embedding/vectors";
+import type { VoiceLinker } from "./VoiceLinker";
 
 // These are cosine gates for anonymous continuity. None is a calibrated probability of identity.
 export const recurrence = Object.freeze({ similarity: 0.5, margin: 0.08, minConsistency: 0.35, maxCenters: 64 });
@@ -19,7 +20,7 @@ interface Center {
 /** One physical channel in one recording. Each owned core supplies at most one observation
  * for each local voice. A short, mixed or disputed return keeps its local group.
  */
-export class RecurringVoices {
+export class RecurringVoices implements VoiceLinker {
     private readonly observed = new Map<string, Observed>();
     private readonly conflicts = new Map<string, Set<string>>();
     private dimension?: number;

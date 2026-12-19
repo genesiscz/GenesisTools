@@ -3,6 +3,7 @@ import { type FrameScores, frameStates } from "./FrameOverlap";
 import { frameGeometry } from "./native-protocol";
 import { RecurringVoices } from "./RecurringVoices";
 import type { AnonymousTurn } from "./turns";
+import type { VoiceLinker } from "./VoiceLinker";
 import { correspondence } from "./WindowedTurns";
 
 const rate = 16_000;
@@ -62,7 +63,8 @@ function append<T extends { fromSample: number; toSample: number }>(rows: T[], s
 export class RecordingTurns {
     constructor(
         private readonly infer: (window: Float32Array) => Promise<FrameScores>,
-        private readonly embed: (audio: Float32Array) => readonly number[] | undefined
+        private readonly embed: (audio: Float32Array) => readonly number[] | undefined,
+        private readonly linker: () => VoiceLinker = () => new RecurringVoices()
     ) {}
 
     async detect(samples: Float32Array, origin = 0) {
@@ -74,7 +76,7 @@ export class RecordingTurns {
         ) {
             throw new Error("Invalid recording samples");
         }
-        const identities = new RecurringVoices();
+        const identities = this.linker();
         const outputs = new Map<string, Array<{ fromSample: number; toSample: number; group: string }>>();
         const warnings: Array<{ fromSample: number; toSample: number }> = [];
         let previous: AnonymousTurn[] = [];
