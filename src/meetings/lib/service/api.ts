@@ -156,6 +156,7 @@ export const transcriptLineSchema = z.object({
     nameScore: z.number().optional(),
     sourceIndex: z.number().int().nonnegative().optional(),
     questioned: z.boolean().optional(),
+    speakerReviewOnly: z.boolean().optional(),
     guess: z.boolean().optional(),
     band: z.enum(["confirmed", "applied", "guess", "open"]).optional(),
     /** An open speaker question: the label it is about and the answers on offer (the window draws "Who is this?"). */

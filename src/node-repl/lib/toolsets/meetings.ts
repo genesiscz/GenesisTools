@@ -756,13 +756,15 @@ export class MeetingsToolset extends ReplToolset {
                         at: entry.startSec ?? null,
                         speaker: entry.speaker,
                         text: entry.text,
-                        ...(entry.confidence === undefined
-                            ? {}
-                            : {
-                                  confidence: entry.confidence,
-                                  guess: entry.guess,
-                                  suggestedSpeaker: entry.suggestedSpeaker,
-                              }),
+                        ...(entry.confidence !== undefined && { confidence: entry.confidence }),
+                        ...(entry.guess !== undefined && { guess: entry.guess }),
+                        ...(entry.band && { band: entry.band }),
+                        ...(entry.suggestedSpeaker && { suggestedSpeaker: entry.suggestedSpeaker }),
+                        ...(entry.speakerReviewOnly && { speakerReviewOnly: true }),
+                        ...(entry.nameSource && { nameSource: entry.nameSource, nameScore: entry.nameScore }),
+                        ...(entry.questioned && { questioned: true }),
+                        ...(entry.unclear && { unclear: entry.unclear }),
+                        ...(entry.voices && { voices: entry.voices }),
                     })),
                     speakers: applied.speakers,
                     guesses: applied.guesses,
