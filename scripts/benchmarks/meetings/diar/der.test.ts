@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { maxAssignment, scoreDer } from "./der";
 import { scoreLines } from "./lines";
+import { analysisMisses, changedLines, invalidity, type LineResult, personConfirmed, rulesKey } from "./rehearsal";
 import { formatRttm, parseRttm } from "./rttm";
 import type { DerOptions, SpeakerTurn } from "./types";
 
@@ -140,5 +141,58 @@ describe("rttm", () => {
         const turns = [turn("A", 0.5, 1.25), turn("B", 2, 3)];
 
         expect(parseRttm(formatRttm("f1", turns)).get("f1")).toEqual(turns);
+    });
+});
+
+describe("rehearsal rules", () => {
+    const line = (index: number, shown: string | null, disposition: LineResult["disposition"]): LineResult => ({
+        line: index,
+        from: index,
+        to: index + 1,
+        name: shown,
+        disposition,
+        shown,
+    });
+
+    it("counts a confirmed line or one a person decided as confirmed by a person", () => {
+        expect(personConfirmed({ disposition: "confirmed" })).toBe(true);
+        expect(personConfirmed({ disposition: "mixed", authority: "direct" })).toBe(true);
+        expect(personConfirmed({ disposition: "supported", authority: "automatic" })).toBe(false);
+        expect(personConfirmed({ disposition: "guess" })).toBe(false);
+    });
+
+    it("lists only person-confirmed lines whose shown name changed", () => {
+        const before = [
+            line(0, "Alice Example", "confirmed"),
+            line(1, "Bob Example", "confirmed"),
+            line(2, "Alice Example", "supported"),
+            line(3, "Bob Example", "confirmed"),
+            line(4, "alice example", "confirmed"),
+        ];
+        const after = [
+            line(0, "Alice Example", "confirmed"),
+            line(1, "Alice Example", "confirmed"),
+            line(2, "Bob Example", "supported"),
+            line(3, null, "unknown"),
+            line(4, "Alice Example", "confirmed"),
+        ];
+
+        expect(changedLines({ before, after })).toEqual([1, 3]);
+    });
+
+    it("marks a run invalid when the recording analysis did not run or the finish failed", () => {
+        const reasons = ["Recording analysis unavailable (native worker unavailable). No acoustic group was inferred."];
+
+        expect(analysisMisses(reasons)).toBe(1);
+        expect(analysisMisses(["Two questions stay open."])).toBe(0);
+        expect(invalidity({ analysis: 1, observedBefore: true })).toBe("the recording analysis did not run");
+        expect(invalidity({ failed: "child exited 1", analysis: 0, observedBefore: false })).toContain("failed");
+        expect(invalidity({ analysis: 0, observedBefore: false })).toContain("--record as-is");
+        expect(invalidity({ analysis: 0, observedBefore: true })).toBeUndefined();
+    });
+
+    it("keys open questions by their sorted rule set", () => {
+        expect(rulesKey({ rules: ["voice-group", "acoustic"] })).toBe("acoustic+voice-group");
+        expect(rulesKey({ rules: [] })).toBe("none");
     });
 });

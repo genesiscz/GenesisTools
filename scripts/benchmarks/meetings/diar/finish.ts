@@ -3,9 +3,11 @@
  *
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts run --scratch <dir>
  *       --arm <diarizer> --bench <BENCH> [--meeting <id,id>] [--library cold|as-is] [--label <name>] [--jobs 1]
- *       [--ledger <ledger.json>]
+ *       [--ledger <ledger.json>] [--record blind|as-is]
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts score --bench <BENCH>
  *       --labels <a,b> [--ledger <ledger.json>] [--out <report.json>]
+ *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts rehearsal --bench <BENCH>
+ *       --labels <label> [--ledger <ledger.json>] [--out <report.json>]
  *
  * `run` stages one replay per meeting in `<scratch>/meeting-replay-<label>-<n>`: an APFS clone of the store in which the
  * scored meeting holds a blind copy of its record (no items, no label mappings, no assignments, no context or history;
@@ -15,13 +17,24 @@
  * One child per meeting runs the real `runFinishIntent` with `substitute(modes.automatic, diarize: <arm>)` and writes
  * the shown name and disposition of every transcript line to BENCH/finish/<label>/<meeting>.json.
  *
+ * `--record as-is` (a rehearsal) keeps the scored meeting as it is today instead: the whole folder is cloned (items, human
+ * answers, assignments, history, journal), its record and echo cache follow the audio into the replay store, and the
+ * library default becomes `as-is` (an explicit `--library cold` still drops the meeting's own samples). The child then
+ * observes the meeting before the finish with the same reader it uses after it, and writes both sides.
+ *
  * `score` counts per meeting, for the ledger's lines (persons `several` and `someone-else` and conflicting lines left
  * out): named right, named wrong, no name, and the guesses (shown as a guess, never as a name) right and wrong. A line
  * keeps the provider's label when the engine names nothing; that label counts as a name only when it is a person of
  * the record's roster or of the ledger.
  *
+ * `rehearsal` reads an `--record as-is` label and prints per meeting and in total, before -> after: the open questions
+ * (all, about a speaker, and after the finish by rule set), the transcript lines by disposition, the ledger's truth,
+ * and `changed`, the lines a person confirmed whose shown name is another one after the finish (must be 0). A meeting
+ * whose finish failed or reported "Recording analysis unavailable" is INVALID, and the command then exits 1.
+ *
  * Nothing is read from or written to the user's own store: GENESIS_TOOLS_HOME must be a scratch home, and the replay stores
- * live under `--scratch`. No voice sample is saved, because the run starts with no human answer.
+ * live under `--scratch`. A blind run saves no voice sample, because it starts with no human answer; a rehearsal may
+ * learn into the replay store's library, never into the user's.
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -45,6 +58,16 @@ import { observeCall } from "../../../../src/meetings/lib/testing/behavior-drive
 import { benchPath, benchRoot, setBenchRoot } from "./corpus";
 import { canonicalNames, SEVERAL, SOMEONE_ELSE } from "./ledger";
 import { requireScratchHome } from "./own";
+import {
+    type AskedQuestion,
+    analysisMisses,
+    askedOf,
+    changedLines,
+    countBy,
+    invalidity,
+    type LineResult,
+    rulesKey,
+} from "./rehearsal";
 import type { TruthLedger } from "./types";
 
 const CHILD_TIMEOUT_MS = 20 * 60_000;
@@ -62,7 +85,8 @@ const { values: args } = parseArgs({
         scratch: { type: "string" },
         arm: { type: "string" },
         meeting: { type: "string" },
-        library: { type: "string", default: "cold" },
+        library: { type: "string" },
+        record: { type: "string", default: "blind" },
         label: { type: "string" },
         labels: { type: "string" },
         jobs: { type: "string", default: "1" },
@@ -76,13 +100,18 @@ if (args.bench) {
     setBenchRoot(args.bench);
 }
 
-interface LineResult {
-    readonly line: number;
-    readonly from: number | null;
-    readonly to: number | null;
-    readonly name: string | null;
-    readonly disposition: string;
-    readonly shown: string | null;
+/** Open questions by `about` and group (`speaker/spot-check`), the lines they decide, and each one's shape. */
+interface QuestionSummary {
+    readonly total: number;
+    readonly by: Readonly<Record<string, number>>;
+    readonly decides: number;
+    /** Absent in runs written before it was kept. */
+    readonly asked?: readonly AskedQuestion[];
+}
+
+interface Observation {
+    readonly questions: QuestionSummary;
+    readonly lines: readonly LineResult[];
 }
 
 interface MeetingRun {
@@ -95,14 +124,14 @@ interface MeetingRun {
     readonly commit: string;
     readonly status: string;
     readonly reasons: number;
+    /** The finish's reason texts (the run file lives under BENCH, outside the repository). */
+    readonly reasonTexts?: readonly string[];
     readonly wallMs: number;
     readonly recording?: Omit<RecordingReport, "hearings">;
-    /** Open questions after the finish, by `about` and group (`speaker/spot-check`), and the lines they decide. */
-    readonly questions?: {
-        readonly total: number;
-        readonly by: Readonly<Record<string, number>>;
-        readonly decides: number;
-    };
+    /** `--record as-is`: the meeting as the finish met it, read like the after side. */
+    readonly before?: Observation;
+    /** Open questions after the finish. */
+    readonly questions?: QuestionSummary;
     readonly lines: readonly LineResult[];
     readonly failed?: string;
 }
@@ -114,6 +143,25 @@ function required(name: "scratch" | "arm" | "meeting" | "labels"): string {
     }
 
     return value;
+}
+
+function recordMode(): "blind" | "as-is" {
+    const mode = args.record;
+    if (mode !== "blind" && mode !== "as-is") {
+        throw new Error("--record must be blind or as-is");
+    }
+
+    return mode;
+}
+
+/** `--library`, else `as-is` for a rehearsal (the whole library) and `cold` for a blind run. */
+function libraryMode(): "cold" | "as-is" {
+    const mode = args.library ?? (recordMode() === "as-is" ? "as-is" : "cold");
+    if (mode !== "cold" && mode !== "as-is") {
+        throw new Error("--library must be cold or as-is");
+    }
+
+    return mode;
 }
 
 function readJson<T>(file: string): T {
@@ -177,11 +225,16 @@ function cloneInto(from: string, to: string): void {
     }
 }
 
+/** The record with every absolute path of the source store pointing into the replay store, every field kept. */
+function movedRecord(original: MeetingRecord, fromRoot: string, toRoot: string): MeetingRecord {
+    return meetingRecordSchema.parse(
+        SafeJSON.parse(SafeJSON.stringify(original).replaceAll(`${fromRoot}/`, `${toRoot}/`))
+    );
+}
+
 /** The record as a finish meets it before anyone answered: measured and provided facts only. */
 function blindRecord(original: MeetingRecord, fromRoot: string, toRoot: string): MeetingRecord {
-    const moved = SafeJSON.parse(
-        SafeJSON.stringify(original).replaceAll(`${fromRoot}/`, `${toRoot}/`)
-    ) as MeetingRecord;
+    const moved = movedRecord(original, fromRoot, toRoot);
     const { voice: _voice, ...evidence } = moved.evidence ?? {};
     return meetingRecordSchema.parse({
         ...moved,
@@ -228,10 +281,17 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
         throw new Error(`${meeting}: not in the source store`);
     }
 
+    const asIs = recordMode() === "as-is";
     const storeHome = join(replay, "store");
     const root = genesisToolsDirIn(storeHome, "meetings");
     const folder = join(root, meeting);
-    mkdirSync(join(folder, "evidence"), { recursive: true, mode: 0o700 });
+    if (asIs) {
+        mkdirSync(root, { recursive: true, mode: 0o700 });
+        cloneInto(join(sourceRoot, meeting), folder);
+    } else {
+        mkdirSync(join(folder, "evidence"), { recursive: true, mode: 0o700 });
+    }
+
     mkdirSync(join(replay, "tmp"), { mode: 0o700 });
     cloneInto(join(sourceRoot, "..", "transcribe"), genesisToolsDirIn(storeHome));
     // The frame check of the recording detectors loads ONNX Runtime from the package store of its home.
@@ -251,7 +311,7 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
         throw new Error(`cp -cRp of the store: ${copied.stderr.toString().trim()}`);
     }
 
-    for (const file of MEETING_FILES) {
+    for (const file of asIs ? [] : MEETING_FILES) {
         if (existsSync(join(sourceRoot, meeting, file))) {
             cloneInto(join(sourceRoot, meeting, file), join(folder, file));
         }
@@ -264,7 +324,10 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
             continue;
         }
 
-        cloneInto(from, join(folder, "evidence", file));
+        if (!asIs) {
+            cloneInto(from, join(folder, "evidence", file));
+        }
+
         if (file === "echo.json") {
             // The echo cache names its source file; it follows the audio into the replay store.
             const text = readFileSync(from, "utf8");
@@ -274,7 +337,10 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
         }
     }
 
-    writeJson(join(folder, "meeting.json"), blindRecord(original, fromRoot, root));
+    writeJson(
+        join(folder, "meeting.json"),
+        asIs ? movedRecord(original, fromRoot, root) : blindRecord(original, fromRoot, root)
+    );
     const config = readJson<{ sources?: { wisprflow?: { autoRecord?: { enabled?: boolean } } } }>(
         join(root, "config.json")
     );
@@ -287,9 +353,9 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
 
     const bank = voiceLibrarySchema.parse(readJson(libraryFile));
     const digests = audioDigests(original);
+    const cold = libraryMode() === "cold";
     const own = (sample: (typeof bank.samples)[number]) =>
-        args.library === "cold" &&
-        (sample.meeting === meeting || sample.source.rootMeeting === meeting || digests.has(sample.sourceSha));
+        cold && (sample.meeting === meeting || sample.source.rootMeeting === meeting || digests.has(sample.sourceSha));
     const dropped = new Set(bank.samples.filter(own).map((sample) => sample.id));
     const library = voiceLibrarySchema.parse({
         ...bank,
@@ -338,7 +404,9 @@ async function run(): Promise<void> {
                     "--label",
                     label,
                     "--library",
-                    args.library ?? "cold",
+                    libraryMode(),
+                    "--record",
+                    recordMode(),
                     "--bench",
                     benchRoot(),
                 ],
@@ -362,7 +430,7 @@ async function run(): Promise<void> {
                 const failed: MeetingRun = {
                     meeting: next.meeting,
                     arm: id,
-                    library: args.library ?? "cold",
+                    library: libraryMode(),
                     librarySamples: library.kept,
                     droppedSamples: library.dropped,
                     parts: {},
@@ -383,12 +451,43 @@ async function run(): Promise<void> {
     writeJson(join(dir, "run.json"), {
         arm: id,
         label,
-        library: args.library,
+        library: libraryMode(),
+        record: recordMode(),
         commit: head,
         ranAt: new Date().toISOString(),
         wallMs: Math.round(performance.now() - started),
         meetings,
     });
+}
+
+/** Open questions and the shown name of every transcript line, read the same way before and after a finish. */
+async function observe(store: MeetingStore, meeting: string): Promise<Observation> {
+    const record = store.read(meeting);
+    assert.ok(record);
+    const asked = askedOf(record.items);
+    const questions: QuestionSummary = {
+        total: asked.length,
+        by: countBy(asked, (question) => `${question.about}/${question.group ?? "none"}`),
+        decides: asked.reduce((sum, question) => sum + question.decides, 0),
+        asked,
+    };
+    const linked = await localCompletionSource(record, store);
+    const observed = await observeCall({ store, record, linked });
+    // A line the engine leaves alone shows the provider's label.
+    const transcript = (await OpenedMeeting.of(store, record, linked).meeting()).transcript;
+    assert.equal(transcript.length, observed.lines.length);
+    const lines = observed.lines.map(
+        (line, index): LineResult => ({
+            line: index,
+            from: line.from ?? null,
+            to: line.to ?? null,
+            name: line.name,
+            disposition: line.disposition,
+            authority: line.authority,
+            shown: line.name ?? (line.disposition === "source" ? (transcript[index]?.speaker ?? null) : null),
+        })
+    );
+    return { questions, lines };
 }
 
 /** One meeting in its replay home: the real finish with the arm's diarizer, then the shown name of every line. */
@@ -399,6 +498,7 @@ async function one(): Promise<void> {
     const meeting = required("meeting");
     const store = new MeetingStore();
     assert.equal(store.root, genesisToolsDirIn(join(replay, "store"), "meetings"));
+    const before = recordMode() === "as-is" ? await observe(store, meeting) : undefined;
     const trial = substitute(modes.automatic, { operation: "diarize", adapter: id });
     let recording: MeetingRun["recording"];
     const started = performance.now();
@@ -413,49 +513,23 @@ async function one(): Promise<void> {
         trial
     );
     const wallMs = Math.round(performance.now() - started);
-    const record = store.read(meeting);
-    assert.ok(record);
-    const asked = record.items.filter((item) => item.kind === "question" && item.status === "suggested");
-    const questions = {
-        total: asked.length,
-        by: Object.fromEntries(
-            [
-                ...Map.groupBy(asked, (item) =>
-                    item.kind === "question" ? `${item.about}/${item.group ?? "none"}` : ""
-                ),
-            ].map(([key, rows]) => [key, rows.length])
-        ),
-        decides: asked.reduce((sum, item) => sum + (item.kind === "question" ? item.decides.length : 0), 0),
-    };
-    const linked = await localCompletionSource(record, store);
-    const observed = await observeCall({ store, record, linked });
-    // A line the engine leaves alone shows the provider's label.
-    const transcript = (await OpenedMeeting.of(store, record, linked).meeting()).transcript;
-    assert.equal(transcript.length, observed.lines.length);
-    const lines = observed.lines.map(
-        (line, index): LineResult => ({
-            line: index,
-            from: line.from ?? null,
-            to: line.to ?? null,
-            name: line.name,
-            disposition: line.disposition,
-            shown: line.name ?? (line.disposition === "source" ? (transcript[index]?.speaker ?? null) : null),
-        })
-    );
+    const after = await observe(store, meeting);
     const run: MeetingRun = {
         meeting,
         arm: id,
-        library: args.library ?? "cold",
+        library: libraryMode(),
         librarySamples: Number(env.get("LIBRARY_SAMPLES") ?? 0),
         droppedSamples: Number(env.get("LIBRARY_DROPPED") ?? 0),
         parts: { ...trial.parts },
         commit: commit(),
         status: result.status,
         reasons: result.reasons.length,
+        reasonTexts: result.reasons,
         wallMs,
         recording,
-        questions,
-        lines,
+        before,
+        questions: after.questions,
+        lines: after.lines,
     };
     writeJson(benchPath("finish", args.label ?? id, `${meeting}.json`), run);
 }
@@ -502,17 +576,17 @@ function truthOf(truth: TruthLedger, meeting: string): Map<number, string> {
 }
 
 function scoreMeeting(input: {
-    run: MeetingRun;
+    lines: readonly LineResult[];
     truth: Map<number, string>;
     roster: readonly string[];
     canonical: (name: string) => string;
 }): Tally {
-    const { run, truth, roster, canonical } = input;
+    const { lines, truth, roster, canonical } = input;
     const tally = emptyTally();
     const isPerson = (name: string) => roster.some((person) => sameName(canonical(person), canonical(name)));
     for (const [index, person] of truth) {
         tally.lines += 1;
-        const line = run.lines[index];
+        const line = lines[index];
         const shown = line?.shown ?? null;
         if (!line || !shown) {
             tally.none += 1;
@@ -577,7 +651,7 @@ function score(): void {
             const record = source.read(run.meeting);
             const roster = [...(record?.participants.map((p) => p.name) ?? []), ...new Set(lines.values())];
             const tally = {
-                ...scoreMeeting({ run, truth: lines, roster, canonical }),
+                ...scoreMeeting({ lines: run.lines, truth: lines, roster, canonical }),
                 questions: run.questions?.total ?? 0,
             };
             const evidence = evidenceOf(run);
@@ -608,6 +682,217 @@ function score(): void {
     }
 }
 
+type Truth = Omit<Tally, "questions">;
+
+function truthPart({ questions: _questions, ...rest }: Tally): Truth {
+    return rest;
+}
+
+interface Side {
+    questions: number;
+    speakerQuestions: number;
+    dispositions: Record<string, number>;
+    truth: Truth;
+}
+
+interface MeetingRehearsal {
+    status: string;
+    wallSeconds: number;
+    analysis: number;
+    invalid?: string;
+    before?: Side;
+    after: Side;
+    afterByRules: Record<string, number>;
+    changed: number[];
+    library: { samples: number; dropped: number; mode: string };
+    recording?: {
+        detector: string;
+        sampler: string;
+        profiles?: NonNullable<MeetingRun["recording"]>["profiles"];
+        groupVoices?: number;
+        unavailable: string[];
+    };
+}
+
+function sideOf(input: { questions?: QuestionSummary; lines: readonly LineResult[]; truth: Tally }): Side {
+    const asked = input.questions?.asked ?? [];
+    return {
+        questions: input.questions?.total ?? 0,
+        speakerQuestions: asked.filter((question) => question.about === "speaker").length,
+        dispositions: countBy(input.lines, (line) => line.disposition),
+        truth: truthPart(input.truth),
+    };
+}
+
+function addCounts(into: Record<string, number>, from: Readonly<Record<string, number>>): void {
+    for (const [key, value] of Object.entries(from)) {
+        into[key] = (into[key] ?? 0) + value;
+    }
+}
+
+function emptySide(): Side {
+    return { questions: 0, speakerQuestions: 0, dispositions: {}, truth: truthPart(emptyTally()) };
+}
+
+function addSide(into: Side, from: Side): void {
+    into.questions += from.questions;
+    into.speakerQuestions += from.speakerQuestions;
+    addCounts(into.dispositions, from.dispositions);
+    for (const key of Object.keys(into.truth) as Array<keyof Truth>) {
+        into.truth[key] += from.truth[key];
+    }
+}
+
+/** `key a -> b` per key of either side, keys sorted; a missing before side prints `?`. */
+function delta(before: Readonly<Record<string, number>> | undefined, after: Readonly<Record<string, number>>): string {
+    const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after)])].sort();
+    return keys.map((key) => `${key} ${before ? (before[key] ?? 0) : "?"} -> ${after[key] ?? 0}`).join(", ");
+}
+
+function counts(row: Readonly<Record<string, number>>): string {
+    const keys = Object.keys(row).sort();
+    return keys.length ? keys.map((key) => `${key} ${row[key]}`).join(", ") : "none";
+}
+
+function printSides(input: {
+    before?: Side;
+    after: Side;
+    afterByRules: Readonly<Record<string, number>>;
+    changed: string;
+}): void {
+    const { before, after } = input;
+    out.log.info(
+        `  open questions ${before?.questions ?? "?"} -> ${after.questions}, about speaker ` +
+            `${before?.speakerQuestions ?? "?"} -> ${after.speakerQuestions}`
+    );
+    out.log.info(`  open after the finish by rules: ${counts(input.afterByRules)}`);
+    out.log.info(`  lines by disposition: ${delta(before?.dispositions, after.dispositions)}`);
+    out.log.info(`  truth: ${delta(before?.truth, after.truth)}`);
+    out.log.info(`  changed person-confirmed lines: ${input.changed}`);
+}
+
+/** Before -> after of an `--record as-is` label: is a finish safe on the meetings as they are? */
+function rehearsal(): void {
+    const source = sourceStore();
+    const canonical = canonicalNames(source.root);
+    const truth = ledger();
+    const label = required("labels");
+    const dir = benchPath("finish", label);
+    const meetings: Record<string, MeetingRehearsal> = {};
+    const total = {
+        meetings: 0,
+        invalid: 0,
+        analysis: 0,
+        wallSeconds: 0,
+        before: emptySide(),
+        after: emptySide(),
+        changed: 0,
+    };
+    const totalByRules: Record<string, number> = {};
+    for (const file of readdirSync(dir)
+        .filter((name) => name.endsWith(".json") && name !== "run.json")
+        .sort()) {
+        const run = readJson<MeetingRun>(join(dir, file));
+        const lines = truthOf(truth, run.meeting);
+        const record = source.read(run.meeting);
+        const roster = [...(record?.participants.map((p) => p.name) ?? []), ...new Set(lines.values())];
+        const tally = (rows: readonly LineResult[]) => scoreMeeting({ lines: rows, truth: lines, roster, canonical });
+        const analysis = analysisMisses(run.reasonTexts ?? []);
+        const invalid = invalidity({ failed: run.failed, analysis, observedBefore: run.before !== undefined });
+        const before = run.before
+            ? sideOf({ questions: run.before.questions, lines: run.before.lines, truth: tally(run.before.lines) })
+            : undefined;
+        const after = sideOf({ questions: run.questions, lines: run.lines, truth: tally(run.lines) });
+        const afterByRules = countBy(run.questions?.asked ?? [], rulesKey);
+        const changed = run.before ? changedLines({ before: run.before.lines, after: run.lines }) : [];
+        const recording = run.recording;
+        const row: MeetingRehearsal = {
+            status: run.failed ?? run.status,
+            wallSeconds: Math.round(run.wallMs / 1000),
+            analysis,
+            ...(invalid ? { invalid } : {}),
+            before,
+            after,
+            afterByRules,
+            changed,
+            library: { samples: run.librarySamples, dropped: run.droppedSamples, mode: run.library },
+            recording: recording
+                ? {
+                      detector: recording.detector,
+                      sampler: recording.sampler,
+                      profiles: recording.profiles,
+                      groupVoices: recording.groupVoices,
+                      unavailable: [...new Set(recording.unavailable)],
+                  }
+                : undefined,
+        };
+        meetings[run.meeting] = row;
+        total.meetings += 1;
+        total.invalid += invalid ? 1 : 0;
+        total.analysis += analysis;
+        total.wallSeconds += row.wallSeconds;
+        total.changed += changed.length;
+        addSide(total.before, before ?? emptySide());
+        addSide(total.after, after);
+        addCounts(totalByRules, afterByRules);
+        out.log.info(
+            `${label} ${run.meeting}: status ${row.status}, ${row.wallSeconds} s, analysis unavailable ${analysis}, ` +
+                `library ${row.library.mode} (${row.library.samples} samples, ${row.library.dropped} dropped)`
+        );
+        if (invalid) {
+            out.log.info(`  INVALID: ${invalid}`);
+        }
+
+        printSides({
+            before,
+            after,
+            afterByRules,
+            changed: changed.length ? `${changed.length} (lines ${changed.join(", ")})` : "0",
+        });
+        out.log.info(
+            `  recording ${
+                row.recording
+                    ? SafeJSON.stringify({
+                          detector: row.recording.detector,
+                          sampler: row.recording.sampler,
+                          profiles: row.recording.profiles,
+                          groupVoices: row.recording.groupVoices,
+                          unavailable: row.recording.unavailable,
+                      })
+                    : "not reported"
+            }`
+        );
+    }
+
+    out.log.info(
+        `${label} total: ${total.meetings} meetings, ${total.invalid} invalid, analysis unavailable ${total.analysis}, ` +
+            `${total.wallSeconds} s`
+    );
+    if (total.invalid) {
+        out.log.info(`  INVALID: ${total.invalid} of ${total.meetings} meetings`);
+    }
+
+    printSides({
+        before: total.before,
+        after: total.after,
+        afterByRules: totalByRules,
+        changed: String(total.changed),
+    });
+    if (args.out) {
+        writeJson(resolve(args.out), {
+            scoredAt: new Date().toISOString(),
+            commit: commit(),
+            label,
+            meetings,
+            total: { ...total, afterByRules: totalByRules },
+        });
+    }
+
+    if (total.invalid) {
+        process.exitCode = 1;
+    }
+}
+
 switch (command) {
     case "run":
         await run();
@@ -618,6 +903,9 @@ switch (command) {
     case "score":
         score();
         break;
+    case "rehearsal":
+        rehearsal();
+        break;
     default:
-        throw new Error("usage: finish.ts run|score (see the header of this file)");
+        throw new Error("usage: finish.ts run|one|score|rehearsal (see the header of this file)");
 }
