@@ -727,8 +727,8 @@ struct WidgetPeekView: View {
                     // Room for the close button, which sits over this corner outside the header button.
                     Color.clear.frame(width: 18, height: 1)
                 }
-                Text(title).font(.system(size: 13, weight: .semibold))
-                    .lineLimit(3).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                WidgetFoldedText(text: Text(title), lines: 3, identifier: "widget.peek.title")
+                    .font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.leading)
                 if let origin = item.message?.origin {
                     Text(origin).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 } else if !isReminder, let session = model.session(forKey: item.key) {
