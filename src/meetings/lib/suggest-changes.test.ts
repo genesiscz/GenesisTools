@@ -483,7 +483,7 @@ test("trial selections are ephemeral, sealed to the source and reject missing ac
     const before = store.read(record.id);
     const comparison = substitute(modes.automatic, { operation: "diarize", adapter: "global" });
     expect(comparison.parts.speech).toBe("global");
-    expect(modes.automatic.parts.speech).toBe("recording");
+    expect(modes.automatic.parts.speech).toBe("global");
     expect(modes.automatic.parts.learn).toBe("verified");
     expect(modes["three-pass"].parts.learn).toBe("verified");
     expect(modes.legacy.parts.learn).toBe("current");

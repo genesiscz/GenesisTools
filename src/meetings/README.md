@@ -253,12 +253,14 @@ The benchmark-only diarizers `sherpa`, `sherpa-wespeaker`, `constrained`, `frame
 were removed after the global grouping beat them on the same tests
 ([the decision](../../docs/adr/0074-meetings-global-grouping.md)).
 
-The [global diarizer](lib/engine/diarization/GlobalVoices.ts) (`global`) uses the segmentation grid of
-`recording` and groups every local voice of the recording at once. Each window names its voices anew.
+The [global diarizer](lib/engine/diarization/GlobalVoices.ts) (`global`) cuts the recording into 10 s
+segmentation windows and groups every local voice of the recording at once. Each window names its voices anew.
 A spectral rule on the CAM++ vectors finds the number of voices, and a second pass places short
 speech and keeps two voices of one window apart. The people seated at a channel plus one cap the
-number of voices and never force it. No mode binds it yet. Measure it with
-`bun scripts/benchmarks/meetings/diar/run.ts diarize --diarizer global` and `score`.
+number of voices and never force it. A channel with no burst long enough for a vector is one voice.
+The `automatic` and `three-pass` modes bind it. Measure it with
+`bun scripts/benchmarks/meetings/diar/run.ts diarize --diarizer global` and `score`, and the names a whole
+finish gives with `bun scripts/benchmarks/meetings/diar/finish.ts`.
 
 Use [comparePlacements](../../scripts/benchmarks/meetings/turn-reference.ts) to check stability
 under both changes. Supply the same clock, the common byte-identical physical span and the same
