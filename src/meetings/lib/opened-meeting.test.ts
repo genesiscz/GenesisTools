@@ -1359,6 +1359,17 @@ describe("the record's own copy of its source", () => {
             const opened = OpenedMeeting.of(fixture.store, fixture.record, isolated);
             expect((await opened.meeting()).title).toBe("Planning");
             expect(await opened.sourceWords()).toEqual([]);
+            const { openScreenRecord } = await import("./screen-leads");
+            const { frameIndexPath } = await import("./frame-index");
+            writeFileSync(frameIndexPath(fixture.store.folder(fixture.record.id)), "");
+            const reload = spyOn(CallTimeline, "forRecord").mockRejectedValue(new Error("reopened the provider"));
+            try {
+                const read = await openScreenRecord(fixture.store, fixture.record, { opened, savedOnly: true });
+                expect(read?.zeroMs).toBe((await opened.timeline()).zeroMs);
+                expect(reload).not.toHaveBeenCalled();
+            } finally {
+                reload.mockRestore();
+            }
         }
     });
 
