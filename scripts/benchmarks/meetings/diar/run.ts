@@ -169,12 +169,10 @@ async function diarizeOne(): Promise<void> {
               }))
             : [];
     const failed = "turns" in result ? undefined : `${result.kind}: ${String(result.reason)}`;
-    const usage = process.resourceUsage();
     const record: ItemRun = {
         item: item.id,
         diarizer: id,
         wallMs: Math.round(detected - started),
-        cpuMs: Math.round((usage.userCPUTime + usage.systemCPUTime) / 1000),
         audioSec: sampleCount / RATE,
         decodeMs: Math.round(decoded - started),
         detectMs: Math.round(detected - decoded),
@@ -188,7 +186,7 @@ async function diarizeOne(): Promise<void> {
     );
 }
 
-/** Every item through `diarize-one`, `--jobs` at a time. The parent adds each child's peak memory. */
+/** Every item through `diarize-one`, `--jobs` at a time. The parent adds each child's CPU time and peak memory. */
 async function diarize(): Promise<void> {
     const corpus = corpusOf(args.corpus);
     const id = diarizerId();
@@ -224,8 +222,8 @@ async function diarize(): Promise<void> {
             );
             const code = await proc.exited;
             const file = join(dir, `${item.id}.json`);
-            // The kernel's peak resident set of the child and the processes it waited for, in bytes on macOS.
-            const peak = proc.resourceUsage()?.maxRSS;
+            // The kernel counts the child and the processes it waited for (the sandboxed native worker).
+            const usage = proc.resourceUsage();
             if (code !== 0 || !existsSync(file)) {
                 const record: ItemRun = {
                     item: item.id,
@@ -242,8 +240,12 @@ async function diarize(): Promise<void> {
                 continue;
             }
 
-            if (peak) {
-                writeJson(file, { ...readJson<ItemRun>(file), peakRssMiB: Math.round(peak / 2 ** 20) });
+            if (usage) {
+                writeJson(file, {
+                    ...readJson<ItemRun>(file),
+                    cpuMs: Math.round(Number(usage.cpuTime.total) / 1000),
+                    peakRssMiB: Math.round(usage.maxRSS / 2 ** 20),
+                });
             }
         }
     };
