@@ -6,10 +6,10 @@
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts score --bench <BENCH>
  *       --labels <a,b> [--out <report.json>]
  *
- * `run` stages one replay per meeting in `<scratch>/meeting-replay-<label>-<n>`: a new store that holds a blind copy of
- * the record (no items, no label mappings, no assignments, no context or history; the seats, the participants, the
- * attendance and the measured channels stay, because a finish has them in production), the record's audio, source
- * copy, screen and energy caches as APFS clones, the people book, the config and the voice library. `--library cold`
+ * `run` stages one replay per meeting in `<scratch>/meeting-replay-<label>-<n>`: an APFS clone of the store in which the
+ * scored meeting holds a blind copy of its record (no items, no label mappings, no assignments, no context or history;
+ * the seats, the participants, the attendance and the measured channels stay, because a finish has them in production)
+ * and only its audio, source copy, screen and energy caches (no journal, questions or clips). `--library cold`
  * (the default) removes every sample of the scored recording (same meeting, same root meeting or same audio digest).
  * One child per meeting runs the real `runFinishIntent` with `substitute(modes.automatic, diarize: <arm>)` and writes
  * the shown name and disposition of every transcript line to BENCH/finish/<label>/<meeting>.json.
@@ -232,10 +232,14 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
         cloneInto(join(sourceRoot, "..", "packages", "store", "node_modules", pkg), join(runtime, pkg));
     }
 
-    for (const file of ["config.json", "people.json"]) {
-        if (existsSync(join(sourceRoot, file))) {
-            cloneInto(join(sourceRoot, file), join(root, file));
-        }
+    // The rest of the store as it is: the verified library proves a sample against the journal of the meeting it
+    // came from. The scored meeting and the library are written below.
+    const others = readdirSync(sourceRoot)
+        .filter((name) => !name.startsWith(".") && name !== meeting && name !== "voice-library")
+        .map((name) => join(sourceRoot, name));
+    const copied = Bun.spawnSync(["cp", "-cRp", ...others, `${root}/`], { stderr: "pipe" });
+    if (copied.exitCode !== 0) {
+        throw new Error(`cp -cRp of the store: ${copied.stderr.toString().trim()}`);
     }
 
     for (const file of MEETING_FILES) {
