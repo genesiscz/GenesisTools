@@ -62,6 +62,7 @@ export async function rawEvidence(opened: OpenedMeeting, options: RawEvidenceOpt
             meeting,
             evidence: found,
             presence,
+            channelLayout: energy.calibration?.layout,
             energyMicShare: energy.share,
             callSilent: await opened.silentCallSpans(),
             points: await opened.summaryPoints(),
@@ -78,7 +79,7 @@ export async function rawEvidence(opened: OpenedMeeting, options: RawEvidenceOpt
                     device: {
                         record: current,
                         atSec: line.fromSec,
-                        micShare: Math.max(line.energyMicShare ?? 0, line.channel.micShare ?? 0),
+                        micShare: line.energyMicShare ?? line.channel.micShare ?? 0,
                         liveName: line.liveName,
                     },
                     voice: options.voice,

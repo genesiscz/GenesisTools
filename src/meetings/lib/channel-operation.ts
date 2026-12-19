@@ -3,6 +3,7 @@ import { seatsFingerprint, wholeMeetingRoomPeople } from "@genesiscz/utils/meeti
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { type ByChannelOptions, byChannelOptionsSchema, type ChannelLine, planByChannel } from "./by-channel";
 import { callerActor, DecisionJournal } from "./decision-journal";
+import { echoChangesSide } from "./energy";
 import { OpenedMeeting } from "./opened-meeting";
 import { rawMeeting } from "./raw";
 import { speakersFor } from "./speaker-eligibility";
@@ -52,6 +53,7 @@ export async function channelEvidence(opened: OpenedMeeting, window?: { fromSec:
         record: opened.record,
         meeting,
         evidence,
+        channelLayout: energy.calibration?.layout,
         energyMicShare: energy.share,
         points: [],
         people: config.projects[opened.record.project ?? ""]?.match?.people,
@@ -60,9 +62,8 @@ export async function channelEvidence(opened: OpenedMeeting, window?: { fromSec:
 }
 
 /**
- * The lines a channel plan reads, with the microphone share the evidence table shows (the calibrated energy share,
- * else the tagged segments') at full precision: `rawMeeting` rounds it for display, and a rounded 0.2004 would pass a
- * 0.2 threshold the measured share fails.
+ * Pass the measured share at full precision. Capture tags cannot authorize a channel assignment.
+ * When echo removal changes sides, the channel alone cannot settle the speaker.
  */
 export async function channelLines(opened: OpenedMeeting): Promise<ChannelLine[]> {
     const [meeting, evidence, energy] = await Promise.all([opened.meeting(), opened.evidence(), opened.energy()]);
@@ -73,7 +74,9 @@ export async function channelLines(opened: OpenedMeeting): Promise<ChannelLine[]
             toSec: line.endSec,
             label: line.label,
             text: line.text,
-            channel: { micShare: line.energyMic ?? line.energyMicRaw ?? line.micShare ?? null },
+            channel: {
+                micShare: echoChangesSide(line) ? null : (line.energyMicRaw ?? line.energyMic ?? null),
+            },
         })
     );
 }

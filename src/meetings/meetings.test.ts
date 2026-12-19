@@ -8538,7 +8538,7 @@ test("compact evidence bounds 509 line prefixes and prints microphone percent or
     expect(Buffer.byteLength(compact)).toBeLessThan(50_000);
 });
 
-test("raw microphone share uses calibrated line windows before segment overlap", () => {
+test("raw microphone share separates measured audio from overlapping segment tags", () => {
     const current = {
         ...meeting,
         transcript: [0, 5, 10, 15, 20].map((start) => line("Voice", start, "A fixture line.")),
@@ -8549,10 +8549,12 @@ test("raw microphone share uses calibrated line windows before segment overlap",
         points: [],
         evidence: { speaking: [], files: [], segments: [{ channel: "mic", startSec: 0, endSec: 15 }] },
         energyMicShare: Object.assign((from: number, to: number) => (from === 0 && to === 5 ? 0 : undefined), {
-            raw: (from: number) => (from === 5 ? 0.12 : from === 15 ? 0.87 : undefined),
+            raw: (from: number) => (from === 0 ? 0.97 : from === 5 ? 0.12 : from === 15 ? 0.87 : undefined),
         }),
     });
-    expect(raw.lines.map((entry) => entry.channel.micShare)).toEqual([0, 0.12, 1, 0.87, null]);
+    expect(raw.lines.map((entry) => entry.channel.micShare)).toEqual([0.97, 0.12, null, 0.87, null]);
+    expect(raw.lines[0]?.energyMicShare).toBe(0);
+    expect(raw.lines[2]?.channel.segmentMicShare).toBe(1);
 });
 
 test("local speech tolerates two word edits inside the clock window and keeps unrelated speech", () => {
