@@ -1,8 +1,15 @@
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 import { EMBEDDING_MODEL, SEGMENTATION_MODEL } from "@genesiscz/utils/ai/local/runtimes/sherpa/models";
 import { toFloat32AudioTrack } from "@genesiscz/utils/audio/converter";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
+import {
+    type ChannelCalibration,
+    type ChannelLayout,
+    calibrateRange,
+    readCachedChannelEnergy,
+} from "@genesiscz/utils/meetings/energy";
 import type { SourceAudioPiece } from "@genesiscz/utils/meetings/record";
 import { type MeetingSeats, roomSeatNames } from "@genesiscz/utils/meetings/seats";
 import { voiceLineKeys } from "@genesiscz/utils/meetings/voice-library";
@@ -32,9 +39,26 @@ export function voiceBounds(seats: MeetingSeats | undefined, seat: Seat): VoiceB
     return people ? { maxVoices: people + 1 } : undefined;
 }
 
+/** The source's declared channel order, when one-sided microphone tags and no call tag measure it. Such an order
+ * supports an anonymous listening lead only: the caller marks the audio unverified. */
+export function declaredOrder(
+    calibration: Pick<ChannelCalibration, "segments" | "micMedian"> | undefined,
+    declared: Exclude<ChannelLayout, "unknown"> | undefined
+): Exclude<ChannelLayout, "unknown"> | undefined {
+    const left = calibration?.micMedian;
+    return declared &&
+        calibration &&
+        calibration.segments.mic >= 20 &&
+        !calibration.segments.system &&
+        left !== undefined &&
+        (declared === "left-mic" ? left >= 0.9 : left <= 0.1)
+        ? declared
+        : undefined;
+}
+
 /** Machine-only measurements. No paths, transcript text, voices or sample vectors in the report. */
 export interface RecordingReport {
-    layout?: import("@genesiscz/utils/meetings/energy").ChannelLayout;
+    layout?: ChannelLayout;
     detector: string;
     sampler: string;
     profiles?: {
@@ -159,6 +183,19 @@ export class RecordingInputs {
         };
     }
 
+    /** The calibration of one stretch of the recording, read from the cached energy and the recorder's tags. */
+    private async stretchCalibration(fromSec: number, toSec: number): Promise<ChannelCalibration | undefined> {
+        const { opened } = this.request;
+        const evidence = await opened.sourceEvidence();
+        const energy =
+            evidence?.audioPath &&
+            readCachedChannelEnergy(
+                join(opened.store.folder(opened.record.id), "evidence", "energy.bin"),
+                evidence.audioPath
+            );
+        return energy && evidence ? calibrateRange(energy, evidence.segments, { fromSec, toSec }) : undefined;
+    }
+
     private countLine(reason: string, lines = 1) {
         const { lines: counts } = this.report.sampling;
         counts[reason] = (counts[reason] ?? 0) + lines;
@@ -193,13 +230,10 @@ export class RecordingInputs {
         let layout = calibration?.layout ?? inputs.record.evidence?.channels?.layout;
         const verified = layout !== undefined && layout !== "unknown";
         this.report.layout = layout;
-        if (!verified && calibration && calibration.segments.mic >= 20 && !calibration.segments.system) {
+        const declared = (await opened.linked()).source.sourceLayout;
+        if (!verified) {
             // The source order can support an anonymous listening lead only.
-            const declared = (await opened.linked()).source.sourceLayout;
-            const left = calibration.micMedian;
-            if (declared && left !== undefined && (declared === "left-mic" ? left >= 0.9 : left <= 0.1)) {
-                layout = declared;
-            }
+            layout = declaredOrder(calibration, declared) ?? layout;
         }
         const lineKeys = voiceLineKeys(inputs.meeting);
         const measured = new Map(inputs.measuredLines.map((row) => [row.index, row]));
@@ -208,7 +242,14 @@ export class RecordingInputs {
         for (const [index, piece] of pieces.entries()) {
             signal?.throwIfAborted();
             const until = (pieces[index + 1]?.offsetMs ?? Infinity) / 1000;
-            if (!piece.layout || piece.layout === "unknown") {
+            let pieceLayout = piece.layout;
+            let pieceVerified = audio.pieces ? true : verified;
+            if ((!pieceLayout || pieceLayout === "unknown") && audio.pieces) {
+                // A joined piece without its own order passes the whole recording's check on its own stretch.
+                pieceLayout = declaredOrder(await this.stretchCalibration(piece.offsetMs / 1000, until), declared);
+                pieceVerified = false;
+            }
+            if (!pieceLayout || pieceLayout === "unknown") {
                 unavailable.push("unknown physical channel layout");
                 this.countLine(
                     "no-layout",
@@ -216,7 +257,7 @@ export class RecordingInputs {
                 );
                 continue;
             }
-            const bound = { ...piece, until, verified: audio.pieces ? true : verified };
+            const bound = { ...piece, until, verified: pieceVerified };
             let stage = "probe";
             try {
                 const probe = await probeAudio(piece.path, { signal });
@@ -232,7 +273,7 @@ export class RecordingInputs {
                 const opposite = new Map<number, NonNullable<Hearing["opposite"]>>();
                 const start = this.report.hearings.length;
                 for (const seat of ["mic", "call"] as const) {
-                    const channel = channelForSeat({ seat, layout: piece.layout });
+                    const channel = channelForSeat({ seat, layout: pieceLayout });
                     if (channel !== undefined) {
                         stage = seat;
                         await this.measureChannel(bound, seat, channel, opposite);
@@ -252,7 +293,7 @@ export class RecordingInputs {
                     const key = lineKeys[row.index],
                         line = measured.get(row.index);
                     const channel = line && channelFor(line);
-                    const physical = channelForSeat({ seat: row.side, layout: piece.layout });
+                    const physical = channelForSeat({ seat: row.side, layout: pieceLayout });
                     const refused =
                         physical === undefined
                             ? "no-physical-channel"

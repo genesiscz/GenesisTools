@@ -27,7 +27,7 @@ import {
     voiceWorkerCount,
 } from "./config";
 import { collectEcho, correlateEcho, echoForRange, readEchoCache } from "./echo";
-import { calibrateChannels, channelEnergy, micShare } from "./energy";
+import { calibrateChannels, calibrateRange, channelEnergy, micShare } from "./energy";
 import { aliasRenames, participantNamer, sameParticipant, unifyParticipants } from "./participant-names";
 import { DEFAULT_POLISHED_PHRASES, POLISHED_PHRASES_BY_LANGUAGE } from "./polished";
 import {
@@ -1431,6 +1431,20 @@ describe("calibrateChannels", () => {
 
         return { left, right };
     };
+
+    test("one stretch is calibrated on its own blocks and the tags inside it, in its own time", () => {
+        // The first 60 s hold only the microphone tags: one-sided, no call tag to compare with.
+        expect(calibrateRange(energyOf("left"), segments, { fromSec: 0, toSec: 60 })).toMatchObject({
+            layout: "unknown",
+            micMedian: 0.99,
+            segments: { mic: 30, system: 0 },
+        });
+        expect(calibrateRange(energyOf("left"), segments, { fromSec: 0, toSec: Infinity }).layout).toBe("left-mic");
+        expect(calibrateRange(energyOf("left"), segments, { fromSec: 60, toSec: 120 }).segments).toEqual({
+            mic: 0,
+            system: 30,
+        });
+    });
 
     test("the side the tagged microphone segments are loud on is the microphone", () => {
         expect(calibrateChannels(energyOf("left"), segments).layout).toBe("left-mic");

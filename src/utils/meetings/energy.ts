@@ -320,6 +320,29 @@ export function calibrateChannels(
     };
 }
 
+/** The calibration of one stretch of a recording (a piece of a joined recording): its own energy blocks and the tags
+ * that lie inside it, in the stretch's own time. */
+export function calibrateRange(
+    energy: ChannelEnergy,
+    segments: TaggedSpan[],
+    range: { fromSec: number; toSec: number },
+    options: ChannelCalibrationOptions = {}
+): ChannelCalibration {
+    const from = Math.max(0, Math.floor(range.fromSec * ENERGY_BLOCKS_PER_SEC));
+    const to = Math.min(energy.left.length, energy.right.length, Math.ceil(range.toSec * ENERGY_BLOCKS_PER_SEC));
+    const inside = segments
+        .filter((span) => span.startSec >= range.fromSec && span.endSec <= range.toSec)
+        .map((span) => ({ ...span, startSec: span.startSec - range.fromSec, endSec: span.endSec - range.fromSec }));
+    return calibrateChannels(
+        {
+            left: energy.left.subarray(from, Math.max(from, to)),
+            right: energy.right.subarray(from, Math.max(from, to)),
+        },
+        inside,
+        options
+    );
+}
+
 /** The microphone channel's share of the energy over a range, by the calibrated layout; undefined when unknown or quiet. */
 export function micShare(
     energy: ChannelEnergy,

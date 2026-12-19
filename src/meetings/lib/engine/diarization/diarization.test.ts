@@ -288,6 +288,19 @@ describe("all voices of one recording grouped at once", () => {
         expect(voiceBounds({ room: [], remote: [] }, "mic")).toBeUndefined();
         expect(voiceBounds(undefined, "call")).toBeUndefined();
     });
+
+    test("a stretch without its own channel order takes the declared one only under one-sided microphone tags", async () => {
+        const { declaredOrder } = await import("../input/RecordingInputs");
+        const oneSided = { micMedian: 0.999, segments: { mic: 24, system: 0 } };
+        expect(declaredOrder(oneSided, "left-mic")).toBe("left-mic");
+        expect(declaredOrder(oneSided, "right-mic")).toBeUndefined();
+        expect(declaredOrder({ micMedian: 0.02, segments: { mic: 24, system: 0 } }, "right-mic")).toBe("right-mic");
+        expect(declaredOrder({ ...oneSided, segments: { mic: 19, system: 0 } }, "left-mic")).toBeUndefined();
+        expect(declaredOrder({ ...oneSided, segments: { mic: 24, system: 3 } }, "left-mic")).toBeUndefined();
+        expect(declaredOrder({ micMedian: 0.8, segments: { mic: 24, system: 0 } }, "left-mic")).toBeUndefined();
+        expect(declaredOrder(oneSided, undefined)).toBeUndefined();
+        expect(declaredOrder(undefined, "left-mic")).toBeUndefined();
+    });
 });
 
 test("the global binding needs the pinned model and never reports a missing installation as silence", async () => {
