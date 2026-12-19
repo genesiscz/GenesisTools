@@ -59,7 +59,7 @@ interface Quote {
 
 export type AutomaticClaim =
     | (Quote & { kind: "summary" | "decision" | "suggestion" | "uncertainty" })
-    | (Quote & { kind: "action"; owner: string | null; due: string | null })
+    | (Quote & { kind: "action"; owner: string | null; due: string | null; proposedMeeting?: true })
     | (Quote & { kind: "glossary"; term: string; meaning: string | null; itemId: string })
     | {
           kind: "question";

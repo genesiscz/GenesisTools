@@ -45,6 +45,31 @@ function statements(text: string) {
     return text.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|Prof|Ing|Mgr|PhDr|MUDr|Bc|Jr|Sr)\.)(?<!\s\p{Lu}\.)\s+/u);
 }
 
+// An invitation has a time, but no acceptance or inferred calendar date.
+const MEETING_OFFER =
+    /^(?:(?:let us|let['’]s) meet (?:on )?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) at |(?:(?:dívejte|dobře|takže|tak),\s*)?(?:já )?(?:dávám|navrhuji|navrhuju) (?:pondělí|úterý|středu|čtvrtek|pátek|sobotu|neděli)(?: \d{1,2}\. ?\d{1,2}\.)? v )(?:[01]?\d|2[0-3]):[0-5]\d[.!]?$/iu;
+
+/** The first speaker promises to send a link. The following condition belongs
+ * to what its recipient may do with it. Never shorten a conditional promise. */
+function deliveryBeforeOption(text: string) {
+    if (
+        RETRACTED.test(text) ||
+        WITHDRAWAL.test(text) ||
+        UNCLEAR_TEXT.test(text) ||
+        /[„“”"«»…?]|(?:nepošlu|nepošleme|neposílej|jen když|(?:pouze|jen) pokud|ale jen|nakonec ne)/iu.test(text)
+    ) {
+        return;
+    }
+    const candidates = statements(text).flatMap((sentence) => {
+        const match =
+            /^(já (?:vám|ti) pošlu (?:odkaz|link|soubor|dokument|formulář)(?: na (?:[\p{L}\d-]+ ){0,5}[\p{L}\d-]+)?) a pokud [^,.!?]+(?:, že [^,.!?]+)?, (?:tak )?(?:[\p{L}]+ ){0,2}(?:můžete|můžeš) .+[.!]$/iu.exec(
+                sentence
+            );
+        return match && !HEDGED.test(match[1]!) ? [match[1]!] : [];
+    });
+    return candidates.length === 1 ? candidates[0] : undefined;
+}
+
 function firstPersonPromise(text: string): string | undefined {
     if (
         /[„“”"«»…]|\.{2}|[—–]|(?<!\p{L})(?:ne|nie|raději ne|ale|jenže|ledaže|pokiaľ)(?!\p{L})/iu.test(text) ||
@@ -72,6 +97,9 @@ function firstPersonPromise(text: string): string | undefined {
 export function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     const { text: quote, citation } = passage;
     const text = quote.trim();
+    if (MEETING_OFFER.test(text)) {
+        return [{ kind: "action", quote: text, citation, owner: null, due: null, proposedMeeting: true }];
+    }
     const decision = DECISION.test(text);
     const individual = I_WILL.test(text);
     const action = ((individual || WE_WILL.test(text)) && !FUTURE_STATE.test(text)) || ACTION_AGREEMENT.test(text);
@@ -80,6 +108,13 @@ export function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     const statement = statements(text)[0]!;
     const withdrawn = WITHDRAWAL.test(text) || SUBSEQUENT_NEGATION.test(text);
     const evidence = { quote, citation };
+    const delivery =
+        !action && !decision && !suggestion && !withdrawn && !NO_DECISION.test(text)
+            ? deliveryBeforeOption(text)
+            : undefined;
+    if (delivery) {
+        return [{ kind: "action", quote: delivery, citation, owner: passage.owner, due: null }];
+    }
     if (
         NO_DECISION.test(text) ||
         (withdrawn && (nearCommitment || needsCommitmentReview(text))) ||
@@ -120,6 +155,7 @@ const embeddedCommitment =
 /** Calendar words and discussion topics still affect ranking. They are not promises. */
 export function needsCommitmentReview(text: string) {
     return (
+        MEETING_OFFER.test(text.trim()) ||
         embeddedCommitment.test(text) ||
         statements(text.trim()).some(
             (s) => DECISION.test(s) || I_WILL.test(s) || WE_WILL.test(s) || ACTION_AGREEMENT.test(s)
