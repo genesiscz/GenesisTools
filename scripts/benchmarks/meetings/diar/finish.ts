@@ -60,6 +60,7 @@ import { canonicalNames, SEVERAL, SOMEONE_ELSE } from "./ledger";
 import { requireScratchHome } from "./own";
 import {
     type AskedQuestion,
+    alignToSource,
     analysisMisses,
     askedOf,
     changedLines,
@@ -111,7 +112,10 @@ interface QuestionSummary {
 
 interface Observation {
     readonly questions: QuestionSummary;
+    /** One row per raw transcript line (the ledger's index), read from the corrected line that shows it. */
     readonly lines: readonly LineResult[];
+    /** Raw lines no corrected line could be aligned to; they show the provider's label. Absent in older runs. */
+    readonly unaligned?: number;
 }
 
 interface MeetingRun {
@@ -133,6 +137,7 @@ interface MeetingRun {
     /** Open questions after the finish. */
     readonly questions?: QuestionSummary;
     readonly lines: readonly LineResult[];
+    readonly unaligned?: number;
     readonly failed?: string;
 }
 
@@ -475,19 +480,36 @@ async function observe(store: MeetingStore, meeting: string): Promise<Observatio
     const observed = await observeCall({ store, record, linked });
     // A line the engine leaves alone shows the provider's label.
     const transcript = (await OpenedMeeting.of(store, record, linked).meeting()).transcript;
-    assert.equal(transcript.length, observed.lines.length);
-    const lines = observed.lines.map(
-        (line, index): LineResult => ({
+    if (recordMode() === "blind") {
+        assert.equal(transcript.length, observed.lines.length);
+    }
+
+    const aligned = alignToSource({ raw: transcript, observed: observed.lines });
+    const lines = transcript.map((raw, index): LineResult => {
+        const at = aligned[index];
+        const line = at === undefined ? undefined : observed.lines[at];
+        if (!line) {
+            return {
+                line: index,
+                from: raw.startSec ?? null,
+                to: raw.endSec ?? null,
+                name: null,
+                disposition: "source",
+                shown: raw.speaker,
+            };
+        }
+
+        return {
             line: index,
             from: line.from ?? null,
             to: line.to ?? null,
             name: line.name,
             disposition: line.disposition,
             authority: line.authority,
-            shown: line.name ?? (line.disposition === "source" ? (transcript[index]?.speaker ?? null) : null),
-        })
-    );
-    return { questions, lines };
+            shown: line.name ?? (line.disposition === "source" ? raw.speaker : null),
+        };
+    });
+    return { questions, lines, unaligned: aligned.filter((at) => at === undefined).length };
 }
 
 /** One meeting in its replay home: the real finish with the arm's diarizer, then the shown name of every line. */
@@ -530,6 +552,7 @@ async function one(): Promise<void> {
         before,
         questions: after.questions,
         lines: after.lines,
+        unaligned: after.unaligned,
     };
     writeJson(benchPath("finish", args.label ?? id, `${meeting}.json`), run);
 }
@@ -832,12 +855,16 @@ function rehearsal(): void {
         total.analysis += analysis;
         total.wallSeconds += row.wallSeconds;
         total.changed += changed.length;
-        addSide(total.before, before ?? emptySide());
-        addSide(total.after, after);
-        addCounts(totalByRules, afterByRules);
+        if (!invalid && before) {
+            addSide(total.before, before);
+            addSide(total.after, after);
+            addCounts(totalByRules, afterByRules);
+        }
+
         out.log.info(
             `${label} ${run.meeting}: status ${row.status}, ${row.wallSeconds} s, analysis unavailable ${analysis}, ` +
-                `library ${row.library.mode} (${row.library.samples} samples, ${row.library.dropped} dropped)`
+                `library ${row.library.mode} (${row.library.samples} samples, ${row.library.dropped} dropped), ` +
+                `unaligned lines ${run.before?.unaligned ?? "?"} -> ${run.unaligned ?? "?"}`
         );
         if (invalid) {
             out.log.info(`  INVALID: ${invalid}`);
@@ -865,8 +892,8 @@ function rehearsal(): void {
     }
 
     out.log.info(
-        `${label} total: ${total.meetings} meetings, ${total.invalid} invalid, analysis unavailable ${total.analysis}, ` +
-            `${total.wallSeconds} s`
+        `${label} total: ${total.meetings} meetings, ${total.invalid} invalid (left out of the sums below), ` +
+            `analysis unavailable ${total.analysis}, ${total.wallSeconds} s`
     );
     if (total.invalid) {
         out.log.info(`  INVALID: ${total.invalid} of ${total.meetings} meetings`);

@@ -1,7 +1,15 @@
 import { describe, expect, it } from "bun:test";
 import { maxAssignment, scoreDer } from "./der";
 import { scoreLines } from "./lines";
-import { analysisMisses, changedLines, invalidity, type LineResult, personConfirmed, rulesKey } from "./rehearsal";
+import {
+    alignToSource,
+    analysisMisses,
+    changedLines,
+    invalidity,
+    type LineResult,
+    personConfirmed,
+    rulesKey,
+} from "./rehearsal";
 import { formatRttm, parseRttm } from "./rttm";
 import type { DerOptions, SpeakerTurn } from "./types";
 
@@ -189,6 +197,17 @@ describe("rehearsal rules", () => {
         expect(invalidity({ failed: "child exited 1", analysis: 0, observedBefore: false })).toContain("failed");
         expect(invalidity({ analysis: 0, observedBefore: false })).toContain("--record as-is");
         expect(invalidity({ analysis: 0, observedBefore: true })).toBeUndefined();
+    });
+
+    it("aligns corrected lines back to raw lines when a correction merged two and an answer split one", () => {
+        const raw = [{ startSec: 0 }, { startSec: 2 }, { startSec: 4 }, { startSec: 6 }, {}];
+        // Raw lines 0 and 1 merged into one; raw line 2 split in two pieces.
+        const observed = [{ from: 0 }, { from: 4 }, { from: 5 }, { from: 6 }];
+
+        expect(alignToSource({ raw, observed })).toEqual([0, 0, 1, 3, undefined]);
+        expect(
+            alignToSource({ raw: [{ startSec: 1 }, { startSec: 1 }], observed: [{ from: 1 }, { from: 1 }] })
+        ).toEqual([0, 1]);
     });
 
     it("keys open questions by their sorted rule set", () => {

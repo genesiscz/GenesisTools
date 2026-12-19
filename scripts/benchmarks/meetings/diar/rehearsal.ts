@@ -118,3 +118,36 @@ export function countBy<T>(rows: readonly T[], key: (row: T) => string): Record<
 
     return counts;
 }
+
+/**
+ * For each raw transcript line (the ledger's index), the corrected line that shows it. A meeting without corrections
+ * maps one to one; with items, corrections merge lines and answers split them, so a raw line takes the first unused
+ * corrected line that starts when it starts, else the last corrected line that started before it (the line it was
+ * merged into). Undefined when the raw line has no start time.
+ */
+export function alignToSource(input: {
+    raw: readonly { startSec?: number }[];
+    observed: readonly { from: number | undefined }[];
+}): Array<number | undefined> {
+    const { raw, observed } = input;
+    if (raw.length === observed.length && raw.every((line, index) => line.startSec === observed[index]?.from)) {
+        return raw.map((_, index) => index);
+    }
+
+    const used = new Set<number>();
+    return raw.map((line) => {
+        const start = line.startSec;
+        if (start === undefined) {
+            return undefined;
+        }
+
+        const exact = observed.findIndex((row, index) => row.from === start && !used.has(index));
+        if (exact >= 0) {
+            used.add(exact);
+            return exact;
+        }
+
+        const before = observed.findLastIndex((row) => row.from !== undefined && row.from <= start);
+        return before >= 0 ? before : undefined;
+    });
+}
