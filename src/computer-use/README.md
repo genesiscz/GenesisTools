@@ -251,7 +251,7 @@ the remaining wait. Timings exclude the admission read. No estimate of saved wal
 | Session planner | When to use it |
 | --- | --- |
 | `{kind: "apple"}` | Default for explicit prediction. Requires macOS 26+, an SDK with Foundation Models and an available on-device model. A separate local worker uses constrained selection and a fresh transcript per call. |
-| `{kind: "jev", provider: "typesafe"}` | Use a scored choice with the existing probability, margin and confidence checks. `"vercel"` is also supported. |
+| `{kind: "jev", provider: "typesafe"}` | Requires `control.models=all`. Use a scored choice with the existing probability, margin and confidence checks. `"vercel"` is also supported. |
 | `{kind: "chat", model: "openai-sub/gpt-6-luna"}` | Use a configured GenesisTools model reference. Substitute another configured chat model to change providers. The entire answer must contain one allowed ID and END, or END alone to abstain. |
 
 No automatic failover occurs. Only the Apple path is guaranteed to stay on device. Jev and
@@ -440,6 +440,16 @@ on `get_app_state`. Cached pages keep the original observation timestamp and rej
   native bridge owns and bounds its child process group.
 
 ### AI use
+
+Model use is optional. Exact actions and readback work with `tools control config set control.models off`.
+The [shared control policy](../control/README.md#model-access) defaults to `subscriptions`, which
+allows on-device Apple and subscription accounts. For example, `openai-sub/gpt-6-luna` can use a
+configured subscription. A metered account for the same model is blocked.
+
+Run `tools control config set control.models all` only if you want to permit API charges,
+including Jev through TypeSafe or Vercel. Restore the default with
+`tools control config unset control.models`. API opt-in and screenshot sharing are independent.
+A chat vision request still needs `share_window: true`, including on a subscription.
 
 Ordinary UI calls use no AI. [Visual goals](#drive-a-window-from-a-goal) use the on-device model
 or an explicitly selected vision provider. Live predictions and exact-miss fallbacks use the
