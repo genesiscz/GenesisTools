@@ -5686,7 +5686,9 @@ describe("relayed answers: the user confirms what an agent relayed (D443)", () =
             picked: original.request.rows!.map((row) => row.id),
         });
         expect(journal.get(original.id)?.state).toBe("withdrawn");
-        const query = await confirmRun(fx, ["Q2"], door, journal);
+        // A fast burst can share one post timestamp. Even if the withdrawn batch sorts last, it has no authority.
+        const tied = { ...journal, list: () => [journal.get(current.id)!, journal.get(original.id)!] };
+        const query = await confirmRun(fx, ["Q2"], door, tied);
         expect(query.request).toBe(current.id);
         expect(journal.pending()).toHaveLength(1);
         expect(fx.item("i1")?.decision?.actor).toEqual(relayer);
