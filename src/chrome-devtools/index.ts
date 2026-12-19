@@ -15,6 +15,7 @@
  *   cookies, console, eval, nav, shot, grid, trace, targets, rm-cookie
  *   snapshot, click, fill, scroll — read a tab and act on it by label (the page agent)
  *   shots        annotated page shots from a shot book (run, list, check, rehearse); shot --mark for one
+ *   snap         the whole page as one image, lazy images loaded first (shot --full: no scroll)
  *   open, restart — launch/relaunch a browser WITH the debugging flag
  *   scaffold, cheatsheet, mcp — scripting doors
  */
@@ -23,6 +24,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { Command } from "commander";
 import { registerAttach } from "./commands/attach.ts";
 import { registerBrowse } from "./commands/browse.ts";
+import { registerCapture } from "./commands/capture.ts";
 import { registerCleanup } from "./commands/cleanup.ts";
 import { registerDoctor } from "./commands/doctor.ts";
 import { registerFollow } from "./commands/follow.ts";
@@ -74,6 +76,7 @@ registerCleanup(program);
 registerResume(program);
 registerBrowse(program);
 registerInspect(program);
+registerCapture(program);
 registerPage(program);
 registerShots(program);
 registerScripting(program);
