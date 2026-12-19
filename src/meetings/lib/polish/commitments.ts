@@ -16,6 +16,12 @@ const SUGGESTION =
 const HEDGED =
     /(?<!\p{L})(?:if|unless|maybe|perhaps|probably|possibly|whether|provided that|subject to|pokud|jestli|možná|asi|ak|pokiaľ|možno|pravdepodobne)(?!\p{L})/iu;
 const RETRACTED = /[.!?]\s+(?:no[, .!]|actually[, ]|wait[, ]|ne[, .!]|vlastně[, ]|vlastne[, ])/iu;
+// A later reversal can invalidate the claim even when the first sentence is certain.
+// Keep the full turn visible for human interpretation instead of quoting the promise alone.
+const WITHDRAWAL =
+    /(?<!\p{L})(?:I(?: have|[’']ve)? changed my mind|we(?: have|[’']ve)? changed our minds?|(?:I|we) (?:take (?:that|it) back|withdraw (?:that|it)|retract (?:that|it))|scratch that|never mind|rozmyslel[ai]? (?:jsem|jsme|som|sme) si to|ber(?:u|iem|eme|ieme) (?:to )?(?:zpět|späť)|ruší(?:m|me) to)(?!\p{L})/iu;
+const SUBSEQUENT_NEGATION =
+    /(?:[.!?]\s+|,\s+(?:but\s+)?)(?:I|we) (?:will not|won[’']t|am not going to|are not going to|decided against)(?!\p{L})/iu;
 const NEGATIVE_ACTION = /^(?:I (?:will|am going to)|I['’]ll|we will|we['’]ll)\s+(?:not|never)\b/iu;
 const FUTURE_STATE =
     /^(?:I (?:will|am going to)|I['’]ll|we will|we['’]ll)\s+(?:(?:not|never) )?(?:be|have|need|know)\b/iu;
@@ -72,6 +78,14 @@ function firstPersonPromise(text: string): string | undefined {
         return;
     }
     const matches = statements(text).filter((sentence) => {
+        if (/^I(?: |['’])/iu.test(sentence)) {
+            return (
+                I_WILL.test(sentence) &&
+                /[.!]$/u.test(sentence) &&
+                !NEGATIVE_ACTION.test(sentence) &&
+                !FUTURE_STATE.test(sentence)
+            );
+        }
         const subject = /^j[áa]\s+(?:(?:ti|vám|mu|jí|jej|to|ho|ji|ju)\s+){0,3}/iu.exec(sentence);
         return subject && /[.!]$/u.test(sentence) && I_WILL.test(sentence.slice(subject[0].length));
     });
@@ -88,9 +102,11 @@ export function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     const nearCommitment = decision || action || importanceOf(text).decision;
     // The first sentence is the one the anchored patterns matched. Its end and its date are the commitment's.
     const statement = statements(text)[0]!;
+    const withdrawn = WITHDRAWAL.test(text) || SUBSEQUENT_NEGATION.test(text);
     const evidence = { quote, citation };
     if (
         NO_DECISION.test(text) ||
+        (withdrawn && (nearCommitment || needsCommitmentReview(text))) ||
         (nearCommitment && (UNCLEAR_TEXT.test(text) || HEDGED.test(text) || RETRACTED.test(text)))
     ) {
         return [{ kind: "uncertainty", ...evidence }];
