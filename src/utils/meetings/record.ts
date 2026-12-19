@@ -401,6 +401,8 @@ const recordingSpanSchema = z
         to: isoTime.optional(),
         /** Unknown future reasons must not hide the meeting. */
         stopReason: z.string().min(1).optional(),
+        /** Reported by the pause caller. An older gap has no reliable attribution. */
+        pauseCause: z.string().optional(),
         /** Interrupted runs keep the legacy error reason and this detail for current readers. */
         interrupted: z.literal(true).optional(),
     })

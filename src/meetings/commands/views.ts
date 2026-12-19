@@ -52,7 +52,7 @@ async function overview(opts: { days?: string; json?: boolean }): Promise<void> 
                 localTime(meeting.start).slice(11, 16),
                 truncateDisplay(meeting.title, 40),
                 meeting.project ?? pc.dim("—"),
-                badgeWords(meeting.badges) || pc.dim("—"),
+                [badgeWords(meeting.badges), meeting.screenPause?.summary].filter(Boolean).join(", ") || pc.dim("—"),
             ]);
         }
 

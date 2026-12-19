@@ -1,6 +1,7 @@
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { inputNeeded, openQuestions } from "./questions";
+import { type ScreenPause, screenPauses } from "./recording-pauses";
 import { sourceAudioSummary } from "./source-audio";
 
 /** What one meeting still needs, as counts and flags a list row can show without reading the record again. */
@@ -33,6 +34,7 @@ export interface OverviewMeeting {
     hasTranscript: boolean;
     hasRecording: boolean;
     sourceAudio?: { sources: string[]; bytes: number };
+    screenPause?: ScreenPause;
     /** The screen is being recorded now. */
     live: boolean;
     frames: number;
@@ -104,6 +106,7 @@ export function meetingsOverview(options: {
         .filter((record) => Date.parse(record.start) >= since)
         .sort((a, b) => Date.parse(b.start) - Date.parse(a.start))
         .map((record): OverviewMeeting => {
+            const pause = screenPauses(record.recording, now.getTime()).at(-1);
             const durationSec = record.end
                 ? Math.max(0, Math.round((Date.parse(record.end) - Date.parse(record.start)) / 1000))
                 : undefined;
@@ -120,6 +123,7 @@ export function meetingsOverview(options: {
                 hasTranscript: Object.keys(record.sources).length > 0,
                 hasRecording: (record.recording?.frames ?? 0) > 0,
                 ...(sourceAudioSummary(record) ? { sourceAudio: sourceAudioSummary(record) } : {}),
+                ...(pause ? { screenPause: pause } : {}),
                 live: record.recording?.status === "recording" || record.recording?.status === "paused",
                 frames: record.recording?.frames ?? 0,
                 contextCount: record.context.length,

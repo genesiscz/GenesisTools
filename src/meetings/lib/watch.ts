@@ -16,6 +16,7 @@ import { linkSource } from "./link";
 import { ensureOcrWorkers } from "./ocr-worker";
 import { interruptedRecording } from "./recorder-adapters";
 import { lastRecordingActivity, readRecorderState } from "./recorder-shared";
+import { screenPauses } from "./recording-pauses";
 import { checkRecordingGrants, showRecordingGrantCard } from "./recording-preflight";
 import { pruneCapturesDaily } from "./retention";
 import { preservedSourceAudio } from "./source-audio";
@@ -556,6 +557,28 @@ export async function watchOnce(
         const ended = !live || live.sourceMeetingId !== auto.sourceMeetingId;
 
         if (!ended) {
+            if (
+                auto.meetingId &&
+                recorder.state?.paused &&
+                settings.notify &&
+                (auto.sourceId ?? source.id) === source.id
+            ) {
+                const after = settings.pauseReminderSec ?? 120;
+                const pause = screenPauses(deps.recording(auto.meetingId), now).at(-1);
+                if (
+                    after > 0 &&
+                    pause?.active &&
+                    pause.seconds >= after &&
+                    auto.pauseNotifiedFor !== pause.from &&
+                    (await deps.notify({
+                        title: "Screen recording is still paused",
+                        message: `${pause.summary} ${source.label} is still recording. No new screenshots are being captured.`,
+                        open: store.folder(auto.meetingId),
+                    }))
+                ) {
+                    writeAuto(store, { ...auto, pauseNotifiedFor: pause.from });
+                }
+            }
             return "recording";
         }
 
