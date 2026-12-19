@@ -51,7 +51,7 @@ final class MarkdownCalloutRenderTests: XCTestCase {
         // Captured from the inline page before C52; compare the complete rendered article byte for byte.
         let expected = #"""
 <h1 data-line="0" data-line-end="1" id="fixture">Fixture<button type="button" class="gn-anchor" aria-label="Copy link to this heading"></button></h1>
-<div class="markdown-alert markdown-alert-warning" data-callout="warning" data-line="2" data-line-end="3"><p class="markdown-alert-title"><svg class="markdown-alert-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><path d="M12 9v4M12 17h.01"></path></svg><span>Read this</span></p><div class="markdown-alert-body"><p data-line="0" data-line-end="1">A <strong>callout</strong> with <a href="#" class="dd-wikilink" data-wikilink="Other#Heading">a link</a>.</p>
+<div class="markdown-alert markdown-alert-warning" data-callout="warning" data-line="2" data-line-end="3"><p class="markdown-alert-title"><svg class="markdown-alert-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><path d="M12 9v4M12 17h.01"></path></svg><span>Read this</span></p><div class="markdown-alert-body"><p data-line="3" data-line-end="4">A <strong>callout</strong> with <a href="#" class="dd-wikilink" data-wikilink="Other#Heading">a link</a>.</p>
 </div></div>
 <ul data-line="5" data-line-end="8">
 <li class="gn-task-item" data-line="5" data-line-end="6"><label class="gn-task-hit"><input type="checkbox" class="gn-task" data-task-line="5" data-task-text="First task" disabled="" aria-label="Mark done: First task"></label><span class="gn-task-text">First task</span></li>
@@ -145,6 +145,46 @@ final class MarkdownCalloutRenderTests: XCTestCase {
         XCTAssertEqual(listLine, "3", "the added blank line does not shift the source sync")
         let headingLine = try await eval("document.querySelector('h2').getAttribute('data-line')") as? String
         XCTAssertEqual(headingLine, "6")
+    }
+
+    /// Observed 2026-12-19: a note with a callout indented under each item of a numbered list showed
+    /// "…text. @@GNCALLOUT1@@" in every item. Only callouts at the start of a line were cut out right: the indented
+    /// placeholder continued the item's text, and the swap matched only a paragraph of its own.
+    func testACalloutIndentedUnderAListItemRendersInsideThatItem() async throws {
+        let note = """
+        # Answers
+
+        1. **First.** The question.
+           > [!failure] Not answered
+           > Nothing about it.
+        2. **Second.** Another question.
+           > [!success] Answered
+           > - point a
+           > - point b
+        3. **Third.** No callout.
+        Text right above a callout.
+        > [!tip] Under a paragraph
+        > tip body
+        """
+        _ = try await eval("window.gnRender(\(MarkdownWebView.jsString(note)))")
+        let text = try await eval("document.getElementById('gn-article').textContent") as? String ?? ""
+        XCTAssertFalse(text.contains("@@GNCALLOUT"), "placeholder leaked into the page: \(text)")
+        let inItems = try await eval("document.querySelectorAll('ol > li > .markdown-alert').length") as? Int
+        XCTAssertEqual(inItems, 2, "each indented callout sits inside its list item")
+        let items = try await eval("document.querySelectorAll('ol > li').length") as? Int
+        XCTAssertEqual(items, 3)
+        let loose = try await eval("document.querySelectorAll('ol > li > p').length") as? Int
+        XCTAssertEqual(loose, 0, "the list stays tight")
+        let alerts = try await eval("document.querySelectorAll('.markdown-alert').length") as? Int
+        XCTAssertEqual(alerts, 3)
+        let lines = try await eval(
+            "Array.from(document.querySelectorAll('.markdown-alert')).map(function(a){return a.getAttribute('data-line')})"
+        ) as? [String]
+        XCTAssertEqual(lines, ["3", "6", "11"], "each callout names the line of its head")
+        let bodyLine = try await eval(
+            "document.querySelector('.markdown-alert-success .markdown-alert-body ul').getAttribute('data-line')"
+        ) as? String
+        XCTAssertEqual(bodyLine, "7", "a block in a callout names its own line in the note")
     }
 }
 

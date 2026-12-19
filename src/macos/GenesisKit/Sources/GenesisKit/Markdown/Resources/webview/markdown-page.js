@@ -602,41 +602,78 @@
             map = [],
             callouts = [],
             added = false,
+            fence = null,
             i = 0;
         while (i < lines.length) {
-            var head = /^ {0,3}> ?\[!([A-Za-z][\w-]*)\]([-+])?[ \t]*(.*)$/.exec(lines[i]);
-            if (head) {
-                var start = i,
-                    type = head[1],
-                    title = head[3] || "",
-                    body = [];
-                i++;
-                while (i < lines.length && /^ {0,3}>/.test(lines[i])) {
-                    body.push(lines[i].replace(/^ {0,3}> ?/, ""));
-                    i++;
+            // A fenced code block shows its text as it is, a callout in it too.
+            var fenceMark = /^[ \t]*(`{3,}|~{3,})/.exec(lines[i]);
+            if (fence || fenceMark) {
+                if (!fence) {
+                    fence = fenceMark[1];
+                } else if (fenceMark && fenceMark[1][0] === fence[0] && fenceMark[1].length >= fence.length) {
+                    fence = null;
                 }
-                callouts.push({ type: type, title: title, body: body.join("\n"), start: start });
-                out.push("@@GNCALLOUT" + (callouts.length - 1) + "@@");
-                map.push(start);
-                // One placeholder line per callout line, so every data-line after the
-                // callout still names the source line it came from.
-                for (var pad = 1; pad < body.length + 1; pad++) {
-                    out.push("");
-                    map.push(start + pad);
-                }
-                // A callout ends at its last `>` line, but a line right under it (no
-                // blank line, often a numbered list) would continue the placeholder's
-                // paragraph, and the placeholder would show as text. A blank line keeps
-                // it a paragraph of its own; gnLineMap keeps the source lines right.
-                if (i < lines.length && lines[i].trim() !== "" && out[out.length - 1] !== "") {
-                    out.push("");
-                    map.push(i);
-                    added = true;
-                }
-            } else {
                 out.push(lines[i]);
                 map.push(i);
                 i++;
+                continue;
+            }
+            var head = /^( *)> ?\[!([A-Za-z][\w-]*)\]([-+])?[ \t]*(.*)$/.exec(lines[i]);
+            if (!head) {
+                out.push(lines[i]);
+                map.push(i);
+                i++;
+                continue;
+            }
+            var indent = head[1],
+                start = i,
+                body = [];
+            i++;
+            while (
+                i < lines.length &&
+                lines[i].slice(0, indent.length) === indent &&
+                /^ {0,3}>/.test(lines[i].slice(indent.length))
+            ) {
+                body.push(lines[i].slice(indent.length).replace(/^ {0,3}> ?/, ""));
+                i++;
+            }
+            callouts.push({ type: head[2], title: head[4] || "", body: body.join("\n"), start: start });
+            var mark = "@@GNCALLOUT" + (callouts.length - 1) + "@@";
+            var previous = "";
+            for (var back = out.length - 1; back >= 0 && !previous; back--) {
+                previous = out[back].trim() ? out[back] : "";
+            }
+            // An indented callout under a list item (Obsidian draws it inside the item) keeps its indent, so the
+            // placeholder stays in the item. No blank line goes around it, which would turn a tight list loose:
+            // the placeholder ends the item's text, and gnPlaceCallout takes it out of that paragraph.
+            if (indent && /^(\s+|\s*([-*+]|\d+[.)])(\s|$))/.test(previous)) {
+                out.push(indent + mark);
+                map.push(start);
+                added = true;
+                continue;
+            }
+            // A callout right under a paragraph line would continue that paragraph; a blank line keeps it apart.
+            if (out.length > 0 && out[out.length - 1].trim() !== "") {
+                out.push("");
+                map.push(start);
+                added = true;
+            }
+            out.push(mark);
+            map.push(start);
+            // One placeholder line per callout line, so every data-line after the
+            // callout still names the source line it came from.
+            for (var pad = 1; pad < body.length + 1; pad++) {
+                out.push("");
+                map.push(start + pad);
+            }
+            // A callout ends at its last `>` line, but a line right under it (no
+            // blank line, often a numbered list) would continue the placeholder's
+            // paragraph, and the placeholder would show as text. A blank line keeps
+            // it a paragraph of its own; gnLineMap keeps the source lines right.
+            if (i < lines.length && lines[i].trim() !== "" && out[out.length - 1] !== "") {
+                out.push("");
+                map.push(i);
+                added = true;
             }
         }
         return { text: out.join("\n"), callouts: callouts, lineMap: added ? map : null };
@@ -645,12 +682,17 @@
         var group = GN_ALIAS[c.type.toLowerCase()] || "note";
         var icon = GN_ICON[group] || GN_ICON.note;
         var title = (c.title || "").trim() || c.type.charAt(0).toUpperCase() + c.type.slice(1);
-        // The body's first line is the line under the callout's head, so a task box in it names its line in the note.
+        // The body's first line is the line under the callout's head, so a task box in it names its line in the note
+        // (a callout in a callout adds its own head line to the outer one's).
         var base = gnTaskBase;
-        gnTaskBase = (c.start || 0) + 1;
+        gnTaskBase = base + (c.start || 0) + 1;
         var bodyHtml;
         try {
-            bodyHtml = c.body.trim() ? '<div class="markdown-alert-body">' + md.render(c.body) + "</div>" : "";
+            bodyHtml = c.body.trim()
+                ? '<div class="markdown-alert-body">' +
+                  gnShiftLines(gnRenderBlocks(c.body), (c.start || 0) + 1) +
+                  "</div>"
+                : "";
         } finally {
             gnTaskBase = base;
         }
@@ -671,22 +713,53 @@
             "</div>"
         );
     }
+    // A callout's body is rendered on its own, so its blocks count lines from the body's first line; this moves them
+    // to the lines of the text around it (the note's lines, after every level of nesting).
+    function gnShiftLines(html, by) {
+        return html.replace(
+            / data-line(-end)?="(\d+)"/g,
+            (_, end, n) => " data-line" + (end || "") + '="' + (Number(n) + by) + '"'
+        );
+    }
+    // Puts callout `i` where its placeholder landed. Alone in a paragraph (a top-level callout), the paragraph
+    // carries data-line (source sync), so its attributes go to the callout: a literal <p> never matches. Under a
+    // list item the placeholder ends the item's text: in a loose list the paragraph closes before the callout, in a
+    // tight one the callout follows the text, and the callout names its own source lines.
+    function gnPlaceCallout(html, i, c) {
+        var mark = "@@GNCALLOUT" + i + "@@";
+        var alone = new RegExp("<p( [^>]*)?>" + mark + "</p>");
+        if (alone.test(html)) {
+            return html.replace(alone, (_, attrs) => gnRenderCallout(c, attrs || ""));
+        }
+        var end = c.start + 1 + (c.body ? c.body.split("\n").length : 0);
+        var lined = ' data-line="' + c.start + '" data-line-end="' + end + '"';
+        var closing = "\n" + mark + "</p>";
+        if (html.indexOf(closing) >= 0) {
+            return html.replace(closing, () => "</p>" + gnRenderCallout(c, lined));
+        }
+        return html.replace(new RegExp("\\n?" + mark), () => gnRenderCallout(c, lined));
+    }
+    // One markdown text with its callouts: the note, or a callout's body (a callout in a callout).
+    function gnRenderBlocks(markdown) {
+        var ex = gnExtractCallouts(markdown);
+        var keep = gnLineMap;
+        gnLineMap = ex.lineMap;
+        var html;
+        try {
+            html = md.render(ex.text);
+        } finally {
+            gnLineMap = keep;
+        }
+        for (var i = 0; i < ex.callouts.length; i++) {
+            html = gnPlaceCallout(html, i, ex.callouts[i]);
+        }
+        return html;
+    }
 
     // The same text pass serves the page and Bun. Sanitizing and DOM wiring stay below.
     function gnRenderText(markdown) {
-        var ex = gnExtractCallouts(markdown);
-        gnLineMap = ex.lineMap;
         gnSlugSeen = {};
-        var html = md.render(ex.text);
-        gnLineMap = null;
-        for (var i = 0; i < ex.callouts.length; i++) {
-            // The paragraph carries data-line (source sync), so match its attributes
-            // and hand the line on to the callout: a literal <p> never matches.
-            html = html.replace(new RegExp("<p( [^>]*)?>@@GNCALLOUT" + i + "@@</p>"), (_, attrs) =>
-                gnRenderCallout(ex.callouts[i], attrs || "")
-            );
-        }
-        return html;
+        return gnRenderBlocks(markdown);
     }
     var gnMedia = {},
         gnOpt = { anchors: false, codeBar: false, sticky: false };
