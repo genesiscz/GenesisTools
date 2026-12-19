@@ -196,6 +196,11 @@ true. Web windows are excluded. The click keeps geometry, hit-test and takeover 
 never falls back to another click. Some apps consume a first click just to activate a window.
 Inspect the result instead of retrying automatically.
 
+In `live.timings`, `ms` covers the native request and response. For live AX actions and
+immediate button pairs, `dispatchMs` separately measures the AX system call or the time
+to construct and post mouse down/up. Posting can return before the app processes the events.
+Compare `metrics.elapsedMs` on identical verified workflows when choosing a route.
+
 Three operations derive their checks from the target state. They leave an already satisfied
 control alone and record `already_satisfied` under `deliveries`. A dispatched step still needs
 its readback to count toward `completed`.

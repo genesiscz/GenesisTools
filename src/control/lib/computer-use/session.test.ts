@@ -19,6 +19,14 @@ import { NativeMenuSession } from "./menu";
 import { computerSchemas } from "./schemas";
 import { ComputerUse, type NativeBridge } from "./session";
 
+test("live timings distinguish an AX call or event post from a full action and never reuse it", async () => {
+    const bridge = new LiveBridge("Fixture", { request: async () => ({ ok: true, dispatchMs: 0.25 }), close() {} });
+    await bridge.run({ args: ["act"] });
+    await bridge.run({ args: ["see"] });
+    expect(bridge.timings.map((t) => t.dispatchMs)).toEqual([0.25, undefined]);
+    bridge.close();
+});
+
 test("live bridge reuses its transport and never replays an uncertain action", async () => {
     const commands: unknown[] = [];
     let closes = 0;
