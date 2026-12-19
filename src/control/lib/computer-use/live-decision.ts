@@ -3,9 +3,10 @@ import { untilAborted } from "@genesiscz/utils/async";
 import { JsonLineProcess, type JsonLineTransport } from "@genesiscz/utils/process/json-line-process";
 import { z } from "zod";
 import { admittedChoice } from "../decision/decisions";
+import { controlChatAccount, evaluateControl, requireControlJev, requireControlModels } from "../model-policy";
 import { axCommandLine, ensureBinaryAsync } from "../runner";
 import type { Planner } from "./live-contract";
-import { type ChoiceProvider, selectedIds } from "./live-provider";
+import { type ChoiceProvider, selectedIds, streamChoices } from "./live-provider";
 
 interface DecisionRequest {
     goal: string;
@@ -16,6 +17,7 @@ interface DecisionRequest {
 
 /** No action payloads, native references, tools or screenshots cross this boundary. */
 export interface LiveDecisionAdapter {
+    authorize?(): Promise<void>;
     select(request: DecisionRequest): Promise<string | null>;
     close?(): void;
 }
@@ -33,6 +35,7 @@ export class AppleDecision implements LiveDecisionAdapter {
     ) {}
 
     async select({ goal, descriptions, signal, timeoutMs }: DecisionRequest) {
+        await requireControlModels();
         this.worker ??= await this.start(signal);
         try {
             signal.throwIfAborted();
@@ -68,6 +71,7 @@ type Factories = {
 const adapters: Factories = {
     apple: (_, deps) => deps.apple?.() ?? new AppleDecision(),
     jev: ({ provider }, { evaluate }) => ({
+        authorize: evaluate === evaluateControl ? requireControlJev : undefined,
         async select({ goal, descriptions, signal, timeoutMs }) {
             const criteria = Object.fromEntries(descriptions.map((text, index) => [`c${index}`, text]));
             criteria.abstain = "No single appropriate choice";
@@ -93,6 +97,12 @@ const adapters: Factories = {
         },
     }),
     chat: ({ model }, { chat }) => ({
+        authorize:
+            chat === streamChoices
+                ? async () => {
+                      await controlChatAccount(model);
+                  }
+                : undefined,
         async select({ goal, descriptions, signal }) {
             const choices = descriptions.map((description, index) => ({ id: `c${index}`, description }));
             let answer: string | null = null;
@@ -119,6 +129,12 @@ export class LiveDecision {
         deps: Dependencies
     ) {
         this.adapter = makeAdapter(config.kind, config, deps);
+    }
+
+    /** A denied prediction must never start its concurrently scheduled prefix. */
+    async authorize() {
+        await requireControlModels();
+        await this.adapter.authorize?.();
     }
 
     async choose(request: DecisionRequest) {

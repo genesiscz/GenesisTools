@@ -18,6 +18,7 @@ interface PredictionTrace {
 export function predictContinuation(input: z.output<typeof predictionSchema>, decision: LiveDecision) {
     const trace: PredictionTrace = { adapter: decision.config.kind, admitted: false };
     async function* steps(budget: OperationBudget): AsyncGenerator<ScheduledStep> {
+        await decision.authorize();
         budget.take("request");
         const stop = new AbortController();
         const started = performance.now();

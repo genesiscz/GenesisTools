@@ -30,6 +30,7 @@ import { ControlSession } from "../decision/session";
 import { resolveVisualTarget, type VisualObservation, visualObservationSchema } from "../decision/visual";
 import { regionsCoveredByElements } from "../decision/visual-merge";
 import { replayWorkflow } from "../decision/workflow";
+import { evaluateControl } from "../model-policy";
 import {
     actArguments,
     expectedValueArgs,
@@ -504,9 +505,7 @@ export class ComputerUse {
         this.liveApple = options.liveApple;
         this.liveVision = options.liveVision;
         this.artifactDirectory = options.artifactDirectory;
-        this.evaluate =
-            options.evaluate ??
-            (async (call) => (await import("@genesiscz/utils/ai/evaluation/service")).evaluateRequest(call));
+        this.evaluate = options.evaluate ?? evaluateControl;
         this.menus = new NativeMenuSession(this.native);
         this.artifacts = new TemporaryArtifacts({
             prefix: "computer-use",

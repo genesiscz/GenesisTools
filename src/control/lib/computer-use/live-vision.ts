@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
-import type { CallTarget } from "@genesiscz/utils/ai/core/call";
 import { JsonLineProcess, type JsonLineTransport } from "@genesiscz/utils/process/json-line-process";
 import { z } from "zod";
+import { controlChatTarget, requireControlModels } from "../model-policy";
 import { axCommandLine, ensureBinaryAsync } from "../runner";
 import type { VisionModel } from "./live-contract";
 
@@ -45,6 +45,7 @@ export class AppleVision implements VisionAdapter {
     ) {}
 
     async prepare({ signal, timeoutMs }: Turn) {
+        await requireControlModels();
         const worker = await this.start(signal);
         if (signal.aborted) {
             worker.close();
@@ -69,6 +70,7 @@ export class AppleVision implements VisionAdapter {
         if (!this.worker) {
             throw new Error("Vision worker unavailable");
         }
+        await requireControlModels();
         const reply = response.safeParse(
             await this.worker.request({
                 input: { path: fileURLToPath(frame.url), pngHash: frame.pngHash, prompt, codes },
@@ -89,13 +91,12 @@ export class AppleVision implements VisionAdapter {
 }
 
 class ChatVision implements VisionAdapter {
-    private target?: CallTarget;
+    private target?: Awaited<ReturnType<typeof controlChatTarget>>;
     constructor(private readonly model: string) {}
 
     async prepare({ signal }: Turn) {
-        const { resolveCallTarget } = await import("@genesiscz/utils/ai/core/call");
         signal.throwIfAborted();
-        const target = await resolveCallTarget({ model: this.model });
+        const target = await controlChatTarget(this.model, signal);
         if (signal.aborted) {
             target.dispose?.();
             signal.throwIfAborted();
@@ -109,6 +110,8 @@ class ChatVision implements VisionAdapter {
         if (!this.target) {
             throw new Error("Vision model unavailable");
         }
+        await this.target.checkAccess();
+        signal.throwIfAborted();
         const start = performance.now();
         const reply = await coreChat({
             target: this.target,

@@ -1,7 +1,8 @@
 import { evaluationSchema } from "@genesiscz/utils/ai/evaluation/evaluate";
-import { createEvaluator, type EvaluationResponse, type Evaluator } from "@genesiscz/utils/ai/evaluation/service";
+import type { EvaluationResponse, Evaluator } from "@genesiscz/utils/ai/evaluation/service";
 import type { EvaluationProviderId } from "@genesiscz/utils/ai/evaluation/types";
 import { z } from "zod";
+import { createControlEvaluator } from "../model-policy";
 import { assistTask } from "./assist";
 import type { ControlDriver } from "./native";
 import type { Observation } from "./observation";
@@ -125,7 +126,7 @@ export async function replayResilience(options: {
             paidRequests++;
             live ??= options.evaluate
                 ? Promise.resolve(options.evaluate)
-                : createEvaluator({ provider: options.provider });
+                : createControlEvaluator({ provider: options.provider });
             return (await live)(call);
         }
         const request = evaluationSchema.parse(call.input);

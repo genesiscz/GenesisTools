@@ -1,5 +1,5 @@
 import { addProviderOption, selectedProvider } from "@genesiscz/utils/ai/evaluation/cli";
-import { createEvaluator, type Evaluator, evaluateRequest } from "@genesiscz/utils/ai/evaluation/service";
+import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -8,6 +8,7 @@ import { z } from "zod";
 import { judgeOutcome, resolveIntent } from "../lib/decision/decisions";
 import { type ControlDriver, NativeControlDriver } from "../lib/decision/native";
 import { observationSchema } from "../lib/decision/observation";
+import { createControlEvaluator, evaluateControl } from "../lib/model-policy";
 import { setCursorFeedbackEnabled, setCursorNote } from "../lib/runner";
 import { SimulatorControlDriver } from "../lib/simulator/driver";
 
@@ -82,7 +83,7 @@ export function lazyEvaluator(program: Command): Evaluator {
     let pending: Promise<Evaluator> | undefined;
 
     return async (call) => {
-        pending ??= createEvaluator({ provider: selectedProvider(program) });
+        pending ??= createControlEvaluator({ provider: selectedProvider(program) });
         return (await pending)(call);
     };
 }
@@ -117,7 +118,7 @@ export function registerDecisionCommands(program: Command): void {
                 observation,
                 intent: options.intent,
                 signal,
-                evaluate: (call) => evaluateRequest({ ...call, provider: selectedProvider(program) }),
+                evaluate: (call) => evaluateControl({ ...call, provider: selectedProvider(program) }),
             });
             out.result({ ...result, snapshot: observation.snapshot, window: observation.window, pid: observation.pid });
         });
@@ -136,7 +137,7 @@ export function registerDecisionCommands(program: Command): void {
                     expect: options.expect,
                     exact,
                     signal,
-                    evaluate: (call) => evaluateRequest({ ...call, provider: selectedProvider(program) }),
+                    evaluate: (call) => evaluateControl({ ...call, provider: selectedProvider(program) }),
                 })
             );
         });
