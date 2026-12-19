@@ -8,7 +8,7 @@ export const automatic = defineMeetingsMode({
         speech: "recording",
         diarize: "recording",
         sample: "exclusive-turn",
-        assign: "declared",
+        assign: "isolated",
         observe: "stored-ocr",
         terms: "contextual",
         review: "repeated-labels",
