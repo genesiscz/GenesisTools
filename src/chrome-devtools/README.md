@@ -349,6 +349,7 @@ sanitized), `--documents <n>` (document hops to print, default 40), `--summary` 
 | `shot [path] [--full]` | Screenshot of what the tab shows now, default `/tmp/shot.png`; `--full` is ONE image of the whole page at any height, without a scroll first (segments of 8,192 device px, joined); refuses an output that is no `.png`; with `--mark` or `--annotate`, an annotated shot (see [Annotated page shots](#annotated-page-shots-shot---mark-shots)) |
 | `shot <path> --mark <loc> [--label <t>] [--at <side>] [--clip <loc>] [--pad <px>] [--annotate <plan>] [--preset <name>] [--raw]` | An annotated image of what the tab shows now and the marks; `--raw` adds the raw image (see below) |
 | `snap [path] [--timeout <ms>] [--step <px>] [--max-height <px>] [--json]` | The whole page as ONE image, default `/tmp/snap.png`: scrolls from the top in steps of one screen so lazy images load (each step waits up to 1.5 s for its images, the pass up to `--timeout`, 30 s), puts the scroll back, then captures. Prints the path, then the size, the segment count and how many images did not load. `.webp` only up to 16,383 px high |
+| `archive <url...> --out <dir> [--no-image] [--timeout <ms>] [--step <px>] [--max-height <px>] [--json]` | Saves each page as a folder in `--out`, named by the host and the path (`example-com-blog`, a taken name gets `-2`, so no folder is written into twice): `page.png` (the `snap` pass, then ONE image), `page.mhtml`, `page.html` (the rendered DOM), `page.txt` (innerText) and `meta.json` (url, final URL, HTTP status, title, time, size, segments, images not loaded, notes: a login wall, a captcha, a timeout, a cut). Writes `README.md` with one row per page. Each URL opens in a new tab that closes when its page is saved; an open tab is never navigated or closed. A page that fails does not stop the others; the exit code is then 1 |
 | `grid [path] [--region x,y,w,h] [--step 60] [--full]` | Screenshot with a pixel grid burned in (needs ImageMagick) |
 | `snapshot [--text] [--json]` | The tab's controls (role, label, value) and, with `--text`, its visible text |
 | `click <label> [--nth <n>] [--role <role>] [--json]` | Clicks a control by its label; an option's label picks that option |
@@ -734,7 +735,7 @@ binary for the `dom-guards.ts` check script.
 
 - **Start with `attach`, every time.** Then use the bare verbs: they reuse its port while it is live.
 - **JSON output:** `status --json`, `doctor --json`, `targets --json`, `cookies --json`, `net-panel --json`,
-  `resume --json`, `snapshot`, `click` and `fill --json`, `snap --json`, `perf load|record|ab --json`, `storage idb|web --json`,
+  `resume --json`, `snapshot`, `click` and `fill --json`, `snap --json`, `archive --json`, `perf load|record|ab --json`, `storage idb|web --json`,
   `react find --json`. `har --summary` prints a one-shot table (time, method, status, request and response bytes,
   auth scheme, URL) for assertions.
 - **Exit codes:** 1 for a usage error, a `--match` that hits nothing or several tabs, several live endpoints with no
