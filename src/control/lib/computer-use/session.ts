@@ -24,11 +24,13 @@ import {
     sameScope,
 } from "../decision/observation";
 import { NativeObservationSource } from "../decision/observation-source";
+import { authenticationBarrier } from "../decision/recovery";
 import { runNativeSequence } from "../decision/sequence";
 import { ControlSession } from "../decision/session";
 import { resolveVisualTarget, type VisualObservation, visualObservationSchema } from "../decision/visual";
 import { regionsCoveredByElements } from "../decision/visual-merge";
 import { replayWorkflow } from "../decision/workflow";
+import { evaluateControl } from "../model-policy";
 import {
     actArguments,
     expectedValueArgs,
@@ -41,6 +43,12 @@ import {
 } from "../native-protocol";
 import { type AxResult, runAxAsync } from "../runner";
 import { diffSnapshots, type SnapshotDiff } from "../snapshot-diff";
+import { LiveSession } from "./live";
+import { LiveBridge } from "./live-bridge";
+import { liveOptions } from "./live-contract";
+import type { LiveDecisionAdapter } from "./live-decision";
+import type { ChoiceProvider } from "./live-provider";
+import type { VisionFactory } from "./live-vision";
 import { NativeMenuSession } from "./menu";
 import { type ComputerArgs, type ComputerCall, type ComputerMethod, computerSchemas } from "./schemas";
 
@@ -100,6 +108,11 @@ export interface ComputerElement {
     childrenUnreadable?: string;
     enabled: boolean;
     focused: boolean;
+    focusKnown?: boolean;
+    visible?: boolean;
+    modal?: boolean;
+    selected?: boolean;
+    expanded?: boolean;
     actions: Array<{
         raw: string;
         name: string;
@@ -112,6 +125,7 @@ export interface ComputerElement {
     };
 }
 export interface ComputerState {
+    authenticationRequired?: boolean;
     observationRecovery?: { retries: number };
     unreadableSubtrees?: number;
     app: string;
@@ -226,6 +240,11 @@ function projectRow({
         value: typeof row.AXValue === "string" ? row.AXValue.slice(0, textLimit) : row.AXValue,
         enabled: ![false, 0, "0", "false"].includes(row.AXEnabled ?? ""),
         focused: trueValue(row.AXFocused),
+        focusKnown: row.AXFocused !== undefined,
+        visible: row.visible === false || row.drawn === false ? false : undefined,
+        modal: row.visible !== false && (row.role === "AXSheet" || trueValue(row.AXModal)),
+        selected: row.AXSelected === undefined ? undefined : trueValue(row.AXSelected),
+        expanded: row.AXExpanded === undefined ? undefined : trueValue(row.AXExpanded),
         actions: (row.actions ?? []).map((raw) => ({ raw, name: normalizeAction(raw) })),
         bounds: [row.x, row.y, row.width, row.height].every((value) => typeof value === "number")
             ? { x: Number(row.x), y: Number(row.y), width: Number(row.width), height: Number(row.height) }
@@ -406,6 +425,59 @@ export class ComputerUse {
     readonly target = "mac";
     private readonly native: NativeBridge;
     private readonly menus: NativeMenuSession;
+    private readonly liveSessions = new Map<string, LiveSession>();
+    private readonly liveProvider?: ChoiceProvider;
+    private readonly liveVision?: VisionFactory;
+    private readonly liveApple?: () => LiveDecisionAdapter;
+    private readonly liveFactory?: (app: string) => LiveBridge;
+    private readonly artifactDirectory?: string;
+
+    async run_live(input: ComputerCall<"run_live">) {
+        const { options, signal } = parseCall("run_live", input);
+        return this.exclusive(async () => {
+            const live = this.live(options.session);
+            try {
+                const result = options.drive
+                    ? await live.drive(options.drive, signal)
+                    : options.predict
+                      ? await live.predict(options.predict, signal)
+                      : await live.run(options.steps ?? [], signal);
+                if (!result.ok) {
+                    return { ...result, timings: live.timings };
+                }
+                // Closing invalidates refs and screenshot artifacts. Never publish dead handles.
+                const { state, ...report } = result;
+                return { ...report, window: state.window, changes: state.changeCounts, timings: live.timings };
+            } finally {
+                live.close();
+            }
+        });
+    }
+
+    live(input: z.input<typeof liveOptions>) {
+        const options = liveOptions.parse(input);
+        if (this.liveSessions.has(options.app) || this.liveSessions.size >= 8) {
+            throw new Error("Close the existing live session before opening another");
+        }
+        const bridge = this.liveFactory?.(options.app) ?? new LiveBridge(options.app);
+        const child = new ComputerUse({
+            native: bridge,
+            evaluate: this.evaluate,
+            artifactDirectory: this.artifactDirectory,
+        });
+        const session = new LiveSession(
+            options,
+            child,
+            bridge,
+            () => this.liveSessions.delete(options.app),
+            this.evaluate,
+            this.liveProvider,
+            this.liveApple,
+            this.liveVision
+        );
+        this.liveSessions.set(options.app, session);
+        return session;
+    }
     private readonly records = new Map<string, AppRecord>();
     private readonly artifacts: TemporaryArtifacts;
     /** One OCR reuse cache per app, kept apart from screenshots so their rotation cannot evict it. */
@@ -418,15 +490,22 @@ export class ComputerUse {
     constructor(
         options: {
             native?: NativeBridge;
+            liveProvider?: ChoiceProvider;
+            liveVision?: VisionFactory;
+            liveApple?: () => LiveDecisionAdapter;
+            liveFactory?: (app: string) => LiveBridge;
             timeoutMs?: number;
             artifactDirectory?: string;
             evaluate?: Evaluator;
         } = {}
     ) {
         this.native = options.native ?? { run: runAxAsync };
-        this.evaluate =
-            options.evaluate ??
-            (async (call) => (await import("@genesiscz/utils/ai/evaluation/service")).evaluateRequest(call));
+        this.liveFactory = options.liveFactory;
+        this.liveProvider = options.liveProvider;
+        this.liveApple = options.liveApple;
+        this.liveVision = options.liveVision;
+        this.artifactDirectory = options.artifactDirectory;
+        this.evaluate = options.evaluate ?? evaluateControl;
         this.menus = new NativeMenuSession(this.native);
         this.artifacts = new TemporaryArtifacts({
             prefix: "computer-use",
@@ -597,10 +676,12 @@ export class ComputerUse {
                 : undefined,
         });
         const screenshot = snapshot.screenshot;
-        const visual = visualObservationSchema.safeParse(snapshot);
+        const visual = snapshot.perception?.capture ? visualObservationSchema.safeParse(snapshot) : undefined;
         return {
             app,
             revision: record.revision,
+            authenticationRequired:
+                this.native instanceof LiveBridge && authenticationBarrier(snapshot) ? true : undefined,
             observationRecovery: snapshot.observationRecovery,
             unreadableSubtrees: snapshot.unreadableSubtrees,
             pid: snapshot.pid,
@@ -630,7 +711,7 @@ export class ComputerUse {
             changes,
             observedAt: record.observedAt,
             visual:
-                visual.success && visual.data.perception.method === "vision-ocr"
+                visual?.success && visual.data.perception.method === "vision-ocr"
                     ? {
                           method: "vision-ocr",
                           expiresAt: visual.data.perception.capture.created * 1000 + 30000,
@@ -693,7 +774,7 @@ export class ComputerUse {
                       : undefined;
             // A repeat OCR observation of the same window re-reads only the regions that changed.
             let perceptionReuse: string | undefined;
-            if (options.perception === "ocr") {
+            if (options.perception === "ocr" && !(this.native instanceof LiveBridge)) {
                 perceptionReuse = this.ocrCacheByApp.get(options.app);
                 if (!perceptionReuse) {
                     perceptionReuse = this.ocrCaches.allocate("ocr");
@@ -1050,13 +1131,16 @@ export class ComputerUse {
             assertObservedWindow({ record, app: input.app, windowId: input.window_id });
             const argv = build(record);
             this.menus.close(input.app);
-            const capturePath = record.image ? this.artifacts.allocate("png") : undefined;
+            // The refresh contains no OCR regions. A live visual predicate will take
+            // its own current, OCR-bound observation before it can verify or act.
+            const image = record.image && !(this.native instanceof LiveBridge);
+            const capturePath = image ? this.artifacts.allocate("png") : undefined;
             const args = actArguments({
                 app: input.app,
                 snapshot: record.snapshot.snapshot,
                 action: argv,
                 allowForeground: input.allow_foreground,
-                image: record.image,
+                image,
                 path: capturePath,
             });
             record.implicitActionAllowed = false;
@@ -1088,6 +1172,7 @@ export class ComputerUse {
                 const next = this.store({
                     app: input.app,
                     snapshot: after.data,
+                    image,
                     implicitActionAllowed: false,
                 });
                 state = this.state({
@@ -1120,6 +1205,9 @@ export class ComputerUse {
                 ok: result.ok && !clipboardIssue,
                 action: {
                     native: argv[1],
+                    ...(result.frameInvalidated === true && result.dispatchState === "not_started"
+                        ? { frameInvalidated: true }
+                        : {}),
                     effect:
                         result.ok || result.dispatchState === "dispatched"
                             ? ("dispatched" as const)
@@ -2007,6 +2095,11 @@ export class ComputerUse {
         const { options } = parseCall("close_session", input);
         if (this.busy) {
             throw new ComputerUseError("BUSY", "Wait for the current operation before closing its session.");
+        }
+        for (const [app, session] of this.liveSessions) {
+            if (!options.app || app === options.app) {
+                session.close();
+            }
         }
         this.menus.close(options.app);
         if (options.app) {

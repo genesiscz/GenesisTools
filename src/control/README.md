@@ -882,9 +882,10 @@ contract:
 
 ## Jev semantic control
 
-Jev is the only AI model `tools control` calls, through direct TypeSafe or Vercel AI Gateway. Ordinary see/act,
-selector and plan commands make no AI call. Every Jev command is bounded by a deadline, a request budget and, where
-it acts, an action budget. The same commands run as `tools jev control <command>` from the Jev tool, and
+Ordinary see/act, selector and plan commands make no model calls. Semantic Jev commands use
+TypeSafe or Vercel API credentials. They require the [API account opt-in](#model-access) even if
+you already have a key or select a provider explicitly. Every Jev command has a deadline,
+a request budget and, where it acts, an action budget. The same commands run as `tools jev control <command>` from the Jev tool, and
 `--no-cursor` works there too.
 
 ### Read-only decisions
@@ -1184,7 +1185,9 @@ hands the front straight back. The click-through overlay never moves the physica
 It is best-effort feedback, not proof of success. Core Animation drives motion without an idle timer. The helper fades
 and exits after 20 seconds without actions, with a ten-minute absolute lifetime; the next action starts it again.
 
-Feedback waits up to 1.5 seconds for an event-specific receipt after the helper submits its layers, finishes the glide
+Live sessions send best-effort feedback without waiting for the glide. The overlay may still be moving when
+the application responds. Set `GENESIS_CONTROL_CURSOR_WAIT=required` to synchronize live input with the overlay.
+Ordinary commands wait up to 1.5 seconds for an event-specific receipt after the helper submits its layers, finishes the glide
 and gets two display callbacks. Set `GENESIS_CONTROL_CURSOR_WAIT=required` for demonstrations: missing geometry,
 disabled feedback or a missing receipt then stops input. Ordinary mode reports a feedback failure and stays best
 effort. Drag waits before mouse-down, then streams samples. Targets are revalidated after the wait; feedback never
@@ -1263,8 +1266,40 @@ controls or submit forms. Hidden tabs and a changed tab inventory fail instead o
 
 ## Configuration
 
-`tools control config` reads and writes the saved Jev and control defaults. An explicit flag always wins, then the
-saved value, then the built-in default. Several keys belong to `tools jev listen` and share this file.
+`tools control config` reads and writes the saved Jev and control defaults. Several keys belong to
+`tools jev listen` and share this file.
+
+### Model access
+
+`control.models` applies to control and computer-use, including their CLI, MCP, REPL and control
+replay routes. The default is **subscriptions** even with no settings file. Exact actions, native
+inspection, OCR, and exact readback work without a model.
+
+| Setting | Allowed model use |
+| --- | --- |
+| `off` | Disable internal model calls, including Apple. |
+| `subscriptions` | Allow on-device Apple and AI accounts whose provider and billing mode both identify a subscription. |
+| `all` | Also allow other accounts, API keys, gateways and Jev. Requests may incur charges. |
+
+```bash
+tools control config show
+tools control config set control.models off
+tools control config set control.models subscriptions
+tools control config set control.models all
+tools control config unset control.models
+```
+
+Choose one setting. `unset` restores the subscription default. Use `./tools` from the root of a
+linked worktree to run that checkout's version. The value lives at `settings.control.models`
+in the shared Jev settings file. Other tools keep their own account selection.
+
+The controller checks the account behind the model reference, including aliases, bare names
+and explicit account IDs, before binding credentials. An API account stays blocked even if the
+model is also available on a subscription. A proxy cannot prove subscription billing and requires
+`all`. A provider flag or `jev:true` cannot override this setting. Allowing accounts still leaves
+each operation's own permissions in force, including `share_window: true` for external vision.
+
+### Other defaults
 
 ```bash
 tools control config show
@@ -1274,7 +1309,7 @@ tools control config unset focusStealGuard
 
 | Key | Default | What it sets |
 |---|---|---|
-| `provider` | `typesafe` | Evaluation provider for every paid Jev call (`vercel` or `typesafe`). |
+| `provider` | `typesafe` | Evaluation provider for each permitted Jev call (`vercel` or `typesafe`). |
 | `focusStealGuard` | `always` | When `type`, `set`, `hotkey` refuse while another app is in front (`always`, `agents`, `off`). |
 | `cursorOverlay` | `on` | Draw the cursor overlay where an act landed. |
 | `scope` | `auto` | listen: AX scope (`auto`, `window`, `chrome`). |
@@ -1318,6 +1353,12 @@ only) `VERCEL_OIDC_TOKEN`.
   script. App and window inventory, menu refs, state and diffs, paging, input, sequences and OCR share the same
   backend. Run `tools computer-use prepare` once before latency-sensitive work. See
   [the Computer Use guide](../computer-use/README.md).
+- **Mixed live batches.** `tools control mcp` offers `run_live`. In `--repl`, `computer.live({app})` keeps one
+  native window session across calls. It checks each step locally and can watch for changes with AX notifications
+  or a window-only ScreenCaptureKit stream. Use `run_live({session, predict})` for one model decision alongside
+  independent work. The on-device Apple model is the default for prediction. Jev and configured chat models
+  are explicit alternatives. See [predictive execution](../computer-use/README.md#predict-the-next-steps-while-the-app-works)
+  and [native button, checkbox, slider and tab actions](../computer-use/README.md#native-actions).
 - **Persistent native session in the REPL.** Import `NativeControlSession` from
   `src/control/lib/decision/native-session.ts` inside `tools node-repl` and keep the instance across calls:
 

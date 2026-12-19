@@ -134,6 +134,112 @@ private func onscreenWindowBounds(_ id: CGWindowID, pid: pid_t) -> CGRect? {
 }
 
 private var workflowInput: WorkflowArguments?
+private var liveArguments: [String]?
+private var liveNotifications: LiveNotifications?
+/// A single request can verify the same window many times. Share only the
+/// permission preflight within that request, never the window evidence itself.
+private var livePreflightPassed = false
+
+/// Reuse the CLI parser, snapshot verification, modal checks and dispatch. A refusal that
+/// exits the CLI also ends this connection. The owner never replays the failed request.
+func cmdLiveSession(appName: String) {
+    let pid = resolveApp(appName)
+    let launch = workflowLaunch(pid)
+    var frames: LiveFrames?
+    defer { frames?.stop() }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 300) { exit(0) }
+    while let line = readLine() {
+        autoreleasepool {
+            workflowDispatchState = nil
+            livePreflightPassed = false
+            workflowTruncate = false
+            workflowQuery = nil
+            workflowQueryReport = nil
+            workflowDeadline = nil
+            workflowPhaseDeadline = nil
+            workflowInput = nil
+            resetLiveInputGates()
+            ActionCursor.resetForLiveCommand()
+            guard line.utf8.count <= 65536,
+                  let request = try? JSONDecoder().decode([String: [String]].self, from: Data(line.utf8)),
+                  let argv = request["args"], let op = argv.first, resolveAppPid(appName) == pid,
+                  workflowLaunch(pid) == launch else {
+                errorExit("invalid live command or application instance changed")
+            }
+            if argv == ["stop-frames"] {
+                frames?.stop()
+                frames = nil
+                jsonOutput(["ok": true])
+                fflush(stdout)
+                return
+            }
+            if argv == ["current"] || argv == ["watch"], let liveNotifications, let token = liveNotifications.observation,
+               token.effectiveScope == "window", let visual = token.visual {
+                if op == "watch", !liveNotifications.changed(milliseconds: 40) {
+                    // Absence of a hint never proves freshness. This reply cannot
+                    // release input. The final current check is unconditional.
+                    jsonOutput(["ok": true, "idle": true])
+                    fflush(stdout)
+                    return
+                }
+                // Inference can outlive a repaint which generated no AX event.
+                // Compare without re-encoding a PNG or rotating the snapshot refs.
+                do {
+                    let window = try observedWindow(liveNotifications.window, pid: pid)
+                    guard window.id == liveNotifications.windowID,
+                          let image = CGWindowListCreateImage(.null, .optionIncludingWindow, window.id,
+                                                             [.boundsIgnoreFraming, .bestResolution]) else {
+                        errorExit("Live window unavailable for validation")
+                    }
+                    workflowTruncate = token.truncates
+                    let tree = try observedTree(window.ax, depth: token.depth, scope: token.effectiveScope)
+                    let pixels = try visualPixelHash(image)
+                    try visual.validate(pid: pid, launch: launch, windowID: Int(window.id), bounds: VisualRect(window.bounds),
+                                        pixelHash: pixels, width: image.width, height: image.height, now: Date().timeIntervalSince1970)
+                    if op == "current", tree.digest == token.digest {
+                        liveNotifications.checkedImage = visual.id
+                    }
+                    jsonOutput(["ok": true, "current": tree.digest == token.digest])
+                } catch VisualCaptureError.stale {
+                    jsonOutput(["ok": true, "current": false])
+                } catch { errorExit("Cannot verify the live observation") }
+                fflush(stdout)
+                return
+            }
+            if op == "frames", let liveNotifications, argv.count == 2,
+               let fps = Int(argv[1]), (1...30).contains(fps) {
+                let id = liveNotifications.windowID
+                if frames == nil {
+                    let capture = LiveFrames(wake: liveNotifications)
+                    do { try capture.start(pid: pid, id: id, fps: fps) }
+                    catch { errorExit(error.localizedDescription) }
+                    frames = capture
+                }
+                guard let frames else { errorExit("window capture unavailable") }
+                jsonOutput(frames.report())
+                fflush(stdout)
+                return
+            }
+            if op == "wake", (2...3).contains(argv.count), let ms = Int(argv[1]), (1...1000).contains(ms),
+               let liveNotifications {
+                let valueIndex = argv.count == 3 ? Int(argv[2]) : nil
+                jsonOutput(["ok": true, "sequence": liveNotifications.wait(milliseconds: ms, valueIndex: valueIndex)])
+                fflush(stdout)
+                return
+            }
+            guard ["see", "act"].contains(op),
+                  let parsed = try? WorkflowArguments(Array(argv.dropFirst()), command: op),
+                  parsed.values["--app"] == appName, op == "see" || (liveNotifications != nil && parsed.values["--snapshot"] != nil) else {
+                errorExit("observe the live application before acting")
+            }
+            liveArguments = Array(argv.dropFirst())
+            if op == "see" { cmdSee(appName: appName) }
+            else { cmdAct(appName: appName) }
+            liveArguments = nil
+            fflush(stdout)
+        }
+    }
+}
 
 /// The caller's deadline (`--budget-ms`), less a margin for printing the result and exiting.
 private var workflowDeadline: TimeInterval?
@@ -165,7 +271,7 @@ private func workflowFlag(_ flag: String) -> Bool {
 
 private func workflowParse(_ command: String) -> String {
     do {
-        let parsed = try WorkflowArguments(Array(args.dropFirst(2)), command: command)
+        let parsed = try WorkflowArguments(liveArguments ?? Array(args.dropFirst(2)), command: command)
         workflowInput = parsed
         if let budget = parsed.values["--budget-ms"].flatMap(Double.init) {
             workflowDeadline = ProcessInfo.processInfo.systemUptime + budget / 1000 - min(0.35, budget / 4000)
@@ -215,9 +321,22 @@ private func workflowLaunch(_ pid: pid_t) -> Double {
     }
 }
 
-private func workflowWindows(_ pid: pid_t) -> [[CFString: Any]] {
-    guard CGPreflightScreenCaptureAccess() else {
-        workflowPermissionFailure(.screenRecording)
+private func workflowWindows(_ pid: pid_t, matching id: CGWindowID? = nil) -> [[CFString: Any]] {
+    if liveArguments == nil || !livePreflightPassed {
+        guard CGPreflightScreenCaptureAccess() else {
+            workflowPermissionFailure(.screenRecording)
+        }
+        livePreflightPassed = liveArguments != nil
+    }
+    // Asking for all windows repeatedly is expensive on a busy desktop. An ID query
+    // also returns hidden windows, so explicitly require the onscreen bit and owner.
+    if let id {
+        let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow, .excludeDesktopElements], id)
+            as? [[CFString: Any]] ?? []
+        return rows.filter {
+            ($0[kCGWindowNumber] as? CGWindowID) == id && ($0[kCGWindowOwnerPID] as? pid_t) == pid
+                && ($0[kCGWindowIsOnscreen] as? Bool) == true
+        }
     }
     return (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
         as? [[CFString: Any]] ?? []).filter { ($0[kCGWindowOwnerPID] as? Int32) == pid }
@@ -302,7 +421,7 @@ private func observedWindow(_ ax: AXUIElement, pid: pid_t) throws -> ObservedWin
             + (sessionScreenLocked() ? " (the screen is locked, CGSSessionScreenIsLocked, and macOS reports no window geometry until it unlocks)" : ""))
     }
     let nativeID = nativeAXWindowID(ax)
-    let matches = workflowWindows(pid).filter { info in
+    let matches = workflowWindows(pid, matching: nativeID).filter { info in
         guard let expectedID = info[kCGWindowNumber] as? CGWindowID else { return false }
         guard let raw = info[kCGWindowBounds] as? NSDictionary,
               let bounds = CGRect(dictionaryRepresentation: raw) else {
@@ -315,9 +434,11 @@ private func observedWindow(_ ax: AXUIElement, pid: pid_t) throws -> ObservedWin
         throw ObservedTreeError("selected AX window has \(matches.count) matching on-screen CG windows; refusing an ambiguous or offscreen screenshot")
     }
     // Matching a frame is safe only when exactly one AX window owns it too.
-    let sameFrame = axWindows(AXUIElementCreateApplication(pid)).filter { workflowSameFrame(axFrame($0), frame) }
-    guard nativeID != nil || sameFrame.count == 1 else {
-        throw ObservedTreeError("multiple AX windows share the selected frame; cannot prove screenshot ownership")
+    if nativeID == nil {
+        let sameFrame = axWindows(AXUIElementCreateApplication(pid)).filter { workflowSameFrame(axFrame($0), frame) }
+        guard sameFrame.count == 1 else {
+            throw ObservedTreeError("multiple AX windows share the selected frame; cannot prove screenshot ownership")
+        }
     }
     return ObservedWindow(ax: ax, id: id, bounds: frame)
 }
@@ -385,8 +506,11 @@ private func workflowSnapshot(appName: String, pid: pid_t, launch: Double, windo
     var firstRead = true
     let recovered = try recoverSnapshotRead(isTransient: { $0 is SnapshotUnstable || ObservedTreeError.isVanished($0) }) {
         let initialTree = firstRead ? settled : nil
+        // The caller just checked the window. Keep the closing geometry check
+        // around every capture, and reopen the window on every recovery attempt.
+        let currentWindow = try firstRead && liveArguments != nil && settled == nil
+            ? window : observedWindow(window.ax, pid: pid)
         firstRead = false
-        let currentWindow = try observedWindow(window.ax, pid: pid)
         guard currentWindow.id == window.id, try observedLaunch(pid) == launch else {
             throw SnapshotError.refusal(.scopeChanged, "window or app instance changed during observation recovery")
         }
@@ -401,6 +525,7 @@ private func workflowSnapshot(appName: String, pid: pid_t, launch: Double, windo
 private func workflowSnapshotOnce(appName: String, pid: pid_t, launch: Double, window: ObservedWindow, index: Int,
                                   depth: Int, scope: String, path requestedPath: String?,
                                   settled: ObservedTreeData?, captureImage: Bool, perception: VisualPerceptionOptions?) throws -> [String: Any] {
+    if settled == nil { liveNotifications?.beginRead() }
     let tree = try settled ?? observedTree(window.ax, depth: depth, scope: scope)
     let image = captureImage ? CGWindowListCreateImage(.null, .optionIncludingWindow, window.id, [.boundsIgnoreFraming, .bestResolution]) : nil
     if captureImage && image == nil {
@@ -500,6 +625,7 @@ private func workflowSnapshotOnce(appName: String, pid: pid_t, launch: Double, w
         output["truncatedAt"] = tree.truncatedAt
     }
 
+    liveNotifications?.remember(tree, token: token)
     return output
 }
 
@@ -627,7 +753,11 @@ private struct SettleExpectation {
 /// So a caller that knows what it started says so, and stability alone stops being the proof.
 private func workflowSettle(_ window: AXUIElement, depth: Int, scope: String,
                             awaiting: SettleExpectation? = nil) throws -> ObservedTreeData {
+    liveNotifications?.beginRead()
     var previous = try observedTree(window, depth: depth, scope: scope)
+    // The live runner checks a concrete predicate on this first read and waits
+    // for notifications if it fails. Preserve the menu-specific settling contract.
+    if liveArguments != nil, awaiting == nil { return previous }
     let deadline = Date().addingTimeInterval(awaiting?.timeout ?? 1)
     while Date() < deadline {
         Thread.sleep(forTimeInterval: 0.05)
@@ -732,13 +862,18 @@ private func workflowPermissionFailure(_ grant: PermissionGrant) -> Never {
 }
 
 private func workflowWindowByID(_ id: Int, pid: pid_t) -> ObservedWindow {
-    let cgWindows = workflowWindows(pid).filter { ($0[kCGWindowNumber] as? Int) == id }
+    guard let windowID = CGWindowID(exactly: id), windowID > 0 else {
+        workflowFailure("invalid window ID", category: .scopeChanged)
+    }
+    let cgWindows = workflowWindows(pid, matching: windowID)
     guard cgWindows.count == 1, let bounds = cgWindows[0][kCGWindowBounds] as? NSDictionary,
           let frame = CGRect(dictionaryRepresentation: bounds) else {
         workflowFailure("selected window is closed or offscreen; run see again", category: .scopeChanged)
     }
     let matches = axWindows(AXUIElementCreateApplication(pid)).filter {
-        return matchesNativeWindowIdentity(reportedID: nativeAXWindowID($0), expectedID: CGWindowID(id),
+        let reported = nativeAXWindowID($0)
+        if let reported, reported != windowID { return false }
+        return matchesNativeWindowIdentity(reportedID: reported, expectedID: windowID,
             frameMatches: workflowSameFrame(axFrame($0), frame))
     }
     guard matches.count == 1 else {
@@ -806,6 +941,13 @@ func cmdSee(appName _: String) {
         }
         window = workflowWindow(windows[index], pid: pid)
     }
+    if liveArguments != nil {
+        if let liveNotifications {
+            guard CFEqual(liveNotifications.window, window.ax) else { workflowFailure("live window changed") }
+        } else {
+            liveNotifications = LiveNotifications(pid: pid, window: window.ax, id: window.id)
+        }
+    }
     let depth = workflowInteger("--depth", defaultValue: 20)
     let scope = workflowArgument("--scope") ?? "window"
     guard ["window", "chrome", "query"].contains(scope) else { workflowFailure("--scope must be window, chrome or query") }
@@ -829,7 +971,7 @@ func cmdSee(appName _: String) {
                 }
                 width = number
             }
-            perception = VisualPerceptionOptions(ocr: true, crop: crop, width: width,
+            perception = VisualPerceptionOptions(ocr: true, liveCache: liveNotifications?.ocrCache, crop: crop, width: width,
                                                  reusePath: workflowArgument("--perception-reuse"))
         }
         jsonOutput(try workflowSnapshot(appName: appName, pid: pid, launch: launch, window: window, index: index,
@@ -942,14 +1084,17 @@ private func describeFocusHolder(_ focused: CFTypeRef?) -> String {
     return label.map { "\(role) \"\(String($0.prefix(60)))\"" } ?? role
 }
 
-private func workflowAXAction(_ element: AXUIElement, action: String) {
+@discardableResult
+private func workflowAXAction(_ element: AXUIElement, action: String) -> Double {
     guard axActionNames(element).contains(action) else {
         workflowFailure("element does not expose \(action); inspect actions in a fresh see result")
     }
     // AX messaging timeout is an uncertain outcome, never a synthetic success.
     let timeout = min(2, max(0.2, (workflowRemaining() ?? 3) - 0.3))
     AXUIElementSetMessagingTimeout(element, Float(timeout))
+    let start = ProcessInfo.processInfo.systemUptime
     let result = AXUIElementPerformAction(element, action as CFString)
+    let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
     if result == .cannotComplete {
         // AppKit runs a modal dialog (an open panel, an alert) inside the button's action, so the
         // press does not return until the dialog closes. Brave's "Load unpacked" held the process
@@ -961,6 +1106,7 @@ private func workflowAXAction(_ element: AXUIElement, action: String) {
     guard result == .success else {
         workflowFailure("\(action) failed or timed out (AX \(result.rawValue)); outcome may be uncertain, inspect before retrying")
     }
+    return elapsed
 }
 
 /// Raise the window for a prepared action. Some apps (Calculator on macOS 26 answers AXRaise with
@@ -1114,6 +1260,7 @@ func cmdAct(appName _: String) {
     workflowPermissions()
     let pid = resolveApp(appName)
     let launch = workflowLaunch(pid)
+    let observationStart = liveNotifications?.revision
     let token: SnapshotToken
     var elementIndex: Int
     var window: ObservedWindow
@@ -1143,6 +1290,9 @@ func cmdAct(appName _: String) {
             workflowFailure(error)
         }
         window = workflowWindowByID(token.window, pid: pid)
+        if let liveNotifications, !CFEqual(liveNotifications.window, window.ax) {
+            workflowFailure("live action left its observed window")
+        }
         tree = workflowTree(window.ax, depth: token.depth, scope: token.effectiveScope)
     }
     var rawCoords = workflowArgument("--coords")
@@ -1363,6 +1513,17 @@ func cmdAct(appName _: String) {
     do {
     try dispatchSnapshotAction(context: context) {
     workflowDispatchState = "not_started"
+    // Coordinate clicks already compare pixels immediately before mouse-down.
+    // The model can also base an AX action on non-AX evidence in this window.
+    if let visual = token.visual, liveNotifications?.checkedImage == visual.id, rawCoords == nil {
+        guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, window.id,
+                                                  [.boundsIgnoreFraming, .bestResolution]) else {
+            throw VisualCaptureError.invalid("Window image unavailable before visual action")
+        }
+        try visual.validate(pid: pid, launch: launch, windowID: Int(window.id), bounds: VisualRect(window.bounds),
+                            pixelHash: visualPixelHash(image), width: image.width, height: image.height,
+                            now: Date().timeIntervalSince1970)
+    }
     if !["get", "click", "move", "drag", "scroll"].contains(action) {
         let frame = tree.frames[elementIndex]
         let center = CGPoint(x: frame.midX, y: frame.midY)
@@ -1372,8 +1533,19 @@ func cmdAct(appName _: String) {
             } else {
                 ActionCursor.emit(action, point: center, background: frontmostPid() != pid)
             }
-            // Presentation can span a cold helper launch or glide. Revalidate after that wait.
-            try validateAfterFeedback()
+            // A live AX press or set has just resolved the target against
+            // a fresh tree. Only reuse that check across an uninterrupted dispatch. Keep
+            // the second walk after any wait, preparation, UI signal or change of window.
+            if let observationStart, !ActionCursor.presentationMayHaveBlocked, !prepared, !opensMenu,
+               action == "press" || action == "set", nativeAXWindowID(window.ax) == window.id,
+               observationStart == liveNotifications?.revision {
+                try inputGate.check()
+                guard try observedLaunch(pid) == launch, (axAttribute(element, "AXEnabled") as? Bool) != false else {
+                    throw SnapshotError.refusal(.staleObservation, "live target changed before dispatch")
+                }
+            } else {
+                try validateAfterFeedback()
+            }
         } else {
             ActionCursor.emit(action, point: nil, background: frontmostPid() != pid)
         }
@@ -1403,7 +1575,8 @@ func cmdAct(appName _: String) {
                     "elementWindowId": nativeAXWindowID(element) ?? window.id])
         return
     case "press":
-        workflowAXAction(element, action: "AXPress")
+        let elapsed = workflowAXAction(element, action: "AXPress")
+        if liveArguments != nil { actionExtras["dispatchMs"] = elapsed }
         if opensMenu {
             requireOpenedMenu("AXPress")
         }
@@ -1454,7 +1627,8 @@ func cmdAct(appName _: String) {
             }
             break
         }
-        workflowAXAction(element, action: name)
+        let elapsed = workflowAXAction(element, action: name)
+        if liveArguments != nil { actionExtras["dispatchMs"] = elapsed }
         if opensMenu {
             requireOpenedMenu(name)
         }
@@ -1989,23 +2163,43 @@ func cmdAct(appName _: String) {
                 // Held modifiers travel on the events themselves (the app reads them from its current
                 // event), so an option-click or cmd-click never touches the real keyboard state.
                 let modifierFlags = try workflowArgument("--modifiers").map(NativeKeyChord.modifiers) ?? []
+                // Send a single pair without artificial holds only for exact
+                // native buttons or a live visual click bound to checked pixels.
+                // Both paths retain the final hit test and input gate.
+                let single = liveArguments != nil && background && mouseButton == .left &&
+                    !workflowFlag("--double") && modifierFlags.isEmpty &&
+                    !tree.rows.contains { $0["role"] as? String == "AXWebArea" }
+                let buttonHit = single && rawCoords == nil && workflowArgument("--target-key") != nil &&
+                    tree.rows[elementIndex]["role"] as? String == "AXButton" && axActionNames(element).contains("AXPress")
+                let checkedPoint = single && rawCoords != nil && token.visual != nil &&
+                    token.visual?.id == liveNotifications?.checkedImage && revalidateScope != "element"
+                let immediate = buttonHit || checkedPoint
                 for click in 1...(workflowFlag("--double") ? 2 : 1) {
                     _ = try verifyPoint(point, pin: .element)
+                    var postingStarted: TimeInterval?
 
                     let held = try dispatchAfterPresentation(present: {
                         ActionCursor.emit("click", point: point, background: background, target: rawCoords == nil ? "ax" : "pixel",
                                           button: button, clickCount: workflowFlag("--double") ? 2 : 1)
                     }, validate: {
                         if click == 1 { try validateAfterFeedback() }
-                        _ = try verifyPoint(point, pin: .element)
+                        let hit = try verifyPoint(point, pin: .element)
+                        if buttonHit, !CFEqual(hit, element) {
+                            throw WindowEventError.unavailable("a direct button click requires an exact hit")
+                        }
                         try admitVisualAction()
                     }, dispatch: {
-                        try factory.pressClick(point: point, button: mouseButton, clickCount: click, modifiers: modifierFlags,
+                        if immediate { postingStarted = ProcessInfo.processInfo.systemUptime }
+                        return try factory.pressClick(point: point, button: mouseButton, clickCount: click, modifiers: modifierFlags,
                                                background: background, pid: pid, gate: inputGate)
                     })
-                    Thread.sleep(forTimeInterval: 0.03)
+                    if !immediate { Thread.sleep(forTimeInterval: 0.03) }
                     inputGate.release(held)
-                    Thread.sleep(forTimeInterval: 0.03)
+                    if let postingStarted {
+                        // This clock ends at mouse-up. Only the later readback can prove the effect.
+                        actionExtras["dispatchMs"] = (ProcessInfo.processInfo.systemUptime - postingStarted) * 1000
+                    }
+                    if !immediate { Thread.sleep(forTimeInterval: 0.03) }
                 }
             }
         } catch {
@@ -2236,6 +2430,17 @@ func cmdAct(appName _: String) {
     if !actionOK { exit(1) }
     }
     } catch {
+        // A verified, single visual command can lose a race with a repaint.
+        // Keep only this connection alive, and require a new observation. An
+        // uncertain delivery, takeover or change of identity is still terminal.
+        if case VisualCaptureError.stale = error, workflowDispatchState == "not_started",
+           inputGate.posted == 0, !prepared, !contextMenuAction, !workflowFlag("--double"),
+           let visual = token.visual, liveNotifications?.checkedImage == visual.id {
+            liveNotifications?.checkedImage = nil
+            jsonOutput(["ok": false, "dispatchState": "not_started", "frameInvalidated": true,
+                        "error": "Window changed before delivery. Observe again."])
+            return
+        }
         // A right-click that failed after its dispatch (an AX error from AXShowMenu) may still have
         // let the target activate itself, so the front goes back before the failure is reported.
         workflowFailure(error, extras: contextMenuAction ? secondaryClickFrontGuard(before: activeBefore, target: pid) : [:])

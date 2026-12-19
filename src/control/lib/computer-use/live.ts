@@ -1,0 +1,604 @@
+import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
+import { OperationBudget } from "@genesiscz/utils/operation-budget";
+import { z } from "zod";
+import { controlChatAccount, requireControlModels } from "../model-policy";
+import type { LiveBridge } from "./live-bridge";
+import {
+    appSchema,
+    batch,
+    type Condition,
+    condition,
+    driveSchema,
+    framesSchema,
+    type LiveStep,
+    type liveOptions,
+    name,
+    predictionSchema,
+    type selector,
+    stepSchema,
+} from "./live-contract";
+import { LiveDecision, type LiveDecisionAdapter } from "./live-decision";
+import { driveWindow } from "./live-drive";
+import { nativeStep } from "./live-native";
+import { predictContinuation, type ScheduledStep } from "./live-prediction";
+import { type ChoiceProvider, choiceId, selectedIds, streamChoices } from "./live-provider";
+import { type VisionFactory, visionAdapter } from "./live-vision";
+import type { ComputerElement, ComputerState, ComputerUse } from "./session";
+
+export type { LiveStep } from "./live-contract";
+
+const streamingPlan = z
+    .object({
+        model: z.string().trim().min(1).max(300),
+        goal: z.string().trim().min(1).max(4000),
+        choices: z
+            .array(z.object({ id: choiceId, description: name, step: stepSchema }).strict())
+            .min(1)
+            .max(50),
+    })
+    .strict()
+    .refine(
+        (plan) => new Set(plan.choices.map((choice) => choice.id)).size === plan.choices.length,
+        "Duplicate choice ID"
+    );
+
+const routineSchema = z.object({ version: z.literal(1), app: appSchema, steps: batch }).strict();
+type LiveRoutine = z.infer<typeof routineSchema>;
+
+function parameterize(steps: LiveStep[], values?: Record<string, string>) {
+    const keys: string[] = [];
+    const bound = steps.map((step, index) => {
+        if (step.op !== "set" && step.op !== "type" && step.op !== "paste") {
+            return step;
+        }
+        const key = `input${index + 1}`;
+        keys.push(key);
+        const original = step.op === "set" ? step.value : step.text;
+        const token = `{{${key}}}`;
+        if (values && (original !== token || !Object.hasOwn(values, key))) {
+            throw new Error(`Missing routine parameter ${key}`);
+        }
+        const value = values ? values[key] : token;
+        const expect =
+            "value" in step.expect && step.expect.value === original ? { ...step.expect, value } : step.expect;
+        return step.op === "set" ? { ...step, value, expect } : { ...step, text: value, expect };
+    });
+    if (values && Object.keys(values).length !== keys.length) {
+        throw new Error("Unexpected routine parameters");
+    }
+    return { keys, steps: batch.parse(bound) };
+}
+
+function unique(state: ComputerState, target: z.infer<typeof selector>): ComputerElement | undefined {
+    const matches = state.elements.filter(
+        (row) =>
+            row.visible !== false &&
+            (target.identifier === undefined || row.identifier === target.identifier) &&
+            (target.label === undefined || (!row.truncated?.includes("label") && row.label === target.label)) &&
+            (target.role === undefined || row.role === target.role)
+    );
+    if (matches.length > 1) {
+        throw new Error("Ambiguous live target");
+    }
+    return matches[0];
+}
+
+function region(state: ComputerState, text: string) {
+    const matches = state.visual?.regions.filter((row) => row.text === text) ?? [];
+    if (matches.length > 1) {
+        throw new Error("Ambiguous OCR target");
+    }
+    return matches[0];
+}
+
+function holds(state: ComputerState, expected: Condition) {
+    if ("ocr" in expected) {
+        return region(state, expected.ocr) !== undefined;
+    }
+    const row = unique(state, expected.target);
+    return (
+        row !== undefined &&
+        (expected.value === undefined || (!row.truncated?.includes("value") && row.value === expected.value)) &&
+        (expected.focused === undefined || (row.focusKnown && row.focused === expected.focused)) &&
+        (expected.selected === undefined || row.selected === expected.selected) &&
+        (expected.expanded === undefined || row.expanded === expected.expanded)
+    );
+}
+
+export class LiveSession {
+    private readonly lifetime = new AbortController();
+    private busy = false;
+    private readonly decision: LiveDecision;
+    private windowId?: number;
+    private pid?: number;
+    private disposed = false;
+    private history: z.output<typeof framesSchema> = [];
+
+    get frames() {
+        return structuredClone(this.history);
+    }
+
+    private checkVision(conditions: Condition[]) {
+        if (!this.options.perception && conditions.some((c) => "ocr" in c)) {
+            throw new Error("Enable perception: ocr before requesting visual evidence");
+        }
+    }
+    constructor(
+        private readonly options: z.output<typeof liveOptions>,
+        private readonly computer: ComputerUse,
+        private readonly bridge: LiveBridge,
+        private readonly release: () => void,
+        private readonly evaluate: Evaluator,
+        private readonly provider: ChoiceProvider = streamChoices,
+        apple?: () => LiveDecisionAdapter,
+        private readonly vision: VisionFactory = visionAdapter
+    ) {
+        this.decision = new LiveDecision(options.planner ?? (options.jev ? { kind: "jev" } : { kind: "apple" }), {
+            evaluate,
+            chat: provider,
+            apple,
+        });
+        this.windowId = options.window_id;
+    }
+
+    private accept(state: ComputerState) {
+        if (state.authenticationRequired) {
+            throw new Error("Authentication requires the user. Live execution stopped.");
+        }
+        this.windowId ??= state.window.id;
+        this.pid ??= state.pid;
+        if (
+            state.pid !== this.pid ||
+            state.window.id !== this.windowId ||
+            state.unreadableSubtrees ||
+            state.page.total !== state.elements.length ||
+            state.elements.some((row) => row.modal || row.childrenUnreadable)
+        ) {
+            throw new Error("Live window changed, is incomplete or contains a modal. Inspect before continuing.");
+        }
+        return state;
+    }
+
+    private async read(budget: OperationBudget, visual = true, drive = false) {
+        const perception = visual ? this.options.perception : undefined;
+        const state = this.accept(
+            await this.computer.get_app_state({
+                app: this.options.app,
+                window_id: this.windowId,
+                window_index: this.windowId === undefined ? this.options.window_index : undefined,
+                image: drive || perception === "ocr",
+                perception,
+                element_limit: 4000,
+                signal: budget.signal,
+                timeout_ms: budget.remaining(),
+            })
+        );
+        if (perception && !state.visual) {
+            throw new Error("OCR evidence unavailable");
+        }
+        if (this.options.frame_rate && !drive) {
+            await this.captureFrames(budget, this.options.frame_rate);
+        }
+        return state;
+    }
+
+    private async captureFrames(budget: OperationBudget, fps: number) {
+        const report = await this.bridge.run({
+            args: ["frames", String(fps)],
+            signal: budget.signal,
+            timeoutMs: budget.remaining(),
+        });
+        if (!report.ok) {
+            throw new Error(report.error ?? "Window capture failed");
+        }
+        this.history = framesSchema.parse(report.frames);
+    }
+
+    private async exclusive<T>(run: (budget: OperationBudget) => Promise<T>, signal?: AbortSignal, maxActions = 50) {
+        if (this.busy || this.disposed) {
+            throw new Error("Live session busy or closed");
+        }
+        this.busy = true;
+        const budget = new OperationBudget({
+            timeoutMs: this.options.timeout_ms,
+            maxActions,
+            signal: signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal,
+        });
+        try {
+            return await run(budget);
+        } finally {
+            this.busy = false;
+            if (this.lifetime.signal.aborted) {
+                this.dispose();
+            }
+        }
+    }
+
+    observe(signal?: AbortSignal) {
+        return this.exclusive((budget) => this.read(budget), signal);
+    }
+
+    private async wait(state: ComputerState, conditions: Condition[], budget: OperationBudget) {
+        const visual = conditions.some((c) => "ocr" in c);
+        if (!state.visual && visual) {
+            state = await this.read(budget);
+        }
+        for (;;) {
+            const matches = conditions.flatMap((c, index) => (holds(state, c) ? [index] : []));
+            if (matches.length > 1) {
+                throw new Error("Multiple live outcomes matched");
+            }
+            if (matches.length === 1) {
+                return { state, index: matches[0] };
+            }
+            // If only a known value is outstanding, let Swift watch that element
+            // cheaply between notifications. Never use a hint as proof of success.
+            const only = conditions.length === 1 ? conditions[0] : undefined;
+            const candidate =
+                only && "target" in only && only.value !== undefined ? unique(state, only.target) : undefined;
+            const watch =
+                candidate &&
+                typeof candidate.value === "string" &&
+                !candidate.truncated?.includes("value") &&
+                only &&
+                "target" in only &&
+                candidate.value !== only.value
+                    ? candidate.index
+                    : undefined;
+            const ms = budget.remaining();
+            const result = await this.bridge.run({
+                args: [
+                    "wake",
+                    String(Math.min(watch === undefined ? 250 : 750, ms)),
+                    ...(watch === undefined ? [] : [String(watch)]),
+                ],
+                signal: budget.signal,
+                timeoutMs: ms,
+            });
+            if (!result.ok) {
+                throw new Error(result.error ?? "Live observer failed");
+            }
+            state = await this.read(budget, visual);
+        }
+    }
+
+    race(conditions: Condition[], signal?: AbortSignal) {
+        const choices = z.array(condition).min(1).max(16).parse(conditions);
+        this.checkVision(choices);
+        return this.exclusive(
+            async (budget) =>
+                this.wait(
+                    await this.read(
+                        budget,
+                        choices.some((c) => "ocr" in c)
+                    ),
+                    choices,
+                    budget
+                ),
+            signal
+        );
+    }
+
+    /** Return a portable, editable routine only after all steps verified.
+     * Input literals are replaced with positional parameters. No local persistence. */
+    async learn(steps: LiveStep[], signal?: AbortSignal) {
+        const plan = batch.parse(steps);
+        const result = await this.execute(plan, () => plan, signal, "learn");
+        if (!result.ok) {
+            return result;
+        }
+        const template = parameterize(plan);
+        const routine: LiveRoutine = { version: 1, app: this.options.app, steps: template.steps };
+        return { ...result, routine, parameters: template.keys };
+    }
+
+    async replay(routine: LiveRoutine, values: Record<string, string> = {}, signal?: AbortSignal) {
+        const parsed = routineSchema.parse(routine);
+        if (parsed.app !== this.options.app) {
+            throw new Error("Routine belongs to another application");
+        }
+        return this.run(parameterize(parsed.steps, z.record(z.string(), z.string()).parse(values)).steps, signal);
+    }
+
+    async run(steps: LiveStep[], signal?: AbortSignal) {
+        const plan = batch.parse(steps);
+        return this.execute(plan, () => plan, signal);
+    }
+
+    async drive(input: z.input<typeof driveSchema>, signal?: AbortSignal) {
+        const plan = driveSchema.parse(input);
+        if (this.options.planner || this.options.jev) {
+            throw new Error("Specify drive.model for vision. Session planners only select text choices.");
+        }
+        this.checkVision(plan.until ? [plan.until] : []);
+        if (plan.model.kind === "chat") {
+            await controlChatAccount(plan.model.model);
+        } else {
+            await requireControlModels();
+        }
+        return this.exclusive(
+            (budget) =>
+                driveWindow(plan, {
+                    budget,
+                    model: this.vision(plan.model),
+                    computer: this.computer,
+                    bridge: this.bridge,
+                    read: () => this.read(budget, true, true),
+                    accept: (state) => this.accept(state),
+                    satisfied: (state) => Boolean(plan.until && holds(state, plan.until)),
+                    startFrames: () => this.captureFrames(budget, this.options.frame_rate ?? 10),
+                    stopFrames: this.options.frame_rate
+                        ? undefined
+                        : async () => {
+                              await this.bridge.run({
+                                  args: ["stop-frames"],
+                                  timeoutMs: budget.remaining(),
+                                  signal: budget.signal,
+                              });
+                          },
+                }),
+            signal,
+            plan.max_actions
+        );
+    }
+
+    async predict(input: z.input<typeof predictionSchema>, signal?: AbortSignal) {
+        const parsed = predictionSchema.parse(input);
+        this.checkVision(parsed.choices.map((c) => c.when));
+        const schedule = predictContinuation(parsed, this.decision);
+        const plan = [...parsed.prefix, ...parsed.choices.flatMap((c) => c.steps)];
+        const result = await this.execute(plan, schedule.steps, signal, "predict");
+        return { ...result, prediction: schedule.trace };
+    }
+
+    async stream(input: z.input<typeof streamingPlan>, signal?: AbortSignal) {
+        const { model, goal, choices } = streamingPlan.parse(input);
+        await requireControlModels();
+        const byId = new Map(choices.map((c) => [c.id, c.step]));
+        const provider = this.provider;
+        return this.execute(
+            choices.map((c) => c.step),
+            async function* (budget) {
+                budget.take("request");
+                const descriptions = choices.map(({ id, description }) => ({ id, description }));
+                for await (const id of selectedIds(
+                    { model, goal, choices: descriptions, signal: budget.signal },
+                    provider
+                )) {
+                    const step = byId.get(id);
+                    if (!step) {
+                        throw new Error("Unknown live choice");
+                    }
+                    yield step;
+                }
+            },
+            signal
+        );
+    }
+
+    private async execute(
+        plan: LiveStep[],
+        source: (budget: OperationBudget) => Iterable<ScheduledStep> | AsyncIterable<ScheduledStep>,
+        signal?: AbortSignal,
+        mode: "run" | "learn" | "predict" = "run"
+    ) {
+        for (const step of plan) {
+            if (step.op !== "click" || !step.fallback) {
+                continue;
+            }
+            if (!this.options.jev && !this.options.planner) {
+                throw new Error("Select a planner or enable jev:true to authorize semantic target fallback");
+            }
+            if (step.fallback.provider && !this.options.jev) {
+                throw new Error("A per-step provider is only for legacy jev:true. Select the session planner instead.");
+            }
+        }
+        this.checkVision(
+            plan.flatMap((step) =>
+                step.op === "click_ocr" ? [step.expect, { ocr: step.text }] : "expect" in step ? [step.expect] : []
+            )
+        );
+        return this.exclusive(async (budget) => {
+            let completed = 0;
+            type Delivery = {
+                step: number;
+                route: string;
+                effect: "already_satisfied" | "not_started" | "unknown" | "dispatched";
+            };
+            const deliveries: Delivery[] = [];
+            let effect: "none" | "dispatched" | "unknown" | "not_started" = "none";
+            try {
+                const first = plan[0];
+                const needsImage =
+                    mode !== "predict" && (first.op === "click_ocr" || (first.op === "wait" && "ocr" in first.expect));
+                let state = await this.read(budget, needsImage);
+                for await (const step of source(budget)) {
+                    budget.remaining();
+                    effect = "none";
+                    if (step.op === "guard") {
+                        // The original observation may predate both inference and changes
+                        // caused by the prefix. Never wait for a wrong prediction to become true.
+                        state = await this.read(budget, step.image);
+                        if (!holds(state, step.when)) {
+                            throw new Error("Predicted state did not match. No continuation was dispatched.");
+                        }
+                        continue;
+                    }
+                    let expected: Condition;
+                    if (step.op === "click_ocr") {
+                        expected = step.expect;
+                        if (!state.visual) {
+                            state = await this.read(budget);
+                        }
+                        const match = region(state, step.text);
+                        if (!match) {
+                            throw new Error("Missing OCR target");
+                        }
+                        budget.take("action");
+                        effect = "unknown";
+                        const delivery: Delivery = {
+                            step: completed,
+                            route: match.element_ref ? "covered-ax" : "ocr",
+                            effect,
+                        };
+                        deliveries.push(delivery);
+                        const result = await this.computer.click({
+                            app: this.options.app,
+                            window_id: this.windowId,
+                            ...(match.element_ref ? { element_ref: match.element_ref } : { region_ref: match.ref }),
+                            background: true,
+                            signal: budget.signal,
+                            timeout_ms: budget.remaining(),
+                        });
+                        effect = result.action.effect;
+                        delivery.effect = effect;
+                        if (!result.ok || !result.state) {
+                            throw new Error(result.error ?? "Visual action refresh unavailable");
+                        }
+                        state = this.accept(result.state);
+                    } else if (step.op !== "wait") {
+                        if (
+                            step.op === "click" &&
+                            step.delivery === "window" &&
+                            "ocr" in step.expect &&
+                            !state.visual
+                        ) {
+                            state = await this.read(budget);
+                        }
+                        let resolvedTarget = step.target;
+                        let row = unique(state, step.target);
+                        if (!row && step.op === "click" && step.fallback) {
+                            const { allowed, intent, provider } = step.fallback;
+                            const candidates = allowed.flatMap((target) => {
+                                const element = unique(state, target);
+                                if (!element?.enabled || !element.actions.some((a) => a.raw === "AXPress")) {
+                                    return [];
+                                }
+                                return [
+                                    {
+                                        target,
+                                        element,
+                                        description: [element.role, target.label, target.identifier]
+                                            .filter(Boolean)
+                                            .join(" ")
+                                            .slice(0, 500),
+                                    },
+                                ];
+                            });
+                            if (new Set(candidates.map((c) => c.element.ref)).size !== candidates.length) {
+                                throw new Error("Duplicate live fallback candidates");
+                            }
+                            if (candidates.length) {
+                                budget.take("request");
+                                const adapter = provider
+                                    ? new LiveDecision(
+                                          { kind: "jev", provider },
+                                          { evaluate: this.evaluate, chat: this.provider }
+                                      )
+                                    : this.decision;
+                                await adapter.authorize();
+                                const index = await adapter.choose({
+                                    goal: intent,
+                                    descriptions: candidates.map((c) => c.description),
+                                    timeoutMs: budget.remaining(),
+                                    signal: budget.signal,
+                                });
+                                const chosen = candidates[index];
+                                // Inference may outlive the observation. Bind by the original selector
+                                // and reject a changed control before submitting a fresh native ref.
+                                state = await this.read(budget, step.delivery === "window" && "ocr" in step.expect);
+                                const current = unique(state, chosen.target);
+                                if (
+                                    !current?.enabled ||
+                                    current.role !== chosen.element.role ||
+                                    current.label !== chosen.element.label ||
+                                    current.identifier !== chosen.element.identifier ||
+                                    !current.actions.some((a) => a.raw === "AXPress")
+                                ) {
+                                    throw new Error("Chosen control changed during prediction");
+                                }
+                                resolvedTarget = chosen.target;
+                                row = current;
+                            }
+                        }
+                        if (!row?.enabled) {
+                            throw new Error("Missing or disabled live target");
+                        }
+                        const operation = nativeStep(step.op, step, { computer: this.computer, state, row, budget });
+                        expected = operation.expect;
+                        if (operation.route === "window" && holds(state, expected)) {
+                            throw new Error("Window delivery requires an observable change after the click");
+                        }
+                        if (mode === "learn" && step.op === "click") {
+                            // Persist the admitted selector only. Replaying a learned routine
+                            // never grants new permission to contact the chooser.
+                            plan[completed] = {
+                                op: "click",
+                                target: resolvedTarget,
+                                expect: step.expect,
+                                ...(step.delivery ? { delivery: step.delivery } : {}),
+                            };
+                        }
+                        const delivery: Delivery = {
+                            step: completed,
+                            route: operation.route,
+                            effect: operation.send ? "not_started" : "already_satisfied",
+                        };
+                        deliveries.push(delivery);
+                        if (operation.send) {
+                            budget.take("action");
+                            effect = "unknown";
+                            delivery.effect = effect;
+                            const result = await operation.send();
+                            effect = result.action.effect;
+                            delivery.effect = effect;
+                            if (!result.ok || !result.state) {
+                                throw new Error(result.error ?? "Action refresh unavailable");
+                            }
+                            state = this.accept(result.state);
+                        }
+                    } else {
+                        expected = step.expect;
+                    }
+                    state = (await this.wait(state, [expected], budget)).state;
+                    completed++;
+                    effect = "none";
+                }
+                if (!completed) {
+                    throw new Error("No live choice selected");
+                }
+                return { ok: true as const, completed, state, deliveries, metrics: budget.snapshot() };
+            } catch (error) {
+                return {
+                    ok: false as const,
+                    completed,
+                    deliveries,
+                    effect,
+                    error: error instanceof Error ? error.message : String(error),
+                    metrics: budget.snapshot(),
+                };
+            }
+        }, signal);
+    }
+
+    get timings() {
+        return this.bridge.timings.slice();
+    }
+
+    close() {
+        this.lifetime.abort();
+        this.decision.close();
+        this.bridge.close();
+        if (!this.busy) {
+            this.dispose();
+        }
+    }
+
+    private dispose() {
+        if (!this.disposed) {
+            this.disposed = true;
+            this.computer.close_session();
+            this.release();
+        }
+    }
+}

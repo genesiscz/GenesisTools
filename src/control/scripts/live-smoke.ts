@@ -5,7 +5,6 @@ import { join, resolve } from "node:path";
 import { ReplEngine } from "@app/node-repl/lib/engine";
 import { evaluationSchema } from "@genesiscz/utils/ai/evaluation/evaluate";
 import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
-import { createEvaluator } from "@genesiscz/utils/ai/evaluation/service";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
@@ -19,6 +18,7 @@ import { judgeOutcome } from "../lib/decision/decisions";
 import { fillForm } from "../lib/decision/fill";
 import { NativeControlDriver } from "../lib/decision/native";
 import { NativeVisualDriver, visualObservationSchema, visualTask } from "../lib/decision/visual";
+import { createControlEvaluator } from "../lib/model-policy";
 import { axCommandLine, ensureBinary, setCursorFeedbackEnabled } from "../lib/runner";
 import { benchmarkNativeRefresh } from "./native-refresh-benchmark";
 import { benchmarkControlTask } from "./task-benchmark";
@@ -58,6 +58,25 @@ const hostPaced = Bun.argv.includes("--host-paced");
 const guardRecovery = Bun.argv.includes("--guard-recovery");
 const visual = Bun.argv.includes("--visual");
 const visualJev = Bun.argv.includes("--visual-jev");
+const visualDrive = Bun.argv.includes("--visual-drive");
+if (
+    visualDrive &&
+    (!backgroundOnly ||
+        [
+            guardRecovery,
+            cursorProof,
+            benchmark,
+            taskBenchmark,
+            computerApi,
+            semantic,
+            dropdown,
+            visual,
+            visualJev,
+            verifyPointer,
+        ].some(Boolean))
+) {
+    throw new Error("Run --visual-drive with --background-only and no other fixture modes.");
+}
 if (guardRecovery && [cursorProof, benchmark, taskBenchmark, computerApi, semantic, dropdown, visual].some(Boolean)) {
     throw new Error("Run --guard-recovery separately from other fixture modes.");
 }
@@ -85,7 +104,7 @@ if (Bun.argv.includes("--help")) {
         "Task comparison: --task-benchmark [--host-paced] explicitly spends TypeSafe Jev requests on a disposable checkbox task. Interleaved stepwise/compound modes verify exact state. --host-paced reads next commands from stdin to measure real host dispatch boundaries."
     );
     out.print(
-        "Usage: bun src/control/scripts/live-smoke.ts [--background-only] [--verify-pointer] [--semantic] [--dropdown] [--cursor-proof] [--visual] [--visual-jev] [--computer-api] [--benchmark]\n--visual requires --background-only and tests OCR/pixel guards; --visual-jev additionally enables one Jev target choice.\n--cursor-proof records five seconds of native cursor feedback on a disposable fixture (foreground).\n--semantic tests Jev fill/assist/judge with TYPESAFE_API_KEY (paid requests).\n--dropdown tests exact native options with cursor feedback disabled; with --semantic also tests Jev form mapping.\n--background-only avoids baseline focus/keyboard tests and opens the fixture in the background; semantic/API modes may prepare targets.\n--verify-pointer asserts the physical pointer stays unchanged; keep mouse and keyboard idle during measurement.\nBuilds and opens a temporary two-window test app. Exercises see/act, then terminates only that app. Requires Accessibility and Screen Recording. Uses no Codex, Sky or Peekaboo.\n"
+        "Usage: bun src/control/scripts/live-smoke.ts [--background-only] [--verify-pointer] [--semantic] [--dropdown] [--cursor-proof] [--visual] [--visual-jev] [--visual-drive] [--computer-api] [--benchmark]\n--visual-drive with --background-only runs just the on-device moving square task.\n--visual requires --background-only and tests OCR/pixel guards; --visual-jev additionally enables one Jev target choice.\n--cursor-proof records five seconds of native cursor feedback on a disposable fixture (foreground).\n--semantic tests Jev fill/assist/judge with TYPESAFE_API_KEY (paid requests).\n--dropdown tests exact native options with cursor feedback disabled; with --semantic also tests Jev form mapping.\n--background-only avoids baseline focus/keyboard tests and opens the fixture in the background; semantic/API modes may prepare targets.\n--verify-pointer asserts the physical pointer stays unchanged; keep mouse and keyboard idle during measurement.\nBuilds and opens a temporary two-window test app. Exercises see/act, then terminates only that app. Requires Accessibility and Screen Recording. Uses no Codex, Sky or Peekaboo.\n"
     );
     process.exit(0);
 }
@@ -148,6 +167,7 @@ const launcher = Bun.spawn(
         ...(guardRecovery ? ["--guard-recovery"] : []),
         ...(taskBenchmark && !semantic ? ["--semantic"] : []),
         ...(visual ? ["--visual"] : []),
+        ...(visualDrive ? ["--visual-drive"] : []),
         ...(computerApi ? ["--delayed-save"] : []),
         ...(dropdown ? ["--dropdown"] : []),
         ...(!cursorProof && !benchmark && !taskBenchmark && !computerApi ? ["--anonymous-buttons"] : []),
@@ -251,7 +271,7 @@ function assertOnePageScrollFraction(value: string | undefined): void {
     assert.ok(Math.abs(actual - expected) < 0.08, `expected one 160px page near ${expected}, received ${actual}`);
 }
 
-try {
+async function exerciseFixture() {
     const deadline = Date.now() + 10_000;
 
     while (Date.now() < deadline && !fixturePid) {
@@ -269,6 +289,32 @@ try {
     }
 
     assert.ok(fixturePid > 0, "fixture startup timed out");
+    if (visualDrive) {
+        setCursorFeedbackEnabled(false);
+        const computer = new ComputerUse();
+        try {
+            const live = computer.live({ app: String(fixturePid), window_index: 0, timeout_ms: 20000 });
+            const result = await live.drive({
+                goal: "Click Show shapes, then keep clicking the square until Complete appears.",
+                until: { target: { identifier: "result" }, value: "Complete" },
+            });
+            out.result({
+                ok: result.ok,
+                status: result.status,
+                completed: result.completed,
+                trace: result.trace,
+                metrics: result.metrics,
+            });
+            assert.ok(result.ok, result.ok ? undefined : result.error);
+            assert.equal(result.status, "verified");
+            assert.equal(result.completed, 4);
+            assert.ok(result.trace.some((t) => t.source === "vision" && t.effect === "dispatched"));
+            assert.ok(result.trace.some((t) => t.source === "tracking" && t.effect === "dispatched"));
+        } finally {
+            computer.close_session();
+        }
+        return;
+    }
     const ambiguous = await run(["see", "--app", String(fixturePid)], false);
     assert.equal(ambiguous.windows?.length, 2, SafeJSON.stringify(ambiguous));
     checks.push("multiwindow inspection refuses an implicit selection");
@@ -432,7 +478,7 @@ try {
     if (semantic) {
         const previousFront = SafeJSON.parse((await command([native, "snapshot"])).stdout) as { pid: number };
         try {
-            const evaluate = await createEvaluator({ provider: "typesafe" });
+            const evaluate = await createControlEvaluator({ provider: "typesafe" });
             const driver = new NativeControlDriver({ app: String(fixturePid), windowId: state.window.id });
             const filled = await fillForm({ driver, data: { input: "Semantic fixture value" }, evaluate });
             assert.equal(filled.status, "filled", SafeJSON.stringify(filled));
@@ -866,7 +912,7 @@ try {
             intent: visualJev ? "Click the Paint control" : "Paint",
             chooser: visualJev ? "jev" : "exact",
             execute: true,
-            evaluate: visualJev ? await createEvaluator({ provider: "typesafe" }) : undefined,
+            evaluate: visualJev ? await createControlEvaluator({ provider: "typesafe" }) : undefined,
         });
         assert.equal(result.choice.status, "resolved", SafeJSON.stringify(result.choice));
         assert.equal(result.action?.ok, true, SafeJSON.stringify(result.action));
@@ -1275,6 +1321,10 @@ try {
         }
     }
     out.result({ ok: true, checks, screenshot: state.screenshot.path, directory });
+}
+
+try {
+    await exerciseFixture();
 } finally {
     if (fixturePid > 0) {
         const identity = classifyPid(fixturePid, (command) => {

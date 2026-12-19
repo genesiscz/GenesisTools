@@ -33,7 +33,7 @@ nodeRepl.write(result.state?.text);
 - `prepare`: compiles the native backend (`ax-tool`) now, so the first UI call does not pay for the build. It prints
   `{ ok: true, binary: "<path>" }`. First-use compilation can take longer than an ordinary action deadline, so run it
   before latency-sensitive work.
-- `mcp`: the native Computer Use MCP server over stdio: 28 tools, one per API method (`read_image` is REPL and Bun
+- `mcp`: the native Computer Use MCP server over stdio: one tool per advertised method (`live` and `read_image` are REPL and Bun
   only).
   - `--repl`: serve the four node-repl tools (`js`, `js_reset`, `js_add_node_module_dir`, `turn_ended`) instead, with
     `computer` preloaded. This is `tools node-repl mcp --toolset computer`.
@@ -61,10 +61,258 @@ tools jev control computer-run --file task.ts
 
 The MCP server, the REPL's `computer` global and `run` expose one API. Every method except `read_image` takes one
 argument object with snake_case keys. The exceptions are `disableDiff`, the nested `recovery` and `plan` objects
-(`maxRecoveries`, `stopOnFail`, `windowTitle`) and all of `press_sequence`, which uses camelCase. Every method returns a Promise except `find`,
+(`maxRecoveries`, `stopOnFail`, `windowTitle`) and all of `press_sequence`, which uses camelCase. Every method returns a Promise except `live`, `find`,
 `get_elements` and `close_session`, which work on the retained observation in process. `help("computer")` in the
 REPL prints every method from the same descriptor that the MCP server lists its tools from
 (`src/control/lib/computer-use/descriptor.ts`).
+
+### Live window sessions
+
+Use `computer.live` in a script or REPL when several actions depend on each other. A single Swift
+process owns the window and listens for Accessibility notifications while the script thinks.
+Observation defaults to AX only. Each call to `run` starts with a fresh observation, uses each
+action's returned state for the next step and stops if it cannot prove the requested condition.
+
+This example uses the repository's ControlFixture with its delayed Save button enabled. Replace
+the app name, window index and identifiers with the ones observed in your own app.
+
+```ts
+const live = computer.live({ app: "ControlFixture", window_index: 0 });
+try {
+    const field = { identifier: "input" };
+    const result = await live.run([
+        { op: "set", target: field, value: "draft", expect: { target: field, value: "draft" } },
+        { op: "click", target: { identifier: "save-later" },
+          expect: { target: { identifier: "save-status" }, value: "Saved" } },
+    ]);
+    nodeRepl.write({ ok: result.ok, completed: result.completed, timings: live.timings });
+} finally {
+    live.close();
+}
+```
+
+For one MCP call, send `run_live({session: {app, window_id}, steps})` with the same steps.
+It closes the session and returns a summary without expired element references. Both paths accept
+one window ID or index. Without either, the ordinary window selection rules apply. A live session
+pins the process launch and window, accepts one operation at a time and expires after five minutes.
+The live cursor animates concurrently with input. Use `GENESIS_CONTROL_CURSOR_WAIT=required` for synchronized demonstrations.
+Each operation has its own `timeout_ms` in the session options (10,000 by default, up to 120,000).
+Use `computer.close_session({app})` to dispose of a retained live session.
+
+- `observe()` reads the current state and its diff from the preceding observation.
+  `race([condition, ...])` returns the matching zero-based index and state. Multiple matches stop the wait.
+- `run(steps)` checks the entire batch of 1–50 steps before acting. Use an `expect` condition unless the native operation derives one.
+  Use `click`, `focus`, `set` with a value, `paste` or `type` with text, `key` with a key name,
+  `scroll` with a direction, or `wait` with only the expectation. Choose a unique target by exact
+  identifier or label and optionally role. An AX expectation takes a target and optional `value`,
+  `focused`, `selected` or `expanded`. Presence alone cannot prove a save, so check the resulting value.
+  A wake triggers a fresh read. When one known value is pending, the worker checks that attribute
+  at 16–64 ms intervals between notifications and rereads the window at least every 750 ms plus
+  native read time. Other waits fall back to a fresh read after 250 ms.
+- On a runtime failure, inspect `completed`, `effect` and `error`. The current step may have dispatched
+  even if verification failed. Never blindly replay a failed batch. A native refusal or lost connection
+  requires closing and reopening. The transport caps a request at 64 KB and a response at one million
+  characters. Oversized trees, incomplete observations, authentication barriers and modals stop execution.
+- `frame_rate` (1–30) starts a ScreenCaptureKit stream on first observation, for this window only.
+  It requires macOS 14 and Screen Recording access. The worker keeps up to four changed grayscale
+  previews in memory. `live.frames` exposes the last sampled metadata with presentation times and
+  changed rectangles in preview pixels. Changes wake waits. They never authorize input.
+- `perception: "ocr"` separately enables temporary screenshots and incremental Vision OCR.
+  Use `{ocr: "Ready"}` as a condition or `{op: "click_ocr", text: "Next", expect: ...}`.
+  Live sessions use Vision’s fast recognition without language correction to reduce startup time.
+  This can misread small labels. Prefer an AX identifier when available. Ordinary `get_app_state`
+  observations outside live sessions keep accurate recognition. OCR reads use current window
+  captures and a single in-memory cache in the worker. `observe()` includes the requested OCR. Batches and
+  races only capture when a visual target or expectation needs it. A covered AX element
+  takes precedence over coordinates. Both visual options are off by default.
+
+#### Drive a window from a goal
+
+Use `drive` when you know the outcome and the next control depends on the picture. Give it a
+trusted, non-sensitive window. The model can click a wrong target, including an unlabelled region.
+An automatic filter for common risky labels cannot tell what an arbitrary control will do.
+
+```ts
+const result = await computer.run_live({
+    session: { app, window_id, timeout_ms: 20000 },
+    drive: { goal: "Show the most recent report. Finish when Quarterly report appears." },
+});
+nodeRepl.write(result);
+```
+
+For the moving target in the repository fixture, ask for repeated clicks and supply a stop
+condition. To reproduce it with a real Apple model, run
+`bun src/control/scripts/live-smoke.ts --background-only --visual-drive`. It opens its own
+temporary app, checks three hits on the shuffled square, then closes that app.
+
+```ts
+const live = computer.live({ app, window_id, timeout_ms: 20000 });
+try {
+    const result = await live.drive({
+        goal: "Click Show shapes, then keep clicking the square until Complete appears.",
+        until: { target: { identifier: "result" }, value: "Complete" },
+    });
+    nodeRepl.write({ status: result.status, trace: result.trace, metrics: result.metrics });
+} finally {
+    live.close();
+}
+```
+
+- **For questions**, use `drive: {goal: "Which column has the highest value?", max_actions: 0}`.
+  Zero enforces read-only operation. A trailing question mark or a recognized English question
+  opener also selects read-only mode. The reply is in `answer` and is a model interpretation.
+- **For actions**, the controller finds controls in Accessibility (AX) and the image. It can press,
+  scroll an observed scroll area, or set a field to a double-quoted literal in the goal. The model can
+  also point inside the window. Set `allow_points: false` to disable all coordinate actions. Use
+  `session.perception: "ocr"` for Vision text regions and OCR stop conditions. The default budget
+  is eight action attempts, configurable from zero through sixteen, and twenty model turns.
+- **For verification**, `until` accepts the same condition as a live step. It takes precedence over
+  the goal text. Without it, a final sentence such as `Finish when Complete appears.` or
+  `Stop when "Draft saved" is visible.` checks an exact, case-sensitive AX static text value.
+  `status: "verified"` records which test passed in `verifiedBy`. Without a check, success has
+  `status: "reported"` and relies on the model. `completed` counts dispatched actions with an
+  accepted refresh. A stopped task may already have changed the app. Inspect `trace[].effect`
+  before deciding what to do next.
+- **For speed**, a literal first click on a unique visible button can skip inference. For explicit
+  repeat requests such as "keep clicking", an `until` condition enables matching a moved, uniquely
+  recognizable colored object against its original appearance. This applies to canvases with no
+  actionable AX or OCR targets. Every click still requires current pixels and window identity.
+  Tracking is a heuristic. Position-dependent or changing instructions are better expressed as
+  separate goals.
+- **For timing**, `metrics.elapsedMs` covers the operation. For each attempted action,
+  `trace[].elapsedMs` covers capture through the native reply. `inferenceMs` measures generation on
+  Apple or the chat request on a configured provider. `modelMs` also includes worker communication.
+  These intervals overlap. Stale and interrupted predictions consume time without producing input.
+
+The default `drive.model` is `{ kind: "apple" }`. It needs macOS 27, a build with the vision-capable
+Foundation Models SDK and an available on-device model. Accessibility and Screen Recording access
+are required. The window stream defaults to 10 fps during inference. It wakes the controller on
+changes. The model sees individual current color screenshots. A new picture can interrupt an
+obsolete request. Continuous repainting may exhaust the budget.
+
+To use another image-capable model, set
+`drive.model: { kind: "chat", model: "openai-sub/gpt-6-luna", share_window: true }`.
+This opts into sending **the entire window screenshot**, the goal, and for actions, visible text,
+target descriptions and recent actions to the selected provider. Charges may apply. The image
+can include private data even when AX text is filtered. There is no automatic provider fallback.
+Omit `session.planner` and `session.jev` for drive calls. They control text decisions only.
+
+#### Predict the next steps while the app works
+
+`live.predict({goal, prefix, choices})` starts one decision after the first observation. While
+the model is choosing, GenesisTools can execute the independently authorized `prefix` (omit
+it for a choice alone). Include only steps that should run even if inference fails. A failed
+prefix cancels inference. A failed model or a wrong prediction cannot undo the prefix.
+
+The model sees the goal and option descriptions with generated IDs. Keep sensitive data out
+of those strings. The executor owns the actual steps and takes a new observation before
+checking the selected option's `when`. A mismatch stops immediately. Each step still has its
+own target and readback. A model can choose the wrong valid option. Only offer actions you
+authorize in that state.
+
+For example, the following script targets an app with a draft name field and a detail panel.
+Replace its identifiers and outcomes with ones you have observed. The caller has authorized
+both viewing options and the initial field edit.
+
+```ts
+const session = { app: "Example App", planner: { kind: "apple" } };
+const name = { identifier: "draft-name" };
+const ready = { target: name, value: "Sample" };
+const predict = {
+    goal: "Show me the changes to the draft",
+    prefix: [{ op: "set", target: name, value: "Sample", expect: ready }],
+    choices: [
+        {
+            id: "history", description: "Show the draft change history", when: ready,
+            steps: [{ op: "click", target: { identifier: "history" },
+                      expect: { target: { identifier: "revision-list" } } }],
+        },
+        {
+            id: "preview", description: "Preview the formatted draft", when: ready,
+            steps: [{ op: "click", target: { identifier: "preview" },
+                      expect: { target: { identifier: "preview-pane" } } }],
+        },
+    ],
+};
+const result = await computer.run_live({ session, predict });
+nodeRepl.write(result);
+```
+
+Pass one of `steps`, `drive` or `predict` to MCP's `run_live`. The persistent equivalent is
+`const live = computer.live(session)` followed by `await live.predict(predict)`. Close it in
+a `finally` block. The prefix and any one branch together may have up to 50 steps and share
+a deadline. Supply 1–32 uniquely described choices. Predictions reject nested model fallbacks.
+
+`prediction.choice` identifies the proposed branch and `admitted` means its guard matched.
+Check `ok` and `completed` separately. `decisionMs` measures inference including provider
+startup, `overlapMs` measures the portion concurrent with the prefix and `waitedMs` measures
+the remaining wait. Timings exclude the admission read. No estimate of saved wall time is assumed.
+
+| Session planner | When to use it |
+| --- | --- |
+| `{kind: "apple"}` | Default for explicit prediction. Requires macOS 26+, an SDK with Foundation Models and an available on-device model. A separate local worker uses constrained selection and a fresh transcript per call. |
+| `{kind: "jev", provider: "typesafe"}` | Requires `control.models=all`. Use a scored choice with the existing probability, margin and confidence checks. `"vercel"` is also supported. |
+| `{kind: "chat", model: "openai-sub/gpt-6-luna"}` | Use a configured GenesisTools model reference. Substitute another configured chat model to change providers. The entire answer must contain one allowed ID and END, or END alone to abstain. |
+
+No automatic failover occurs. Only the Apple path is guaranteed to stay on device. Jev and
+chat requests can use network services and incur charges. A session planner does not enable
+model calls for ordinary exact steps.
+
+#### Native actions
+
+A normal click prefers AXPress when the control offers it. Use `delivery: "ax"` to require
+that action. For an identified native AXButton, `delivery: "window"` requests a background
+mouse down/up pair in that window. It requires a measurable postcondition that is not already
+true. Web windows are excluded. The click keeps geometry, hit-test and takeover checks and
+never falls back to another click. Some apps consume a first click just to activate a window.
+Inspect the result instead of retrying automatically.
+
+In `live.timings`, `ms` covers the native request and response. For live AX actions and
+immediate button pairs, `dispatchMs` separately measures the AX system call or the time
+to construct and post mouse down/up. Posting can return before the app processes the events.
+Compare `metrics.elapsedMs` on identical verified workflows when choosing a route.
+
+Three operations derive their checks from the target state. They leave an already satisfied
+control alone and record `already_satisfied` under `deliveries`. A dispatched step still needs
+its readback to count toward `completed`.
+
+```ts
+await live.run([
+    { op: "set_checked", target: { identifier: "line-numbers" }, checked: true },
+    { op: "select_tab", target: { label: "Layout" } },
+    { op: "adjust", target: { identifier: "size" }, direction: "increment", value: "2" },
+]);
+```
+
+Checkboxes and switches require a readable binary value. Tabs require an AXTabGroup parent
+or ancestor and a readable selection attribute or binary value. A slider or stepper runs
+one AXIncrement or AXDecrement and checks the requested final AXValue string.
+These operations refuse unsupported roles, mixed states and missing actions.
+
+#### Reuse a verified interaction
+
+`await live.learn(steps)` **executes the steps**. On success it also returns a versioned routine
+and parameter names. A first-step field write becomes `input1`. Reuse it with
+`await live.replay(result.routine, {input1: "another draft"})`. The runner replaces set, type
+and paste inputs and their matching same-step value checks. Review other labels and expectations
+before saving a routine. Nothing saves automatically.
+
+A click may have `fallback: {intent: "Save the draft", allowed: [{identifier: "save"}]}`.
+On an exact miss only, enable a session planner or use the legacy `jev: true` shorthand.
+The adapter receives the intent and descriptions built from eligible roles and caller-supplied
+labels and identifiers. The runner checks only listed, enabled AXPress targets and reobserves
+the chosen control after the decision. It refuses ambiguous or changed controls.
+Learning records the actual selector and drops the fallback. Replay then needs no chooser.
+
+#### Stream choices from a provider
+
+`live.stream({model, goal, choices})` uses the repository model resolver. Each choice supplies
+`{id, description, step}`. Only the goal, IDs and descriptions are sent to the streaming model.
+The provider can choose any subset in any order, so only offer steps already authorized in that
+context. A complete ID line starts local execution while generation continues. Each ID can run
+once. Unknown IDs, repeats, a missing END marker or an interrupted stream stop the run and cannot
+undo a completed prefix. A separately enabled target fallback may call the session planner.
+Pass an AbortSignal as the last argument to cancel a live operation.
 
 ### Observe
 
@@ -178,7 +426,7 @@ on `get_app_state`. Cached pages keep the original observation timestamp and rej
 ### Parameters that actions share
 
 - `revision`: the observation an action must act on. `timeout_ms`: at most 120000 on every method except `list_windows`, `list_apps`, `find` and `close_session`, which refuse
-  it (`REQUEST_FAILED` over MCP). `press_sequence` takes `timeoutMs`.
+  it (`REQUEST_FAILED` over MCP). `press_sequence` takes `timeoutMs`. `run_live` takes `session.timeout_ms`.
 - `window_id`: the window the call means. A call is refused with `WRONG_WINDOW` when the app's latest observation is
   of another window, so it never acts on another window's references or pixels.
 - `allow_foreground`: see [Keep out of the user's way](#keep-out-of-the-users-way).
@@ -193,9 +441,20 @@ on `get_app_state`. Cached pages keep the original observation timestamp and rej
 
 ### AI use
 
-Ordinary UI calls use no AI. The only AI request path is Jev, through `provider:"typesafe"` (the default) or
-`"vercel"`, and only where a call says `jev:true` or `chooser:"jev"|"auto"`. An uncertain chooser returns evidence for
-the current host; it never starts another model.
+Model use is optional. Exact actions and readback work with `tools control config set control.models off`.
+The [shared control policy](../control/README.md#model-access) defaults to `subscriptions`, which
+allows on-device Apple and subscription accounts. For example, `openai-sub/gpt-6-luna` can use a
+configured subscription. A metered account for the same model is blocked.
+
+Run `tools control config set control.models all` only if you want to permit API charges,
+including Jev through TypeSafe or Vercel. Restore the default with
+`tools control config unset control.models`. API opt-in and screenshot sharing are independent.
+A chat vision request still needs `share_window: true`, including on a subscription.
+
+Ordinary UI calls use no AI. [Visual goals](#drive-a-window-from-a-goal) use the on-device model
+or an explicitly selected vision provider. Live predictions and exact-miss fallbacks use the
+[session planner](#predict-the-next-steps-while-the-app-works). `live.stream` uses its own explicit
+chat model. Existing semantic commands use Jev through TypeSafe or Vercel when explicitly enabled.
 
 `resolve_target` accepts `host_decision: {packet, answer}` for an explicit reply to an earlier escalation. It rereads
 the native window, rebinds any fingerprinted subtree, and checks packet expiry, scope, candidates and evidence before
@@ -448,7 +707,7 @@ outlive the current state.
   and a display-local point, and refreshes placement when displays change. The overlay is feedback for a watching
   person, not proof of input. `tools jev control cursor preview --coords 500,500` shows feedback without clicking or
   moving the hardware pointer.
-- **What costs money.** Only Jev calls (see [AI use](#ai-use)), each under its method's request cap. Ordinary
+- **What costs money.** Jev and chat provider calls can cost money (see [AI use](#ai-use)). Ordinary
   observation and actions are free and local.
 - **What it needs.** macOS, Bun, this repository, and the Accessibility and Screen Recording grants. No OpenAI runtime
   is required.

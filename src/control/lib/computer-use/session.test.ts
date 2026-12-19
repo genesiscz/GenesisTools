@@ -1,19 +1,66 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ReplEngine } from "@app/node-repl/lib/engine";
+import { CONFIG_VERSION } from "@genesiscz/utils/ai/config/schema";
 import { evaluationSchema } from "@genesiscz/utils/ai/evaluation/evaluate";
 import type { EvaluationResponse, Evaluator } from "@genesiscz/utils/ai/evaluation/service";
+import { loadJevSettings, setJevSetting, unsetJevSetting } from "@genesiscz/utils/ai/evaluation/settings";
 import { toMcpTools } from "@genesiscz/utils/api-descriptor";
+import { env } from "@genesiscz/utils/env";
+import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
+import { z } from "zod";
 import { createComputerMcpServer, invokeComputerTool, isComputerTool } from "../../mcp/server";
 import type { Observation } from "../decision/observation";
+import { controlChatAccount, controlChatTarget, createControlEvaluator, requireControlJev } from "../model-policy";
 import type { AxResult } from "../runner";
 import { computerApi, computerDescriptions } from "./descriptor";
+import { LiveBridge } from "./live-bridge";
+import { driveSchema } from "./live-contract";
+import { AppleDecision, LiveDecision, type LiveDecisionAdapter } from "./live-decision";
+import { groundWindow } from "./live-grounding";
+import type { ChoiceProvider } from "./live-provider";
+import { AppleVision, type VisionAdapter } from "./live-vision";
 import { NativeMenuSession } from "./menu";
 import { computerSchemas } from "./schemas";
 import { ComputerUse, type NativeBridge } from "./session";
+
+test("live timings distinguish an AX call or event post from a full action and never reuse it", async () => {
+    const bridge = new LiveBridge("Fixture", { request: async () => ({ ok: true, dispatchMs: 0.25 }), close() {} });
+    await bridge.run({ args: ["act"] });
+    await bridge.run({ args: ["see"] });
+    expect(bridge.timings.map((t) => t.dispatchMs)).toEqual([0.25, undefined]);
+    bridge.close();
+});
+
+test("live bridge reuses its transport and never replays an uncertain action", async () => {
+    const commands: unknown[] = [];
+    let closes = 0;
+    const bridge = new LiveBridge("Fixture", {
+        async request({ input }) {
+            commands.push(input.args);
+            if (commands.length === 2) {
+                throw new Error("disconnected");
+            }
+            return { ok: true };
+        },
+        close() {
+            closes++;
+        },
+    });
+    await bridge.run({ args: ["see", "--app", "Fixture"], timeoutMs: 800 });
+    expect(commands[0]).toEqual(["see", "--app", "Fixture", "--budget-ms", "800"]);
+    await expect(bridge.run({ args: ["act"] })).rejects.toThrow("disconnected");
+    await expect(bridge.run({ args: ["act"] })).rejects.toThrow("ended");
+    expect(commands).toHaveLength(2);
+    expect(bridge.timings.map((t) => t.command)).toEqual(["see", "act"]);
+    expect(closes).toBe(1);
+});
 
 function fixture(options: { evaluate?: Evaluator } = {}) {
     const elements: Observation["elements"] = [
@@ -99,6 +146,1173 @@ function fixture(options: { evaluate?: Evaluator } = {}) {
     };
     return { calls, timeouts, native, computer: new ComputerUse({ native, evaluate: options.evaluate }), snapshot };
 }
+function liveFixture(
+    onWake?: (snapshot: ReturnType<typeof fixture>["snapshot"]) => void,
+    options: { liveProvider?: ChoiceProvider; evaluate?: Evaluator; liveApple?: () => LiveDecisionAdapter } = {}
+) {
+    const f = fixture();
+    const wakes: string[][] = [];
+    f.snapshot.elements[3].AXSubrole = undefined;
+    const bridge = new LiveBridge("Fixture", {
+        async request({ input }) {
+            const args = z.array(z.string()).parse(input.args);
+            if (args[0] === "wake") {
+                wakes.push(args);
+                onWake?.(f.snapshot);
+                return { ok: true };
+            }
+            return f.native.run({ args });
+        },
+        close() {},
+    });
+    const owner = new ComputerUse({ liveFactory: () => bridge, ...options });
+    return { ...f, wakes, owner, live: owner.live({ app: "Fixture", jev: !!options.evaluate }) };
+}
+
+const nameField = { identifier: "name" };
+const saveButton = { identifier: "save" };
+
+test("live mixed actions verify the refreshed value and wait for an AX change without another click", async () => {
+    const f = liveFixture((snapshot) => {
+        snapshot.elements[2].AXValue = "done";
+    });
+    const result = await f.live.run([
+        { op: "set", target: nameField, value: "new", expect: { target: nameField, value: "new" } },
+        { op: "click", target: saveButton, expect: { target: nameField, value: "done" } },
+    ]);
+    expect(result).toMatchObject({ ok: true, completed: 2 });
+    expect(f.wakes).toEqual([["wake", "750", "2"]]);
+    expect(f.live.timings.map((t) => t.command)).toEqual(["see", "act", "act", "wake", "see"]);
+    f.owner.close_session();
+    await expect(f.live.observe()).rejects.toThrow("closed");
+});
+
+test("live runner prevalidates the entire batch and stops at ambiguous or covered controls", async () => {
+    const f = liveFixture();
+    const click = { op: "click" as const, target: saveButton, expect: { target: nameField } };
+    await expect(f.live.run([click, { ...click, target: {} }])).rejects.toThrow();
+    expect(f.calls).toHaveLength(0);
+    f.snapshot.elements.push({ ...f.snapshot.elements[1], index: 4 });
+    expect(await f.live.run([click])).toMatchObject({ ok: false, completed: 0, effect: "none" });
+    f.snapshot.elements[4].role = "AXSheet";
+    expect(await f.live.run([click])).toMatchObject({ ok: false, error: expect.stringContaining("modal") });
+    expect(f.calls.map((args) => args[0])).toEqual(["see", "see"]);
+    f.live.close();
+});
+
+test("live race refuses competing outcomes and cancellation stops after the dispatched step", async () => {
+    const cancel = new AbortController();
+    const f = liveFixture(() => cancel.abort());
+    await expect(f.live.race([{ target: nameField }, { target: saveButton }])).rejects.toThrow("Multiple");
+    const step = { op: "click" as const, target: saveButton, expect: { target: { label: "Results" } } };
+    expect(await f.live.run([step, step], cancel.signal)).toMatchObject({
+        ok: false,
+        completed: 0,
+        effect: "dispatched",
+    });
+    expect(f.calls.filter((args) => args[0] === "act")).toHaveLength(1);
+    f.live.close();
+});
+
+test("live value hints never admit a changed window, and missing controls use ordinary waits", async () => {
+    const changed = liveFixture((snapshot) => {
+        snapshot.window.id = 99;
+        snapshot.elements[2].AXValue = "done";
+    });
+    const result = await changed.live.run([
+        { op: "wait", expect: { target: nameField, value: "done" } },
+        { op: "click", target: saveButton, expect: { target: nameField } },
+    ]);
+    expect(result.ok).toBe(false);
+    expect(changed.calls.every((args) => args[0] === "see")).toBe(true);
+    changed.live.close();
+    const missing = liveFixture((snapshot) => {
+        snapshot.elements[1].AXTitle = "Arrived";
+    });
+    await missing.live.race([{ target: { label: "Arrived" } }]);
+    expect(missing.wakes).toEqual([["wake", "250"]]);
+    missing.live.close();
+});
+
+test("live execution halts on a secure field before selecting or dispatching", async () => {
+    const f = liveFixture();
+    f.snapshot.elements[3].AXSubrole = "AXSecureTextField";
+    expect(await f.live.run([{ op: "click", target: saveButton, expect: { target: nameField } }])).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("Authentication"),
+    });
+    expect(f.calls.map((args) => args[0])).toEqual(["see"]);
+    f.live.close();
+});
+
+test("live perception keeps the cache in the worker and captures only for visual evidence", async () => {
+    const plain = liveFixture();
+    await expect(plain.live.run([{ op: "wait", expect: { ocr: "Ready" } }])).rejects.toThrow("Enable perception");
+    expect(plain.calls).toHaveLength(0);
+    plain.live.close();
+    const f = fixture();
+    f.snapshot.elements[3].AXSubrole = undefined;
+    const source = { x: 20, y: 20, width: 80, height: 20 };
+    const crop = { x: 0, y: 0, width: 800, height: 600 };
+    const capture = {
+        id: crypto.randomUUID(),
+        pid: 7,
+        windowID: 10,
+        launch: 123,
+        created: Date.now() / 1000,
+        bounds: f.snapshot.window,
+        pixelHash: "a".repeat(64),
+        pngHash: "b".repeat(64),
+        regions: [{ id: "v0", source }],
+        transform: { sourceWidth: 800, sourceHeight: 600, processedWidth: 800, processedHeight: 600, crop },
+    };
+    const bridge = new LiveBridge("Fixture", {
+        async request({ input }) {
+            const args = z.array(z.string()).parse(input.args);
+            if (args[0] === "frames") {
+                expect(args[1]).toBe("5");
+                return {
+                    ok: true,
+                    frames: [{ sequence: 1, captured: 1, width: 400, height: 300, changed: [[0, 0, 400, 300]] }],
+                };
+            }
+            const state = await f.native.run({ args });
+            return {
+                ...state,
+                perception: {
+                    capture,
+                    method: "vision-ocr",
+                    expiresInSeconds: 30,
+                    regions: [
+                        {
+                            id: "v0",
+                            text: "Ready",
+                            confidence: 0.99,
+                            source,
+                            screen: { x: -490, y: 110, width: 40, height: 10 },
+                        },
+                    ],
+                },
+            };
+        },
+        close() {},
+    });
+    const live = new ComputerUse({ liveFactory: () => bridge }).live({
+        app: "Fixture",
+        perception: "ocr",
+        frame_rate: 5,
+    });
+    expect((await live.race([{ ocr: "Ready" }])).index).toBe(0);
+    await live.observe();
+    expect(f.calls.every((args) => args.includes("--perception") && !args.includes("--perception-reuse"))).toBe(true);
+    const result = await live.run([
+        { op: "set", target: nameField, value: "local", expect: { target: nameField, value: "local" } },
+    ]);
+    expect(result.ok).toBe(true);
+    expect(f.calls.slice(2).map((args) => [args[0], args.includes("--no-image")])).toEqual([
+        ["see", true],
+        ["act", true],
+    ]);
+    expect((await live.run([{ op: "click_ocr", text: "Ready", expect: { ocr: "Ready" } }])).ok).toBe(true);
+    expect(f.calls.slice(-3).map((args) => [args[0], args.includes("--perception")])).toEqual([
+        ["see", true],
+        ["act", false],
+        ["see", true],
+    ]);
+    expect(live.frames[0].changed).toEqual([[0, 0, 400, 300]]);
+    live.close();
+});
+
+test("window delivery is a single background event pair with no AX retry on lost delivery", async () => {
+    const f = liveFixture();
+    Object.assign(f.snapshot.elements[1], { x: 10, y: 15, width: 55, height: 22 });
+    const step = {
+        op: "click" as const,
+        delivery: "window" as const,
+        target: saveButton,
+        expect: { target: nameField, value: "changed" },
+    };
+    const run = f.native.run;
+    f.native.run = async (call) => {
+        const reply = await run(call);
+        if (call.args[0] === "act") {
+            throw new Error("lost");
+        }
+        return reply;
+    };
+    const result = await f.live.run([step, step]);
+    expect(result).toMatchObject({
+        ok: false,
+        completed: 0,
+        effect: "unknown",
+        deliveries: [{ route: "window", effect: "unknown" }],
+    });
+    const acts = f.calls.filter((args) => args[0] === "act");
+    expect(acts).toHaveLength(1);
+    expect(acts[0]).toContain("--background");
+    expect(acts[0]).toContain("click");
+    f.live.close();
+});
+
+test("a window click refuses an already true postcondition or web content before input", async () => {
+    const f = liveFixture();
+    Object.assign(f.snapshot.elements[1], { x: 10, y: 15, width: 55, height: 22 });
+    const step = {
+        op: "click" as const,
+        delivery: "window" as const,
+        target: saveButton,
+        expect: { target: nameField, value: "old" },
+    };
+    expect(await f.live.run([step])).toMatchObject({ ok: false, effect: "none" });
+    f.snapshot.elements.push({ index: 4, depth: 1, role: "AXWebArea" });
+    expect(await f.live.run([{ ...step, expect: { target: nameField, value: "new" } }])).toMatchObject({
+        ok: false,
+        effect: "none",
+    });
+    expect(f.calls.every((args) => args[0] === "see")).toBe(true);
+    f.live.close();
+});
+
+test("specialized controls verify reported state, avoid toggling twice and refuse unknown roles", async () => {
+    const f = liveFixture();
+    const rows = f.snapshot.elements;
+    rows.push(
+        { index: 4, depth: 1, role: "AXTabGroup" },
+        { index: 5, depth: 2, role: "AXRadioButton", AXTitle: "Second", AXValue: "0", actions: ["AXPress"] },
+        { index: 6, depth: 1, role: "AXSlider", AXIdentifier: "size", AXValue: "1", actions: ["AXIncrement"] },
+        { index: 7, depth: 1, role: "AXCheckBox", AXIdentifier: "flag", AXValue: "0", actions: ["AXPress"] }
+    );
+    const run = f.native.run;
+    f.native.run = async (call) => {
+        const args = call.args;
+        if (args[0] === "act") {
+            expect(args).toContain("perform");
+            const index = Number(args[args.indexOf("--element") + 1]);
+            rows[index].AXValue = index === 6 ? "2" : "1";
+        }
+        return run(call);
+    };
+    const toggle = { op: "set_checked" as const, target: { identifier: "flag" }, checked: true };
+    const tab = { op: "select_tab" as const, target: { label: "Second" } };
+    const slider = {
+        op: "adjust" as const,
+        target: { identifier: "size" },
+        direction: "increment" as const,
+        value: "2",
+    };
+    const result = await f.live.run([toggle, toggle, tab, tab, slider]);
+    expect(result).toMatchObject({ ok: true, completed: 5, metrics: { actions: 3, requests: 0 } });
+    expect(result.deliveries.map((item) => item.effect)).toEqual([
+        "dispatched",
+        "already_satisfied",
+        "dispatched",
+        "already_satisfied",
+        "dispatched",
+    ]);
+    expect(f.calls.at(-1)).toContain("AXIncrement");
+    rows[7].AXValue = "2";
+    expect((await f.live.run([toggle])).ok).toBe(false);
+    rows[4].role = "AXGroup";
+    expect((await f.live.run([tab])).ok).toBe(false);
+    expect((await f.live.run([{ ...slider, direction: "decrement", value: "1" }])).ok).toBe(false);
+    expect(f.calls.filter((args) => args[0] === "act")).toHaveLength(3);
+    f.live.close();
+});
+
+test("live routines learn only verified runs and bind input without changing the action", async () => {
+    const f = liveFixture();
+    const value = "draft";
+    const learned = await f.live.learn([{ op: "set", target: nameField, value, expect: { target: nameField, value } }]);
+    if (!learned.ok) {
+        throw new Error(learned.error);
+    }
+    expect(learned.parameters).toEqual(["input1"]);
+    expect(SafeJSON.stringify(learned.routine)).not.toContain("draft");
+    await expect(f.live.replay(learned.routine, {})).rejects.toThrow("Missing routine");
+    await expect(f.live.replay({ ...learned.routine, app: "Other" }, { input1: "x" })).rejects.toThrow(
+        "another application"
+    );
+    expect(await f.live.replay(learned.routine, { input1: "new" })).toMatchObject({ ok: true, completed: 1 });
+    expect(f.snapshot.elements[2].AXValue).toBe("new");
+    const refused = await f.live.learn([
+        { op: "click", target: { identifier: "missing" }, expect: { target: saveButton } },
+    ]);
+    expect(refused).not.toHaveProperty("routine");
+    f.live.close();
+});
+
+test("live Jev fallback only runs on an exact miss and cannot select beyond allowed references", async () => {
+    let requests = 0;
+    const f = liveFixture(undefined, {
+        evaluate: async () => {
+            requests++;
+            return evaluation({ target: { type: "choice", choice: "c0", probabilities: { c0: 1, abstain: 0 } } });
+        },
+    });
+    const step = {
+        op: "click" as const,
+        target: saveButton,
+        expect: { target: nameField },
+        fallback: { intent: "Save", allowed: [saveButton] },
+    };
+    expect(await f.live.run([step])).toMatchObject({ ok: true, metrics: { requests: 0 } });
+    const missing = { ...step, target: { label: "Store" } };
+    const learned = await f.live.learn([missing]);
+    if (!learned.ok) {
+        throw new Error(learned.error);
+    }
+    expect(learned.metrics.requests).toBe(1);
+    expect(learned.routine.steps[0]).toEqual({ op: "click", target: saveButton, expect: step.expect });
+    expect(await f.live.replay(learned.routine)).toMatchObject({ ok: true, metrics: { requests: 0 } });
+    expect(await f.live.run([{ ...missing, fallback: { intent: "Save", allowed: [nameField] } }])).toMatchObject({
+        ok: false,
+        effect: "none",
+    });
+    // The text field has no AXPress. Refuse before consulting a model.
+    expect(requests).toBe(1);
+    expect(f.calls.filter((args) => args[0] === "act")).toHaveLength(3);
+    f.live.close();
+});
+
+test("live decisions validate Apple output, reuse the isolated worker and never fall through to a cloud adapter", async () => {
+    let starts = 0,
+        closes = 0;
+    const replies = ["c1", "abstain", "invented"];
+    const adapter = new LiveDecision(
+        { kind: "apple" },
+        {
+            apple: () =>
+                new AppleDecision(async () => {
+                    starts++;
+                    return {
+                        async request({ input }) {
+                            expect(Object.keys(input).sort()).toEqual(["descriptions", "goal"]);
+                            return { ok: true, choice: replies.shift() };
+                        },
+                        close() {
+                            closes++;
+                        },
+                    };
+                }),
+            chat: async () => {
+                throw new Error("Unexpected paid request");
+            },
+            evaluate: async () => {
+                throw new Error("Unexpected evaluation");
+            },
+        }
+    );
+    const input = {
+        signal: new AbortController().signal,
+        timeoutMs: 1000,
+        goal: "Increase",
+        descriptions: ["Decrease", "Increase"],
+    };
+    expect(await adapter.choose(input)).toBe(1);
+    await expect(adapter.choose(input)).rejects.toThrow("abstained");
+    await expect(adapter.choose(input)).rejects.toThrow("outside");
+    adapter.close();
+    expect([starts, closes]).toEqual([1, 1]);
+});
+
+test("chat decisions require one complete result, and Jev retains its probability gate", async () => {
+    const input = {
+        signal: new AbortController().signal,
+        timeoutMs: 1000,
+        goal: "Save",
+        descriptions: ["Save", "Cancel"],
+    };
+    const deps = {
+        chat: async ({ onChunk }: Parameters<ChoiceProvider>[0]) => onChunk("c0\nc1\nEND"),
+        evaluate: async () =>
+            evaluation({ target: { type: "choice", choice: "c0", probabilities: { c0: 0.6, c1: 0.4, abstain: 0 } } }),
+    };
+    await expect(new LiveDecision({ kind: "chat", model: "fixture" }, deps).choose(input)).rejects.toThrow(
+        "one decision"
+    );
+    await expect(new LiveDecision({ kind: "jev" }, deps).choose(input)).rejects.toThrow("abstained");
+});
+
+const predictedSave = {
+    goal: "Save the draft",
+    prefix: [
+        {
+            op: "set" as const,
+            target: nameField,
+            value: "local-draft",
+            expect: { target: nameField, value: "local-draft" },
+        },
+    ],
+    choices: [
+        {
+            id: "save",
+            description: "Save changes",
+            when: { target: nameField, value: "local-draft" },
+            steps: [{ op: "click" as const, target: saveButton, expect: { target: saveButton } }],
+        },
+    ],
+};
+
+async function withControlConfig(run: () => Promise<void>) {
+    const snapshot = env.testing.snapshot();
+    const root = mkdtempSync(join(tmpdir(), "computer-accounts-"));
+    try {
+        env.testing.set("GENESIS_TOOLS_HOME", root);
+        const dir = join(root, ".genesis-tools", "ai");
+        mkdirSync(dir, { recursive: true });
+        const entry = (id: string, provider: string, mode: string) => ({
+            id,
+            name: id,
+            provider,
+            billing: { mode },
+            enabled: true,
+            credentials: {},
+            useEnvApiKey: false,
+        });
+        writeFileSync(
+            join(dir, "config.json"),
+            SafeJSON.stringify({
+                version: CONFIG_VERSION,
+                accounts: [
+                    entry("acc_work", "openai-sub", "subscription"),
+                    entry("acc_personal", "openai", "metered"),
+                    entry("acc_proxy", "ai-proxy", "free"),
+                    entry("acc_mislabeled", "openai", "subscription"),
+                    entry("acc_mismatch", "openai-sub", "metered"),
+                ],
+                defaults: { account: { chat: "@account/acc_personal" } },
+                models: {
+                    aliases: { cheap: "@account/acc_personal:gpt-6-luna", work: "@account/acc_work:gpt-6-luna" },
+                },
+            })
+        );
+        await run();
+    } finally {
+        env.testing.restore(snapshot);
+        await loadJevSettings();
+    }
+}
+
+test("computer use checks resolved billing and provider before binding any AI account", async () => {
+    await withControlConfig(async () => {
+        const signal = new AbortController().signal;
+        const hint = "tools control config set control.models all";
+        for (const ref of [
+            "openai/gpt-6-luna",
+            "gpt-6-luna",
+            "cheap",
+            "@account/acc_personal:gpt-6-luna",
+            "@proxy/openai/gpt-6-luna",
+            "@account/acc_mislabeled:gpt-6-luna",
+            "@account/acc_mismatch:gpt-6-luna",
+        ]) {
+            await expect(controlChatTarget(ref, signal)).rejects.toThrow(hint);
+        }
+        for (const ref of ["work", "openai-sub/gpt-6-luna", "@account/acc_work:gpt-6-luna"]) {
+            expect((await controlChatAccount(ref)).account.id).toBe("acc_work");
+        }
+        for (const provider of ["typesafe", "vercel"] as const) {
+            const evaluate = await createControlEvaluator({ provider });
+            await expect(evaluate({ input: { state: {}, questions: {} } })).rejects.toThrow(hint);
+        }
+        await expect(controlChatAccount("@account/acc_missing:gpt-6-luna")).rejects.toThrow(hint);
+        await setJevSetting("control.models", "all");
+        expect((await controlChatAccount("cheap")).account.id).toBe("acc_personal");
+        await requireControlJev();
+        await setJevSetting("control.models", "off");
+        await expect(controlChatAccount("work")).rejects.toThrow(
+            "tools control config set control.models subscriptions"
+        );
+        await unsetJevSetting("control.models");
+        await expect(controlChatAccount("cheap")).rejects.toThrow(hint);
+    });
+});
+
+test("blocked predictors never start the prefix and vision refuses API accounts before capturing a window", async () => {
+    await withControlConfig(async () => {
+        const f = fixture();
+        f.snapshot.elements.pop();
+        const owner = new ComputerUse({
+            liveFactory: (app) =>
+                new LiveBridge(app, {
+                    request: async ({ input }) => f.native.run({ args: z.array(z.string()).parse(input.args) }),
+                    close() {},
+                }),
+        });
+        try {
+            const chat = { kind: "chat" as const, model: "cheap" };
+            const hint = "tools control config set control.models all";
+            await expect(
+                owner.run_live({
+                    session: { app: "Fixture" },
+                    drive: { goal: "Choose a tab", model: { ...chat, share_window: true } },
+                })
+            ).rejects.toThrow(hint);
+            expect(f.calls).toHaveLength(0);
+            for (const planner of [chat, { kind: "jev" as const }]) {
+                const result = await owner.run_live({ session: { app: "Fixture", planner }, predict: predictedSave });
+                expect(result).toMatchObject({ ok: false, completed: 0, error: expect.stringContaining(hint) });
+            }
+            const live = owner.live({ app: "Fixture" });
+            const result = await live.stream({
+                model: "cheap",
+                goal: "Save",
+                choices: [{ id: "save", description: "Save", step: predictedSave.choices[0].steps[0] }],
+            });
+            expect(result).toMatchObject({ ok: false, completed: 0, error: expect.stringContaining(hint) });
+            expect(f.calls.every((args) => args[0] === "see")).toBe(true);
+        } finally {
+            owner.close_session();
+        }
+    });
+});
+
+test("models off keeps exact actions available and blocks on-device inference, even in an open session", async () => {
+    await withControlConfig(async () => {
+        let started = false;
+        const f = liveFixture(undefined, {
+            liveApple: () => ({
+                select: async () => {
+                    started = true;
+                    return "c0";
+                },
+            }),
+        });
+        try {
+            await setJevSetting("control.models", "off");
+            await expect(f.live.drive({ goal: "What is visible?" })).rejects.toThrow("models are off");
+            expect(await f.live.predict(predictedSave)).toMatchObject({
+                ok: false,
+                completed: 0,
+                error: expect.stringContaining("models are off"),
+            });
+            await expect(
+                f.live.stream({
+                    model: "work",
+                    goal: "Save",
+                    choices: [{ id: "save", description: "Save", step: predictedSave.choices[0].steps[0] }],
+                })
+            ).rejects.toThrow("models are off");
+            const apple = new AppleDecision(async () => {
+                started = true;
+                throw new Error("Unreachable worker");
+            });
+            await expect(
+                apple.select({
+                    goal: "Save",
+                    descriptions: ["Save"],
+                    timeoutMs: 1000,
+                    signal: new AbortController().signal,
+                })
+            ).rejects.toThrow("models are off");
+            expect(started).toBe(false);
+            expect(f.calls.some((args) => args[0] === "act")).toBe(false);
+            expect(await f.live.run(predictedSave.prefix)).toMatchObject({
+                ok: true,
+                completed: 1,
+                metrics: { requests: 0 },
+            });
+        } finally {
+            f.live.close();
+        }
+    });
+});
+
+test("prediction overlaps the independent prefix, checks fresh state and shares one budget", async () => {
+    const answer = Promise.withResolvers<string>();
+    let started = false;
+    const f = liveFixture(undefined, {
+        liveApple: () => ({
+            select: async (request) => {
+                started = true;
+                expect(request.descriptions).toEqual(["Save changes"]);
+                expect(SafeJSON.stringify(request)).not.toContain("local-draft");
+                return answer.promise;
+            },
+        }),
+    });
+    const run = f.native.run;
+    f.native.run = async (call) => {
+        if (call.args.includes("set")) {
+            expect(started).toBe(true);
+            answer.resolve("c0");
+        }
+        return run(call);
+    };
+    const result = await f.live.predict(predictedSave);
+    expect(result).toMatchObject({
+        ok: true,
+        completed: 2,
+        metrics: { requests: 1, actions: 2 },
+        prediction: { choice: "save", admitted: true, adapter: "apple" },
+    });
+    expect(f.calls.map((args) => args[0])).toEqual(["see", "act", "see", "act"]);
+    f.live.close();
+});
+
+test("prediction cannot act on a stale control or spend a second decision after a bad guess", async () => {
+    const f = liveFixture(undefined, { liveApple: () => ({ select: async () => "c0" }) });
+    const run = f.native.run;
+    f.native.run = async (call) => {
+        const reply = await run(call);
+        if (call.args.includes("set")) {
+            f.snapshot.elements[2].AXValue = "changed";
+        }
+        return reply;
+    };
+    const result = await f.live.predict(predictedSave);
+    expect(result).toMatchObject({
+        ok: false,
+        completed: 1,
+        metrics: { requests: 1, actions: 1 },
+        prediction: { choice: "save", admitted: false },
+    });
+    expect(f.calls.map((args) => args[0])).toEqual(["see", "act", "see"]);
+    f.live.close();
+});
+
+test("a failed prefix cancels pending inference and does not run the predicted branch", async () => {
+    let cancelled = false;
+    const f = liveFixture(undefined, {
+        liveApple: () => ({
+            select: ({ signal }) =>
+                new Promise((resolve) => {
+                    signal.addEventListener(
+                        "abort",
+                        () => {
+                            cancelled = true;
+                            resolve("c0");
+                        },
+                        { once: true }
+                    );
+                }),
+        }),
+    });
+    const result = await f.live.predict({
+        ...predictedSave,
+        prefix: [{ ...predictedSave.prefix[0], target: { label: "gone" } }],
+    });
+    expect(result).toMatchObject({ ok: false, completed: 0, prediction: { admitted: false } });
+    expect(cancelled).toBe(true);
+    expect(f.calls.map((args) => args[0])).toEqual(["see"]);
+    f.live.close();
+});
+
+test("prediction validates every possible path before starting any input or model", async () => {
+    const f = liveFixture();
+    await expect(
+        f.live.predict({ ...predictedSave, choices: [...predictedSave.choices, ...predictedSave.choices] })
+    ).rejects.toThrow("unique");
+    await expect(
+        f.live.predict({
+            ...predictedSave,
+            prefix: Array(49).fill(predictedSave.prefix[0]),
+            choices: [
+                {
+                    ...predictedSave.choices[0],
+                    steps: [...predictedSave.choices[0].steps, ...predictedSave.choices[0].steps],
+                },
+            ],
+        })
+    ).rejects.toThrow("50 steps");
+    expect(f.calls).toHaveLength(0);
+    f.live.close();
+});
+
+function visionFixture(
+    next: VisionAdapter["next"],
+    config: {
+        secure?: boolean;
+        interrupt?: boolean;
+        repainted?: boolean;
+        completion?: string;
+        stale?: boolean;
+        uncertain?: boolean;
+    } = {}
+) {
+    const f = fixture();
+    if (!config.secure) {
+        f.snapshot.elements.pop();
+    }
+    Object.assign(f.snapshot.elements[1], { x: -450, y: 150, width: 50, height: 25, AXTitle: "Open" });
+    Object.assign(f.snapshot.elements[2], { x: -400, y: 220, width: 100, height: 30 });
+    let observation = 0;
+    let closes = 0;
+    let actions = 0;
+    const commands: string[] = [];
+    const computer = new ComputerUse({
+        liveVision: () => ({
+            next,
+            close: () => {
+                closes++;
+            },
+        }),
+        liveFactory: (app) =>
+            new LiveBridge(app, {
+                async request({ input }) {
+                    const args = z.array(z.string()).parse(input.args);
+                    commands.push(args[0]);
+                    switch (args[0]) {
+                        case "frames":
+                            return { ok: true, frames: [] };
+                        case "stop-frames":
+                            return { ok: true };
+                        case "watch":
+                            return { ok: true, current: !(config.interrupt && observation === 1) };
+                        case "current":
+                            return { ok: true, current: !(config.stale && observation === 1) };
+                        case "see": {
+                            const reply = await f.native.run({ args });
+                            const image = `pixels-${++observation}`;
+                            await Bun.write(f.snapshot.screenshot.path, image);
+                            return {
+                                ...reply,
+                                perception: {
+                                    capture: {
+                                        id: "capture",
+                                        pngHash: createHash("sha256").update(image).digest("hex"),
+                                    },
+                                },
+                            };
+                        }
+                        case "act": {
+                            actions++;
+                            if (config.completion) {
+                                f.snapshot.elements.push({
+                                    index: 3,
+                                    depth: 1,
+                                    role: "AXStaticText",
+                                    AXValue: config.completion,
+                                    AXIdentifier: "status",
+                                    x: -420,
+                                    y: 120,
+                                    width: 80,
+                                    height: 25,
+                                });
+                            }
+                            if (config.repainted && actions === 1) {
+                                return { ok: false, dispatchState: "not_started", frameInvalidated: true };
+                            }
+                            if (config.uncertain) {
+                                throw new Error("transport lost");
+                            }
+                            f.snapshot.elements[1].AXTitle = "Next";
+                            return f.native.run({ args });
+                        }
+                        default:
+                            throw new Error("Unexpected bridge call");
+                    }
+                },
+                close() {},
+            }),
+    });
+    return { computer, commands, calls: f.calls, counts: () => ({ closes, actions }) };
+}
+
+const sessionInput = { app: "Fixture" };
+const finished = { target: { identifier: "name" }, value: "project" };
+const visualGoal = 'Open the editor and set the name to "project"';
+
+test("run_live drives new window pixels through MCP and verifies exact readback without another model call", async () => {
+    const seen: string[] = [];
+    const f = visionFixture(async ({ frame, prompt }) => {
+        seen.push(new TextDecoder().decode(frame.bytes));
+        expect(prompt).not.toContain("SECRET");
+        expect(prompt).not.toContain("file:");
+        if (seen.length === 1) {
+            expect(prompt).toContain("Click Open");
+            return { command: "A1", inferenceMs: 12 };
+        }
+        expect(prompt).toContain("Click Next");
+        expect(prompt).toContain("Click Open");
+        return { command: "A2", inferenceMs: 10 };
+    });
+    const result = await invokeComputerTool({
+        computer: f.computer,
+        name: "run_live",
+        input: { session: sessionInput, drive: { goal: visualGoal, until: finished } },
+    });
+    expect(result).toMatchObject({ ok: true, status: "verified", completed: 2, metrics: { requests: 2, actions: 2 } });
+    expect(seen).toEqual(["pixels-1", "pixels-2"]);
+    expect(f.counts()).toEqual({ closes: 1, actions: 2 });
+    expect(f.commands.at(-1)).toBe("stop-frames");
+    expect(SafeJSON.stringify(result)).not.toContain("project");
+    expect(result).not.toHaveProperty("state");
+});
+
+test("vision discards a completed stale prediction and validates the new answer against its own image", async () => {
+    const f = visionFixture(
+        async ({ frame }) => ({
+            command: new TextDecoder().decode(frame.bytes) === "pixels-1" ? "A1" : "ANSWER Green",
+        }),
+        { stale: true }
+    );
+    const result = await f.computer.run_live({ session: sessionInput, drive: { goal: "What is shown?" } });
+    expect(result).toMatchObject({
+        ok: true,
+        status: "reported",
+        answer: "Green",
+        metrics: { requests: 2, actions: 0 },
+    });
+    expect(f.counts().actions).toBe(0);
+});
+
+test("a repaint during generation cancels the obsolete request before planning again", async () => {
+    let interrupted = false;
+    const f = visionFixture(
+        async ({ signal, frame }) => {
+            if (new TextDecoder().decode(frame.bytes) === "pixels-1") {
+                return new Promise((_, reject) =>
+                    signal.addEventListener(
+                        "abort",
+                        () => {
+                            interrupted = true;
+                            reject(signal.reason);
+                        },
+                        { once: true }
+                    )
+                );
+            }
+            return { command: "DONE" };
+        },
+        { interrupt: true }
+    );
+    const result = await f.computer.run_live({ session: sessionInput, drive: { goal: "Observe progress" } });
+    expect(result).toMatchObject({ ok: true, status: "reported", metrics: { requests: 2, actions: 0 } });
+    expect(interrupted).toBe(true);
+});
+
+test("a repeat goal tracks the original patch only across a unique move in the same context", async () => {
+    const f = fixture();
+    f.snapshot.elements.splice(1);
+    const state = await f.computer.get_app_state({ app: "Fixture", image: true });
+    const plan = driveSchema.parse({ goal: "Keep clicking the square", until: finished });
+    const { createCanvas } = await loadCanvas();
+    function draw(squares: number[]) {
+        const canvas = createCanvas(240, 180);
+        const context = canvas.getContext("2d");
+        context.fillStyle = "white";
+        context.fillRect(0, 0, 240, 180);
+        context.fillStyle = "purple";
+        for (let i = 0; i < 3; i++) {
+            const cx = 40 + 80 * i;
+            if (squares.includes(i)) {
+                context.fillRect(cx - 30, 60, 60, 60);
+            } else {
+                context.beginPath();
+                context.arc(cx, 90, 30, 0, Math.PI * 2);
+                context.fill();
+            }
+        }
+        return canvas.toBuffer("image/png");
+    }
+    try {
+        const first = await groundWindow(state, draw([2]), plan, []);
+        const choice = first.decode("A3");
+        if (choice.op !== "point") {
+            throw new Error("Missing visual landmark");
+        }
+        const tracker = first.track(choice);
+        expect(tracker).toBeDefined();
+        const moved = await groundWindow({ ...state, window: { ...state.window } }, draw([0]), plan, [], tracker);
+        expect(moved.tracked).toMatchObject({ op: "point", x: 1 / 6 });
+        for (const layout of [[2], [0, 1], []]) {
+            expect((await groundWindow(state, draw(layout), plan, [], tracker)).tracked).toBeUndefined();
+        }
+        expect(
+            (await groundWindow(state, draw([0]), { ...plan, until: undefined }, [], tracker)).tracked
+        ).toBeUndefined();
+        expect(
+            (
+                await groundWindow(
+                    { ...state, window: { ...state.window, title: "Other" } },
+                    draw([0]),
+                    plan,
+                    [],
+                    tracker
+                )
+            ).tracked
+        ).toBeUndefined();
+    } finally {
+        f.computer.close_session();
+    }
+});
+
+test("a goal can name its final visible text without a scripted condition", async () => {
+    for (const completion of ["Ready", "Not Ready"]) {
+        const f = visionFixture(
+            async ({ prompt }) => ({ command: prompt.includes('"visibleText":["') ? "DONE" : "A1" }),
+            { completion }
+        );
+        const result = await f.computer.run_live({
+            session: sessionInput,
+            drive: { goal: "Open the editor. Finish when Ready appears." },
+        });
+        expect(result.ok).toBe(completion === "Ready");
+        if (result.ok) {
+            expect(result).toMatchObject({
+                status: "verified",
+                verifiedBy: "goal_text",
+                metrics: { requests: 1, actions: 1 },
+            });
+        }
+    }
+});
+
+test("a last-moment repaint can only trigger fresh planning before delivery", async () => {
+    const f = visionFixture(
+        async ({ frame }) => ({ command: new TextDecoder().decode(frame.bytes) === "pixels-1" ? "A1" : "A2" }),
+        { repainted: true }
+    );
+    const result = await f.computer.run_live({ session: sessionInput, drive: { goal: visualGoal, until: finished } });
+    expect(result).toMatchObject({
+        ok: true,
+        status: "verified",
+        completed: 1,
+        trace: [
+            { effect: "not_started", stale: true },
+            { op: "set", effect: "dispatched" },
+        ],
+    });
+    expect(f.commands.filter((c) => c === "see")).toHaveLength(2);
+});
+
+test("questions cannot turn a model's target selection into an action", async () => {
+    const f = visionFixture(async ({ codes }) => {
+        expect(codes).toEqual(["ANSWER"]);
+        return { command: "POINT 30 40" };
+    });
+    const result = await f.computer.run_live({ session: sessionInput, drive: { goal: "Which item is blue?" } });
+    expect(result.ok).toBe(false);
+    expect(f.counts().actions).toBe(0);
+});
+
+test("visual clicks use the bound image scale, negative window origin and background delivery", async () => {
+    const f = visionFixture(async () => ({ command: "POINT 750 500" }));
+    const result = await f.computer.run_live({
+        session: sessionInput,
+        drive: { goal: "Pick the icon", until: { target: { label: "Next" } } },
+    });
+    expect(result).toMatchObject({ ok: true, status: "verified" });
+    const act = f.calls.find((args) => args[0] === "act");
+    expect(act).toContain("-200,250");
+    expect(act).toContain("--background");
+});
+
+test("visual input is bounded, strict and never repeated after transport loss", async () => {
+    for (const command of ["POINT 1000 200", "A9", "A1\nA2", "POINT 500 500", "DONE"]) {
+        const f = visionFixture(async () => ({ command }));
+        const result = await f.computer.run_live({
+            session: sessionInput,
+            drive: { goal: visualGoal, allow_points: false, until: finished },
+        });
+        expect(result.ok).toBe(false);
+        expect(f.counts().actions).toBe(0);
+    }
+    for (const max_actions of [0, 1]) {
+        const f = visionFixture(async () => ({ command: "A1" }), { uncertain: true });
+        const result = await f.computer.run_live({ session: sessionInput, drive: { goal: visualGoal, max_actions } });
+        expect(result.ok).toBe(false);
+        expect(f.counts().actions).toBe(max_actions);
+        if (max_actions) {
+            expect(result).toMatchObject({ trace: [{ effect: "unknown" }] });
+        }
+    }
+});
+
+test("a literal visible first click can skip inference, an authentication barrier never sends pixels", async () => {
+    let calls = 0;
+    for (const secure of [false, true]) {
+        const f = visionFixture(
+            async () => {
+                calls++;
+                return { command: "STOP" };
+            },
+            { secure }
+        );
+        const result = await f.computer.run_live({
+            session: sessionInput,
+            drive: { goal: "Click Open", until: { target: { label: "Next" } } },
+        });
+        expect(result.ok).toBe(!secure);
+        expect(f.counts().actions).toBe(secure ? 0 : 1);
+    }
+    expect(calls).toBe(0);
+});
+
+test("visual models are explicitly selected, and text planning cannot grant access to window pixels", async () => {
+    const chat = { kind: "chat", model: "fixture" };
+    const drive = { goal: "Identify the chart" };
+    expect(
+        computerSchemas.run_live.safeParse({ session: sessionInput, drive: { ...drive, model: chat } }).success
+    ).toBe(false);
+    expect(
+        computerSchemas.run_live.safeParse({
+            session: sessionInput,
+            drive: { ...drive, model: { ...chat, share_window: true } },
+        }).success
+    ).toBe(true);
+    expect(computerSchemas.run_live.safeParse({ session: sessionInput, drive, predict: predictedSave }).success).toBe(
+        false
+    );
+    const f = visionFixture(async () => ({ command: "DONE" }));
+    await expect(
+        f.computer.run_live({ session: { ...sessionInput, planner: { kind: "jev" } }, drive })
+    ).rejects.toThrow("drive.model");
+    expect(f.commands).toEqual([]);
+});
+
+test("Apple vision transfers a capture identity and a local path without serializing image bytes", async () => {
+    const inputs: Record<string, unknown>[] = [];
+    const adapter = new AppleVision(async () => ({
+        async request({ input }) {
+            inputs.push(input);
+            return { ok: true, command: "A1", inferenceMs: 12 };
+        },
+        close() {},
+    }));
+    const turn = { signal: new AbortController().signal, timeoutMs: 1000 };
+    await adapter.prepare(turn);
+    const reply = await adapter.next({
+        ...turn,
+        frame: { bytes: new Uint8Array(100000), url: "file:///tmp/fixture.png", pngHash: "digest" },
+        prompt: "choose",
+        codes: ["A1", "STOP"],
+    });
+    expect(reply.command).toBe("A1");
+    expect(inputs[1]).toEqual({ path: "/tmp/fixture.png", pngHash: "digest", prompt: "choose", codes: ["A1", "STOP"] });
+    adapter.close();
+});
+
+test("run_live exposes predictive chat and Jev over MCP without leaking step inputs", async () => {
+    for (const planner of [{ kind: "chat", model: "fixture" }, { kind: "jev" }]) {
+        const f = fixture();
+        f.snapshot.elements[3].AXSubrole = undefined;
+        const computer = new ComputerUse({
+            liveFactory: (app) =>
+                new LiveBridge(app, {
+                    async request({ input }) {
+                        return f.native.run({ args: z.array(z.string()).parse(input.args) });
+                    },
+                    close() {},
+                }),
+            liveProvider: async (request) => {
+                expect(request.single).toBe(true);
+                expect(request.model).toBe("fixture");
+                expect(SafeJSON.stringify(request)).not.toContain("local-draft");
+                request.onChunk("c0\nEND");
+            },
+            evaluate: async (request) => {
+                expect(SafeJSON.stringify(request.input)).not.toContain("local-draft");
+                return evaluation({ target: { type: "choice", choice: "c0", probabilities: { c0: 1, abstain: 0 } } });
+            },
+        });
+        const result = await invokeComputerTool({
+            computer,
+            name: "run_live",
+            input: { session: { app: "Fixture", planner }, predict: predictedSave },
+        });
+        expect(result).toMatchObject({
+            ok: true,
+            completed: 2,
+            prediction: { adapter: planner.kind, choice: "save", admitted: true },
+        });
+        expect(result).not.toHaveProperty("state");
+        computer.close_session();
+    }
+});
+
+const streamingFixture = {
+    model: "fixture",
+    goal: "Update name",
+    choices: [
+        {
+            id: "write",
+            description: "Fill name",
+            step: {
+                op: "set" as const,
+                target: nameField,
+                value: "local-only",
+                expect: { target: nameField, value: "local-only" },
+            },
+        },
+    ],
+};
+
+test("live provider dispatch begins on a complete choice while generation continues", async () => {
+    const first = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const f = liveFixture(undefined, {
+        liveProvider: async ({ onChunk, choices }) => {
+            expect(SafeJSON.stringify(choices)).not.toContain("local-only");
+            onChunk("wri");
+            expect(f.calls.some((args) => args[0] === "act")).toBe(false);
+            onChunk("te\n");
+            await finish.promise;
+            onChunk("END");
+        },
+    });
+    const run = f.native.run;
+    f.native.run = async (call) => {
+        const reply = await run(call);
+        if (call.args[0] === "act") {
+            first.resolve();
+        }
+        return reply;
+    };
+    const pending = f.live.stream(streamingFixture);
+    await first.promise;
+    expect(f.snapshot.elements[2].AXValue).toBe("local-only");
+    finish.resolve();
+    expect(await pending).toMatchObject({ ok: true, completed: 1, metrics: { requests: 1, actions: 1 } });
+    f.live.close();
+});
+
+test("live streams reject incomplete, duplicate and unauthorized choices without replaying the prefix", async () => {
+    for (const text of ["write", "other\nEND", "write\nwrite\nEND", "END", "write\n"]) {
+        const f = liveFixture(undefined, { liveProvider: async ({ onChunk }) => onChunk(text) });
+        const result = await f.live.stream(streamingFixture);
+        expect(result.ok).toBe(false);
+        const actions = f.calls.filter((args) => args[0] === "act");
+        expect(actions.length).toBeLessThanOrEqual(text.startsWith("write\n") ? 1 : 0);
+        expect(result.completed).toBe(actions.length);
+        f.live.close();
+    }
+});
+
+test("run_live through MCP releases its child and exposes no disposable references", async () => {
+    const f = fixture();
+    f.snapshot.elements[3].AXSubrole = undefined;
+    let closed = 0;
+    const computer = new ComputerUse({
+        liveFactory: (app) =>
+            new LiveBridge(app, {
+                async request({ input }) {
+                    return f.native.run({ args: z.array(z.string()).parse(input.args) });
+                },
+                close() {
+                    closed++;
+                },
+            }),
+    });
+    const step = { op: "click", target: saveButton, expect: { target: nameField } };
+    const invoke = (steps: unknown[]) =>
+        invokeComputerTool({
+            computer,
+            name: "run_live",
+            input: { session: { app: "Fixture", window_index: 0 }, steps },
+        });
+    await expect(invoke([{ ...step, fallback: { intent: "Save", allowed: [saveButton] } }])).rejects.toThrow(
+        "jev:true"
+    );
+    expect(f.calls).toHaveLength(0);
+    const result = await invoke([step]);
+    expect(result).toMatchObject({ ok: true, completed: 1 });
+    expect(result).not.toHaveProperty("state");
+    expect(f.calls[0]).toContain("--window-index");
+    expect(closed).toBe(2);
+});
+
 test("timed scroll extends the default timeout but preserves an explicit timeout", async () => {
     for (const explicit of [undefined, 4000]) {
         const f = fixture();

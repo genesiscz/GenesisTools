@@ -1,9 +1,9 @@
 import { selectedProvider } from "@genesiscz/utils/ai/evaluation/cli";
-import { evaluateRequest } from "@genesiscz/utils/ai/evaluation/service";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { fillForm } from "../lib/decision/fill";
+import { evaluateControl } from "../lib/model-policy";
 import { type ControlOptions, controlDriver, observationOptions, withSigintAbort } from "./decision";
 
 export function registerFillCommand(program: Command) {
@@ -25,7 +25,7 @@ export function registerFillCommand(program: Command) {
                         maxRequests: Number(options.maxRequests),
                         maxActions: Number(options.maxFields),
                     },
-                    evaluate: (call) => evaluateRequest({ ...call, provider: selectedProvider(program) }),
+                    evaluate: (call) => evaluateControl({ ...call, provider: selectedProvider(program) }),
                 });
                 out.result(result);
                 if (result.status !== "filled") {

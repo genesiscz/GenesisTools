@@ -133,6 +133,10 @@ final class SnapshotSupportTests: XCTestCase {
         XCTAssertEqual(snapshotWindowPoint(CGPoint(x: -115, y: -279), in: bounds), CGPoint(x: 85, y: 121))
     }
 
+    func testDigestKeepsTheWireEncodingOfAnEmptyTree() throws {
+        XCTAssertEqual(try snapshotDigest([]), "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945")
+    }
+
     func testAChangedControlValueInvalidatesTheObservation() throws {
         let before: [[String: Any]] = [["index": 1, "AXValue": "seed"]]
         let after: [[String: Any]] = [["index": 1, "AXValue": "changed"]]
@@ -195,6 +199,13 @@ extension SnapshotSupportTests {
 }
 
 final class CursorFeedbackGateTests: XCTestCase {
+    func testOnlyBestEffortLiveFeedbackRunsAheadOfTheGlide() {
+        let live = ["ax-tool", "live-session", "--app", "Fixture"]
+        XCTAssertFalse(cursorWaitsForPresentation(arguments: live, environment: [:]))
+        XCTAssertTrue(cursorWaitsForPresentation(arguments: live, environment: ["GENESIS_CONTROL_CURSOR_WAIT": "required"]))
+        XCTAssertTrue(cursorWaitsForPresentation(arguments: ["ax-tool", "act", "--app", "live-session"], environment: [:]))
+    }
+
     func testNoActivateKeepsTheOverlay() {
         // --no-activate used to switch the overlay off, because the helper was activated when it
         // showed (cmux -> ax-tool, 2026-09-21). The helper now runs with the .prohibited activation

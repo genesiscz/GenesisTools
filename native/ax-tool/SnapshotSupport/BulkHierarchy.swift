@@ -109,11 +109,13 @@ public final class BulkHierarchySource: HierarchySource {
     /// The result is keyed by the AX element objects themselves. `CFDictionaryGetValue` honours
     /// the dictionary's own `CFEqual`/`CFHash` callbacks; bridging to `[AnyHashable: Any]` does
     /// not, and every lookup missed.
-    private func entry(_ element: AXUIElement) -> [String: Any]? {
+    // Bridge only the requested attribute. Casting the entire entry to a Swift
+    // dictionary here converts the same row for every key in the walk.
+    private func entry(_ element: AXUIElement) -> NSDictionary? {
         guard let raw = CFDictionaryGetValue(dictionary, Unmanaged.passUnretained(element).toOpaque()) else {
             return nil
         }
-        return Unmanaged<CFDictionary>.fromOpaque(raw).takeUnretainedValue() as? [String: Any]
+        return Unmanaged<AnyObject>.fromOpaque(raw).takeUnretainedValue() as? NSDictionary
     }
 
     private func errorCode(_ attribute: [String: Any]) -> AXError? {
@@ -129,7 +131,7 @@ public final class BulkHierarchySource: HierarchySource {
     }
 
     public func attribute(_ element: AXUIElement, _ name: String) -> Any? {
-        guard let attribute = entry(element)?[name] as? [String: Any] else {
+        guard let attribute = entry(element)?[name] as? NSDictionary else {
             return nil
         }
         return attribute[keys.value]

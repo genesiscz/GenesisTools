@@ -8,7 +8,9 @@ import Vision
 // MARK: - JSON output
 
 func jsonOutput(_ dict: [String: Any]) {
-    var opts: JSONSerialization.WritingOptions = [.sortedKeys]
+    // The resident protocol consumes objects, never their key order. Snapshot
+    // digests have their own canonical encoding independent of this transport.
+    var opts: JSONSerialization.WritingOptions = command == "live-session" ? [] : [.sortedKeys]
     if CommandLine.arguments.contains("--pretty") { opts.insert(.prettyPrinted) }
     if let data = try? JSONSerialization.data(withJSONObject: dict, options: opts),
        let str = String(data: data, encoding: .utf8) {

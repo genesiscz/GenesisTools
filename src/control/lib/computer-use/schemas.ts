@@ -8,7 +8,9 @@ import { recoveryOptionsSchema } from "../decision/recovery";
 import { nativeSequenceSchema } from "../decision/sequence";
 import { bindingSchema, workflowPlanSchema } from "../decision/workflow";
 
-export const appSchema = z.string().trim().min(1).max(300);
+import { appSchema, batch, driveSchema, liveOptions, predictionSchema } from "./live-contract";
+
+export { appSchema } from "./live-contract";
 /**
  * Why this act happens, in a few words. It is shown on the cursor overlay's label under the action
  * and its target, next to the agent session that drives it. Reads ignore it.
@@ -45,6 +47,18 @@ const point = {
     coordinate_space: z.enum(["image", "screen"]).default("image"),
 };
 export const computerSchemas = {
+    run_live: z
+        .object({
+            session: liveOptions,
+            steps: batch.optional(),
+            predict: predictionSchema.optional(),
+            drive: driveSchema.optional(),
+        })
+        .strict()
+        .refine(
+            (input) => [input.steps, input.predict, input.drive].filter(Boolean).length === 1,
+            "Choose steps, predict or drive"
+        ),
     assist_task: z
         .object({
             app: appSchema,

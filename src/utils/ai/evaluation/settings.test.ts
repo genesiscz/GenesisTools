@@ -23,6 +23,17 @@ function plant(text: string): void {
 }
 
 describe("setJevSetting", () => {
+    test("the control account policy is opt-in, validated, and independent of Jev provider choice", async () => {
+        await setJevSetting("provider", "vercel");
+        await setJevSetting("control.models", "all");
+        expect(await loadJevSettings()).toEqual({ provider: "vercel", control: { models: "all" } });
+        await expect(setJevSetting("control.models", "yes")).rejects.toThrow();
+        await unsetJevSetting("control.models");
+        expect(await loadJevSettings()).toEqual({ provider: "vercel" });
+        plant(SafeJSON.stringify({ settings: { control: { models: "unknown" } } }));
+        expect((await loadJevSettings()).control?.models).toBeUndefined();
+    });
+
     test("refuses to save over settings that fail the schema, and leaves the file byte-identical", async () => {
         const planted = SafeJSON.stringify({ settings: { provider: "no-such-provider", stt: "fixture-stt" } });
         plant(planted);
