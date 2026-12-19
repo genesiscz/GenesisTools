@@ -5,6 +5,7 @@
  *   bun scripts/benchmarks/meetings/diar/naming.ts embed --corpus ami-sdm|own [--groups <a,b>] [--shard <i>/<n>]
  *   bun scripts/benchmarks/meetings/diar/naming.ts score --corpus ami-sdm [--groups <a,b>] [--series tune|report|all]
  *   bun scripts/benchmarks/meetings/diar/naming.ts score --corpus own [--groups <a,b>] [--library cold|as-is]
+ *       [--without <file>]   (a JSON list of `{ id }` rows: library samples left out, to measure a library audit)
  *       [--prints same-track|any-seat] [--cohort library|library+ami]
  *   bun scripts/benchmarks/meetings/diar/naming.ts tune [--groups <a,b>]
  *   bun scripts/benchmarks/meetings/diar/naming.ts tune-strangers [--groups <a,b>]
@@ -69,6 +70,7 @@ const args = parseArgs({
         series: { type: "string", default: "report" },
         shard: { type: "string", default: "0/1" },
         library: { type: "string", default: "cold" },
+        without: { type: "string" },
         prints: { type: "string", default: "same-track" },
         cohort: { type: "string", default: "library" },
         out: { type: "string" },
@@ -910,6 +912,7 @@ function scoreOwn(): void {
     const rule = ruleFromArgs();
     const ledger = readJson<TruthLedger>(join(bench, "truth", "ledger.json"));
     const library = readVoiceLibrary().library;
+    const without = new Set(args.without ? readJson<Array<{ id: string }>>(args.without).map((row) => row.id) : []);
     const public_ = args.cohort === "library+ami" ? amiCohort() : [];
     const meetings = readdirSync(join(bench, "own")).filter((id) => existsSync(join(bench, "own", id, "mic.wav")));
     const totals = new Map<string, Tally>();
@@ -943,7 +946,9 @@ function scoreOwn(): void {
             }
         }
         const kept = library.samples.filter(
-            (sample) => args.library !== "cold" || (sample.source.rootMeeting !== meeting && sample.meeting !== meeting)
+            (sample) =>
+                !without.has(sample.id) &&
+                (args.library !== "cold" || (sample.source.rootMeeting !== meeting && sample.meeting !== meeting))
         );
         const usable = (sample: Pick<VoicePrint, "seat" | "track">) =>
             args.prints === "any-seat" || (sample.seat === "mic" && sample.track === "source-mic");

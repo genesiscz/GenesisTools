@@ -8,6 +8,9 @@
  *   bun scripts/benchmarks/meetings/diar/listen.ts prepare --cache <dir> --meeting <record id> [--bench <dir>]
  *   bun scripts/benchmarks/meetings/diar/listen.ts page --cache <dir> --people <file.json> --out <data.json>
  *        [--ledger <ledger.json>] [--exclude <file.json>] [--per 30] [--seed 1219] [--me <the owner's name>]
+ *        [--only <file.json>]   (exactly these `{ meeting, line, fromSec?, toSec? }` rows, also lines that already
+ *        hold a name: a second hearing of lines where the voice and the record disagree; a row with its own times
+ *        needs no candidate line, and a meeting without a row is left out)
  *
  * `prepare` decodes the room channel of one record into BENCH/own/<record id>/mic.wav (16 kHz mono, sample 0 is
  * second 0 of the record clock, silence between joined pieces) and writes the record's candidate lines into the
@@ -57,6 +60,7 @@ const args = parseArgs({
         out: { type: "string" },
         ledger: { type: "string" },
         exclude: { type: "string" },
+        only: { type: "string" },
         per: { type: "string", default: "30" },
         seed: { type: "string", default: "1219" },
         me: { type: "string" },
@@ -334,14 +338,36 @@ async function page(): Promise<void> {
         }
     }
 
+    // A row with its own times needs no candidate: a line the record already names is not one.
+    const only = args.only
+        ? new Map(
+              readJson<Array<{ meeting: string; line: number; fromSec?: number; toSec?: number }>>(args.only).map(
+                  (row) => [`${row.meeting}#${row.line}`, row]
+              )
+          )
+        : undefined;
     const meetings = [];
     for (const [id, choices] of Object.entries(people)) {
         const prepared = readJson<Prepared>(join(cache, `${id}.lines.json`));
         const decided = new Set(prepared.decided);
-        const open = prepared.candidates.filter(
-            (line) => !decided.has(line.index) && !known.has(`${id}#${line.index}`)
-        );
-        const picked = pickSpread(open, per, prepared.durationSec, next);
+        const open = only
+            ? [...only.values()]
+                  .filter((row) => row.meeting === id)
+                  .flatMap((row) => {
+                      const found = prepared.candidates.find((line) => line.index === row.line);
+                      const timed =
+                          row.fromSec !== undefined && row.toSec !== undefined
+                              ? { index: row.line, fromSec: row.fromSec, toSec: row.toSec, micShare: 1 }
+                              : undefined;
+                      return found ?? timed ?? [];
+                  })
+                  .sort((a, b) => a.fromSec - b.fromSec)
+            : prepared.candidates.filter((line) => !decided.has(line.index) && !known.has(`${id}#${line.index}`));
+        if (only && !open.length) {
+            continue;
+        }
+
+        const picked = only ? open : pickSpread(open, per, prepared.durationSec, next);
         const items = [];
         const clips = join(cache, "clips", id);
         mkdirSync(clips, { recursive: true, mode: 0o700 });
