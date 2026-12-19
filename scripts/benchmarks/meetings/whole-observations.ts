@@ -171,6 +171,7 @@ export async function observeSpeakers({
                               group: hearing.group,
                               seconds: hearing.seconds,
                               samples: hearing.samples,
+                              selectedSamples: hearing.selectedSamples,
                               share: hearing.share,
                           },
                       }
