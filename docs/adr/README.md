@@ -157,3 +157,10 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0079 | [A person's hand enrolments and ear-named lines may support voice guesses, behind one setting that is off](0079-meetings-person-samples-as-guesses.md) | Accepted | 2026-12-20 | 75 hand enrolments of one person changed no number of a blind replay |
 | 0080 | [The whole-recording grouping keeps 6 % of each row, and the segmentation stays as it is](0080-meetings-voice-count-and-uncovered-lines.md) | Accepted | 2026-12-20 | The global grouping counted the voices wrong on 4 of 16 AMI test meetings, and 7 of 20 workshop truth lines had no voice |
 | 0081 | [The Meetings window picks a mode from the service's own list, on the project summary and in the Context tab](0081-meetings-window-mode-picker.md) | Accepted | 2026-12-20 | The window had no way to see or change the mode of a project or a meeting (w_ruiyaea3) |
+## Live computer use
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0072 | [Keep one native process per live application](0072-live-control.md) | Accepted | 2026-12-19 |
+| 0073 | [Separate model selection from native delivery](0073-live-decisions.md) | Accepted | 2026-12-19 |
+| 0074 | [Generate actions from window observations](0074-live-vision.md) | Accepted | 2026-12-19 |
