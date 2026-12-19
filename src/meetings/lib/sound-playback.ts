@@ -9,6 +9,7 @@ import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { segmentsEndSec } from "./audio";
+import { channels } from "./engine/signal/ChannelEvidence";
 import { gapSentence, joinGapAt } from "./join-clock";
 import { momentCacheDir, trimMomentCache } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
@@ -23,7 +24,8 @@ import {
     type SeekingPlayer,
 } from "./players";
 import { type MeetingSound, type Seat, type SoundSlice, soundRunOf, type TrackKind } from "./sound";
-import { sourceRefOf } from "./sources";
+import { recordSourceAudio } from "./source-audio";
+import { localCompletionSource, sourceRefOf } from "./sources";
 
 const { log } = logger.scoped("meetings-playback");
 
@@ -50,20 +52,8 @@ export interface SliceOpening {
 /** A `tools meetings play` plan for a slice: what it opens, in which seeking player, with which command line. */
 export type SlicePlaybackPlan = PlaybackPlan & SliceOpening;
 
-/**
- * A player that hears both channels (VLC) plays this much of one channel as a WAV cut, then the recording itself, both
- * channels, on from there. The whole rest of a 60 min stereo source took 2.4 s and 288 MB to cut before it played.
- */
-export const CHANNEL_CUT_SEC = 60;
-
-/**
- * The plan `tools meetings play` starts. A play from a time opens the recording itself at the slice's second, so the
- * player shows the real file and can seek in it, and goes on through the track's later pieces (`next`) in the
- * player's own list: VLC takes them as a playlist, ffplay as a concat list in the clip cache. One channel of a stereo
- * source plays in place in ffplay (`-af pan`); VLC plays `CHANNEL_CUT_SEC` of it as a WAV cut into the clip cache,
- * then the recording on. A range is a WAV cut. No player reads a pipe: the VLC app took `/dev/stdin` for an empty
- * item named "stdin" and played nothing.
- */
+/** Keep every part on its requested channel. A single ffplay pan works only when
+ * every piece maps to the same input. Otherwise join per-piece cuts before opening. */
 export function slicePlaybackPlan(options: {
     slice: MeetingSlice;
     next?: readonly SoundSlice[];
@@ -71,10 +61,9 @@ export function slicePlaybackPlan(options: {
     player: SeekingPlayer;
 }): SlicePlaybackPlan {
     const { slice, player } = options;
-
-    if (!options.openEnded) {
-        // A range is one WAV: a range over a piece boundary joins the pieces it covers.
-        const parts = [slice, ...(options.next ?? [])].map(playPart);
+    const parts = [slice, ...(options.next ?? [])].map(playPart);
+    const mixedLayout = parts.some((part) => part.channel !== slice.channel);
+    if (!options.openEnded || mixedLayout || (slice.channel !== undefined && !player.pans)) {
         const audioPath = sliceCachePath(slice, parts.slice(1));
         return {
             audioPath,
@@ -86,58 +75,77 @@ export function slicePlaybackPlan(options: {
             argv: player.fromArgv(audioPath, 0),
         };
     }
-
-    const run = [slice, ...(options.next ?? [])].map(playPart);
-    // One list per run (player, channel, each part's file and second): two plays never rename a list over each other.
-    const runKey = Bun.hash(SafeJSON.stringify({ player: player.id, channel: slice.channel ?? null, run })).toString(
-        16
-    );
+    const runKey = Bun.hash(
+        SafeJSON.stringify({ player: player.id, channel: slice.channel ?? null, run: parts })
+    ).toString(16);
     const listPath = join(momentCacheDir(slice.meeting), `run-${slice.track}-${runKey}.ffconcat`);
-
-    if (slice.channel === undefined || player.pans) {
-        const opening = player.runOpening({
-            items: run.map((part) => ({ path: part.path, fromSec: part.fileFromSec })),
-            ...(slice.channel === undefined ? {} : { channel: slice.channel }),
-            listPath,
-        });
-        return {
-            audioPath: slice.path,
-            startSec: slice.fileFromSec,
-            cut: false,
-            parts: run,
-            ...(opening.list ? { list: opening.list } : {}),
-            player: player.id,
-            argv: opening.argv,
-        };
-    }
-
-    // The player hears both channels: a bounded cut of the asked one first, then the recording itself from its end.
-    const cutToSec = Math.min(slice.fileToSec, slice.fileFromSec + CHANNEL_CUT_SEC);
-    const audioPath = sliceCachePath({ ...slice, fileToSec: cutToSec });
-    const [, ...later] = run;
-    const parts: PlayPart[] = [
-        { ...playPart(slice), fileToSec: cutToSec },
-        ...(cutToSec < slice.fileToSec
-            ? [{ path: slice.path, fileFromSec: cutToSec, fileToSec: slice.fileToSec }]
-            : []),
-        ...later.map(({ channel: _channel, ...part }) => part),
-    ];
     const opening = player.runOpening({
-        items: parts.map((part, index) =>
-            index === 0 ? { path: audioPath, fromSec: 0 } : { path: part.path, fromSec: part.fileFromSec }
-        ),
+        items: parts.map((part) => ({ path: part.path, fromSec: part.fileFromSec })),
+        ...(slice.channel === undefined ? {} : { channel: slice.channel }),
         listPath,
     });
     return {
-        audioPath,
-        startSec: 0,
-        cut: true,
-        cutParts: 1,
+        audioPath: slice.path,
+        startSec: slice.fileFromSec,
+        cut: false,
         parts,
         ...(opening.list ? { list: opening.list } : {}),
         player: player.id,
         argv: opening.argv,
     };
+}
+
+async function openedForTrack(store: MeetingStore, record: MeetingRecord, track?: TrackKind) {
+    if (
+        (track !== "source-mic" && track !== "source-call") ||
+        record.join ||
+        !recordSourceAudio(record) ||
+        (record.evidence?.channels && record.evidence.channels.layout !== "unknown")
+    ) {
+        return OpenedMeeting.of(store, record);
+    }
+    const linked = await localCompletionSource(record, store);
+    const opened = OpenedMeeting.of(store, record, linked);
+    await opened.prepareChannels(channels.create("measured"));
+    const calibration = (await opened.energy()).calibration;
+    if (!calibration || calibration.layout === "unknown") {
+        throw new Error("Cannot isolate this track because the microphone channel is unknown.");
+    }
+    // Calibration is local to this request. A listening plan never writes to the record.
+    return OpenedMeeting.of(store, { ...record, evidence: { ...record.evidence, channels: calibration } }, linked);
+}
+
+/** A precise channel cut does not need an installed player. Dry plans do not touch the cache. */
+export async function trackClip(options: {
+    store: MeetingStore;
+    record: MeetingRecord;
+    track: TrackKind;
+    fromSec: number;
+    toSec: number;
+    planOnly: boolean;
+}) {
+    const { store, record, track, fromSec, toSec } = options;
+    if (!(toSec > fromSec)) {
+        throw new Error("The end of the clip must follow its start.");
+    }
+    const opened = await openedForTrack(store, record, track);
+    const [first, ...next] = await playbackRange({ opened, atSec: fromSec, fromSec, toSec, track });
+    const parts = [first, ...next].map(playPart);
+    const audioPath = sliceCachePath({ ...first, meeting: record.id, fromSec }, parts.slice(1));
+    const details = { track, startSec: fromSec, endSec: toSec, parts };
+    if (options.planOnly) {
+        return {
+            ...details,
+            cut: false as const,
+            plannedCut: {
+                audioPath,
+                cutParts: parts.length,
+                ...(first.channel !== undefined ? { channel: first.channel, channels: 1 } : {}),
+            },
+        };
+    }
+    await cutSlice({ slice: first, next, path: audioPath });
+    return { ...details, cut: true as const, path: audioPath };
 }
 
 function playPart(slice: PlayPart): PlayPart {
@@ -483,7 +491,7 @@ export async function playMeetingSound(options: {
     }
 
     const fromSec = Math.max(0, atSec - (options.beforeSec ?? (toSec === undefined ? playback.beforeSec : 0)));
-    const opened = OpenedMeeting.of(options.store, record);
+    const opened = await openedForTrack(options.store, record, track);
     // A range is the slice, or the pieces it covers; a play from a time runs on through the track's later pieces.
     const [slice, ...next] =
         toSec === undefined

@@ -1035,6 +1035,17 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
         expect(spawn).not.toHaveBeenCalled();
         spawn.mockRestore();
 
+        const clip = new Command().exitOverride();
+        await registerRequestedTrees({ program: clip, registrars: MEETINGS_REGISTRARS, requested: "play" });
+        await clip.parseAsync(
+            ["play", record.id, "--at", "11.5", "--to", "12.5", "--track", "mic-raw", "--clip", "--no-start", "--json"],
+            { from: "user" }
+        );
+        expect(process.exitCode ?? 0).toBe(0);
+        const dry = SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]), { strict: true });
+        expect(dry).toMatchObject({ plannedCut: plan.plannedCut, parts: plan.parts, cut: false });
+        expect(dry).not.toHaveProperty("pid");
+        expect(existsSync(plan.plannedCut.audioPath)).toBeFalse();
         // The cut the play starts with: the last half second of the first piece, then the first of the second.
         const [head, ...rest] = plan.parts;
         if (!head) {
@@ -2577,7 +2588,7 @@ describe("play: the player and the plan", () => {
         expect(playbackPlan({ audioPath: "/a/x.ogg", atSec: 2, beforeSec: 5, player: PLAYERS.vlc }).startSec).toBe(0);
     });
 
-    test("open-ended play opens the recording at its second; ffplay pans one channel in place, VLC cuts at most 60 s of it; a range opens a cut WAV at 0", () => {
+    test("open-ended play opens the recording at its second; ffplay pans one channel in place, VLC keeps the chosen channel through the end; a range opens a cut WAV at 0", () => {
         const path = join(mkdtempSync(join(tmpdir(), "play-plan-")), "piece.m4a");
         writeFileSync(path, "fixture");
         const slice = {
@@ -2614,18 +2625,24 @@ describe("play: the player and the plan", () => {
             player: "ffplay",
             argv: ["ffplay", "-ss", "27.5", "-nodisp", "-autoexit", "-af", "pan=mono|c0=c0", path],
         });
-        // VLC hears both channels: 60 s of the channel is a cut, then the recording itself plays on from there.
+        // A player without a channel selector cannot safely resume from the stereo source.
         const stereo = slicePlaybackPlan({ slice: source, openEnded: true, player: PLAYERS.vlc });
         expect(stereo).toMatchObject({
             startSec: 0,
             cut: true,
             player: "vlc",
-            parts: [
-                { path, channel: 0, fileFromSec: 27.5, fileToSec: 87.5 },
-                { path, fileFromSec: 87.5, fileToSec: 3000 },
-            ],
+            parts: [{ path, channel: 0, fileFromSec: 27.5, fileToSec: 3000 }],
         });
-        expect(stereo.argv.slice(1)).toEqual([stereo.audioPath, path, ":start-time=87.5"]);
+        expect(stereo.argv).toEqual(PLAYERS.vlc.fromArgv(stereo.audioPath, 0));
+        const resumed = slicePlaybackPlan({
+            slice: source,
+            next: [{ ...source, channel: 1, fileFromSec: 0, fileToSec: 20 }],
+            openEnded: true,
+            player: PLAYERS.ffplay,
+        });
+        expect(resumed.parts.map((p) => p.channel)).toEqual([0, 1]);
+        expect(resumed.cutParts).toBe(2);
+        expect(resumed.argv).not.toContain(path);
         expect(stereo.audioPath).toStartWith(join(momentCacheDir(slice.meeting), "43-10-source-mic-"));
         // A plan cuts nothing: the WAV is written when the play starts.
         expect(existsSync(stereo.audioPath)).toBe(false);
@@ -2638,6 +2655,42 @@ describe("play: the player and the plan", () => {
             cut: true,
         });
     });
+
+    test.skipIf(!Bun.which("ffmpeg"))(
+        "the mono playback file stays isolated past one minute and across a channel swap",
+        async () => {
+            const { DECODE_RATE, writePcm16 } = await import("./testing/signals");
+            const folder = mkdtempSync(join(tmpdir(), "play-mono-"));
+            const path = join(folder, "source.wav");
+            const first = new Float32Array(62 * DECODE_RATE).fill(0.25);
+            await writePcm16(path, [first, new Float32Array(first.length).fill(-0.25)]);
+            const source = {
+                path,
+                meeting: "mono-run",
+                fromSec: 0,
+                fileFromSec: 0,
+                fileToSec: 62,
+                channel: 0 as const,
+                track: "source-mic" as const,
+                clock: "source" as const,
+            };
+            const plan = slicePlaybackPlan({
+                slice: source,
+                next: [{ ...source, channel: 1, fileToSec: 1 }],
+                openEnded: true,
+                player: PLAYERS.vlc,
+            });
+            expect(plan.cutParts).toBe(2);
+            expect(plan.argv).not.toContain(path);
+            await cutSlice({ slice: plan.parts[0]!, next: plan.parts.slice(1), path: plan.audioPath });
+            const bytes = readFileSync(plan.audioPath);
+            const start = bytes.indexOf(Buffer.from("data")) + 8;
+            expect(bytes.readUInt16LE(22)).toBe(1);
+            expect(bytes.length - start).toBe(63 * DECODE_RATE * 2);
+            expect(bytes.readInt16LE(start + 61 * DECODE_RATE * 2)).toBeGreaterThan(8000);
+            expect(bytes.readInt16LE(start + 62 * DECODE_RATE * 2)).toBeLessThan(-8000);
+        }
+    );
 
     test("a play from a time runs on through the later pieces: VLC per-item start times, ffplay a concat list", () => {
         const piece = (number: number, fileFromSec: number) => ({

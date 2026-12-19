@@ -19,12 +19,13 @@ import { clockMove, movedValue } from "../lib/join-clock";
 import { joinedInto } from "../lib/join-recordings";
 import { MOMENT_ERROR_CODES, type Moment, MomentError, type MomentTarget, momentTargetSchema } from "../lib/moment";
 import { PLAYERS, pickPlayer } from "../lib/players";
+import { persistClip } from "../lib/saved-clip";
 import type { MeetingsParams } from "../lib/service/api";
 import { withMeetingsClient } from "../lib/service/client";
 import { MeetingsServiceError } from "../lib/service/handlers";
 import { errorText, fail, TOOL, unknownMeetingText } from "../lib/shared";
 import { TRACK_KINDS, type TrackKind } from "../lib/sound";
-import { playMeetingSound } from "../lib/sound-playback";
+import { playMeetingSound, trackClip } from "../lib/sound-playback";
 import { playInWindow, type WindowPlayRoute } from "../lib/window";
 
 const { log } = logger.scoped("meetings-play");
@@ -352,12 +353,10 @@ async function play(ref: string, opts: PlayOptions): Promise<void> {
             return;
         }
         if ("target" in what && what.target.kind !== "range") {
-            fail("--track takes a time or --at/--to range; omit --item, --target and --moment.");
+            fail("--track takes a time or an --at/--to range. Use both --at and --to for --clip or --save.");
             return;
         }
         if (
-            opts.save ||
-            opts.clip ||
             opts.tone !== undefined ||
             opts.window ||
             opts.padBefore !== undefined ||
@@ -366,7 +365,7 @@ async function play(ref: string, opts: PlayOptions): Promise<void> {
             opts.screen === false
         ) {
             fail(
-                "--track plays the original track; omit Moment-only flags (--save, --clip, --tone, --window, --pad-before, --pad-after, --length, --no-screen)."
+                "--track uses the original track. Omit --tone, --window, --pad-before, --pad-after, --length and --no-screen."
             );
             return;
         }
@@ -424,6 +423,31 @@ async function play(ref: string, opts: PlayOptions): Promise<void> {
 
         // Only a range reaches here as a target: a track plays it (a Moment took every other target above).
         const range = "target" in what && what.target.kind === "range" ? what.target : undefined;
+        if (range && track && (opts.clip || opts.save)) {
+            if (beforeSec !== undefined || opts.player !== undefined) {
+                fail("A track clip needs an exact --at and --to range. Omit --before and --player.");
+                return;
+            }
+            const result = await trackClip({
+                store,
+                record,
+                track,
+                fromSec: range.fromSec,
+                toSec: range.toSec,
+                planOnly: opts.start === false,
+            });
+            if (!result.cut) {
+                opts.json ? out.result(SafeJSON.stringify(result, null, 2)) : out.println(result.plannedCut.audioPath);
+            } else if (opts.save) {
+                const saved = await persistClip({ store, record, clip: result, title: opts.title, quote: opts.quote });
+                opts.json
+                    ? out.result(SafeJSON.stringify(saved, null, 2))
+                    : ui.ok(`Saved ${saved.entry.title}: ${saved.clip.path}`);
+            } else {
+                opts.json ? out.result(SafeJSON.stringify(result, null, 2)) : out.println(result.path);
+            }
+            return;
+        }
         const played = await playMeetingSound({
             store,
             record,
@@ -484,7 +508,7 @@ export function registerPlayCommand(program: Command): void {
             "--target <json>",
             'any Moment target as JSON: {"kind":"selection","from":{"atSec":60,"fraction":0.5},"to":{"atSec":70}}, {"kind":"stretch","atSec":60}'
         )
-        .option("--clip", "cut the Moment to a WAV in the clip cache and print it; plays nothing")
+        .option("--clip", "cut a Moment or a --track range to a WAV and print it without playback")
         .option(
             "--save",
             "save the clip under the meeting and list it in Context; no playback, tone or padding by default"
