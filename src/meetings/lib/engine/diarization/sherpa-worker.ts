@@ -9,6 +9,7 @@ import {
     boundNativeTail,
     frameModelDigest,
     groupingMethod,
+    linksWindows,
     localTurns,
     sampleLimit,
     segments as segmentSchema,
@@ -38,15 +39,17 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     setInterval(check, 250);
     parentPort.postMessage("ready");
 } else if (import.meta.main) {
-    const [parent, deadline, segmentation, embedding, method, from] = process.argv.slice(2);
+    const [parent, deadline, segmentation, embedding, method, from, most] = process.argv.slice(2);
     const origin = Number(from);
     const grouping = groupingMethod.parse(method);
     const parentPid = Number(parent);
+    const maxVoices = most ? Number(most) : undefined;
     if (
         process.ppid !== parentPid ||
         parentPid <= 1 ||
         !Number.isSafeInteger(origin) ||
         origin < 0 ||
+        (maxVoices !== undefined && (!Number.isSafeInteger(maxVoices) || maxVoices < 1)) ||
         !segmentation ||
         !embedding ||
         !Number.isSafeInteger(Number(deadline))
@@ -72,8 +75,9 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     const native: NativeModule = local("sherpa-onnx-node");
     const { version } = local("sherpa-onnx-node/package.json");
     const digest = pcmDigest(samples);
-    const { segments, frames, clipped, nativeDigest } =
-        grouping === "recording" ? await recording() : await nativeTurns();
+    const { segments, frames, clipped, nativeDigest } = linksWindows(grouping)
+        ? await recording()
+        : await nativeTurns();
 
     async function recording() {
         if (segmentationDigest !== frameModelDigest) {
@@ -81,12 +85,17 @@ if (parentPort && workerData?.guard === "meeting-turns") {
         }
         const { withFrameModel } = await import("./run-frame-model");
         const { RecordingTurns } = await import("./RecordingTurns");
+        const { GlobalVoices, globalLocalVoices } = await import("./GlobalVoices");
         const encoder = createSpeakerEmbedder({ modelFile: embedding, threads: 1 });
+        const embed = (audio: Float32Array) => {
+            const result = encoder.embed(audio);
+            return "embedding" in result ? result.embedding : undefined;
+        };
         const measured = await withFrameModel(segmentation, async (infer, runtime) => {
-            const detector = new RecordingTurns(infer, (audio) => {
-                const result = encoder.embed(audio);
-                return "embedding" in result ? result.embedding : undefined;
-            });
+            const detector =
+                grouping === "global"
+                    ? new RecordingTurns(infer, embed, () => new GlobalVoices({ maxVoices }), globalLocalVoices)
+                    : new RecordingTurns(infer, embed);
             return { ...(await detector.detect(samples, origin)), runtime };
         });
         if (

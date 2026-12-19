@@ -14,7 +14,17 @@ export const recordingGrid = Object.freeze({
     minRun: 0.2 * rate,
     minVoice: 1.2 * rate,
 });
-const { width, step, context, minRun, minVoice } = recordingGrid;
+const { width, step, context, minRun } = recordingGrid;
+
+/** How one window names its local voices before the linker joins them. */
+export interface LocalVoices {
+    /** True: a voice keeps its id into the next window when both windows agree on it. False: every window names
+     * its voices anew, so only the linker joins windows, and each final voice comes back as one set of spans. */
+    readonly chain: boolean;
+    /** The least exclusive speech, in samples, that gets a vector. */
+    readonly minVoice: number;
+}
+const chained: LocalVoices = Object.freeze({ chain: true, minVoice: recordingGrid.minVoice });
 const { stride, receptiveField } = frameGeometry;
 const voices = [1, 2, 4];
 // Pinned three-speaker powerset in increasing cardinality and lexicographic order.
@@ -47,6 +57,23 @@ function spans(scores: FrameScores, offset: number, extent: PhysicalSpan) {
     return rows;
 }
 
+/** One voice, one set of spans: pieces that touch or overlap become one turn. */
+function joined<T extends { fromSample: number; toSample: number; group: string }>(turns: readonly T[]): T[] {
+    const rows: T[] = [];
+    const open = new Map<string, T>();
+    for (const turn of [...turns].sort((a, b) => a.fromSample - b.fromSample || a.toSample - b.toSample)) {
+        const last = open.get(turn.group);
+        if (last && turn.fromSample <= last.toSample) {
+            last.toSample = Math.max(last.toSample, turn.toSample);
+        } else {
+            const row = { ...turn };
+            rows.push(row);
+            open.set(turn.group, row);
+        }
+    }
+    return rows;
+}
+
 function append<T extends { fromSample: number; toSample: number }>(rows: T[], span: T) {
     const last = rows.at(-1);
     if (last && last.toSample === span.fromSample) {
@@ -64,7 +91,8 @@ export class RecordingTurns {
     constructor(
         private readonly infer: (window: Float32Array) => Promise<FrameScores>,
         private readonly embed: (audio: Float32Array) => readonly number[] | undefined,
-        private readonly linker: () => VoiceLinker = () => new RecurringVoices()
+        private readonly linker: () => VoiceLinker = () => new RecurringVoices(),
+        private readonly local: LocalVoices = chained
     ) {}
 
     async detect(samples: Float32Array, origin = 0) {
@@ -99,10 +127,9 @@ export class RecordingTurns {
                         group: String(bit),
                     }))
             );
-            const names = correspondence(previous, current, {
-                fromSample,
-                toSample: Math.min(toSample, base + context),
-            });
+            const names = this.local.chain
+                ? correspondence(previous, current, { fromSample, toSample: Math.min(toSample, base + context) })
+                : new Map<string, string>();
             for (const bit of voices) {
                 if (!names.has(String(bit))) {
                     names.set(String(bit), String(next++));
@@ -134,7 +161,7 @@ export class RecordingTurns {
                 outputs.set(group, turns);
                 const exclusive = active.filter((row) => row.mask === bit && row.toSample - row.fromSample >= minRun);
                 const size = exclusive.reduce((n, row) => n + row.toSample - row.fromSample, 0);
-                if (size < minVoice) {
+                if (size < this.local.minVoice) {
                     continue;
                 }
                 const audio = new Float32Array(size);
@@ -153,10 +180,10 @@ export class RecordingTurns {
             identities.separate(present);
         }
         const aliases = identities.assign();
-        const turns = [...outputs.values()]
-            .flat()
-            .map((t) => ({ ...t, group: aliases.get(t.group) ?? t.group }))
-            .sort((a, b) => a.fromSample - b.fromSample || a.toSample - b.toSample);
+        const linked = [...outputs.values()].flat().map((t) => ({ ...t, group: aliases.get(t.group) ?? t.group }));
+        const turns = (this.local.chain ? linked : joined(linked)).sort(
+            (a, b) => a.fromSample - b.fromSample || a.toSample - b.toSample
+        );
         return { turns, warnings, calls, encodedSamples };
     }
 }

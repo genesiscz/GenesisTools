@@ -3,6 +3,7 @@ import { CapturedDiarizer } from "./CapturedDiarizer";
 import { ConstrainedDiarizer } from "./ConstrainedDiarizer";
 import type { Diarizer, TurnRequest } from "./Diarizer";
 import { FrameAwareDiarizer } from "./FrameAwareDiarizer";
+import { GlobalDiarizer } from "./GlobalDiarizer";
 import { RecordingDiarizer } from "./RecordingDiarizer";
 import { SherpaDiarizer } from "./SherpaDiarizer";
 import { WeSpeakerDiarizer } from "./WeSpeakerDiarizer";
@@ -11,6 +12,7 @@ import { WindowedDiarizer } from "./WindowedDiarizer";
 export const diarizers = defineMeetingPart<Diarizer>()({
     captured: () => new CapturedDiarizer(),
     recording: () => new RecordingDiarizer(),
+    global: () => new GlobalDiarizer(),
     sherpa: () => new SherpaDiarizer(),
     "sherpa-wespeaker": () => new WeSpeakerDiarizer(),
     constrained: () => new ConstrainedDiarizer(),

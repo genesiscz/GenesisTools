@@ -493,6 +493,146 @@ describe("one speaker analysis for the entire track", () => {
     });
 });
 
+describe("all voices of one recording grouped at once", () => {
+    // A voice is one axis of six, with a small repeatable lean so that no two vectors are equal.
+    const voiceOf = (axis: number, salt: number, lean = 0.2) => {
+        const vector = Array<number>(6).fill(0);
+        vector[axis] = 1;
+        vector[(axis + 1 + (salt % 5)) % 6]! += lean * (0.5 + (salt % 3) / 4);
+        return vector;
+    };
+    const long = 3 * rate;
+    const fill = async (bounds: { maxVoices?: number }, counts: readonly number[]) => {
+        const { GlobalVoices } = await import("./GlobalVoices");
+        const voices = new GlobalVoices(bounds);
+        const groups: string[][] = counts.map(() => []);
+        let id = 0;
+        for (let turn = 0; turn < Math.max(...counts); turn++) {
+            for (const [axis, count] of counts.entries()) {
+                if (turn < count) {
+                    const group = String(id++);
+                    voices.add(group, voiceOf(axis, turn), long);
+                    voices.separate([group]);
+                    groups[axis]!.push(group);
+                }
+            }
+        }
+        return { voices, groups };
+    };
+    const finalOf = (aliases: Map<string, string>, groups: readonly string[]) => [
+        ...new Set(groups.map((group) => aliases.get(group) ?? group)),
+    ];
+
+    test("the roster bound caps the voices and never forces a count", async () => {
+        for (const [bounds, expected] of [
+            [{}, 3],
+            [{ maxVoices: 6 }, 3],
+            [{ maxVoices: 2 }, 2],
+            [{ maxVoices: 1 }, 1],
+        ] as const) {
+            const { voices, groups } = await fill(bounds, [16, 16, 16]);
+            const aliases = voices.assign();
+            const final = groups.map((members) => finalOf(aliases, members));
+            expect(final.every((ids) => ids.length === 1)).toBe(true);
+            expect(new Set(final.flat()).size).toBe(expected);
+            expect(() => voices.assign()).toThrow();
+        }
+        const { GlobalVoices } = await import("./GlobalVoices");
+        expect(() => new GlobalVoices({ maxVoices: 0 })).toThrow();
+        expect(() => new GlobalVoices().add("a", [0, 0], long)).toThrow();
+    });
+
+    test("a cluster of four vectors or fewer joins the nearest large voice and a cluster of five stays", async () => {
+        const { GlobalVoices } = await import("./GlobalVoices");
+        // The odd voice leans towards voice 0, yet stays under the cosine that would link it there.
+        const odd = (salt: number) => [0.3, 0, 0, 0, 1, 0.02 * salt];
+        for (const [size, expected] of [
+            [4, 2],
+            [5, 3],
+        ] as const) {
+            const voices = new GlobalVoices();
+            for (let turn = 0; turn < 10; turn++) {
+                voices.add(`a${turn}`, voiceOf(0, turn), long);
+                voices.add(`b${turn}`, voiceOf(1, turn), long);
+            }
+            for (let turn = 0; turn < size; turn++) {
+                voices.add(`c${turn}`, odd(turn), long);
+            }
+            const aliases = voices.assign();
+            const key = (group: string) => aliases.get(group) ?? group;
+            expect(new Set([...Array(10).keys()].flatMap((turn) => [key(`a${turn}`), key(`b${turn}`)])).size).toBe(2);
+            expect(new Set(["a0", "b0", "c0"].map(key)).size).toBe(expected);
+            expect(key("c0")).toBe(size === 4 ? key("a0") : key("c1"));
+        }
+    });
+
+    test("the second pass places short and silent groups and keeps two voices of one window apart", async () => {
+        const { GlobalVoices } = await import("./GlobalVoices");
+        const voices = new GlobalVoices();
+        for (let turn = 0; turn < 6; turn++) {
+            voices.add(`a${turn}`, voiceOf(0, turn), long);
+            voices.separate([`a${turn}`]);
+        }
+        for (let turn = 0; turn < 6; turn++) {
+            voices.add(`b${turn}`, voiceOf(1, turn), long);
+            voices.separate([`b${turn}`]);
+        }
+        // Too short to shape a cluster: an odd direction that is nearer to voice 1.
+        voices.add("short", [0.2, 0.6, 0, 1, 0, 0], 0.5 * rate);
+        voices.separate(["short"]);
+        // No vector at all, heard next to a window of voice 1 and never in a window of voice 0.
+        voices.separate(["quiet"]);
+        // Both sound like voice 0 in one window: the longer one keeps it, the other takes the next voice.
+        voices.add("main", voiceOf(0, 1), long);
+        voices.add("echo", voiceOf(0, 2), rate);
+        voices.separate(["main", "echo"]);
+        const aliases = voices.assign();
+        const key = (group: string) => aliases.get(group) ?? group;
+        expect(key("a0")).not.toBe(key("b0"));
+        expect(key("short")).toBe(key("b0"));
+        expect(key("quiet")).toBe(key("b0"));
+        expect(key("main")).toBe(key("a0"));
+        expect(key("echo")).toBe(key("b0"));
+        expect(new Set([...aliases.values(), key("a0"), key("b0")]).size).toBe(2);
+    });
+
+    test("without chains a voice that crosses windows returns as one turn, and the seats give the bound", async () => {
+        const { RecordingTurns } = await import("./RecordingTurns");
+        const { GlobalVoices, globalLocalVoices } = await import("./GlobalVoices");
+        const { voiceBounds } = await import("../input/RecordingInputs");
+        const samples = new Float32Array(15 * rate).fill(0.5);
+        let windows = 0;
+        const infer = async () => {
+            const first = (windows++ * 5 - 2.5) * rate;
+            const data = new Float32Array(589 * 7).fill(-100);
+            for (let f = 0; f < 589; f++) {
+                const at = first + f * 270 + 495;
+                data[7 * f + (at < 0 || at >= samples.length ? 0 : 1)] = 0;
+            }
+            return { dims: [1, 589, 7], data };
+        };
+        const detector = new RecordingTurns(
+            infer,
+            () => [1, 0],
+            () => new GlobalVoices(),
+            globalLocalVoices
+        );
+        const { turns, calls } = await detector.detect(samples);
+        expect(calls).toBe(3);
+        expect(turns).toHaveLength(1);
+        expect(turns[0]!.toSample - turns[0]!.fromSample).toBeGreaterThan(14.9 * rate);
+        windows = 0;
+        const chained = await new RecordingTurns(infer, () => [1, 0]).detect(samples);
+        expect(new Set(chained.turns.map((t) => t.group)).size).toBe(1);
+
+        const seats = { room: ["Avery", { name: "Blake", fromSec: 60 }], remote: [{ name: "Casey" }] };
+        expect(voiceBounds(seats, "mic")).toEqual({ maxVoices: 3 });
+        expect(voiceBounds(seats, "call")).toEqual({ maxVoices: 2 });
+        expect(voiceBounds({ room: [], remote: [] }, "mic")).toBeUndefined();
+        expect(voiceBounds(undefined, "call")).toBeUndefined();
+    });
+});
+
 test("the recording binding needs the pinned model and never reports a missing installation as silence", async () => {
     const { diarizers } = await import("./registry");
     const { VerifiedPcm } = await import("../signal/VerifiedPcm");

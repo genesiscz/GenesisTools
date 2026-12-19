@@ -4,6 +4,7 @@ import { EMBEDDING_MODEL, SEGMENTATION_MODEL } from "@genesiscz/utils/ai/local/r
 import { toFloat32AudioTrack } from "@genesiscz/utils/audio/converter";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import type { SourceAudioPiece } from "@genesiscz/utils/meetings/record";
+import { type MeetingSeats, roomSeatNames } from "@genesiscz/utils/meetings/seats";
 import { voiceLineKeys } from "@genesiscz/utils/meetings/voice-library";
 import { profiler } from "@genesiscz/utils/profile";
 import { probeAudio } from "../../audio";
@@ -13,6 +14,7 @@ import { recordSourceAudio } from "../../source-audio";
 import { channelFor } from "../../speaker-eligibility";
 import type { SamplingEvidence } from "../../speaker-labels/voice";
 import type { SuggestInputs } from "../../suggest";
+import type { VoiceBounds } from "../diarization/VoiceLinker";
 import { weSpeakerFile } from "../embedding/WindowEncoding";
 import { windowKey } from "../learning/material";
 import type { MeetingEngine } from "../MeetingEngine";
@@ -24,6 +26,12 @@ import { type Hearing, RecordingObservations } from "./RecordingObservations";
 
 const scope = profiler.scope("meetings-parts");
 const rate = 16000;
+
+/** The people the record seats on one side, plus one spare voice. No bound when the record seats nobody there. */
+export function voiceBounds(seats: MeetingSeats | undefined, seat: Seat): VoiceBounds | undefined {
+    const people = seat === "mic" ? roomSeatNames(seats).length : new Set(seats?.remote.map((row) => row.name)).size;
+    return people ? { maxVoices: people + 1 } : undefined;
+}
 
 /** Machine-only measurements. No paths, transcript text, voices or sample vectors in the report. */
 export interface RecordingReport {
@@ -301,7 +309,14 @@ export class RecordingInputs {
         const route = await scope
             .measureAsync("detect.recording", () =>
                 engine.detectRoute({
-                    request: { pcm, models, lines: capture, timeoutMs: 240000, capture: this.request.capture },
+                    request: {
+                        pcm,
+                        models,
+                        lines: capture,
+                        bounds: voiceBounds(inputs.record.seats, seat),
+                        timeoutMs: 240000,
+                        capture: this.request.capture,
+                    },
                     signal,
                 })
             )

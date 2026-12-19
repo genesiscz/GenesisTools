@@ -7,7 +7,8 @@ import { packageStoreDir } from "@genesiscz/utils/package-store";
 import { z } from "zod";
 import type { VerifiedPcm } from "../signal/VerifiedPcm";
 import type { Detection, Diarizer, TurnModels, TurnRequest } from "./Diarizer";
-import { frameModelDigest, groupingMethod, sampleLimit, segments, settings } from "./native-protocol";
+import { globalLocalVoices, globalRule } from "./GlobalVoices";
+import { frameModelDigest, groupingMethod, linksWindows, sampleLimit, segments, settings } from "./native-protocol";
 import { recordingGrid } from "./RecordingTurns";
 import { recurrence } from "./RecurringVoices";
 import { capturedTurns, type TurnResult } from "./turns";
@@ -107,7 +108,7 @@ export class SherpaDiarizer implements Diarizer {
         return true;
     }
 
-    async detect({ pcm, models, signal, timeoutMs, capture }: NativeRequest): Promise<Detection> {
+    async detect({ pcm, models, signal, timeoutMs, capture, bounds }: NativeRequest): Promise<Detection> {
         if (signal?.aborted) {
             return { kind: "cancelled", reason: "aborted" };
         }
@@ -137,7 +138,8 @@ export class SherpaDiarizer implements Diarizer {
                 return { kind: "unavailable", reason: "incompatible embedding model" };
             }
             const expectedSegmentation = sha256File(segmentation);
-            const frameCheck = this.grouping === "frame-aware" || this.grouping === "recording";
+            const frameCheck = this.grouping === "frame-aware" || linksWindows(this.grouping);
+            const maxVoices = this.grouping === "global" ? bounds?.maxVoices : undefined;
             if (frameCheck && expectedSegmentation !== frameModelDigest) {
                 return { kind: "unavailable", reason: "incompatible frame model" };
             }
@@ -166,6 +168,7 @@ export class SherpaDiarizer implements Diarizer {
                     embedding,
                     this.grouping,
                     String(pcm.address.fromSample),
+                    ...(maxVoices === undefined ? [] : [String(maxVoices)]),
                 ],
                 {
                     cwd: import.meta.dir,
@@ -240,10 +243,12 @@ export class SherpaDiarizer implements Diarizer {
                         embeddingDigest,
                         segmentationDigest,
                         settings: {
-                            ...(this.grouping === "recording"
+                            ...(linksWindows(this.grouping)
                                 ? {
                                       recordingGrid,
-                                      recurrence,
+                                      ...(this.grouping === "global"
+                                          ? { globalRule, globalLocalVoices, maxVoices }
+                                          : { recurrence }),
                                       origin,
                                       calls: frames?.calls,
                                       encodedSamples: frames?.encodedSamples,
