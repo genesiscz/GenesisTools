@@ -166,6 +166,46 @@ func cmdLiveSession(appName: String) {
                   workflowLaunch(pid) == launch else {
                 errorExit("invalid live command or application instance changed")
             }
+            if argv == ["stop-frames"] {
+                frames?.stop()
+                frames = nil
+                jsonOutput(["ok": true])
+                fflush(stdout)
+                return
+            }
+            if argv == ["current"] || argv == ["watch"], let liveNotifications, let token = liveNotifications.observation,
+               token.effectiveScope == "window", let visual = token.visual {
+                if op == "watch", !liveNotifications.changed(milliseconds: 40) {
+                    // Absence of a hint never proves freshness. This reply cannot
+                    // release input. The final current check is unconditional.
+                    jsonOutput(["ok": true, "idle": true])
+                    fflush(stdout)
+                    return
+                }
+                // Inference can outlive a repaint which generated no AX event.
+                // Compare without re-encoding a PNG or rotating the snapshot refs.
+                do {
+                    let window = try observedWindow(liveNotifications.window, pid: pid)
+                    guard window.id == liveNotifications.windowID,
+                          let image = CGWindowListCreateImage(.null, .optionIncludingWindow, window.id,
+                                                             [.boundsIgnoreFraming, .bestResolution]) else {
+                        errorExit("Live window unavailable for validation")
+                    }
+                    workflowTruncate = token.truncates
+                    let tree = try observedTree(window.ax, depth: token.depth, scope: token.effectiveScope)
+                    let pixels = try visualPixelHash(image)
+                    try visual.validate(pid: pid, launch: launch, windowID: Int(window.id), bounds: VisualRect(window.bounds),
+                                        pixelHash: pixels, width: image.width, height: image.height, now: Date().timeIntervalSince1970)
+                    if op == "current", tree.digest == token.digest {
+                        liveNotifications.checkedImage = visual.id
+                    }
+                    jsonOutput(["ok": true, "current": tree.digest == token.digest])
+                } catch VisualCaptureError.stale {
+                    jsonOutput(["ok": true, "current": false])
+                } catch { errorExit("Cannot verify the live observation") }
+                fflush(stdout)
+                return
+            }
             if op == "frames", let liveNotifications, argv.count == 2,
                let fps = Int(argv[1]), (1...30).contains(fps) {
                 let id = liveNotifications.windowID
@@ -585,7 +625,7 @@ private func workflowSnapshotOnce(appName: String, pid: pid_t, launch: Double, w
         output["truncatedAt"] = tree.truncatedAt
     }
 
-    liveNotifications?.remember(tree)
+    liveNotifications?.remember(tree, token: token)
     return output
 }
 
@@ -1473,6 +1513,17 @@ func cmdAct(appName _: String) {
     do {
     try dispatchSnapshotAction(context: context) {
     workflowDispatchState = "not_started"
+    // Coordinate clicks already compare pixels immediately before mouse-down.
+    // The model can also base an AX action on non-AX evidence in this window.
+    if let visual = token.visual, liveNotifications?.checkedImage == visual.id, rawCoords == nil {
+        guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, window.id,
+                                                  [.boundsIgnoreFraming, .bestResolution]) else {
+            throw VisualCaptureError.invalid("Window image unavailable before visual action")
+        }
+        try visual.validate(pid: pid, launch: launch, windowID: Int(window.id), bounds: VisualRect(window.bounds),
+                            pixelHash: visualPixelHash(image), width: image.width, height: image.height,
+                            now: Date().timeIntervalSince1970)
+    }
     if !["get", "click", "move", "drag", "scroll"].contains(action) {
         let frame = tree.frames[elementIndex]
         let center = CGPoint(x: frame.midX, y: frame.midY)
@@ -2112,13 +2163,17 @@ func cmdAct(appName _: String) {
                 // Held modifiers travel on the events themselves (the app reads them from its current
                 // event), so an option-click or cmd-click never touches the real keyboard state.
                 let modifierFlags = try workflowArgument("--modifiers").map(NativeKeyChord.modifiers) ?? []
-                // The live window-button adapter opts into a single, element-bound
-                // mouse pair. Keep the existing pacing for coordinates, web controls,
-                // drags, double clicks and all ordinary CLI operations.
-                let immediate = liveArguments != nil && background && mouseButton == .left &&
-                    !workflowFlag("--double") && modifierFlags.isEmpty && rawCoords == nil &&
-                    workflowArgument("--target-key") != nil && tree.rows[elementIndex]["role"] as? String == "AXButton" &&
-                    axActionNames(element).contains("AXPress") && !tree.rows.contains { $0["role"] as? String == "AXWebArea" }
+                // Send a single pair without artificial holds only for exact
+                // native buttons or a live visual click bound to checked pixels.
+                // Both paths retain the final hit test and input gate.
+                let single = liveArguments != nil && background && mouseButton == .left &&
+                    !workflowFlag("--double") && modifierFlags.isEmpty &&
+                    !tree.rows.contains { $0["role"] as? String == "AXWebArea" }
+                let buttonHit = single && rawCoords == nil && workflowArgument("--target-key") != nil &&
+                    tree.rows[elementIndex]["role"] as? String == "AXButton" && axActionNames(element).contains("AXPress")
+                let checkedPoint = single && rawCoords != nil && token.visual != nil &&
+                    token.visual?.id == liveNotifications?.checkedImage && revalidateScope != "element"
+                let immediate = buttonHit || checkedPoint
                 for click in 1...(workflowFlag("--double") ? 2 : 1) {
                     _ = try verifyPoint(point, pin: .element)
                     var postingStarted: TimeInterval?
@@ -2129,7 +2184,7 @@ func cmdAct(appName _: String) {
                     }, validate: {
                         if click == 1 { try validateAfterFeedback() }
                         let hit = try verifyPoint(point, pin: .element)
-                        if immediate, !CFEqual(hit, element) {
+                        if buttonHit, !CFEqual(hit, element) {
                             throw WindowEventError.unavailable("a direct button click requires an exact hit")
                         }
                         try admitVisualAction()
@@ -2375,6 +2430,17 @@ func cmdAct(appName _: String) {
     if !actionOK { exit(1) }
     }
     } catch {
+        // A verified, single visual command can lose a race with a repaint.
+        // Keep only this connection alive, and require a new observation. An
+        // uncertain delivery, takeover or change of identity is still terminal.
+        if case VisualCaptureError.stale = error, workflowDispatchState == "not_started",
+           inputGate.posted == 0, !prepared, !contextMenuAction, !workflowFlag("--double"),
+           let visual = token.visual, liveNotifications?.checkedImage == visual.id {
+            liveNotifications?.checkedImage = nil
+            jsonOutput(["ok": false, "dispatchState": "not_started", "frameInvalidated": true,
+                        "error": "Window changed before delivery. Observe again."])
+            return
+        }
         // A right-click that failed after its dispatch (an AX error from AXShowMenu) may still have
         // let the target activate itself, so the front goes back before the failure is reported.
         workflowFailure(error, extras: contextMenuAction ? secondaryClickFrontGuard(before: activeBefore, target: pid) : [:])

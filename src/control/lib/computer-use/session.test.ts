@@ -4,6 +4,7 @@ import { ReplEngine } from "@app/node-repl/lib/engine";
 import { evaluationSchema } from "@genesiscz/utils/ai/evaluation/evaluate";
 import type { EvaluationResponse, Evaluator } from "@genesiscz/utils/ai/evaluation/service";
 import { toMcpTools } from "@genesiscz/utils/api-descriptor";
+import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
@@ -13,8 +14,11 @@ import type { Observation } from "../decision/observation";
 import type { AxResult } from "../runner";
 import { computerApi, computerDescriptions } from "./descriptor";
 import { LiveBridge } from "./live-bridge";
+import { driveSchema } from "./live-contract";
 import { AppleDecision, LiveDecision, type LiveDecisionAdapter } from "./live-decision";
+import { groundWindow } from "./live-grounding";
 import type { ChoiceProvider } from "./live-provider";
+import { AppleVision, type VisionAdapter } from "./live-vision";
 import { NativeMenuSession } from "./menu";
 import { computerSchemas } from "./schemas";
 import { ComputerUse, type NativeBridge } from "./session";
@@ -641,6 +645,336 @@ test("prediction validates every possible path before starting any input or mode
     ).rejects.toThrow("50 steps");
     expect(f.calls).toHaveLength(0);
     f.live.close();
+});
+
+function visionFixture(
+    next: VisionAdapter["next"],
+    config: {
+        secure?: boolean;
+        interrupt?: boolean;
+        repainted?: boolean;
+        stale?: boolean;
+        uncertain?: boolean;
+    } = {}
+) {
+    const f = fixture();
+    if (!config.secure) {
+        f.snapshot.elements.pop();
+    }
+    Object.assign(f.snapshot.elements[1], { x: -450, y: 150, width: 50, height: 25, AXTitle: "Open" });
+    Object.assign(f.snapshot.elements[2], { x: -400, y: 220, width: 100, height: 30 });
+    let observation = 0;
+    let closes = 0;
+    let actions = 0;
+    const commands: string[] = [];
+    const computer = new ComputerUse({
+        liveVision: () => ({
+            next,
+            close: () => {
+                closes++;
+            },
+        }),
+        liveFactory: (app) =>
+            new LiveBridge(app, {
+                async request({ input }) {
+                    const args = z.array(z.string()).parse(input.args);
+                    commands.push(args[0]);
+                    switch (args[0]) {
+                        case "frames":
+                            return { ok: true, frames: [] };
+                        case "stop-frames":
+                            return { ok: true };
+                        case "watch":
+                            return { ok: true, current: !(config.interrupt && observation === 1) };
+                        case "current":
+                            return { ok: true, current: !(config.stale && observation === 1) };
+                        case "see": {
+                            const reply = await f.native.run({ args });
+                            const image = `pixels-${++observation}`;
+                            await Bun.write(f.snapshot.screenshot.path, image);
+                            return {
+                                ...reply,
+                                perception: {
+                                    capture: {
+                                        id: "capture",
+                                        pngHash: createHash("sha256").update(image).digest("hex"),
+                                    },
+                                },
+                            };
+                        }
+                        case "act": {
+                            actions++;
+                            if (config.repainted && actions === 1) {
+                                return { ok: false, dispatchState: "not_started", frameInvalidated: true };
+                            }
+                            if (config.uncertain) {
+                                throw new Error("transport lost");
+                            }
+                            f.snapshot.elements[1].AXTitle = "Next";
+                            return f.native.run({ args });
+                        }
+                        default:
+                            throw new Error("Unexpected bridge call");
+                    }
+                },
+                close() {},
+            }),
+    });
+    return { computer, commands, calls: f.calls, counts: () => ({ closes, actions }) };
+}
+
+const sessionInput = { app: "Fixture" };
+const finished = { target: { identifier: "name" }, value: "project" };
+const visualGoal = 'Open the editor and set the name to "project"';
+
+test("run_live drives new window pixels through MCP and verifies exact readback without another model call", async () => {
+    const seen: string[] = [];
+    const f = visionFixture(async ({ frame, prompt }) => {
+        seen.push(new TextDecoder().decode(frame.bytes));
+        expect(prompt).not.toContain("SECRET");
+        expect(prompt).not.toContain("file:");
+        if (seen.length === 1) {
+            expect(prompt).toContain("Click Open");
+            return { command: "A1", inferenceMs: 12 };
+        }
+        expect(prompt).toContain("Click Next");
+        expect(prompt).toContain("Click Open");
+        return { command: "A2", inferenceMs: 10 };
+    });
+    const result = await invokeComputerTool({
+        computer: f.computer,
+        name: "run_live",
+        input: { session: sessionInput, drive: { goal: visualGoal, until: finished } },
+    });
+    expect(result).toMatchObject({ ok: true, status: "verified", completed: 2, metrics: { requests: 2, actions: 2 } });
+    expect(seen).toEqual(["pixels-1", "pixels-2"]);
+    expect(f.counts()).toEqual({ closes: 1, actions: 2 });
+    expect(f.commands.at(-1)).toBe("stop-frames");
+    expect(SafeJSON.stringify(result)).not.toContain("project");
+    expect(result).not.toHaveProperty("state");
+});
+
+test("vision discards a completed stale prediction and validates the new answer against its own image", async () => {
+    const f = visionFixture(
+        async ({ frame }) => ({
+            command: new TextDecoder().decode(frame.bytes) === "pixels-1" ? "A1" : "ANSWER Green",
+        }),
+        { stale: true }
+    );
+    const result = await f.computer.run_live({ session: sessionInput, drive: { goal: "What is shown?" } });
+    expect(result).toMatchObject({
+        ok: true,
+        status: "reported",
+        answer: "Green",
+        metrics: { requests: 2, actions: 0 },
+    });
+    expect(f.counts().actions).toBe(0);
+});
+
+test("a repaint during generation cancels the obsolete request before planning again", async () => {
+    let interrupted = false;
+    const f = visionFixture(
+        async ({ signal, frame }) => {
+            if (new TextDecoder().decode(frame.bytes) === "pixels-1") {
+                return new Promise((_, reject) =>
+                    signal.addEventListener(
+                        "abort",
+                        () => {
+                            interrupted = true;
+                            reject(signal.reason);
+                        },
+                        { once: true }
+                    )
+                );
+            }
+            return { command: "DONE" };
+        },
+        { interrupt: true }
+    );
+    const result = await f.computer.run_live({ session: sessionInput, drive: { goal: "Observe progress" } });
+    expect(result).toMatchObject({ ok: true, status: "reported", metrics: { requests: 2, actions: 0 } });
+    expect(interrupted).toBe(true);
+});
+
+test("a repeat goal tracks the original patch only across a unique move in the same context", async () => {
+    const f = fixture();
+    f.snapshot.elements.splice(1);
+    const state = await f.computer.get_app_state({ app: "Fixture", image: true });
+    const plan = driveSchema.parse({ goal: "Keep clicking the square", until: finished });
+    const { createCanvas } = await loadCanvas();
+    function draw(squares: number[]) {
+        const canvas = createCanvas(240, 180);
+        const context = canvas.getContext("2d");
+        context.fillStyle = "white";
+        context.fillRect(0, 0, 240, 180);
+        context.fillStyle = "purple";
+        for (let i = 0; i < 3; i++) {
+            const cx = 40 + 80 * i;
+            if (squares.includes(i)) {
+                context.fillRect(cx - 30, 60, 60, 60);
+            } else {
+                context.beginPath();
+                context.arc(cx, 90, 30, 0, Math.PI * 2);
+                context.fill();
+            }
+        }
+        return canvas.toBuffer("image/png");
+    }
+    try {
+        const first = await groundWindow(state, draw([2]), plan, []);
+        const choice = first.decode("A3");
+        if (choice.op !== "point") {
+            throw new Error("Missing visual landmark");
+        }
+        const tracker = first.track(choice);
+        expect(tracker).toBeDefined();
+        const moved = await groundWindow({ ...state, window: { ...state.window } }, draw([0]), plan, [], tracker);
+        expect(moved.tracked).toMatchObject({ op: "point", x: 1 / 6 });
+        for (const layout of [[2], [0, 1], []]) {
+            expect((await groundWindow(state, draw(layout), plan, [], tracker)).tracked).toBeUndefined();
+        }
+        expect(
+            (await groundWindow(state, draw([0]), { ...plan, until: undefined }, [], tracker)).tracked
+        ).toBeUndefined();
+        expect(
+            (
+                await groundWindow(
+                    { ...state, window: { ...state.window, title: "Other" } },
+                    draw([0]),
+                    plan,
+                    [],
+                    tracker
+                )
+            ).tracked
+        ).toBeUndefined();
+    } finally {
+        f.computer.close_session();
+    }
+});
+
+test("a last-moment repaint can only trigger fresh planning before delivery", async () => {
+    const f = visionFixture(
+        async ({ frame }) => ({ command: new TextDecoder().decode(frame.bytes) === "pixels-1" ? "A1" : "A2" }),
+        { repainted: true }
+    );
+    const result = await f.computer.run_live({ session: sessionInput, drive: { goal: visualGoal, until: finished } });
+    expect(result).toMatchObject({
+        ok: true,
+        status: "verified",
+        completed: 1,
+        trace: [
+            { effect: "not_started", stale: true },
+            { op: "set", effect: "dispatched" },
+        ],
+    });
+    expect(f.commands.filter((c) => c === "see")).toHaveLength(2);
+});
+
+test("questions cannot turn a model's target selection into an action", async () => {
+    const f = visionFixture(async ({ codes }) => {
+        expect(codes).toEqual(["ANSWER"]);
+        return { command: "POINT 30 40" };
+    });
+    const result = await f.computer.run_live({ session: sessionInput, drive: { goal: "Which item is blue?" } });
+    expect(result.ok).toBe(false);
+    expect(f.counts().actions).toBe(0);
+});
+
+test("visual clicks use the bound image scale, negative window origin and background delivery", async () => {
+    const f = visionFixture(async () => ({ command: "POINT 750 500" }));
+    const result = await f.computer.run_live({
+        session: sessionInput,
+        drive: { goal: "Pick the icon", until: { target: { label: "Next" } } },
+    });
+    expect(result).toMatchObject({ ok: true, status: "verified" });
+    const act = f.calls.find((args) => args[0] === "act");
+    expect(act).toContain("-200,250");
+    expect(act).toContain("--background");
+});
+
+test("visual input is bounded, strict and never repeated after transport loss", async () => {
+    for (const command of ["POINT 1000 200", "A9", "A1\nA2", "POINT 500 500", "DONE"]) {
+        const f = visionFixture(async () => ({ command }));
+        const result = await f.computer.run_live({
+            session: sessionInput,
+            drive: { goal: visualGoal, allow_points: false, until: finished },
+        });
+        expect(result.ok).toBe(false);
+        expect(f.counts().actions).toBe(0);
+    }
+    for (const max_actions of [0, 1]) {
+        const f = visionFixture(async () => ({ command: "A1" }), { uncertain: true });
+        const result = await f.computer.run_live({ session: sessionInput, drive: { goal: visualGoal, max_actions } });
+        expect(result.ok).toBe(false);
+        expect(f.counts().actions).toBe(max_actions);
+        if (max_actions) {
+            expect(result).toMatchObject({ trace: [{ effect: "unknown" }] });
+        }
+    }
+});
+
+test("a literal visible first click can skip inference, an authentication barrier never sends pixels", async () => {
+    let calls = 0;
+    for (const secure of [false, true]) {
+        const f = visionFixture(
+            async () => {
+                calls++;
+                return { command: "STOP" };
+            },
+            { secure }
+        );
+        const result = await f.computer.run_live({
+            session: sessionInput,
+            drive: { goal: "Click Open", until: { target: { label: "Next" } } },
+        });
+        expect(result.ok).toBe(!secure);
+        expect(f.counts().actions).toBe(secure ? 0 : 1);
+    }
+    expect(calls).toBe(0);
+});
+
+test("visual models are explicitly selected, and text planning cannot grant access to window pixels", async () => {
+    const chat = { kind: "chat", model: "fixture" };
+    const drive = { goal: "Identify the chart" };
+    expect(
+        computerSchemas.run_live.safeParse({ session: sessionInput, drive: { ...drive, model: chat } }).success
+    ).toBe(false);
+    expect(
+        computerSchemas.run_live.safeParse({
+            session: sessionInput,
+            drive: { ...drive, model: { ...chat, share_window: true } },
+        }).success
+    ).toBe(true);
+    expect(computerSchemas.run_live.safeParse({ session: sessionInput, drive, predict: predictedSave }).success).toBe(
+        false
+    );
+    const f = visionFixture(async () => ({ command: "DONE" }));
+    await expect(
+        f.computer.run_live({ session: { ...sessionInput, planner: { kind: "jev" } }, drive })
+    ).rejects.toThrow("drive.model");
+    expect(f.commands).toEqual([]);
+});
+
+test("Apple vision transfers a capture identity and a local path without serializing image bytes", async () => {
+    const inputs: Record<string, unknown>[] = [];
+    const adapter = new AppleVision(async () => ({
+        async request({ input }) {
+            inputs.push(input);
+            return { ok: true, command: "A1", inferenceMs: 12 };
+        },
+        close() {},
+    }));
+    const turn = { signal: new AbortController().signal, timeoutMs: 1000 };
+    await adapter.prepare(turn);
+    const reply = await adapter.next({
+        ...turn,
+        frame: { bytes: new Uint8Array(100000), url: "file:///tmp/fixture.png", pngHash: "digest" },
+        prompt: "choose",
+        codes: ["A1", "STOP"],
+    });
+    expect(reply.command).toBe("A1");
+    expect(inputs[1]).toEqual({ path: "/tmp/fixture.png", pngHash: "digest", prompt: "choose", codes: ["A1", "STOP"] });
+    adapter.close();
 });
 
 test("run_live exposes predictive chat and Jev over MCP without leaking step inputs", async () => {
