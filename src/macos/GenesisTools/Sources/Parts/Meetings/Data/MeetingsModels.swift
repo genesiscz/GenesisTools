@@ -22,7 +22,19 @@ struct MeetingSourceAudioSummary: Decodable, Equatable, Hashable {
     let bytes: Int64
 }
 
+struct MeetingScreenPause: Decodable, Equatable, Hashable {
+    let active: Bool
+    let seconds: Double
+    let summary: String
+
+    var title: String {
+        let label = active ? "Screen paused" : "Screen gap"
+        return "\(label) · \(MeetingsFormat.clock(seconds))"
+    }
+}
+
 struct OverviewMeeting: Decodable, Equatable, Hashable, Identifiable {
+    var screenPause: MeetingScreenPause? = nil
     let id: String
     let title: String
     let start: String
