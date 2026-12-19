@@ -337,7 +337,7 @@ export async function replayWhole(scratch: string, mode: ModeName, seatDrill = f
                     counts,
                     sourceRows: hearings.length,
                     selections: sha256Json(hearings.map((row) => [row.index, row.digest])),
-                    selectedSamples: hearings.reduce((n, row) => n + row.samples, 0),
+                    selectedSamples: hearings.reduce((n, row) => n + (row.selectedSamples ?? row.samples), 0),
                 };
             },
         });
