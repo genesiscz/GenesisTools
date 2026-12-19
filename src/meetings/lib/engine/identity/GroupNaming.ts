@@ -27,9 +27,10 @@ export interface GroupName {
     /**
      * Why a guess names `person` without a match against prints of the group's own seat and track: `elimination` is
      * the only attendee without prints, given the only substantial group that no printed person took; `any-seat`
-     * matched only with the person's prints from another seat (the engine path sets it). Absent: that match.
+     * matched only with the person's prints from another seat (the engine path sets it); `answered` comes from lines
+     * of this meeting that a person named (`GroupAnchors`). Absent: that match.
      */
-    readonly basis?: "elimination" | "any-seat";
+    readonly basis?: "elimination" | "any-seat" | "answered";
 }
 
 /** How the owner reads a group's confidence: only the top band held on the public test, so the rest is one band. */
@@ -40,10 +41,12 @@ export const SURE_CONFIDENCE = 0.8;
 
 /**
  * The band shown beside the number. A guess with a `basis` has no same-track match behind it (P6 measured guesses from
- * prints of any seat 69 % right on the owner's lines), so it is always `check`.
+ * prints of any seat 69 % right on the owner's lines), so it is always `check`. A group named from a person's own
+ * answers in this meeting has stronger evidence than prints, so its confidence decides.
  */
 export function groupBand(name: Pick<GroupName, "confidence" | "basis">): GroupBand {
-    return name.basis === undefined && name.confidence >= SURE_CONFIDENCE ? "sure" : "check";
+    const matched = name.basis === undefined || name.basis === "answered";
+    return matched && name.confidence >= SURE_CONFIDENCE ? "sure" : "check";
 }
 
 /**
@@ -109,7 +112,7 @@ export const groupNaming: GroupNamingRule = Object.freeze({
 
 type Vector = readonly number[];
 
-function unitOf(vector: Vector): number[] | undefined {
+export function unitOf(vector: Vector): number[] | undefined {
     let squares = 0;
     for (const value of vector) {
         squares += value * value;
@@ -118,7 +121,7 @@ function unitOf(vector: Vector): number[] | undefined {
     return length > 0 && Number.isFinite(length) ? vector.map((value) => value / length) : undefined;
 }
 
-function dotOf(a: Vector, b: Vector): number {
+export function dotOf(a: Vector, b: Vector): number {
     let score = 0;
     for (let i = 0; i < a.length; i++) {
         score += a[i]! * b[i]!;

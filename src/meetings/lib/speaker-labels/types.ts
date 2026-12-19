@@ -30,6 +30,8 @@ export interface LineLabel {
     band?: GroupBand;
     /** Group naming: the anonymous voice group whose name this line takes. One question can decide all its lines. */
     voiceGroup?: string;
+    /** Group naming: the name comes from lines of this meeting that a person named, not from saved samples. */
+    groupBasis?: "answered";
     reviewOnly?: boolean;
     /** Distance below the voice match threshold for the closest enrolled seat-mate. */
     margin?: number;

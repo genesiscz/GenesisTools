@@ -1837,6 +1837,50 @@ test("group naming adds the group's name as a guess to a line that names nobody,
     ]);
 });
 
+test("group naming: the lines a person named in this meeting name their voice groups as guesses, and no saved sample is needed", () => {
+    const stay = (person: string) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 1000 });
+    const at = (index: number) => ({ index, fromSec: index * 40, toSec: index * 40 + 30 });
+    const lines = [
+        line([1, 0.02], { ...at(0), group: "s1" }),
+        line([0.99, 0.05], { ...at(1), group: "s1" }),
+        line([0.98, -0.04], { ...at(2), group: "s1" }),
+        line([0.97, 0.1], { ...at(3), group: "s1" }),
+        line([0.02, 1], { ...at(4), group: "s2" }),
+        line([0.05, 0.99], { ...at(5), group: "s2" }),
+        line([-0.03, 0.98], { ...at(6), group: "s2" }),
+        line([0.01, 0.97], { ...at(7), group: "s2" }),
+        // No answer in this group: its voice is the answered Bob's.
+        line([0.04, 0.99], { ...at(8), group: "s3" }),
+        // In Alice's group, and the line itself sounds like Bob.
+        line([0.1, 0.98], { ...at(9), group: "s1" }),
+    ];
+    const certain = new Map([
+        ...[0, 1, 2].map((index): [number, string] => [index, "Alice Example"]),
+        ...[4, 5, 6, 7].map((index): [number, string] => [index, "Bob Example"]),
+    ]);
+    const labels = nameByVoice({
+        ...settings,
+        store: storeOf({}),
+        lines,
+        attended: [stay("Alice Example"), stay("Bob Example")],
+        naming: "group" as const,
+        certain,
+    });
+
+    expect(
+        [3, 8, 9].map((index) => {
+            const label = labels[index]!;
+            return [label.person, label.reviewOnly, label.band, label.groupBasis, label.next?.person];
+        })
+    ).toEqual([
+        ["Alice Example", true, "sure", "answered", undefined],
+        ["Bob Example", true, "sure", "answered", undefined],
+        ["Alice Example", true, "check", "answered", "Bob Example"],
+    ]);
+    // An answered line keeps what the person said: the voice gives it no label of its own.
+    expect(labels[0]!.voiceGroup).toBeUndefined();
+});
+
 test("group naming: room prints name a group, call prints only guess, and the attendee without prints is guessed by elimination", () => {
     // Alice has a print of the room microphone, Bob only one of the call, Carol none.
     const store = storeOf({ "Alice Example": [[1, 0]] });

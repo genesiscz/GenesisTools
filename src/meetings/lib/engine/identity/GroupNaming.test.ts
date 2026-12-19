@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { groupAnchors, nameGroupsByAnswers } from "./GroupAnchors";
 import { groupBand, groupNaming, nameGroupLines, nameGroups, nameGroupsWith, poolVoice } from "./GroupNaming";
 
 const DIMENSION = 64;
@@ -279,6 +280,65 @@ describe("nameGroupLines", () => {
         // A group without a usable vector, and a group nobody named.
         expect(lines[3]).toEqual({ line: 3, group: "s2", confidence: 0, outcome: "unknown" });
         expect(lines[4]).toEqual({ line: 4, group: "s9", confidence: 0, outcome: "unknown" });
+    });
+});
+
+describe("nameGroupsByAnswers", () => {
+    const answers = (group: string, person: string, vectors: number[][]) =>
+        vectors.map((vector) => ({ group, person, vector }));
+
+    test("a group takes the person its answered lines name, and a group without answers the closest answered voice", () => {
+        const { heard, alice, bob, stranger } = room();
+        const { names, candidates } = nameGroupsByAnswers({
+            groups: [
+                { group: "s1", vector: heard(alice), seconds: 100 },
+                { group: "s2", vector: heard(bob), seconds: 100 },
+                { group: "s4", vector: stranger, seconds: 100 },
+            ],
+            anchors: [
+                ...answers("s1", "Alice Example", [heard(alice), heard(alice), heard(alice)]),
+                ...answers("s3", "Bob Example", [heard(bob), heard(bob), heard(bob), heard(bob)]),
+            ],
+        });
+
+        // Three answers that agree are sure; four answers of the compared person are sure; the stranger has no name.
+        expect(names.map((name) => [name.group, name.person, name.basis, groupBand(name)])).toEqual([
+            ["s1", "Alice Example", "answered", "sure"],
+            ["s2", "Bob Example", "answered", "sure"],
+        ]);
+        expect(names.every((name) => name.outcome === "guess")).toBe(true);
+        expect(candidates.map((candidate) => [candidate.person, candidate.prints.length])).toEqual([
+            ["Alice Example", 3],
+            ["Bob Example", 4],
+        ]);
+    });
+
+    test("answers for two people, one answered person, and fewer groups than people keep a group unsure", () => {
+        const { heard, alice, bob } = room();
+        const s1 = { group: "s1", vector: heard(alice), seconds: 100 };
+        const three = answers("s1", "Alice Example", [heard(alice), heard(alice), heard(alice)]);
+        const one = answers("s1", "Bob Example", [heard(bob)]);
+        const named = (input: Parameters<typeof nameGroupsByAnswers>[0]) =>
+            nameGroupsByAnswers(input).names.map((name) => [name.group, name.person, name.confidence]);
+
+        // Two voices in one group: the majority names it, never above the contested confidence.
+        expect(named({ groups: [s1], anchors: [...three, ...one] })).toEqual([
+            ["s1", "Alice Example", groupAnchors.contested],
+        ]);
+        // An even split decides nothing.
+        expect(named({ groups: [s1], anchors: [three[0]!, ...one] })).toEqual([]);
+        // Two answers are under the sure count.
+        expect(named({ groups: [s1], anchors: three.slice(0, 2) })).toEqual([["s1", "Alice Example", 0.75]]);
+        // One answered person has nobody to lead: a group without answers is hers only as an unsure guess.
+        const lone = nameGroupsByAnswers({
+            groups: [{ group: "s2", vector: heard(alice), seconds: 100 }],
+            anchors: [...three, ...answers("s1", "Alice Example", [heard(alice), heard(alice)])],
+        }).names;
+        expect(lone.map((name) => [name.person, groupBand(name)])).toEqual([["Alice Example", "check"]]);
+        // Three people at the microphone and one group: the grouping merged voices.
+        expect(named({ groups: [s1], anchors: three, seated: 3 })).toEqual([
+            ["s1", "Alice Example", groupAnchors.merged],
+        ]);
     });
 });
 

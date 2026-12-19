@@ -10,10 +10,12 @@ import { addVector, dot, unit } from "./engine/embedding/vectors";
 export { addVector, dot, meanVoice, unit } from "./engine/embedding/vectors";
 
 import { type AttributionMode, hasMeasuredLead } from "./engine/evidence/attribution";
+import { type GroupAnchor, groupAnchors, nameGroupsByAnswers } from "./engine/identity/GroupAnchors";
 import {
     type GroupCandidate,
     type GroupName,
     groupBand,
+    groupNaming,
     nameGroupLines,
     nameGroups,
     poolVoice,
@@ -342,6 +344,10 @@ function ownWindow(input: {
  * (same-track prints, then prints of every seat) score on one scale, the fixed prior: the second pass decides every
  * group the first does not name. A line takes the name, the confidence and the band of its group; a line whose own
  * vector prefers another person keeps that person as `next`. The result holds only lines of a group with a voice.
+ *
+ * The lines a person named in this meeting (`certain`) get no label, and they name the groups first: a group takes
+ * the person its answered lines name, or the answered person its voice is closest to (`nameGroupsByAnswers`). Such a
+ * name is always a guess, and it wins over a name from prints that disagrees.
  */
 function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
     const prints = options.guess ? { ...options, store: options.guess.store, sources: options.guess.sources } : options;
@@ -361,9 +367,9 @@ function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
         fromSec: number;
         toSec: number;
     }
-    const channels = new Map<string, { sample: VoiceVector; groups: Map<string, Member[]> }>();
+    const channels = new Map<string, { sample: VoiceVector; groups: Map<string, Member[]>; anchors: GroupAnchor[] }>();
     for (const line of options.lines) {
-        if (line.group === undefined || options.certain?.has(line.index)) {
+        if (line.group === undefined) {
             continue;
         }
         const given = options.groups?.get(line.group);
@@ -390,16 +396,23 @@ function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
             continue;
         }
         const key = [sample.seat, sample.track, sample.model, sample.vector.length].join("\0");
-        const channel = channels.get(key) ?? { sample, groups: new Map<string, Member[]>() };
+        const channel = channels.get(key) ?? { sample, groups: new Map<string, Member[]>(), anchors: [] };
+        channels.set(key, channel);
+        const answered = options.certain?.get(line.index);
+        if (answered !== undefined) {
+            const person = people.find((other) => sameName(other, answered)) ?? answered;
+            channel.anchors.push({ group: line.group, person, vector: own });
+            continue;
+        }
+
         channel.groups.set(line.group, [
             ...(channel.groups.get(line.group) ?? []),
             { line, vector: own, fromSec, toSec },
         ]);
-        channels.set(key, channel);
     }
 
     const labels = new Map<number, LineLabel>();
-    for (const { sample, groups } of channels.values()) {
+    for (const { sample, groups, anchors } of channels.values()) {
         const members = [...groups.values()].flat();
         const present = stays.filter(
             (stay) =>
@@ -439,7 +452,20 @@ function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
         // One scale: no cohort in either pass, so both standardise against the fixed prior.
         const sameTrack = nameGroups({ groups: voices, candidates, cohort: [] });
         const anySeat = nameGroups({ groups: voices, candidates: candidatesOf(true), cohort: [] });
+        const answers = nameGroupsByAnswers({
+            groups: voices,
+            anchors,
+            seated: new Set(present.map((stay) => stay.person)).size,
+        });
+        const answeredGroups = new Map(answers.names.map((name) => [name.group, name]));
         const names = sameTrack.map((name, i): GroupName => {
+            const answered = answeredGroups.get(name.group);
+            // The answers win over a name from prints. Prints that name the same person add their confidence.
+            if (answered?.person) {
+                const agrees = name.outcome === "named" && name.person === answered.person;
+                return agrees ? { ...answered, confidence: Math.max(answered.confidence, name.confidence) } : answered;
+            }
+
             const wide = anySeat[i]!;
             if (name.outcome === "named" || wide.outcome === "unknown" || !wide.person) {
                 return name.outcome === "named" ? name : wide;
@@ -447,13 +473,22 @@ function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
             return { ...wide, outcome: "guess", basis: wide.basis ?? "any-seat" };
         });
         const byGroup = new Map(names.map((name) => [name.group, name]));
-        const lines = nameGroupLines({
-            names,
-            candidates,
-            lines: [...groups].flatMap(([group, own]) =>
-                own.map((member) => ({ line: member.line.index, group, vector: member.vector }))
-            ),
-        });
+        const linesOf = (answered: boolean) =>
+            [...groups].flatMap(([group, own]) =>
+                (byGroup.get(group)?.basis === "answered") === answered
+                    ? own.map((member) => ({ line: member.line.index, group, vector: member.vector }))
+                    : []
+            );
+        const lines = [
+            ...nameGroupLines({ names, candidates, lines: linesOf(false) }),
+            // A line of an answered group dissents against the answered voices of this meeting, not against prints.
+            ...nameGroupLines({
+                names,
+                candidates: answers.candidates,
+                lines: linesOf(true),
+                rule: { ...groupNaming, dissentLead: groupAnchors.dissentLead },
+            }),
+        ];
         const byIndex = new Map(members.map((member) => [member.line.index, member.line]));
         for (const named of lines) {
             const line = byIndex.get(named.line)!;
@@ -468,8 +503,9 @@ function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
                 index: line.index,
                 seat: line.seat,
                 score: named.confidence,
-                band: groupBand(group),
+                band: group.basis === "answered" && named.dissent ? ("check" as const) : groupBand(group),
                 voiceGroup: named.group,
+                ...(group.basis === "answered" ? { groupBasis: "answered" as const } : {}),
             };
             const next = named.dissent ? { next: { person: named.dissent.person, score: named.dissent.lead } } : {};
             // The only attendee without prints, for the only group nobody took: the exclusion of the per-line pass,

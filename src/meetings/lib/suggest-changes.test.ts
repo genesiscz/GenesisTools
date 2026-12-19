@@ -419,6 +419,19 @@ describe("callers read line eligibility when it is given", () => {
         expect(
             groupSpeakerQuestions(items, new Set(["i3"]), { listenBelow: 0.6, transcript, points: [] })[0]?.decides
         ).toEqual(["i1"]);
+        // A group the owner's own answers name for sure asks nothing; while it is unsure it is asked like any group.
+        const answered = (band: string) =>
+            items.map((item) =>
+                item.evidence?.voiceGroup === "g1"
+                    ? { ...item, evidence: { ...item.evidence, groupBasis: "answered", band } }
+                    : item
+            );
+        const decides = (band: string) =>
+            groupSpeakerQuestions(answered(band), new Set(), { listenBelow: 0.6, transcript, points: [] }).map(
+                (q) => q.decides
+            );
+        expect(decides("sure")).toEqual([["i2"]]);
+        expect(decides("check")).toEqual([["i1", "i3"], ["i2"]]);
     });
 
     test("a line that does not sound like its seat's only person offers the others in the call, never that person alone", () => {
