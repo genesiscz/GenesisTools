@@ -1408,7 +1408,7 @@ export function registerListenCommand(program: Command): void {
         .option("--replaces <token>", "with --answer: replace this earlier answer in one decision")
         .option(
             "--confirm-relayed <items...>",
-            "ask the user in one window whether answers an agent relayed are theirs (an item of another meeting as <meeting>:<item>); run it again after the user answered to record the ticked ones as the user's"
+            "ask the user in one window whether answers an agent relayed are theirs (an item of another meeting as <meeting>:<item>); the window saves each ticked answer on confirmation. Run again to check the receipt or recover an interrupted save"
         )
         .option(
             "--ask-again",

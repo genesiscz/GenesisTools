@@ -5525,6 +5525,137 @@ describe("relayed answers: the user confirms what an agent relayed (D443)", () =
         expect(fx.item("i7")?.decision?.actor?.kind).toBe("agent");
     });
 
+    test("a dedicated window click reaches the service without a second command, even when a sibling row changed", async () => {
+        const fx = await relayQuestions();
+        const { journal } = requestJournal();
+        const door = personDoor(journal);
+        const first = await confirmRun(fx, ["Q1", "Q2", "Q3"], door, journal);
+        const id = first.request!;
+        const posted = journal.get(id)!.request.rows!;
+        const client = new InProcessMeetingsClient({ deps: { store: () => fx.store, requests: () => journal } });
+        const { recordRelayedClick } = await import("./relayed");
+        const receive = () => recordRelayedClick({ id, requests: journal, client, store: fx.store });
+        try {
+            expect(await receive()).toBeUndefined();
+            const replaces = fx.item("i2")!.decision!.token;
+            await fx.journal.apply({
+                meeting: fx.meeting.id,
+                action: { kind: "answer", question: "i2", answer: "ADO", replaces },
+                actor: relayer,
+            });
+            await journal.settle(id, "done", null, {
+                via: "app-window",
+                method: "click",
+                picked: [posted[0]!.id, posted[1]!.id],
+            });
+            const result = await receive();
+            expect(result?.adopted.flatMap((row) => row.items)).toEqual(["Q1"]);
+            expect(fx.item("i1")?.decision?.actor).toMatchObject({
+                kind: "request",
+                request: id,
+                via: "app-window",
+                relayedBy: relayer,
+            });
+            expect(fx.item("i2")).toMatchObject({ answer: "ADO", decision: { actor: relayer } });
+            expect(fx.item("i3")?.decision?.actor).toEqual(relayer);
+            await receive();
+            const receipt = await confirmRun(fx, ["Q1", "Q3"], door, journal);
+            expect(receipt.adopted).toEqual(result!.adopted);
+            expect(receipt.left).toEqual([{ meeting: fx.meeting.id, item: "Q3" }]);
+            expect(door.posted).toHaveLength(1);
+            expect(fx.journal.read(fx.meeting.id).filter((e) => e.actor.kind === "request")).toHaveLength(1);
+        } finally {
+            client.close();
+        }
+    });
+
+    test("neither Not now nor a forged title nor an unrelated notification can confirm a relayed row", async () => {
+        for (const variant of ["decline", "tamper", "notice", "no-pick"]) {
+            const { fx, family } = await relayedRange();
+            const { journal } = requestJournal();
+            const door = personDoor(journal);
+            const { recordRelayedClick } = await import("./relayed");
+            if (variant === "tamper") {
+                const { journal: scratch } = requestJournal();
+                const original = personDoor(scratch);
+                await confirmRun(fx, ["i7"], original, scratch);
+                const input = original.posted[0]!;
+                input.rows![0]!.title = "i7 · A different person";
+                await journal.post({ input });
+            } else {
+                await confirmRun(fx, ["i7"], door, journal);
+            }
+            await journal.settle(family, variant === "decline" ? "declined" : "done", null, {
+                via: variant === "notice" ? "request-list" : "app-window",
+                method: "click",
+                picked: variant === "no-pick" ? undefined : journal.get(family)!.request.rows!.map((row) => row.id),
+            });
+            await recordRelayedClick({
+                id: family,
+                requests: journal,
+                client: relayClient(fx, journal).client,
+                store: fx.store,
+            });
+            expect(fx.item("i7")?.decision?.actor).toEqual(relayer);
+        }
+    });
+
+    test("the detached request command writes the clicked row before it exits and reopening does not undo an Undo", async () => {
+        const { Command } = await import("commander");
+        const service = await import("@genesiscz/utils/genesis-tools/service/clients");
+        const { registerRequestCommand } = await import("@app/genesis-tools/commands/request");
+        const { sandboxInstalled } = await import("@genesiscz/utils/storage/real-home-guard");
+        expect(sandboxInstalled()).toBe(true);
+        const fx = await fixture([speakerRange("i9", 90, { toSec: 96 })], {}, {}, new MeetingStore());
+        await fx.journal.apply({
+            meeting: fx.meeting.id,
+            action: { kind: "confirm", items: ["i9"], speaker: "Alice Example" },
+            actor: relayer,
+            reason: 'In chat: "Alice"',
+        });
+        const journal = createRequestJournal();
+        const door = personDoor(journal);
+        const first = await confirmRun(fx, ["i9"], door, journal);
+        const id = first.request!;
+        let clicks = 0;
+        const client = {
+            call: async (method: string, params: { id: string }) => {
+                expect(params.id).toBe(id);
+                const view = journal.get(id)!;
+                if (method === "requests.get") {
+                    return view;
+                }
+                expect(method).toBe("requests.present");
+                clicks++;
+                return journal.settle(id, "done", null, {
+                    via: "app-window",
+                    method: "click",
+                    picked: [view.request.rows![0]!.id],
+                });
+            },
+            close: () => {},
+        };
+        const rpc = spyOn(service, "ensureGenesisToolsService").mockResolvedValue(
+            client as unknown as Awaited<ReturnType<typeof service.ensureGenesisToolsService>>
+        );
+        const run = async () => {
+            const command = new Command();
+            registerRequestCommand(command);
+            await command.parseAsync(["request", "run", "--from-notification", "--", id], { from: "user" });
+        };
+        try {
+            await run();
+            const latest = fx.journal.read(fx.meeting.id)[0]!;
+            expect(latest.actor).toMatchObject({ kind: "request", request: id, via: "app-window", relayedBy: relayer });
+            await fx.journal.revert({ meeting: fx.meeting.id, token: latest.token, actor: person });
+            await run();
+            expect(clicks).toBe(1);
+            expect(fx.item("i9")?.decision?.actor).toEqual(relayer);
+        } finally {
+            rpc.mockRestore();
+        }
+    });
+
     test("one window lists each agent decision with its quote and Play; the ticked ones become the user's, in one entry each", async () => {
         const fx = await fixture([
             question("i3", { decides: ["i1"] }),
