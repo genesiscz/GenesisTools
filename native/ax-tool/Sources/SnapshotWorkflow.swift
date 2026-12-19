@@ -1044,14 +1044,17 @@ private func describeFocusHolder(_ focused: CFTypeRef?) -> String {
     return label.map { "\(role) \"\(String($0.prefix(60)))\"" } ?? role
 }
 
-private func workflowAXAction(_ element: AXUIElement, action: String) {
+@discardableResult
+private func workflowAXAction(_ element: AXUIElement, action: String) -> Double {
     guard axActionNames(element).contains(action) else {
         workflowFailure("element does not expose \(action); inspect actions in a fresh see result")
     }
     // AX messaging timeout is an uncertain outcome, never a synthetic success.
     let timeout = min(2, max(0.2, (workflowRemaining() ?? 3) - 0.3))
     AXUIElementSetMessagingTimeout(element, Float(timeout))
+    let start = ProcessInfo.processInfo.systemUptime
     let result = AXUIElementPerformAction(element, action as CFString)
+    let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
     if result == .cannotComplete {
         // AppKit runs a modal dialog (an open panel, an alert) inside the button's action, so the
         // press does not return until the dialog closes. Brave's "Load unpacked" held the process
@@ -1063,6 +1066,7 @@ private func workflowAXAction(_ element: AXUIElement, action: String) {
     guard result == .success else {
         workflowFailure("\(action) failed or timed out (AX \(result.rawValue)); outcome may be uncertain, inspect before retrying")
     }
+    return elapsed
 }
 
 /// Raise the window for a prepared action. Some apps (Calculator on macOS 26 answers AXRaise with
@@ -1520,7 +1524,8 @@ func cmdAct(appName _: String) {
                     "elementWindowId": nativeAXWindowID(element) ?? window.id])
         return
     case "press":
-        workflowAXAction(element, action: "AXPress")
+        let elapsed = workflowAXAction(element, action: "AXPress")
+        if liveArguments != nil { actionExtras["dispatchMs"] = elapsed }
         if opensMenu {
             requireOpenedMenu("AXPress")
         }
@@ -1571,7 +1576,8 @@ func cmdAct(appName _: String) {
             }
             break
         }
-        workflowAXAction(element, action: name)
+        let elapsed = workflowAXAction(element, action: name)
+        if liveArguments != nil { actionExtras["dispatchMs"] = elapsed }
         if opensMenu {
             requireOpenedMenu(name)
         }
@@ -2115,6 +2121,7 @@ func cmdAct(appName _: String) {
                     axActionNames(element).contains("AXPress") && !tree.rows.contains { $0["role"] as? String == "AXWebArea" }
                 for click in 1...(workflowFlag("--double") ? 2 : 1) {
                     _ = try verifyPoint(point, pin: .element)
+                    var postingStarted: TimeInterval?
 
                     let held = try dispatchAfterPresentation(present: {
                         ActionCursor.emit("click", point: point, background: background, target: rawCoords == nil ? "ax" : "pixel",
@@ -2127,11 +2134,16 @@ func cmdAct(appName _: String) {
                         }
                         try admitVisualAction()
                     }, dispatch: {
-                        try factory.pressClick(point: point, button: mouseButton, clickCount: click, modifiers: modifierFlags,
+                        if immediate { postingStarted = ProcessInfo.processInfo.systemUptime }
+                        return try factory.pressClick(point: point, button: mouseButton, clickCount: click, modifiers: modifierFlags,
                                                background: background, pid: pid, gate: inputGate)
                     })
                     if !immediate { Thread.sleep(forTimeInterval: 0.03) }
                     inputGate.release(held)
+                    if let postingStarted {
+                        // This clock ends at mouse-up. Only the later readback can prove the effect.
+                        actionExtras["dispatchMs"] = (ProcessInfo.processInfo.systemUptime - postingStarted) * 1000
+                    }
                     if !immediate { Thread.sleep(forTimeInterval: 0.03) }
                 }
             }

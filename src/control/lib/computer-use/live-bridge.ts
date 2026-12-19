@@ -11,7 +11,7 @@ export class LiveBridge implements NativeBridge {
     private readonly transport: JsonLineTransport;
     private closed = false;
     private readonly real: boolean;
-    readonly timings: Array<{ command: string; ms: number }> = [];
+    readonly timings: Array<{ command: string; ms: number; dispatchMs?: number }> = [];
 
     constructor(app: string, transport?: JsonLineTransport) {
         this.real = !transport;
@@ -25,6 +25,7 @@ export class LiveBridge implements NativeBridge {
             throw new Error("Live session ended. Open a new session and observe before acting.");
         }
         const start = performance.now();
+        let dispatchMs: number | undefined;
         try {
             if (this.real) {
                 assertGenesisAppNotUpdating();
@@ -32,6 +33,14 @@ export class LiveBridge implements NativeBridge {
             const result = reply.parse(
                 await this.transport.request({ input: { args: withNativeBudget(args, timeoutMs) }, timeoutMs, signal })
             );
+            if (
+                args[0] === "act" &&
+                typeof result.dispatchMs === "number" &&
+                Number.isFinite(result.dispatchMs) &&
+                result.dispatchMs >= 0
+            ) {
+                dispatchMs = result.dispatchMs;
+            }
             if (!result.ok) {
                 this.close();
             }
@@ -40,7 +49,11 @@ export class LiveBridge implements NativeBridge {
             this.close();
             throw error;
         } finally {
-            this.timings.push({ command: args[0], ms: performance.now() - start });
+            this.timings.push({
+                command: args[0],
+                ms: performance.now() - start,
+                ...(dispatchMs === undefined ? {} : { dispatchMs }),
+            });
             if (this.timings.length > 200) {
                 this.timings.shift();
             }
