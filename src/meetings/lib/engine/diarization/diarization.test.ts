@@ -268,10 +268,14 @@ describe("all voices of one recording grouped at once", () => {
             () => new GlobalVoices(),
             globalLocalVoices
         );
-        const { turns, calls } = await detector.detect(samples);
+        const { turns, calls, voices: pooled } = await detector.detect(samples);
         expect(calls).toBe(3);
         expect(turns).toHaveLength(1);
         expect(turns[0]!.toSample - turns[0]!.fromSample).toBeGreaterThan(14.9 * rate);
+        // The final voice carries the pooled vector of its local voices and the exclusive speech behind it.
+        expect(pooled).toHaveLength(1);
+        expect(pooled[0]).toMatchObject({ group: turns[0]!.group, vector: [1, 0] });
+        expect(pooled[0]!.seconds).toBeGreaterThan(9);
         // The encoder gives no vector at all: still one voice, not one per 5 s window.
         windows = 0;
         const unheard = await new RecordingTurns(
@@ -281,6 +285,7 @@ describe("all voices of one recording grouped at once", () => {
             globalLocalVoices
         ).detect(samples);
         expect(unheard.turns).toHaveLength(1);
+        expect(unheard.voices).toEqual([]);
 
         const seats = { room: ["Avery", { name: "Blake", fromSec: 60 }], remote: [{ name: "Casey" }] };
         expect(voiceBounds(seats, "mic")).toEqual({ maxVoices: 3 });

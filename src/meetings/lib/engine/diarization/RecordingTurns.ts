@@ -1,4 +1,6 @@
+import { poolVoice } from "../identity/GroupNaming";
 import type { PhysicalSpan } from "../signal/VerifiedPcm";
+import type { TurnVoice } from "./Diarizer";
 import { type FrameScores, frameStates } from "./FrameOverlap";
 import { frameGeometry } from "./native-protocol";
 import type { VoiceLinker } from "./VoiceLinker";
@@ -100,6 +102,7 @@ export class RecordingTurns {
         const identities = this.linker();
         const outputs = new Map<string, Array<{ fromSample: number; toSample: number; group: string }>>();
         const warnings: Array<{ fromSample: number; toSample: number }> = [];
+        const heard: Array<{ group: string; vector: readonly number[]; seconds: number }> = [];
         let next = 0,
             encodedSamples = 0,
             calls = 0;
@@ -150,6 +153,7 @@ export class RecordingTurns {
                 const vector = this.embed(audio);
                 if (vector) {
                     identities.add(group, vector, size);
+                    heard.push({ group, vector, seconds: size / rate });
                 }
             }
             identities.separate(present);
@@ -157,6 +161,13 @@ export class RecordingTurns {
         const aliases = identities.assign();
         const linked = [...outputs.values()].flat().map((t) => ({ ...t, group: aliases.get(t.group) ?? t.group }));
         const turns = joined(linked).sort((a, b) => a.fromSample - b.fromSample || a.toSample - b.toSample);
-        return { turns, warnings, calls, encodedSamples };
+        const finals = new Set(turns.map((turn) => turn.group));
+        const pooled = [...Map.groupBy(heard, (row) => aliases.get(row.group) ?? row.group)].flatMap(
+            ([group, rows]): TurnVoice[] => {
+                const voice = finals.has(group) ? poolVoice(rows) : undefined;
+                return voice ? [{ group, ...voice }] : [];
+            }
+        );
+        return { turns, warnings, calls, encodedSamples, voices: pooled };
     }
 }

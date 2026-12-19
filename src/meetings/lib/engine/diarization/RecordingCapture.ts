@@ -19,6 +19,16 @@ const entries = z
                     .max(10000),
                 overlap: z.literal("unknown"),
                 overlapWarnings: z.array(span).max(5000).optional(),
+                voices: z
+                    .array(
+                        z.strictObject({
+                            group: z.string().regex(/^\d+$/),
+                            vector: z.array(z.number()).min(1).max(4096),
+                            seconds: z.number().nonnegative(),
+                        })
+                    )
+                    .max(64)
+                    .optional(),
                 pcmDigest: digest,
                 runtime: z
                     .strictObject({
@@ -73,7 +83,7 @@ export class RecordingCapture {
         ) {
             throw new Error("Unbound recording capture");
         }
-        const { kind, pcmDigest, turns, overlap, overlapWarnings, runtime } = result;
+        const { kind, pcmDigest, turns, overlap, overlapWarnings, runtime, voices } = result;
         const key = this.key(input);
         const value = {
             kind,
@@ -81,6 +91,7 @@ export class RecordingCapture {
             turns: [...turns],
             overlap,
             ...(overlapWarnings ? { overlapWarnings: [...overlapWarnings] } : {}),
+            ...(voices ? { voices: voices.map((voice) => ({ ...voice, vector: [...voice.vector] })) } : {}),
             ...(runtime ? { runtime } : {}),
         };
         // The schema puts keys into their canonical serialization order before hashing.

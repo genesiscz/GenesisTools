@@ -28,7 +28,7 @@ import { MAX_RECORDING_SEC } from "../signal/ChannelEvidence";
 import { channelForSeat } from "../signal/channel";
 import { type PieceClockInput, sourceClock, transcriptToSamples } from "../signal/clock";
 import { acousticDigest, VerifiedPcm } from "../signal/VerifiedPcm";
-import { type Hearing, RecordingObservations, type SamplingTally } from "./RecordingObservations";
+import { type GroupVoiceRow, type Hearing, RecordingObservations, type SamplingTally } from "./RecordingObservations";
 
 const scope = profiler.scope("meetings-parts");
 const rate = 16000;
@@ -70,6 +70,8 @@ export interface RecordingReport {
         cleanWindows: number;
         voiceLabels: number;
     };
+    /** Anonymous groups with a pooled vector from the grouping. */
+    groupVoices?: number;
     /** Seconds of the sampler's intervals by reason, and the lines by the first reason they give no clean window. */
     sampling: SamplingTally & { lines: Record<string, number> };
     screen?: {
@@ -169,6 +171,8 @@ export async function decodeTrack(
  */
 export class RecordingInputs {
     readonly alternatives = new Map<number, Hearing>();
+    /** The grouping's pooled vector of every anonymous group, by `Hearing.group`. */
+    readonly groupVoices = new Map<string, GroupVoiceRow>();
     private readonly observations = new Map<number, { track: RecordingObservations; hearing: Hearing; file: string }>();
     readonly report: RecordingReport;
 
@@ -338,6 +342,7 @@ export class RecordingInputs {
                 signal?.throwIfAborted();
                 this.observations.clear();
                 this.alternatives.clear();
+                this.groupVoices.clear();
                 this.report.hearings = [];
                 this.report.tracks = [];
                 unavailable.push(
@@ -347,6 +352,7 @@ export class RecordingInputs {
             }
         }
         this.report.hearings.sort((a, b) => a.index - b.index);
+        this.report.groupVoices = this.groupVoices.size;
     }
 
     private async measureChannel(
@@ -434,6 +440,10 @@ export class RecordingInputs {
                 opposite.set(line.index, activity);
             }
         }
+        for (const voice of observation.groupVoices()) {
+            this.groupVoices.set(voice.group, voice);
+        }
+
         this.report.tracks.push({
             side: seat,
             revision: observation.revision,
@@ -459,6 +469,18 @@ export class RecordingInputs {
                 this.observations.set(line.index, { track: observation, hearing, file: piece.path });
             }
         }
+    }
+
+    /** The anonymous voice groups with the grouping's vectors, and the group of each line heard as one voice. */
+    voiceGroups(): { voices: ReadonlyMap<string, GroupVoiceRow>; lines: ReadonlyMap<number, string> } {
+        return {
+            voices: this.groupVoices,
+            lines: new Map(
+                this.report.hearings.flatMap((row) =>
+                    row.group === undefined ? [] : [[row.index, row.group] as const]
+                )
+            ),
+        };
     }
 
     async labelReader() {

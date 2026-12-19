@@ -1,6 +1,7 @@
-import type { Seat } from "../../sound";
+import type { Seat, TrackKind } from "../../sound";
 import type { LineSpan } from "../../speaker-eligibility";
 import type { DetectedRoute } from "../diarization/DetectedRoute";
+import type { TurnVoice } from "../diarization/Diarizer";
 import { checkRouteClock } from "../diarization/RecordingEvidence";
 import { MATCH_MIN_SEC, type VoiceMask, type VoiceSampler, type VoiceSamplingInput } from "../sampling/VoiceSampler";
 import { type PieceClockMap, transcriptToSamples } from "../signal/clock";
@@ -32,6 +33,14 @@ export interface Hearing extends LineSpan {
 export interface SamplingTally {
     intervals: Record<string, number>;
     excluded: Record<string, number>;
+}
+
+/** One anonymous voice group of a recorded track with the grouping's pooled vector. It names nobody. */
+export interface GroupVoiceRow extends TurnVoice {
+    readonly seat: Seat;
+    readonly track: TrackKind;
+    /** The encoder of the vector, in the voice library's model id form; absent when the runtime did not say. */
+    readonly model?: string;
 }
 
 interface MeasuredTrack {
@@ -70,6 +79,18 @@ export class RecordingObservations {
             this.duration.set(row.group, (this.duration.get(row.group) ?? 0) + samples);
             this.total += samples;
         }
+    }
+
+    /** The pooled vector of each anonymous group of this track, under the same id as `Hearing.group`. */
+    groupVoices(): GroupVoiceRow[] {
+        const { route, pcm } = this.track;
+        return route.voices.map((voice) => ({
+            ...voice,
+            group: acousticDigest([this.revision, voice.group]),
+            seat: this.side,
+            track: pcm.address.track,
+            ...(route.embeddingDigest ? { model: `campplus:${route.embeddingDigest}` } : {}),
+        }));
     }
 
     activityAt(line: Pick<LineSpan, "fromSec" | "toSec">): Hearing["opposite"] {

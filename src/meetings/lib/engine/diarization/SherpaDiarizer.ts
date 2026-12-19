@@ -29,6 +29,16 @@ const receipt = z.object({
                 .max(5000),
         })
         .optional(),
+    voices: z
+        .array(
+            z.object({
+                speaker: z.number().int().nonnegative(),
+                vector: z.array(z.number()).min(1).max(4096),
+                seconds: z.number().nonnegative(),
+            })
+        )
+        .max(64)
+        .optional(),
     version: z.string().min(1),
     embeddingDigest: digest,
     segmentationDigest: digest,
@@ -202,7 +212,8 @@ export class SherpaDiarizer implements Diarizer {
                     return { kind: "unavailable", reason: stage, child };
                 }
 
-                const { segments, nativeDigest, version, embeddingDigest, segmentationDigest, frames } = result.data;
+                const { segments, nativeDigest, version, embeddingDigest, segmentationDigest, frames, voices } =
+                    result.data;
                 const origin = pcm.address.fromSample;
                 let end = 0;
                 const overlapWarnings = frames?.warnings.map((span) => {
@@ -220,6 +231,15 @@ export class SherpaDiarizer implements Diarizer {
                     ...nativeSegments(pcm, segments),
                     ...(result.data.clipped ? { clippedEnds: result.data.clipped } : {}),
                     ...(overlapWarnings ? { overlapWarnings: Object.freeze(overlapWarnings) } : {}),
+                    ...(voices
+                        ? {
+                              voices: voices.map((voice) => ({
+                                  group: String(voice.speaker),
+                                  vector: voice.vector,
+                                  seconds: voice.seconds,
+                              })),
+                          }
+                        : {}),
                     runtime: {
                         backend: this.id,
                         nativeDigest,

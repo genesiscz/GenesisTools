@@ -72,7 +72,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     const native: NativeModule = local("sherpa-onnx-node");
     const { version } = local("sherpa-onnx-node/package.json");
     const digest = pcmDigest(samples);
-    const { segments, frames, clipped, nativeDigest } = linksWindows(grouping)
+    const { segments, frames, clipped, nativeDigest, voices } = linksWindows(grouping)
         ? await recording()
         : await nativeTurns();
 
@@ -99,7 +99,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
         ) {
             throw new Error("Recording inputs changed");
         }
-        const { turns, ...frames } = measured;
+        const { turns, voices, ...frames } = measured;
         return {
             segments: turns.map((turn) => ({
                 start: turn.fromSample / 16000,
@@ -109,6 +109,11 @@ if (parentPort && workerData?.guard === "meeting-turns") {
             frames,
             clipped: 0,
             nativeDigest: acousticDigest(turns),
+            voices: voices.map((voice) => ({
+                speaker: Number(voice.group),
+                vector: voice.vector.map((value) => Math.round(value * 1e6) / 1e6),
+                seconds: Math.round(voice.seconds * 1000) / 1000,
+            })),
         };
     }
 
@@ -132,7 +137,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
             segmentationDigest
         );
         const nativeDigest = acousticDigest(localTurns(segments));
-        return { segments, frames: undefined, clipped, nativeDigest };
+        return { segments, frames: undefined, clipped, nativeDigest, voices: undefined };
     }
 
     // Private parent/worker protocol. Never forward diagnostics, paths or PCM.
@@ -143,6 +148,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
         nativeDigest,
         frames,
         clipped,
+        voices,
         version,
         segmentationDigest,
         embeddingDigest,
