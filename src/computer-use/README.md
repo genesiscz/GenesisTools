@@ -101,7 +101,7 @@ Use `computer.close_session({app})` to dispose of a retained live session.
 
 - `observe()` reads the current state and its diff from the preceding observation.
   `race([condition, ...])` returns the matching zero-based index and state. Multiple matches stop the wait.
-- `run(steps)` checks the entire batch of 1–50 steps before acting. Each step needs an `expect`.
+- `run(steps)` checks the entire batch of 1–50 steps before acting. Use an `expect` condition unless the native operation derives one.
   Use `click`, `focus`, `set` with a value, `paste` or `type` with text, `key` with a key name,
   `scroll` with a direction, or `wait` with only the expectation. Choose a unique target by exact
   identifier or label and optionally role. An AX expectation takes a target and optional `value`,
@@ -126,6 +126,93 @@ Use `computer.close_session({app})` to dispose of a retained live session.
   races only capture when a visual target or expectation needs it. A covered AX element
   takes precedence over coordinates. Both visual options are off by default.
 
+#### Predict the next steps while the app works
+
+`live.predict({goal, prefix, choices})` starts one decision after the first observation. While
+the model is choosing, GenesisTools can execute the independently authorized `prefix` (omit
+it for a choice alone). Include only steps that should run even if inference fails. A failed
+prefix cancels inference. A failed model or a wrong prediction cannot undo the prefix.
+
+The model sees the goal and option descriptions with generated IDs. Keep sensitive data out
+of those strings. The executor owns the actual steps and takes a new observation before
+checking the selected option's `when`. A mismatch stops immediately. Each step still has its
+own target and readback. A model can choose the wrong valid option. Only offer actions you
+authorize in that state.
+
+For example, the following script targets an app with a draft name field and a detail panel.
+Replace its identifiers and outcomes with ones you have observed. The caller has authorized
+both viewing options and the initial field edit.
+
+```ts
+const session = { app: "Example App", planner: { kind: "apple" } };
+const name = { identifier: "draft-name" };
+const ready = { target: name, value: "Sample" };
+const predict = {
+    goal: "Show me the changes to the draft",
+    prefix: [{ op: "set", target: name, value: "Sample", expect: ready }],
+    choices: [
+        {
+            id: "history", description: "Show the draft change history", when: ready,
+            steps: [{ op: "click", target: { identifier: "history" },
+                      expect: { target: { identifier: "revision-list" } } }],
+        },
+        {
+            id: "preview", description: "Preview the formatted draft", when: ready,
+            steps: [{ op: "click", target: { identifier: "preview" },
+                      expect: { target: { identifier: "preview-pane" } } }],
+        },
+    ],
+};
+const result = await computer.run_live({ session, predict });
+nodeRepl.write(result);
+```
+
+Pass either `steps` or `predict` to MCP's `run_live`. The persistent equivalent is
+`const live = computer.live(session)` followed by `await live.predict(predict)`. Close it in
+a `finally` block. The prefix and any one branch together may have up to 50 steps and share
+a deadline. Supply 1–32 uniquely described choices. Predictions reject nested model fallbacks.
+
+`prediction.choice` identifies the proposed branch and `admitted` means its guard matched.
+Check `ok` and `completed` separately. `decisionMs` measures inference including provider
+startup, `overlapMs` measures the portion concurrent with the prefix and `waitedMs` measures
+the remaining wait. Timings exclude the admission read. No estimate of saved wall time is assumed.
+
+| Session planner | When to use it |
+| --- | --- |
+| `{kind: "apple"}` | Default for explicit prediction. Requires macOS 26+, an SDK with Foundation Models and an available on-device model. A separate local worker uses constrained selection and a fresh transcript per call. |
+| `{kind: "jev", provider: "typesafe"}` | Use a scored choice with the existing probability, margin and confidence checks. `"vercel"` is also supported. |
+| `{kind: "chat", model: "openai-sub/gpt-6-luna"}` | Use a configured GenesisTools model reference. Substitute another configured chat model to change providers. The entire answer must contain one allowed ID and END, or END alone to abstain. |
+
+No automatic failover occurs. Only the Apple path is guaranteed to stay on device. Jev and
+chat requests can use network services and incur charges. A session planner does not enable
+model calls for ordinary exact steps.
+
+#### Native actions
+
+A normal click prefers AXPress when the control offers it. Use `delivery: "ax"` to require
+that action. For an identified native AXButton, `delivery: "window"` requests a background
+mouse down/up pair in that window. It requires a measurable postcondition that is not already
+true. Web windows are excluded. The click keeps geometry, hit-test and takeover checks and
+never falls back to another click. Some apps consume a first click just to activate a window.
+Inspect the result instead of retrying automatically.
+
+Three operations derive their checks from the target state. They leave an already satisfied
+control alone and record `already_satisfied` under `deliveries`. A dispatched step still needs
+its readback to count toward `completed`.
+
+```ts
+await live.run([
+    { op: "set_checked", target: { identifier: "line-numbers" }, checked: true },
+    { op: "select_tab", target: { label: "Layout" } },
+    { op: "adjust", target: { identifier: "size" }, direction: "increment", value: "2" },
+]);
+```
+
+Checkboxes and switches require a readable binary value. Tabs require an AXTabGroup parent
+or ancestor and a readable selection attribute or binary value. A slider or stepper runs
+one AXIncrement or AXDecrement and checks the requested final AXValue string.
+These operations refuse unsupported roles, mixed states and missing actions.
+
 #### Reuse a verified interaction
 
 `await live.learn(steps)` **executes the steps**. On success it also returns a versioned routine
@@ -135,8 +222,10 @@ and paste inputs and their matching same-step value checks. Review other labels 
 before saving a routine. Nothing saves automatically.
 
 A click may have `fallback: {intent: "Save the draft", allowed: [{identifier: "save"}]}`.
-Only with `jev: true` in the session and a missing exact target may Jev choose from observed
-candidates. The runner admits only a listed enabled reference and refuses ambiguous matches.
+On an exact miss only, enable a session planner or use the legacy `jev: true` shorthand.
+The adapter receives the intent and descriptions built from eligible roles and caller-supplied
+labels and identifiers. The runner checks only listed, enabled AXPress targets and reobserves
+the chosen control after the decision. It refuses ambiguous or changed controls.
 Learning records the actual selector and drops the fallback. Replay then needs no chooser.
 
 #### Stream choices from a provider
@@ -146,7 +235,7 @@ Learning records the actual selector and drops the fallback. Replay then needs n
 The provider can choose any subset in any order, so only offer steps already authorized in that
 context. A complete ID line starts local execution while generation continues. Each ID can run
 once. Unknown IDs, repeats, a missing END marker or an interrupted stream stop the run and cannot
-undo a completed prefix. A separately enabled Jev fallback can send observed UI evidence.
+undo a completed prefix. A separately enabled target fallback may call the session planner.
 Pass an AbortSignal as the last argument to cancel a live operation.
 
 ### Observe
@@ -276,9 +365,9 @@ on `get_app_state`. Cached pages keep the original observation timestamp and rej
 
 ### AI use
 
-Ordinary UI calls use no AI. `live.stream` calls the model you select. Other model requests use Jev through `provider:"typesafe"` (the default) or
-`"vercel"`, and only where a call says `jev:true` or `chooser:"jev"|"auto"`. An uncertain chooser returns evidence for
-the current host; it never starts another model.
+Ordinary UI calls use no AI. Live predictions and exact-miss fallbacks use the
+[session planner](#predict-the-next-steps-while-the-app-works). `live.stream` uses its own explicit
+chat model. Existing semantic commands use Jev through TypeSafe or Vercel when explicitly enabled.
 
 `resolve_target` accepts `host_decision: {packet, answer}` for an explicit reply to an earlier escalation. It rereads
 the native window, rebinds any fingerprinted subtree, and checks packet expiry, scope, candidates and evidence before
@@ -531,7 +620,7 @@ outlive the current state.
   and a display-local point, and refreshes placement when displays change. The overlay is feedback for a watching
   person, not proof of input. `tools jev control cursor preview --coords 500,500` shows feedback without clicking or
   moving the hardware pointer.
-- **What costs money.** Jev calls and explicit `live.stream` provider calls can cost money (see [AI use](#ai-use)). Ordinary
+- **What costs money.** Jev and chat provider calls can cost money (see [AI use](#ai-use)). Ordinary
   observation and actions are free and local.
 - **What it needs.** macOS, Bun, this repository, and the Accessibility and Screen Recording grants. No OpenAI runtime
   is required.
