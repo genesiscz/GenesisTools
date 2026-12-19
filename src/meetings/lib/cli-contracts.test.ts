@@ -223,6 +223,127 @@ test("an agent sees the original warning and can preview and undo only its journ
     }
 });
 
+test("diff addresses the same saved word and second across splits and removals, never querying a provider", async () => {
+    const store = new MeetingStore();
+    const start = "2026-03-01T10:00:00Z";
+    const source = { sourceId: "wisprflow", sourceMeetingId: "shared-example" };
+    const meeting: SourceMeeting = {
+        sourceMeetingId: source.sourceMeetingId,
+        start,
+        title: "Example",
+        participants: [],
+        speakers: [],
+        folders: [],
+        transcript: ["First word", "Second word", "Third word"].map((text, index) => ({
+            speaker: "Voice",
+            id: `entry-${index}`,
+            text,
+            startSec: index < 2 ? 0 : 4,
+            endSec: index < 2 ? 4 : 7,
+        })),
+    };
+    const left = await store.create(
+        {
+            title: "Fixture before",
+            createdBy: "new",
+            start,
+            sources: { wisprflow: { meetingId: source.sourceMeetingId } },
+            items: [
+                {
+                    id: "i1",
+                    kind: "speaker-range",
+                    label: "Voice",
+                    fromSec: 0,
+                    toSec: 0,
+                    speaker: "Avery",
+                    confidence: 0.98,
+                    evidence: { transcriptLine: 1 },
+                    rules: [],
+                    status: "suggested",
+                    suggestedAt: start,
+                },
+            ],
+        },
+        { command: "test", change: "fixture" }
+    );
+    saveSourceCopy(store.folder(left.id), "meeting", source, meeting);
+    const { duplicateMeeting } = await import("./duplicate");
+    const right = await duplicateMeeting({ store, ref: left.id, withoutItems: true });
+    await store.update(right.id, { command: "test", change: "edit" }, (record) => {
+        record.items = [
+            {
+                id: "i1",
+                kind: "speaker-range",
+                label: "Voice",
+                fromSec: 0,
+                toSec: 0,
+                speaker: "Birch",
+                confidence: 0.99,
+                evidence: { transcriptLine: 0 },
+                rules: [],
+                status: "suggested",
+                suggestedAt: start,
+            },
+            {
+                id: "i2",
+                kind: "removal",
+                heard: "Third word",
+                fromSec: 4,
+                toSec: 4,
+                rules: [],
+                status: "confirmed",
+                suggestedAt: start,
+            },
+        ];
+    });
+    const printer = spyOn(out, "result").mockImplementation(() => {});
+    const lookup = spyOn(wisprflowSource, "load").mockRejectedValue(new Error("live source read"));
+    try {
+        const before = [left, right].map((r) => readFileSync(store.path(r.id)));
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "diff" });
+        await program.parseAsync(["diff", left.id, right.id, "--reference", left.id, "--json"], { from: "user" });
+        const result = SafeJSON.parse(String(printer.mock.calls.at(-1)![0]));
+        expect(result.counts).toMatchObject({ total: 3, different: 3, lostSupported: 1, gainedSupported: 1 });
+        expect(result.lines[0]).toMatchObject({ index: 0, fromSec: 0, change: "gained" });
+        expect(result.lines[1]).toMatchObject({ index: 1, fromSec: 0, change: "lost" });
+        expect(result.lines[2].right).toEqual([]);
+        expect(result.reference.kind).toBe("meeting");
+        expect(lookup).not.toHaveBeenCalled();
+        expect([left, right].map((r) => readFileSync(store.path(r.id)))).toEqual(before);
+        const { compareTranscripts, savedTranscript } = await import("./transcript-comparison");
+        const config = meetingsConfigSchema.parse({});
+        const original = await savedTranscript(store, left, config);
+        const split = await store.update(right.id, { command: "test", change: "heard two people" }, (record) => {
+            record.items.push({
+                id: "i3",
+                kind: "speaker-range",
+                label: "Voice",
+                fromSec: 0,
+                toSec: 0,
+                voices: ["Avery", "Birch"],
+                segments: [
+                    { speaker: "Avery", fromWord: 0 },
+                    { speaker: "Birch", fromWord: 1 },
+                ],
+                evidence: { transcriptLine: 1 },
+                rules: [],
+                status: "confirmed",
+                suggestedAt: start,
+            });
+        });
+        const edited = await savedTranscript(store, split, config);
+        const diff = compareTranscripts(original, edited);
+        expect(diff.lines[1]?.right.map((r) => r.text)).toEqual(["Second", "word"]);
+        expect(diff.lines[2]?.right).toEqual([]);
+        expect(() => compareTranscripts(original, edited, [{ i: 0, level: null }])).toThrow("every source line");
+        expect(() => compareTranscripts(original, { ...edited, revision: "different" })).toThrow("revisions");
+    } finally {
+        lookup.mockRestore();
+        printer.mockRestore();
+    }
+});
+
 test("a later recording's old id after a join points a command and the service at the joined record", async () => {
     const store = new MeetingStore();
     const later = "2026-11-01_10-11-later-fixture";
