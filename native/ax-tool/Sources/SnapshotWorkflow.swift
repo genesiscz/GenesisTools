@@ -2106,6 +2106,13 @@ func cmdAct(appName _: String) {
                 // Held modifiers travel on the events themselves (the app reads them from its current
                 // event), so an option-click or cmd-click never touches the real keyboard state.
                 let modifierFlags = try workflowArgument("--modifiers").map(NativeKeyChord.modifiers) ?? []
+                // The live window-button adapter opts into a single, element-bound
+                // mouse pair. Keep the existing pacing for coordinates, web controls,
+                // drags, double clicks and all ordinary CLI operations.
+                let immediate = liveArguments != nil && background && mouseButton == .left &&
+                    !workflowFlag("--double") && modifierFlags.isEmpty && rawCoords == nil &&
+                    workflowArgument("--target-key") != nil && tree.rows[elementIndex]["role"] as? String == "AXButton" &&
+                    axActionNames(element).contains("AXPress") && !tree.rows.contains { $0["role"] as? String == "AXWebArea" }
                 for click in 1...(workflowFlag("--double") ? 2 : 1) {
                     _ = try verifyPoint(point, pin: .element)
 
@@ -2114,15 +2121,18 @@ func cmdAct(appName _: String) {
                                           button: button, clickCount: workflowFlag("--double") ? 2 : 1)
                     }, validate: {
                         if click == 1 { try validateAfterFeedback() }
-                        _ = try verifyPoint(point, pin: .element)
+                        let hit = try verifyPoint(point, pin: .element)
+                        if immediate, !CFEqual(hit, element) {
+                            throw WindowEventError.unavailable("a direct button click requires an exact hit")
+                        }
                         try admitVisualAction()
                     }, dispatch: {
                         try factory.pressClick(point: point, button: mouseButton, clickCount: click, modifiers: modifierFlags,
                                                background: background, pid: pid, gate: inputGate)
                     })
-                    Thread.sleep(forTimeInterval: 0.03)
+                    if !immediate { Thread.sleep(forTimeInterval: 0.03) }
                     inputGate.release(held)
-                    Thread.sleep(forTimeInterval: 0.03)
+                    if !immediate { Thread.sleep(forTimeInterval: 0.03) }
                 }
             }
         } catch {

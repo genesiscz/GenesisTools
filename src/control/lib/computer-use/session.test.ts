@@ -304,6 +304,102 @@ test("live perception keeps the cache in the worker and captures only for visual
     live.close();
 });
 
+test("window delivery is a single background event pair with no AX retry on lost delivery", async () => {
+    const f = liveFixture();
+    Object.assign(f.snapshot.elements[1], { x: 10, y: 15, width: 55, height: 22 });
+    const step = {
+        op: "click" as const,
+        delivery: "window" as const,
+        target: saveButton,
+        expect: { target: nameField, value: "changed" },
+    };
+    const run = f.native.run;
+    f.native.run = async (call) => {
+        const reply = await run(call);
+        if (call.args[0] === "act") {
+            throw new Error("lost");
+        }
+        return reply;
+    };
+    const result = await f.live.run([step, step]);
+    expect(result).toMatchObject({
+        ok: false,
+        completed: 0,
+        effect: "unknown",
+        deliveries: [{ route: "window", effect: "unknown" }],
+    });
+    const acts = f.calls.filter((args) => args[0] === "act");
+    expect(acts).toHaveLength(1);
+    expect(acts[0]).toContain("--background");
+    expect(acts[0]).toContain("click");
+    f.live.close();
+});
+
+test("a window click refuses an already true postcondition or web content before input", async () => {
+    const f = liveFixture();
+    Object.assign(f.snapshot.elements[1], { x: 10, y: 15, width: 55, height: 22 });
+    const step = {
+        op: "click" as const,
+        delivery: "window" as const,
+        target: saveButton,
+        expect: { target: nameField, value: "old" },
+    };
+    expect(await f.live.run([step])).toMatchObject({ ok: false, effect: "none" });
+    f.snapshot.elements.push({ index: 4, depth: 1, role: "AXWebArea" });
+    expect(await f.live.run([{ ...step, expect: { target: nameField, value: "new" } }])).toMatchObject({
+        ok: false,
+        effect: "none",
+    });
+    expect(f.calls.every((args) => args[0] === "see")).toBe(true);
+    f.live.close();
+});
+
+test("specialized controls verify reported state, avoid toggling twice and refuse unknown roles", async () => {
+    const f = liveFixture();
+    const rows = f.snapshot.elements;
+    rows.push(
+        { index: 4, depth: 1, role: "AXTabGroup" },
+        { index: 5, depth: 2, role: "AXRadioButton", AXTitle: "Second", AXValue: "0", actions: ["AXPress"] },
+        { index: 6, depth: 1, role: "AXSlider", AXIdentifier: "size", AXValue: "1", actions: ["AXIncrement"] },
+        { index: 7, depth: 1, role: "AXCheckBox", AXIdentifier: "flag", AXValue: "0", actions: ["AXPress"] }
+    );
+    const run = f.native.run;
+    f.native.run = async (call) => {
+        const args = call.args;
+        if (args[0] === "act") {
+            expect(args).toContain("perform");
+            const index = Number(args[args.indexOf("--element") + 1]);
+            rows[index].AXValue = index === 6 ? "2" : "1";
+        }
+        return run(call);
+    };
+    const toggle = { op: "set_checked" as const, target: { identifier: "flag" }, checked: true };
+    const tab = { op: "select_tab" as const, target: { label: "Second" } };
+    const slider = {
+        op: "adjust" as const,
+        target: { identifier: "size" },
+        direction: "increment" as const,
+        value: "2",
+    };
+    const result = await f.live.run([toggle, toggle, tab, tab, slider]);
+    expect(result).toMatchObject({ ok: true, completed: 5, metrics: { actions: 3, requests: 0 } });
+    expect(result.deliveries.map((item) => item.effect)).toEqual([
+        "dispatched",
+        "already_satisfied",
+        "dispatched",
+        "already_satisfied",
+        "dispatched",
+    ]);
+    expect(f.calls.at(-1)).toContain("AXIncrement");
+    rows[7].AXValue = "2";
+    expect((await f.live.run([toggle])).ok).toBe(false);
+    rows[4].role = "AXGroup";
+    expect((await f.live.run([tab])).ok).toBe(false);
+    expect((await f.live.run([{ ...slider, direction: "decrement", value: "1" }])).ok).toBe(false);
+    expect(f.calls.filter((args) => args[0] === "act")).toHaveLength(3);
+    f.live.close();
+});
+
 test("live routines learn only verified runs and bind input without changing the action", async () => {
     const f = liveFixture();
     const value = "draft";

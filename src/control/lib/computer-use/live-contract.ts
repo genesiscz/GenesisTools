@@ -58,6 +58,7 @@ export const stepSchema = z.discriminatedUnion("op", [
         .object({
             op: z.literal("click"),
             ...action,
+            delivery: z.enum(["ax", "window"]).optional(),
             fallback: z
                 .object({
                     intent: z.string().trim().min(1).max(4000),
@@ -69,6 +70,16 @@ export const stepSchema = z.discriminatedUnion("op", [
         })
         .strict(),
     z.object({ op: z.literal("click_ocr"), text: visualText, expect: condition }).strict(),
+    z.object({ op: z.literal("set_checked"), target: selector, checked: z.boolean() }).strict(),
+    z.object({ op: z.literal("select_tab"), target: selector }).strict(),
+    z
+        .object({
+            op: z.literal("adjust"),
+            target: selector,
+            direction: z.enum(["increment", "decrement"]),
+            value: z.string().min(1).max(500),
+        })
+        .strict(),
     z.object({ op: z.literal("focus"), ...action }).strict(),
     z.object({ op: z.literal("set"), ...action, value: z.string().max(16000) }).strict(),
     z.object({ op: z.literal("paste"), ...action, text: z.string().max(16000) }).strict(),
