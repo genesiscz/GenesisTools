@@ -6,6 +6,7 @@ import type { DecisionActor, MeetingItem } from "@genesiscz/utils/meetings/recor
 import {
     confirmVoiceSample,
     requestMeetingQuestionReview,
+    userConfirmedVoiceSample,
     type VoiceSampleAsk,
     voiceSampleRequestId,
 } from "./person-door";
@@ -228,6 +229,18 @@ describe("an agent's voice sample asks the user to confirm it (D443)", () => {
         expect(voiceSampleRequestId({ ...sample })).toBe(id);
         expect(voiceSampleRequestId({ ...sample, person: "Bob Example" })).not.toBe(id);
         expect(voiceSampleRequestId({ ...sample, channel: 1 })).not.toBe(id);
+    });
+
+    test("marking a notification handled does not authorize an agent to keep the voice", async () => {
+        const { createRequestJournal } = await import("@genesiscz/utils/genesis-tools/areas/person/journal");
+        const journal = createRequestJournal();
+        const gt = door({ status: "done", via: "request-list", method: "click", reason: null });
+        const receipt = await confirmVoiceSample({ actor: agent, confirmed: true, ask, gt });
+        const input = gt.person.confirm.mock.calls[0]![0];
+        await journal.post({ input });
+        await journal.settle(input.id, "done", null, { via: "request-list", method: "click" });
+        expect(userConfirmedVoiceSample(sample, journal).confirmed).toBe(false);
+        expect(receipt.confirmed).toBe(false);
     });
 
     test("a window still open, Not now, a failed request or no window at all stop the agent and save nothing", async () => {
