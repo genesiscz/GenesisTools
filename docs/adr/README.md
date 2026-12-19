@@ -149,3 +149,4 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0071 | [People of a store join with an invite code or a passkey, behind one provider interface](0071-work-people-and-identity-providers.md) | Accepted | 2026-12-17 | The owner's answer to the identity question |
 | 0072 | [Distinguish short boundary speech from a second speaker inside a line](0072-meetings-optional-identity.md) | Accepted | 2026-12-19 | Voice samples polluted by a fraction of the neighbouring turn |
 | 0073 | [One engine mode per project and meeting, resolved the same way by every command](0073-meetings-mode-per-project.md) | Accepted | 2026-12-19 | The owner's question why suggest and finish ran different modes |
+| 0074 | [The automatic mode groups every voice of a recording at once, and the losing diarizers are removed](0074-meetings-global-grouping.md) | Accepted | 2026-12-19 | The global grouping cut AMI DER from 44.13 % to 23.31 % and named no ledger line worse |
