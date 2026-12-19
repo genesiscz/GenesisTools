@@ -22,6 +22,8 @@ export interface CorpusItem {
     /** Distinct speakers in `reference`. */
     readonly speakers: number;
     readonly split: CorpusSplit;
+    /** The roster bound production would pass for this item. AMI gives none; an own meeting gives its seats plus one. */
+    readonly bounds?: { readonly maxVoices: number };
 }
 
 /** A labelled public corpus. A new corpus is one file that exports one of these and one row in the corpus table. */

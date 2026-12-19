@@ -12,8 +12,9 @@
  * `diarize` runs one child process per item (`diarize-one`), `--jobs` at a time, so each item's wall time and peak
  * memory are its own. A refusal or a failure is written as an item with `failed`, and `score` counts it as all
  * missed. `--bench <dir>` moves BENCH (needed when GENESIS_TOOLS_HOME is a scratch copy, as `prepare --corpus own`
- * requires). `--max-voices` gives every item that roster bound (only the `global` diarizer reads it); `--label` names
- * the hypothesis folder, so a bounded run does not replace the plain one.
+ * requires). Without `--max-voices` an item gets the bound production would pass: an own meeting its room seats plus
+ * one (written by `prepare`), AMI none. `--max-voices` gives every item that roster bound instead (only the `global`
+ * diarizer reads it); `--label` names the hypothesis folder, so a bounded run does not replace the plain one.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -68,6 +69,8 @@ interface ItemRun extends Omit<Hypothesis, "turns"> {
     readonly decodeMs: number;
     readonly detectMs: number;
     readonly commit: string;
+    /** The roster bound this item ran under, when it had one. */
+    readonly maxVoices?: number;
 }
 
 interface RunFile {
@@ -165,7 +168,8 @@ async function diarizeOne(): Promise<void> {
         segmentation: SEGMENTATION_MODEL.file,
         wespeaker: weSpeakerFile(),
     };
-    const result = await detectTurns(id, { pcm, models, lines: [], bounds: bounds(), timeoutMs: TIMEOUT_MS });
+    const applied = bounds() ?? item.bounds;
+    const result = await detectTurns(id, { pcm, models, lines: [], bounds: applied, timeoutMs: TIMEOUT_MS });
     const detected = performance.now();
     const turns: SpeakerTurn[] =
         "turns" in result
@@ -184,6 +188,7 @@ async function diarizeOne(): Promise<void> {
         decodeMs: Math.round(decoded - started),
         detectMs: Math.round(detected - decoded),
         commit: commit(),
+        ...(applied ? { maxVoices: applied.maxVoices } : {}),
         ...(failed ? { failed } : {}),
     };
     writeFileSync(join(dir, `${item.id}.rttm`), formatRttm(item.id, turns), { mode: 0o600 });

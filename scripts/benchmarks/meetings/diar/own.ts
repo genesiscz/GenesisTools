@@ -22,7 +22,7 @@ import { out } from "@genesiscz/utils/logger";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { channelLines } from "../../../../src/meetings/lib/channel-operation";
-import { decodeTrack } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
+import { decodeTrack, voiceBounds } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
 import { channels } from "../../../../src/meetings/lib/engine/signal/ChannelEvidence";
 import { channelForSeat } from "../../../../src/meetings/lib/engine/signal/channel";
 import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
@@ -68,6 +68,8 @@ export interface Prepared {
     pieces: Piece[];
     lines: RoomLine[];
     sides: { room: number; call: number; between: number; unmeasured: number };
+    /** The bound production passes for the room side: the people the record seats there, plus one. */
+    maxVoices?: number;
 }
 
 export interface Excluded {
@@ -86,6 +88,8 @@ export interface OwnLines {
     date: string;
     truth: "ledger" | "record";
     people: number;
+    /** The roster bound of the room side, as `RecordingInputs` builds it; absent when the record seats nobody there. */
+    maxVoices?: number;
     lines: Array<{ line: number; person: string; fromSec: number; toSec: number; micShare: number }>;
 }
 
@@ -233,6 +237,7 @@ export async function roomTruth(input: {
         pieces,
         lines: room,
         sides,
+        ...voiceBounds(record.seats, "mic"),
     };
 }
 
@@ -415,6 +420,7 @@ export const ownCorpus: Corpus = {
                 date: meeting.date,
                 truth: ledger?.has(meeting.id) ? "ledger" : "record",
                 people: meeting.people,
+                ...(meeting.maxVoices === undefined ? {} : { maxVoices: meeting.maxVoices }),
                 lines: meeting.lines.map((line) => ({
                     line: line.index,
                     person: line.person,
@@ -477,6 +483,7 @@ export const ownCorpus: Corpus = {
                 scored: own.lines.map((line) => ({ start: line.fromSec, end: line.toSec })),
                 speakers: own.people,
                 split,
+                ...(own.maxVoices === undefined ? {} : { bounds: { maxVoices: own.maxVoices } }),
             });
         }
 
