@@ -672,6 +672,18 @@ describe("Obsidian tasks, properties and nested callouts", () => {
         expect(html).toContain('markdown-alert-note" data-callout="note"');
         expect(html).toMatch(/markdown-alert-body">[\s\S]*markdown-alert-warning/);
     });
+
+    test("a callout indented under a list item renders inside that item", () => {
+        const note =
+            "1. **First.** The question.\n   > [!failure] Not answered\n   > Nothing about it.\n2. **Second.** Next.";
+        const { html } = renderMarkdown(note, noop);
+
+        expect(html).toContain(
+            '<li><strong>First.</strong> The question.<div class="markdown-alert markdown-alert-failure"'
+        );
+        expect(html).toContain("<li><strong>Second.</strong> Next.</li>");
+        expect(html).not.toContain("[!failure]");
+    });
 });
 
 describe("note sections follow the renderer's headings", () => {
