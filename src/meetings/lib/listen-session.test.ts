@@ -1004,6 +1004,8 @@ describe("listen session", () => {
         expect(new Set(asked).size).toBe(2);
         expect(fx.item(asked[0]!)).toMatchObject({ status: "suggested", comment: "Check the slides" });
         expect(fx.item(asked[1]!)).toMatchObject({ status: "confirmed", answer: "Bob Example" });
+        expect(adapter.notes.at(-1)).toMatchObject({ kind: "ended", decided: 1, skipped: 0, open: 1 });
+        expect(readAnswerEvents(fx.logPath).at(-1)).toMatchObject({ event: "round-end", asked: 2, open: 1 });
     });
 
     test("ledger failure does not replace the adapter error", async () => {
@@ -1358,6 +1360,7 @@ describe("listen session", () => {
 
         expect(await fx.session(adapter).run()).toBe("done");
         expect(adapter.asked.map((asked) => asked.question.id)).toEqual(["i1", "i1"]);
+        expect(adapter.notes.at(-1)).toMatchObject({ kind: "ended", decided: 0, skipped: 1, open: 0 });
         expect(fx.item("i1")).toMatchObject({ status: "rejected" });
     });
 
