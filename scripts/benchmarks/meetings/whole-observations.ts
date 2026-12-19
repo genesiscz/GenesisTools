@@ -157,6 +157,9 @@ export async function observeSpeakers({
                           hearing: {
                               side: hearing.side,
                               verified: hearing.verified,
+                              opposite: hearing.opposite,
+                              wholeVoice: hearing.wholeVoice,
+                              cleanWindow: Boolean(hearing.cleanWindow),
                               kind: hearing.kind,
                               group: hearing.group,
                               seconds: hearing.seconds,

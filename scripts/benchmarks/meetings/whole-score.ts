@@ -48,6 +48,9 @@ const trace = z.strictObject({
         .strictObject({
             side: z.enum(["mic", "call"]),
             verified: z.boolean(),
+            opposite: z.enum(["speech", "clear"]).optional(),
+            wholeVoice: z.boolean().optional(),
+            cleanWindow: z.boolean().optional(),
             kind: z.enum(["single", "multiple", "overlap", "echo", "uncertain"]),
             group: digest.optional(),
             seconds: z.number().nonnegative(),
