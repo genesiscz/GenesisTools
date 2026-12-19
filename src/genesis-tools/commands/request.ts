@@ -1,6 +1,7 @@
 import { spawnToolDetached } from "@genesiscz/utils/cli";
 import type { ActionOutcome } from "@genesiscz/utils/genesis-tools/actions/define";
 import { person } from "@genesiscz/utils/genesis-tools/areas/person";
+import { personConfigSchema } from "@genesiscz/utils/genesis-tools/areas/person/deliveries";
 import { createRequestJournal, requestViewSchema } from "@genesiscz/utils/genesis-tools/areas/person/journal";
 import {
     type PersonRequest,
@@ -115,6 +116,15 @@ export function registerRequestCommand(program: Command): void {
                 const view = requestViewSchema.nullable().parse(await client.call("requests.get", { id }));
                 if (!view) {
                     throw new Error(`Request ${id} does not exist.`);
+                }
+                if (!options.fromNotification && view.outcome.status === "pending" && id.startsWith("relayed:")) {
+                    const { relay } = personConfigSchema.parse(await client.call("config.get", { path: "person" }));
+                    const ms = relay.batchSeconds * 1000;
+                    const remaining = Math.min(ms, Date.parse(view.request.createdAt) + ms - Date.now());
+                    if (remaining > 0) {
+                        await Bun.sleep(remaining);
+                    }
+                    // presentPostedRequest rereads the journal under the claim. A superseded worker exits silently.
                 }
                 out.result(
                     await presentPostedRequest({

@@ -27,6 +27,7 @@ export async function runConfirmRelayed(options: {
     meeting: string;
     items: readonly string[];
     askAgain?: boolean;
+    fresh?: boolean;
 }): Promise<RelayedResult> {
     const groups = relayedGroups(options.meeting, options.items);
     const rerun = confirmRelayedCommand(options.meeting, options.items);
@@ -38,6 +39,7 @@ export async function runConfirmRelayed(options: {
             rerun,
             rerunAskingAgain: `${rerun} --ask-again`,
             askAgain: options.askAgain === true,
+            fresh: options.fresh,
         })
     );
 }
@@ -58,7 +60,7 @@ export async function tryConfirmRelayed(options: {
     items: readonly string[];
 }): Promise<{ relayed: RelayedResult; failure?: undefined } | { relayed?: undefined; failure: RelayFailure }> {
     try {
-        return { relayed: await runConfirmRelayed(options) };
+        return { relayed: await runConfirmRelayed({ ...options, fresh: true }) };
     } catch (error) {
         return {
             failure: {

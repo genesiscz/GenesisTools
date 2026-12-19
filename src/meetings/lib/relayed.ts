@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { callerRecordLine } from "@genesiscz/utils/agent/identity/caller-record";
 import type { AgentInstructionSeverity, AgentInstructions } from "@genesiscz/utils/ai/agent-instructions";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -8,6 +9,7 @@ import type { NoticeInput, RequestOutcome, RequestRow } from "@genesiscz/utils/g
 import { sha256Json } from "@genesiscz/utils/hash";
 import { logger } from "@genesiscz/utils/logger";
 import type { AgentActor, DecisionActor, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { withQueuedFileLock } from "@genesiscz/utils/storage/file-lock";
 import { sandboxInstalled } from "@genesiscz/utils/storage/real-home-guard";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
@@ -694,6 +696,8 @@ interface ConfirmationOptions {
     rerunAskingAgain: string;
     /** The user asked for the window again: an earlier Not now no longer stops a new request. */
     askAgain?: boolean;
+    /** A newly saved relay from one agent. Never batch a receipt lookup. */
+    fresh?: boolean;
     gt?: RelayedConfirmDoor;
     /** The person area's request journal; the default is the one the person area writes. */
     requests?: RelayedRequests;
@@ -891,6 +895,15 @@ async function recoverRows(
                     reason: "The window showed a different decision. Nothing was adopted.",
                 });
             }
+        } else if (
+            view?.outcome.status === "pending" &&
+            !view.id.startsWith(family) &&
+            Date.now() - Date.parse(view.request.createdAt) < RELAYED_WINDOW_START_MS
+        ) {
+            receipt.request = view.id;
+            receipt.instructions = stopped("info", [
+                `A confirmation window already includes ${row.label} (request ${view.id}).`,
+            ]);
         } else if (view?.outcome.status === "declined" && !options.askAgain && !view.id.startsWith(family)) {
             receipt.left.push({ meeting: row.meeting.id, item: row.label });
         } else {
@@ -913,13 +926,97 @@ async function recoverRows(
     return remaining;
 }
 
-/** A rerun reports prior adoptions, recovers missed clicks, and asks only for outstanding decisions. */
+/** Combine only unpresented, current rows from the same chat and meeting. A superseded window loses
+ * its authority even when its presenter is already on screen. Never withdraw an unrelated request. */
+async function batchRows(
+    options: ConfirmationOptions,
+    requests: RelayedRequests,
+    rows: RelayedRow[]
+): Promise<RelayedRow[]> {
+    const first = rows[0]!;
+    const meeting = first.meeting.id;
+    const merged = new Map(rows.map((row) => [row.item, row]));
+    const sameChat = (row: RelayedRow) =>
+        Boolean(first.relayer.session) &&
+        row.relayer.session === first.relayer.session &&
+        row.relayer.harness === first.relayer.harness;
+    for (const view of requests.pending?.() ?? []) {
+        const shown = view.request.rows;
+        if (
+            !view.id.startsWith("relayed:") ||
+            view.request.buttons?.confirm !== CONFIRM_AS_MINE ||
+            !shown?.length ||
+            !shown.every((row) => row.id.startsWith(`${meeting}/`))
+        ) {
+            continue;
+        }
+        const replacing = shown.some((row) =>
+            rows.some(
+                (fresh) =>
+                    "replaces" in fresh.entry.action &&
+                    fresh.entry.action.replaces &&
+                    row.id === relayedRowId(meeting, fresh.item, fresh.entry.action.replaces)
+            )
+        );
+        if (
+            !replacing &&
+            (!first.relayer.session || Date.now() - Date.parse(view.request.createdAt) >= RELAYED_WINDOW_START_MS)
+        ) {
+            continue;
+        }
+        const items = shown.map((row) => row.id.split("/")[1]!);
+        const current = await selectRows({ ...options, groups: [{ meeting, items }] });
+        const carry = current.rows.filter(
+            (row) => !merged.has(row.item) && sameChat(row) && showsCurrentRow(view, row, current.records.get(meeting)!)
+        );
+        if (carry.length + merged.size > 40 || (!replacing && carry.length !== shown.length)) {
+            continue;
+        }
+        // A replacement may subsume a row from an older window. Keep every other row or leave the request alone.
+        if (replacing && items.some((item) => !merged.has(item) && !carry.some((row) => row.item === item))) {
+            continue;
+        }
+        if (replacing) {
+            await requests.withdraw(view.id);
+        } else {
+            const claim = await requests.claim(view.id, (current) => requests.withdraw(current.id));
+            if (!claim.claimed) {
+                continue;
+            }
+        }
+        if (requests.get(view.id)?.state === "withdrawn") {
+            for (const row of carry) {
+                merged.set(row.item, row);
+            }
+        }
+    }
+    return [...merged.values()];
+}
+
+/** Serialize only the short posting step, never a person's time in the window. */
 export async function confirmRelayed(options: ConfirmationOptions): Promise<RelayedResult> {
+    const group = options.groups.length === 1 ? options.groups[0] : undefined;
+    if (options.fresh && group) {
+        const record = options.store.resolve(group.meeting);
+        if (record) {
+            return withQueuedFileLock(join(options.store.folder(record.id), ".relay-post.lock"), () =>
+                confirmSelection(options)
+            );
+        }
+    }
+    return confirmSelection(options);
+}
+
+/** A rerun reports prior adoptions, recovers missed clicks, and asks only for outstanding decisions. */
+async function confirmSelection(options: ConfirmationOptions): Promise<RelayedResult> {
     const { rows, receipt, records, invalid } = await selectRows(options);
     const { skipped } = receipt;
     const reasons = () => skipped.map((skip) => `${skip.meeting} ${skip.item}: ${skip.reason}`);
     if (invalid) {
-        return { ...receipt, instructions: stopped("error", ["Check the item list. Nothing changed.", ...reasons()]) };
+        const lead = rows.length
+            ? "Check the item list. Nothing changed."
+            : "No answer an agent relayed is left to confirm. Check the item list.";
+        return { ...receipt, instructions: stopped("error", [lead, ...reasons()]) };
     }
     if (!rows.length && !receipt.adopted.length) {
         return {
@@ -941,7 +1038,11 @@ export async function confirmRelayed(options: ConfirmationOptions): Promise<Rela
     const requests =
         options.requests ??
         (await import("@genesiscz/utils/genesis-tools/areas/person/journal")).createRequestJournal();
-    const remaining = rows.length ? await recoverRows(rows, requests, options, records, receipt) : [];
+    const remaining = !rows.length
+        ? []
+        : options.fresh && records.size === 1
+          ? await batchRows(options, requests, rows)
+          : await recoverRows(rows, requests, options, records, receipt);
     if (!remaining.length) {
         const notes = reasons();
         if (receipt.left.length) {
