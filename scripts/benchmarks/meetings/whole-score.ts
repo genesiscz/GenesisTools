@@ -3,6 +3,24 @@ import { z } from "zod";
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const ordinal = z.number().int().nonnegative();
 const share = z.number().min(0).max(1).nullable();
+
+/** Read the rendered guess independently. A planner candidate or a provider label
+ * can disagree with what is actually visible after reloading the saved record. */
+export function visibleGuess(mark: string | null) {
+    const body = mark?.match(/^\[([^[\]\n]+)\]$/u)?.[1];
+    if (!body) {
+        return;
+    }
+    const score = /: (\d+) %$/u.exec(body);
+    if (!score) {
+        return { name: body };
+    }
+    const percent = Number(score[1]);
+    if (score.index > 0 && percent <= 100) {
+        return { name: body.slice(0, score.index), percent };
+    }
+}
+
 const trace = z.strictObject({
     candidate: ordinal.nullable(),
     provider: ordinal.nullable(),
@@ -60,6 +78,8 @@ export const auditArm = z.strictObject({
         address
             .extend({
                 assigned: ordinal.nullable(),
+                guessed: ordinal.nullable().optional(),
+                guessPercent: ordinal.max(100).optional(),
                 trace: trace.optional(),
                 requested: z.boolean(),
                 band: z.enum(["supported", "confirmed", "guess", "mixed", "source", "unknown"]),
@@ -106,7 +126,9 @@ export function scoreAudit(data: unknown, reply: unknown) {
                     row.index !== i ||
                     row.from !== control.from ||
                     row.to !== control.to ||
-                    (row.assigned !== null && (row.assigned >= arm.rosterSize || row.band !== "supported"))
+                    (row.assigned !== null && (row.assigned >= arm.rosterSize || row.band !== "supported")) ||
+                    (row.guessed != null && (row.guessed >= arm.rosterSize || row.band !== "guess")) ||
+                    (row.guessPercent !== undefined && row.band !== "guess")
                 );
             })
         ) {
@@ -118,6 +140,9 @@ export function scoreAudit(data: unknown, reply: unknown) {
             unscored = 0,
             unmapped = 0,
             protectedMixed = 0;
+        // A visible guess on a mixed line is an error in the optional view even
+        // when the supported-only transcript correctly declined to name it.
+        const guesses = { correct: 0, wrong: 0, unavailable: 0, onMixed: 0 };
         for (const { index, from, to, answer } of answers) {
             const row = arm.observations[index];
             if (
@@ -133,7 +158,21 @@ export function scoreAudit(data: unknown, reply: unknown) {
             }
             if (answer === "unclear" || answer === "wrong-clip") {
                 unscored++;
-            } else if (row.band === "supported" && row.assigned === null) {
+                continue;
+            }
+            if (row.band === "guess") {
+                if (row.guessed == null) {
+                    guesses.unavailable++;
+                } else if (row.guessed === answer) {
+                    guesses.correct++;
+                } else {
+                    guesses.wrong++;
+                    if (answer === "multiple") {
+                        guesses.onMixed++;
+                    }
+                }
+            }
+            if (row.band === "supported" && row.assigned === null) {
                 unmapped++;
             } else if (row.assigned === null) {
                 if (answer === "multiple") {
@@ -153,6 +192,7 @@ export function scoreAudit(data: unknown, reply: unknown) {
             wrong,
             withheld,
             protectedMixed,
+            guesses,
             unmapped,
             unscored,
             unreviewed: arm.observations.length - answers.length,

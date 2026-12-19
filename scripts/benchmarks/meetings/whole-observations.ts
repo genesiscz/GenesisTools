@@ -12,6 +12,7 @@ import { reviewEvidenceOf } from "../../../src/meetings/lib/questions";
 import { seatSupportsName } from "../../../src/meetings/lib/speaker-eligibility";
 import { LineSpeakers } from "../../../src/meetings/lib/speaker-evidence";
 import type { Observation } from "../../../src/meetings/lib/testing/behavior-driver";
+import { visibleGuess } from "./whole-score";
 
 interface Range {
     label: string;
@@ -131,12 +132,14 @@ export async function observeSpeakers({
         const anchor = best && sha256Json([best.id, best.fromSec, best.toSec, best.evidence?.transcriptLine]);
         const line = byIndex.get(index);
         const eligible = speakers.eligibility.get(index);
+        const guess = row.disposition === "guess" ? visibleGuess(row.name) : undefined;
         return {
             index,
             from: row.from ?? null,
             to: row.to ?? lines.span(index)?.toSec ?? null,
             band: row.disposition,
             assigned: row.disposition === "supported" ? slot(row.name) : null,
+            ...(row.disposition === "guess" && { guessed: slot(guess?.name), guessPercent: guess?.percent }),
             requested: requests.length > 0,
             trace: {
                 represented: active.some((r) => related.has(`${r.id}/${index}`)),
