@@ -47,6 +47,21 @@ async function release(selector: Selector, deadlineMs: number) {
     }
 }
 
+// A provider can ignore cancellation while it is still opening. Detach only that
+// wait, before passing it any candidates. Dispose a late handle exactly once.
+async function openSelector(open: SelectionOptions["open"], signal: AbortSignal, deadlineMs: number) {
+    const pending = open(signal);
+    try {
+        return await untilAborted(pending, signal);
+    } catch (error) {
+        if (signal.aborted) {
+            // The caller has already cancelled. Observe late open and disposal failures too.
+            void pending.then((late) => release(late, deadlineMs)).catch(() => undefined);
+        }
+        throw error;
+    }
+}
+
 /** The owner supplies a single bounded binding. There is no automatic provider fallback. */
 export function selectionWorker({ profile, approved, open }: SelectionOptions): WorkerBinding {
     return {
@@ -57,7 +72,7 @@ export function selectionWorker({ profile, approved, open }: SelectionOptions): 
             }
             const { candidates } = choices.parse(parse(body));
             signal.throwIfAborted();
-            const selector = await open(signal);
+            const selector = await openSelector(open, signal, deadlineMs);
             let selected: number[];
             let released = false;
             try {
