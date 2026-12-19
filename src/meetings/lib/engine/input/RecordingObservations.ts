@@ -10,7 +10,7 @@ export interface Hearing extends LineSpan {
     side: Seat;
     verified: boolean;
     /** Absent when the other channel has no independently verified observation. */
-    opposite?: "speech" | "clear";
+    opposite?: "speech" | "clear" | "edge";
     /** A usable interior alone never certifies the entire input for reuse. */
     wholeVoice?: boolean;
     cleanWindow?: string;
@@ -68,7 +68,30 @@ export class RecordingObservations {
             return undefined;
         }
         const overlaps = (turn: PhysicalSpan) => turn.fromSample < span.toSample && turn.toSample > span.fromSample;
-        return route.result.turns.some(overlaps) || route.overlapWarnings.some(overlaps) ? "speech" : "clear";
+        if (route.overlapWarnings.some(overlaps)) {
+            return "speech";
+        }
+        // Whole-second transcript times can include the other speaker's last phoneme.
+        // Count only turns at the two edges. Even a brief interruption inside is speech.
+        const margin = Math.min(pcm.address.sampleRate / 2, (span.toSample - span.fromSample) / 20);
+        let head = 0;
+        let tail = 0;
+        for (const turn of route.result.turns) {
+            if (!overlaps(turn)) {
+                continue;
+            }
+            if (turn.fromSample <= span.fromSample && turn.toSample - span.fromSample <= margin) {
+                head = Math.max(head, turn.toSample - span.fromSample);
+            } else if (turn.toSample >= span.toSample && span.toSample - turn.fromSample <= margin) {
+                tail = Math.max(tail, span.toSample - turn.fromSample);
+            } else {
+                return "speech";
+            }
+        }
+        if (head + tail > margin) {
+            return "speech";
+        }
+        return head || tail ? "edge" : "clear";
     }
 
     input(line: LineSpan, echo: boolean): VoiceSamplingInput | undefined {
