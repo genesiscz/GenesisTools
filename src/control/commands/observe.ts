@@ -1,8 +1,8 @@
 import { selectedProvider } from "@genesiscz/utils/ai/evaluation/cli";
-import { evaluateRequest } from "@genesiscz/utils/ai/evaluation/service";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { observeFanout } from "../lib/decision/observe";
+import { evaluateControl } from "../lib/model-policy";
 import { type ControlOptions, deadline, exactExpectation, observationOptions, readObservation } from "./decision";
 
 export function registerObserveCommand(program: Command): void {
@@ -29,7 +29,7 @@ export function registerObserveCommand(program: Command): void {
                         exact: exactExpectation(options),
                         allowYes: options.yes === true,
                         signal,
-                        evaluate: (call) => evaluateRequest({ ...call, provider: selectedProvider(program) }),
+                        evaluate: (call) => evaluateControl({ ...call, provider: selectedProvider(program) }),
                     })
                 );
             }

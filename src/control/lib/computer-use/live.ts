@@ -1,6 +1,7 @@
 import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { z } from "zod";
+import { controlChatAccount, requireControlModels } from "../model-policy";
 import type { LiveBridge } from "./live-bridge";
 import {
     appSchema,
@@ -310,6 +311,11 @@ export class LiveSession {
             throw new Error("Specify drive.model for vision. Session planners only select text choices.");
         }
         this.checkVision(plan.until ? [plan.until] : []);
+        if (plan.model.kind === "chat") {
+            await controlChatAccount(plan.model.model);
+        } else {
+            await requireControlModels();
+        }
         return this.exclusive(
             (budget) =>
                 driveWindow(plan, {
@@ -347,6 +353,7 @@ export class LiveSession {
 
     async stream(input: z.input<typeof streamingPlan>, signal?: AbortSignal) {
         const { model, goal, choices } = streamingPlan.parse(input);
+        await requireControlModels();
         const byId = new Map(choices.map((c) => [c.id, c.step]));
         const provider = this.provider;
         return this.execute(
@@ -489,6 +496,7 @@ export class LiveSession {
                                           { evaluate: this.evaluate, chat: this.provider }
                                       )
                                     : this.decision;
+                                await adapter.authorize();
                                 const index = await adapter.choose({
                                     goal: intent,
                                     descriptions: candidates.map((c) => c.description),

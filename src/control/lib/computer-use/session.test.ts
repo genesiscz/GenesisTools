@@ -1,9 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ReplEngine } from "@app/node-repl/lib/engine";
+import { CONFIG_VERSION } from "@genesiscz/utils/ai/config/schema";
 import { evaluationSchema } from "@genesiscz/utils/ai/evaluation/evaluate";
 import type { EvaluationResponse, Evaluator } from "@genesiscz/utils/ai/evaluation/service";
+import { loadJevSettings, setJevSetting, unsetJevSetting } from "@genesiscz/utils/ai/evaluation/settings";
 import { toMcpTools } from "@genesiscz/utils/api-descriptor";
+import { env } from "@genesiscz/utils/env";
 import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { Client } from "@modelcontextprotocol/client";
@@ -11,6 +17,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { createComputerMcpServer, invokeComputerTool, isComputerTool } from "../../mcp/server";
 import type { Observation } from "../decision/observation";
+import { controlChatAccount, controlChatTarget, createControlEvaluator, requireControlJev } from "../model-policy";
 import type { AxResult } from "../runner";
 import { computerApi, computerDescriptions } from "./descriptor";
 import { LiveBridge } from "./live-bridge";
@@ -545,6 +552,171 @@ const predictedSave = {
         },
     ],
 };
+
+async function withControlConfig(run: () => Promise<void>) {
+    const snapshot = env.testing.snapshot();
+    const root = mkdtempSync(join(tmpdir(), "computer-accounts-"));
+    try {
+        env.testing.set("GENESIS_TOOLS_HOME", root);
+        const dir = join(root, ".genesis-tools", "ai");
+        mkdirSync(dir, { recursive: true });
+        const entry = (id: string, provider: string, mode: string) => ({
+            id,
+            name: id,
+            provider,
+            billing: { mode },
+            enabled: true,
+            credentials: {},
+            useEnvApiKey: false,
+        });
+        writeFileSync(
+            join(dir, "config.json"),
+            SafeJSON.stringify({
+                version: CONFIG_VERSION,
+                accounts: [
+                    entry("acc_work", "openai-sub", "subscription"),
+                    entry("acc_personal", "openai", "metered"),
+                    entry("acc_proxy", "ai-proxy", "free"),
+                    entry("acc_mislabeled", "openai", "subscription"),
+                    entry("acc_mismatch", "openai-sub", "metered"),
+                ],
+                defaults: { account: { chat: "@account/acc_personal" } },
+                models: {
+                    aliases: { cheap: "@account/acc_personal:gpt-6-luna", work: "@account/acc_work:gpt-6-luna" },
+                },
+            })
+        );
+        await run();
+    } finally {
+        env.testing.restore(snapshot);
+        await loadJevSettings();
+    }
+}
+
+test("computer use checks resolved billing and provider before binding any AI account", async () => {
+    await withControlConfig(async () => {
+        const signal = new AbortController().signal;
+        const hint = "tools control config set control.models all";
+        for (const ref of [
+            "openai/gpt-6-luna",
+            "gpt-6-luna",
+            "cheap",
+            "@account/acc_personal:gpt-6-luna",
+            "@proxy/openai/gpt-6-luna",
+            "@account/acc_mislabeled:gpt-6-luna",
+            "@account/acc_mismatch:gpt-6-luna",
+        ]) {
+            await expect(controlChatTarget(ref, signal)).rejects.toThrow(hint);
+        }
+        for (const ref of ["work", "openai-sub/gpt-6-luna", "@account/acc_work:gpt-6-luna"]) {
+            expect((await controlChatAccount(ref)).account.id).toBe("acc_work");
+        }
+        for (const provider of ["typesafe", "vercel"] as const) {
+            const evaluate = await createControlEvaluator({ provider });
+            await expect(evaluate({ input: { state: {}, questions: {} } })).rejects.toThrow(hint);
+        }
+        await expect(controlChatAccount("@account/acc_missing:gpt-6-luna")).rejects.toThrow(hint);
+        await setJevSetting("control.models", "all");
+        expect((await controlChatAccount("cheap")).account.id).toBe("acc_personal");
+        await requireControlJev();
+        await setJevSetting("control.models", "off");
+        await expect(controlChatAccount("work")).rejects.toThrow(
+            "tools control config set control.models subscriptions"
+        );
+        await unsetJevSetting("control.models");
+        await expect(controlChatAccount("cheap")).rejects.toThrow(hint);
+    });
+});
+
+test("blocked predictors never start the prefix and vision refuses API accounts before capturing a window", async () => {
+    await withControlConfig(async () => {
+        const f = fixture();
+        f.snapshot.elements.pop();
+        const owner = new ComputerUse({
+            liveFactory: (app) =>
+                new LiveBridge(app, {
+                    request: async ({ input }) => f.native.run({ args: z.array(z.string()).parse(input.args) }),
+                    close() {},
+                }),
+        });
+        try {
+            const chat = { kind: "chat" as const, model: "cheap" };
+            const hint = "tools control config set control.models all";
+            await expect(
+                owner.run_live({
+                    session: { app: "Fixture" },
+                    drive: { goal: "Choose a tab", model: { ...chat, share_window: true } },
+                })
+            ).rejects.toThrow(hint);
+            expect(f.calls).toHaveLength(0);
+            for (const planner of [chat, { kind: "jev" as const }]) {
+                const result = await owner.run_live({ session: { app: "Fixture", planner }, predict: predictedSave });
+                expect(result).toMatchObject({ ok: false, completed: 0, error: expect.stringContaining(hint) });
+            }
+            const live = owner.live({ app: "Fixture" });
+            const result = await live.stream({
+                model: "cheap",
+                goal: "Save",
+                choices: [{ id: "save", description: "Save", step: predictedSave.choices[0].steps[0] }],
+            });
+            expect(result).toMatchObject({ ok: false, completed: 0, error: expect.stringContaining(hint) });
+            expect(f.calls.every((args) => args[0] === "see")).toBe(true);
+        } finally {
+            owner.close_session();
+        }
+    });
+});
+
+test("models off keeps exact actions available and blocks on-device inference, even in an open session", async () => {
+    await withControlConfig(async () => {
+        let started = false;
+        const f = liveFixture(undefined, {
+            liveApple: () => ({
+                select: async () => {
+                    started = true;
+                    return "c0";
+                },
+            }),
+        });
+        try {
+            await setJevSetting("control.models", "off");
+            await expect(f.live.drive({ goal: "What is visible?" })).rejects.toThrow("models are off");
+            expect(await f.live.predict(predictedSave)).toMatchObject({
+                ok: false,
+                completed: 0,
+                error: expect.stringContaining("models are off"),
+            });
+            await expect(
+                f.live.stream({
+                    model: "work",
+                    goal: "Save",
+                    choices: [{ id: "save", description: "Save", step: predictedSave.choices[0].steps[0] }],
+                })
+            ).rejects.toThrow("models are off");
+            const apple = new AppleDecision(async () => {
+                started = true;
+                throw new Error("Unreachable worker");
+            });
+            await expect(
+                apple.select({
+                    goal: "Save",
+                    descriptions: ["Save"],
+                    timeoutMs: 1000,
+                    signal: new AbortController().signal,
+                })
+            ).rejects.toThrow("models are off");
+            expect(started).toBe(false);
+            expect(f.calls.some((args) => args[0] === "act")).toBe(false);
+            expect(await f.live.run(predictedSave.prefix)).toMatchObject({
+                ok: true,
+                completed: 1,
+                metrics: { requests: 0 },
+            });
+        } finally {
+            f.live.close();
+        }
+    });
+});
 
 test("prediction overlaps the independent prefix, checks fresh state and shares one budget", async () => {
     const answer = Promise.withResolvers<string>();

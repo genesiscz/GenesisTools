@@ -1,6 +1,7 @@
 import { untilAborted } from "@genesiscz/utils/async";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
+import { controlChatTarget } from "../model-policy";
 
 export const choiceId = z
     .string()
@@ -18,10 +19,11 @@ export type ChoiceProvider = (request: ChoiceRequest) => Promise<void>;
 
 /** Send only caller-supplied descriptions. Never upload window text or action parameters. */
 export const streamChoices: ChoiceProvider = async ({ model, goal, choices, signal, onChunk, single }) => {
-    const { coreChat, resolveCallTarget } = await import("@genesiscz/utils/ai/core/call");
+    const { coreChat } = await import("@genesiscz/utils/ai/core/call");
     signal.throwIfAborted();
-    const target = await resolveCallTarget({ model });
+    const target = await controlChatTarget(model, signal);
     try {
+        await target.checkAccess();
         signal.throwIfAborted();
         await coreChat({
             target,

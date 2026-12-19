@@ -2,6 +2,7 @@ import { DEFAULT_EVALUATION_PROVIDER, evaluationProviderSchema } from "@genesisc
 import { logger } from "@genesiscz/utils/logger";
 import { Stopwatch } from "@genesiscz/utils/Stopwatch";
 import { z } from "zod";
+import { requireControlJev } from "../model-policy";
 import { NativeControlSession } from "./native-session";
 
 export const nativeSequenceSchema = z
@@ -36,6 +37,11 @@ export async function runNativeSequence(options: {
 }) {
     const input = nativeSequenceSchema.parse(options.input);
     options.signal?.throwIfAborted();
+    if (!options.createSession) {
+        // Observing a sequence can bring a window to the front.
+        await requireControlJev();
+        options.signal?.throwIfAborted();
+    }
     const clock = new Stopwatch();
     const session =
         options.createSession?.(input) ??

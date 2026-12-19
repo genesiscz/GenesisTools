@@ -1,8 +1,9 @@
-import { createEvaluator, type EvaluationResponse, type Evaluator } from "@genesiscz/utils/ai/evaluation/service";
+import type { EvaluationResponse, Evaluator } from "@genesiscz/utils/ai/evaluation/service";
 import type { EvaluationProviderId } from "@genesiscz/utils/ai/evaluation/types";
 import { DEFAULT_EVALUATION_PROVIDER } from "@genesiscz/utils/ai/evaluation/types";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { z } from "zod";
+import { createControlEvaluator } from "../model-policy";
 import { type CalibrationRow, calibrationPolicies, calibrationReport } from "./calibration";
 import { type ChooserMode, chooseCandidate } from "./chooser";
 import { replayCases } from "./fixtures";
@@ -130,7 +131,7 @@ export async function compareChoosers(options: {
                     budget.take("request");
                     evaluator ??= options.evaluate
                         ? Promise.resolve(options.evaluate)
-                        : createEvaluator({ provider: options.provider });
+                        : createControlEvaluator({ provider: options.provider });
                     const result = await (await evaluator)(call);
                     recorded = result;
                     usageKnown &&= result.usage.inputTokens !== undefined && result.usage.outputTokens !== undefined;

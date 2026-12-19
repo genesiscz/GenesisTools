@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { createEvaluator, type Evaluator } from "@genesiscz/utils/ai/evaluation/service";
+import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
 import type { EvaluationProviderId } from "@genesiscz/utils/ai/evaluation/types";
 import { TemporaryArtifacts } from "@genesiscz/utils/fs/temporary-artifacts";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { z } from "zod";
+import { createControlEvaluator } from "../model-policy";
 import { NativeVisualDriver, resolveVisualTarget, type VisualDriver, type VisualObservation } from "./visual";
 
 export const visualCaptureRequest = z
@@ -81,7 +82,7 @@ export class VisualCaptureStore {
             return existing;
         }
 
-        const created = createEvaluator({ provider });
+        const created = createControlEvaluator({ provider });
         this.evaluators.set(provider, created);
         return created;
     }
