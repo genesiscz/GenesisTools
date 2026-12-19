@@ -28,6 +28,8 @@ export interface LineLabel {
     score?: number;
     /** Group naming: how the owner reads `score` (`sure` from 80 %, else `check`); the number stays as it is. */
     band?: GroupBand;
+    /** Group naming: the anonymous voice group whose name this line takes. One question can decide all its lines. */
+    voiceGroup?: string;
     reviewOnly?: boolean;
     /** Distance below the voice match threshold for the closest enrolled seat-mate. */
     margin?: number;

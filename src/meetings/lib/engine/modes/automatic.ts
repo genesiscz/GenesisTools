@@ -7,6 +7,7 @@ export const automatic = defineMeetingsMode({
         channel: "physical",
         speech: "global",
         diarize: "global",
+        identity: "group-voice",
         sample: "exclusive-turn",
         assign: "isolated",
         observe: "stored-ocr",

@@ -33,6 +33,21 @@ export type VoiceLine = LineEmbedding & {
     group?: string;
 };
 type ReadyVoice = Extract<ChannelEmbedding, { quality: "ready" }>;
+
+/** The voice groups of a grouped recording: each line heard as one voice, by its group, and each group's vector. */
+export interface VoiceGroups {
+    readonly voices: ReadonlyMap<string, GroupVoiceInput>;
+    readonly lines: ReadonlyMap<number, string>;
+}
+
+/** A voice group's own vector from the grouping (`global`), with the model it was encoded in. It names nobody. */
+export interface GroupVoiceInput {
+    readonly vector: readonly number[];
+    readonly seconds: number;
+    readonly seat: Seat;
+    readonly track: TrackKind;
+    readonly model?: string;
+}
 type Stay = LabelContext["attended"][number];
 
 interface NamingInputs {
@@ -42,8 +57,11 @@ interface NamingInputs {
      * every line under `line` (the default), is named alone.
      */
     naming?: "line" | "group";
-    /** Vectors of people who are not in this meeting, for the standardised score of a group. */
-    cohort?: ReadonlyArray<readonly number[]>;
+    /** `group` naming: the grouping's own vector of each voice group, by `VoiceLine.group`. A group without one pools
+     * the vectors of its lines. */
+    groups?: ReadonlyMap<string, GroupVoiceInput>;
+    /** `group` naming: the prints that may support a guess only (the second library tier), in place of `store`. */
+    guess?: { readonly store: VoiceStore; readonly sources?: ReadonlyMap<VoicePrint, SampleSource> };
     lines: readonly VoiceLine[];
     store: VoiceStore;
     attended: readonly Stay[];
@@ -319,13 +337,14 @@ function ownWindow(input: {
 }
 
 /**
- * Names whole voice groups, then their lines. The pooled speech of a group is compared with the saved prints of the
- * people at its seat and track; a line takes the name, the confidence and the band of its group. A guess (a group
- * without a clear lead, a line whose own vector prefers another person, a match only with prints from another seat, or
- * the one attendee without prints by elimination) is shown for review and never applied by itself. A line without a
- * group keeps the label of the per-line pass.
+ * Names whole voice groups, then their lines. A group's voice is the grouping's own vector of it (`groups`), or else
+ * the pooled speech of its lines; it is compared with the prints of the people at its seat and track. Both passes
+ * (same-track prints, then prints of every seat) score on one scale, the fixed prior: the second pass decides every
+ * group the first does not name. A line takes the name, the confidence and the band of its group; a line whose own
+ * vector prefers another person keeps that person as `next`. The result holds only lines of a group with a voice.
  */
-function nameByVoiceGroup(options: NamingInputs, alone: LineLabel[]): LineLabel[] {
+function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
+    const prints = options.guess ? { ...options, store: options.guess.store, sources: options.guess.sources } : options;
     const people: string[] = [];
     const stays = options.attended.map((stay) => {
         const person = people.find((other) => sameName(other, stay.person));
@@ -335,38 +354,51 @@ function nameByVoiceGroup(options: NamingInputs, alone: LineLabel[]): LineLabel[
         people.push(stay.person);
         return stay;
     });
-    const { profiles } = voiceProfiles(options, people);
+    const { profiles } = voiceProfiles(prints, people);
     interface Member {
         line: VoiceLine;
-        vector: number[];
+        vector?: number[];
         fromSec: number;
         toSec: number;
     }
     const channels = new Map<string, { sample: VoiceVector; groups: Map<string, Member[]> }>();
     for (const line of options.lines) {
+        if (line.group === undefined || options.certain?.has(line.index)) {
+            continue;
+        }
+        const given = options.groups?.get(line.group);
         const voice = line.channels.find((channel) => channel.quality === "ready");
-        const vector = voice && unit(voice.embedding);
-        if (
-            !voice ||
-            !vector ||
-            line.group === undefined ||
-            (options.store.model && options.store.model !== voice.model)
-        ) {
+        const own =
+            voice && (!prints.store.model || prints.store.model === voice.model) ? unit(voice.embedding) : undefined;
+        const fromSec = line.fromSec ?? voice?.fromSec;
+        const toSec = line.toSec ?? voice?.toSec;
+        if (fromSec === undefined || toSec === undefined) {
             continue;
         }
-        const fromSec = line.fromSec ?? voice.fromSec;
-        const toSec = line.toSec ?? voice.toSec;
-        if (toSec - fromSec < options.minSeconds) {
+        let sample: VoiceVector | undefined;
+        const vector = given && unit([...given.vector]);
+        if (given) {
+            // The grouping's vector compares with a print only in the library's own model.
+            sample =
+                vector && given.seat === line.seat && given.model && given.model === prints.store.model
+                    ? { seat: given.seat, track: given.track, model: given.model, vector }
+                    : undefined;
+        } else if (voice && own && toSec - fromSec >= options.minSeconds) {
+            sample = { seat: line.seat, track: line.track, model: voice.model, vector: own };
+        }
+        if (!sample) {
             continue;
         }
-        const sample = { seat: line.seat, track: line.track, model: voice.model, vector };
-        const key = [line.seat, line.track, voice.model, vector.length].join("\0");
+        const key = [sample.seat, sample.track, sample.model, sample.vector.length].join("\0");
         const channel = channels.get(key) ?? { sample, groups: new Map<string, Member[]>() };
-        channel.groups.set(line.group, [...(channel.groups.get(line.group) ?? []), { line, vector, fromSec, toSec }]);
+        channel.groups.set(line.group, [
+            ...(channel.groups.get(line.group) ?? []),
+            { line, vector: own, fromSec, toSec },
+        ]);
         channels.set(key, channel);
     }
 
-    const labels = new Map(alone.map((label) => [label.index, label]));
+    const labels = new Map<number, LineLabel>();
     for (const { sample, groups } of channels.values()) {
         const members = [...groups.values()].flat();
         const present = stays.filter(
@@ -394,20 +426,25 @@ function nameByVoiceGroup(options: NamingInputs, alone: LineLabel[]): LineLabel[
             );
         const candidates = candidatesOf(false);
         const voices = [...groups].flatMap(([group, own]) => {
-            const pooled = poolVoice(
-                own.map((member) => ({ vector: member.vector, seconds: member.toSec - member.fromSec }))
-            );
-            return pooled ? [{ group, ...pooled }] : [];
+            const given = options.groups?.get(group);
+            const pooled = given
+                ? { vector: unit([...given.vector]), seconds: given.seconds }
+                : poolVoice(
+                      own.flatMap((member) =>
+                          member.vector ? [{ vector: member.vector, seconds: member.toSec - member.fromSec }] : []
+                      )
+                  );
+            return pooled?.vector ? [{ group, vector: pooled.vector, seconds: pooled.seconds }] : [];
         });
-        const cohort = options.cohort ?? [];
-        const sameTrack = nameGroups({ groups: voices, candidates, cohort });
-        // Prints of the same people from any seat may support a guess for a group the same-track prints do not name.
-        const anySeat = nameGroups({ groups: voices, candidates: candidatesOf(true), cohort });
+        // One scale: no cohort in either pass, so both standardise against the fixed prior.
+        const sameTrack = nameGroups({ groups: voices, candidates, cohort: [] });
+        const anySeat = nameGroups({ groups: voices, candidates: candidatesOf(true), cohort: [] });
         const names = sameTrack.map((name, i): GroupName => {
             const wide = anySeat[i]!;
-            return name.outcome === "named" || !wide.person || wide.outcome === "unknown" || wide.person === name.person
-                ? name
-                : { ...wide, outcome: "guess", basis: wide.basis ?? "any-seat" };
+            if (name.outcome === "named" || wide.outcome === "unknown" || !wide.person) {
+                return name.outcome === "named" ? name : wide;
+            }
+            return { ...wide, outcome: "guess", basis: wide.basis ?? "any-seat" };
         });
         const byGroup = new Map(names.map((name) => [name.group, name]));
         const lines = nameGroupLines({
@@ -432,6 +469,7 @@ function nameByVoiceGroup(options: NamingInputs, alone: LineLabel[]): LineLabel[
                 seat: line.seat,
                 score: named.confidence,
                 band: groupBand(group),
+                voiceGroup: named.group,
             };
             const next = named.dissent ? { next: { person: named.dissent.person, score: named.dissent.lead } } : {};
             // The only attendee without prints, for the only group nobody took: the exclusion of the per-line pass,
@@ -460,12 +498,28 @@ function nameByVoiceGroup(options: NamingInputs, alone: LineLabel[]): LineLabel[
             );
         }
     }
-    return alone.map((label) => labels.get(label.index) ?? label);
+    return labels;
+}
+
+/** A per-line label that shows a name by itself: a human sees it as a name, not as a guess. */
+function namesByItself(label: LineLabel): boolean {
+    return label.reason === "named" && label.person !== undefined && !label.reviewOnly;
 }
 
 export function nameByVoice(options: NamingInputs): LineLabel[] {
     const alone = nameLinesByVoice(options);
-    return options.naming === "group" ? nameByVoiceGroup(options, alone) : alone;
+    if (options.naming !== "group") {
+        return alone;
+    }
+    // The second layer: a group's name is a guess for each of its lines; a name the per-line pass gives stays.
+    const grouped = nameByVoiceGroup(options);
+    return alone.map((label) => {
+        const group = grouped.get(label.index);
+        if (!group?.person || namesByItself(label)) {
+            return label;
+        }
+        return { ...group, reviewOnly: true };
+    });
 }
 
 function nameLinesByVoice(options: NamingInputs): LineLabel[] {

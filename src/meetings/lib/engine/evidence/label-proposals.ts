@@ -189,6 +189,8 @@ export function labeledItems(options: {
                 endSec: spans.end(label.index),
                 ...(label.score === undefined ? {} : { score: label.score }),
                 ...(label.next ? { next: label.next } : {}),
+                ...(label.band ? { band: label.band } : {}),
+                ...(label.voiceGroup === undefined ? {} : { voiceGroup: label.voiceGroup }),
                 ...(label.voiceSupport ? { voiceSupport: label.voiceSupport } : {}),
                 ...(label.learning && label.labeler === "voice" ? { learning: label.learning } : {}),
                 ...(seatAgreement ? { agreeing: seatAgreement } : {}),

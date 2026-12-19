@@ -180,7 +180,16 @@ test("R3 planning on frozen input preserves old range edits, choices and departu
                 reason: "not-the-seat-person",
                 next: { person: owner, score: 0.1 },
             },
-            { index: 3, labeler: "voice", seat: "call", reason: "named", person: guest, score: 0.83 },
+            {
+                index: 3,
+                labeler: "voice",
+                seat: "call",
+                reason: "named",
+                person: guest,
+                score: 0.83,
+                band: "sure",
+                voiceGroup: "g2",
+            },
         ],
     };
     const before = structuredClone(record);
@@ -209,6 +218,11 @@ test("R3 planning on frozen input preserves old range edits, choices and departu
     expect(reopened.items).toContainEqual(
         expect.objectContaining({ label: "Local", fromSec: 10, toSec: 10, speaker: owner })
     );
+    // The band and the voice group of a group's name reach the item, so a reviewer sees how sure the group was.
+    expect(reopened.items.find((item) => item.evidence?.transcriptLine === 3)?.evidence).toMatchObject({
+        band: "sure",
+        voiceGroup: "g2",
+    });
     expect(replay.fresh).toEqual([]);
 });
 

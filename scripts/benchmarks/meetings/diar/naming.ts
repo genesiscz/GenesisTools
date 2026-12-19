@@ -561,7 +561,6 @@ function nameByEngine(input: {
         meeting: input.meeting,
         sources: input.sources,
         naming: "group",
-        cohort: input.cohort,
     });
     return asApplied(shownOf(input.placed, labels));
 }

@@ -603,6 +603,11 @@ async function readSuggestInputs(
                 ? RecordingProfiles.read(store, record, options.engine.mode.parts.learn)
                 : undefined;
         const profiles = options.learning ? await options.engine.knowledge(options.learning) : read;
+        // Group naming: the grouping's voices name whole groups, as guesses, with the second library tier.
+        const grouped =
+            options.engine.labelNaming === "group"
+                ? { groups: recording.voiceGroups(), guessLibrary: read?.guess?.voiceLibrary }
+                : {};
         const settings = profiles
             ? {
                   ...config.global.speakerLabels,
@@ -620,6 +625,7 @@ async function readSuggestInputs(
             attributionMode: options.engine.labelPolicy,
             assignmentMode: options.engine.assignment.labelMode,
             readVoiceLines: await recording.labelReader(),
+            ...grouped,
         });
         inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
         inputs.hearings = recording.report.hearings;

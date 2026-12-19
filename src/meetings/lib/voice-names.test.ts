@@ -1792,16 +1792,17 @@ test("a person's confirm of a name the voice model gave keeps that line as a sam
     expect(readVoiceStore(record.project!).people[alice.person]).toBeUndefined();
 });
 
-test("group naming gives a line the name of its voice group and keeps a dissenting line as a shown guess", () => {
+test("group naming adds the group's name as a guess to a line that names nobody, and never overrides a line's own name", () => {
     const store = storeOf({ "Alice Example": [[1, 0]], "Bob Example": [[0, 1]] });
     const lines = [
         line([0.98, 0.05], { index: 0, group: "s1" }),
         line([0.9, 0.2], { index: 1, group: "s1" }),
-        // Alone, this line would go to Bob. Its group is Alice, so it is shown as her line for review.
+        // Alone, this line goes to Bob. Its group is Alice, and the line keeps its own name.
         line([0.3, 0.9], { index: 2, group: "s1" }),
         line([0.05, 0.99], { index: 3, group: "s2", fromSec: 10, toSec: 20 }),
         line([0.1, 0.95], { index: 4 }),
-        line([0.02, 0.97], { index: 5, group: "s2" }),
+        // Alone, this line names nobody. Its group is Alice, so it gets her as a guess.
+        line([-0.6, -0.5], { index: 5, group: "s1" }),
         line([1, 0.02], { index: 6, group: "s1" }),
     ];
     const input = { ...settings, store, attended: [alice, bob], lines };
@@ -1814,25 +1815,16 @@ test("group naming gives a line the name of its voice group and keeps a dissenti
         "Bob Example",
         "Bob Example",
         "Bob Example",
-        "Bob Example",
+        undefined,
         "Alice Example",
     ]);
     expect(nameByVoice({ ...input, naming: "line" })).toEqual(alone);
-    expect(grouped.map((label) => [label.person, label.reason, label.reviewOnly])).toEqual([
-        ["Alice Example", "named", undefined],
-        ["Alice Example", "named", undefined],
-        ["Alice Example", "named", true],
-        ["Bob Example", "named", undefined],
-        ["Bob Example", "named", undefined],
-        ["Bob Example", "named", undefined],
-        ["Alice Example", "named", undefined],
-    ]);
-    expect(grouped[2]!.next?.person).toBe("Bob Example");
-    // The score of a grouped line is the confidence of its group, the same for each of its lines.
-    expect(grouped[0]!.score).toBe(grouped[1]!.score);
-    expect(grouped[0]!.score).toBeGreaterThan(0.5);
-    // A line without a group keeps the label of the pass that names each line alone.
-    expect(grouped[4]).toEqual(alone[4]!);
+    // Every line that names somebody by itself keeps its own label, also against its group.
+    expect(grouped.filter((_, i) => i !== 5)).toEqual(alone.filter((_, i) => i !== 5));
+    expect(grouped[5]).toMatchObject({ person: "Alice Example", reason: "named", reviewOnly: true, voiceGroup: "s1" });
+    // The guess carries its group's confidence and band.
+    expect(grouped[5]!.score).toBeGreaterThan(0.5);
+    expect(grouped[5]!.band).toMatch(/^(sure|check)$/);
 
     const strangers = nameByVoice({
         ...input,
@@ -1868,16 +1860,40 @@ test("group naming: room prints name a group, call prints only guess, and the at
     const labels = nameByVoice(input);
 
     expect(labels.map((label) => [label.person, label.reason, label.reviewOnly, label.band])).toEqual([
-        ["Alice Example", "named", undefined, "sure"],
-        ["Alice Example", "named", undefined, "sure"],
+        // The room prints name these lines by themselves, so they keep their own labels (no band).
+        ["Alice Example", "named", undefined, undefined],
+        ["Alice Example", "named", undefined, undefined],
         ["Bob Example", "named", true, "check"],
         ["Carol Example", "exclusion", true, "check"],
     ]);
     // The number stays beside the band; a guess by elimination stays under the apply threshold, like the exclusion.
     expect(labels[0]!.score).toBeGreaterThan(0.8);
     expect(labels[3]!.score).toBeLessThan(DEFAULT_APPLY_ABOVE);
-    // Without the exclusion setting, nobody is guessed by elimination.
+    // Without the exclusion setting, nobody is guessed by elimination: the line keeps its own label.
     const off = nameByVoice({ ...input, exclusion: undefined });
-    expect([off[3]!.person, off[3]!.reason]).toEqual([undefined, "below-gate"]);
+    expect([off[3]!.person, off[3]!.reason]).toEqual([undefined, "unsampled-present"]);
     expect(off.slice(0, 3)).toEqual(labels.slice(0, 3));
+});
+
+test("group naming reads the grouping's vector in the library's model only, and the second tier's prints as guesses", () => {
+    const store = storeOf({ "Alice Example": [[1, 0]] });
+    // The second tier adds Bob's print: it may support a guess for a group, never a name of a line by itself.
+    const guess = { store: storeOf({ "Alice Example": [[1, 0]], "Bob Example": [[0, 1]] }) };
+    const lines = [
+        line([0.2, 0.6], { index: 0, group: "g1", fromSec: 0, toSec: 30 }),
+        line([0.15, 0.6], { index: 1, group: "g1", fromSec: 30, toSec: 60 }),
+    ];
+    const input = { ...settings, store, attended: [alice, bob], lines, naming: "group" as const, guess };
+    const voice = { vector: [0.02, 1], seconds: 60, seat: "mic" as const, track: "source-mic" as const };
+    const alone = nameByVoice({ ...input, naming: "line" });
+    expect(alone.map((label) => label.person)).toEqual([undefined, undefined]);
+
+    const named = nameByVoice({ ...input, groups: new Map([["g1", { ...voice, model: "fixture-model" }]]) });
+    expect(named.map((label) => [label.person, label.reviewOnly, label.voiceGroup])).toEqual([
+        ["Bob Example", true, "g1"],
+        ["Bob Example", true, "g1"],
+    ]);
+    // A vector of another model compares with no print, so the group adds nothing.
+    const other = nameByVoice({ ...input, groups: new Map([["g1", { ...voice, model: "other-model" }]]) });
+    expect(other).toEqual(alone);
 });

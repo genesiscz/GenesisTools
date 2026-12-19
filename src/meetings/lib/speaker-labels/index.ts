@@ -13,7 +13,7 @@ import type { LearningSupport } from "../engine/learning/profile-view";
 import type { OpenedMeeting } from "../opened-meeting";
 import { seatSupportsName } from "../speaker-eligibility";
 import { LineSpeakers } from "../speaker-evidence";
-import type { VoiceLine } from "../voice-names";
+import type { VoiceGroups, VoiceLine } from "../voice-names";
 import { ENERGY_CALL_LEANS } from "./seat";
 import type { LabelContext, LineLabel, SpeakerLabeler, SpeakerLabelerId } from "./types";
 import { SPEAKER_LABELER_IDS } from "./types";
@@ -410,6 +410,10 @@ export async function preparePreviewLabels(options: {
     /** Both sides of one threshold preview score against the same voice library snapshot. */
     voiceLibrary?: () => VoiceLibrarySnapshot;
     learningSupport?: LearningSupport;
+    /** Group naming: the grouping's voice groups (each line's group and each group's vector). */
+    groups?: VoiceGroups;
+    /** Group naming: the second library tier, whose prints may support a guess only. */
+    guessLibrary?: () => VoiceLibrarySnapshot;
 }) {
     const { opened, settings, presence, signal, measuredEnergy } = options;
     type VoiceSettings = typeof settings.voice;
@@ -466,6 +470,8 @@ export async function preparePreviewLabels(options: {
             learningSupport,
             capturedAt,
             voiceLibrary,
+            groups: options.groups,
+            guessLibrary: options.guessLibrary?.(),
         }).propose(inputs);
         return mergeLineLabels(
             new Map([
