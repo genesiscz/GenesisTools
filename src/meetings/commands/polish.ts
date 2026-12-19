@@ -3,13 +3,15 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { colorizeUnifiedDiff } from "@genesiscz/utils/diff";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
+import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { Command } from "commander";
+import { callerActor } from "../lib/decision-journal";
 import { finishParamsSchema } from "../lib/finish";
 import { initPolished } from "../lib/polish/adopt";
 import { buildPolished, type PolishBuildResult, PolishedModuleUnlinkedError } from "../lib/polish/build";
 import { MEETINGS_FINISH_TIMEOUT_MS } from "../lib/service/api";
 import { withMeetingsClient } from "../lib/service/client";
-import { fail } from "../lib/shared";
+import { fail, warnOriginal } from "../lib/shared";
 
 /** The diff lines `--check` prints; a first build over a hand-written file differs on thousands of lines. */
 const DIFF_LINES_SHOWN = 80;
@@ -104,6 +106,10 @@ export function registerPolishCommands(program: Command): void {
                 mode: opts.mode,
                 review,
             });
+            const actor = callerActor();
+            if (actor.kind === "agent") {
+                warnOriginal(new MeetingStore().read(ref), actor);
+            }
             await withInterrupt(async (signal) => {
                 const result = await withMeetingsClient((client) =>
                     client.call("meeting.finish", params, { signal, timeoutMs: MEETINGS_FINISH_TIMEOUT_MS })

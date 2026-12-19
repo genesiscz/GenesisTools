@@ -13,6 +13,7 @@ import pc from "picocolors";
 import { collectAndReport } from "../lib/collect";
 import { contextFileRevision } from "../lib/context-file";
 import type { UnsetSpeakerFields } from "../lib/decision-actions";
+import { callerActor } from "../lib/decision-journal";
 import { duplicateMeeting } from "../lib/duplicate";
 import { joinMeetings, repairJoin } from "../lib/join-recordings";
 import { linkSource } from "../lib/link";
@@ -22,7 +23,7 @@ import { mergeMeetings } from "../lib/merge";
 import { OpenedMeeting } from "../lib/opened-meeting";
 import { resolveProject } from "../lib/project";
 import { withMeetingsClient } from "../lib/service/client";
-import { fail, hintIfSeatsUnset, locateMeeting, TOOL, unknownMeetingText } from "../lib/shared";
+import { fail, hintIfSeatsUnset, locateMeeting, TOOL, unknownMeetingText, warnOriginal } from "../lib/shared";
 import { showText } from "../lib/show-text";
 import { listSoundTracks } from "../lib/sound";
 import { sourceAudioSummary } from "../lib/source-audio";
@@ -285,6 +286,9 @@ async function set(
     const labels = opts.label ?? [];
     const unlabel = opts.unlabel ?? [];
 
+    if (opts.seats || opts.unsetSeats || opts.unsetSpeakerLabels || opts.unsetAssignments) {
+        warnOriginal(record, callerActor());
+    }
     const unset: UnsetSpeakerFields = [];
     if (opts.unsetSeats) {
         unset.push("seats");

@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { redactCurrentRunText } from "@genesiscz/utils/cli/failures/watch";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -22,6 +23,24 @@ import { globIterateSync } from "glob";
 const { log } = logger.scoped("meetings-shared");
 
 export const TOOL = "tools meetings";
+
+/** A copy made without a journal still has the duplicate event. */
+export function warnOriginal(
+    record: MeetingRecord | undefined,
+    actor: import("@genesiscz/utils/meetings/record").DecisionActor
+) {
+    if (
+        actor.kind !== "agent" ||
+        !record ||
+        record.history.some((event) => event.command === "duplicate") ||
+        (record.voiceRootMeeting && record.voiceRootMeeting !== record.id)
+    ) {
+        return;
+    }
+    ui.warn(
+        `This writes to the original meeting. For an independent pass, use ${toolCommand("meetings duplicate", record.id, "--without-items")}.`
+    );
+}
 
 export function hintIfSeatsUnset(record: Pick<MeetingRecord, "id" | "seats">): void {
     if (!record.seats) {

@@ -206,6 +206,87 @@ test("locate says the scratch search stopped at its folder bound, never that no 
     }
 });
 
+test("an agent sees the original warning and can preview and undo only its journal entries on that recording", async () => {
+    const store = new MeetingStore();
+    const start = "2026-03-01T10:00:00Z";
+    const original = await store.create(
+        {
+            title: "Fixture protected",
+            project: "Atlas",
+            start,
+            createdBy: "new",
+            items: [{ id: "i1", kind: "term", heard: "brix", status: "suggested", rules: [], suggestedAt: start }],
+        },
+        { command: "new", change: "fixture" }
+    );
+    const { duplicateMeeting } = await import("./duplicate");
+    const { registerItemCommands } = await import("../commands/items");
+    const journal = await import("./decision-journal");
+    const clients = await import("./service/client");
+    const client = new InProcessMeetingsClient({ deps: { store: () => store } });
+    const actor = { kind: "agent", harness: "fixture", session: "fresh" } as const;
+    const run = async (...args: string[]) => {
+        const cmd = new Command().exitOverride();
+        registerItemCommands(cmd);
+        await cmd.parseAsync(args, { from: "user" });
+    };
+    const log = new DecisionJournal({ store });
+    const apply = (action: import("./decision-actions").DecisionAction) =>
+        log.apply({ meeting: original.id, actor, action });
+    const first = await apply({ kind: "set", seats: { room: ["Avery"], remote: [] } });
+    await apply({ kind: "reject", items: ["i1"] });
+    await log.apply({ meeting: original.id, actor: { kind: "cli" }, action: { kind: "set", title: "Human title" } });
+    const copy = await duplicateMeeting({ store, ref: original.id });
+    const warning = spyOn(ui, "warn").mockImplementation(() => {});
+    const caller = spyOn(journal, "callerActor").mockReturnValue(actor);
+    const connection = spyOn(clients, "withMeetingsClient").mockImplementation(async (use) => use(client));
+    const printed = spyOn(out, "result").mockImplementation(() => {});
+    const suggest = spyOn(suggestRun, "runSuggest").mockResolvedValue({ fresh: [], retired: [], warnings: [] });
+    try {
+        for (const ref of [original.id, copy.id]) {
+            await run("suggest", ref, "--rules", "terms", "--json");
+        }
+        const issues = warning.mock.calls
+            .map(([text]) => String(text))
+            .filter((s) => s.includes("duplicate") && s.includes("--without-items"));
+        expect(issues).toHaveLength(1);
+        expect(issues[0]).toContain(original.id);
+        const snapshot = readFileSync(store.path(original.id));
+        const args = ["--actor", "agent", "--since", first.entry!.at, "--json"];
+        await run("reopen", original.id, ...args, "--plan");
+        expect(SafeJSON.parse(String(printed.mock.calls.at(-1)![0])).targets).toHaveLength(2);
+        expect(readFileSync(store.path(original.id))).toEqual(snapshot);
+        await run("reopen", copy.id, ...args);
+        expect(store.read(copy.id)?.seats).toBeDefined();
+        await run("reopen", original.id, ...args);
+        const reopened = new MeetingStore(store.storage).read(original.id)!;
+        expect(reopened.title).toBe("Human title");
+        expect(reopened.seats).toBeUndefined();
+        expect(reopened.items).toEqual(original.items);
+        await run("reopen", original.id, ...args);
+        expect(SafeJSON.parse(String(printed.mock.calls.at(-1)![0])).targets).toEqual([]);
+        // The entire selection is checked before the newest token can be spent.
+        const selection = await apply({ kind: "set", seats: { room: ["Avery"], remote: [] } });
+        await apply({ kind: "reject", items: ["i1"] });
+        await log.apply({
+            meeting: original.id,
+            actor: { kind: "cli" },
+            action: { kind: "set", seats: { room: ["Birch"], remote: [] } },
+        });
+        const later = store.read(original.id)!;
+        expect(() => journal.planAgentReverts(later, log.read(original.id), new Date(selection.entry!.at))).toThrow(
+            "changed again"
+        );
+        expect(store.read(original.id)?.items[0]?.status).toBe("rejected");
+        expect(store.read(original.id)?.seats?.room).toEqual(["Birch"]);
+    } finally {
+        for (const spy of [warning, caller, connection, printed, suggest]) {
+            spy.mockRestore();
+        }
+        client.close();
+    }
+});
+
 test("a later recording's old id after a join points a command and the service at the joined record", async () => {
     const store = new MeetingStore();
     const later = "2026-11-01_10-11-later-fixture";
