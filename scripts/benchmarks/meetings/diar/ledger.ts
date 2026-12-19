@@ -92,7 +92,7 @@ export function assembleLedger(rows: readonly LineTruth[], builtAt: string): Omi
     return { version: 1, builtAt, lines, conflicts };
 }
 
-function canonicalNames(storeRoot: string): (name: string) => string {
+export function canonicalNames(storeRoot: string): (name: string) => string {
     const file = join(storeRoot, PEOPLE_FILE);
     const merges = existsSync(file) ? parsePeopleBook(readFileSync(file, "utf8"), file).data.merges : [];
     return (name) => {
