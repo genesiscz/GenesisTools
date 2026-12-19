@@ -1,5 +1,6 @@
 import type { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { AttributionMode } from "../engine/evidence/attribution";
+import type { GroupBand } from "../engine/identity/GroupNaming";
 import type { LearningSupport } from "../engine/learning/profile-view";
 import type { MeetingSound, Seat } from "../sound";
 
@@ -25,6 +26,8 @@ export interface LineLabel {
     seat: Seat;
     person?: string;
     score?: number;
+    /** Group naming: how the owner reads `score` (`sure` from 80 %, else `check`); the number stays as it is. */
+    band?: GroupBand;
     reviewOnly?: boolean;
     /** Distance below the voice match threshold for the closest enrolled seat-mate. */
     margin?: number;

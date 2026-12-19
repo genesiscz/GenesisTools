@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { nameGroupLines, nameGroups, poolVoice } from "./GroupNaming";
+import { groupBand, groupNaming, nameGroupLines, nameGroups, nameGroupsWith, poolVoice } from "./GroupNaming";
 
 const DIMENSION = 64;
 
@@ -121,21 +121,35 @@ describe("nameGroups", () => {
         ]);
     });
 
-    test("leaves a group far from everyone unknown, and a person without prints unnamed", () => {
+    test("leaves a group far from everyone unknown, unless one attendee without prints is left for it", () => {
         const { heard, alice, bob, stranger, cohort, candidates } = room();
-        const names = nameGroups({
-            groups: [
-                { group: "s1", vector: heard(alice), seconds: 100 },
-                { group: "s2", vector: stranger, seconds: 100 },
-            ],
-            candidates: [...candidates, { person: "Carol Example", prints: [] }],
-            cohort,
-        });
+        const groups = [
+            { group: "s1", vector: heard(alice), seconds: 100 },
+            { group: "s2", vector: stranger, seconds: 100 },
+        ];
+        const names = nameGroups({ groups, candidates, cohort });
 
         expect(names[0]).toMatchObject({ person: "Alice Example", outcome: "named" });
         expect(names[1]!.outcome).toBe("unknown");
         expect(names[1]!.person).toBeUndefined();
         expect(names[1]!.confidence).toBeLessThan(0.5);
+        // Carol attended without a print: the one substantial group nobody took is her guess, never her name.
+        const withCarol = nameGroups({
+            groups,
+            candidates: [...candidates, { person: "Carol Example", prints: [] }],
+            cohort,
+        });
+        expect(withCarol[0]).toEqual(names[0]!);
+        expect(withCarol[1]).toEqual({
+            group: "s2",
+            person: "Carol Example",
+            cosine: 0,
+            normalised: 0,
+            lead: 0,
+            confidence: groupNaming.eliminationConfidence,
+            outcome: "guess",
+            basis: "elimination",
+        });
 
         // Without a cohort the fixed measure of two different people stands in, with the same outcomes.
         const bare = nameGroups({
@@ -154,6 +168,69 @@ describe("nameGroups", () => {
             { group: "s1", cosine: 0, normalised: 0, lead: 0, confidence: 0, outcome: "unknown" },
         ]);
     });
+});
+
+describe("attendees without prints", () => {
+    const carol = { person: "Carol Example", prints: [] };
+    const dan = { person: "Dan Example", prints: [] };
+
+    test("a spare group that would join a printed person is kept free, and is the guess for the one left", () => {
+        const { heard, alice, bob, stranger, cohort, candidates } = room();
+        // Carol's voice leans to Alice's so much that the whole match alone would give Alice this group too.
+        const carolish = alice.map((value, i) => 0.8 * value + 0.8 * stranger[i]!);
+        const groups = [
+            { group: "s1", vector: heard(alice, 0.1), seconds: 300 },
+            { group: "s2", vector: heard(bob, 0.1), seconds: 200 },
+            { group: "s3", vector: carolish, seconds: 120 },
+        ];
+        const closed = nameGroupsWith(
+            { groups, candidates: [...candidates, carol], cohort },
+            { ...groupNaming, substantialSeconds: 1e9 }
+        );
+        expect(closed.map((name) => [name.person, name.outcome])).toEqual([
+            ["Alice Example", "named"],
+            ["Bob Example", "named"],
+            ["Alice Example", "named"],
+        ]);
+
+        const names = nameGroups({ groups, candidates: [...candidates, carol], cohort });
+        expect(names.slice(0, 2)).toEqual(closed.slice(0, 2));
+        expect(names[2]).toMatchObject({ person: "Carol Example", outcome: "guess", basis: "elimination" });
+
+        // Two attendees without prints: two substantial groups keep no name, and nobody is guessed by elimination.
+        const two = nameGroups({ groups, candidates: [...candidates, carol, dan], cohort });
+        expect(two.filter((name) => name.outcome === "named")).toHaveLength(1);
+        expect(two.map((name) => name.basis)).toEqual([undefined, undefined, undefined]);
+        expect(two[2]).toMatchObject({ person: "Alice Example", outcome: "guess" });
+    });
+
+    test("a fragment under the substantial bar neither keeps the place nor blocks the guess", () => {
+        const { heard, alice, bob, stranger, cohort, candidates } = room();
+        const names = nameGroups({
+            groups: [
+                { group: "s1", vector: heard(alice), seconds: 300 },
+                { group: "s2", vector: heard(bob), seconds: 200 },
+                { group: "s3", vector: stranger.map((value) => -value), seconds: 20 },
+                { group: "s4", vector: stranger, seconds: 120 },
+            ],
+            candidates: [...candidates, carol],
+            cohort,
+        });
+
+        expect(names.map((name) => [name.person, name.outcome, name.basis])).toEqual([
+            ["Alice Example", "named", undefined],
+            ["Bob Example", "named", undefined],
+            [undefined, "unknown", undefined],
+            ["Carol Example", "guess", "elimination"],
+        ]);
+    });
+});
+
+test("groupBand: sure from 80 %, check below, and always check for a guess without a same-track match", () => {
+    expect(groupBand({ confidence: 0.8 })).toBe("sure");
+    expect(groupBand({ confidence: 0.79 })).toBe("check");
+    expect(groupBand({ confidence: 0.95, basis: "elimination" })).toBe("check");
+    expect(groupBand({ confidence: 0.95, basis: "any-seat" })).toBe("check");
 });
 
 describe("nameGroupLines", () => {

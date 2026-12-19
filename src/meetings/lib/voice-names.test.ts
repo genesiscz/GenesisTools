@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import * as hostStats from "@genesiscz/utils/macos/host-stats";
-import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { DEFAULT_APPLY_ABOVE, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import * as voice from "@genesiscz/utils/meetings/voice";
@@ -1843,4 +1843,41 @@ test("group naming gives a line the name of its voice group and keeps a dissenti
         [undefined, "below-gate"],
         [undefined, "below-gate"],
     ]);
+});
+
+test("group naming: room prints name a group, call prints only guess, and the attendee without prints is guessed by elimination", () => {
+    // Alice has a print of the room microphone, Bob only one of the call, Carol none.
+    const store = storeOf({ "Alice Example": [[1, 0]] });
+    store.people["Bob Example"] = {
+        samples: [{ ...basePrint, seat: "call", track: "source-call", embedding: [0, 1] }],
+    };
+    const stay = (person: string) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 1000 });
+    const lines = [
+        line([1, 0.02], { index: 0, group: "s1", fromSec: 0, toSec: 40 }),
+        line([0.99, 0.05], { index: 1, group: "s1", fromSec: 40, toSec: 80 }),
+        line([0.02, 1], { index: 2, group: "s2", fromSec: 100, toSec: 170 }),
+        line([-1, 0.03], { index: 3, group: "s3", fromSec: 200, toSec: 270 }),
+    ];
+    const input = {
+        ...settings,
+        store,
+        lines,
+        attended: [stay("Alice Example"), stay("Bob Example"), stay("Carol Example")],
+        naming: "group" as const,
+    };
+    const labels = nameByVoice(input);
+
+    expect(labels.map((label) => [label.person, label.reason, label.reviewOnly, label.band])).toEqual([
+        ["Alice Example", "named", undefined, "sure"],
+        ["Alice Example", "named", undefined, "sure"],
+        ["Bob Example", "named", true, "check"],
+        ["Carol Example", "exclusion", true, "check"],
+    ]);
+    // The number stays beside the band; a guess by elimination stays under the apply threshold, like the exclusion.
+    expect(labels[0]!.score).toBeGreaterThan(0.8);
+    expect(labels[3]!.score).toBeLessThan(DEFAULT_APPLY_ABOVE);
+    // Without the exclusion setting, nobody is guessed by elimination.
+    const off = nameByVoice({ ...input, exclusion: undefined });
+    expect([off[3]!.person, off[3]!.reason]).toEqual([undefined, "below-gate"]);
+    expect(off.slice(0, 3)).toEqual(labels.slice(0, 3));
 });

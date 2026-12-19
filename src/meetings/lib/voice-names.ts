@@ -10,7 +10,14 @@ import { addVector, dot, unit } from "./engine/embedding/vectors";
 export { addVector, dot, meanVoice, unit } from "./engine/embedding/vectors";
 
 import { type AttributionMode, hasMeasuredLead } from "./engine/evidence/attribution";
-import { type GroupCandidate, nameGroupLines, nameGroups, poolVoice } from "./engine/identity/GroupNaming";
+import {
+    type GroupCandidate,
+    type GroupName,
+    groupBand,
+    nameGroupLines,
+    nameGroups,
+    poolVoice,
+} from "./engine/identity/GroupNaming";
 import type { Seat, TrackKind } from "./sound";
 import type { LabelContext, LineLabel } from "./speaker-labels/types";
 
@@ -95,6 +102,25 @@ function audioKey(voice: ReadyVoice): string {
 
 function profileKey(person: string, sample: VoiceVector): string {
     return [person, sample.seat, sample.track, sample.model, sample.vector.length].join("\0");
+}
+
+/** A person's profiles in the vector space of `sample` (its model and length): its own seat and track, or every seat. */
+function profilesOf(input: {
+    profiles: ReadonlyMap<string, Profile>;
+    person: string;
+    sample: VoiceVector;
+    anySeat: boolean;
+}): Profile[] {
+    const { profiles, person, sample } = input;
+    if (!input.anySeat) {
+        const own = profiles.get(profileKey(person, sample));
+        return own ? [own] : [];
+    }
+
+    return [...profiles].flatMap(([key, profile]) => {
+        const [owner, , , model, length] = key.split("\0");
+        return owner === person && model === sample.model && length === String(sample.vector.length) ? [profile] : [];
+    });
 }
 
 /** Only this meeting's windows can overlap the target. The other prints contribute to a reusable sum. */
@@ -294,8 +320,9 @@ function ownWindow(input: {
 
 /**
  * Names whole voice groups, then their lines. The pooled speech of a group is compared with the saved prints of the
- * people at its seat; a line takes the name and the confidence of its group. A guess (a group without a clear lead, or
- * a line whose own vector prefers another person) is shown for review and never applied by itself. A line without a
+ * people at its seat and track; a line takes the name, the confidence and the band of its group. A guess (a group
+ * without a clear lead, a line whose own vector prefers another person, a match only with prints from another seat, or
+ * the one attendee without prints by elimination) is shown for review and never applied by itself. A line without a
  * group keeps the label of the per-line pass.
  */
 function nameByVoiceGroup(options: NamingInputs, alone: LineLabel[]): LineLabel[] {
@@ -348,20 +375,41 @@ function nameByVoiceGroup(options: NamingInputs, alone: LineLabel[]): LineLabel[
                 members.some((member) => stay.fromSec < member.toSec && stay.toSec > member.fromSec)
         );
         // A print cut from a grouped line of this meeting would compare the group with itself.
-        const candidates = [...new Set(present.map((stay) => stay.person))].map((person): GroupCandidate => {
-            const profile = profiles.get(profileKey(person, sample));
-            const outside = (profile?.windows ?? []).filter(
-                (window) => !members.some((member) => window.fromSec < member.toSec && window.toSec > member.fromSec)
+        const candidatesOf = (anySeat: boolean) =>
+            [...new Set(present.map((stay) => stay.person))].map(
+                (person): GroupCandidate => ({
+                    person,
+                    prints: profilesOf({ profiles, person, sample, anySeat }).flatMap((profile) => [
+                        ...profile.external,
+                        ...profile.windows
+                            .filter(
+                                (window) =>
+                                    !members.some(
+                                        (member) => window.fromSec < member.toSec && window.toSec > member.fromSec
+                                    )
+                            )
+                            .map((window) => window.vector),
+                    ]),
+                })
             );
-            return { person, prints: [...(profile?.external ?? []), ...outside.map((window) => window.vector)] };
-        });
+        const candidates = candidatesOf(false);
         const voices = [...groups].flatMap(([group, own]) => {
             const pooled = poolVoice(
                 own.map((member) => ({ vector: member.vector, seconds: member.toSec - member.fromSec }))
             );
             return pooled ? [{ group, ...pooled }] : [];
         });
-        const names = nameGroups({ groups: voices, candidates, cohort: options.cohort ?? [] });
+        const cohort = options.cohort ?? [];
+        const sameTrack = nameGroups({ groups: voices, candidates, cohort });
+        // Prints of the same people from any seat may support a guess for a group the same-track prints do not name.
+        const anySeat = nameGroups({ groups: voices, candidates: candidatesOf(true), cohort });
+        const names = sameTrack.map((name, i): GroupName => {
+            const wide = anySeat[i]!;
+            return name.outcome === "named" || !wide.person || wide.outcome === "unknown" || wide.person === name.person
+                ? name
+                : { ...wide, outcome: "guess", basis: wide.basis ?? "any-seat" };
+        });
+        const byGroup = new Map(names.map((name) => [name.group, name]));
         const lines = nameGroupLines({
             names,
             candidates,
@@ -377,19 +425,38 @@ function nameByVoiceGroup(options: NamingInputs, alone: LineLabel[]): LineLabel[
             if (person && line.eligible && !line.eligible.some((name) => sameName(name, person))) {
                 continue;
             }
-            const base = { labeler: "voice" as const, index: line.index, seat: line.seat, score: named.confidence };
+            const group = byGroup.get(named.group)!;
+            const base = {
+                labeler: "voice" as const,
+                index: line.index,
+                seat: line.seat,
+                score: named.confidence,
+                band: groupBand(group),
+            };
             const next = named.dissent ? { next: { person: named.dissent.person, score: named.dissent.lead } } : {};
+            // The only attendee without prints, for the only group nobody took: the exclusion of the per-line pass,
+            // with its setting and its score under the apply threshold.
+            const exclusion = group.basis === "elimination" ? options.exclusion : undefined;
+            const applyAbove = options.applyAbove ?? DEFAULT_APPLY_ABOVE;
             labels.set(
                 line.index,
-                !person || named.outcome === "unknown"
+                !person || named.outcome === "unknown" || (group.basis === "elimination" && !exclusion)
                     ? { ...base, reason: "below-gate" }
-                    : {
-                          ...base,
-                          ...next,
-                          person,
-                          reason: "named",
-                          ...(named.outcome === "guess" ? { reviewOnly: true } : {}),
-                      }
+                    : exclusion
+                      ? {
+                            ...base,
+                            person,
+                            reason: "exclusion",
+                            reviewOnly: true,
+                            score: Math.min(named.confidence, exclusion.maxConfidence, Math.max(0, applyAbove - 0.01)),
+                        }
+                      : {
+                            ...base,
+                            ...next,
+                            person,
+                            reason: "named",
+                            ...(named.outcome === "guess" ? { reviewOnly: true } : {}),
+                        }
             );
         }
     }

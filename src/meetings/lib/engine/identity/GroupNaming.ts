@@ -5,7 +5,10 @@ export interface GroupVoice {
     readonly seconds: number;
 }
 
-/** A person who attended at the group's seat, with the saved prints of that seat and track. */
+/**
+ * A person who attended at the group's seat, with the saved prints of that seat and track. An empty `prints` list is a
+ * person without a usable print: they can speak a group nobody else can name.
+ */
 export interface GroupCandidate {
     readonly person: string;
     readonly prints: ReadonlyArray<readonly number[]>;
@@ -21,6 +24,26 @@ export interface GroupName {
     /** 0 to 1, shown to the owner as a percentage. */
     readonly confidence: number;
     readonly outcome: "named" | "guess" | "unknown";
+    /**
+     * Why a guess names `person` without a match against prints of the group's own seat and track: `elimination` is
+     * the only attendee without prints, given the only substantial group that no printed person took; `any-seat`
+     * matched only with the person's prints from another seat (the engine path sets it). Absent: that match.
+     */
+    readonly basis?: "elimination" | "any-seat";
+}
+
+/** How the owner reads a group's confidence: only the top band held on the public test, so the rest is one band. */
+export type GroupBand = "sure" | "check";
+
+/** From this confidence a group is `sure`. On the AMI report set 89 to 100 % of these groups were right. */
+export const SURE_CONFIDENCE = 0.8;
+
+/**
+ * The band shown beside the number. A guess with a `basis` has no same-track match behind it (P6 measured guesses from
+ * prints of any seat 69 % right on the owner's lines), so it is always `check`.
+ */
+export function groupBand(name: Pick<GroupName, "confidence" | "basis">): GroupBand {
+    return name.basis === undefined && name.confidence >= SURE_CONFIDENCE ? "sure" : "check";
 }
 
 /**
@@ -44,6 +67,17 @@ export interface GroupNamingRule {
     readonly nameFloor: number;
     /** The lead over the next person that lets a spare group join its best person. */
     readonly clearLead: number;
+    /**
+     * A group with this much speech can be the voice of an attendee without prints. While m attendees have none, at
+     * least m such groups keep no applied name: the weakest names become guesses. A smaller group is a fragment that
+     * must not hold the place of a missing person (`naming.ts tune-strangers`).
+     */
+    readonly substantialSeconds: number;
+    /**
+     * The confidence of a guess by elimination: the share of such guesses that were right on the AMI tuning meetings
+     * with one person held back (75 of 82 groups, `naming.ts tune-strangers`). The voice fit does not apply to it.
+     */
+    readonly eliminationConfidence: number;
     /** A group with less speech than this is never named, only guessed: its vector is one short sound. */
     readonly minSeconds: number;
     /** A group with this much speech has full weight in the whole match. */
@@ -65,6 +99,8 @@ export const groupNaming: GroupNamingRule = Object.freeze({
     floor: 2,
     nameFloor: 5,
     clearLead: 2,
+    substantialSeconds: 60,
+    eliminationConfidence: 0.9,
     minSeconds: 8,
     reliableSeconds: 30,
     dissentLead: 0.05,
@@ -237,7 +273,9 @@ interface Measured {
  * Names whole voice groups. Each group is compared with every person who attended, the score is standardised against
  * the cohort (adaptive s-norm), groups and people are matched as a whole with one group per person first, and a spare
  * group joins its best person when that person leads clearly. A group that resembles a person less than the rule needs
- * for a name is a guess, and a group far from everyone stays unknown.
+ * for a name is a guess, and a group far from everyone stays unknown. While attendees without prints are present, one
+ * substantial group per such attendee keeps no applied name, and with exactly one such attendee and one such group
+ * left, the group is that attendee's guess by elimination.
  */
 export function nameGroupsWith(
     input: {
@@ -312,7 +350,9 @@ export function nameGroupsWith(
         }
     });
 
-    return measured.map((group, index): GroupName => {
+    // Attendees without a usable print: each one may speak a group that no printed person can take.
+    const strangers = input.candidates.filter((candidate) => !enrolled.some((one) => one.person === candidate.person));
+    const names = measured.map((group, index): GroupName => {
         if (!group) {
             return unknown(input.groups[index]!.group);
         }
@@ -345,6 +385,39 @@ export function nameGroupsWith(
         const clear = assigned === undefined ? lead >= rule.clearLead : assigned === group.best;
         return { ...base, person: name, outcome: enough && clear ? "named" : "guess" };
     });
+    if (!strangers.length) {
+        return names;
+    }
+
+    // Keep one substantial group without an applied name for each attendee without prints: the weakest names yield.
+    const substantial = input.groups.flatMap((group, index) =>
+        group.seconds >= rule.substantialSeconds ? [index] : []
+    );
+    const open = substantial.filter((index) => names[index]!.outcome !== "named");
+    const weakest = substantial
+        .filter((index) => names[index]!.outcome === "named")
+        .sort((a, b) => names[a]!.confidence - names[b]!.confidence || names[a]!.normalised - names[b]!.normalised);
+    for (const index of weakest.slice(0, Math.max(0, strangers.length - open.length))) {
+        names[index] = { ...names[index]!, outcome: "guess" };
+        open.push(index);
+    }
+
+    // One attendee without prints and one substantial group left: the group is that person's, as a guess.
+    if (strangers.length === 1 && open.length === 1) {
+        const index = open[0]!;
+        names[index] = {
+            group: names[index]!.group,
+            person: strangers[0]!.person,
+            cosine: 0,
+            normalised: 0,
+            lead: 0,
+            confidence: rule.eliminationConfidence,
+            outcome: "guess",
+            basis: "elimination",
+        };
+    }
+
+    return names;
 }
 
 export function nameGroups(input: {
