@@ -1,3 +1,4 @@
+import { foldText } from "@genesiscz/utils/meetings/people-directory";
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { heardLineAt } from "@genesiscz/utils/transcribe/apply";
 import type { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
@@ -199,6 +200,57 @@ export function recordPeople(record: MeetingRecord): string[] {
             ),
         ]),
     ];
+}
+
+type TypedChoice = { answer: string; comment?: string; candidates?: string[] };
+
+/** A relayed answer is allowed to be a sentence. Only a choice or explicit spelling
+ * can replace a term. Names outside the current meeting cannot win a shorthand match. */
+export function typedChoice(
+    record: MeetingRecord,
+    question: Extract<MeetingItem, { kind: "question" }>,
+    answer: string
+): TypedChoice {
+    const value = answer.trim();
+    if (!value || question.choices.includes(value)) {
+        return { answer: value };
+    }
+    const comment = (candidates: string[]): TypedChoice => ({
+        answer: "",
+        comment: value,
+        ...(candidates.length ? { candidates } : {}),
+    });
+    if (question.about === "term") {
+        const key = (word: string) =>
+            foldText(word)
+                .replace(/[.!?…,;:]+$/u, "")
+                .trim();
+        const normalized = key(value);
+        const choices = normalized ? [...new Set(question.choices.filter((word) => key(word) === normalized))] : [];
+        return choices.length === 1 ? { answer: choices[0]! } : comment(choices);
+    }
+    if (question.about !== "speaker" || !/^[\p{L}\p{M}][\p{L}\p{M}'’-]+[.!?]?$/u.test(value)) {
+        return { answer: value };
+    }
+    const wanted = personKey(value);
+    if (!wanted || SELF_WORDS.has(wanted) || ANSWER_GLUE.has(wanted)) {
+        return { answer: value };
+    }
+    const people = new Map<string, string>();
+    for (const name of [
+        ...question.choices,
+        ...recordPeople(record).filter((n) => personPresent(record, n, question.fromSec)),
+    ]) {
+        const tokens = nameTokens(name);
+        if (tokens[0] === wanted || tokens.at(-1) === wanted) {
+            const key = personKey(name);
+            if (!people.has(key)) {
+                people.set(key, name);
+            }
+        }
+    }
+    const matches = [...people.values()];
+    return matches.length > 1 ? comment(matches) : { answer: matches[0] ?? value };
 }
 
 export interface VoiceSegment {

@@ -3848,6 +3848,98 @@ describe("listen answers without a service", () => {
             process.exitCode = 0;
         }
     });
+    test("typed choices, spelling intent and short names keep ambiguous comments out of the transcript", async () => {
+        const store = new MeetingStore();
+        const at = "2026-11-02T14:00:00.000Z";
+        const people = ["Erin Lake", "Casey West", "Casey Reed"];
+        const base = { status: "suggested" as const, rules: [], suggestedAt: at };
+        const questions = [["Café."], ["Café."], people, people, ["Rose", "Rosé"]];
+        const meeting = await store.create(
+            {
+                title: "Typed answers",
+                createdBy: "new",
+                start: at,
+                participants: people.map((name) => ({ name, from: ["user"] })),
+                items: [
+                    { ...base, id: "i1", kind: "term", heard: "cave", proposed: "Café.", atSec: 0 },
+                    ...questions.map((choices, i) => ({
+                        ...base,
+                        kind: "question" as const,
+                        id: "i" + (i + 2),
+                        question: "Choose the answer",
+                        about: (i === 2 || i === 3 ? "speaker" : "term") as "speaker" | "term",
+                        choices,
+                        decides: i === 0 ? ["i1"] : [],
+                        fromSec: i * 5,
+                        toSec: i * 5 + 4,
+                        ...(i < 2 ? { heard: "cave" } : {}),
+                    })),
+                ],
+            },
+            { command: "test", change: "fixture" }
+        );
+        const printed = spyOn(out, "result").mockImplementation(() => {});
+        const run = async (item: string, text: string, ...extra: string[]) => {
+            process.exitCode = 0;
+            const program = new Command().exitOverride();
+            await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "listen" });
+            await program.parseAsync(["listen", meeting.id, "--item", item, "--answer", text, ...extra, "--json"], {
+                from: "user",
+            });
+            return store.read(meeting.id)!.items;
+        };
+        try {
+            const comments = await run("Q1", "yes its cafe");
+            expect(comments[0]).toMatchObject({ status: "suggested", proposed: "Café." });
+            expect(comments[1]).toMatchObject({ comment: "yes its cafe", status: "suggested" });
+            expect((await run("Q1", "cafe"))[0]).toMatchObject({ status: "confirmed", proposed: "Café." });
+            expect((await run("Q2", "Café Noir", "--spelling"))[2]).toMatchObject({
+                answer: "Café Noir",
+                status: "confirmed",
+            });
+            expect((await run("Q3", "Erín"))[3]).toMatchObject({ answer: people[0], status: "confirmed" });
+            expect((await run("Q4", "Casey"))[4]).toMatchObject({ comment: "Casey", status: "suggested" });
+            expect(SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]))).toMatchObject({
+                candidates: people.slice(1),
+            });
+            expect((await run("Q4", "reed"))[4]).toMatchObject({ answer: people[2], status: "confirmed" });
+            expect((await run("Q5", "rose."))[5]).toMatchObject({ comment: "rose.", status: "suggested" });
+            const journal = await import("./decision-journal");
+            const relay = await import("../commands/relayed");
+            const actor = spyOn(journal, "callerActor").mockReturnValue({
+                kind: "agent",
+                harness: "fixture",
+                session: null,
+            });
+            const confirm = spyOn(relay, "tryConfirmRelayed").mockResolvedValue({
+                relayed: {
+                    adopted: [],
+                    left: [],
+                    skipped: [],
+                    request: "pending",
+                    instructions: { severity: "info", stop: true, text: "A confirmation is pending." },
+                },
+            });
+            try {
+                expect((await run("Q5", "Rose"))[5]).toMatchObject({ answer: "Rose" });
+                expect(confirm).toHaveBeenCalledTimes(1);
+                expect(process.exitCode).toBe(0);
+                expect(SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]))).toMatchObject({
+                    token: expect.any(String),
+                    relayed: { request: "pending", adopted: [] },
+                    agentInstructions: { severity: "info", stop: false },
+                });
+            } finally {
+                confirm.mockRestore();
+                actor.mockRestore();
+            }
+            await run("Q29", "missing");
+            expect(process.exitCode).toBe(1);
+        } finally {
+            printed.mockRestore();
+            process.exitCode = 0;
+        }
+    });
     test("a comment that leaves a word question open reports no fixed places", async () => {
         const store = new MeetingStore();
         const at = "2026-11-02T14:00:00.000Z";
