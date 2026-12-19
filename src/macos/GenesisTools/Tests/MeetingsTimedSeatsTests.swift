@@ -1,4 +1,5 @@
 import Foundation
+import GenesisKit
 import XCTest
 @testable import GenesisToolsMeetings
 
@@ -177,6 +178,17 @@ final class MeetingsTimedSeatsTests: XCTestCase {
         XCTAssertEqual(MeetingPeopleChip.detailsText(attendance: log, notes: [log, "Speaking indicator gap 10s to 20s"]),
                        log + "\n\nSpeaking indicator gap 10s to 20s")
         XCTAssertEqual(MeetingPeopleChip.detailsText(attendance: nil, notes: []), "")
+    }
+
+    func testScreenPausesStayDistinctFromMissingTranscripts() throws {
+        let data = Data(#"{"active":true,"seconds":180,"summary":"Screen capture was paused by an agent."}"#.utf8)
+        let pause = try JSONDecoder().decode(MeetingScreenPause.self, from: data)
+        XCTAssertEqual(pause.title, "Screen paused · 03:00")
+        XCTAssertTrue(pause.summary.contains("agent"))
+        let gap = MeetingScreenPause(active: false, seconds: 4260, summary: "Unknown source")
+        XCTAssertEqual(gap.title, "Screen gap · 1:11:00")
+        XCTAssertEqual(LiveRecordingCommand.pause.parameters["requestedBy"] as? String, "window")
+        XCTAssertTrue(LiveRecordingCommand.resume.parameters.isEmpty)
     }
 
     /// U4: the pill names what is missing and its tooltip says what was kept.
