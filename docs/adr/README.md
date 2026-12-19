@@ -115,3 +115,11 @@ Benchmark `scripts/benchmarks/meetings/speaker-precision.ts`.
 | --- | --- | --- | --- | --- |
 | 0051 | [Share device pairing, publication kinds and transports across tools](0051-pairing-and-publishing-layer.md) | Accepted | 2026-11-26 | Pairing and publishing build spec |
 | 0052 | [Watch classified ads in a new tool with typed source chains and a completeness-gated event history](0052-bazar-source-chains-and-event-history.md) | Accepted | 2026-12-01 | PS5 Pro monitor arena |
+
+## Live computer use
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0072 | [Keep one native process per live application](0072-live-control.md) | Accepted | 2026-12-19 |
+| 0073 | [Separate model selection from native delivery](0073-live-decisions.md) | Accepted | 2026-12-19 |
+| 0074 | [Generate actions from window observations](0074-live-vision.md) | Accepted | 2026-12-19 |
