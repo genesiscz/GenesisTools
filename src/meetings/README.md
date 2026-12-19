@@ -241,21 +241,17 @@ Run `bun scripts/benchmarks/meetings/regression.ts probe --out "$new_report"` fo
 overlap. The generated signal checks which samples a selector keeps. It cannot establish how well
 a recognizer identifies a person. A missing reference backend is reported as unavailable.
 
-The private probe runs four sampling controls and five [diarizers](lib/engine/diarization/registry.ts).
-`sherpa` uses the installed segmentation and CAM++ files. `sherpa-wespeaker` changes the clustering
-encoder to the local WeSpeaker ResNet34 LM asset. `constrained` checks exclusive CAM++ speech for
-possible joins while retaining the original time boundaries. `frame-aware` uses the native CAM++ turns
-and checks the same segmentation graph for concurrent speech before grouping. It needs the local
-ONNX Runtime binding already present in the shared package store. A missing binding is reported
-as unavailable. No model is downloaded. A frame warning only excludes audio from the exclusive
-sampler. It cannot change a speaker group or supply another identity vote. Compare `detectionChecks` for repeated outputs in reverse order.
+The private probe runs four sampling controls and every [diarizer](lib/engine/diarization/registry.ts) a
+mode can bind, except `captured`. Each uses the installed segmentation and CAM++ files and needs the local
+ONNX Runtime binding already present in the shared package store. A missing binding is reported as
+unavailable. No model is downloaded. Compare `detectionChecks` for repeated outputs in reverse order.
 A repeated failure is unavailable. The synthetic timing mask alone is unsuitable for ranking voices.
+The probe also checks that the delegated compute route gives the same turns as the native sherpa
+grouping it runs. No mode binds that grouping.
 
-The [windowed adapter](lib/engine/diarization/WindowedTurns.ts) anchors each 30-second core
-to the recording clock, with ten seconds of context on either side. It uses shared exclusive
-speech to align the anonymous groups of adjacent windows. Silence and uncertain matches cannot
-carry a group across the boundary. Keep this arm experimental. Changing the real audio context
-can still change the clustering even when moving digital silence has no effect.
+The benchmark-only diarizers `sherpa`, `sherpa-wespeaker`, `constrained`, `frame-aware` and `windowed`
+were removed after the global grouping beat them on the same tests
+([the decision](../../docs/adr/0074-meetings-global-grouping.md)).
 
 The [global diarizer](lib/engine/diarization/GlobalVoices.ts) (`global`) uses the segmentation grid of
 `recording` and groups every local voice of the recording at once. Each window names its voices anew.
@@ -280,7 +276,7 @@ sampling input with independent masks on that same physical clock. The detector 
 turns. Omit any previous `targetGroup`. This example uses only private engine APIs.
 
 ```ts
-const detector = substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" });
+const detector = substitute(modes.automatic, { operation: "diarize", adapter: "global" });
 const engine = new MeetingEngine(substitute(detector, { operation: "sample", adapter: "exclusive-turn" }));
 const route = await engine.detectRoute({ request: { pcm, models, timeoutMs: 45000, lines: [] } });
 const selection = engine.sampler.select(route.bind(input));
@@ -315,9 +311,6 @@ The normal finish path continues to run locally. See [the decision](../../docs/a
 
 A display change can pass a prior verified analysis and a subrange to the private preview.
 The subrange must match the original samples, recording, piece, track, channel, presentation and clock.
-For an independent comparison across disjoint windows, [RecordingAssignment](lib/engine/diarization/RecordingAssignment.ts)
-keeps competing voices apart and discards temporary vectors on disposal. A refusal to join a
-group is an abstention. Report the refusal reasons alongside any gain in continuity.
 
 ### Changing one engine implementation locally
 

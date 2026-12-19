@@ -10,7 +10,7 @@
  * each slow part runs in its own process (its runtime and peak memory are its own):
  *
  *   bun scripts/benchmarks/meetings/room-pairs.ts prepare --cache <dir> [--room-min 0.85]
- *   bun scripts/benchmarks/meetings/room-pairs.ts measure --cache <dir> --meeting <id> --part <embed|recording|constrained|windowed>
+ *   bun scripts/benchmarks/meetings/room-pairs.ts measure --cache <dir> --meeting <id> --part <embed|recording|global>
  *   bun scripts/benchmarks/meetings/room-pairs.ts score --cache <dir> --out <file.json> [--control <YYYY-MM-DD>]
  *
  * The cache holds anonymous people (P1, P2 per meeting), anonymous labels, sample spans and pairwise scores. It never
@@ -24,9 +24,8 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { diarizers } from "../../../src/meetings/lib/engine/diarization/registry";
 import { dot, unit } from "../../../src/meetings/lib/engine/embedding/vectors";
-import { encodings, weSpeakerFile } from "../../../src/meetings/lib/engine/embedding/WindowEncoding";
+import { encodings } from "../../../src/meetings/lib/engine/embedding/WindowEncoding";
 import { decodeTrack } from "../../../src/meetings/lib/engine/input/RecordingInputs";
-import { VerifiedPcm } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
 import { cluster, coverOf, pairwiseF1 } from "./diar/lines";
 import {
     type Excluded,
@@ -44,7 +43,7 @@ const RATE = 16000;
 const CUT_SAMPLES = 4 * RATE;
 const FIXED_CUTOFF = 0.5;
 const WINDOW_SAMPLES = 300 * RATE;
-const DIARIZER_PARTS = ["recording", "constrained", "windowed"] as const;
+const DIARIZER_PARTS = ["recording", "global"] as const;
 const PARTS = ["embed", ...DIARIZER_PARTS] as const;
 type Part = (typeof PARTS)[number];
 
@@ -162,47 +161,31 @@ async function embed(
 /** Per room line: the anonymous group covering more than half of it, and the seconds of detected speech in it. */
 async function measureDiarizer(prepared: Prepared, decoded: Decoded[], id: (typeof DIARIZER_PARTS)[number]) {
     const groups: Array<string | null> = prepared.lines.map(() => null);
-    const unread: number[] = [];
     const speechSec: number[] = prepared.lines.map(() => 0);
-    const runs: Array<{
-        piece: number;
-        kind: string;
-        turns: number;
-        groups: number;
-        reason?: string;
-        windows?: number;
-        failed?: Array<{ window: number; reason: string }>;
-    }> = [];
+    const runs: Array<{ piece: number; kind: string; turns: number; groups: number; reason?: string }> = [];
     for (const [pieceIndex, one] of decoded.entries()) {
         if (!one) {
             continue;
         }
-        const result = await detectPiece(
-            id,
-            one.pcm,
-            prepared.lines.filter((line) => line.piece === pieceIndex)
-        );
+
+        const result = await detectPiece(id, one.pcm);
         if (result.kind !== "ok") {
             runs.push({ piece: pieceIndex, kind: result.kind, turns: 0, groups: 0, reason: result.reason });
             continue;
         }
+
         runs.push({
             piece: pieceIndex,
             kind: result.kind,
             turns: result.turns.length,
             groups: new Set(result.turns.map((turn) => turn.group)).size,
-            ...(result.windows !== undefined ? { windows: result.windows, failed: result.failed } : {}),
         });
-        const refused = new Set(result.failed?.map((one) => one.window));
         const named = new Map<string, string>();
         for (const [index, line] of prepared.lines.entries()) {
             if (line.piece !== pieceIndex) {
                 continue;
             }
-            if (refused.has(windowOf(line))) {
-                unread.push(index);
-                continue;
-            }
+
             const { group: best, covered } = coverOf(
                 { from: line.fromSample, to: line.toSample },
                 result.turns.map((turn) => ({ from: turn.fromSample, to: turn.toSample, group: turn.group }))
@@ -216,69 +199,23 @@ async function measureDiarizer(prepared: Prepared, decoded: Decoded[], id: (type
             }
         }
     }
-    return { groups, speechSec, runs, unread };
+    return { groups, speechSec, runs };
 }
 
-/**
- * One diarizer over a decoded piece. The recording route takes the whole piece; the native routes (constrained,
- * windowed) refuse more than 300 s (`native-protocol.ts` sampleLimit), so they run on each 300 s window that holds a
- * room line, and a window's groups are its own: a group never links two windows.
- */
+/** One diarizer over a whole decoded piece: every bindable route groups the recording at once. */
 async function detectPiece(
     id: (typeof DIARIZER_PARTS)[number],
-    pcm: Decoded["pcm"],
-    lines: readonly RoomLine[]
+    pcm: Decoded["pcm"]
 ): Promise<
-    | {
-          kind: "ok";
-          turns: Array<{ fromSample: number; toSample: number; group: string }>;
-          windows?: number;
-          failed?: Array<{ window: number; reason: string }>;
-      }
+    | { kind: "ok"; turns: Array<{ fromSample: number; toSample: number; group: string }> }
     | { kind: "unavailable" | "cancelled"; reason: string }
 > {
-    const models = {
-        embedding: EMBEDDING_MODEL.file,
-        segmentation: SEGMENTATION_MODEL.file,
-        wespeaker: weSpeakerFile(),
-    };
+    const models = { embedding: EMBEDDING_MODEL.file, segmentation: SEGMENTATION_MODEL.file };
     // The native route's ceiling (SherpaDiarizer refuses a longer budget).
-    const timeoutMs = 300_000;
-    if (id === "recording") {
-        const result = await diarizers.create(id).detect({ pcm, models, lines: [], timeoutMs });
-        return "turns" in result
-            ? { kind: "ok", turns: [...result.turns] }
-            : { kind: result.kind === "cancelled" ? "cancelled" : "unavailable", reason: String(result.reason) };
-    }
-    const { fromSample: start, toSample: end } = pcm.address;
-    const windows = [...new Set(lines.map((line) => windowOf(line)))].sort((a, b) => a - b);
-    const turns: Array<{ fromSample: number; toSample: number; group: string }> = [];
-    const failed: Array<{ window: number; reason: string }> = [];
-    for (const window of windows) {
-        const from = Math.max(start, window * WINDOW_SAMPLES);
-        const to = Math.min(end, from + WINDOW_SAMPLES);
-        const { sourceRevision, pieceId, presentationId, track, channel, decodeOrigin, sampleRate, clockMapId } =
-            pcm.address;
-        const part = VerifiedPcm.create(pcm.copySamples({ fromSample: from, toSample: to }), {
-            sourceRevision,
-            pieceId,
-            presentationId,
-            track,
-            channel,
-            decodeOrigin,
-            sampleRate,
-            clockMapId,
-            fromSample: from,
-        });
-        const result = await diarizers.create(id).detect({ pcm: part, models, lines: [], timeoutMs });
-        if (!("turns" in result)) {
-            // One refused window leaves only its own lines unread; the method skips the pairs that touch them.
-            failed.push({ window, reason: String(result.reason) });
-            continue;
-        }
-        turns.push(...result.turns.map((turn) => ({ ...turn, group: `w${window}:${turn.group}` })));
-    }
-    return { kind: "ok", turns, windows: windows.length, failed };
+    const result = await diarizers.create(id).detect({ pcm, models, lines: [], timeoutMs: 300_000 });
+    return "turns" in result
+        ? { kind: "ok", turns: [...result.turns] }
+        : { kind: result.kind === "cancelled" ? "cancelled" : "unavailable", reason: String(result.reason) };
 }
 
 /** The 300 s window of a line's midpoint on its piece's clock. */

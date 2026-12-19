@@ -6,13 +6,12 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { packageStoreDir } from "@genesiscz/utils/package-store";
 import { z } from "zod";
 import type { VerifiedPcm } from "../signal/VerifiedPcm";
-import type { Detection, Diarizer, TurnModels, TurnRequest } from "./Diarizer";
+import type { Detection, Diarizer, TurnRequest } from "./Diarizer";
 import { globalLocalVoices, globalRule } from "./GlobalVoices";
 import { frameModelDigest, groupingMethod, linksWindows, sampleLimit, segments, settings } from "./native-protocol";
 import { recordingGrid } from "./RecordingTurns";
 import { recurrence } from "./RecurringVoices";
 import { capturedTurns, type TurnResult } from "./turns";
-import { windowGeometry } from "./WindowedTurns";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const receipt = z.object({
@@ -100,14 +99,6 @@ export class SherpaDiarizer implements Diarizer {
     readonly needsProjection = true;
     protected readonly grouping: z.infer<typeof groupingMethod> = "native";
 
-    protected embeddingFile(models: TurnModels): string | undefined {
-        return models.embedding;
-    }
-
-    protected acceptsEmbedding(_digest: string): boolean {
-        return true;
-    }
-
     async detect({ pcm, models, signal, timeoutMs, capture, bounds }: NativeRequest): Promise<Detection> {
         if (signal?.aborted) {
             return { kind: "cancelled", reason: "aborted" };
@@ -128,17 +119,10 @@ export class SherpaDiarizer implements Diarizer {
         let stage = "missing local models";
         try {
             const segmentation = modelPath(models.segmentation);
-            const requested = this.embeddingFile(models);
-            if (!requested) {
-                return { kind: "unavailable", reason: "missing local embedding model" };
-            }
-            const embedding = modelPath(requested);
+            const embedding = modelPath(models.embedding);
             const expectedEmbedding = sha256File(embedding);
-            if (!this.acceptsEmbedding(expectedEmbedding)) {
-                return { kind: "unavailable", reason: "incompatible embedding model" };
-            }
             const expectedSegmentation = sha256File(segmentation);
-            const frameCheck = this.grouping === "frame-aware" || linksWindows(this.grouping);
+            const frameCheck = linksWindows(this.grouping);
             const maxVoices = this.grouping === "global" ? bounds?.maxVoices : undefined;
             if (frameCheck && expectedSegmentation !== frameModelDigest) {
                 return { kind: "unavailable", reason: "incompatible frame model" };
@@ -256,7 +240,6 @@ export class SherpaDiarizer implements Diarizer {
                                   }
                                 : settings),
                             ...(frames ? { frameRuntime: frames.runtime } : {}),
-                            ...(this.grouping === "windowed" ? { windowGeometry, origin } : {}),
                         },
                     },
                     child,

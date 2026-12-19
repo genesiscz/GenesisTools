@@ -1,5 +1,4 @@
 import { importStorePackage } from "@genesiscz/utils/package-store";
-import { FrameOverlap } from "./FrameOverlap";
 
 interface Tensor {
     readonly dims: readonly number[];
@@ -39,11 +38,4 @@ export async function withFrameModel<T>(
     } finally {
         await session.release();
     }
-}
-
-export function runFrameModel(model: string, samples: Float32Array) {
-    return withFrameModel(model, async (infer, runtime) => ({
-        runtime,
-        warnings: await new FrameOverlap(infer).detect(samples),
-    }));
 }

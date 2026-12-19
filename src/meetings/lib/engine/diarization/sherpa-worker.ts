@@ -4,7 +4,6 @@ import { createSpeakerEmbedder } from "@genesiscz/utils/ai/local/runtimes/sherpa
 import { sha256File } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { acousticDigest, pcmDigest } from "../signal/VerifiedPcm";
-import { ConstrainedGrouping } from "./ConstrainedGrouping";
 import {
     boundNativeTail,
     frameModelDigest,
@@ -15,8 +14,6 @@ import {
     segments as segmentSchema,
     settings,
 } from "./native-protocol";
-
-import { WindowedTurns } from "./WindowedTurns";
 
 interface NativeModule {
     OfflineSpeakerDiarization: new (
@@ -132,60 +129,13 @@ if (parentPort && workerData?.guard === "meeting-turns") {
             throw new Error("Incompatible or changing runtime assets");
         }
 
-        let clipped = 0;
-        const detect = (audio: Float32Array) => {
-            const bounded = boundNativeTail(
-                segmentSchema.parse(diarizer.process(audio)),
-                audio.length,
-                segmentationDigest
-            );
-            clipped += bounded.clipped;
-            return bounded.bounded;
-        };
-        const segments =
-            grouping === "windowed"
-                ? new WindowedTurns()
-                      .detect(samples, origin, (block) => localTurns(detect(block)))
-                      .map((turn) => ({
-                          start: turn.fromSample / 16000,
-                          end: turn.toSample / 16000,
-                          speaker: Number(turn.group),
-                      }))
-                : detect(samples);
-        const turns = localTurns(segments);
-        const nativeDigest = acousticDigest(turns);
-        if (grouping === "constrained" && turns.length) {
-            const encoder = createSpeakerEmbedder({ modelFile: embedding, threads: 1 });
-            const grouped = new ConstrainedGrouping().regroup({
-                samples,
-                turns,
-                embed(audio) {
-                    const result = encoder.embed(audio);
-                    return "embedding" in result ? result.embedding : undefined;
-                },
-            });
-            if (grouped.length !== segments.length || sha256File(embedding) !== embeddingDigest) {
-                throw new Error("Invalid grouping input or output");
-            }
-            // The grouping implementation has no authority over timing or coverage.
-            for (const [i, segment] of segments.entries()) {
-                segment.speaker = Number(grouped[i]!.group);
-            }
-        }
-
-        const frames = grouping === "frame-aware" ? await readOverlapFrames() : undefined;
-        return { segments, frames, clipped, nativeDigest };
-        async function readOverlapFrames() {
-            if (segmentationDigest !== frameModelDigest) {
-                throw new Error("Unsupported segmentation model");
-            }
-            const { runFrameModel } = await import("./run-frame-model");
-            const observation = await runFrameModel(segmentation, samples);
-            if (sha256File(segmentation) !== segmentationDigest || pcmDigest(samples) !== digest) {
-                throw new Error("Frame inputs changed");
-            }
-            return observation;
-        }
+        const { bounded: segments, clipped } = boundNativeTail(
+            segmentSchema.parse(diarizer.process(samples)),
+            samples.length,
+            segmentationDigest
+        );
+        const nativeDigest = acousticDigest(localTurns(segments));
+        return { segments, frames: undefined, clipped, nativeDigest };
     }
 
     // Private parent/worker protocol. Never forward diagnostics, paths or PCM.

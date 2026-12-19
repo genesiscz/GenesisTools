@@ -512,13 +512,12 @@ async function main() {
         }
         case "probe": {
             const { compareAcoustics } = await import("./regression-probe");
-            const { DIARIZE_MODEL_DIR, EMBEDDING_MODEL, SEGMENTATION_MODEL } = await import(
+            const { EMBEDDING_MODEL, SEGMENTATION_MODEL } = await import(
                 "@genesiscz/utils/ai/local/runtimes/sherpa/models"
             );
             const report = await compareAcoustics({
                 embedding: EMBEDDING_MODEL.file,
                 segmentation: SEGMENTATION_MODEL.file,
-                wespeaker: join(DIARIZE_MODEL_DIR, "wespeaker_en_voxceleb_resnet34_LM.onnx"),
             });
             writeReceipt(need("out"), report);
             assert.ok(report.repeatable, "unstable acoustic control");

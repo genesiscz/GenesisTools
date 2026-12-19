@@ -24,7 +24,6 @@ import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { detectTurns, diarizers } from "../../../../src/meetings/lib/engine/diarization/registry";
-import { weSpeakerFile } from "../../../../src/meetings/lib/engine/embedding/WindowEncoding";
 import { decodeTrack } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
 import { benchRoot, corpusOf, hypothesisDir, setBenchRoot } from "./corpus";
 import { scoreDer } from "./der";
@@ -163,11 +162,7 @@ async function diarizeOne(): Promise<void> {
         0
     );
     const decoded = performance.now();
-    const models = {
-        embedding: EMBEDDING_MODEL.file,
-        segmentation: SEGMENTATION_MODEL.file,
-        wespeaker: weSpeakerFile(),
-    };
+    const models = { embedding: EMBEDDING_MODEL.file, segmentation: SEGMENTATION_MODEL.file };
     const applied = bounds() ?? item.bounds;
     const result = await detectTurns(id, { pcm, models, lines: [], bounds: applied, timeoutMs: TIMEOUT_MS });
     const detected = performance.now();

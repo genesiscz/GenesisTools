@@ -2,6 +2,7 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { probe } from "../../../src/meetings/lib/engine/comparison/compare";
 import { ProbeSession } from "../../../src/meetings/lib/engine/comparison/ProbeSession";
 import type { TurnModels } from "../../../src/meetings/lib/engine/diarization/Diarizer";
+import { SherpaDiarizer } from "../../../src/meetings/lib/engine/diarization/SherpaDiarizer";
 import { MeetingEngine } from "../../../src/meetings/lib/engine/MeetingEngine";
 import { modes, substitute } from "../../../src/meetings/lib/engine/modes";
 import { meetingParts } from "../../../src/meetings/lib/engine/modes/parts";
@@ -102,7 +103,9 @@ export async function compareAcoustics(models?: TurnModels) {
         contaminatedSamples: null,
         keptSamples: null,
     }));
-    const native = detection.find((row) => row.adapter === "sherpa")?.result;
+    // The delegated compute route runs the native grouping, which no mode binds any more: compare it directly.
+    const nativeRoute = new SherpaDiarizer();
+    const native = models ? await nativeRoute.detect({ pcm, models, timeoutMs: 30000 }) : undefined;
     let portable: "unavailable" | "matched" | "changed" = "unavailable";
     if (models && native?.runtime && "turns" in native) {
         const { nativeProfile, localCompute, turnsWorker } = await import("../../../src/meetings/lib/compute/local");
@@ -117,12 +120,7 @@ export async function compareAcoustics(models?: TurnModels) {
         const outcomes = [];
         for (const audio of [pcm, other]) {
             const input = { pcm: audio, models, lines: [], timeoutMs: 30000 };
-            const control =
-                audio === pcm
-                    ? native
-                    : await new MeetingEngine(
-                          substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" })
-                      ).diarizer.detect(input);
+            const control = audio === pcm ? native : await nativeRoute.detect(input);
             const adapter = new BoundDiarizer({ pcm: audio, compute, profile });
             const one = await adapter.detect(input);
             const two = await adapter.detect(input);
