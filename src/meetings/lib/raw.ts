@@ -59,8 +59,8 @@ export interface RawMeeting {
         label: string;
         labelOrigin?: string;
         text: string;
-        /** Calibrated microphone energy, falling back to the capture segments. Null when neither covers the line. */
-        channel: { micShare: number | null };
+        /** Physical energy on the calibrated microphone. Capture tags describe intervals, never measured volume. */
+        channel: { micShare: number | null; segmentMicShare?: number };
         energyMicShare?: number;
         rawEnergyMicShare?: number;
         acoustic?: EchoMetric;
@@ -106,6 +106,7 @@ export function rawMeeting(options: {
     meeting: SourceMeeting;
     evidence: MeetingEvidence | null;
     presence?: Presence[];
+    channelLayout?: string;
     energyMicShare?: (fromSec: number, toSec: number) => number | undefined;
     callSilent?: Array<{ fromSec: number; toSec: number }>;
     points: SummaryPoint[];
@@ -178,7 +179,7 @@ export function rawMeeting(options: {
             start: meeting.start,
             ...(meeting.end ? { end: meeting.end } : {}),
             ...(record.platform ? { platform: record.platform } : {}),
-            ...(record.evidence?.channels ? { channelLayout: record.evidence.channels.layout } : {}),
+            channelLayout: options.channelLayout ?? record.evidence?.channels?.layout,
             ...(options.callSilent ? { callSilent: options.callSilent } : {}),
             indicatorGaps: facts.gaps,
             labels: facts.labels,
@@ -229,7 +230,7 @@ export function rawMeeting(options: {
         }),
         lines: lines.map((line) => {
             const origin = originOf(line.label);
-            const micShare = line.energyMic ?? line.energyMicRaw ?? line.micShare;
+            const micShare = line.energyMicRaw ?? line.energyMic;
             return {
                 index: line.index,
                 ...(local.has(line.index) ? { localSpeechOutput: true as const } : {}),
@@ -241,7 +242,10 @@ export function rawMeeting(options: {
                 label: line.label,
                 ...(origin ? { labelOrigin: origin } : {}),
                 text: line.text,
-                channel: { micShare: micShare === undefined ? null : Math.round(micShare * 1000) / 1000 },
+                channel: {
+                    micShare: micShare === undefined ? null : Math.round(micShare * 1000) / 1000,
+                    ...(line.micShare !== undefined ? { segmentMicShare: line.micShare } : {}),
+                },
                 ...(line.energyMic !== undefined ? { energyMicShare: Math.round(line.energyMic * 1000) / 1000 } : {}),
                 ...(line.energyMicRaw !== undefined ? { rawEnergyMicShare: line.energyMicRaw } : {}),
                 ...(line.acoustic ? { acoustic: line.acoustic } : {}),

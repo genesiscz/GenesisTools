@@ -19,6 +19,11 @@ import { voiceEvidenceSchema } from "@genesiscz/utils/meetings/voice";
 
 const { log } = logger.scoped("meetings-energy");
 
+/** A channel reverses dominance after echo removal. Neither measurement alone settles identity. */
+export function echoChangesSide({ energyMicRaw, energyMic }: { energyMicRaw?: number; energyMic?: number }): boolean {
+    return energyMicRaw !== undefined && energyMic !== undefined && (energyMicRaw - 0.5) * (energyMic - 0.5) < 0;
+}
+
 export interface MicEnergy {
     /** The microphone channel's energy share per time range; undefined when the layout is unknown. */
     share?: AcousticShare;
