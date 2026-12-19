@@ -204,6 +204,19 @@ describe("attendees without prints", () => {
         expect(two[2]).toMatchObject({ person: "Alice Example", outcome: "guess" });
     });
 
+    test("the only group of a printed person keeps that person's guess, not a guess by elimination", () => {
+        const { heard, alice, cohort, candidates } = room();
+        // One voice in the room, and it is Alice's. Bob and Carol are present and silent.
+        const names = nameGroups({
+            groups: [{ group: "s1", vector: heard(alice, 0.1), seconds: 300 }],
+            candidates: [...candidates, carol],
+            cohort,
+        });
+
+        expect(names[0]).toMatchObject({ person: "Alice Example", outcome: "guess" });
+        expect(names[0]!.basis).toBeUndefined();
+    });
+
     test("a fragment under the substantial bar neither keeps the place nor blocks the guess", () => {
         const { heard, alice, bob, stranger, cohort, candidates } = room();
         const names = nameGroups({

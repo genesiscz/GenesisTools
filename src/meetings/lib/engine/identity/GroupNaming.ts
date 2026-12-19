@@ -275,7 +275,9 @@ interface Measured {
  * group joins its best person when that person leads clearly. A group that resembles a person less than the rule needs
  * for a name is a guess, and a group far from everyone stays unknown. While attendees without prints are present, one
  * substantial group per such attendee keeps no applied name, and with exactly one such attendee and one such group
- * left, the group is that attendee's guess by elimination.
+ * left, the group is that attendee's guess by elimination. The elimination needs a group that no printed person can
+ * claim: it resembles nobody, or every printed person already has another group. A group that resembles a printed
+ * person who has no other group keeps that person's guess.
  */
 export function nameGroupsWith(
     input: {
@@ -403,7 +405,11 @@ export function nameGroupsWith(
     }
 
     // One attendee without prints and one substantial group left: the group is that person's, as a guess.
-    if (strangers.length === 1 && open.length === 1) {
+    const holders = new Map([...matched].map(([column, person]) => [person, column]));
+    const unclaimed = (index: number) =>
+        names[index]!.outcome === "unknown" ||
+        enrolled.every((_, person) => holders.has(person) && holders.get(person) !== index);
+    if (strangers.length === 1 && open.length === 1 && unclaimed(open[0]!)) {
         const index = open[0]!;
         names[index] = {
             group: names[index]!.group,
