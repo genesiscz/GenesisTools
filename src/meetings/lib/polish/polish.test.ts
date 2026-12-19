@@ -454,6 +454,7 @@ describe("buildPolished", () => {
             "- 00:05 [Fake: Speaker 2] Dobře, díky.\n+ 00:05 Bob Example 80 %\n// answers Alice"
         );
         expect(markdown).toContain("| Bob Example | 1 | 0 | 1 |");
+        expect(markdown).not.toContain("shown as `[Name: NN %]`");
         expect(markdown).toContain("- 00:10 apí\n+ 00:10 API\n// a developer word 90 %");
         expect(markdown).toContain("**U1** `00:10`");
         expect(markdown).toContain("- b) něco jiného");
@@ -1175,6 +1176,53 @@ describe("authorless document", () => {
         }
     });
 
+    test("a proposed appointment has a source time but no invented acceptance, owner or date", () => {
+        const build = (texts: string[]) =>
+            buildAutomaticPolished({
+                ...input,
+                transcript: {
+                    ...input.transcript,
+                    entries: texts.map((text, i) => ({ text, speaker: "Speaker 1", startSec: 2 * i })),
+                },
+            });
+        const texts = [
+            "I will send you the link.",
+            "Let us meet on Friday at 13:30.",
+            "Dívejte, já dávám středu 21. 10. v 14:30.",
+            "Dobře. Já vám pošlu odkaz na tu žádost a pokud se rozhodnete, můžete si ji stáhnout.",
+        ];
+        const good = build(texts);
+        const actions = good.claims.filter((c) => c.kind === "action");
+        expect(actions.map((x) => x.quote)).toEqual([...texts.slice(0, 3), "Já vám pošlu odkaz na tu žádost"]);
+        expect(actions.every((c) => c.owner === null && c.due === null)).toBe(true);
+        expect(good.claims.some((c) => c.kind === "decision")).toBeFalse();
+        const section = good.markdown.split("## Action items")[1]!.split("## ")[0]!;
+        expect(section).toContain("Proposed meeting");
+        for (const n of [1, 2, 3, 4]) {
+            expect(section).toContain("#transcript-line-" + n);
+        }
+        expect(good.markdown).toContain("## Selected excerpts");
+        const message =
+            "Díky. Já vám pošlu link na tu nabídku a pokud se rozhodnete, že ji chcete, tak toho můžete využít. Pokud chcete doklad, napište.";
+        expect(
+            build([message])
+                .claims.filter((c) => c.kind === "action")
+                .map((c) => c.quote)
+        ).toEqual(["Já vám pošlu link na tu nabídku"]);
+        for (const other of [
+            "Let us meet on Friday at 33:30.",
+            "Let us meet on Friday at 13:30?",
+            "Let us meet on Friday at 13:30. Never mind.",
+            "Could we meet on Friday at 13:30?",
+            "Já dávám čtvrtek v 15:00, nebo v 18:00.",
+            "Já vám pošlu odkaz a pokud ne, zavolejte.",
+            "Já vám pošlu link jen pokud souhlasíte a pokud se rozhodnete, můžete si ho uložit.",
+            "Já vám pošlu link a pokud chcete, můžete ho využít. Nakonec ne.",
+            "Já vám pošlu odkaz a pokud se rozhodnete, můžete si ho stáhnout. Beru to zpět.",
+        ]) {
+            expect(build([other]).claims.some((c) => c.kind === "action")).toBeFalse();
+        }
+    });
     test("an English promise after an introduction keeps its own deadline and never borrows the introduction", () => {
         const action = (text: string) =>
             buildAutomaticPolished({

@@ -359,7 +359,7 @@ function participantsSection(input: {
                     "Person",
                     `${applyAbove} % and more`,
                     `${listenBelow} to ${applyAbove - 1} %`,
-                    `under ${listenBelow} % (shown as \`[Name: NN %]\`)`,
+                    `under ${listenBelow} % or unscored`,
                 ],
                 ["---", "---:", "---:", "---:"],
                 [...counts.entries()].map(([name, tally]) => [name, ...tally.map(String)])
@@ -556,6 +556,9 @@ function automaticRow(claim: AutomaticClaim): string {
             return `- ${quote} (question ${automaticText(claim.itemId)}, ${link ?? interval})`;
         }
         case "action": {
+            if (claim.proposedMeeting) {
+                return `- **Proposed meeting** · ${quote} (**Owner** unassigned · **Due** unassigned · ${link})`;
+            }
             const owner = claim.owner === null ? "unassigned" : automaticText(claim.owner);
             return `- ${quote} (**Owner** ${owner} · **Due** ${claim.due ?? "unassigned"} · ${link})`;
         }
@@ -622,7 +625,7 @@ export function renderAutomaticPolished(options: {
             ""
         );
     };
-    section("Summary", ["summary"], "No substantive excerpts were identified in the available transcript.");
+    section("Selected excerpts", ["summary"], "No substantive excerpts were identified in the available transcript.");
     section("Decisions", ["decision"], "No explicit decision was identified in the available transcript.");
     section("Action items", ["action"], "No explicit commitment was identified in the available transcript.");
     if (claims.some(({ kind }) => kind === "suggestion")) {
