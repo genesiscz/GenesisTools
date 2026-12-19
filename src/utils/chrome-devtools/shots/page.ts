@@ -2,7 +2,7 @@
  * The page side of annotated shots over any CDP session (`CdpLike`): GenesisTools' own `Conn` through `cdpLikeOf`,
  * or a Playwright `CDPSession` in a project that vendors this folder. Buffers out, no files.
  */
-import { Buffer } from "node:buffer";
+import type { Buffer } from "node:buffer";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
     ANNOTATION_PRESETS,
@@ -20,6 +20,7 @@ import {
     placeLabel,
     rectsOverlap,
 } from "@genesiscz/utils/image/mark-layout";
+import { captureClip } from "../capture.ts";
 import type { CdpLike } from "../cdp-like.ts";
 import { callInPage, evaluateExpression } from "../evaluate.ts";
 import {
@@ -326,21 +327,6 @@ function toImage(box: DocBox, clip: DocBox, scale: number): AnnotationRect {
     };
 }
 
-async function screenshot(cdp: CdpLike, clip: DocBox, beyondViewport: boolean): Promise<Buffer> {
-    const reply = await cdp.send("Page.captureScreenshot", {
-        format: "png",
-        clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h, scale: 1 },
-        captureBeyondViewport: beyondViewport,
-        fromSurface: true,
-    });
-    const data = reply && typeof reply === "object" && "data" in reply ? reply.data : undefined;
-    if (typeof data !== "string") {
-        throw new Error("Page.captureScreenshot returned no image");
-    }
-
-    return Buffer.from(data, "base64");
-}
-
 /** Brings the page to the part's state: navigation, ready, banners, fonts, settle, freeze, steps. */
 async function prepare(cdp: CdpLike, part: ShotPart, setup: PageSetup): Promise<string[]> {
     if (setup.viewport) {
@@ -552,7 +538,7 @@ export async function capturePart(
         }
 
         const { clip, placed, font, notes } = planned.plan;
-        const raw = await screenshot(cdp, clip, !part.clip.viewport);
+        const raw = await captureClip(cdp, clip, !part.clip.viewport);
         const leaders: ShotLeaderPaint[] = placed.flatMap((entry) =>
             entry.chip?.placed.leader ? [{ ...entry.chip.placed.leader, color: entry.chip.spec.style.bg }] : []
         );
@@ -564,7 +550,7 @@ export async function capturePart(
             chips,
             leaders,
         });
-        const annotated = await screenshot(cdp, clip, !part.clip.viewport);
+        const annotated = await captureClip(cdp, clip, !part.clip.viewport);
         const size = checkImageDimensions({ data: raw, maxPixels: 400_000_000 });
         const scale = size.width / clip.w;
         const areas = [
