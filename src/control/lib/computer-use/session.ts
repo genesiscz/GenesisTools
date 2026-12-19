@@ -662,7 +662,7 @@ export class ComputerUse {
                 : undefined,
         });
         const screenshot = snapshot.screenshot;
-        const visual = visualObservationSchema.safeParse(snapshot);
+        const visual = snapshot.perception?.capture ? visualObservationSchema.safeParse(snapshot) : undefined;
         return {
             app,
             revision: record.revision,
@@ -697,7 +697,7 @@ export class ComputerUse {
             changes,
             observedAt: record.observedAt,
             visual:
-                visual.success && visual.data.perception.method === "vision-ocr"
+                visual?.success && visual.data.perception.method === "vision-ocr"
                     ? {
                           method: "vision-ocr",
                           expiresAt: visual.data.perception.capture.created * 1000 + 30000,
@@ -760,7 +760,7 @@ export class ComputerUse {
                       : undefined;
             // A repeat OCR observation of the same window re-reads only the regions that changed.
             let perceptionReuse: string | undefined;
-            if (options.perception === "ocr") {
+            if (options.perception === "ocr" && !(this.native instanceof LiveBridge)) {
                 perceptionReuse = this.ocrCacheByApp.get(options.app);
                 if (!perceptionReuse) {
                     perceptionReuse = this.ocrCaches.allocate("ocr");
@@ -1117,13 +1117,16 @@ export class ComputerUse {
             assertObservedWindow({ record, app: input.app, windowId: input.window_id });
             const argv = build(record);
             this.menus.close(input.app);
-            const capturePath = record.image ? this.artifacts.allocate("png") : undefined;
+            // The refresh contains no OCR regions. A live visual predicate will take
+            // its own current, OCR-bound observation before it can verify or act.
+            const image = record.image && !(this.native instanceof LiveBridge);
+            const capturePath = image ? this.artifacts.allocate("png") : undefined;
             const args = actArguments({
                 app: input.app,
                 snapshot: record.snapshot.snapshot,
                 action: argv,
                 allowForeground: input.allow_foreground,
-                image: record.image,
+                image,
                 path: capturePath,
             });
             record.implicitActionAllowed = false;
@@ -1155,6 +1158,7 @@ export class ComputerUse {
                 const next = this.store({
                     app: input.app,
                     snapshot: after.data,
+                    image,
                     implicitActionAllowed: false,
                 });
                 state = this.state({

@@ -11,6 +11,7 @@ final class LiveNotifications: @unchecked Sendable {
     let window: AXUIElement
 
     let windowID: CGWindowID
+    let ocrCache = LiveOcrCache()
 
     init(pid: pid_t, window: AXUIElement, id: CGWindowID) {
         windowID = id

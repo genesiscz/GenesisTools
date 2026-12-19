@@ -120,7 +120,8 @@ Use `computer.close_session({app})` to dispose of a retained live session.
   Live sessions use Vision’s fast recognition without language correction to reduce startup time.
   This can misread small labels. Prefer an AX identifier when available. Ordinary `get_app_state`
   observations outside live sessions keep accurate recognition. OCR reads use current window
-  captures and the existing per-window cache. A covered AX element
+  captures and a single in-memory cache in the worker. `observe()` includes the requested OCR. Batches and
+  races only capture when a visual target or expectation needs it. A covered AX element
   takes precedence over coordinates. Both visual options are off by default.
 
 #### Reuse a verified interaction
