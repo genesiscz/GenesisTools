@@ -38,7 +38,8 @@ const NOT_NOW = "Not now";
 export type RelayedConfirmDoor = { person: Pick<AreaClients["person"], "confirm"> };
 
 /** The person area's request journal as a confirmation reads it: the newest attempt's state, and its withdrawal. */
-export type RelayedRequests = Pick<RequestJournal, "get" | "withdraw" | "claim">;
+export type RelayedRequests = Pick<RequestJournal, "get" | "withdraw" | "claim"> &
+    Partial<Pick<RequestJournal, "list" | "pending">>;
 
 /**
  * How long a request may wait after its post for the worker that shows its window: a rerun inside it treats the
@@ -106,7 +107,8 @@ export function relayedAttemptId(family: string, attempt: number): string {
 export function relayedGroups(meeting: string, refs: readonly string[]): RelayedGroup[] {
     const groups = new Map<string, string[]>([[meeting, []]]);
 
-    for (const ref of refs) {
+    for (const value of refs) {
+        const ref = value.trim().replace(/[.,;:]+$/u, "");
         const cut = ref.lastIndexOf(":");
         const [where, item] = cut > 0 ? [ref.slice(0, cut), ref.slice(cut + 1)] : [meeting, ref];
         groups.set(where, [...(groups.get(where) ?? []), item]);
@@ -682,15 +684,7 @@ async function adoptTicked(options: {
     };
 }
 
-/**
- * Asks the user, in one confirmation window, whether the answers an agent relayed are theirs, and makes each ticked
- * one the user's decision. The person area never makes an agent wait, so an agent's first run posts the window and
- * returns instructions to stop; the same run again reads the answer to the newest attempt and adopts the ticked rows.
- * An attempt that ended without the user's answer, or whose window no longer shows it, is asked again as a new
- * attempt with the rows this code renders; after the user's Not now only `askAgain` asks again. Through `client`,
- * so the Meetings window hears each decision; the service checks the request before it names the user.
- */
-export async function confirmRelayed(options: {
+interface ConfirmationOptions {
     groups: readonly RelayedGroup[];
     store: MeetingStore;
     client: Pick<MeetingsClient, "call">;
@@ -705,66 +699,199 @@ export async function confirmRelayed(options: {
     requests?: RelayedRequests;
     /** A meeting's transcript lines, for each row's Play; the default reads the meeting's source. */
     transcript?: (record: MeetingRecord) => Promise<readonly TranscriptEntry[] | undefined>;
-}): Promise<RelayedResult> {
-    const { store, client, rerun } = options;
+}
+
+const STAY = "They stay the agent's answers: voice samples and the meeting's learning do not use them.";
+
+interface Selection {
+    records: Map<string, MeetingRecord>;
+    rows: RelayedRow[];
+    receipt: RelayedResult;
+    invalid: boolean;
+}
+
+/** Resolve every reference before asking or adopting any row. Report an existing adoption without applying it again. */
+async function selectRows({
+    groups,
+    store,
+    client,
+}: Pick<ConfirmationOptions, "groups" | "store" | "client">): Promise<Selection> {
     const rows: RelayedRow[] = [];
-    const skipped: RelayedSkip[] = [];
     const records = new Map<string, MeetingRecord>();
-
-    for (const group of options.groups) {
+    const receipt: RelayedResult = { adopted: [], left: [], skipped: [] };
+    let invalid = false;
+    for (const group of groups) {
         const record = store.resolve(group.meeting);
-
         if (!record) {
-            skipped.push(...group.items.map((item) => ({ meeting: group.meeting, item, reason: "no such meeting" })));
+            receipt.skipped.push(
+                ...group.items.map((item) => ({ meeting: group.meeting, item, reason: "no such meeting" }))
+            );
+            invalid = true;
             continue;
         }
-
+        records.set(record.id, record);
         const { entries } = await client.call("journal.read", { meeting: record.id });
-
         for (const ref of group.items) {
+            const item = record.items.find((each) => each.id === itemIdOf(record, ref));
+            if (!item) {
+                receipt.skipped.push({ meeting: record.id, item: ref, reason: `there is no item "${ref}"` });
+                invalid = true;
+                continue;
+            }
+            const decision = item.decision;
+            if (decision?.actor?.kind === "request" && decision.actor.relayedBy && decision.token) {
+                const existing = receipt.adopted.find((a) => a.meeting === record.id && a.token === decision.token);
+                const label = item.kind === "question" ? questionLabel(record, item.id) : item.id;
+                if (!existing) {
+                    receipt.adopted.push({ meeting: record.id, items: [label], token: decision.token });
+                } else if (!existing.items.includes(label)) {
+                    existing.items.push(label);
+                }
+                continue;
+            }
             const found = relayedOf({ record, ref, entries });
-
             if ("skip" in found) {
-                skipped.push({ meeting: record.id, item: ref, reason: found.skip });
-            } else if (!rows.some((row) => row.meeting.id === record.id && row.item === found.row.item)) {
-                rows.push(found.row);
-                records.set(record.id, record);
+                receipt.skipped.push({ meeting: record.id, item: ref, reason: found.skip });
+                continue;
+            }
+            const { row } = found;
+            // Undo restores the original agent token. An old accepted request must never silently override that Undo.
+            if (
+                entries.some(
+                    (entry) =>
+                        entry.actor.kind === "request" &&
+                        "replaces" in entry.action &&
+                        entry.action.replaces === row.entry.token &&
+                        entry.changes.some((change) => change.id === row.item)
+                )
+            ) {
+                receipt.skipped.push({
+                    meeting: record.id,
+                    item: ref,
+                    reason: "The earlier confirmation was undone. The agent's answer stays.",
+                });
+                continue;
+            }
+            if (!rows.some((other) => other.meeting.id === record.id && other.item === row.item)) {
+                rows.push(row);
             }
         }
     }
+    return { rows, records, receipt, invalid };
+}
 
-    const skippedLines = skipped.map((skip) => `${skip.meeting} ${skip.item}: ${skip.reason}`);
+function rowKey(row: RelayedRow): string {
+    return relayedRowId(row.meeting.id, row.item, row.entry.token);
+}
 
-    if (rows.length === 0) {
+/** Requests are indexed by the entire batch. A retry may name a different batch, so match the exact decision token too. */
+async function recoverRows(
+    rows: RelayedRow[],
+    requests: RelayedRequests,
+    options: ConfirmationOptions,
+    receipt: RelayedResult
+): Promise<RelayedRow[]> {
+    const latest = new Map<string, RequestView>();
+    const wanted = new Set(rows.map(rowKey));
+    const family = relayedRequestId(rows);
+    for (const view of requests.list?.() ?? []) {
+        if (!view.id.startsWith("relayed:")) {
+            continue;
+        }
+        for (const row of view.request.rows ?? []) {
+            if (wanted.has(row.id)) {
+                latest.set(row.id, view);
+            }
+        }
+    }
+    const accepted = new Map<RequestView, RelayedRow[]>();
+    const remaining: RelayedRow[] = [];
+    for (const row of rows) {
+        const view = latest.get(rowKey(row));
+        if (view?.outcome.status === "done") {
+            accepted.set(view, [...(accepted.get(view) ?? []), row]);
+        } else if (view?.outcome.status === "declined" && !options.askAgain && !view.id.startsWith(family)) {
+            receipt.left.push({ meeting: row.meeting.id, item: row.label });
+        } else {
+            remaining.push(row);
+        }
+    }
+    for (const [view, selected] of accepted) {
+        const result = await adoptTicked({
+            rows: selected,
+            client: options.client,
+            request: view.request,
+            picked: view.outcome.picked,
+            skipped: receipt.skipped,
+            stay: STAY,
+        });
+        receipt.request = view.id;
+        receipt.adopted.push(...result.adopted);
+        receipt.left.push(...result.left);
+    }
+    return remaining;
+}
+
+/** A rerun reports prior adoptions, recovers missed clicks, and asks only for outstanding decisions. */
+export async function confirmRelayed(options: ConfirmationOptions): Promise<RelayedResult> {
+    const { rows, receipt, records, invalid } = await selectRows(options);
+    const { skipped } = receipt;
+    const reasons = () => skipped.map((skip) => `${skip.meeting} ${skip.item}: ${skip.reason}`);
+    if (invalid) {
+        return { ...receipt, instructions: stopped("error", ["Check the item list. Nothing changed.", ...reasons()]) };
+    }
+    if (!rows.length && !receipt.adopted.length) {
         return {
-            adopted: [],
-            left: [],
-            skipped,
+            ...receipt,
             instructions: stopped("info", [
                 "No answer an agent relayed is left to confirm; nothing changed.",
-                ...skippedLines,
+                ...reasons(),
             ]),
         };
     }
-
-    const stay = "They stay the agent's answers: voice samples and the meeting's learning do not use them.";
-
-    if (rows.length > 40) {
-        throw new Error(`One window holds at most 40 answers; ${rows.length} were named. Confirm them in parts.`);
-    }
-
-    // A sandbox home (GENESIS_TOOLS_HOME elsewhere: probes, measures, copies) must not reach the real person.
-    if (!options.gt && sandboxInstalled()) {
+    if (rows.length && !options.gt && sandboxInstalled()) {
         return {
-            adopted: [],
-            left: [],
-            skipped,
+            ...receipt,
             instructions: stopped("error", [
-                `This run uses the sandbox home ${env.tools.getHome()}, so no confirmation window reached the user. ${stay}`,
+                `This run uses the sandbox home ${env.tools.getHome()}, so no confirmation window reached the user. ${STAY}`,
             ]),
         };
     }
+    const requests =
+        options.requests ??
+        (await import("@genesiscz/utils/genesis-tools/areas/person/journal")).createRequestJournal();
+    const remaining = rows.length ? await recoverRows(rows, requests, options, receipt) : [];
+    if (!remaining.length) {
+        const notes = reasons();
+        if (receipt.left.length) {
+            notes.push(
+                `The user left out ${receipt.left.map((row) => `${row.meeting} ${row.item}`).join(", ")}. ${STAY} Do not ask again unless the user tells you to.`
+            );
+        }
+        if (notes.length) {
+            receipt.instructions = { text: notes.join("\n"), severity: "warning", stop: false };
+        }
+        return receipt;
+    }
+    if (remaining.length > 40) {
+        throw new Error(`One window holds at most 40 answers; ${remaining.length} were named. Confirm them in parts.`);
+    }
+    const result = await askRows(options, remaining, records, requests, skipped);
+    result.adopted.unshift(...receipt.adopted);
+    result.left.unshift(...receipt.left);
+    return result;
+}
 
+async function askRows(
+    options: ConfirmationOptions,
+    rows: RelayedRow[],
+    records: Map<string, MeetingRecord>,
+    requests: RelayedRequests,
+    skipped: RelayedSkip[]
+): Promise<RelayedResult> {
+    const { store, client, rerun } = options;
+    const stay = STAY;
+    const skippedLines = skipped.map((skip) => `${skip.meeting} ${skip.item}: ${skip.reason}`);
     const read = options.transcript ?? ((record: MeetingRecord) => meetingLines(store, record));
     const lines = new Map(
         await Promise.all(
@@ -775,11 +902,7 @@ export async function confirmRelayed(options: {
         )
     );
     const fresh = relayedRequest(rows, records, relayedPlays(rows, records, lines));
-    const [{ createRequestJournal }, { noticeInputSchema }] = await Promise.all([
-        import("@genesiscz/utils/genesis-tools/areas/person/journal"),
-        import("@genesiscz/utils/genesis-tools/areas/person/request"),
-    ]);
-    const requests = options.requests ?? createRequestJournal();
+    const { noticeInputSchema } = await import("@genesiscz/utils/genesis-tools/areas/person/request");
     // What a window shows, apart from its id: a stored request reads back through the same schema.
     const rendering = (input: NoticeInput): string | null => {
         const parsed = noticeInputSchema.safeParse({ ...input, id: fresh.id });
@@ -906,13 +1029,13 @@ export function relayedActor(options: {
 }): DecisionActor {
     const { request, meeting, items, earlier, action } = options;
 
-    if (!request || request.status !== "done") {
+    if (request?.status !== "done") {
         throw new Error(
             `The user has not confirmed request ${request?.id ?? "(none)"}, so the decision cannot name the user.`
         );
     }
 
-    if (!earlier || earlier.actor.kind !== "agent" || !("replaces" in action) || action.replaces !== earlier.token) {
+    if (earlier?.actor.kind !== "agent" || !("replaces" in action) || action.replaces !== earlier.token) {
         throw new Error("A confirmed relay decides again the agent's own entry: give its token as replaces.");
     }
 
@@ -925,6 +1048,16 @@ export function relayedActor(options: {
     }
 
     // Only a relay window this code rendered counts: another request could carry the row id with other words.
+    if (
+        request.via === "request-list" ||
+        request.via === "notification" ||
+        (request.via === "app-window" && !request.picked)
+    ) {
+        throw new Error(
+            "Dismissing a notice does not confirm the relayed answers. Open the answer window to confirm them."
+        );
+    }
+
     if (!request.id.startsWith("relayed:")) {
         throw new Error(`Request ${request.id} is not a relay confirmation, so it cannot name the user.`);
     }
