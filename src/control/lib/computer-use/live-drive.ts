@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { untilAborted } from "@genesiscz/utils/async";
+import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import type { OperationBudget } from "@genesiscz/utils/operation-budget";
 import type { LiveBridge } from "./live-bridge";
 import type { Drive } from "./live-contract";
-import { dispatchVisual, groundWindow } from "./live-grounding";
+import { dispatchVisual, finishText, groundWindow, statusText } from "./live-grounding";
 import type { Tracking } from "./live-tracking";
 import type { VisionAdapter, VisionFrame } from "./live-vision";
 import type { ComputerState, ComputerUse } from "./session";
@@ -21,6 +22,8 @@ interface Driver {
 }
 interface Turn {
     captureMs: number;
+    groundingMs?: number;
+    elapsedMs?: number;
     modelMs?: number;
     inferenceMs?: number;
     validationMs?: number;
@@ -47,7 +50,16 @@ export async function driveWindow(plan: Drive, driver: Driver) {
     const trace: Turn[] = [];
     const history: string[] = [];
     const sent = new Set<string>();
+    const finish = finishText(plan);
+    const satisfied = (state: ComputerState) => (finish ? statusText(state).includes(finish) : driver.satisfied(state));
     const metrics = () => ({ completed: history.length, trace, metrics: budget.snapshot() });
+    const verified = (state: ComputerState) => ({
+        ok: true as const,
+        status: "verified" as const,
+        verifiedBy: finish ? ("goal_text" as const) : ("condition" as const),
+        state,
+        ...metrics(),
+    });
     const call = (args: string[]) => bridge.run({ args, signal: budget.signal, timeoutMs: budget.remaining() });
     const wake = async (ms: number) => {
         const result = await call(["wake", String(Math.min(ms, budget.remaining()))]);
@@ -71,9 +83,15 @@ export async function driveWindow(plan: Drive, driver: Driver) {
         for (;;) {
             const start = performance.now();
             budget.remaining();
-            const state = await driver.read();
-            if (driver.satisfied(state)) {
-                return { ok: true as const, status: "verified" as const, state, ...metrics() };
+            const pending = driver.read();
+            if (plan.allow_points && plan.max_actions > 0 && trace.length === 0) {
+                // Starting the native raster decoder can cost more than an
+                // entire tracked click. Overlap it with the first AX capture.
+                void loadCanvas().catch(() => {});
+            }
+            const state = await pending;
+            if (satisfied(state)) {
+                return verified(state);
             }
             const frame = await frameFor(state, computer);
             if (previous === frame.pngHash) {
@@ -87,6 +105,7 @@ export async function driveWindow(plan: Drive, driver: Driver) {
             const turn: Turn = { captureMs: performance.now() - start };
             trace.push(turn);
             const view = await groundWindow(state, frame.bytes, plan, history, tracker);
+            turn.groundingMs = performance.now() - start - turn.captureMs;
             await untilAborted(ready, signal);
             let command: string | undefined;
             let decision: ReturnType<typeof view.decode> | undefined = view.exact ?? view.tracked;
@@ -147,7 +166,7 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 const validation = await call(["current"]);
                 turn.validationMs = performance.now() - check;
                 if (!validation.ok || typeof validation.current !== "boolean") {
-                    throw new Error("Could not validate the live observation");
+                    throw new Error(validation.error ?? "Could not validate the live observation");
                 }
                 if (!validation.current) {
                     turn.stale = true;
@@ -160,7 +179,7 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 throw new Error("The vision model abstained");
             }
             if (decision.op === "done" || decision.op === "answer") {
-                if (plan.until) {
+                if (plan.until || finish) {
                     throw new Error("The model reported completion without the required evidence");
                 }
                 return {
@@ -183,6 +202,7 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 turn.effect = "unknown";
                 const result = await dispatchVisual(decision, state, computer, budget);
                 turn.actionMs = performance.now() - before;
+                turn.elapsedMs = performance.now() - start;
                 turn.effect = result.action.effect;
                 if (!result.ok && turn.effect === "not_started" && result.action.frameInvalidated) {
                     turn.stale = true;
@@ -200,15 +220,27 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                         ? { ...tracker, x: decision.x, y: decision.y }
                         : view.track(decision);
                 history.push(decision.description);
-                if (plan.until && "target" in plan.until && driver.satisfied(after)) {
-                    return { ok: true as const, status: "verified" as const, state: after, ...metrics() };
+                if ((finish || (plan.until && "target" in plan.until)) && satisfied(after)) {
+                    return verified(after);
                 }
             }
             // A wait spends no further model tokens on an unchanged screen.
             previous = frame.pngHash;
             waitUntil = waiting ? Number.POSITIVE_INFINITY : performance.now() + 1200;
             if (waiting) {
-                await wake(200);
+                // Check the retained frame without saving or decoding another
+                // PNG on every timeout while the application is idle.
+                for (;;) {
+                    await wake(250);
+                    const check = await call(["current"]);
+                    if (!check.ok || typeof check.current !== "boolean") {
+                        throw new Error(check.error ?? "Could not observe the waiting window");
+                    }
+                    if (!check.current) {
+                        previous = undefined;
+                        break;
+                    }
+                }
             }
         }
     } catch (error) {

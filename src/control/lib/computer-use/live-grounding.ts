@@ -61,6 +61,27 @@ function assertPoint(state: ComputerState, x: number, y: number) {
     }
 }
 
+export function statusText(state: ComputerState) {
+    return state.elements.flatMap((row) => {
+        if (row.role !== "AXStaticText" || row.visible === false || !center(row, state) || row.truncated?.length) {
+            return [];
+        }
+        const text = typeof row.value === "string" ? row.value : row.label;
+        return text ? [text] : [];
+    });
+}
+
+export function finishText(plan: Drive) {
+    if (plan.until || !plan.max_actions) {
+        return undefined;
+    }
+    const match =
+        /(?:^|[.!?]\s+)(?:finish|stop) when (?:"([^"\r\n]{1,120})"|([\p{L}\d][\p{L}\d -]{0,79})) (?:appears|is visible)\.?$/iu.exec(
+            plan.goal
+        );
+    return match?.[1] ?? match?.[2];
+}
+
 export async function groundWindow(
     state: ComputerState,
     bytes: Uint8Array,
@@ -150,6 +171,9 @@ export async function groundWindow(
     const prompt = SafeJSON.stringify({
         goal: plan.goal,
         previous: history.slice(-6),
+        visibleText: statusText(state)
+            .slice(0, 20)
+            .map((text) => text.slice(0, 100)),
         actions: Object.fromEntries(Array.from(targets, ([id, t]) => [id, t.description])),
         pointing: plan.allow_points,
     });
