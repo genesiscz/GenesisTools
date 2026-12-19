@@ -116,6 +116,10 @@ export class LineSpeakers {
         );
     }
 
+    observations() {
+        return this.rows.values();
+    }
+
     isRoomDevice(name: string): boolean {
         return this.deviceAccounts.has(rosterAccountKey(name));
     }
@@ -268,7 +272,7 @@ const CHANNEL_SHARE = 0.9;
 const EVIDENCE_GAP_SEC = 120;
 
 export interface EvidenceFinding {
-    activity?: "current" | "paired" | "stale" | "disputed";
+    activity?: "current" | "paired" | "recurring" | "stale" | "disputed";
     screen?: string;
     screenConflict?: boolean;
     speaker?: string;
@@ -1503,7 +1507,7 @@ function rangesOf(evidence: EvaluatedEvidence): { items: NewItem[]; swaps: SwapS
                             ? {
                                   callActivity: finding.activity,
                                   transcriptLine: line.index,
-                                  ...(finding.activity !== "current" && finding.activity !== "paired"
+                                  ...(finding.activity === "stale" || finding.activity === "disputed"
                                       ? { reviewOnly: true }
                                       : {}),
                               }

@@ -42,7 +42,9 @@ function corroborates(item: SpeakerProposal, line: LineEvidence, { speakers, lab
 export class CorroboratedAttribution extends GuardedAttribution {
     override readonly addressParts = true;
     override readonly agreement = new SpeakerAgreement();
-    readonly activity = CallActivity;
+    constructor(readonly activity: typeof CallActivity = CallActivity) {
+        super();
+    }
 
     override lines(item: SpeakerProposal, speakers: LineSpeakers) {
         return speakers.linesFor(item.fromSec === item.toSec ? item : { ...item, evidence: undefined });
@@ -140,7 +142,7 @@ export class CorroboratedAttribution extends GuardedAttribution {
         const { indicatorSupport, recordingSupport: priorGroup, ...evidence } = item.evidence ?? {};
         // A previous positive is neither independent nor current. Rebuild it on every plan.
         if (
-            evidence.callActivity === "paired" &&
+            (evidence.callActivity === "paired" || evidence.callActivity === "recurring") &&
             !evidence.channelConflict &&
             !evidence.labelConflict &&
             lines.length &&
@@ -148,7 +150,8 @@ export class CorroboratedAttribution extends GuardedAttribution {
                 const current = context.activity?.evaluate(line);
                 const label = labels?.get(line.index);
                 return (
-                    current?.activity === "paired" &&
+                    current !== undefined &&
+                    current.activity === evidence.callActivity &&
                     current.speaker === item.speaker &&
                     label?.reason !== "not-the-seat-person" &&
                     (!label?.person || sameName(label.person, item.speaker!))
@@ -159,8 +162,14 @@ export class CorroboratedAttribution extends GuardedAttribution {
             return { ...item, evidence: { ...fresh, reviewOnly: false, listen: false } };
         }
         if (
-            (evidence.callActivity === "current" || evidence.callActivity === "paired") &&
-            (!lines.length || !lines.every((line) => context.activity?.evaluate(line)?.speaker === item.speaker))
+            evidence.callActivity === "paired" ||
+            evidence.callActivity === "recurring" ||
+            (evidence.callActivity === "current" &&
+                (!lines.length ||
+                    !lines.every((line) => {
+                        const current = context.activity?.evaluate(line);
+                        return current?.activity === "current" && current.speaker === item.speaker;
+                    })))
         ) {
             return guardSpeakerAttribution(
                 { ...item, evidence: { ...evidence, reviewOnly: true, listen: true, attributionGuard: "review-only" } },
