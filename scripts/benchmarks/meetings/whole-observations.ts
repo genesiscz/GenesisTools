@@ -216,6 +216,7 @@ export async function observeSpeakers({
         observations,
         summary: {
             speakerQuestions: open.filter((q) => q.about === "speaker").length,
+            restrictedSpeakerQuestions: open.filter((q) => q.about === "speaker" && q.choices.length < 2).length,
             termQuestions: open.filter((q) => q.about === "term" || q.about === "dictionary").length,
             questionSpanSeconds: clips.reduce((n, clip) => n + Math.max(0, clip.toSec - clip.fromSec), 0),
             plannedPlaybackSeconds: clips.reduce(

@@ -49,7 +49,7 @@ export class ReviewPassages {
         if (!available.length) {
             return false;
         }
-        const commitments = available.filter(({ line }) => commitmentAt(line.text, context));
+        const commitments = available.filter(({ line }) => commitmentAt(line, context));
         // Pick a clean, substantial example if the rule contains no individual commitment.
         const benefit = ({ line }: (typeof available)[number]) => {
             const observation = context.recording?.heard.get(line.index);

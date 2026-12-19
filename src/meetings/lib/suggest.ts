@@ -31,6 +31,7 @@ import { supportForRecord } from "./engine/evidence/RecordingSupport";
 import { assignments } from "./engine/evidence/registry";
 import type { FusionSettings } from "./engine/evidence/SpeakerAgreement";
 import type { Hearing } from "./engine/input/RecordingObservations";
+import { actionMentions } from "./engine/review/ActionMentions";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
 import { indicatorLabels } from "./indicator-facts";
@@ -788,6 +789,7 @@ function buildSuggestions(
     const context = {
         stretchTargets,
         materialReview: policy.material,
+        actionMentions: policy.material ? actionMentions(options.meeting.transcript, options.points ?? []) : undefined,
         ...(policy.material && attribution.heard?.size ? { recording: { record, heard: attribution.heard } } : {}),
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
         speakers,
