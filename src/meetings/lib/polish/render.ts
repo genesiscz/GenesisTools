@@ -597,6 +597,22 @@ export function renderAutomaticPolished(options: {
         lines.push(options.coverage, "");
     }
 
+    const screen = new Set(input.screenSpellingLines);
+    if (screen.size) {
+        // A correction can split or remove an entry. Never use a shifted display position as a source index.
+        const matched = passages.filter(
+            ({ citation }) => citation.sourceIndex !== undefined && screen.has(citation.sourceIndex)
+        );
+        if (matched.length) {
+            const links = matched.slice(0, 3).map(({ citation }) => automaticReference(citation, true));
+            const more = matched.length > links.length ? ` and ${matched.length - links.length} more` : "";
+            lines.push(
+                `**Screen spelling** · Optional checks at ${links.join(", ")}${more}. Unconfirmed spellings were left unchanged.`,
+                ""
+            );
+        }
+    }
+
     const section = (title: string, kinds: readonly AutomaticClaim["kind"][], empty: string) => {
         const rows = claims.filter(({ kind }) => kinds.includes(kind)).map(automaticRow);
         lines.push(
