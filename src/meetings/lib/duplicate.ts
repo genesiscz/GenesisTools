@@ -8,6 +8,7 @@ import {
     type MeetingStore,
     meetingRecordSchema,
     missingMeetingText,
+    titleSlugParts,
     voiceRootMeeting,
 } from "@genesiscz/utils/meetings/record";
 import { clearPidFile, inspectPidFile, writePidFile } from "@genesiscz/utils/process/pidfile";
@@ -35,6 +36,8 @@ export interface DuplicateResult {
     from: string;
     id: string;
     title: string;
+    omittedFromId?: string;
+    kept?: string[];
 }
 
 /** The copy's title when none is given. */
@@ -166,6 +169,18 @@ async function duplicateLocked(request: DuplicateRequest): Promise<DuplicateResu
         const at = new Date(Math.max(lastRecordingActivity(store, original.id) ?? 0, ...knownTimes)).toISOString();
         fields.recording = interruptedRecording(fields.recording, at);
     }
+    if (request.withoutItems) {
+        // Journal-free copies cannot inherit untraceable speaker decisions or
+        // a projection of the previous participant-to-channel assignment.
+        fields.items = [];
+        fields.speakers = { labels: {} };
+        delete fields.seats;
+        delete fields.review;
+        if (fields.evidence) {
+            const { voice: _predictions, ...independent } = fields.evidence;
+            fields.evidence = independent;
+        }
+    }
     const from = store.folder(original.id);
     let prepared: { id: string; claim: string } | undefined;
     const rollback = () => {
@@ -181,7 +196,6 @@ async function duplicateLocked(request: DuplicateRequest): Promise<DuplicateResu
                 ...fields,
                 voiceRootMeeting: voiceRootMeeting(store, original),
                 title,
-                ...(request.withoutItems ? { items: [] } : {}),
             },
             change: {
                 command: "duplicate",
@@ -199,6 +213,9 @@ async function duplicateLocked(request: DuplicateRequest): Promise<DuplicateResu
                                 continue;
                             }
 
+                            if (request.withoutItems && (name === ANSWER_LOG_FILE || name === COMMENTS_FILE)) {
+                                continue;
+                            }
                             if (name === JOURNAL_FILE) {
                                 if (!request.withoutItems) {
                                     const entries = readFileSync(join(from, name), "utf8")
@@ -271,7 +288,31 @@ async function duplicateLocked(request: DuplicateRequest): Promise<DuplicateResu
         throw error;
     }
     log.debug({ from: original.id, to: copy.id }, "meeting duplicated");
-    return { from: original.id, id: copy.id, title };
+    const { omittedFromId } = titleSlugParts(title);
+    const keptFields: (keyof MeetingRecord)[] = [
+        "project",
+        "participants",
+        "context",
+        "dictionary",
+        "sources",
+        "audio",
+        "recording",
+        "evidence",
+        "attendance",
+        "platform",
+        "calendar",
+        "join",
+        "recordedBy",
+        "labels",
+    ];
+    const kept = request.withoutItems ? keptFields.filter((key) => copy[key] !== undefined) : undefined;
+    return {
+        from: original.id,
+        id: copy.id,
+        title,
+        ...(omittedFromId ? { omittedFromId } : {}),
+        ...(kept ? { kept } : {}),
+    };
 }
 
 /** Repoints record paths from `from` to `to`, preserving history and opaque context revision content. */

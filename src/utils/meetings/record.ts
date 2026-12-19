@@ -769,6 +769,11 @@ function pad(n: number): string {
 
 /** `my meeting – Změny` becomes `my-meeting-zmeny`: no diacritics, lower case, whole words up to 40 characters. */
 export function titleSlug(title: string): string {
+    return titleSlugParts(title).slug;
+}
+
+/** Preserve existing IDs and expose the portion shortened by the folder limit. */
+export function titleSlugParts(title: string): { slug: string; omittedFromId?: string } {
     const slug = title
         .normalize("NFD")
         .replace(/\p{M}/gu, "")
@@ -777,12 +782,13 @@ export function titleSlug(title: string): string {
         .replace(/^-+|-+$/g, "");
 
     if (slug.length <= SLUG_MAX) {
-        return slug || "meeting";
+        return { slug: slug || "meeting" };
     }
 
     const cut = slug.slice(0, SLUG_MAX + 1);
     const lastBreak = cut.lastIndexOf("-");
-    return lastBreak > 0 ? cut.slice(0, lastBreak) : slug.slice(0, SLUG_MAX);
+    const kept = lastBreak > 0 ? cut.slice(0, lastBreak) : slug.slice(0, SLUG_MAX);
+    return { slug: kept, omittedFromId: slug.slice(kept.length).replace(/^-/u, "") };
 }
 
 /** The folder name and id: local start time, then the title slug. */
