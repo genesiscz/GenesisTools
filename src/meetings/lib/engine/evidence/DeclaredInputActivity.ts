@@ -50,7 +50,7 @@ export class DeclaredInputActivity extends RecurringCallActivity {
                 continue;
             }
             if (row.side === "call") {
-                const match = this.anchors.get(row.group);
+                const match = this.anchor(row);
                 if (match && sameName(match, remote.name)) {
                     this.peopleByGroup.set(row.group, remote.name);
                 }

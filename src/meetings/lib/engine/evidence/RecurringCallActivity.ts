@@ -1,3 +1,5 @@
+import { sha256Json } from "@genesiscz/utils/hash";
+import { nameKey } from "@genesiscz/utils/meetings/people";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
@@ -12,7 +14,18 @@ import { persistent } from "./RecordingSupport";
  * supplied line name during a gap in the indicator. A cluster never supplies
  * a missing name, and a continuation never becomes another anchor. */
 export class RecurringCallActivity extends CallActivity {
-    protected readonly anchors = new Map<string, string>();
+    private readonly anchors = new Map<string, string>();
+
+    /** The same acoustic group can span two different sets of people. Only observations that
+     * could distinguish the current alternatives can corroborate an otherwise unobserved name. */
+    private anchorKey(row: Hearing): string {
+        const names = this.speakers.eligibility.get(row.index)?.choices ?? [];
+        return sha256Json([row.group, names.map(nameKey).sort()]);
+    }
+
+    protected anchor(row: Hearing) {
+        return row.group && this.anchors.get(this.anchorKey(row));
+    }
 
     constructor(...args: ConstructorParameters<typeof CallActivity>) {
         super(...args);
@@ -57,8 +70,20 @@ export class RecurringCallActivity extends CallActivity {
             }
         }
         for (const [id, group] of groups) {
-            if (!conflicts.has(id) && persistent(group.rows)) {
-                this.anchors.set(id, group.person);
+            if (conflicts.has(id) || !persistent(group.rows)) {
+                continue;
+            }
+            const byRoster = new Map<string, Hearing[]>();
+            for (const row of group.rows) {
+                const key = this.anchorKey(row);
+                const same = byRoster.get(key) ?? [];
+                same.push(row);
+                byRoster.set(key, same);
+            }
+            for (const [key, observations] of byRoster) {
+                if (persistent(observations)) {
+                    this.anchors.set(key, group.person);
+                }
             }
         }
     }
@@ -66,7 +91,7 @@ export class RecurringCallActivity extends CallActivity {
     override evaluate(line: LineEvidence, earlier?: EvidenceFinding): EvidenceFinding | undefined {
         const original = super.evaluate(line, earlier);
         const row = this.heard.get(line.index);
-        const person = row?.group && this.anchors.get(row.group);
+        const person = row && this.anchor(row);
         if (
             !row ||
             !person ||
