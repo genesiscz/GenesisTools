@@ -302,6 +302,12 @@ search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools me
 3. `tools meetings listen <meeting>` for the user, with `--subscribe-answers` for you as in step 4 above, then review
    the items (`tools meetings items <meeting>`) and decide each one
    with `tools meetings confirm <meeting> <items>` or `tools meetings reject <meeting> <items>`.
+   `automatic` also names each voice group of the recording as a whole. A line that its own voice names keeps that
+   name, and so does a line whose source label names a participant with no other range on it. Any other line gets
+   its group's person as a guess (`reviewOnly`), with `evidence.band` `sure` or `check` and `evidence.voiceGroup`.
+   A group's prints may come from a second library tier (a confirmed sample of another project, a later meeting, or
+   from before the clean-window key); that tier supports guesses only and never teaches the library. `listen` still
+   asks one clip at a time in `automatic`: an answer decides only the clip it played.
 4. Continue with steps 5 to 7 above.
 
 ## Hard rules
