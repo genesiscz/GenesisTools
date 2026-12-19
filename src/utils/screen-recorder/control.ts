@@ -222,12 +222,15 @@ export function refuseMarker(state: string): never {
     throw new RpcError(RPC_ERRORS.unsupported, `a marker needs a running recording; this one is ${state}`);
 }
 
+const pauseOptions = z.object({ requestedBy: z.enum(["cli", "agent", "window"]).optional() });
+export type PauseOptions = z.infer<typeof pauseOptions>;
+
 export abstract class RecorderControl {
     abstract readonly kind: string;
     abstract readonly methods: readonly RecorderMethod[];
 
     abstract status(): Promise<RecorderStatus>;
-    abstract pause(): Promise<{ state: RecorderState }>;
+    abstract pause(options?: PauseOptions): Promise<{ state: RecorderState }>;
     abstract resume(): Promise<{ state: RecorderState }>;
     /** Answers after post-processing; with `wait: false` at once, with the post-processing job. */
     abstract stop(options?: { wait?: boolean }): Promise<StopAnswer>;
@@ -318,7 +321,7 @@ export const RECORDER_DISPATCH: Record<
     (control: RecorderControl, params: unknown) => Promise<unknown>
 > = {
     status: (control) => control.status(),
-    pause: (control) => control.pause(),
+    pause: (control, params) => control.pause(parse(pauseOptions, params, "a pause source")),
     resume: (control) => control.resume(),
     stop: (control, params) =>
         control.stop(parse(z.object({ wait: z.boolean().optional() }), params, "{ wait?: boolean }")),

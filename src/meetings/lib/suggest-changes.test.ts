@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { SafeJSON } from "@genesiscz/utils/json";
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
@@ -805,6 +806,15 @@ test("automatic recognizes current call activity without a recorder account and 
         hearings: inputs.hearings!.map((row) => ({ ...row, verified: false })),
     });
     expect(read(unverified)[0]?.band).not.toBe("applied");
+    for (const mode of ["automatic", "three-pass"] as const) {
+        const conflict = plan(mode, {
+            ...inputs,
+            measuredLines: measuredLines.map((row) => ({ ...row, energyMicRaw: 0.63 })),
+            hearings: inputs.hearings!.map((row) => ({ ...row, opposite: "speech", kind: "single" })),
+        });
+        expect(read(conflict)[0]?.band).not.toBe("applied");
+        expect(read(plan(mode, { ...inputs, record: conflict }))[0]?.band).toBe("applied");
+    }
     const caption = {
         index: 0,
         person: rival,
@@ -819,6 +829,424 @@ test("automatic recognizes current call activity without a recorder account and 
     expect(read(withdrawn)[0]?.band).not.toBe("applied");
     const restored = plan("automatic", { ...inputs, record: withdrawn });
     expect(read(restored)[0]).toMatchObject({ speaker: person, band: "applied" });
+});
+
+test("a recurring call voice needs independent current anchors and a fresh compatible line", async () => {
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const { meetingsConfigSchema } = await import("@genesiscz/utils/meetings/config");
+    const { correctTranscript } = await import("./transcript-corrections");
+    const now = "2026-03-01T10:00:00Z";
+    const person = "Birch Example",
+        rival = "Willow Example";
+    const record = meetingRecordSchema.parse({
+        id: "test",
+        title: "Example",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [person, rival].map((name) => ({ name, from: ["platform-roster"] })),
+    });
+    const measuredLines = Array.from(
+        { length: 12 },
+        (_, index): LineEvidence => ({
+            index,
+            startSec: index * 10,
+            endSec: index * 10 + 5,
+            label: person,
+            text: "The next page is ready.",
+            micShare: 0.01,
+            energyMic: 0.01,
+            energyMicRaw: 0.01,
+            liveName: person,
+            speaking: index < 8 ? { [person]: 2 } : {},
+            speakingUnknown: index >= 8,
+        })
+    );
+    const transcript = measuredLines.map((l) => ({
+        speaker: l.label,
+        text: l.text,
+        startSec: l.startSec,
+        endSec: l.endSec,
+    }));
+    const inputs: SuggestInputs = {
+        record,
+        now,
+        measuredLines,
+        rules: ["evidence"],
+        sourceWords: [],
+        meeting: {
+            sourceMeetingId: "test",
+            title: "Example",
+            start: now,
+            speakers: [],
+            participants: record.participants,
+            folders: [],
+            transcript,
+        },
+        dictionary: { abbrExpansion: "every", entries: [] },
+        evidence: { segments: [], files: [], speaking: [] },
+        hearings: measuredLines.map((line) => ({
+            index: line.index,
+            fromSec: line.startSec,
+            toSec: line.endSec,
+            group: "a".repeat(64),
+            samples: 48000,
+            seconds: 50,
+            share: 0.6,
+            digest: "e".repeat(64),
+            kind: "single",
+            side: "call",
+            verified: true,
+            opposite: "clear",
+        })),
+    };
+    const plan = (data: SuggestInputs, mode = modes.automatic) => {
+        const proposed = structuredClone(data.record);
+        applySuggestionChanges(proposed, new MeetingEngine(mode).plan(data));
+        const rows = correctTranscript({
+            record: proposed,
+            transcript,
+            config: meetingsConfigSchema.parse({}),
+            format: "json",
+            withSuggested: true,
+        }).entries;
+        return { proposed, rows };
+    };
+    expect(
+        plan(inputs, substitute(modes.automatic, { operation: "assign", adapter: "corroborated" })).rows[8]?.band
+    ).not.toBe("applied");
+    const saved = plan(inputs);
+    expect(saved.rows[8]).toMatchObject({ band: "applied", speaker: person });
+    expect(plan(inputs, modes["three-pass"]).rows).toEqual(saved.rows);
+    expect(plan({ ...inputs, record: saved.proposed }).rows).toEqual(saved.rows);
+    const rivalLine = { liveName: rival, label: rival, speaking: { [rival]: 1 }, speakingUnknown: false };
+    const disputed = measuredLines.map((line) => (line.index === 11 ? { ...line, ...rivalLine } : line));
+    expect(plan({ ...inputs, measuredLines: disputed }).rows[8]?.band).not.toBe("applied");
+    expect(plan({ ...inputs, record: saved.proposed, measuredLines: disputed }).rows[8]?.band).not.toBe("applied");
+    expect(
+        plan({ ...inputs, measuredLines: measuredLines.map((l) => ({ ...l, speakingUnknown: true })) }).rows[8]?.band
+    ).not.toBe("applied");
+    for (const patch of [
+        { liveName: rival },
+        { muted: [person] },
+        { tie: true },
+        { micShare: 0.9 },
+        { speaking: { [rival]: 1 } },
+    ]) {
+        const rows = measuredLines.map((l) => (l.index === 8 ? { ...l, ...patch } : l));
+        expect(plan({ ...inputs, measuredLines: rows }).rows[8]?.band).not.toBe("applied");
+    }
+    for (const patch of [
+        { kind: "overlap" },
+        { kind: "multiple" },
+        { opposite: "speech" },
+        { opposite: undefined },
+        { verified: false },
+        { samples: 1000 },
+        { fromSec: 81 },
+        { group: "other" },
+    ] as const) {
+        const hearings = inputs.hearings!.map((h) => (h.index === 8 ? { ...h, ...patch } : h));
+        expect(plan({ ...inputs, hearings }).rows[8]?.band).not.toBe("applied");
+    }
+});
+
+test("contrasting room voices can restore an optional source guess, never a speaker decision", async () => {
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const { meetingsConfigSchema } = await import("@genesiscz/utils/meetings/config");
+    const { correctTranscript } = await import("./transcript-corrections");
+    const now = "2026-03-01T10:00:00Z";
+    const names = ["Avery Local", "Birch Example"];
+    const record = meetingRecordSchema.parse({
+        id: "room",
+        title: "Room",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: names.map((name) => ({ name, self: name === names[0], from: ["wisprflow"] })),
+        seats: { room: names, remote: [] },
+    });
+    const measuredLines = Array.from(
+        { length: 24 },
+        (_, index): LineEvidence => ({
+            index,
+            startSec: index * 6,
+            endSec: index * 6 + 4,
+            label: names[index % 2]!,
+            text: "The next page has the list.",
+            micShare: 1,
+            energyMic: 1,
+            energyMicRaw: 1,
+            echoOfCall: 0,
+            speaking: {},
+            speakingUnknown: true,
+        })
+    );
+    const transcript = measuredLines.map(({ label, startSec, endSec, text }) => ({
+        speaker: label,
+        startSec,
+        endSec,
+        text,
+    }));
+    const data: SuggestInputs = {
+        record,
+        now,
+        measuredLines,
+        rules: ["evidence"],
+        sourceWords: [],
+        meeting: {
+            sourceMeetingId: "fixture",
+            title: record.title,
+            start: now,
+            transcript,
+            participants: record.participants,
+            speakers: [],
+            folders: [],
+        },
+        evidence: { speaking: [], segments: [], files: [] },
+        dictionary: { abbrExpansion: "every", entries: [] },
+        hearings: measuredLines.map((l) => ({
+            index: l.index,
+            fromSec: l.startSec,
+            toSec: l.endSec,
+            side: "mic",
+            verified: true,
+            opposite: "clear",
+            kind: "single",
+            group: (l.index % 2 ? "a" : "b").repeat(64),
+            samples: 48000,
+            seconds: 40,
+            share: 0.5,
+            digest: String(l.index).padStart(64, "0"),
+        })),
+    };
+    const plan = (input: SuggestInputs, mode = modes.automatic) => {
+        const proposed = structuredClone(input.record);
+        applySuggestionChanges(proposed, new MeetingEngine(mode).plan(input));
+        return meetingRecordSchema.parse(SafeJSON.parse(SafeJSON.stringify(proposed)));
+    };
+    const read = (saved: MeetingRecord, withSuggested = true, source = transcript) =>
+        correctTranscript({
+            transcript: source,
+            record: saved,
+            config: meetingsConfigSchema.parse({}),
+            format: "json",
+            withSuggested,
+            applyAbove: 0,
+        });
+    const baseline = plan(data, substitute(modes.automatic, { operation: "review", adapter: "focused" }));
+    const after = plan(data);
+    expect(after.items.map((x) => [x.kind, x.id, x.confidence, x.kind === "speaker-range" && x.speaker])).toEqual(
+        baseline.items.map((x) => [x.kind, x.id, x.confidence, x.kind === "speaker-range" && x.speaker])
+    );
+    const out = read(after);
+    const changed = out.entries.findIndex((r) => r.speakerReviewOnly && r.guess);
+    expect(changed).toBeGreaterThanOrEqual(0);
+    const name = names[changed % 2]!;
+    expect(out.entries[changed]).toMatchObject({
+        band: "guess",
+        speaker: `[${name}: 65 %]`,
+        suggestedSpeaker: name,
+        confidence: 0.65,
+    });
+    expect(out.speakers).toEqual(read(baseline).speakers);
+    expect(read(after, false)).toEqual(read(baseline, false));
+    expect(read(plan(data, modes["three-pass"]))).toEqual(out);
+    expect(read(plan({ ...data, record: after }))).toEqual(out);
+    const noGuess = (r: MeetingRecord) => expect(read(r).entries[changed]?.suggestedSpeaker).toBeUndefined();
+    noGuess({ ...after, seats: undefined });
+    noGuess(
+        plan({
+            ...data,
+            speakerCues: [
+                { index: changed, person: "Other Guest", bounded: true, frames: "x", observationGroup: "screen" },
+            ],
+        })
+    );
+    const question = out.entries.find((row) => row.questioned);
+    expect(question?.guess).not.toBe(true);
+    const promise = "I will send the link.";
+    const revised = transcript.map((r, i) => (i === changed ? { ...r, text: promise } : r));
+    const consequential = plan({
+        ...data,
+        meeting: { ...data.meeting, transcript: revised },
+        measuredLines: measuredLines.map((l, i) => (i === changed ? { ...l, text: promise } : l)),
+    });
+    expect(read(consequential, true, revised).entries[changed]?.guess).not.toBe(true);
+    noGuess(plan({ ...data, record: after, hearings: [] }));
+    noGuess(plan({ ...data, record: after }, substitute(modes.automatic, { operation: "review", adapter: "focused" })));
+    expect(
+        read(
+            after,
+            true,
+            transcript.map((r, i) => (i === changed ? { ...r, text: "Edited." } : r))
+        ).entries[changed]?.guess
+    ).not.toBe(true);
+    for (const patch of [
+        { verified: false },
+        { group: "new" },
+        { kind: "overlap" },
+        { opposite: "speech" },
+        { samples: 8000 },
+        { fromSec: -1 },
+    ] as const) {
+        noGuess(plan({ ...data, hearings: data.hearings!.map((h) => (h.index === changed ? { ...h, ...patch } : h)) }));
+    }
+    noGuess(plan({ ...data, hearings: data.hearings!.map((h) => ({ ...h, group: "all" })) }));
+    noGuess(plan({ ...data, hearings: data.hearings!.slice(0, 16) }));
+});
+
+test("a declared pair can challenge a coarse channel tag without learning or applying the guess", async () => {
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const { meetingsConfigSchema } = await import("@genesiscz/utils/meetings/config");
+    const { correctTranscript } = await import("./transcript-corrections");
+    const now = "2026-03-01T10:00:00Z";
+    const local = "Avery Local",
+        remote = "Blake Remote";
+    const record = meetingRecordSchema.parse({
+        id: "pair",
+        title: "Pair",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [local, remote].map((name) => ({ name, self: name === local, from: ["platform-roster"] })),
+        seats: { room: [local], remote: [{ name: remote }] },
+    });
+    const measuredLines = Array.from({ length: 20 }, (_, index): LineEvidence => {
+        const mic = index % 2 === 0;
+        const level = mic ? 0.98 : 0.02;
+        return {
+            index,
+            startSec: index * 5,
+            endSec: index * 5 + 4,
+            text: "The catalog has a few more names.",
+            label: mic ? local : remote,
+            micShare: index === 18 ? 0 : level,
+            energyMic: level,
+            energyMicRaw: level,
+            echoOfCall: 0,
+            speaking: index < 16 ? { [mic ? local : remote]: 4 } : {},
+            liveName: !mic && index < 16 ? remote : undefined,
+            speakingUnknown: index >= 16,
+        };
+    });
+    const transcript = measuredLines.map((l) => ({
+        speaker: l.label,
+        startSec: l.startSec,
+        endSec: l.endSec,
+        text: l.text,
+    }));
+    const readings = measuredLines.map((l): import("./engine/input/RecordingObservations").Hearing => ({
+        index: l.index,
+        fromSec: l.startSec,
+        toSec: l.endSec,
+        kind: "single",
+        side: l.index % 2 === 0 ? "mic" : "call",
+        group: (l.index % 2 === 0 ? "a" : "b").repeat(64),
+        verified: true,
+        opposite: "clear",
+        samples: 48000,
+        seconds: 50,
+        share: 0.92,
+        digest: "c".repeat(64),
+    }));
+    const data: SuggestInputs = {
+        record,
+        now,
+        meeting: {
+            sourceMeetingId: "fixture",
+            title: "Call",
+            start: now,
+            transcript,
+            participants: record.participants,
+            speakers: [],
+            folders: [],
+        },
+        rules: ["evidence"],
+        dictionary: { abbrExpansion: "every", entries: [] },
+        sourceWords: [],
+        evidence: { speaking: [], segments: [], files: [] },
+        measuredLines,
+        hearings: readings.filter((x) => x.index !== 18),
+        channelAlternatives: new Map([[18, readings[18]!]]),
+    };
+    const run = (inputs: SuggestInputs, mode = modes.automatic) => {
+        const proposed = structuredClone(inputs.record);
+        applySuggestionChanges(proposed, new MeetingEngine(mode).plan(inputs));
+        const rows = correctTranscript({
+            record: proposed,
+            transcript,
+            config: meetingsConfigSchema.parse({}),
+            withSuggested: true,
+            format: "json",
+            applyAbove: 0,
+        }).entries;
+        return { proposed, rows };
+    };
+    const saved = run(data);
+    expect(saved.rows[18]).toMatchObject({ band: "guess", suggestedSpeaker: local, speakerReviewOnly: true });
+    expect(saved.rows[19]).toMatchObject({ band: "applied", speaker: remote });
+    // The local account may keep a second active icon beside the remote person's.
+    // Require a physically silent microphone and positive agreement on the other channel.
+    const dual = measuredLines.map((l) =>
+        l.index === 19 ? { ...l, liveName: remote, speakingUnknown: false, speaking: { [remote]: 4, [local]: 1 } } : l
+    );
+    expect(run({ ...data, measuredLines: dual }).rows[19]).toMatchObject({ band: "applied", speaker: remote });
+    // The segment can be tagged as the recorder even while the recorder's microphone is silent.
+    const tagged = { ...data, measuredLines: dual.map((l) => (l.index === 19 ? { ...l, liveName: local } : l)) };
+    expect(
+        run(tagged, substitute(modes.automatic, { operation: "assign", adapter: "declared" })).rows[19]?.band
+    ).not.toBe("applied");
+    const seen = run(tagged);
+    expect(seen.rows[19]).toMatchObject({ band: "applied", speaker: remote });
+    for (const patch of [
+        { liveName: "Extra Guest" },
+        { speakingUnknown: true },
+        { speaking: { [local]: 1 } },
+        { muted: [remote] },
+        { energyMicRaw: 0.19 },
+        { energyMic: 0.19 },
+        { tie: true },
+    ]) {
+        const changed = tagged.measuredLines.map((l) => (l.index === 19 ? { ...l, ...patch } : l));
+        expect(run({ ...tagged, record: seen.proposed, measuredLines: changed }).rows[19]?.band).not.toBe("applied");
+    }
+    const interrupted = data.hearings!.map((h) => (h.index === 19 ? { ...h, opposite: "speech" as const } : h));
+    expect(run({ ...tagged, hearings: interrupted }).rows[19]?.band).not.toBe("applied");
+    expect(run({ ...data, measuredLines: dual, hearings: interrupted }).rows[19]?.band).not.toBe("applied");
+    const outsider = dual.map((l) => (l.index === 19 ? { ...l, speaking: { [remote]: 4, "Other Guest": 1 } } : l));
+    expect(run({ ...data, measuredLines: outsider }).rows[19]?.band).not.toBe("applied");
+    expect(run(data, modes["three-pass"]).rows).toEqual(saved.rows);
+    expect(run({ ...data, record: saved.proposed }).rows).toEqual(saved.rows);
+    expect(
+        run(data, substitute(modes.automatic, { operation: "assign", adapter: "recurring" })).rows[18]?.suggestedSpeaker
+    ).not.toBe(local);
+    expect(
+        run({ ...data, channelAlternatives: undefined, record: saved.proposed }).rows[18]?.suggestedSpeaker
+    ).not.toBe(local);
+    for (const patch of [
+        { verified: false },
+        { kind: "overlap" },
+        { opposite: "speech" },
+        { fromSec: 91 },
+        { side: "call" },
+        { group: "c".repeat(64) },
+    ] as const) {
+        expect(
+            run({ ...data, channelAlternatives: new Map([[18, { ...readings[18]!, ...patch }]]) }).rows[18]
+                ?.suggestedSpeaker
+        ).not.toBe(local);
+    }
+    const short = { ...data, hearings: data.hearings!.slice(2) };
+    expect(run(short).rows[18]?.suggestedSpeaker).not.toBe(local);
+    expect(run(short).rows[19]?.band).not.toBe("applied");
+    for (const patch of [{ muted: [remote] }, { liveName: local }, { speaking: { [local]: 1 } }, { tie: true }]) {
+        const changed = measuredLines.map((row) => (row.index === 19 ? { ...row, ...patch } : row));
+        expect(run({ ...data, measuredLines: changed }).rows[19]?.band).not.toBe("applied");
+    }
 });
 
 test("a missing recorder account requires opposing observed voices and current activity on each mic line", async () => {
@@ -1015,6 +1443,15 @@ test("the selected term adapter needs a declared and observed acronym and treats
     const input = make("VQT.", known);
     const terms = (engine: InstanceType<typeof MeetingEngine>, source = input) =>
         engine.plan(source).fresh.filter((item) => item.kind === "term");
+    const noGlossary = make("No independent mention.", []);
+    const globalWords = { ...noGlossary, sourceWords: known.map((value) => ({ value })) };
+    const legacy = MeetingEngine.named("legacy");
+    expect(terms(legacy, globalWords).some((item) => item.heard === "komentu")).toBeFalse();
+    expect(terms(legacy, globalWords)).toContainEqual(
+        expect.objectContaining({ heard: "merge questy", proposed: "merge requesty" })
+    );
+    const repeated = { ...make("We also use comments.", []), sourceWords: globalWords.sourceWords };
+    expect(terms(legacy, repeated).some((item) => item.heard === "komentu")).toBeTrue();
     const control = terms(MeetingEngine.named("legacy"));
     expect(control.some((item) => item.heard === "komentu")).toBe(true);
     const alternate = new MeetingEngine(substitute(modes.automatic, { operation: "terms", adapter: "legacy" }));

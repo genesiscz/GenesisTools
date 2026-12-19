@@ -453,6 +453,7 @@ describe("buildPolished", () => {
             "- 00:05 [Fake: Speaker 2] Dobře, díky.\n+ 00:05 Bob Example 80 %\n// answers Alice"
         );
         expect(markdown).toContain("| Bob Example | 1 | 0 | 1 |");
+        expect(markdown).not.toContain("shown as `[Name: NN %]`");
         expect(markdown).toContain("- 00:10 apí\n+ 00:10 API\n// a developer word 90 %");
         expect(markdown).toContain("**U1** `00:10`");
         expect(markdown).toContain("- b) něco jiného");
@@ -1079,6 +1080,125 @@ describe("authorless document", () => {
         expect(build(9).claims.find((c) => c.kind === "question")?.citation).toBeNull();
         expect(current.markdown).toContain("3 unnamed lines, including 2 without a speaker question");
         expect(current.markdown).toContain("(question i4, [warehouse");
+    });
+
+    test("optional screen spelling checks link to corrected positions without inserting unconfirmed words", () => {
+        const source = {
+            ...input,
+            transcript: {
+                ...input.transcript,
+                entries: [
+                    { speaker: "Speaker 1", startSec: 1, sourceIndex: 5, text: "The queue is ready." },
+                    { speaker: "Speaker 1", startSec: 2, sourceIndex: 7, text: "The second queue is ready." },
+                ],
+            },
+        };
+        const clean = buildAutomaticPolished(source);
+        const review = buildAutomaticPolished({ ...source, screenSpellingLines: [7, 7, 1, 23] });
+        expect(review.claims).toEqual(clean.claims);
+        expect(review.status).toBe(clean.status);
+        expect(clean.markdown).not.toContain("Screen spelling");
+        const note = review.markdown.split("\n").find((line) => line.includes("Screen spelling"));
+        expect(note).toContain("warehouse-v1#L2@00:02");
+        expect(note?.match(/#transcript-line-/gu)).toHaveLength(1);
+        expect(note).not.toContain("L1@");
+        expect(buildAutomaticPolished({ ...source, screenSpellingLines: [1] }).markdown).toBe(clean.markdown);
+    });
+
+    test("a retraction in the same source turn blocks the positive claim, even with no owner", () => {
+        for (const text of [
+            "I will send the draft. I changed my mind and will not send it.",
+            "I will send the draft. I won't send it after all.",
+            "I will send it, but I won't send it after all.",
+            "We decided to use plan A. We changed our minds and rejected it.",
+            "Pošlu ten návrh. Rozmyslel jsem si to.",
+            "Dohodli sme sa na termíne. Beriem to späť.",
+        ]) {
+            const source = {
+                ...input,
+                transcript: { ...input.transcript, entries: [{ speaker: "Speaker 1", startSec: 8, text }] },
+            };
+            const document = buildAutomaticPolished(source);
+            expect(document.status).toBe("partial");
+            expect(document.claims.filter((c) => c.kind === "decision" || c.kind === "action")).toEqual([]);
+            expect(document.claims).toContainEqual(expect.objectContaining({ kind: "uncertainty", quote: text }));
+            expect(document.reasons.join(" ")).toContain("line 1 at 00:08");
+            expect(document.reasons.join(" ")).toContain(text.slice(0, 12));
+            expect(document.reasons.join(" ")).not.toContain("term item");
+            expect(document.markdown).toContain("No explicit commitment was identified");
+        }
+    });
+
+    test("a proposed appointment has a source time but no invented acceptance, owner or date", () => {
+        const build = (texts: string[]) =>
+            buildAutomaticPolished({
+                ...input,
+                transcript: {
+                    ...input.transcript,
+                    entries: texts.map((text, i) => ({ text, speaker: "Speaker 1", startSec: 2 * i })),
+                },
+            });
+        const texts = [
+            "I will send you the link.",
+            "Let us meet on Friday at 13:30.",
+            "Dívejte, já dávám středu 21. 10. v 14:30.",
+            "Dobře. Já vám pošlu odkaz na tu žádost a pokud se rozhodnete, můžete si ji stáhnout.",
+        ];
+        const good = build(texts);
+        const actions = good.claims.filter((c) => c.kind === "action");
+        expect(actions.map((x) => x.quote)).toEqual([...texts.slice(0, 3), "Já vám pošlu odkaz na tu žádost"]);
+        expect(actions.every((c) => c.owner === null && c.due === null)).toBe(true);
+        expect(good.claims.some((c) => c.kind === "decision")).toBeFalse();
+        const section = good.markdown.split("## Action items")[1]!.split("## ")[0]!;
+        expect(section).toContain("Proposed meeting");
+        for (const n of [1, 2, 3, 4]) {
+            expect(section).toContain(`#transcript-line-${n}`);
+        }
+        expect(good.markdown).toContain("## Selected excerpts");
+        const message =
+            "Díky. Já vám pošlu link na tu nabídku a pokud se rozhodnete, že ji chcete, tak toho můžete využít. Pokud chcete doklad, napište.";
+        expect(
+            build([message])
+                .claims.filter((c) => c.kind === "action")
+                .map((c) => c.quote)
+        ).toEqual(["Já vám pošlu link na tu nabídku"]);
+        for (const other of [
+            "Let us meet on Friday at 33:30.",
+            "Let us meet on Friday at 13:30?",
+            "Let us meet on Friday at 13:30. Never mind.",
+            "Could we meet on Friday at 13:30?",
+            "Já dávám čtvrtek v 15:00, nebo v 18:00.",
+            "Já vám pošlu odkaz a pokud ne, zavolejte.",
+            "Já vám pošlu link jen pokud souhlasíte a pokud se rozhodnete, můžete si ho uložit.",
+            "Já vám pošlu link a pokud chcete, můžete ho využít. Nakonec ne.",
+            "Já vám pošlu odkaz a pokud se rozhodnete, můžete si ho stáhnout. Beru to zpět.",
+        ]) {
+            expect(build([other]).claims.some((c) => c.kind === "action")).toBeFalse();
+        }
+    });
+    test("an English promise after an introduction keeps its own deadline and never borrows the introduction", () => {
+        const action = (text: string) =>
+            buildAutomaticPolished({
+                ...input,
+                transcript: { ...input.transcript, entries: [{ speaker: "Speaker 1", startSec: 8, text }] },
+            }).claims.filter((c) => c.kind === "action");
+        expect(action("The draft is ready. I will send it tomorrow.")).toEqual([
+            expect.objectContaining({ quote: "I will send it tomorrow.", due: null, owner: null }),
+        ]);
+        expect(action("The draft is ready. I'll send it by 2028-04-20. Thanks.")).toMatchObject([
+            { quote: "I'll send it by 2028-04-20.", due: "2028-04-20" },
+        ]);
+        for (const tail of [
+            "I will not send it.",
+            "I will be away.",
+            "I will send it?",
+            "I will send it if asked.",
+            "I will send it. I changed my mind.",
+            "I will send it. I'll test it.",
+            '"I will send it."',
+        ]) {
+            expect(action(`The draft is ready. ${tail}`)).toEqual([]);
+        }
     });
 
     test("a clearly stated promise within a longer Czech or Slovak turn retains its own quote and source", () => {

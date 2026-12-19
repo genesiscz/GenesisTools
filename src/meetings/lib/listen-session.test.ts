@@ -210,6 +210,159 @@ describe("optional review policy", () => {
         expect(selectReviewQuestions(requests, meeting.items, { budget: 7, context }).questions).toHaveLength(7);
     });
 
+    test("an assigned summary action cannot turn every partial word match into another commitment", async () => {
+        const statements = [
+            "The release calendar lists the sample.",
+            "The release calendar lists the sample export.",
+            "I will check the release calendar.",
+            "Another release calendar lists the sample export.",
+            "The warehouse inventory snapshot.",
+        ];
+        const transcript = statements.map((text, i) => ({
+            speaker: "Host channel",
+            text,
+            startSec: i * 5,
+            endSec: i * 5 + 4,
+        }));
+        const { meeting } = await fixture(
+            statements.map((_, i) =>
+                speaker(`i${i + 1}`, i * 5, "Alice Example", {
+                    evidence: { transcriptLine: i, endSec: i * 5 + 4 },
+                })
+            )
+        );
+        const points = ["release calendar sample export", "warehouse inventory snapshot"].map((text) => ({
+            kind: "action" as const,
+            person: "Alice Example",
+            text,
+            keyWords: text.split(" "),
+        }));
+        const context = { listenBelow: 0.6, transcript, points, materialReview: true };
+        const requests = statements.map((_, i) => candidate(`i${i + 1}`, i * 5));
+        const result = selectReviewQuestions(requests, meeting.items, { context, budget: 0 });
+        expect(result.questions.flatMap((q) => q.decides).sort()).toEqual(["i2", "i3", "i4", "i5"]);
+        expect(result.deferred.flatMap((d) => d.targetIds)).toEqual(["i1"]);
+    });
+
+    test("an ordinary single clip remains optionally correctable while a conflict and a promise stay in the queue", async () => {
+        const transcript = [
+            "The catalog includes a second page.",
+            "The index shows the last page.",
+            "I will send the link.",
+        ].map((text, index) => ({ speaker: "Host channel", text, startSec: index * 5, endSec: index * 5 + 4 }));
+        const { meeting } = await fixture(
+            transcript.map(({ startSec, endSec }, i) =>
+                speaker(`i${i + 1}`, startSec, "Alice Example", {
+                    evidence: {
+                        transcriptLine: i,
+                        endSec,
+                        reviewOnly: true,
+                        ...(i === 1 ? { channelConflict: true } : {}),
+                    },
+                })
+            )
+        );
+        const heard = new Map(
+            transcript.map((line, index) => [
+                index,
+                {
+                    index,
+                    fromSec: line.startSec,
+                    toSec: line.endSec,
+                    kind: "single" as const,
+                    side: "call" as const,
+                    verified: true,
+                    samples: 32000,
+                    seconds: 40,
+                    share: 0.8,
+                    digest: "f".repeat(64),
+                    group: "c".repeat(64),
+                },
+            ])
+        );
+        const requests = transcript.map(({ startSec }, i) => candidate(`i${i + 1}`, startSec));
+        const context = {
+            listenBelow: 0.6,
+            transcript,
+            points: [],
+            materialReview: true,
+            recording: { record: meeting, heard },
+        };
+        const before = structuredClone(meeting.items);
+        const selected = selectReviewQuestions(requests, meeting.items, { context, budget: 12 });
+        expect(selected.questions.flatMap((q) => q.decides).sort()).toEqual(["i2", "i3"]);
+        expect(selected.deferred).toEqual([{ reason: "low-consequence", targetIds: ["i1"] }]);
+        expect(meeting.items).toEqual(before);
+        heard.delete(0);
+        expect(selectReviewQuestions(requests, meeting.items, { context }).questions).toHaveLength(3);
+    });
+
+    test("the review ceiling cannot force a spare, unlinked long passage into the listening queue", async () => {
+        const { reviewPolicies } = await import("./engine/review/registry");
+        const { modes } = await import("./engine/modes");
+        const transcript = [
+            "The first appendix is ready.",
+            "The colors on this slide are dark.",
+            "I will check it.",
+        ].map((text, index) => ({
+            text,
+            startSec: index * 5,
+            endSec: index * 5 + 4,
+            speaker: "Host channel",
+        }));
+        const { meeting } = await fixture([
+            speaker("i1", 0, "Alice Example", { toSec: 5, evidence: { reviewOnly: true, endSec: 9 } }),
+            speaker("i2", 10, "Alice Example", { evidence: { reviewOnly: true, endSec: 14 } }),
+        ]);
+        const heard = new Map(
+            transcript.map((line, index) => [
+                index,
+                {
+                    index,
+                    fromSec: line.startSec,
+                    toSec: line.endSec,
+                    kind: "single" as const,
+                    side: "call" as const,
+                    verified: true,
+                    samples: 48000,
+                    seconds: 20,
+                    share: 0.6,
+                    digest: "c".repeat(64),
+                    group: "e".repeat(64),
+                },
+            ])
+        );
+        const context = {
+            listenBelow: 0.6,
+            transcript,
+            points: [],
+            materialReview: true,
+            recording: { record: meeting, heard },
+        };
+        const run = (mode: typeof modes.automatic.parts.review) => {
+            const asks: number[] = [];
+            const report = reviewPolicies.create(mode).schedule({
+                taken: meeting.items,
+                context,
+                voiceQuestions: [candidate("i1", 0, { toSec: 9 }), candidate("i2", 10)],
+                candidates: [],
+                budget: 10,
+                words: () => [],
+                ask: (q) => {
+                    asks.push(q.fromSec);
+                    return true;
+                },
+            });
+            return { asks, report };
+        };
+        const before = structuredClone(meeting.items);
+        expect(run("consequential").asks).toHaveLength(2);
+        const result = run(modes.automatic.parts.review);
+        expect(result.asks).toEqual([10]);
+        expect(result.report?.deferred).toEqual([{ reason: "low-consequence", targetIds: ["i1"] }]);
+        expect(meeting.items).toEqual(before);
+    });
+
     test("three voices at 300 different times have three representatives and only the answered clip can be confirmed", async () => {
         const { MeetingEngine } = await import("./engine/MeetingEngine");
         const { applySuggestionChanges } = await import("./suggest");
@@ -539,6 +692,70 @@ describe("optional review policy", () => {
         const reloaded = structuredClone(meeting);
         refreshSpeakerQuestions(reloaded.items, context);
         expect(choices(reloaded)).toEqual(choices(meeting));
+    });
+
+    test("a listening correction can challenge the selected side without changing its eligible names", async () => {
+        const { LineSpeakers } = await import("./speaker-evidence");
+        const { ConsequentialReview } = await import("./engine/review/ConsequentialReview");
+        const { groupSpeakerQuestions, refreshSpeakerQuestions } = await import("./questions");
+        const { ProposalReconciler } = await import("./engine/evidence/ProposalReconciler");
+        const [local, remote, gone] = ["Avery Local", "Blake Remote", "Cory Gone"] as const;
+        const { meeting } = await fixture([
+            speaker("i1", 10, remote, { evidence: { reviewOnly: true, endSec: 14, transcriptLine: 0 } }),
+        ]);
+        meeting.participants = [local, remote, gone].map((name) => ({ name, from: ["user"], self: name === local }));
+        meeting.seats = { room: [local], remote: [{ name: remote }, { name: gone, toSec: 5, fromSec: 0 }] };
+        const line = {
+            index: 0,
+            startSec: 10,
+            endSec: 14,
+            label: "Host channel",
+            speaking: {},
+            text: "I will send the link.",
+            micShare: 0,
+            energyMic: 0.01,
+            energyMicRaw: 0.02,
+        };
+        const transcript = [{ speaker: line.label, startSec: 10, endSec: 14, text: line.text }];
+        const presence = [
+            { name: gone, fromSec: 0, toSec: 5 },
+            { name: remote, fromSec: 0, toSec: 28 },
+        ];
+        const speakers = new LineSpeakers({
+            record: meeting,
+            lines: [line],
+            presence,
+            selfName: local,
+            meeting: {
+                title: "Example",
+                start: now,
+                sourceMeetingId: "test",
+                speakers: [],
+                folders: [],
+                participants: meeting.participants,
+                transcript,
+            },
+        });
+        const context = { transcript, materialReview: true, listenBelow: 0.6, points: [], speakers, presence };
+        const proposals = new ProposalReconciler(meeting.items, now);
+        const voiceQuestions = groupSpeakerQuestions(proposals.taken, new Set(), context);
+        new ConsequentialReview().schedule({
+            context,
+            voiceQuestions,
+            candidates: [],
+            taken: proposals.taken,
+            budget: 0,
+            words: () => [],
+            ask: (q, point) => proposals.ask(q, point),
+        });
+        proposals.finish();
+        const q = openQuestions(meeting)[0]!;
+        expect(q.choices).toEqual([remote, local]);
+        expect(speakers.choices([0])).toEqual([remote]);
+        expect(q.evidence?.review).toMatchObject({ inputChoices: [remote] });
+        const reloaded = structuredClone(meeting);
+        refreshSpeakerQuestions(reloaded.items, context);
+        expect(openQuestions(reloaded)[0]?.choices).toEqual([remote, local]);
     });
 
     test("a broad rule cannot turn one answer into a confirmation of unplayed speech", async () => {
@@ -1004,6 +1221,8 @@ describe("listen session", () => {
         expect(new Set(asked).size).toBe(2);
         expect(fx.item(asked[0]!)).toMatchObject({ status: "suggested", comment: "Check the slides" });
         expect(fx.item(asked[1]!)).toMatchObject({ status: "confirmed", answer: "Bob Example" });
+        expect(adapter.notes.at(-1)).toMatchObject({ kind: "ended", decided: 1, skipped: 0, open: 1 });
+        expect(readAnswerEvents(fx.logPath).at(-1)).toMatchObject({ event: "round-end", asked: 2, open: 1 });
     });
 
     test("ledger failure does not replace the adapter error", async () => {
@@ -1358,6 +1577,7 @@ describe("listen session", () => {
 
         expect(await fx.session(adapter).run()).toBe("done");
         expect(adapter.asked.map((asked) => asked.question.id)).toEqual(["i1", "i1"]);
+        expect(adapter.notes.at(-1)).toMatchObject({ kind: "ended", decided: 0, skipped: 1, open: 0 });
         expect(fx.item("i1")).toMatchObject({ status: "rejected" });
     });
 

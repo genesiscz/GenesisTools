@@ -1342,6 +1342,37 @@ describe("the record's own copy of its source", () => {
         expect(readSourceCopy(folder, "meeting", ref)?.value.title).toBe("Planning");
     });
 
+    test("a saved-source read requires a local copy and never inherits the provider word list", async () => {
+        const { savedMeetingSource, localCompletionSource } = await import("./sources");
+        const { makeCall, ordinary } = await import("./testing/scenarios");
+        const { store, record } = await newRecord();
+        expect(savedMeetingSource(record, store)).toBeUndefined();
+        await expect(localCompletionSource(record, store, { requireCopy: true })).rejects.toThrow(
+            "no saved transcript copy"
+        );
+        await copyBackedSource(fakeSource(), store.folder(record.id)).load("abc");
+        const joined = await makeCall({ scenario: ordinary });
+        for (const fixture of [{ store, record }, joined]) {
+            const saved = savedMeetingSource(fixture.record, fixture.store);
+            expect(saved).toBeDefined();
+            const isolated = await localCompletionSource(fixture.record, fixture.store, { requireCopy: true });
+            const opened = OpenedMeeting.of(fixture.store, fixture.record, isolated);
+            expect((await opened.meeting()).title).toBe("Planning");
+            expect(await opened.sourceWords()).toEqual([]);
+            const { openScreenRecord } = await import("./screen-leads");
+            const { frameIndexPath } = await import("./frame-index");
+            writeFileSync(frameIndexPath(fixture.store.folder(fixture.record.id)), "");
+            const reload = spyOn(CallTimeline, "forRecord").mockRejectedValue(new Error("reopened the provider"));
+            try {
+                const read = await openScreenRecord(fixture.store, fixture.record, { opened, savedOnly: true });
+                expect(read?.zeroMs).toBe((await opened.timeline()).zeroMs);
+                expect(reload).not.toHaveBeenCalled();
+            } finally {
+                reload.mockRestore();
+            }
+        }
+    });
+
     test("a record that owns its copy answers every meeting read from it, whatever id is asked", async () => {
         const { store, record } = await newRecord();
         const folder = store.folder(record.id);

@@ -223,8 +223,8 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number) {
                     run.note(`the recorder stopped on an error: ${errorText(err)}`);
                     state.stopReason = "error";
                 },
-                onPaused: (at) => {
-                    run.recordingRecord.closeSpan("paused", at);
+                onPaused: (at, cause) => {
+                    run.recordingRecord.closeSpan("paused", at, cause);
                     state.paused = true;
                     run.saveState();
                     run.recordingRecord.markStatus("paused");

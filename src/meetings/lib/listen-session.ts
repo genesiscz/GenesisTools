@@ -46,7 +46,7 @@ export type SessionNote =
     | { kind: "undone"; label: string }
     /** Esc found the previous answer decided again by someone else since: it stays, and the round goes on. */
     | { kind: "not-undone"; label: string; reason: string }
-    | { kind: "ended"; reason: RoundEndReason; decided: number; open: number; budget: number };
+    | { kind: "ended"; reason: RoundEndReason; decided: number; skipped: number; open: number; budget: number };
 
 /** One way a person answers a session's questions: the terminal with audio, or an answer given on the command line. */
 export interface ListenAdapter {
@@ -98,6 +98,8 @@ export interface ListenSessionOptions {
 interface Step {
     question: QuestionItem;
     token: string;
+    /** A comment can change the journal while leaving the question open. */
+    status?: QuestionItem["status"];
     answer?: string;
     /** Present only for a sampled speaker the listener actually confirmed or corrected. */
     spotCheckChanged?: boolean;
@@ -274,16 +276,18 @@ export class ListenSession {
         }
 
         const open = openQuestions(this.current()).length;
-        const decided = this.decidedCount();
+        const asked = this.steps.filter((step) => !step.parts);
+        const decided = asked.filter((step) => step.status === "confirmed").length;
+        const skipped = asked.filter((step) => step.status === "rejected").length;
 
         if (!this.roundEnded) {
             if (this.ownsRound) {
-                this.log({ event: "round-end", at: new Date().toISOString(), reason, asked: decided, open });
+                this.log({ event: "round-end", at: new Date().toISOString(), reason, asked: asked.length, open });
             }
             this.roundEnded = true;
         }
 
-        this.options.adapter.note({ kind: "ended", reason, decided, open, budget: this.options.budget });
+        this.options.adapter.note({ kind: "ended", reason, decided, skipped, open, budget: this.options.budget });
         this.ended = true;
     }
 
@@ -353,10 +357,6 @@ export class ListenSession {
             fresh.find((question) => this.parentOf.has(question.id)) ??
             fresh.find((question) => this.inScope(question))
         );
-    }
-
-    private decidedCount(): number {
-        return this.steps.filter((step) => !step.parts).length;
     }
 
     /** The budget units used, in the order they were first used: one per decided question, its parts included. */
@@ -430,18 +430,17 @@ export class ListenSession {
         }
 
         this.entries.push(entry);
-        const saved =
-            question.group === "spot-check" && outcome !== "skip"
-                ? entry.changes.find((change) => change.id === question.id)?.after
-                : undefined;
+        const saved = entry.changes.find((change) => change.id === question.id)?.after;
         const original = question.evidence?.originalSpeaker;
         this.steps.push({
             question,
             token: entry.token,
             settled: entry.settled,
             ...(known ? { known: true } : {}),
-            ...(outcome === "skip" ? {} : { answer: outcome.answer }),
-            ...(saved?.kind === "question" &&
+            status: saved?.status,
+            ...(saved?.kind === "question" && saved.status === "confirmed" ? { answer: saved.answer } : {}),
+            ...(question.group === "spot-check" &&
+            saved?.kind === "question" &&
             saved.status === "confirmed" &&
             saved.answer &&
             typeof original === "string"

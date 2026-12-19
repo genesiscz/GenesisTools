@@ -16,6 +16,7 @@ import { citesPoint, keyWords, type SummaryPoint } from "@genesiscz/utils/transc
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import type { MutedCallLines } from "./call-mutes";
+import { actionMentions } from "./engine/review/ActionMentions";
 import { needsCommitmentReview } from "./polish/commitments";
 import type { LineSpeakers } from "./speaker-evidence";
 import { needsSpeakerReview, speakerScoresOf } from "./speaker-scores";
@@ -56,12 +57,14 @@ export interface QuestionContext {
     listenBelow: number;
     /** The opt-in policy preserves short uncertainty that can change a decision or its owner. */
     materialReview?: boolean;
+    actionMentions?: ReadonlySet<number>;
     /** A long uncertain stretch is eligible for the same queue, even if its individual lines are short. */
     stretchTargets?: ReadonlySet<string>;
     /** Internal, opt-in observation index. No voice vector or identity travels with a group. */
     recording?: {
         record: MeetingRecord;
         heard: ReadonlyMap<number, import("./engine/input/RecordingObservations").Hearing>;
+        speakerCues?: readonly import("./engine/context/ScreenActivity").ScreenSpeakerCue[];
     };
     callMutes?: MutedCallLines;
     speakers?: LineSpeakers;
@@ -154,12 +157,11 @@ export function rangeLines(context: QuestionContext, item: RangeItem) {
     );
 }
 
-export function commitmentAt(text: string, context: QuestionContext) {
-    if (needsCommitmentReview(text)) {
-        return true;
-    }
-    const words = new Set(keyWords(text));
-    return context.points.some((point) => point.kind === "action" && point.person && citesPoint(words, point));
+export function commitmentAt(line: { index: number; text: string }, context: QuestionContext) {
+    return (
+        needsCommitmentReview(line.text) ||
+        (context.actionMentions ?? actionMentions(context.transcript, context.points)).has(line.index)
+    );
 }
 
 /** How much the answer changes: the words at stake, decisions, cited summary points, and an action's owner. */
@@ -180,6 +182,7 @@ const reviewSpan = z.object({ fromSec: z.number().nonnegative(), toSec: z.number
 const reviewEvidence = z.object({
     rank: z.number(),
     consequential: z.boolean(),
+    inputChoices: z.array(z.string()).optional(),
     versions: z.record(z.string(), z.string()).optional(),
     parents: z.record(z.string(), z.string()).optional(),
     voice: z
@@ -262,8 +265,7 @@ export function consequentialQuestion(
     if (context.materialReview && question.about === "speaker" && targets.length) {
         return targets.some(
             (item) =>
-                item.kind === "speaker-range" &&
-                rangeLines(context, item).some((line) => commitmentAt(line.text, context))
+                item.kind === "speaker-range" && rangeLines(context, item).some((line) => commitmentAt(line, context))
         );
     }
 
@@ -480,7 +482,14 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             (context.materialReview &&
                 reviewEvidenceOf(question) &&
                 ranges.length > 0 &&
-                ranges.every((r) => r.evidence?.callActivity === "current" && !needsSpeakerReview(r))) ||
+                ranges.every(
+                    (r) =>
+                        (r.evidence?.callActivity === "current" ||
+                            r.evidence?.callActivity === "recurring" ||
+                            r.evidence?.callActivity === "declared-input" ||
+                            r.evidence?.callActivity === "paired") &&
+                        !needsSpeakerReview(r)
+                )) ||
             ranges.some((r) => r.status === "rejected" && r.evidence?.retired) ||
             (new Set(indices.map((i) => speakers.key(i))).size > 1 && ranges.length > 1)
         ) {
@@ -488,7 +497,25 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             question.evidence = { ...question.evidence, retired: "speaker-eligibility" };
             continue;
         }
-        const choices = passageChoices(question, indices, speakers);
+        let choices = passageChoices(question, indices, speakers);
+        const review = reviewEvidenceOf(question);
+        const address = question.evidence?.transcriptLine;
+        if (
+            context.materialReview &&
+            review &&
+            typeof address === "number" &&
+            indices.includes(address) &&
+            question.evidence?.reason !== "not-the-seat-person"
+        ) {
+            const offered = speakers.correctionChoices(address, choices);
+            if (offered.length > choices.length) {
+                review.inputChoices = choices;
+                choices = offered;
+            } else {
+                delete review.inputChoices;
+            }
+            question.evidence = { ...question.evidence, review };
+        }
         if (!Bun.deepEquals(choices, question.choices)) {
             question.choices = choices;
             delete question.signature;
@@ -532,7 +559,7 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
         const text = lines.map((line) => line.text).join(" ");
         const importance = importanceOf(text);
         const material = impactOf(text, item.label, context);
-        const commitment = context.materialReview ? lines.find((line) => commitmentAt(line.text, context)) : undefined;
+        const commitment = context.materialReview ? lines.find((line) => commitmentAt(line, context)) : undefined;
         const consequential =
             commitment !== undefined || (context.materialReview && item.evidence?.labelConflict === true);
 

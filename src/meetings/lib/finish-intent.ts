@@ -17,18 +17,31 @@ import {
 } from "@genesiscz/utils/storage/atomic-file";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
+import { escapeTerminalControls, truncateText } from "@genesiscz/utils/string";
+import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { z } from "zod";
 import { loadMeetingContext } from "./engine/context/observations";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
 import { MeetingEngine } from "./engine/MeetingEngine";
 import type { MeetingsMode } from "./engine/modes/catalog";
-import { prepareMeetingReview, reconcileBlindReview, reviewDeferralsSchema } from "./engine/review/blind";
+import {
+    applyReviewHolds,
+    prepareMeetingReview,
+    reconcileBlindReview,
+    reviewDeferralsSchema,
+} from "./engine/review/blind";
 import type { FinishContext, FinishParams, FinishResult } from "./finish";
 import { OpenedMeeting } from "./opened-meeting";
 import { automaticCorrectionRecord } from "./polish/automatic";
 import { errorText } from "./shared";
 import { localCompletionSource } from "./sources";
-import { applySuggestionChanges, StaleSuggestionError, SUGGEST_RULES, type SuggestChanges } from "./suggest";
+import {
+    applySuggestionChanges,
+    StaleSuggestionError,
+    SUGGEST_RULES,
+    type SuggestChanges,
+    suggestionItemChanges,
+} from "./suggest";
 import { previewForFinish } from "./suggest-run";
 import { correctTranscript } from "./transcript-corrections";
 
@@ -366,19 +379,8 @@ export async function runFinishIntent(
                 if (reconciled.status !== "reconciled") {
                     throw new FinishConflict("The blind review is stale or does not cover the requested targets.");
                 }
-                const affected = new Set(reconciled.dependentTargetIds);
-                for (const target of packet.targets) {
-                    if (target.about === "speaker" && affected.has(target.targetId)) {
-                        disputed.push(target);
-                    }
-                }
-                for (const observation of reconciled.observations) {
-                    if (observation.disposition !== "agrees") {
-                        issues.push(
-                            `Independent review ${observation.disposition} for ${observation.questionIds.join(", ")}.`
-                        );
-                    }
-                }
+                issues.push(...applyReviewHolds(proposed, packet, reconciled));
+                changes = { ...changes, ...suggestionItemChanges(record, proposed) };
             }
         }
 
@@ -411,8 +413,9 @@ export async function runFinishIntent(
         // instruction or the glossary without an addressed human decision.
         const terms = engine.terms.select(contextResult);
         const screenTerms = terms.filter((term) => term.authority === "review" && term.evidence.screen);
-        if (screenTerms.length) {
-            const lines = [...new Set(screenTerms.map((term) => term.occurrence.entry + 1))];
+        const screenSpellingLines = [...new Set(screenTerms.map((term) => term.occurrence.entry))];
+        if (screenSpellingLines.length) {
+            const lines = screenSpellingLines.map((index) => index + 1);
             warnings.push(
                 `Screen spelling evidence available on ${lines.length} transcript lines (first: ${lines.slice(0, 3).join(", ")}). Unconfirmed spellings were left unchanged.`
             );
@@ -431,8 +434,21 @@ export async function runFinishIntent(
             disputed,
             glossary,
             issues: [...corrections.issues, ...issues],
+            screenSpellingLines,
             transcript: { state: "available", sourceId: source.meeting.sourceMeetingId, entries: applied.entries },
         };
+        const pendingTerms = proposed.items
+            .filter((item) => item.kind === "term")
+            .filter((item) => item.status === "suggested" && item.proposed);
+        if (pendingTerms.length) {
+            const examples = pendingTerms.slice(0, 3).map((item) => {
+                const at = item.atSec === undefined ? "" : ` at ${formatClock(item.atSec)}`;
+                return `${item.id}${at} “${truncateText(escapeTerminalControls(item.heard), 60)}”`;
+            });
+            warnings.push(
+                `Optional spelling suggestions include ${examples.join(", ")}. See items --kind term for all ${pendingTerms.length}.`
+            );
+        }
         const document = engine.publisher.build(documentInput);
         if (document.speakerCoverage) {
             warnings.push(document.speakerCoverage);

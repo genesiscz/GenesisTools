@@ -1,4 +1,5 @@
 import { runTool } from "@genesiscz/utils/cli";
+import { requestedCommandFromArgv } from "@genesiscz/utils/cli/lazy-registrars";
 import { Command } from "commander";
 import { errorJSON, errorText } from "./lib/shared";
 import { MEETINGS_REGISTRARS } from "./registrars";
@@ -14,6 +15,18 @@ const program = new Command();
 program
     .name("meetings")
     .description("Meetings as one record each: projects, the transcript dictionary, recording and review");
+
+// Commander handles root help before reporting an unknown operand. A caller probing
+// a missing command must be able to distinguish that from successful command help.
+const requested = requestedCommandFromArgv(process.argv);
+if (
+    requested &&
+    requested !== "help" &&
+    process.argv.slice(2).some((arg) => arg === "--help" || arg === "-h") &&
+    !MEETINGS_REGISTRARS.some((entry) => entry.names.includes(requested))
+) {
+    program.error(`error: unknown command '${requested}'`, { code: "commander.unknownCommand" });
+}
 
 await runTool(program, {
     tool: "meetings",

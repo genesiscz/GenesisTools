@@ -192,6 +192,48 @@ async function fixture(
     return { store, meeting, journal, ledger, item, events };
 }
 
+test("clearing seats and speaker mappings is explicit and one Undo restores all three without changing meeting tags", async () => {
+    const { setMeetingFields } = await import("./meeting-fields");
+    const fx = await fixture(
+        [],
+        {},
+        {
+            labels: ["weekly"],
+            seats: { room: ["Avery"], remote: [{ name: "Birch" }] },
+            speakers: {
+                labels: { Left: "Avery" },
+                assignments: [{ id: "a1", label: "Left", person: "Birch", fromSec: 1, toSec: 4, at: now }],
+            },
+        }
+    );
+    const read = () => new MeetingStore(fx.store.storage).read(fx.meeting.id)!;
+    const run = (change: Parameters<typeof setMeetingFields>[0]["change"]) =>
+        setMeetingFields({
+            record: read(),
+            store: fx.store,
+            actor: { kind: "cli" },
+            config: new MeetingsConfigStore(),
+            change: meetingFieldsChange(change),
+        });
+    await expect(run({ seats: { room: [], remote: [] }, unset: ["seats"] })).rejects.toThrow("both");
+    expect(read()).toEqual(fx.meeting);
+    const { decided } = await run({ unset: ["seats", "speaker-labels", "assignments"] });
+    expect(read().seats).toBeUndefined();
+    expect(read().speakers).toEqual({ labels: {} });
+    expect(read().labels).toEqual(["weekly"]);
+    const journal = new DecisionJournal({ store: new MeetingStore(fx.store.storage) });
+    expect(journal.read(fx.meeting.id).at(-1)?.action).toMatchObject({
+        kind: "set",
+        unset: ["seats", "speaker-labels", "assignments"],
+    });
+    await journal.revert({ meeting: fx.meeting.id, token: decided.entry!.token, actor: { kind: "cli" } });
+    expect(read().seats).toEqual(fx.meeting.seats);
+    expect(read().speakers).toEqual(fx.meeting.speakers);
+    await run({ unset: ["seats"] });
+    expect(read().seats).toBeUndefined();
+    expect(read().speakers).toEqual(fx.meeting.speakers);
+});
+
 test("a live subscriber receives one journal rejection after subscribing and stops at the round end", async () => {
     const { store, meeting, journal } = await fixture([question("i1")]);
     const path = join(store.folder(meeting.id), ANSWER_LOG_FILE);
@@ -1674,6 +1716,16 @@ describe("speaker answers and their project voice prints", () => {
             expect(readVoiceLibrary().library.samples).toEqual([]);
             const { duplicateMeeting } = await import("./duplicate");
             const copy = await duplicateMeeting({ store: fx.store, ref: fx.meeting.id, withoutItems: true });
+            expect(fx.store.read(copy.id)?.seats).toBeUndefined();
+            // The empty copy has no occupancy decisions. Supply the same seats
+            // explicitly so the refusal test still reaches the sample gate.
+            const seats = fx.store.read(fx.meeting.id)!.seats!;
+            expect(seats).toBeDefined();
+            await new DecisionJournal({ store: fx.store }).apply({
+                meeting: copy.id,
+                actor: { kind: "listen" },
+                action: { kind: "set", seats },
+            });
             const originalSource = await fx.opened.meeting();
             const retimed = spyOn(fx.opened, "meeting").mockResolvedValue({
                 ...originalSource,
@@ -1726,6 +1778,43 @@ describe("speaker answers and their project voice prints", () => {
             const { backfillVoices } = await import("./voice-backfill");
             const again = await backfillVoices({ store: fx.store, meetings: [fx.meeting.id], dryRun: true });
             expect(again).toMatchObject({ added: 0, present: 1 });
+        } finally {
+            fx.restore();
+        }
+    });
+    test("a direct correction of the physical side changes the line without enrolling the other voice", async () => {
+        const fx = await voiceAnswerFixture(undefined, [
+            speakerRange("i6", 10),
+            question("i7", {
+                about: "speaker",
+                heard: undefined,
+                fromSec: 10,
+                toSec: 10,
+                choices: ["Alice Example", "Bob Example"],
+                decides: ["i6"],
+                evidence: {
+                    labels: ["Voice"],
+                    cleanWindow: true,
+                    review: {
+                        rank: 1,
+                        consequential: true,
+                        inputChoices: ["Alice Example"],
+                        voice: { scope: "a".repeat(64), group: "c".repeat(64), side: "mic", related: [] },
+                    },
+                },
+            }),
+        ]);
+        try {
+            const { entry } = await fx.journal.apply({
+                meeting: fx.meeting.id,
+                actor: person,
+                action: { kind: "answer", question: "i7", answer: "Bob Example" },
+            });
+            const answered = entry!.changes.find((row) => row.id === "i7")!.after;
+            expect(answered).toMatchObject({ status: "confirmed", answer: "Bob Example" });
+            expect(answered?.evidence?.offerRelated).not.toBe(true);
+            expect(answeredVoiceTargets(entry!, ["Alice Example", "Bob Example"])).toEqual([]);
+            expect(entry!.settled).toEqual([]);
         } finally {
             fx.restore();
         }
@@ -1820,6 +1909,31 @@ describe("speaker answers and their project voice prints", () => {
             await journal.revert({ meeting, token: first.token, actor: person });
             expect(readVoiceStore(fx.project).people).toEqual({ "Bob Example": people["Bob Example"]! });
         } finally {
+            fx.restore();
+        }
+    });
+
+    test("voice backfill cannot turn a copy into another owner of an answer that can outlive Undo", async () => {
+        const { duplicateMeeting } = await import("./duplicate");
+        const fx = await voiceAnswerFixture();
+        const client = new InProcessMeetingsClient({ deps: { store: () => fx.store } });
+        try {
+            const meeting = fx.meeting.id;
+            const answer = await fx.answer();
+            const copy = await duplicateMeeting({ store: fx.store, ref: meeting });
+            expect(fx.journal.read(copy.id)[0]?.copiedFrom).toBe(meeting);
+            fx.embed.mockClear();
+            const learn = (id: string) => client.call("voice.backfill", { meetings: [id] });
+            expect((await learn(copy.id)).added).toBe(0);
+            expect(fx.embed).not.toHaveBeenCalled();
+            expect((await learn(meeting)).added).toBe(2);
+            expect((await learn(copy.id)).added).toBe(0);
+            await fx.journal.revert({ meeting, token: answer.entry!.token, actor: person });
+            expect((await learn(copy.id)).added).toBe(0);
+            expect(readVoiceStore(fx.project).people).toEqual({});
+            expect(fx.store.read(copy.id)?.items.find((item) => item.id === "i2")?.status).toBe("confirmed");
+        } finally {
+            client.close();
             fx.restore();
         }
     });

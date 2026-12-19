@@ -2,6 +2,7 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { echoChangesSide } from "../../energy";
 import type { NewItem } from "../../new-item";
 import { speakingStateFor } from "../../speaker-eligibility";
 import type { LineSpeakers } from "../../speaker-evidence";
@@ -42,7 +43,9 @@ function corroborates(item: SpeakerProposal, line: LineEvidence, { speakers, lab
 export class CorroboratedAttribution extends GuardedAttribution {
     override readonly addressParts = true;
     override readonly agreement = new SpeakerAgreement();
-    readonly activity = CallActivity;
+    constructor(readonly activity: typeof CallActivity = CallActivity) {
+        super();
+    }
 
     override lines(item: SpeakerProposal, speakers: LineSpeakers) {
         return speakers.linesFor(item.fromSec === item.toSec ? item : { ...item, evidence: undefined });
@@ -138,9 +141,53 @@ export class CorroboratedAttribution extends GuardedAttribution {
     private check(item: SpeakerProposal, context: AttributionContext, lines: LineEvidence[]) {
         const { speakers, labels } = context;
         const { indicatorSupport, recordingSupport: priorGroup, ...evidence } = item.evidence ?? {};
+        // A playback estimate can erase a short response on the other channel. A speaker indicator
+        // does not resolve that disagreement when the other input also contains speech.
+        if (
+            lines.some((line) => {
+                const turn = context.heard?.get(line.index);
+                return turn?.opposite === "speech" && echoChangesSide(line);
+            })
+        ) {
+            return guardSpeakerAttribution(
+                {
+                    ...item,
+                    evidence: { ...evidence, reviewOnly: true, attributionGuard: "review-only", channelConflict: true },
+                },
+                speakers,
+                labels,
+                lines
+            );
+        }
+        if (evidence.callActivity === "possible-input") {
+            const current =
+                lines.length > 0 &&
+                lines.every((line) => {
+                    const next = context.activity?.evaluate(line);
+                    return next?.activity === "possible-input" && next.speaker === item.speaker;
+                });
+            return guardSpeakerAttribution(
+                {
+                    ...item,
+                    speaker: current ? item.speaker : undefined,
+                    evidence: {
+                        ...evidence,
+                        listen: true,
+                        reviewOnly: true,
+                        attributionGuard: "review-only",
+                        cleanWindow: false,
+                    },
+                },
+                speakers,
+                labels,
+                lines
+            );
+        }
         // A previous positive is neither independent nor current. Rebuild it on every plan.
         if (
-            evidence.callActivity === "paired" &&
+            (evidence.callActivity === "paired" ||
+                evidence.callActivity === "recurring" ||
+                evidence.callActivity === "declared-input") &&
             !evidence.channelConflict &&
             !evidence.labelConflict &&
             lines.length &&
@@ -148,7 +195,8 @@ export class CorroboratedAttribution extends GuardedAttribution {
                 const current = context.activity?.evaluate(line);
                 const label = labels?.get(line.index);
                 return (
-                    current?.activity === "paired" &&
+                    current !== undefined &&
+                    current.activity === evidence.callActivity &&
                     current.speaker === item.speaker &&
                     label?.reason !== "not-the-seat-person" &&
                     (!label?.person || sameName(label.person, item.speaker!))
@@ -159,8 +207,15 @@ export class CorroboratedAttribution extends GuardedAttribution {
             return { ...item, evidence: { ...fresh, reviewOnly: false, listen: false } };
         }
         if (
-            (evidence.callActivity === "current" || evidence.callActivity === "paired") &&
-            (!lines.length || !lines.every((line) => context.activity?.evaluate(line)?.speaker === item.speaker))
+            evidence.callActivity === "paired" ||
+            evidence.callActivity === "recurring" ||
+            evidence.callActivity === "declared-input" ||
+            (evidence.callActivity === "current" &&
+                (!lines.length ||
+                    !lines.every((line) => {
+                        const current = context.activity?.evaluate(line);
+                        return current?.activity === "current" && current.speaker === item.speaker;
+                    })))
         ) {
             return guardSpeakerAttribution(
                 { ...item, evidence: { ...evidence, reviewOnly: true, listen: true, attributionGuard: "review-only" } },
@@ -206,17 +261,18 @@ export class CorroboratedAttribution extends GuardedAttribution {
             sameName(proof.person, person) &&
             item.rules.includes(MeetingRule.Channel) &&
             item.rules.includes(MeetingRule.Energy) &&
-            (item.confidence ?? 0) >= 0.9 &&
             lines.every((line) => {
                 const label = labels?.get(line.index);
                 const choices = speakers.eligibility.get(line.index)?.choices;
+                const current = context.support?.get(line.index);
                 return (
+                    (item.confidence ?? 0) >= (current?.basis === "continuation" ? 0.8 : 0.9) &&
                     choices?.length === 1 &&
                     sameName(choices[0]!, person) &&
                     label?.reason !== "not-the-seat-person" &&
                     (!label?.person || sameName(label.person, person)) &&
                     (!line.voice?.person || sameName(line.voice.person, person)) &&
-                    context.support?.get(line.index)?.observation.group === proof.observation.group
+                    current?.observation.group === proof.observation.group
                 );
             })
         ) {

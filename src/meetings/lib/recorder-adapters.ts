@@ -101,12 +101,15 @@ export class RecordingRecord {
     }
 
     /** `at`: when it was asked for; the running piece converts its frames after that. */
-    closeSpan(stopReason: RecordingStopReason, at = new Date().toISOString()): void {
+    closeSpan(stopReason: RecordingStopReason, at = new Date().toISOString(), pauseCause?: string): void {
         const open = this.spans.at(-1);
 
         if (open && !open.to) {
             open.to = Date.parse(at) < Date.parse(open.from) ? open.from : at;
             open.stopReason = stopReason === "interrupted" ? "error" : stopReason;
+            if (stopReason === "paused" && pauseCause) {
+                open.pauseCause = pauseCause;
+            }
             if (stopReason === "interrupted") {
                 open.interrupted = true;
             }

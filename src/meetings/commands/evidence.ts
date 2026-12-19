@@ -15,6 +15,7 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { Command } from "commander";
 import pc from "picocolors";
 import { channelEvidence, lineEligibilityFor } from "../lib/channel-operation";
+import { channels as channelAdapters } from "../lib/engine/signal/ChannelEvidence";
 import { liveMeetingLevels, savedMeetingLevels } from "../lib/levels";
 import { lineTableTsv, readLineTable } from "../lib/line-table";
 import { OpenedMeeting } from "../lib/opened-meeting";
@@ -29,6 +30,7 @@ import {
     screenRecordLine,
 } from "../lib/screen-leads";
 import { fail, formatFlag, TOOL, unknownMeetingText } from "../lib/shared";
+import { localCompletionSource } from "../lib/sources";
 import { meetingVoices } from "../lib/voice";
 import { voiceReadiness } from "../lib/voice-readiness";
 import { DEFAULT_WORD_CHECK, WORD_CHECKS } from "../lib/word-check";
@@ -50,6 +52,7 @@ async function evidence(
         json?: boolean;
         files?: boolean;
         raw?: boolean;
+        sourceCopy?: boolean;
         table?: boolean;
         from?: string;
         to?: string;
@@ -104,7 +107,8 @@ async function evidence(
             return;
         }
 
-        const opened = OpenedMeeting.of(store, record);
+        const linked = opts.sourceCopy ? await localCompletionSource(record, store, { requireCopy: true }) : undefined;
+        const opened = OpenedMeeting.of(store, record, linked);
         if (opts.lineEligibility !== undefined) {
             if (!/^\d+$/.test(opts.lineEligibility)) {
                 throw new Error("--line-eligibility requires a zero-based transcript line index.");
@@ -145,6 +149,12 @@ async function evidence(
             throw new Error("--screen-lines needs a whole number of lines, 0 or more");
         }
 
+        const measured = channelAdapters.create("measured");
+        if (wantsVoice) {
+            await opened.previewChannels(measured);
+        } else if (opts.table || opts.raw || format === "lines") {
+            await opened.prepareChannels(measured);
+        }
         if (opts.table) {
             const raw = await channelEvidence(opened, clockWindow(opts) ?? { fromSec: 0, toSec: Infinity });
             out.print(`${compactEvidence(raw)}\n`);
@@ -181,6 +191,7 @@ async function evidence(
             }
 
             const raw = await rawEvidence(opened, {
+                savedOnly: opts.sourceCopy,
                 attendance: opts.attendance,
                 ...(choice ? { wordCheck: choice } : {}),
                 screenLines,
@@ -203,7 +214,10 @@ async function evidence(
             return;
         }
 
-        const screen = screenRecordFacts({ id: record.id, read: await openScreenRecord(store, record) });
+        const screen = screenRecordFacts({
+            id: record.id,
+            read: await openScreenRecord(store, record, { opened, savedOnly: opts.sourceCopy }),
+        });
 
         const lines = lineEvidence(meeting.transcript, found, presence, energy.share);
         const selfLabelWords = meeting.transcript
@@ -433,6 +447,10 @@ export function registerEvidenceCommand(program: Command): void {
         .option("--voice-features", "measure RMS, low-band share, tilt and pitch for both physical audio channels")
         .option("--voices <n>", "cluster lines into 1..16 voices, anchored by confirmed assignments")
         .option("--channel <0|1>", "physical clustering channel, default calibrated mic channel or left when unknown")
+        .option(
+            "--source-copy",
+            "require the saved transcript and use only saved source evidence, without the provider dictionary"
+        )
         .option("--files", "also list the evidence files and their sizes")
         .option("--levels", "recorded level readings, device names, mute state and last-minute calibration")
         .option("--table", "compact per-line evidence table")

@@ -5402,6 +5402,86 @@ describe("recoverable meeting finish", () => {
         }
     });
 
+    test("a competing voice and a split report reopen only their own three-pass claims after reload", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, meeting, saved } = await fixture();
+        await store.update(params.ref, { command: "test", change: "independent speaker checks" }, (record) => {
+            for (const [index, entry] of meeting.transcript.entries()) {
+                const speaker = record.participants[index]!.name;
+                const id = `i${index * 2 + 1}`;
+                const source = { status: "suggested" as const, rules: [], suggestedAt: record.start };
+                record.items.push({
+                    ...source,
+                    id,
+                    kind: "speaker-range",
+                    label: entry.speaker,
+                    speaker,
+                    fromSec: entry.startSec!,
+                    toSec: entry.startSec!,
+                    confidence: 0.98,
+                    evidence: { transcriptLine: index, endSec: entry.endSec },
+                });
+                record.items.push({
+                    ...source,
+                    id: `i${index * 2 + 2}`,
+                    kind: "question",
+                    question: "Who speaks here?",
+                    about: "speaker",
+                    fromSec: entry.startSec!,
+                    toSec: entry.endSec!,
+                    choices: record.participants.map((p) => p.name),
+                    decides: [id],
+                });
+            }
+        });
+        const before = saved();
+        const offered = await finishMeeting({ ...params, mode: "three-pass" }, { store });
+        expect(saved()).toEqual(before);
+        const { packetId, sourceRevision, targets } = offered.packet!;
+        expect(targets.map((t) => t.targetId)).toEqual(["i1", "i3"]);
+        const review = {
+            packetId,
+            sourceRevision,
+            observations: [
+                { targetId: "i1", answer: { kind: "speaker" as const, value: "Robin Vale" } },
+                { targetId: "i3", answer: { kind: "both" as const, timing: "successive" as const } },
+            ],
+        };
+        const input = { ref: params.ref, intent: crypto.randomUUID(), mode: "three-pass" as const, review };
+        const voices = readVoiceLibrary();
+        const response = await finishMeeting(input, { store: reopen() });
+        expect(response).toMatchObject({ status: "partial", committed: true });
+        const record = reopen().read(params.ref)!;
+        const read = () =>
+            correctTranscript({
+                record,
+                transcript: meeting.transcript,
+                config: meetingsConfigSchema.parse({}),
+                withSuggested: true,
+                format: "json",
+            }).entries;
+        expect(read().map((line) => line.band)).toEqual(["open", "open"]);
+        expect(read().map((line) => line.text)).toEqual(meeting.transcript.map((line) => line.text));
+        expect(read().every((line) => !line.suggestedSpeaker && line.questioned)).toBe(true);
+        expect(record.items.find((i) => i.id === "i4")).toMatchObject({
+            question: expect.stringContaining("several voices"),
+        });
+        expect(response.reasons.join(" ")).toContain("00:10");
+        expect(readFileSync(response.document!.path, "utf8")).toContain("00:10");
+        expect(record.items.some((i) => i.status === "confirmed")).toBeFalse();
+        expect(readVoiceLibrary()).toEqual(voices);
+        const after = saved();
+        expect(await finishMeeting(input, { store: reopen() })).toEqual(response);
+        expect(saved()).toEqual(after);
+        const direct = record.items.find((i) => i.id === "i1")!;
+        direct.status = "confirmed";
+        expect(read().map((line) => line.band)).toEqual(["confirmed", "open"]);
+        const split = record.items.find((i) => i.id === "i3")!;
+        expect(split.evidence?.cleanWindow).toBe(false);
+        split.status = "rejected";
+        expect(read()[0]?.band).toBe("confirmed");
+    });
+
     test("a blind reply cannot apply to edited input, and expert observations never teach a voice", async () => {
         using _guard = isolatedRoutes();
         const { store, params, reopen, saved } = await fixture();
@@ -5456,6 +5536,8 @@ describe("recoverable meeting finish", () => {
         const voices = readVoiceLibrary();
         const resolved = await finishMeeting(next, { store: reopen() });
         expect(resolved).toMatchObject({ status: "partial", committed: true });
+        expect(resolved.reasons.join(" ")).toContain("i2 at 00:00");
+        expect(resolved.reasons.join(" ")).toContain("notes");
         expect(readVoiceLibrary()).toEqual(voices);
         expect(
             reopen()
@@ -5554,6 +5636,84 @@ test("compute receipts fence concurrent claims, forgotten replies, cancellation 
     expect(host.result(owner, ordinary.submission.intent)).toMatchObject({ fault: "expired" });
     expect(calls).toBe(2);
 });
+
+test("an aborted selector open releases the owner slot and disposes a late result without using it", async () => {
+    const { Database } = await import("bun:sqlite");
+    const { openLedger } = await import("../compute/ledger");
+    const { ComputeHost } = await import("../compute/jobs");
+    const { digest, encode, submissionSchema } = await import("../compute/contract");
+    const { selectionWorker } = await import("../compute/selection");
+    const { fixtureSelectionProfile: profile } = await import("../testing/compute");
+    const { withTimeout } = await import("@genesiscz/utils/async");
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const lateRelease = Promise.withResolvers<void>();
+    let opened = 0;
+    const used: number[] = [];
+    const released: number[] = [];
+    const worker = selectionWorker({
+        profile,
+        approved: () => true,
+        async open() {
+            const id = ++opened;
+            if (id === 1) {
+                started.resolve();
+                await gate.promise;
+            }
+            return {
+                id: profile.id,
+                async choose() {
+                    used.push(id);
+                    return [0];
+                },
+                dispose() {
+                    released.push(id);
+                    if (id === 1) {
+                        lateRelease.resolve();
+                    }
+                },
+            };
+        },
+    });
+    using db = new Database(":memory:");
+    using host = new ComputeHost({ ledger: openLedger(db), workers: [worker] });
+    const owner = "a".repeat(64);
+    function submit() {
+        const body = encode({ candidates: [{ key: 0, excerpt: "Example" }] });
+        const submission = submissionSchema.parse({
+            v: 1,
+            profile: profile.id,
+            intent: crypto.randomUUID(),
+            createdMs: Date.now(),
+            bytes: body.length,
+            sha256: digest(body),
+            spec: { kind: "select", format: "json", choices: 1 },
+        });
+        expect(host.submit(owner, submission)).toMatchObject({ seq: 0 });
+        expect(host.accept(owner, { submission, body })).toMatchObject({ seq: 1 });
+        return submission.intent;
+    }
+    try {
+        const first = submit();
+        await withTimeout(started.promise, 2000);
+        expect(await host.cancelAndWait(owner, first)).toMatchObject({
+            status: { state: "stopped", fault: "cancelled" },
+        });
+        expect(host.bufferedBytes).toBe(0);
+        const second = submit();
+        await withTimeout(host.settled(), 2000);
+        expect(host.result(owner, second)).toMatchObject({ output: { kind: "select", keys: [0] } });
+        expect(released).toEqual([2]);
+        gate.resolve();
+        await withTimeout(lateRelease.promise, 2000);
+        expect(used).toEqual([2]);
+        expect(released).toEqual([2, 1]);
+        expect(host.bufferedBytes).toBe(0);
+    } finally {
+        gate.resolve();
+        await host.settled();
+    }
+}, 10000);
 
 test("compute host bounds awaiting uploads, enforces expiry and rejects altered input without dispatch", async () => {
     const { Database } = await import("bun:sqlite");

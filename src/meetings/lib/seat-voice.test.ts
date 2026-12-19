@@ -1165,6 +1165,16 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         await writePcm16(audioPath, [Float32Array.from(call, (_, i) => (call[i - 672] ?? 0) * 0.7), call]);
         const source = await sha256FileAsync(audioPath);
         const input = { audioPath, cachePath, layout: "left-mic" as const };
+        for (const mode of ["automatic", "three-pass"] as const) {
+            const cold = await MeetingEngine.named(mode).channel.measure?.({ audioPath, source });
+            expect(cold?.left.length).toBeGreaterThan(0);
+            expect(cold?.right.length).toBe(cold?.left.length);
+        }
+        expect(MeetingEngine.named("legacy").channel.measure).toBeUndefined();
+        const measure = MeetingEngine.named("automatic").channel.measure!;
+        await expect(measure({ audioPath, source: "e".repeat(64) })).rejects.toThrow("recording");
+        await expect(measure({ audioPath, source }, AbortSignal.abort())).rejects.toThrow();
+        expect(readdirSync(folder)).toEqual(["recording.wav"]);
         expect(await MeetingEngine.named("legacy").channel.preview(input)).toBeUndefined();
         expect(await MeetingEngine.named("guarded").channel.preview(input)).toBeUndefined();
         for (const mode of ["automatic", "three-pass"] as const) {
@@ -1225,6 +1235,9 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     const clean = read(0, 3, 7);
     expect(measured.activityAt({ fromSec: 3, toSec: 4 })).toBe("speech");
     expect(measured.activityAt({ fromSec: 14, toSec: 15 })).toBe("clear");
+    // A word ending 30 ms into the next second is boundary evidence, never clean silence.
+    expect(measured.activityAt({ fromSec: 13.97, toSec: 14.97 })).toBe("edge");
+    expect(measured.activityAt({ fromSec: 13.91, toSec: 14.91 })).toBe("speech");
     expect(measured.activityAt({ fromSec: 14, toSec: 16 })).toBeUndefined();
     const provisional = new RecordingObservations({ pcm, clock, route, seat: "mic", verified: false });
     expect(provisional.activityAt({ fromSec: 14, toSec: 15 })).toBeUndefined();
@@ -1241,7 +1254,24 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     expect(read(4, 2, 4)).toBeUndefined();
     const whole = measured.observe({ index: 0, fromSec: 3, toSec: 7 }, MeetingEngine.named("legacy").sampler, false);
     expect(whole?.digest).not.toEqual(clean?.digest);
-    expect(whole!.samples).toBeGreaterThan(clean!.samples);
+    expect(whole!.samples).toBe(clean!.samples);
+    expect(whole!.selectedSamples!).toBeGreaterThan(clean!.selectedSamples!);
+    // A longer match window may include quiet audio. It cannot create more observed speech.
+    for (const mode of ["legacy", "automatic"] as const) {
+        const short = measured.observe(
+            { index: 1, fromSec: 13.9, toSec: 15 },
+            MeetingEngine.named(mode).sampler,
+            false
+        );
+        expect(short).toMatchObject({ kind: "uncertain", samples: DECODE_RATE / 10 });
+        expect(short?.wholeVoice).not.toBe(true);
+        const partial = measured.observe(
+            { index: 2, fromSec: 13.25, toSec: 15 },
+            MeetingEngine.named(mode).sampler,
+            false
+        );
+        expect(partial).toMatchObject({ kind: "single", samples: (3 * DECODE_RATE) / 4 });
+    }
     expect(
         () => new RecordingObservations({ pcm, clock: { ...clock, id: "other" }, route, seat: "mic", verified: true })
     ).toThrow("clock");

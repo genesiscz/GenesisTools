@@ -106,6 +106,14 @@ export function itemKindWord(kind: MeetingItem["kind"]): string {
 /** The short rule ids (`RA`, `R18`, `E1`): a person never reads them. */
 const RULE_IDS = Object.values(MeetingRule).filter((id) => /^[A-Z]{1,2}\d*$/u.test(id));
 const RULE_ID_TOKEN = new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${RULE_IDS.join("|")})(?![\\p{L}\\p{N}_-])`, "u");
+const RULE_PREFIX = new RegExp(`^(?:${RULE_IDS.join("|")}):\\s*(?=.*\\p{L})`, "u");
+
+/** Accept a leading reference on an incoming explanation. Empty or code-only explanations
+ * still fail the plain language check, and old journal entries keep their original wording. */
+export function withoutRulePrefix(reason: string): string {
+    return reason.replace(RULE_PREFIX, "");
+}
+
 /** A labeler code with a hyphen (`seat-of-one`), as a whole token. */
 const LABELER_CODE_TOKEN = new RegExp(
     `(?<![\\p{L}\\p{N}_-])(?:${LABELER_REASON_CODES.filter((code) => code.includes("-")).join("|")})(?![\\p{L}\\p{N}_-])`,

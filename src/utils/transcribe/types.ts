@@ -31,6 +31,8 @@ export interface TranscriptEntry {
     /** Original source entry index when corrected/segmented entries carry per-line voice evidence. */
     sourceIndex?: number;
     questioned?: boolean;
+    /** A display threshold alone cannot turn this evidence into a supported name. */
+    speakerReviewOnly?: boolean;
     guess?: boolean;
     band?: "confirmed" | "applied" | "guess" | "open";
     /**

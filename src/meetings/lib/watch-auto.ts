@@ -17,6 +17,7 @@ const autoSchema = z.object({
     meetingId: z.string().optional(),
     startedAt: z.string(),
     recorderStartedAt: z.string().optional(),
+    pauseNotifiedFor: z.string().optional(),
     /** When the watcher last started the recorder again after it stopped on its own. */
     retriedAt: z.string().optional(),
     /** The source ended the meeting: refresh the record from it (title, end, people) until then. */

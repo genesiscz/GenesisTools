@@ -16,6 +16,12 @@ const SUGGESTION =
 const HEDGED =
     /(?<!\p{L})(?:if|unless|maybe|perhaps|probably|possibly|whether|provided that|subject to|pokud|jestli|možná|asi|ak|pokiaľ|možno|pravdepodobne)(?!\p{L})/iu;
 const RETRACTED = /[.!?]\s+(?:no[, .!]|actually[, ]|wait[, ]|ne[, .!]|vlastně[, ]|vlastne[, ])/iu;
+// A later reversal can invalidate the claim even when the first sentence is certain.
+// Keep the full turn visible for human interpretation instead of quoting the promise alone.
+const WITHDRAWAL =
+    /(?<!\p{L})(?:I(?: have|[’']ve)? changed my mind|we(?: have|[’']ve)? changed our minds?|(?:I|we) (?:take (?:that|it) back|withdraw (?:that|it)|retract (?:that|it))|scratch that|never mind|rozmyslel[ai]? (?:jsem|jsme|som|sme) si to|ber(?:u|iem|eme|ieme) (?:to )?(?:zpět|späť)|ruší(?:m|me) to)(?!\p{L})/iu;
+const SUBSEQUENT_NEGATION =
+    /(?:[.!?]\s+|,\s+(?:but\s+)?)(?:I|we) (?:will not|won[’']t|am not going to|are not going to|decided against)(?!\p{L})/iu;
 const NEGATIVE_ACTION = /^(?:I (?:will|am going to)|I['’]ll|we will|we['’]ll)\s+(?:not|never)\b/iu;
 const FUTURE_STATE =
     /^(?:I (?:will|am going to)|I['’]ll|we will|we['’]ll)\s+(?:(?:not|never) )?(?:be|have|need|know)\b/iu;
@@ -39,6 +45,31 @@ function statements(text: string) {
     return text.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|Prof|Ing|Mgr|PhDr|MUDr|Bc|Jr|Sr)\.)(?<!\s\p{Lu}\.)\s+/u);
 }
 
+// An invitation has a time, but no acceptance or inferred calendar date.
+const MEETING_OFFER =
+    /^(?:(?:let us|let['’]s) meet (?:on )?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) at |(?:(?:dívejte|dobře|takže|tak),\s*)?(?:já )?(?:dávám|navrhuji|navrhuju) (?:pondělí|úterý|středu|čtvrtek|pátek|sobotu|neděli)(?: \d{1,2}\. ?\d{1,2}\.)? v )(?:[01]?\d|2[0-3]):[0-5]\d[.!]?$/iu;
+
+/** The first speaker promises to send a link. The following condition belongs
+ * to what its recipient may do with it. Never shorten a conditional promise. */
+function deliveryBeforeOption(text: string) {
+    if (
+        RETRACTED.test(text) ||
+        WITHDRAWAL.test(text) ||
+        UNCLEAR_TEXT.test(text) ||
+        /[„“”"«»…?]|(?:nepošlu|nepošleme|neposílej|jen když|(?:pouze|jen) pokud|ale jen|nakonec ne)/iu.test(text)
+    ) {
+        return;
+    }
+    const candidates = statements(text).flatMap((sentence) => {
+        const match =
+            /^(já (?:vám|ti) pošlu (?:odkaz|link|soubor|dokument|formulář)(?: na (?:[\p{L}\d-]+ ){0,5}[\p{L}\d-]+)?) a pokud [^,.!?]+(?:, že [^,.!?]+)?, (?:tak )?(?:[\p{L}]+ ){0,2}(?:můžete|můžeš) .+[.!]$/iu.exec(
+                sentence
+            );
+        return match && !HEDGED.test(match[1]!) ? [match[1]!] : [];
+    });
+    return candidates.length === 1 ? candidates[0] : undefined;
+}
+
 function firstPersonPromise(text: string): string | undefined {
     if (
         /[„“”"«»…]|\.{2}|[—–]|(?<!\p{L})(?:ne|nie|raději ne|ale|jenže|ledaže|pokiaľ)(?!\p{L})/iu.test(text) ||
@@ -49,6 +80,14 @@ function firstPersonPromise(text: string): string | undefined {
         return;
     }
     const matches = statements(text).filter((sentence) => {
+        if (/^I(?: |['’])/iu.test(sentence)) {
+            return (
+                I_WILL.test(sentence) &&
+                /[.!]$/u.test(sentence) &&
+                !NEGATIVE_ACTION.test(sentence) &&
+                !FUTURE_STATE.test(sentence)
+            );
+        }
         const subject = /^j[áa]\s+(?:(?:ti|vám|mu|jí|jej|to|ho|ji|ju)\s+){0,3}/iu.exec(sentence);
         return subject && /[.!]$/u.test(sentence) && I_WILL.test(sentence.slice(subject[0].length));
     });
@@ -58,15 +97,27 @@ function firstPersonPromise(text: string): string | undefined {
 export function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     const { text: quote, citation } = passage;
     const text = quote.trim();
+    if (MEETING_OFFER.test(text)) {
+        return [{ kind: "action", quote: text, citation, owner: null, due: null, proposedMeeting: true }];
+    }
     const decision = DECISION.test(text);
     const individual = I_WILL.test(text);
     const action = ((individual || WE_WILL.test(text)) && !FUTURE_STATE.test(text)) || ACTION_AGREEMENT.test(text);
     const suggestion = SUGGESTION.test(text);
     const nearCommitment = decision || action || importanceOf(text).decision;
     const statement = statements(text)[0]!;
+    const withdrawn = WITHDRAWAL.test(text) || SUBSEQUENT_NEGATION.test(text);
     const evidence = { quote, citation };
+    const delivery =
+        !action && !decision && !suggestion && !withdrawn && !NO_DECISION.test(text)
+            ? deliveryBeforeOption(text)
+            : undefined;
+    if (delivery) {
+        return [{ kind: "action", quote: delivery, citation, owner: passage.owner, due: null }];
+    }
     if (
         NO_DECISION.test(text) ||
+        (withdrawn && (nearCommitment || needsCommitmentReview(text))) ||
         (nearCommitment && (UNCLEAR_TEXT.test(text) || HEDGED.test(text) || RETRACTED.test(text)))
     ) {
         return [{ kind: "uncertainty", ...evidence }];
@@ -104,6 +155,7 @@ const embeddedCommitment =
 /** Calendar words and discussion topics still affect ranking. They are not promises. */
 export function needsCommitmentReview(text: string) {
     return (
+        MEETING_OFFER.test(text.trim()) ||
         embeddedCommitment.test(text) ||
         statements(text.trim()).some(
             (s) => DECISION.test(s) || I_WILL.test(s) || WE_WILL.test(s) || ACTION_AGREEMENT.test(s)

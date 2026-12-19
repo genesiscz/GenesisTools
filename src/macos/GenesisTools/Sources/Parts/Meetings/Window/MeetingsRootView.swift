@@ -645,7 +645,13 @@ struct MeetingBadgesView: View {
                 .instantTooltip("Permanent source audio, \(ByteFormat.file(audio.bytes)). Audio retention never removes it.")
                 .accessibilityIdentifier("meetings.sourceAudio.preserved")
         }
-        if meeting.live { Badge("Recording", color: KitPalette.removed, symbol: "record.circle") }
+        if meeting.live && meeting.screenPause?.active != true {
+            Badge("Recording", color: KitPalette.removed, symbol: "record.circle")
+        }
+        if let pause = meeting.screenPause {
+            badge(Badge(pause.title, color: KitPalette.modified, symbol: "pause.circle"),
+                  opens: .screen, tooltip: pause.summary)
+        }
         // A list row only: under the header's badges the project picker says "No project" itself.
         if badges.noProject, open == nil { Badge("No project", color: KitPalette.modified) }
         if badges.openQuestions > 0 {

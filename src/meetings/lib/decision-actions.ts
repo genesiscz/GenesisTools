@@ -10,7 +10,7 @@ import { voicePrintSchema } from "@genesiscz/utils/meetings/voice-store";
 import { dictionaryEntrySchema } from "@genesiscz/utils/transcribe/dictionary";
 import { z } from "zod";
 import { sentCommentSchema } from "./comment-schema";
-import { refinePlainReason, savedFindingSchema } from "./findings";
+import { normalizeFindingReason, refinePlainReason, savedFindingSchema } from "./findings";
 import { linePointSchema } from "./moment-schema";
 import { rejectFilterSchema } from "./reject-filter";
 
@@ -27,7 +27,11 @@ import { meetingSeatsSchema, storedMeetingSeatsSchema } from "@genesiscz/utils/m
 
 const itemRef = z.string().min(1);
 
+export const unsetSpeakerFields = z.array(z.enum(["seats", "speaker-labels", "assignments"])).min(1);
+export type UnsetSpeakerFields = z.infer<typeof unsetSpeakerFields>;
+
 const setFieldsAction = z.object({
+    unset: unsetSpeakerFields.optional(),
     kind: z.literal("set"),
     seats: meetingSeatsSchema.optional(),
     seatsIfAbsent: z.literal(true).optional(),
@@ -183,7 +187,13 @@ export const DECISION_ACTION_OPTIONS = [
 /** A decision to apply now: an add's new findings give their reasons in plain words (U18); a saved line need not. */
 export const decisionActionSchema = z
     .discriminatedUnion("kind", [...DECISION_ACTION_OPTIONS])
+    .overwrite((action) =>
+        action.kind === "add" ? { ...action, findings: action.findings.map(normalizeFindingReason) } : action
+    )
     .superRefine((action, ctx) => {
+        if (action.kind === "set" && action.unset?.includes("seats") && (action.seats || action.seatsIfAbsent)) {
+            ctx.addIssue({ code: "custom", message: "Cannot both set and unset seats.", path: ["unset"] });
+        }
         if (action.kind !== "add") {
             return;
         }

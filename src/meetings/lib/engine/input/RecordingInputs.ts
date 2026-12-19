@@ -16,6 +16,7 @@ import type { SuggestInputs } from "../../suggest";
 import { weSpeakerFile } from "../embedding/WindowEncoding";
 import { windowKey } from "../learning/material";
 import type { MeetingEngine } from "../MeetingEngine";
+import { MAX_RECORDING_SEC } from "../signal/ChannelEvidence";
 import { channelForSeat } from "../signal/channel";
 import { type PieceClockInput, sourceClock, transcriptToSamples } from "../signal/clock";
 import { acousticDigest, VerifiedPcm } from "../signal/VerifiedPcm";
@@ -23,10 +24,10 @@ import { type Hearing, RecordingObservations } from "./RecordingObservations";
 
 const scope = profiler.scope("meetings-parts");
 const rate = 16000;
-const maxSec = 10800;
 
 /** Machine-only measurements. No paths, transcript text, voices or sample vectors in the report. */
 export interface RecordingReport {
+    layout?: import("@genesiscz/utils/meetings/energy").ChannelLayout;
     detector: string;
     sampler: string;
     profiles?: { policy: string; eligible: number; excluded: number; cleanWindows: number; voiceLabels: number };
@@ -64,7 +65,7 @@ export async function decodeTrack(
     const zeroSec = piece.offsetMs / 1000;
     const track = seat === "mic" ? "source-mic" : "source-call";
     const samples = await scope.measureAsync("decode.recording", () =>
-        toFloat32AudioTrack(piece.path, { channel, maxSec, signal })
+        toFloat32AudioTrack(piece.path, { channel, maxSec: MAX_RECORDING_SEC, signal })
     );
     let clamped = 0;
     const sampleCount = samples.length;
@@ -126,6 +127,7 @@ export async function decodeTrack(
  * filesystem path or a proposed identity into this boundary.
  */
 export class RecordingInputs {
+    readonly alternatives = new Map<number, Hearing>();
     private readonly observations = new Map<number, { track: RecordingObservations; hearing: Hearing; file: string }>();
     readonly report: RecordingReport;
 
@@ -167,6 +169,7 @@ export class RecordingInputs {
         const calibration = (await opened.energy()).calibration;
         let layout = calibration?.layout ?? inputs.record.evidence?.channels?.layout;
         const verified = layout !== undefined && layout !== "unknown";
+        this.report.layout = layout;
         if (!verified && calibration && calibration.segments.mic >= 20 && !calibration.segments.system) {
             // The source order can support an anonymous listening lead only.
             const declared = (await opened.linked()).source.sourceLayout;
@@ -191,7 +194,7 @@ export class RecordingInputs {
             try {
                 const probe = await probeAudio(piece.path, { signal });
                 seconds += probe.durationSec;
-                if (probe.channels !== 2 || probe.tracks !== 1 || !probe.durationSec || seconds > maxSec) {
+                if (probe.channels !== 2 || probe.tracks !== 1 || !probe.durationSec || seconds > MAX_RECORDING_SEC) {
                     unavailable.push("unsupported recording format or duration");
                     continue;
                 }
@@ -206,6 +209,12 @@ export class RecordingInputs {
                     if (channel !== undefined) {
                         stage = seat;
                         await this.measureChannel(bound, seat, channel, opposite);
+                    }
+                }
+                for (const [index, status] of opposite) {
+                    const alt = this.alternatives.get(index);
+                    if (alt) {
+                        alt.opposite = status;
                     }
                 }
                 for (const row of this.report.hearings.slice(start)) {
@@ -248,6 +257,7 @@ export class RecordingInputs {
             } catch (error) {
                 signal?.throwIfAborted();
                 this.observations.clear();
+                this.alternatives.clear();
                 this.report.hearings = [];
                 this.report.tracks = [];
                 unavailable.push(
@@ -317,6 +327,22 @@ export class RecordingInputs {
         });
         for (const line of inputs.measuredLines!) {
             if (channelFor(line).side === seat || line.startSec < zeroSec || line.endSec > piece.until) {
+                continue;
+            }
+            if (
+                inputs.record.seats &&
+                inputs.record.participants.length === 2 &&
+                channelFor(line).side === "mixed" &&
+                engine.channel.alternative?.(line) === seat
+            ) {
+                const alternate = observation.observe(
+                    { index: line.index, fromSec: line.startSec, toSec: line.endSec },
+                    engine.sampler,
+                    seat === "mic" && ((line.echoOfCall ?? 0) >= 0.5 || (line.echo ?? 0) >= 0.5)
+                );
+                if (alternate?.verified) {
+                    this.alternatives.set(line.index, alternate);
+                }
                 continue;
             }
             const activity = observation.activityAt({ fromSec: line.startSec, toSec: line.endSec });

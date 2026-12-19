@@ -1,4 +1,5 @@
 import { meetingCommentSchema } from "@app/meetings/lib/comment-schema";
+import { unsetSpeakerFields } from "@app/meetings/lib/decision-actions";
 import { FINDING_KINDS, findingSchema } from "@app/meetings/lib/findings";
 import { lineDecisionSchema } from "@app/meetings/lib/from-decisions";
 import { matchDraftSchema } from "@app/meetings/lib/match-preview";
@@ -293,7 +294,7 @@ export const lines = defineMethod({
     result: z.unknown(),
     resultName: "{ lines: { at, speaker, text }[], speakers, guesses, unattributed, notApplied }",
     effect: "read",
-    doc: "The transcript with the speaker renames, the confirmed items and the dictionary applied, as the transcript command prints it. withSuggested: true also applies the suggested items (a preview); dictionary: false leaves the dictionary out. `speakers` counts the lines of each named person, `guesses` the lines shown as a guess `[Name: NN %]` per person guessed, `unattributed` the source labels nobody named. `notApplied` names each correction that found no line.",
+    doc: "The transcript with the speaker renames, the confirmed items and the dictionary applied, as the transcript command prints it. withSuggested: true also applies the suggested items (a preview); dictionary: false leaves the dictionary out. `speakers` counts the lines of each named person, `guesses` the lines shown as a guess `[Name: NN %]` per person guessed, `unattributed` the source labels nobody named. Each line can include band, speakerReviewOnly, nameSource, nameScore, questioned, unclear and voices. A rule score is an estimate. A voice match score is a cosine. `notApplied` names each correction that found no line.",
 });
 export const voiceFeatures = defineMethod({
     name: "voiceFeatures",
@@ -465,12 +466,13 @@ export const set = defineMethod({
             labels: z.array(z.string().min(1)).optional(),
             unlabel: z.array(z.string().min(1)).optional(),
             seats: meetingSeatsSchema.optional(),
+            unset: unsetSpeakerFields.optional(),
         })
         .strict(),
     result: z.unknown(),
     resultName: recordDoc,
     effect: "reversible",
-    doc: "Change the meeting's title, project, labels or seats. Room and remote seats accept names or half-open intervals {name, fromSec?, toSec?}. A new project or label joins the known ones. unlabel removes labels.",
+    doc: "Change the meeting's title, project, labels or seats. Room and remote seats accept names or half-open intervals {name, fromSec?, toSec?}. A new project or label joins the known ones. unlabel removes labels. unset accepts seats, speaker-labels or assignments. Undo restores those fields.",
 });
 
 export const person = z.object({ name: z.string().min(1), email: z.string().min(1).optional() });

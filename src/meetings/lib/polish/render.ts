@@ -359,7 +359,7 @@ function participantsSection(input: {
                     "Person",
                     `${applyAbove} % and more`,
                     `${listenBelow} to ${applyAbove - 1} %`,
-                    `under ${listenBelow} % (shown as \`[Name: NN %]\`)`,
+                    `under ${listenBelow} % or unscored`,
                 ],
                 ["---", "---:", "---:", "---:"],
                 [...counts.entries()].map(([name, tally]) => [name, ...tally.map(String)])
@@ -556,6 +556,9 @@ function automaticRow(claim: AutomaticClaim): string {
             return `- ${quote} (question ${automaticText(claim.itemId)}, ${link ?? interval})`;
         }
         case "action": {
+            if (claim.proposedMeeting) {
+                return `- **Proposed meeting** · ${quote} (**Owner** unassigned · **Due** unassigned · ${link})`;
+            }
             const owner = claim.owner === null ? "unassigned" : automaticText(claim.owner);
             return `- ${quote} (**Owner** ${owner} · **Due** ${claim.due ?? "unassigned"} · ${link})`;
         }
@@ -597,6 +600,22 @@ export function renderAutomaticPolished(options: {
         lines.push(options.coverage, "");
     }
 
+    const screen = new Set(input.screenSpellingLines);
+    if (screen.size) {
+        // A correction can split or remove an entry. Never use a shifted display position as a source index.
+        const matched = passages.filter(
+            ({ citation }) => citation.sourceIndex !== undefined && screen.has(citation.sourceIndex)
+        );
+        if (matched.length) {
+            const links = matched.slice(0, 3).map(({ citation }) => automaticReference(citation, true));
+            const more = matched.length > links.length ? ` and ${matched.length - links.length} more` : "";
+            lines.push(
+                `**Screen spelling** · Optional checks at ${links.join(", ")}${more}. Unconfirmed spellings were left unchanged.`,
+                ""
+            );
+        }
+    }
+
     const section = (title: string, kinds: readonly AutomaticClaim["kind"][], empty: string) => {
         const rows = claims.filter(({ kind }) => kinds.includes(kind)).map(automaticRow);
         lines.push(
@@ -606,7 +625,7 @@ export function renderAutomaticPolished(options: {
             ""
         );
     };
-    section("Summary", ["summary"], "No substantive excerpts were identified in the available transcript.");
+    section("Selected excerpts", ["summary"], "No substantive excerpts were identified in the available transcript.");
     section("Decisions", ["decision"], "No explicit decision was identified in the available transcript.");
     section("Action items", ["action"], "No explicit commitment was identified in the available transcript.");
     if (claims.some(({ kind }) => kind === "suggestion")) {

@@ -116,6 +116,10 @@ export class LineSpeakers {
         );
     }
 
+    observations() {
+        return this.rows.values();
+    }
+
     isRoomDevice(name: string): boolean {
         return this.deviceAccounts.has(rosterAccountKey(name));
     }
@@ -186,6 +190,25 @@ export class LineSpeakers {
             this.eligibility.get(index)?.channel.side === "call" &&
             (this.rows.get(index)?.speakingUnknown === true || this.assessment.ignored.has(index))
         );
+    }
+
+    /** Names a listener could choose if the channel itself was wrong. Keep the same
+     * attendance, mute, endpoint and seat boundaries on each hypothetical input. */
+    correctionChoices(index: number, eligible: string[]): string[] {
+        const line = this.rows.get(index);
+        if (!line || eligible.length > 1) {
+            return eligible;
+        }
+        const names = [...eligible];
+        for (const share of [0, 1]) {
+            const route = this.resolve({ ...line, micShare: share, energyMic: share, energyMicRaw: share });
+            for (const name of route.choices) {
+                if (!names.some((n) => sameName(n, name))) {
+                    names.push(name);
+                }
+            }
+        }
+        return names;
     }
 
     choices(indices: readonly number[]): string[] | undefined {
@@ -268,7 +291,7 @@ const CHANNEL_SHARE = 0.9;
 const EVIDENCE_GAP_SEC = 120;
 
 export interface EvidenceFinding {
-    activity?: "current" | "paired" | "stale" | "disputed";
+    activity?: "current" | "paired" | "recurring" | "declared-input" | "possible-input" | "stale" | "disputed";
     screen?: string;
     screenConflict?: boolean;
     speaker?: string;
@@ -1503,7 +1526,9 @@ function rangesOf(evidence: EvaluatedEvidence): { items: NewItem[]; swaps: SwapS
                             ? {
                                   callActivity: finding.activity,
                                   transcriptLine: line.index,
-                                  ...(finding.activity !== "current" && finding.activity !== "paired"
+                                  ...(finding.activity === "stale" ||
+                                  finding.activity === "disputed" ||
+                                  finding.activity === "possible-input"
                                       ? { reviewOnly: true }
                                       : {}),
                               }

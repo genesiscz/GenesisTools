@@ -13,7 +13,7 @@ interface SupportRequest {
 export interface RecordingSupport {
     person: string;
     observation: Hearing;
-    basis: "personal-input";
+    basis: "personal-input" | "continuation";
 }
 
 /** Give independent, non-overlapping passages one vote each. Never infer ownership from a short visit. */
@@ -32,16 +32,16 @@ export function persistent(rows: readonly Hearing[]) {
     return count >= 8 && through - first >= 60;
 }
 
-function cleanLocal(line: LineEvidence) {
+function cleanLocal(line: LineEvidence, minimumSegment = 0.95, minimumEnergy = 0.9) {
     return (
         !line.tie &&
         !line.liveName &&
         line.micShare !== undefined &&
-        line.micShare >= 0.95 &&
+        line.micShare >= minimumSegment &&
         line.energyMic !== undefined &&
-        line.energyMic >= 0.9 &&
+        line.energyMic >= minimumEnergy &&
         line.energyMicRaw !== undefined &&
-        line.energyMicRaw >= 0.9 &&
+        line.energyMicRaw >= minimumEnergy &&
         line.echoOfCall !== undefined &&
         line.echoOfCall <= 0.1 &&
         (line.echo ?? 0) < 0.5
@@ -91,11 +91,13 @@ export function supportForRecord({ record, lines, heard }: SupportRequest) {
             row.verified &&
             row.kind === "single" &&
             row.group &&
-            row.samples >= 16000 &&
-            cleanLocal(line)
+            row.samples >= 12000 &&
+            cleanLocal(line, 0.8, 0.8)
         );
     });
-    const groups = Map.groupBy(mic, (row) => row.group!);
+    // A continuation can consume an existing anchor but cannot become one.
+    const anchors = mic.filter((row) => row.samples >= 16000 && cleanLocal(source.get(row.index)!));
+    const groups = Map.groupBy(anchors, (row) => row.group!);
     const contenders = [...groups.values()].filter((rows) => rows[0]!.seconds >= 30 && persistent(rows));
     if (contenders.length !== 1) {
         return support;
@@ -103,6 +105,17 @@ export function supportForRecord({ record, lines, heard }: SupportRequest) {
     const dominant = contenders[0]!;
     if (dominant[0]!.share < 0.8) {
         return support;
+    }
+    // Even a second voice that falls short of the anchor standard blocks extension.
+    const another = [...Map.groupBy(mic, (row) => row.group!).values()].some(
+        (rows) => rows[0]!.group !== dominant[0]!.group && persistent(rows)
+    );
+    if (!another) {
+        for (const row of mic) {
+            if (row.group === dominant[0]!.group && (row.opposite === "clear" || row.opposite === "edge")) {
+                support.set(row.index, { person: owner.name, observation: row, basis: "continuation" });
+            }
+        }
     }
     for (const row of dominant) {
         support.set(row.index, { person: owner.name, observation: row, basis: "personal-input" });

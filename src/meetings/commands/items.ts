@@ -7,6 +7,7 @@ import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { createQuietSpinner } from "@genesiscz/utils/cli/quiet-spinner";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
+import { parseSince } from "@genesiscz/utils/date";
 import { parseDuration, tsvLine } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
@@ -39,7 +40,7 @@ import { z } from "zod";
 import { planFindings } from "../lib/add-findings";
 import { decideResult, decisionOf, filteredNothing, reopenResult } from "../lib/decide";
 import { decisionActionSchema } from "../lib/decision-actions";
-import { callerActor } from "../lib/decision-journal";
+import { callerActor, planAgentReverts } from "../lib/decision-journal";
 import { FINDING_KINDS, findingProblems, findingSchema, findingsFileSchema } from "../lib/findings";
 import { joinGaps } from "../lib/join-clock";
 import { setMeetingFields } from "../lib/meeting-fields";
@@ -50,7 +51,16 @@ import { missingProjectWarning, projectRequired, resolveProject } from "../lib/p
 import { questionLabel, questionWarnings } from "../lib/questions";
 import { type ReviewRow, type RowPart, reviewRow } from "../lib/review-rows";
 import { withMeetingsClient } from "../lib/service/client";
-import { errorText, fail, formatFlag, hintIfSeatsUnset, listingFormat, TOOL, unknownMeetingText } from "../lib/shared";
+import {
+    errorText,
+    fail,
+    formatFlag,
+    hintIfSeatsUnset,
+    listingFormat,
+    TOOL,
+    unknownMeetingText,
+    warnOriginal,
+} from "../lib/shared";
 import { linkedSource, localMeetingTranscript, meetingTranscript } from "../lib/sources";
 import { printSpeakerStats } from "../lib/speakers-view";
 import { isSuggestRule, SUGGEST_RULES } from "../lib/suggest";
@@ -296,6 +306,8 @@ async function suggest(
         return;
     }
 
+    const actor = callerActor();
+    warnOriginal(found, actor);
     // Every option is valid before the project picker may write the record.
     const record = await withProject(store, found);
 
@@ -315,7 +327,7 @@ async function suggest(
             attendance: opts.attendance,
             attendanceId: opts.attendanceId,
             wordCheck: wordCheckChoice ?? undefined,
-            actor: callerActor(),
+            actor,
             onProgress: quiet
                 ? undefined
                 : (done, total) => {
@@ -588,6 +600,7 @@ async function addItems(ref: string, own: AddOptions, command: Command): Promise
         return;
     }
 
+    warnOriginal(record, callerActor());
     // The transcript anchors each join and line-bound term to one line; with no source at hand, items are added as given.
     const meeting = await loadTranscript(store, record).catch((err: unknown) => {
         log.debug({ err, meeting: record.id }, "no transcript to check the anchors against");
@@ -714,6 +727,9 @@ async function decide(
         return;
     }
 
+    if (status === "rejected" && !filteredNothing(filter, ids)) {
+        warnOriginal(record, callerActor());
+    }
     const flagOf = {
         speaker: " Confirm it with --speaker <name>.",
         proposed: " Confirm it with --proposed <text>.",
@@ -802,8 +818,58 @@ async function decide(
 async function reopen(
     ref: string,
     ids: string[],
-    opts: { token?: string; reason?: string; json?: boolean }
+    opts: { token?: string; reason?: string; json?: boolean; actor?: string; since?: string; plan?: boolean }
 ): Promise<void> {
+    if (opts.actor !== undefined || opts.since !== undefined || opts.plan) {
+        const since = opts.since?.trim() && parseSince(opts.since);
+        if (opts.actor !== "agent" || !since || opts.token || ids.length) {
+            fail("Use --actor agent with --since <date or time> and no item IDs or token.");
+            return;
+        }
+        const original = requireMeeting(new MeetingStore(), ref);
+        if (!original) {
+            return;
+        }
+        const meeting = original.id;
+        const undone: string[] = [];
+        try {
+            const targets = await withMeetingsClient(async (client) => {
+                const journal = await client.call("journal.read", { meeting });
+                const targets = planAgentReverts(original, journal.entries, since);
+                if (!opts.plan) {
+                    for (const { token } of targets) {
+                        const decision = await client.call("decision.revert", { meeting, token, reason: opts.reason });
+                        if (decision.entry) {
+                            undone.push(token);
+                        }
+                    }
+                }
+                return targets;
+            });
+            if (opts.json) {
+                out.result(
+                    SafeJSON.stringify(
+                        { meeting, since: since.toISOString(), targets, undone, plan: !!opts.plan },
+                        null,
+                        2
+                    )
+                );
+            } else if (opts.plan) {
+                ui.info(`${targets.length} eligible agent decisions on ${meeting}.`);
+                for (const target of targets) {
+                    ui.info(`${target.at} ${target.kind} ${target.token}`);
+                }
+            } else {
+                ui.ok(`Undid ${undone.length} of ${targets.length} eligible agent decisions on ${meeting}.`);
+            }
+        } catch (error) {
+            if (undone.length) {
+                ui.warn(`Stopped after Undo of ${undone.join(", ")}. Recheck the journal before retrying.`);
+            }
+            fail(error);
+        }
+        return;
+    }
     if (!opts.token && ids.length === 0) {
         fail(new Error("Name the items to reopen, or pass --token to undo a whole decision."));
         return;
@@ -1212,7 +1278,7 @@ export function registerItemCommands(program: Command): void {
         )
         .option(
             "--reason <text>",
-            "why: the facts and context it rests on, written in plain words in the meeting's language for the person who reviews the meeting; never a field name (meeting.indicatorGaps), a rule id (RA) or a labeler code (required for speaker-range, label, join and term)"
+            "why: the facts and context it rests on, written in plain words in the meeting's language for the person who reviews the meeting; a leading rule reference (RA:) is removed. Avoid field names, rule ids in prose and labeler codes (required for speaker-range, label, join and term)"
         )
         .option("--plan", "print each finding's affected transcript line indices and first words; write nothing")
         .option("--allow-duplicates", "append even when an equal open finding exists")
@@ -1285,7 +1351,10 @@ export function registerItemCommands(program: Command): void {
             `the decision to undo (confirm/reject --json prints it, ${toolCommand("meetings", "journal")} lists them): refused with [item-changed] when another decision changed an item since; a question named brings back its whole answer`
         )
         .option("--reason <text>", "why: kept in the decision journal")
-        .option("--json", "print { reopened, skipped, entry } as JSON")
+        .option("--actor <kind>", "agent with --since undoes direct agent journal entries newest first")
+        .option("--since <time>", "inclusive date, ISO timestamp or today's local HH:mm")
+        .option("--plan", "show eligible agent journal entries without changing the meeting")
+        .option("--json", "print { reopened, skipped, entry } or the selected agent decisions as JSON")
         .action(reopen);
 
     const speakers = program

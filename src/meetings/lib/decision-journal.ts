@@ -985,14 +985,22 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 now,
                 except,
             });
-            if (
-                question.about === "speaker" &&
-                question.status === "confirmed" &&
-                question.evidence &&
-                reviewEvidenceOf(question)?.voice
-            ) {
+            const review = question.about === "speaker" ? reviewEvidenceOf(question) : undefined;
+            const correctedInput =
+                review?.inputChoices !== undefined && !review.inputChoices.includes(question.answer ?? action.answer);
+            if (question.evidence && correctedInput) {
+                // Correcting the transcript contradicts the selected physical sample.
+                question.evidence.cleanWindow = false;
+            }
+            if (question.status === "confirmed" && question.evidence && review?.voice) {
                 // A related guess is calculated by the reader. It never writes to the other ranges.
-                if (action.lookAlikes !== "leave" && !action.knownAnswer && !action.segments && !except.length) {
+                if (
+                    !correctedInput &&
+                    action.lookAlikes !== "leave" &&
+                    !action.knownAnswer &&
+                    !action.segments &&
+                    !except.length
+                ) {
                     question.evidence.offerRelated = true;
                 } else {
                     delete question.evidence.offerRelated;
@@ -1009,7 +1017,11 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 (item) => item.kind === "speaker-range" && decided.has(item.id) && (item.voices?.length ?? 0) > 1
             );
             const alike =
-                action.knownAnswer || action.lookAlikes === "leave" || question.status !== "confirmed" || severalVoices
+                correctedInput ||
+                action.knownAnswer ||
+                action.lookAlikes === "leave" ||
+                question.status !== "confirmed" ||
+                severalVoices
                     ? { settled: [], corrections: [] }
                     : settleLookAlikes(record, propagationSource, {
                           answer: question.answer ?? action.answer,
@@ -1231,12 +1243,26 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
             const removed = new Set(unlabel.map((label) => label.toLowerCase()));
             record.project = action.project ?? record.project;
             record.title = action.title ?? record.title;
-            record.seats = action.seats ?? record.seats;
+            if (action.unset?.includes("seats")) {
+                if (action.seats || action.seatsIfAbsent) {
+                    throw new Error("Cannot both set and unset seats.");
+                }
+                delete record.seats;
+            } else if (action.seats) {
+                record.seats = action.seats;
+            }
+            if (action.unset?.includes("speaker-labels")) {
+                record.speakers.labels = {};
+            }
+            if (action.unset?.includes("assignments")) {
+                delete record.speakers.assignments;
+            }
             record.labels = mergeLabels(record.labels, labels).filter((label) => !removed.has(label.toLowerCase()));
             const change = [
                 action.project ? `project ${action.project}` : "",
                 action.title ? `title "${action.title}"` : "",
                 action.seats ? "seats and microphone groups" : "",
+                ...(action.unset ?? []).map((field) => `unset ${field}`),
                 labels.length > 0 ? `labels + ${labels.join(", ")}` : "",
                 unlabel.length > 0 ? `labels - ${unlabel.join(", ")}` : "",
             ].filter(Boolean);
@@ -1363,6 +1389,55 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
         },
     },
 };
+
+/** Validate the entire selected sequence on a draft before any token is sent.
+ * Journal order is authoritative when several writes have the same timestamp.
+ * Copied history and another person's later decision never belong to this operation. */
+export function planAgentReverts(record: MeetingRecord, newestFirst: readonly JournalReadEntry[], since: Date) {
+    if (!Number.isFinite(since.getTime())) {
+        throw new Error("Invalid start of the journal interval.");
+    }
+    const draft = structuredClone(record);
+    const targets = [];
+    for (const entry of newestFirst) {
+        if (
+            entry.actor.kind !== "agent" ||
+            entry.copiedFrom ||
+            entry.revertedBy ||
+            entry.action.kind === "revert" ||
+            entry.action.kind === "comment" ||
+            entry.action.kind === "voice-correction"
+        ) {
+            continue;
+        }
+        if (entry.meeting !== record.id || !Number.isFinite(Date.parse(entry.at))) {
+            throw new Error("Unbound agent journal entry. No Undo attempted.");
+        }
+        if (Date.parse(entry.at) < since.getTime()) {
+            continue;
+        }
+        if (entry.action.kind === "unsupported") {
+            throw new Error("Unknown agent action. No Undo attempted.");
+        }
+        const existing = new Map(draft.items.map((item) => [item.id, item]));
+        for (const change of entry.changes) {
+            const current = existing.get(change.id);
+            if (!same(current, change.after) && !same(current, change.before)) {
+                throw new MeetingsConflictError(
+                    "item-changed",
+                    `Item ${change.id} changed since the selected action. No Undo attempted.`
+                );
+            }
+        }
+        ACTIONS.revert.mutate(
+            draft,
+            { kind: "revert", token: entry.token },
+            { now: entry.at, entryOf: () => entry, prepared: {}, listenBelow: DEFAULT_LISTEN_BELOW }
+        );
+        targets.push({ token: entry.token, at: entry.at, kind: entry.action.kind });
+    }
+    return targets;
+}
 
 /** Runs one action's handler; the kind and the action travel together so the table entry and its action agree. */
 function handlerOf<K extends JournalActionKind>(kind: K): ActionHandler<K> {

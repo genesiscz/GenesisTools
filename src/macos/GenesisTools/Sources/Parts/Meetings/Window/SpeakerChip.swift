@@ -94,7 +94,7 @@ struct SpeakerChip: View {
         switch shown {
         case .name: return "Rename \(name), give this stretch to someone, or play it"
         case .guess(let guessed, let percent):
-            return "A guess\(percent.map { ", \($0) % sure" } ?? ""): confirm \(guessed), give the stretch to someone else, or play it"
+            return "A guess\(percent.map { " with a rule score of \($0) %" } ?? ""). Confirm \(guessed), give the stretch to someone else, or play it."
         case .voice(let named):
             return "Named by the voice model: confirm \(named) by ear, say it is not \(named), give the stretch to someone else, or play it"
         case .open(_, let candidates):

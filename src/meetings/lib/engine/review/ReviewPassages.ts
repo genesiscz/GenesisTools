@@ -49,7 +49,7 @@ export class ReviewPassages {
         if (!available.length) {
             return false;
         }
-        const commitments = available.filter(({ line }) => commitmentAt(line.text, context));
+        const commitments = available.filter(({ line }) => commitmentAt(line, context));
         // Pick a clean, substantial example if the rule contains no individual commitment.
         const benefit = ({ line }: (typeof available)[number]) => {
             const observation = context.recording?.heard.get(line.index);
@@ -85,10 +85,14 @@ export class ReviewPassages {
                     ? passageChoices(question, [line.index], context.speakers)
                     : question.choices;
             const voice = !exact ? this.spans.voice(line.index, choices, context) : undefined;
+            const offered =
+                context.speakers && question.evidence?.reason !== "not-the-seat-person"
+                    ? context.speakers.correctionChoices(line.index, choices)
+                    : choices;
             const entry: NewQuestion = {
                 ...question,
-                choices,
-                signature: exact ? question.signature : undefined,
+                choices: offered,
+                signature: exact && offered.length === choices.length ? question.signature : undefined,
                 fromSec,
                 toSec,
                 clip,
@@ -102,6 +106,7 @@ export class ReviewPassages {
                     labels: [target.label],
                     review: {
                         ...review,
+                        ...(offered.length > choices.length ? { inputChoices: choices } : {}),
                         representative: clip,
                         context: { fromSec: start, toSec: contextTo },
                         ...(!exact ? { parents } : {}),
@@ -109,11 +114,15 @@ export class ReviewPassages {
                     },
                 },
             };
-            if (choices.length === 1 && question.evidence?.reason !== "not-the-seat-person") {
-                entry.question = `Only ${choices[0]} is listed for this clip. Do you hear them, someone else or several voices?`;
+            if (offered.length === 1 && question.evidence?.reason !== "not-the-seat-person") {
+                entry.question = `Only ${offered[0]} is listed for this clip. Do you hear them, someone else or several voices?`;
             }
             if (voice) {
                 entry.question = `Who speaks in this clip? This can suggest a name for ${voice.related.length} similar passages. Only this clip is confirmed.`;
+            }
+            if (offered.length > choices.length) {
+                entry.question =
+                    "Who speaks in this clip? You can correct the channel. Choosing a person from the other channel changes only this clip.";
             }
             if (ask(entry, point)) {
                 if (voice) {

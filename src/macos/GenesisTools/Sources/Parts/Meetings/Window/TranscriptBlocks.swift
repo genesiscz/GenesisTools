@@ -91,7 +91,7 @@ struct TranscriptBlock: Equatable, Identifiable {
         }
         for (index, entry) in entries.enumerated() {
             let cues = byIndex[entry.sourceIndex ?? index].map { TranscriptEvidenceMark.build($0, items: items, echoAbove: echoAbove) } ?? []
-            let voiced = entry.who.isVoice
+            let voiced = entry.nameSource == "voice" && (entry.who.isVoice || entry.who.isGuess)
             var lineMarks = (marks[entry.rowID] ?? []).union(cues.map(\.kind))
             if voiced { lineMarks.insert(.byVoice) }
             let line = TranscriptBlockLine(id: entry.rowID, index: index, startSec: entry.startSec, endSec: ends[index],

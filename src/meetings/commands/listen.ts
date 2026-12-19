@@ -37,7 +37,7 @@ import { MeetingComments } from "../lib/comments";
 import type { JournalEntry } from "../lib/decision-actions";
 import { callerActor } from "../lib/decision-journal";
 import type { Finding } from "../lib/findings";
-import { personKey, personPresent } from "../lib/listen-answers";
+import { personKey, personPresent, typedChoice } from "../lib/listen-answers";
 import {
     type ClipSettings,
     clipSettings,
@@ -479,6 +479,7 @@ interface ListenOptions {
     questions?: string;
     item?: string;
     answer?: string;
+    spelling?: boolean;
     splitAtWord?: string[];
     confirmRelayed?: string[];
     askAgain?: boolean;
@@ -777,7 +778,9 @@ class TerminalAdapter implements ListenAdapter {
             return;
         }
 
-        ui.ok(`${note.decided} decided; ${note.open} open questions stay, marked in ${TOOL} transcript ${meeting.id}.`);
+        const remaining = note.open === 1 ? "1 question remains open" : `${note.open} questions remain open`;
+        const skipped = note.skipped ? `, ${note.skipped} skipped` : "";
+        ui.ok(`${note.decided} decided${skipped}. ${remaining}. See ${TOOL} transcript ${meeting.id}.`);
 
         if (note.reason === "budget" && note.open > 0) {
             ui.info(
@@ -859,6 +862,10 @@ const ADAPTERS: Record<"terminal" | "answer", (context: AdapterContext) => Promi
 };
 
 async function listen(ref: string, opts: ListenOptions): Promise<void> {
+    if (opts.spelling && (!opts.answer?.trim() || !opts.item || opts.clipOut)) {
+        fail("--spelling needs a term --item and an explicit --answer.");
+        return;
+    }
     if (!opts.subscribeAnswers && (opts.withComments || opts.fromStart || opts.follow)) {
         fail("--with-comments, --from-start and --follow require --subscribe-answers.");
         return;
@@ -1009,6 +1016,25 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
             return;
         }
 
+        const id = questionIdOf(meeting, opts.item);
+        const target = meeting.items.find((item) => item.id === id);
+        if (opts.spelling && (target?.kind !== "question" || target.about !== "term")) {
+            fail("--spelling is only valid for a term question.");
+            return;
+        }
+        const typed =
+            target?.kind === "question" && !opts.spelling && opts.answer.trim().toLowerCase() !== NONE_OF_THESE
+                ? typedChoice(meeting, target, opts.answer)
+                : { answer: opts.answer };
+        if (typed.comment && (opts.replaces || opts.learn || opts.splitAtWord?.length)) {
+            fail("This answer does not select one choice. Give the exact choice or use --spelling for new wording.");
+            return;
+        }
+        const note = [typed.comment, opts.comment].filter(Boolean).join("\n");
+        if (typed.candidates?.length && !opts.json) {
+            ui.info(`Several choices match. Give one in full: ${typed.candidates.join(", ")}`);
+        }
+
         // "--split-at-word 6": the sixth word starts the next voice, which is word index 5.
         const splitAtWords = (opts.splitAtWord ?? []).map((value) => Number(value) - 1);
 
@@ -1024,9 +1050,9 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                 action: {
                     kind: "answer",
                     question: opts.item,
-                    answer: opts.answer,
+                    answer: typed.answer,
                     ...(splitAtWords.length > 0 ? { splitAtWords } : {}),
-                    ...(opts.comment ? { comment: opts.comment } : {}),
+                    ...(note ? { comment: note } : {}),
                     ...(opts.except ? { except: opts.except } : {}),
                     ...(opts.replaces ? { replaces: opts.replaces } : {}),
                     ...(learn ? { learn } : {}),
@@ -1034,11 +1060,23 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                 ...(opts.reason ? { reason: opts.reason } : {}),
             });
             // An agent relays what the user said: a window asks the user whether the answer is theirs (D443).
+            const savedQuestion = result.entry?.changes.find((change) => change.id === result.entry?.question)?.after;
+            const commentOnly = savedQuestion?.kind === "question" && savedQuestion.status === "suggested";
+            const detail = {
+                ...(commentOnly ? { outcome: "comment" } : {}),
+                ...(typed.candidates ? { candidates: typed.candidates } : {}),
+            };
             const relay =
-                result.entry && callerActor().kind === "agent"
+                result.entry && !commentOnly && callerActor().kind === "agent"
                     ? await tryConfirmRelayed({ store, meeting: meeting.id, items: [opts.item] })
                     : undefined;
-            const relayed = relay?.relayed;
+            const confirmation = relay?.relayed;
+            // A saved answer and its optional later adoption are separate operations.
+            // A failure or refusal still stops. An explicit confirmation command keeps its own gate.
+            const relayed =
+                confirmation?.instructions?.severity === "info"
+                    ? { ...confirmation, instructions: { ...confirmation.instructions, stop: false } }
+                    : confirmation;
             const lead = result.entry
                 ? `The answer is saved as the agent's answer (undo: ${TOOL} reopen ${meeting.id} --token ${result.entry.token}).`
                 : undefined;
@@ -1068,7 +1106,11 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                 } else {
                     out.result(
                         SafeJSON.stringify(
-                            { ...result.entry, ...(relay?.failure ? { relayedFailure: relay.failure } : {}) },
+                            {
+                                ...result.entry,
+                                ...detail,
+                                ...(relay?.failure ? { relayedFailure: relay.failure } : {}),
+                            },
                             null,
                             2
                         )
@@ -1357,6 +1399,7 @@ export function registerListenCommand(program: Command): void {
             'with --answer "<A>, then <B>": the word of the line (the first is 1) where the next voice starts; repeat it for a third voice',
             (value: string, all: string[] = []) => [...all, value]
         )
+        .option("--spelling", "with --answer on a term, use a new literal spelling instead of matching the choices")
         .option("--comment <text>", "with --answer: a note kept on the question")
         .option("--except <items...>", "with --answer: leave these item ids or question numbers out")
         .option("--replaces <token>", "with --answer: replace this earlier answer in one decision")

@@ -7,6 +7,7 @@ import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { type RawTermEvidence, SoundMatcher, type UnknownWord } from "@genesiscz/utils/transcribe/terms";
 import { CallTimeline } from "./call-timeline";
 import { hasFrameIndex, ocrPath } from "./frame-index";
+import type { OpenedMeeting } from "./opened-meeting";
 import { readScreenRecord, type ScreenRecordRead, screenFramesAt } from "./screen-boxes";
 import type { TimedScreenText } from "./screen-timeline";
 import type { DocumentEvidence } from "./suggest-terms";
@@ -134,13 +135,16 @@ export type ScreenRecordFacts =
 /** The meeting's screen record on the transcript clock that `screen --at` uses; undefined when it kept none. */
 export async function openScreenRecord(
     store: MeetingStore,
-    record: MeetingRecord
+    record: MeetingRecord,
+    options?: { opened: OpenedMeeting; savedOnly?: boolean }
 ): Promise<ScreenRecordRead | undefined> {
     if (!hasFrameIndex(store.folder(record.id))) {
         return undefined;
     }
 
-    return readScreenRecord({ store, record, zeroMs: (await CallTimeline.forRecord(record, store)).zeroMs });
+    // Respect the caller's source and clock. Looking up the record again could reopen a live provider.
+    const timeline = await (options ? options.opened.timeline() : CallTimeline.forRecord(record, store));
+    return readScreenRecord({ store, record, zeroMs: timeline.zeroMs, savedOnly: options?.savedOnly });
 }
 
 export function screenRecordFacts(options: {

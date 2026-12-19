@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { out } from "@genesiscz/utils/logger";
 import * as removal from "@genesiscz/utils/rm";
 import { vaultPurpose } from "@genesiscz/utils/security/vault-purpose";
 import { atomicWriteIo } from "@genesiscz/utils/storage/atomic-file";
@@ -218,6 +219,31 @@ describe("a meeting read from the app or the MCP", () => {
 });
 
 describe("searching the app's meetings", () => {
+    test("list --json has the same output as --format json and rejects competing formats before reading", async () => {
+        const run = async (...flags: string[]) => {
+            const program = new Command().exitOverride().configureOutput({ writeErr: () => {} });
+            registerMeetingsCommand(program);
+            await program.parseAsync(["meetings", "list", "--source", "local", ...flags], { from: "user" });
+        };
+        const read = spyOn(local, "listLocalMeetings").mockReturnValue([]);
+        const print = spyOn(out, "result").mockImplementation(() => {});
+        try {
+            await run("--format", "json");
+            await run("--json");
+            expect(print.mock.calls).toHaveLength(2);
+            expect(print.mock.calls[0]).toEqual(print.mock.calls[1]);
+            expect(SafeJSON.parse(String(print.mock.calls[1]?.[0]), { strict: true })).toEqual({
+                source: "local",
+                meetings: [],
+            });
+            await expect(run("--json", "--format", "table")).rejects.toThrow("cannot be used with");
+            expect(read).toHaveBeenCalledTimes(2);
+        } finally {
+            read.mockRestore();
+            print.mockRestore();
+        }
+    });
+
     const names = (dir: string, query: string, limit?: number) =>
         local.listLocalMeetings({ query, limit }, dir).map((row) => row.id);
 

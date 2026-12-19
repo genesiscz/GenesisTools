@@ -2,10 +2,11 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { type AcousticShare, echoForRange, readEchoCache } from "@genesiscz/utils/meetings/echo";
+import { type AcousticShare, type EchoCache, echoForRange, readEchoCache } from "@genesiscz/utils/meetings/echo";
 import {
     type ChannelCalibration,
     type ChannelCalibrationOptions,
+    type ChannelEnergy,
     calibrateChannels,
     micShare,
     readCachedChannelEnergy,
@@ -17,6 +18,11 @@ import type { MeetingEvidence } from "@genesiscz/utils/meetings/sources";
 import { voiceEvidenceSchema } from "@genesiscz/utils/meetings/voice";
 
 const { log } = logger.scoped("meetings-energy");
+
+/** A channel reverses dominance after echo removal. Neither measurement alone settles identity. */
+export function echoChangesSide({ energyMicRaw, energyMic }: { energyMicRaw?: number; energyMic?: number }): boolean {
+    return energyMicRaw !== undefined && energyMic !== undefined && (energyMicRaw - 0.5) * (energyMic - 0.5) < 0;
+}
 
 export interface MicEnergy {
     /** The microphone channel's energy share per time range; undefined when the layout is unknown. */
@@ -33,13 +39,16 @@ export async function energyMicShareFor(
     store: MeetingStore,
     record: MeetingRecord,
     evidence: MeetingEvidence | null,
-    options: ChannelCalibrationOptions = {}
+    options: ChannelCalibrationOptions = {},
+    measured?: ChannelEnergy
 ): Promise<MicEnergy> {
     if (!evidence?.audioPath) {
         return {};
     }
 
-    const energy = readCachedChannelEnergy(join(store.folder(record.id), "evidence", "energy.bin"), evidence.audioPath);
+    const energy =
+        measured ??
+        readCachedChannelEnergy(join(store.folder(record.id), "evidence", "energy.bin"), evidence.audioPath);
 
     if (!energy) {
         return {};
@@ -79,6 +88,22 @@ export async function energyMicShareFor(
         calibration,
         ...(layout === "unknown" ? {} : { share }),
     };
+}
+
+/** Keep the same physical measurements and voice matches in preview and persisted runs. */
+export function previewShare(energy: MicEnergy | undefined, echo: EchoCache | undefined): AcousticShare | undefined {
+    return echo
+        ? Object.assign(
+              (fromSec: number, toSec: number) =>
+                  echoForRange(echo, fromSec, toSec)?.cleanMicShare ?? energy?.share?.(fromSec, toSec),
+              {
+                  acoustic: (fromSec: number, toSec: number) => echoForRange(echo, fromSec, toSec),
+                  raw: energy?.share?.raw ?? energy?.share,
+                  // The echo wrapper keeps the cached voice matches, or no line of a calibrated meeting has a voice.
+                  voice: energy?.share?.voice,
+              }
+          )
+        : energy?.share;
 }
 
 /** The stretches where the call's channel stayed silent, over the transcript; none without a calibrated share. */

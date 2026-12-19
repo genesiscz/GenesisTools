@@ -12,6 +12,8 @@ import type { Command } from "commander";
 import pc from "picocolors";
 import { collectAndReport } from "../lib/collect";
 import { contextFileRevision } from "../lib/context-file";
+import type { UnsetSpeakerFields } from "../lib/decision-actions";
+import { callerActor } from "../lib/decision-journal";
 import { duplicateMeeting } from "../lib/duplicate";
 import { joinMeetings, repairJoin } from "../lib/join-recordings";
 import { linkSource } from "../lib/link";
@@ -20,8 +22,9 @@ import { setMeetingFields } from "../lib/meeting-fields";
 import { mergeMeetings } from "../lib/merge";
 import { OpenedMeeting } from "../lib/opened-meeting";
 import { resolveProject } from "../lib/project";
+import { screenPauses } from "../lib/recording-pauses";
 import { withMeetingsClient } from "../lib/service/client";
-import { fail, hintIfSeatsUnset, locateMeeting, TOOL, unknownMeetingText } from "../lib/shared";
+import { fail, hintIfSeatsUnset, locateMeeting, TOOL, unknownMeetingText, warnOriginal } from "../lib/shared";
 import { showText } from "../lib/show-text";
 import { listSoundTracks } from "../lib/sound";
 import { sourceAudioSummary } from "../lib/source-audio";
@@ -227,8 +230,15 @@ function locate(ref: string): void {
 async function show(ref: string, opts: { json?: boolean }): Promise<void> {
     try {
         const record = await withMeetingsClient((client) => client.call("meeting.show", { ref }));
+        const pauses = screenPauses(record.recording, Date.now());
         if (opts.json) {
-            out.result(windowJson({ ...record, voice: voiceReadiness(record) }));
+            out.result(
+                windowJson({
+                    ...record,
+                    voice: voiceReadiness(record),
+                    ...(pauses.length ? { screenPauses: pauses } : {}),
+                })
+            );
             return;
         }
 
@@ -243,7 +253,7 @@ async function show(ref: string, opts: { json?: boolean }): Promise<void> {
             const origin = holder === "record" ? "this record" : `linked source app (${holder})`;
             return `- ${kind} (${clock}) from ${origin}`;
         });
-        const text = showText(record);
+        const text = [showText(record), ...pauses.map((p) => `\n${p.from} · ${p.summary}\n`)].join("");
         out.print(lines.length ? `${text}\n## Sound tracks\n\n${lines.join("\n")}\n` : text);
     } catch (err) {
         fail(err);
@@ -254,7 +264,16 @@ import { meetingSeatsSchema } from "@genesiscz/utils/meetings/seats";
 
 async function set(
     ref: string,
-    opts: { project?: string; title?: string; label?: string[]; unlabel?: string[]; seats?: string }
+    opts: {
+        project?: string;
+        title?: string;
+        label?: string[];
+        unlabel?: string[];
+        seats?: string;
+        unsetSeats?: boolean;
+        unsetSpeakerLabels?: boolean;
+        unsetAssignments?: boolean;
+    }
 ): Promise<void> {
     const store = new MeetingStore();
     const record = requireMeeting(store, ref);
@@ -266,7 +285,20 @@ async function set(
     const labels = opts.label ?? [];
     const unlabel = opts.unlabel ?? [];
 
-    if (!opts.seats && !opts.project && !opts.title && labels.length === 0 && unlabel.length === 0) {
+    if (opts.seats || opts.unsetSeats || opts.unsetSpeakerLabels || opts.unsetAssignments) {
+        warnOriginal(record, callerActor());
+    }
+    const unset: UnsetSpeakerFields = [];
+    if (opts.unsetSeats) {
+        unset.push("seats");
+    }
+    if (opts.unsetSpeakerLabels) {
+        unset.push("speaker-labels");
+    }
+    if (opts.unsetAssignments) {
+        unset.push("assignments");
+    }
+    if (!unset.length && !opts.seats && !opts.project && !opts.title && labels.length === 0 && unlabel.length === 0) {
         fail("Nothing to set: give --project <name>, --title <text>, --label <text> or --unlabel <text>.");
         return;
     }
@@ -282,6 +314,7 @@ async function set(
                 labels,
                 unlabel,
                 ...(opts.seats ? { seats: meetingSeatsSchema.parse(SafeJSON.parse(opts.seats)) } : {}),
+                ...(unset.length ? { unset } : {}),
             },
         });
         ui.ok(
@@ -516,6 +549,12 @@ async function duplicate(
         }
 
         ui.ok(`Duplicated ${result.from} as ${result.id} ("${result.title}")`);
+        if (result.omittedFromId) {
+            ui.info(`ID length limit omitted "${result.omittedFromId}". The full title is saved.`);
+        }
+        if (result.kept) {
+            ui.info(`Fresh copy without speaker decisions or seats. Kept ${result.kept.join(", ")}.`);
+        }
     } catch (err) {
         fail(err);
     }
@@ -694,6 +733,9 @@ export function registerMeetingCommands(program: Command): void {
             "--seats <json>",
             "room and remote seats as names or {name, fromSec?, toSec?}, with optional microphone groups"
         )
+        .option("--unset-seats", "return to no recorded seats or microphone groups")
+        .option("--unset-speaker-labels", "remove all speaker label renames from this record")
+        .option("--unset-assignments", "remove all speaker time assignments from this record")
         .action(set);
 
     program
@@ -736,7 +778,10 @@ export function registerMeetingCommands(program: Command): void {
         .description("Copy a meeting into a new record: its fields, items, context, frames and sound")
         .option("--title <text>", 'the copy\'s title (default: the title with " (copy)")')
         .option("--json", "print the copy's id and title as JSON")
-        .option("--without-items", "copy without items or the decision journal, ready for an independent suggest run")
+        .option(
+            "--without-items",
+            "copy without items, journal, prior answers, seats or speaker mappings, ready for an independent suggest run"
+        )
         .option("--no-items", "alias for --without-items")
         .action(duplicate);
 

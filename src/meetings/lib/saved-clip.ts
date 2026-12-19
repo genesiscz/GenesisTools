@@ -6,10 +6,10 @@ import { formatClock } from "@genesiscz/utils/transcribe/render";
 import type { Moment } from "./moment";
 
 /** Copies a cached cut into the meeting before publishing its ordinary Context reference. */
-export async function persistClip(options: {
+export async function persistClip<T extends Pick<Moment, "startSec" | "endSec"> & { path: string }>(options: {
     store: MeetingStore;
     record: MeetingRecord;
-    clip: Moment & { path: string };
+    clip: T;
     title?: string;
     quote?: string;
     signal?: AbortSignal;

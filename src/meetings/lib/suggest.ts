@@ -31,6 +31,7 @@ import { supportForRecord } from "./engine/evidence/RecordingSupport";
 import { assignments } from "./engine/evidence/registry";
 import type { FusionSettings } from "./engine/evidence/SpeakerAgreement";
 import type { Hearing } from "./engine/input/RecordingObservations";
+import { actionMentions } from "./engine/review/ActionMentions";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
 import { indicatorLabels } from "./indicator-facts";
@@ -320,6 +321,8 @@ export interface SuggestInputs {
     /** Measurements shared with the sampled questions of the same run, on the source labels. */
     measuredLines?: LineEvidence[];
     hearings?: readonly Hearing[];
+    /** Optional candidates only. Never feed an alternate channel to a learning or occupancy rule. */
+    channelAlternatives?: ReadonlyMap<number, Hearing>;
     speakerCues?: readonly import("./engine/context/ScreenActivity").ScreenSpeakerCue[];
     /** The microphone channel's share of the audio energy over a time range (R2.1), when the audio is at hand. */
     energyMicShare?: (fromSec: number, toSec: number) => number | undefined;
@@ -577,7 +580,13 @@ function buildSuggestions(
     });
     const activity =
         assignment.activity && options.hearings
-            ? new assignment.activity(record, speakers, options.hearings, options.speakerCues)
+            ? new assignment.activity(
+                  record,
+                  speakers,
+                  options.hearings,
+                  options.speakerCues,
+                  options.channelAlternatives
+              )
             : undefined;
     if (needsSpeakers && initialStats) {
         using _speakers = prof.section("rule.speakers");
@@ -788,7 +797,10 @@ function buildSuggestions(
     const context = {
         stretchTargets,
         materialReview: policy.material,
-        ...(policy.material && attribution.heard?.size ? { recording: { record, heard: attribution.heard } } : {}),
+        actionMentions: policy.material ? actionMentions(options.meeting.transcript, options.points ?? []) : undefined,
+        ...(policy.material && attribution.heard?.size
+            ? { recording: { record, heard: attribution.heard, speakerCues: options.speakerCues } }
+            : {}),
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
         speakers,
         presence: options.presence,
@@ -807,6 +819,19 @@ function buildSuggestions(
     };
     if (options.rules.some((rule) => rule !== "terms")) {
         refreshSpeakerQuestions(record.items, context);
+    }
+    // A previous presentation hint must not survive a missing recording or a different review policy.
+    if (options.rules.includes("evidence")) {
+        for (const item of taken) {
+            if (
+                item.kind === "speaker-range" &&
+                item.status === "suggested" &&
+                !item.decision &&
+                item.evidence?.repeatedLabel
+            ) {
+                delete item.evidence.repeatedLabel;
+            }
+        }
     }
     const askedItems = policy.asked(record.items, taken, context);
     const voiceQuestions = groupSpeakerQuestions(taken, askedItems, context);
@@ -960,16 +985,23 @@ export function planSuggestions(
         ...(review ? { review } : {}),
         meeting: source.id,
         expected: suggestionInputKey(source),
-        fresh: draft.items.slice(source.items.length),
-        updated: source.items.flatMap((before, i) => {
-            const after = draft.items[i]!;
-            return Bun.deepEquals(before, after) ? [] : [{ id: before.id, before: structuredClone(before), after }];
-        }),
+        ...suggestionItemChanges(source, draft),
         stays: source.participants.flatMap((person, i) => {
             const after = draft.participants[i]!.stays;
             return Bun.deepEquals(person.stays, after)
                 ? []
                 : [{ name: person.name, before: structuredClone(person.stays), after }];
+        }),
+    };
+}
+
+/** Freeze the item part of an append-only draft, including holds applied after blind review. */
+export function suggestionItemChanges(source: MeetingRecord, draft: MeetingRecord) {
+    return {
+        fresh: draft.items.slice(source.items.length),
+        updated: source.items.flatMap((before, i) => {
+            const after = draft.items[i]!;
+            return Bun.deepEquals(before, after) ? [] : [{ id: before.id, before: structuredClone(before), after }];
         }),
     };
 }

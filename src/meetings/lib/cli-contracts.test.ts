@@ -142,6 +142,208 @@ test("missing meeting names only the searched store; locate is the explicit sear
     }
 });
 
+test("an agent sees the original warning and can preview and undo only its journal entries on that recording", async () => {
+    const store = new MeetingStore();
+    const start = "2026-03-01T10:00:00Z";
+    const original = await store.create(
+        {
+            title: "Fixture protected",
+            project: "Atlas",
+            start,
+            createdBy: "new",
+            items: [{ id: "i1", kind: "term", heard: "brix", status: "suggested", rules: [], suggestedAt: start }],
+        },
+        { command: "new", change: "fixture" }
+    );
+    const { duplicateMeeting } = await import("./duplicate");
+    const { registerItemCommands } = await import("../commands/items");
+    const journal = await import("./decision-journal");
+    const clients = await import("./service/client");
+    const client = new InProcessMeetingsClient({ deps: { store: () => store } });
+    const actor = { kind: "agent", harness: "fixture", session: "fresh" } as const;
+    const run = async (...args: string[]) => {
+        const cmd = new Command().exitOverride();
+        registerItemCommands(cmd);
+        await cmd.parseAsync(args, { from: "user" });
+    };
+    const log = new DecisionJournal({ store });
+    const apply = (action: import("./decision-actions").DecisionAction) =>
+        log.apply({ meeting: original.id, actor, action });
+    const first = await apply({ kind: "set", seats: { room: ["Avery"], remote: [] } });
+    await apply({ kind: "reject", items: ["i1"] });
+    await log.apply({ meeting: original.id, actor: { kind: "cli" }, action: { kind: "set", title: "Human title" } });
+    const copy = await duplicateMeeting({ store, ref: original.id });
+    const warning = spyOn(ui, "warn").mockImplementation(() => {});
+    const caller = spyOn(journal, "callerActor").mockReturnValue(actor);
+    const connection = spyOn(clients, "withMeetingsClient").mockImplementation(async (use) => use(client));
+    const printed = spyOn(out, "result").mockImplementation(() => {});
+    const suggest = spyOn(suggestRun, "runSuggest").mockResolvedValue({ fresh: [], retired: [], warnings: [] });
+    try {
+        for (const ref of [original.id, copy.id]) {
+            await run("suggest", ref, "--rules", "terms", "--json");
+        }
+        const issues = warning.mock.calls
+            .map(([text]) => String(text))
+            .filter((s) => s.includes("duplicate") && s.includes("--without-items"));
+        expect(issues).toHaveLength(1);
+        expect(issues[0]).toContain(original.id);
+        const snapshot = readFileSync(store.path(original.id));
+        const args = ["--actor", "agent", "--since", first.entry!.at, "--json"];
+        await run("reopen", original.id, ...args, "--plan");
+        expect(SafeJSON.parse(String(printed.mock.calls.at(-1)![0])).targets).toHaveLength(2);
+        expect(readFileSync(store.path(original.id))).toEqual(snapshot);
+        await run("reopen", copy.id, ...args);
+        expect(store.read(copy.id)?.seats).toBeDefined();
+        await run("reopen", original.id, ...args);
+        const reopened = new MeetingStore(store.storage).read(original.id)!;
+        expect(reopened.title).toBe("Human title");
+        expect(reopened.seats).toBeUndefined();
+        expect(reopened.items).toEqual(original.items);
+        await run("reopen", original.id, ...args);
+        expect(SafeJSON.parse(String(printed.mock.calls.at(-1)![0])).targets).toEqual([]);
+        // The entire selection is checked before the newest token can be spent.
+        const selection = await apply({ kind: "set", seats: { room: ["Avery"], remote: [] } });
+        await apply({ kind: "reject", items: ["i1"] });
+        await log.apply({
+            meeting: original.id,
+            actor: { kind: "cli" },
+            action: { kind: "set", seats: { room: ["Birch"], remote: [] } },
+        });
+        const later = store.read(original.id)!;
+        expect(() => journal.planAgentReverts(later, log.read(original.id), new Date(selection.entry!.at))).toThrow(
+            "changed again"
+        );
+        expect(store.read(original.id)?.items[0]?.status).toBe("rejected");
+        expect(store.read(original.id)?.seats?.room).toEqual(["Birch"]);
+    } finally {
+        for (const spy of [warning, caller, connection, printed, suggest]) {
+            spy.mockRestore();
+        }
+        client.close();
+    }
+});
+
+test("diff addresses the same saved word and second across splits and removals, never querying a provider", async () => {
+    const store = new MeetingStore();
+    const start = "2026-03-01T10:00:00Z";
+    const source = { sourceId: "wisprflow", sourceMeetingId: "shared-example" };
+    const meeting: SourceMeeting = {
+        sourceMeetingId: source.sourceMeetingId,
+        start,
+        title: "Example",
+        participants: [],
+        speakers: [],
+        folders: [],
+        transcript: ["First word", "Second word", "Third word"].map((text, index) => ({
+            speaker: "Voice",
+            id: `entry-${index}`,
+            text,
+            startSec: index < 2 ? 0 : 4,
+            endSec: index < 2 ? 4 : 7,
+        })),
+    };
+    const left = await store.create(
+        {
+            title: "Fixture before",
+            createdBy: "new",
+            start,
+            sources: { wisprflow: { meetingId: source.sourceMeetingId } },
+            items: [
+                {
+                    id: "i1",
+                    kind: "speaker-range",
+                    label: "Voice",
+                    fromSec: 0,
+                    toSec: 0,
+                    speaker: "Avery",
+                    confidence: 0.98,
+                    evidence: { transcriptLine: 1 },
+                    rules: [],
+                    status: "suggested",
+                    suggestedAt: start,
+                },
+            ],
+        },
+        { command: "test", change: "fixture" }
+    );
+    saveSourceCopy(store.folder(left.id), "meeting", source, meeting);
+    const { duplicateMeeting } = await import("./duplicate");
+    const right = await duplicateMeeting({ store, ref: left.id, withoutItems: true });
+    await store.update(right.id, { command: "test", change: "edit" }, (record) => {
+        record.items = [
+            {
+                id: "i1",
+                kind: "speaker-range",
+                label: "Voice",
+                fromSec: 0,
+                toSec: 0,
+                speaker: "Birch",
+                confidence: 0.99,
+                evidence: { transcriptLine: 0 },
+                rules: [],
+                status: "suggested",
+                suggestedAt: start,
+            },
+            {
+                id: "i2",
+                kind: "removal",
+                heard: "Third word",
+                fromSec: 4,
+                toSec: 4,
+                rules: [],
+                status: "confirmed",
+                suggestedAt: start,
+            },
+        ];
+    });
+    const printer = spyOn(out, "result").mockImplementation(() => {});
+    const lookup = spyOn(wisprflowSource, "load").mockRejectedValue(new Error("live source read"));
+    try {
+        const before = [left, right].map((r) => readFileSync(store.path(r.id)));
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "diff" });
+        await program.parseAsync(["diff", left.id, right.id, "--reference", left.id, "--json"], { from: "user" });
+        const result = SafeJSON.parse(String(printer.mock.calls.at(-1)![0]));
+        expect(result.counts).toMatchObject({ total: 3, different: 3, lostSupported: 1, gainedSupported: 1 });
+        expect(result.lines[0]).toMatchObject({ index: 0, fromSec: 0, change: "gained" });
+        expect(result.lines[1]).toMatchObject({ index: 1, fromSec: 0, change: "lost" });
+        expect(result.lines[2].right).toEqual([]);
+        expect(result.reference.kind).toBe("meeting");
+        expect(lookup).not.toHaveBeenCalled();
+        expect([left, right].map((r) => readFileSync(store.path(r.id)))).toEqual(before);
+        const { compareTranscripts, savedTranscript } = await import("./transcript-comparison");
+        const config = meetingsConfigSchema.parse({});
+        const original = await savedTranscript(store, left, config);
+        const split = await store.update(right.id, { command: "test", change: "heard two people" }, (record) => {
+            record.items.push({
+                id: "i3",
+                kind: "speaker-range",
+                label: "Voice",
+                fromSec: 0,
+                toSec: 0,
+                voices: ["Avery", "Birch"],
+                segments: [
+                    { speaker: "Avery", fromWord: 0 },
+                    { speaker: "Birch", fromWord: 1 },
+                ],
+                evidence: { transcriptLine: 1 },
+                rules: [],
+                status: "confirmed",
+                suggestedAt: start,
+            });
+        });
+        const edited = await savedTranscript(store, split, config);
+        const diff = compareTranscripts(original, edited);
+        expect(diff.lines[1]?.right.map((r) => r.text)).toEqual(["Second", "word"]);
+        expect(diff.lines[2]?.right).toEqual([]);
+        expect(() => compareTranscripts(original, edited, [{ i: 0, level: null }])).toThrow("every source line");
+        expect(() => compareTranscripts(original, { ...edited, revision: "different" })).toThrow("revisions");
+    } finally {
+        lookup.mockRestore();
+        printer.mockRestore();
+    }
+});
+
 test("a later recording's old id after a join points a command and the service at the joined record", async () => {
     const store = new MeetingStore();
     const later = "2026-11-01_10-11-later-fixture";
@@ -1035,6 +1237,17 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
         expect(spawn).not.toHaveBeenCalled();
         spawn.mockRestore();
 
+        const clip = new Command().exitOverride();
+        await registerRequestedTrees({ program: clip, registrars: MEETINGS_REGISTRARS, requested: "play" });
+        await clip.parseAsync(
+            ["play", record.id, "--at", "11.5", "--to", "12.5", "--track", "mic-raw", "--clip", "--no-start", "--json"],
+            { from: "user" }
+        );
+        expect(process.exitCode ?? 0).toBe(0);
+        const dry = SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]), { strict: true });
+        expect(dry).toMatchObject({ plannedCut: plan.plannedCut, parts: plan.parts, cut: false });
+        expect(dry).not.toHaveProperty("pid");
+        expect(existsSync(plan.plannedCut.audioPath)).toBeFalse();
         // The cut the play starts with: the last half second of the first piece, then the first of the second.
         const [head, ...rest] = plan.parts;
         if (!head) {
@@ -2446,6 +2659,34 @@ describe("enum refusals print a command that runs", () => {
  * table entry, would silently fall back to loading every tree: the old 320 ms, with nothing to see.
  */
 describe("MEETINGS_REGISTRARS", () => {
+    test("help for a missing command fails, while root and alias help stay available", async () => {
+        const base = new Storage("meetings-help-fixture").getBaseDir();
+        const help = async (...args: string[]) => {
+            const child = Bun.spawn(
+                [process.execPath, "--no-env-file", join(moduleDir(import.meta), "..", "index.ts"), ...args],
+                {
+                    env: { ...process.env, HOME: base, GENESIS_TOOLS_HOME: base, TMPDIR: base },
+                    stdout: "pipe",
+                    stderr: "pipe",
+                }
+            );
+            const [status, stdout, stderr] = await Promise.all([
+                child.exited,
+                new Response(child.stdout).text(),
+                new Response(child.stderr).text(),
+            ]);
+            return { status, stdout, stderr };
+        };
+        const missing = await help("-v", "nosuchcommand", "--help");
+        expect(missing.status).toBe(1);
+        expect(missing.stderr).toContain("unknown command 'nosuchcommand'");
+        expect(await help("--help")).toMatchObject({ status: 0, stdout: expect.stringContaining("Usage: meetings") });
+        expect(await help("ls", "-h")).toMatchObject({
+            status: 0,
+            stdout: expect.stringContaining("Usage: meetings list"),
+        });
+    }, 20000);
+
     test("every entry names exactly the commands its registrar adds", async () => {
         for (const entry of MEETINGS_REGISTRARS) {
             const program = new Command();
@@ -2549,7 +2790,7 @@ describe("play: the player and the plan", () => {
         expect(playbackPlan({ audioPath: "/a/x.ogg", atSec: 2, beforeSec: 5, player: PLAYERS.vlc }).startSec).toBe(0);
     });
 
-    test("open-ended play opens the recording at its second; ffplay pans one channel in place, VLC cuts at most 60 s of it; a range opens a cut WAV at 0", () => {
+    test("open-ended play opens the recording at its second; ffplay pans one channel in place, VLC keeps the chosen channel through the end; a range opens a cut WAV at 0", () => {
         const path = join(mkdtempSync(join(tmpdir(), "play-plan-")), "piece.m4a");
         writeFileSync(path, "fixture");
         const slice = {
@@ -2586,18 +2827,24 @@ describe("play: the player and the plan", () => {
             player: "ffplay",
             argv: ["ffplay", "-ss", "27.5", "-nodisp", "-autoexit", "-af", "pan=mono|c0=c0", path],
         });
-        // VLC hears both channels: 60 s of the channel is a cut, then the recording itself plays on from there.
+        // A player without a channel selector cannot safely resume from the stereo source.
         const stereo = slicePlaybackPlan({ slice: source, openEnded: true, player: PLAYERS.vlc });
         expect(stereo).toMatchObject({
             startSec: 0,
             cut: true,
             player: "vlc",
-            parts: [
-                { path, channel: 0, fileFromSec: 27.5, fileToSec: 87.5 },
-                { path, fileFromSec: 87.5, fileToSec: 3000 },
-            ],
+            parts: [{ path, channel: 0, fileFromSec: 27.5, fileToSec: 3000 }],
         });
-        expect(stereo.argv.slice(1)).toEqual([stereo.audioPath, path, ":start-time=87.5"]);
+        expect(stereo.argv).toEqual(PLAYERS.vlc.fromArgv(stereo.audioPath, 0));
+        const resumed = slicePlaybackPlan({
+            slice: source,
+            next: [{ ...source, channel: 1, fileFromSec: 0, fileToSec: 20 }],
+            openEnded: true,
+            player: PLAYERS.ffplay,
+        });
+        expect(resumed.parts.map((p) => p.channel)).toEqual([0, 1]);
+        expect(resumed.cutParts).toBe(2);
+        expect(resumed.argv).not.toContain(path);
         expect(stereo.audioPath).toStartWith(join(momentCacheDir(slice.meeting), "43-10-source-mic-"));
         // A plan cuts nothing: the WAV is written when the play starts.
         expect(existsSync(stereo.audioPath)).toBe(false);
@@ -2610,6 +2857,42 @@ describe("play: the player and the plan", () => {
             cut: true,
         });
     });
+
+    test.skipIf(!Bun.which("ffmpeg"))(
+        "the mono playback file stays isolated past one minute and across a channel swap",
+        async () => {
+            const { DECODE_RATE, writePcm16 } = await import("./testing/signals");
+            const folder = mkdtempSync(join(tmpdir(), "play-mono-"));
+            const path = join(folder, "source.wav");
+            const first = new Float32Array(62 * DECODE_RATE).fill(0.25);
+            await writePcm16(path, [first, new Float32Array(first.length).fill(-0.25)]);
+            const source = {
+                path,
+                meeting: "mono-run",
+                fromSec: 0,
+                fileFromSec: 0,
+                fileToSec: 62,
+                channel: 0 as const,
+                track: "source-mic" as const,
+                clock: "source" as const,
+            };
+            const plan = slicePlaybackPlan({
+                slice: source,
+                next: [{ ...source, channel: 1, fileToSec: 1 }],
+                openEnded: true,
+                player: PLAYERS.vlc,
+            });
+            expect(plan.cutParts).toBe(2);
+            expect(plan.argv).not.toContain(path);
+            await cutSlice({ slice: plan.parts[0]!, next: plan.parts.slice(1), path: plan.audioPath });
+            const bytes = readFileSync(plan.audioPath);
+            const start = bytes.indexOf(Buffer.from("data")) + 8;
+            expect(bytes.readUInt16LE(22)).toBe(1);
+            expect(bytes.length - start).toBe(63 * DECODE_RATE * 2);
+            expect(bytes.readInt16LE(start + 61 * DECODE_RATE * 2)).toBeGreaterThan(8000);
+            expect(bytes.readInt16LE(start + 62 * DECODE_RATE * 2)).toBeLessThan(-8000);
+        }
+    );
 
     test("a play from a time runs on through the later pieces: VLC per-item start times, ffplay a concat list", () => {
         const piece = (number: number, fileFromSec: number) => ({
@@ -3764,6 +4047,98 @@ describe("listen answers without a service", () => {
             });
         } finally {
             result.mockRestore();
+            process.exitCode = 0;
+        }
+    });
+    test("typed choices, spelling intent and short names keep ambiguous comments out of the transcript", async () => {
+        const store = new MeetingStore();
+        const at = "2026-11-02T14:00:00.000Z";
+        const people = ["Erin Lake", "Casey West", "Casey Reed"];
+        const base = { status: "suggested" as const, rules: [], suggestedAt: at };
+        const questions = [["Café."], ["Café."], people, people, ["Rose", "Rosé"]];
+        const meeting = await store.create(
+            {
+                title: "Typed answers",
+                createdBy: "new",
+                start: at,
+                participants: people.map((name) => ({ name, from: ["user"] })),
+                items: [
+                    { ...base, id: "i1", kind: "term", heard: "cave", proposed: "Café.", atSec: 0 },
+                    ...questions.map((choices, i) => ({
+                        ...base,
+                        kind: "question" as const,
+                        id: "i" + (i + 2),
+                        question: "Choose the answer",
+                        about: (i === 2 || i === 3 ? "speaker" : "term") as "speaker" | "term",
+                        choices,
+                        decides: i === 0 ? ["i1"] : [],
+                        fromSec: i * 5,
+                        toSec: i * 5 + 4,
+                        ...(i < 2 ? { heard: "cave" } : {}),
+                    })),
+                ],
+            },
+            { command: "test", change: "fixture" }
+        );
+        const printed = spyOn(out, "result").mockImplementation(() => {});
+        const run = async (item: string, text: string, ...extra: string[]) => {
+            process.exitCode = 0;
+            const program = new Command().exitOverride();
+            await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "listen" });
+            await program.parseAsync(["listen", meeting.id, "--item", item, "--answer", text, ...extra, "--json"], {
+                from: "user",
+            });
+            return store.read(meeting.id)!.items;
+        };
+        try {
+            const comments = await run("Q1", "yes its cafe");
+            expect(comments[0]).toMatchObject({ status: "suggested", proposed: "Café." });
+            expect(comments[1]).toMatchObject({ comment: "yes its cafe", status: "suggested" });
+            expect((await run("Q1", "cafe"))[0]).toMatchObject({ status: "confirmed", proposed: "Café." });
+            expect((await run("Q2", "Café Noir", "--spelling"))[2]).toMatchObject({
+                answer: "Café Noir",
+                status: "confirmed",
+            });
+            expect((await run("Q3", "Erín"))[3]).toMatchObject({ answer: people[0], status: "confirmed" });
+            expect((await run("Q4", "Casey"))[4]).toMatchObject({ comment: "Casey", status: "suggested" });
+            expect(SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]))).toMatchObject({
+                candidates: people.slice(1),
+            });
+            expect((await run("Q4", "reed"))[4]).toMatchObject({ answer: people[2], status: "confirmed" });
+            expect((await run("Q5", "rose."))[5]).toMatchObject({ comment: "rose.", status: "suggested" });
+            const journal = await import("./decision-journal");
+            const relay = await import("../commands/relayed");
+            const actor = spyOn(journal, "callerActor").mockReturnValue({
+                kind: "agent",
+                harness: "fixture",
+                session: null,
+            });
+            const confirm = spyOn(relay, "tryConfirmRelayed").mockResolvedValue({
+                relayed: {
+                    adopted: [],
+                    left: [],
+                    skipped: [],
+                    request: "pending",
+                    instructions: { severity: "info", stop: true, text: "A confirmation is pending." },
+                },
+            });
+            try {
+                expect((await run("Q5", "Rose"))[5]).toMatchObject({ answer: "Rose" });
+                expect(confirm).toHaveBeenCalledTimes(1);
+                expect(process.exitCode).toBe(0);
+                expect(SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]))).toMatchObject({
+                    token: expect.any(String),
+                    relayed: { request: "pending", adopted: [] },
+                    agentInstructions: { severity: "info", stop: false },
+                });
+            } finally {
+                confirm.mockRestore();
+                actor.mockRestore();
+            }
+            await run("Q29", "missing");
+            expect(process.exitCode).toBe(1);
+        } finally {
+            printed.mockRestore();
             process.exitCode = 0;
         }
     });

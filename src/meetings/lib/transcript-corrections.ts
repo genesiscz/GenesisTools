@@ -19,6 +19,7 @@ import {
     applyCorrections,
     type CorrectionOutcome,
     type CorrectionsApplied,
+    guessMarker,
     heardLineAt,
     isUnclearMarker,
     joinLine,
@@ -31,6 +32,7 @@ import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { guardedSpeakerReview } from "./engine/evidence/attribution";
 import { relatedReadings } from "./engine/review/RecurringReview";
+import { repeatedLabelScores } from "./engine/review/RepeatedLabelReview";
 import { openQuestions } from "./questions";
 import { needsSpeakerReview } from "./speaker-scores";
 import { diagnoseTermAddress } from "./term-address";
@@ -116,7 +118,7 @@ function unclearPassages(
             opts.guesses && item.speaker
                 ? {
                       name: opts.name(item.speaker),
-                      confidence: held && (item.confidence ?? 1) >= opts.below ? undefined : item.confidence,
+                      confidence: item.confidence,
                   }
                 : undefined;
         return [
@@ -176,7 +178,8 @@ function unclearPassages(
                                         guess: {
                                             name: opts.name(item.speaker),
                                             confidence:
-                                                item.confidence !== undefined && item.confidence < opts.below
+                                                item.confidence !== undefined &&
+                                                (item.confidence < opts.below || guardedSpeakerReview(item))
                                                     ? item.confidence
                                                     : undefined,
                                         },
@@ -524,6 +527,7 @@ export function correctTranscript(options: {
     const attributed = new Set<TranscriptEntry>();
     // The corrected lines shown as a guess, with the person guessed.
     const guessedAs = new Map<TranscriptEntry, string>();
+    const repeated = options.withSuggested ? repeatedLabelScores(record, transcript) : undefined;
     const applied = {
         ...corrected,
         entries: corrected.entries.flatMap((rawEntry): TranscriptEntry[] => {
@@ -571,6 +575,29 @@ export function correctTranscript(options: {
                     { atSec, sourceIndex }
                 )
             );
+            // A reviewed point may overlap an earlier, higher-scoring automatic range.
+            // Keep the hold on the exact address even when that other range wins the normal ranking.
+            const dispute = proposals.find(
+                (item) =>
+                    item.status === "suggested" &&
+                    (item.evidence?.independentReview === "multiple" || item.evidence?.independentReview === "disputed")
+            );
+            if (dispute && !assigned && proposal?.status !== "confirmed") {
+                const why =
+                    dispute.evidence?.independentReview === "multiple"
+                        ? "possible multiple voices"
+                        : "speaker disputed";
+                return [
+                    {
+                        ...entry,
+                        speaker: `[${unclearLabel}: ${why}]`,
+                        band: "open",
+                        guess: false,
+                        questioned: true,
+                        unclear: { label: dispute.label, readings: [] },
+                    },
+                ];
+            }
             const voiceName =
                 (options.withSuggested || options.include?.includes(proposal?.id ?? "")) &&
                 !assigned &&
@@ -600,6 +627,11 @@ export function correctTranscript(options: {
                 }
             }
 
+            // A linked reading can show a different name from the undecided range.
+            // Never give it that range's confidence or promote it through a display threshold.
+            const guess = guessed.get(rawEntry)?.normalize("NFC");
+            const suggested = proposal?.speaker && nameOf(proposal.speaker);
+            const linkedGuess = guess !== undefined && guess !== suggested;
             const line: TranscriptEntry = {
                 ...entry,
                 // A mark (`[unclear: …]`, `[Name: 60 %]`) was built from names already resolved; a plain name is
@@ -619,9 +651,12 @@ export function correctTranscript(options: {
                     : {}),
                 ...(proposal && !assigned
                     ? {
-                          ...(confidence === undefined ? {} : { confidence }),
-                          ...(proposal.speaker ? { suggestedSpeaker: nameOf(proposal.speaker) } : {}),
-                          ...(voiceName
+                          ...(confidence === undefined || linkedGuess ? {} : { confidence }),
+                          ...((guess ?? suggested) ? { suggestedSpeaker: guess ?? suggested } : {}),
+                          ...(band === "guess" && (linkedGuess || needsSpeakerReview(proposal))
+                              ? { speakerReviewOnly: true }
+                              : {}),
+                          ...(voiceName && !linkedGuess
                               ? {
                                     nameSource: "voice" as const,
                                     ...(score === undefined ? {} : { nameScore: score }),
@@ -631,13 +666,38 @@ export function correctTranscript(options: {
                     : {}),
                 ...(band ? { band, guess: band === "guess" } : proposal ? { guess: false } : {}),
             };
+            const hint = sourceIndex === undefined ? undefined : repeated?.get(sourceIndex);
+            if (
+                hint &&
+                band === "open" &&
+                entry.unclear &&
+                !assigned &&
+                !line.questioned &&
+                proposals.length === 1 &&
+                proposal?.id === hint.id &&
+                !named.has(rawEntry) &&
+                !guess
+            ) {
+                const name = nameOf(proposal.label);
+                const { unclear: _unclear, ...rest } = line;
+                const optional: TranscriptEntry = {
+                    ...rest,
+                    speaker: guessMarker(name, hint.confidence),
+                    suggestedSpeaker: name,
+                    band: "guess",
+                    guess: true,
+                    confidence: hint.confidence,
+                    speakerReviewOnly: true,
+                };
+                guessedAs.set(optional, name);
+                return [optional];
+            }
             if (named.has(rawEntry)) {
                 attributed.add(line);
             }
 
-            const guess = guessed.get(rawEntry);
             if (guess !== undefined) {
-                guessedAs.set(line, guess.normalize("NFC"));
+                guessedAs.set(line, guess);
             }
 
             return [line];
