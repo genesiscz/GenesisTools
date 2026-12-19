@@ -1081,6 +1081,52 @@ describe("authorless document", () => {
         expect(current.markdown).toContain("(question i4, [warehouse");
     });
 
+    test("a retraction in the same source turn blocks the positive claim, even with no owner", () => {
+        for (const text of [
+            "I will send the draft. I changed my mind and will not send it.",
+            "I will send the draft. I won't send it after all.",
+            "I will send it, but I won't send it after all.",
+            "We decided to use plan A. We changed our minds and rejected it.",
+            "Pošlu ten návrh. Rozmyslel jsem si to.",
+            "Dohodli sme sa na termíne. Beriem to späť.",
+        ]) {
+            const source = {
+                ...input,
+                transcript: { ...input.transcript, entries: [{ speaker: "Speaker 1", startSec: 8, text }] },
+            };
+            const document = buildAutomaticPolished(source);
+            expect(document.status).toBe("partial");
+            expect(document.claims.filter((c) => c.kind === "decision" || c.kind === "action")).toEqual([]);
+            expect(document.claims).toContainEqual(expect.objectContaining({ kind: "uncertainty", quote: text }));
+            expect(document.markdown).toContain("No explicit commitment was identified");
+        }
+    });
+
+    test("an English promise after an introduction keeps its own deadline and never borrows the introduction", () => {
+        const action = (text: string) =>
+            buildAutomaticPolished({
+                ...input,
+                transcript: { ...input.transcript, entries: [{ speaker: "Speaker 1", startSec: 8, text }] },
+            }).claims.filter((c) => c.kind === "action");
+        expect(action("The draft is ready. I will send it tomorrow.")).toEqual([
+            expect.objectContaining({ quote: "I will send it tomorrow.", due: null, owner: null }),
+        ]);
+        expect(action("The draft is ready. I'll send it by 2028-04-20. Thanks.")).toMatchObject([
+            { quote: "I'll send it by 2028-04-20.", due: "2028-04-20" },
+        ]);
+        for (const tail of [
+            "I will not send it.",
+            "I will be away.",
+            "I will send it?",
+            "I will send it if asked.",
+            "I will send it. I changed my mind.",
+            "I will send it. I'll test it.",
+            '"I will send it."',
+        ]) {
+            expect(action(`The draft is ready. ${tail}`)).toEqual([]);
+        }
+    });
+
     test("a clearly stated promise within a longer Czech or Slovak turn retains its own quote and source", () => {
         const claimsFor = (text: string) =>
             buildAutomaticPolished({
