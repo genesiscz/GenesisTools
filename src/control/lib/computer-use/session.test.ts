@@ -13,7 +13,7 @@ import type { Observation } from "../decision/observation";
 import type { AxResult } from "../runner";
 import { computerApi, computerDescriptions } from "./descriptor";
 import { LiveBridge } from "./live-bridge";
-import { AppleDecision, LiveDecision } from "./live-decision";
+import { AppleDecision, LiveDecision, type LiveDecisionAdapter } from "./live-decision";
 import type { ChoiceProvider } from "./live-provider";
 import { NativeMenuSession } from "./menu";
 import { computerSchemas } from "./schemas";
@@ -129,7 +129,7 @@ function fixture(options: { evaluate?: Evaluator } = {}) {
 }
 function liveFixture(
     onWake?: (snapshot: ReturnType<typeof fixture>["snapshot"]) => void,
-    options: { liveProvider?: ChoiceProvider; evaluate?: Evaluator } = {}
+    options: { liveProvider?: ChoiceProvider; evaluate?: Evaluator; liveApple?: () => LiveDecisionAdapter } = {}
 ) {
     const f = fixture();
     const wakes: string[][] = [];
@@ -416,6 +416,165 @@ test("chat decisions require one complete result, and Jev retains its probabilit
         "one decision"
     );
     await expect(new LiveDecision({ kind: "jev" }, deps).choose(input)).rejects.toThrow("abstained");
+});
+
+const predictedSave = {
+    goal: "Save the draft",
+    prefix: [
+        {
+            op: "set" as const,
+            target: nameField,
+            value: "local-draft",
+            expect: { target: nameField, value: "local-draft" },
+        },
+    ],
+    choices: [
+        {
+            id: "save",
+            description: "Save changes",
+            when: { target: nameField, value: "local-draft" },
+            steps: [{ op: "click" as const, target: saveButton, expect: { target: saveButton } }],
+        },
+    ],
+};
+
+test("prediction overlaps the independent prefix, checks fresh state and shares one budget", async () => {
+    const answer = Promise.withResolvers<string>();
+    let started = false;
+    const f = liveFixture(undefined, {
+        liveApple: () => ({
+            select: async (request) => {
+                started = true;
+                expect(request.descriptions).toEqual(["Save changes"]);
+                expect(SafeJSON.stringify(request)).not.toContain("local-draft");
+                return answer.promise;
+            },
+        }),
+    });
+    const run = f.native.run;
+    f.native.run = async (call) => {
+        if (call.args.includes("set")) {
+            expect(started).toBe(true);
+            answer.resolve("c0");
+        }
+        return run(call);
+    };
+    const result = await f.live.predict(predictedSave);
+    expect(result).toMatchObject({
+        ok: true,
+        completed: 2,
+        metrics: { requests: 1, actions: 2 },
+        prediction: { choice: "save", admitted: true, adapter: "apple" },
+    });
+    expect(f.calls.map((args) => args[0])).toEqual(["see", "act", "see", "act"]);
+    f.live.close();
+});
+
+test("prediction cannot act on a stale control or spend a second decision after a bad guess", async () => {
+    const f = liveFixture(undefined, { liveApple: () => ({ select: async () => "c0" }) });
+    const run = f.native.run;
+    f.native.run = async (call) => {
+        const reply = await run(call);
+        if (call.args.includes("set")) {
+            f.snapshot.elements[2].AXValue = "changed";
+        }
+        return reply;
+    };
+    const result = await f.live.predict(predictedSave);
+    expect(result).toMatchObject({
+        ok: false,
+        completed: 1,
+        metrics: { requests: 1, actions: 1 },
+        prediction: { choice: "save", admitted: false },
+    });
+    expect(f.calls.map((args) => args[0])).toEqual(["see", "act", "see"]);
+    f.live.close();
+});
+
+test("a failed prefix cancels pending inference and does not run the predicted branch", async () => {
+    let cancelled = false;
+    const f = liveFixture(undefined, {
+        liveApple: () => ({
+            select: ({ signal }) =>
+                new Promise((resolve) => {
+                    signal.addEventListener(
+                        "abort",
+                        () => {
+                            cancelled = true;
+                            resolve("c0");
+                        },
+                        { once: true }
+                    );
+                }),
+        }),
+    });
+    const result = await f.live.predict({
+        ...predictedSave,
+        prefix: [{ ...predictedSave.prefix[0], target: { label: "gone" } }],
+    });
+    expect(result).toMatchObject({ ok: false, completed: 0, prediction: { admitted: false } });
+    expect(cancelled).toBe(true);
+    expect(f.calls.map((args) => args[0])).toEqual(["see"]);
+    f.live.close();
+});
+
+test("prediction validates every possible path before starting any input or model", async () => {
+    const f = liveFixture();
+    await expect(
+        f.live.predict({ ...predictedSave, choices: [...predictedSave.choices, ...predictedSave.choices] })
+    ).rejects.toThrow("unique");
+    await expect(
+        f.live.predict({
+            ...predictedSave,
+            prefix: Array(49).fill(predictedSave.prefix[0]),
+            choices: [
+                {
+                    ...predictedSave.choices[0],
+                    steps: [...predictedSave.choices[0].steps, ...predictedSave.choices[0].steps],
+                },
+            ],
+        })
+    ).rejects.toThrow("50 steps");
+    expect(f.calls).toHaveLength(0);
+    f.live.close();
+});
+
+test("run_live exposes predictive chat and Jev over MCP without leaking step inputs", async () => {
+    for (const planner of [{ kind: "chat", model: "fixture" }, { kind: "jev" }]) {
+        const f = fixture();
+        f.snapshot.elements[3].AXSubrole = undefined;
+        const computer = new ComputerUse({
+            liveFactory: (app) =>
+                new LiveBridge(app, {
+                    async request({ input }) {
+                        return f.native.run({ args: z.array(z.string()).parse(input.args) });
+                    },
+                    close() {},
+                }),
+            liveProvider: async (request) => {
+                expect(request.single).toBe(true);
+                expect(request.model).toBe("fixture");
+                expect(SafeJSON.stringify(request)).not.toContain("local-draft");
+                request.onChunk("c0\nEND");
+            },
+            evaluate: async (request) => {
+                expect(SafeJSON.stringify(request.input)).not.toContain("local-draft");
+                return evaluation({ target: { type: "choice", choice: "c0", probabilities: { c0: 1, abstain: 0 } } });
+            },
+        });
+        const result = await invokeComputerTool({
+            computer,
+            name: "run_live",
+            input: { session: { app: "Fixture", planner }, predict: predictedSave },
+        });
+        expect(result).toMatchObject({
+            ok: true,
+            completed: 2,
+            prediction: { adapter: planner.kind, choice: "save", admitted: true },
+        });
+        expect(result).not.toHaveProperty("state");
+        computer.close_session();
+    }
 });
 
 const streamingFixture = {

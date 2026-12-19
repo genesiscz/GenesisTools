@@ -434,7 +434,9 @@ export class ComputerUse {
         return this.exclusive(async () => {
             const live = this.live(options.session);
             try {
-                const result = await live.run(options.steps, signal);
+                const result = options.predict
+                    ? await live.predict(options.predict, signal)
+                    : await live.run(options.steps ?? [], signal);
                 if (!result.ok) {
                     return { ...result, timings: live.timings };
                 }

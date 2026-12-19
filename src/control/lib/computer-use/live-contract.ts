@@ -89,3 +89,38 @@ export const stepSchema = z.discriminatedUnion("op", [
 export const batch = z.array(stepSchema).min(1).max(50);
 export type LiveStep = z.input<typeof stepSchema>;
 export type Condition = z.infer<typeof condition>;
+
+export const predictionSchema = z
+    .object({
+        goal: z.string().trim().min(1).max(4000),
+        prefix: z.array(stepSchema).max(49).default([]),
+        choices: z
+            .array(
+                z
+                    .object({
+                        id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/),
+                        description: name.trim().min(1),
+                        when: condition,
+                        steps: batch,
+                    })
+                    .strict()
+            )
+            .min(1)
+            .max(32),
+    })
+    .strict()
+    .superRefine(({ prefix, choices }, ctx) => {
+        const reject = (message: string) => ctx.addIssue({ code: "custom", message });
+        if (
+            new Set(choices.map((c) => c.id)).size !== choices.length ||
+            new Set(choices.map((c) => c.description)).size !== choices.length
+        ) {
+            reject("Prediction IDs and descriptions must be unique");
+        }
+        if (choices.some((c) => prefix.length + c.steps.length > 50)) {
+            reject("A predicted path cannot exceed 50 steps including the prefix");
+        }
+        if ([...prefix, ...choices.flatMap((c) => c.steps)].some((step) => step.op === "click" && step.fallback)) {
+            reject("Use exact selectors inside predictions. Only one model decision is allowed.");
+        }
+    });
