@@ -14,6 +14,7 @@ import {
     nextLoadEvent,
 } from "../lib/cdp.ts";
 import { cdpLikeOf } from "../lib/cdp-like-adapter.ts";
+import { captureFullPage } from "../lib/full-page.ts";
 import { artifactPath } from "../lib/platform.ts";
 import { imageFormatOf, loadWebPlan, takeQuickShot, type WebPlan } from "../lib/shots/quick.ts";
 import { attachTab, ignoreSigpipe, positiveNumber, resolvePort, suggest, withPage, withPort } from "./shared.ts";
@@ -433,7 +434,10 @@ Examples:
             "output image: .png (full size), or .webp with marks (at most 1200 px wide, quality 60)",
             artifactPath("shot.png")
         )
-        .option("--full", "capture beyond the viewport (plain screenshot only)")
+        .option(
+            "--full",
+            "the whole page as ONE image at any height, without a scroll first (plain screenshot only; snap loads lazy images)"
+        )
         .option(
             "--mark <locator>",
             "box an element (testid=x, css=…, text=…, role=dialog, label=/re/; repeat for more)",
@@ -460,8 +464,25 @@ Examples:
 
             const page = await attachTab(opts);
             if (!marked) {
-                out.println(await page.screenshot(path, opts.full === true));
-                process.exit(0);
+                if (opts.full !== true) {
+                    out.println(await page.screenshot(path));
+                    process.exit(0);
+                }
+
+                try {
+                    const image = await captureFullPage(cdpLikeOf(page), path);
+                    if (image.segments > 1) {
+                        out.log.info(
+                            `${image.segments} segments joined into one image of ${image.width} x ${image.height} px`
+                        );
+                    }
+
+                    out.println(image.path);
+                    process.exit(0);
+                } catch (error) {
+                    out.log.error(error instanceof Error ? error.message : String(error));
+                    process.exit(1);
+                }
             }
 
             try {
