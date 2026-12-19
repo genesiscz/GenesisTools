@@ -74,6 +74,59 @@ final class RecoveryField: NSTextField {
     }
 }
 
+/// Only the reveal button and the final result are accessible. Choosing the
+/// square requires the picture. The order never leaves this process.
+final class MovingShapes: NSView {
+    private var positions: [Int] = []
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        let button = NSButton(title: "Show shapes", target: self, action: #selector(reveal(_:)))
+        button.frame = NSRect(x: 160, y: 94, width: 190, height: 42)
+        addSubview(button)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func reveal(_ sender: NSButton) {
+        sender.removeFromSuperview()
+        positions = [0, 1, 2].shuffled()
+        needsDisplay = true
+    }
+
+    private func box(_ index: Int) -> NSRect {
+        NSRect(x: 20 + index * 170, y: 50, width: 130, height: 130)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        (positions.isEmpty ? NSColor.windowBackgroundColor : .white).setFill()
+        bounds.fill()
+        guard let square = positions.first else { return }
+        NSColor.systemPurple.setFill()
+        for index in 0..<3 {
+            if index == square { box(index).fill() }
+            else { NSBezierPath(ovalIn: box(index)).fill() }
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let square = positions.first else { return }
+        let hit = box(square).contains(convert(event.locationInWindow, from: nil))
+        positions.removeFirst()
+        needsDisplay = true
+        if hit && !positions.isEmpty { return }
+        positions.removeAll()
+        let status = NSTextField(labelWithString: hit ? "Complete" : "Miss")
+        status.frame = NSRect(x: 20, y: 90, width: 470, height: 50)
+        status.alignment = .center
+        status.font = .systemFont(ofSize: 30)
+        status.setAccessibilityIdentifier("result")
+        addSubview(status)
+    }
+}
+
 final class ControlFixture: NSObject, NSApplicationDelegate {
     var windows: [NSWindow] = []
     var counters: [NSTextField] = []
@@ -112,7 +165,19 @@ final class ControlFixture: NSObject, NSApplicationDelegate {
         menu.addItem(fixtureItem)
         NSApp.mainMenu = menu
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        for index in 0..<2 {
+        let drive = CommandLine.arguments.contains("--visual-drive")
+        if drive {
+            let frame = NSRect(x: screen.minX + 80, y: screen.minY + 100, width: 510, height: 230)
+            let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+            window.title = "Workspace"
+            window.titlebarAppearsTransparent = true
+            window.backgroundColor = NSColor.windowBackgroundColor
+            window.isOpaque = true
+            window.contentView = MovingShapes(frame: NSRect(origin: .zero, size: frame.size))
+            windows.append(window)
+            window.orderFrontRegardless()
+        }
+        for index in 0..<(drive ? 0 : 2) {
             let window = NSWindow(contentRect: NSRect(x: screen.minX + 40 + CGFloat(index) * 380,
                                                       y: screen.minY + 80, width: 350,
                                                       height: CommandLine.arguments.contains("--dropdown") ? 500 : (CommandLine.arguments.contains("--delayed-save") ? 460 : 420)),
