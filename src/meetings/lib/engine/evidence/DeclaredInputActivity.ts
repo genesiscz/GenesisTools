@@ -93,6 +93,10 @@ export class DeclaredInputActivity extends RecurringCallActivity {
         );
     }
 
+    protected acceptsRecorderTag(_line: LineEvidence): boolean {
+        return false;
+    }
+
     override evaluate(line: LineEvidence, earlier?: EvidenceFinding): EvidenceFinding | undefined {
         const prior = super.evaluate(line, earlier);
         if (
@@ -143,14 +147,15 @@ export class DeclaredInputActivity extends RecurringCallActivity {
         // when there is no speech on their microphone and the remote account is active.
         const active = Object.keys(line.speaking).filter((n) => line.speaking[n]! > 0);
         const recorder = this.recorder;
-        const remoteAlone =
+        const currentPair =
             recorder &&
             row.opposite === "clear" &&
             !line.speakingUnknown &&
-            line.liveName &&
-            sameName(line.liveName, person) &&
             active.some((n) => sameName(n, person)) &&
             active.every((n) => sameName(n, person) || sameName(n, recorder));
+        const recorderTag =
+            currentPair && line.liveName && sameName(line.liveName, recorder!) && this.acceptsRecorderTag(line);
+        const remoteAlone = currentPair && line.liveName && (sameName(line.liveName, person) || recorderTag);
         if (
             !primary ||
             row.side !== "call" ||
@@ -159,7 +164,7 @@ export class DeclaredInputActivity extends RecurringCallActivity {
             eligible.channel.source !== "both" ||
             !agrees ||
             earlier?.conflict ||
-            (line.liveName && !sameName(line.liveName, person)) ||
+            (line.liveName && !sameName(line.liveName, person) && !recorderTag) ||
             (!remoteAlone && active.some((name) => !sameName(name, person)))
         ) {
             return prior;
@@ -168,7 +173,18 @@ export class DeclaredInputActivity extends RecurringCallActivity {
             speaker: person,
             activity: "declared-input",
             confidence: 0.8,
-            rules: [MeetingRule.Channel, MeetingRule.Energy],
+            rules: [MeetingRule.Channel, MeetingRule.Energy, ...(recorderTag ? [MeetingRule.SpeakingIndicator] : [])],
         };
+    }
+}
+
+/** With two declared participants, the source may tag the call segment with
+ * the recorder's account. Require the current remote indicator, an anchored
+ * voice and silence on the recorder input before discounting that tag. */
+export class IsolatedCallActivity extends DeclaredInputActivity {
+    protected override acceptsRecorderTag(line: LineEvidence) {
+        return [line.energyMicRaw, line.energyMic, line.micShare].every(
+            (value) => value !== undefined && value >= 0 && value <= 0.1
+        );
     }
 }
