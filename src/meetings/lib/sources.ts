@@ -150,22 +150,31 @@ export async function linkedSource(
     };
 }
 
-/** A saved answer always wins during local completion. No provider dictionary or live evidence calls. */
-export async function localCompletionSource(record: MeetingRecord, store: MeetingStore): Promise<LinkedSource> {
-    const folder = store.folder(record.id);
+/** No provider lookup. Joined recordings own one combined copy, not the first part's transcript. */
+export function savedMeetingSource(record: MeetingRecord, store: MeetingStore): LinkedSource | undefined {
     const ref = record.join ? ownedJoinedCopy(record, store)?.ref : sourceRefOf(record);
-    if (ref && isMeetingSourceId(ref.sourceId)) {
-        const base = copyOnlySource(ref.sourceId, folder, ref.sourceMeetingId);
-        if (base) {
-            // The provider declares the physical layout. Reading the declaration opens no provider data.
-            const sourceLayout = (
-                await meetingSource(ref.sourceId).catch((error) => {
-                    log.debug({ error, sourceId: ref.sourceId }, "source layout unavailable");
-                    return undefined;
-                })
-            )?.sourceLayout;
-            return { source: { ...base, sourceLayout }, sourceMeetingId: ref.sourceMeetingId };
-        }
+    if (!ref || !isMeetingSourceId(ref.sourceId)) {
+        return;
+    }
+    const source = copyOnlySource(ref.sourceId, store.folder(record.id), ref.sourceMeetingId);
+    return source && { source, sourceMeetingId: ref.sourceMeetingId };
+}
+
+/** A saved answer always wins during local completion. No provider dictionary or live evidence calls. */
+export async function localCompletionSource(
+    record: MeetingRecord,
+    store: MeetingStore,
+    options: { requireCopy?: boolean } = {}
+): Promise<LinkedSource> {
+    const folder = store.folder(record.id);
+    const saved = savedMeetingSource(record, store);
+    if (saved) {
+        // The provider declares the physical layout. Reading the declaration opens no provider data.
+        const sourceLayout = (await meetingSource(saved.source.id).catch(() => undefined))?.sourceLayout;
+        return { ...saved, source: { ...saved.source, sourceLayout } };
+    }
+    if (options.requireCopy) {
+        throw new Error(`${record.id} has no saved transcript copy. No provider data was requested.`);
     }
     if (record.join) {
         throw uncopiedJoin(record, store);
