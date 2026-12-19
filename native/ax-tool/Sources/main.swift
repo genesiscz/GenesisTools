@@ -169,6 +169,10 @@ func argValue(_ flag: String) -> String? {
 }
 
 // This worker has no app target or AX operations and needs no desktop permissions.
+if command == "live-vision" {
+    cmdLiveVision()
+    exit(0)
+}
 if command == "live-choice" {
     cmdLiveChoice()
     exit(0)

@@ -17,7 +17,12 @@ final class LiveNotifications: @unchecked Sendable {
     private var elements: [AXUIElement] = []
     private var values: [String?] = []
 
-    func remember(_ tree: ObservedTreeData) {
+    private(set) var observation: SnapshotToken?
+    var checkedImage: String?
+
+    func remember(_ tree: ObservedTreeData, token: SnapshotToken) {
+        observation = token
+        checkedImage = nil
         elements = tree.elements
         values = tree.rows.map { $0["AXValue"] as? String }
     }
@@ -92,13 +97,22 @@ final class LiveNotifications: @unchecked Sendable {
         return revision
     }
 
+    func changed(milliseconds: Int) -> Bool {
+        consumeSignal(milliseconds: milliseconds).changed
+    }
+
     private func waitForSignal(milliseconds: Int) -> Int {
+        consumeSignal(milliseconds: milliseconds).sequence
+    }
+
+    private func consumeSignal(milliseconds: Int) -> (sequence: Int, changed: Bool) {
         condition.lock()
         defer { condition.unlock() }
         if !pending {
             _ = condition.wait(until: Date().addingTimeInterval(Double(milliseconds) / 1000))
         }
+        let changed = pending
         pending = false
-        return sequence
+        return (sequence, changed)
     }
 }

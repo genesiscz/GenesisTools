@@ -40,6 +40,25 @@ const axCondition = z
     .strict();
 const visualText = z.string().min(1).max(499);
 export const condition = z.union([axCondition, z.object({ ocr: visualText }).strict()]);
+const visionModel = z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("apple") }).strict(),
+    z
+        .object({ kind: z.literal("chat"), model: z.string().trim().min(1).max(300), share_window: z.literal(true) })
+        .strict(),
+]);
+export type VisionModel = z.infer<typeof visionModel>;
+
+export const driveSchema = z
+    .object({
+        goal: z.string().trim().min(1).max(4000),
+        model: visionModel.default({ kind: "apple" }),
+        until: condition.optional(),
+        max_actions: z.number().int().min(0).max(16).default(8),
+        allow_points: z.boolean().default(true),
+    })
+    .strict();
+export type Drive = z.output<typeof driveSchema>;
+
 export const framesSchema = z
     .array(
         z.object({

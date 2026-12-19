@@ -47,6 +47,7 @@ import { LiveBridge } from "./live-bridge";
 import { liveOptions } from "./live-contract";
 import type { LiveDecisionAdapter } from "./live-decision";
 import type { ChoiceProvider } from "./live-provider";
+import type { VisionFactory } from "./live-vision";
 import { NativeMenuSession } from "./menu";
 import { type ComputerArgs, type ComputerCall, type ComputerMethod, computerSchemas } from "./schemas";
 
@@ -425,6 +426,7 @@ export class ComputerUse {
     private readonly menus: NativeMenuSession;
     private readonly liveSessions = new Map<string, LiveSession>();
     private readonly liveProvider?: ChoiceProvider;
+    private readonly liveVision?: VisionFactory;
     private readonly liveApple?: () => LiveDecisionAdapter;
     private readonly liveFactory?: (app: string) => LiveBridge;
     private readonly artifactDirectory?: string;
@@ -434,9 +436,11 @@ export class ComputerUse {
         return this.exclusive(async () => {
             const live = this.live(options.session);
             try {
-                const result = options.predict
-                    ? await live.predict(options.predict, signal)
-                    : await live.run(options.steps ?? [], signal);
+                const result = options.drive
+                    ? await live.drive(options.drive, signal)
+                    : options.predict
+                      ? await live.predict(options.predict, signal)
+                      : await live.run(options.steps ?? [], signal);
                 if (!result.ok) {
                     return { ...result, timings: live.timings };
                 }
@@ -467,7 +471,8 @@ export class ComputerUse {
             () => this.liveSessions.delete(options.app),
             this.evaluate,
             this.liveProvider,
-            this.liveApple
+            this.liveApple,
+            this.liveVision
         );
         this.liveSessions.set(options.app, session);
         return session;
@@ -485,6 +490,7 @@ export class ComputerUse {
         options: {
             native?: NativeBridge;
             liveProvider?: ChoiceProvider;
+            liveVision?: VisionFactory;
             liveApple?: () => LiveDecisionAdapter;
             liveFactory?: (app: string) => LiveBridge;
             timeoutMs?: number;
@@ -496,6 +502,7 @@ export class ComputerUse {
         this.liveFactory = options.liveFactory;
         this.liveProvider = options.liveProvider;
         this.liveApple = options.liveApple;
+        this.liveVision = options.liveVision;
         this.artifactDirectory = options.artifactDirectory;
         this.evaluate =
             options.evaluate ??
@@ -1199,6 +1206,9 @@ export class ComputerUse {
                 ok: result.ok && !clipboardIssue,
                 action: {
                     native: argv[1],
+                    ...(result.frameInvalidated === true && result.dispatchState === "not_started"
+                        ? { frameInvalidated: true }
+                        : {}),
                     effect:
                         result.ok || result.dispatchState === "dispatched"
                             ? ("dispatched" as const)
