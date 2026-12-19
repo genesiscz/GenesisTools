@@ -10,6 +10,7 @@ import { addVector, dot, unit } from "./engine/embedding/vectors";
 export { addVector, dot, meanVoice, unit } from "./engine/embedding/vectors";
 
 import { type AttributionMode, hasMeasuredLead } from "./engine/evidence/attribution";
+import { type GroupCandidate, nameGroupLines, nameGroups, poolVoice } from "./engine/identity/GroupNaming";
 import type { Seat, TrackKind } from "./sound";
 import type { LabelContext, LineLabel } from "./speaker-labels/types";
 
@@ -21,12 +22,21 @@ export type VoiceLine = LineEmbedding & {
     fromSec?: number;
     toSec?: number;
     eligible?: string[];
+    /** The voice group of the recording that speaks this line, when the recording was grouped. */
+    group?: string;
 };
 type ReadyVoice = Extract<ChannelEmbedding, { quality: "ready" }>;
 type Stay = LabelContext["attended"][number];
 
 interface NamingInputs {
     attributionMode?: AttributionMode;
+    /**
+     * `group`: a line with a voice group takes the name of its whole group (`nameGroups`). A line without a group, and
+     * every line under `line` (the default), is named alone.
+     */
+    naming?: "line" | "group";
+    /** Vectors of people who are not in this meeting, for the standardised score of a group. */
+    cohort?: ReadonlyArray<readonly number[]>;
     lines: readonly VoiceLine[];
     store: VoiceStore;
     attended: readonly Stay[];
@@ -282,7 +292,116 @@ function ownWindow(input: {
     };
 }
 
+/**
+ * Names whole voice groups, then their lines. The pooled speech of a group is compared with the saved prints of the
+ * people at its seat; a line takes the name and the confidence of its group. A guess (a group without a clear lead, or
+ * a line whose own vector prefers another person) is shown for review and never applied by itself. A line without a
+ * group keeps the label of the per-line pass.
+ */
+function nameByVoiceGroup(options: NamingInputs, alone: LineLabel[]): LineLabel[] {
+    const people: string[] = [];
+    const stays = options.attended.map((stay) => {
+        const person = people.find((other) => sameName(other, stay.person));
+        if (person) {
+            return { ...stay, person };
+        }
+        people.push(stay.person);
+        return stay;
+    });
+    const { profiles } = voiceProfiles(options, people);
+    interface Member {
+        line: VoiceLine;
+        vector: number[];
+        fromSec: number;
+        toSec: number;
+    }
+    const channels = new Map<string, { sample: VoiceVector; groups: Map<string, Member[]> }>();
+    for (const line of options.lines) {
+        const voice = line.channels.find((channel) => channel.quality === "ready");
+        const vector = voice && unit(voice.embedding);
+        if (
+            !voice ||
+            !vector ||
+            line.group === undefined ||
+            (options.store.model && options.store.model !== voice.model)
+        ) {
+            continue;
+        }
+        const fromSec = line.fromSec ?? voice.fromSec;
+        const toSec = line.toSec ?? voice.toSec;
+        if (toSec - fromSec < options.minSeconds) {
+            continue;
+        }
+        const sample = { seat: line.seat, track: line.track, model: voice.model, vector };
+        const key = [line.seat, line.track, voice.model, vector.length].join("\0");
+        const channel = channels.get(key) ?? { sample, groups: new Map<string, Member[]>() };
+        channel.groups.set(line.group, [...(channel.groups.get(line.group) ?? []), { line, vector, fromSec, toSec }]);
+        channels.set(key, channel);
+    }
+
+    const labels = new Map(alone.map((label) => [label.index, label]));
+    for (const { sample, groups } of channels.values()) {
+        const members = [...groups.values()].flat();
+        const present = stays.filter(
+            (stay) =>
+                stay.seat === sample.seat &&
+                members.some((member) => stay.fromSec < member.toSec && stay.toSec > member.fromSec)
+        );
+        // A print cut from a grouped line of this meeting would compare the group with itself.
+        const candidates = [...new Set(present.map((stay) => stay.person))].map((person): GroupCandidate => {
+            const profile = profiles.get(profileKey(person, sample));
+            const outside = (profile?.windows ?? []).filter(
+                (window) => !members.some((member) => window.fromSec < member.toSec && window.toSec > member.fromSec)
+            );
+            return { person, prints: [...(profile?.external ?? []), ...outside.map((window) => window.vector)] };
+        });
+        const voices = [...groups].flatMap(([group, own]) => {
+            const pooled = poolVoice(
+                own.map((member) => ({ vector: member.vector, seconds: member.toSec - member.fromSec }))
+            );
+            return pooled ? [{ group, ...pooled }] : [];
+        });
+        const names = nameGroups({ groups: voices, candidates, cohort: options.cohort ?? [] });
+        const lines = nameGroupLines({
+            names,
+            candidates,
+            lines: [...groups].flatMap(([group, own]) =>
+                own.map((member) => ({ line: member.line.index, group, vector: member.vector }))
+            ),
+        });
+        const byIndex = new Map(members.map((member) => [member.line.index, member.line]));
+        for (const named of lines) {
+            const line = byIndex.get(named.line)!;
+            const person = named.person;
+            // A line that only some people can have spoken keeps its own label when the group names somebody else.
+            if (person && line.eligible && !line.eligible.some((name) => sameName(name, person))) {
+                continue;
+            }
+            const base = { labeler: "voice" as const, index: line.index, seat: line.seat, score: named.confidence };
+            const next = named.dissent ? { next: { person: named.dissent.person, score: named.dissent.lead } } : {};
+            labels.set(
+                line.index,
+                !person || named.outcome === "unknown"
+                    ? { ...base, reason: "below-gate" }
+                    : {
+                          ...base,
+                          ...next,
+                          person,
+                          reason: "named",
+                          ...(named.outcome === "guess" ? { reviewOnly: true } : {}),
+                      }
+            );
+        }
+    }
+    return alone.map((label) => labels.get(label.index) ?? label);
+}
+
 export function nameByVoice(options: NamingInputs): LineLabel[] {
+    const alone = nameLinesByVoice(options);
+    return options.naming === "group" ? nameByVoiceGroup(options, alone) : alone;
+}
+
+function nameLinesByVoice(options: NamingInputs): LineLabel[] {
     const { gate, exclusion, applyAbove = DEFAULT_APPLY_ABOVE, minSamples = 1 } = options;
     const guarded = options.attributionMode === "guarded";
     const neverShown = guarded ? undefined : options.neverShownSpeaking;

@@ -12,7 +12,11 @@ export const matchers = defineMeetingPart<IdentityMatcher>()({
 /** A label policy needs live attendance and seat evidence. An identity trial needs actual encoded windows. */
 class LabelIdentity {
     readonly kind = "label";
-    constructor(readonly policy: AttributionMode) {}
+    constructor(
+        readonly policy: AttributionMode,
+        /** Whether the voice names each line alone, or the whole voice group first and then its lines. */
+        readonly naming: "line" | "group" = "line"
+    ) {}
 }
 class WindowIdentity {
     readonly kind = "comparison";
@@ -21,6 +25,7 @@ class WindowIdentity {
 export const identities = defineMeetingPart<LabelIdentity | WindowIdentity>()({
     legacy: () => new LabelIdentity("legacy"),
     guarded: () => new LabelIdentity("guarded"),
+    "group-voice": () => new LabelIdentity("guarded", "group"),
     independent: () => new WindowIdentity(matchers.create("independent")),
     "group-supported": () => new WindowIdentity(matchers.create("group-supported")),
 });

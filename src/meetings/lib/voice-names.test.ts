@@ -1791,3 +1791,56 @@ test("a person's confirm of a name the voice model gave keeps that line as a sam
     undoAnsweredVoiceSamples(changes);
     expect(readVoiceStore(record.project!).people[alice.person]).toBeUndefined();
 });
+
+test("group naming gives a line the name of its voice group and keeps a dissenting line as a shown guess", () => {
+    const store = storeOf({ "Alice Example": [[1, 0]], "Bob Example": [[0, 1]] });
+    const lines = [
+        line([0.98, 0.05], { index: 0, group: "s1" }),
+        line([0.9, 0.2], { index: 1, group: "s1" }),
+        // Alone, this line would go to Bob. Its group is Alice, so it is shown as her line for review.
+        line([0.3, 0.9], { index: 2, group: "s1" }),
+        line([0.05, 0.99], { index: 3, group: "s2", fromSec: 10, toSec: 20 }),
+        line([0.1, 0.95], { index: 4 }),
+        line([0.02, 0.97], { index: 5, group: "s2" }),
+        line([1, 0.02], { index: 6, group: "s1" }),
+    ];
+    const input = { ...settings, store, attended: [alice, bob], lines };
+    const alone = nameByVoice(input);
+    const grouped = nameByVoice({ ...input, naming: "group" });
+
+    expect(alone.map((label) => label.person)).toEqual([
+        "Alice Example",
+        "Alice Example",
+        "Bob Example",
+        "Bob Example",
+        "Bob Example",
+        "Bob Example",
+        "Alice Example",
+    ]);
+    expect(nameByVoice({ ...input, naming: "line" })).toEqual(alone);
+    expect(grouped.map((label) => [label.person, label.reason, label.reviewOnly])).toEqual([
+        ["Alice Example", "named", undefined],
+        ["Alice Example", "named", undefined],
+        ["Alice Example", "named", true],
+        ["Bob Example", "named", undefined],
+        ["Bob Example", "named", undefined],
+        ["Bob Example", "named", undefined],
+        ["Alice Example", "named", undefined],
+    ]);
+    expect(grouped[2]!.next?.person).toBe("Bob Example");
+    // The score of a grouped line is the confidence of its group, the same for each of its lines.
+    expect(grouped[0]!.score).toBe(grouped[1]!.score);
+    expect(grouped[0]!.score).toBeGreaterThan(0.5);
+    // A line without a group keeps the label of the pass that names each line alone.
+    expect(grouped[4]).toEqual(alone[4]!);
+
+    const strangers = nameByVoice({
+        ...input,
+        naming: "group",
+        lines: [line([-1, 0.01], { index: 0, group: "s1" }), line([-1, -0.01], { index: 1, group: "s1" })],
+    });
+    expect(strangers.map((label) => [label.person, label.reason])).toEqual([
+        [undefined, "below-gate"],
+        [undefined, "below-gate"],
+    ]);
+});

@@ -1,0 +1,206 @@
+import { describe, expect, test } from "bun:test";
+import { nameGroupLines, nameGroups, poolVoice } from "./GroupNaming";
+
+const DIMENSION = 64;
+
+/** A repeatable source of vectors, so a failure reproduces. */
+function vectors(seed: number) {
+    let state = seed;
+    const next = () => {
+        state = (state + 0x6d2b79f5) | 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296 - 0.5;
+    };
+    const voice = () => Array.from({ length: DIMENSION }, next);
+    /** A voice that resembles none of the given ones: their directions are taken out of it. */
+    const unlike = (others: number[][]) => {
+        const stranger = voice();
+        const basis: number[][] = [];
+        for (const other of others) {
+            const rest = [...other];
+            for (const axis of basis) {
+                const along = rest.reduce((sum, value, i) => sum + value * axis[i]!, 0);
+                rest.forEach((_, i) => {
+                    rest[i]! -= along * axis[i]!;
+                });
+            }
+            const length = Math.hypot(...rest);
+            basis.push(rest.map((value) => value / length));
+        }
+        for (const axis of basis) {
+            const along = stranger.reduce((sum, value, i) => sum + value * axis[i]!, 0);
+            stranger.forEach((_, i) => {
+                stranger[i]! -= along * axis[i]!;
+            });
+        }
+        return stranger;
+    };
+    /** The same voice heard again: mostly the person, a little of the room. */
+    const heard = (person: number[], noise = 0.35) => person.map((value) => value + noise * next());
+    return { voice, heard, unlike };
+}
+
+function room() {
+    const { voice, heard, unlike } = vectors(1219);
+    const alice = voice();
+    const bob = voice();
+    const cohort = Array.from({ length: 12 }, voice);
+    const candidates = [
+        { person: "Alice Example", prints: [heard(alice), heard(alice), heard(alice)] },
+        { person: "Bob Example", prints: [heard(bob), heard(bob), heard(bob)] },
+    ];
+    const stranger = unlike(candidates.flatMap((candidate) => candidate.prints));
+    return { heard, alice, bob, stranger, cohort, candidates };
+}
+
+describe("nameGroups", () => {
+    test("matches each group with its person and standardises the score against the cohort", () => {
+        const { heard, alice, bob, cohort, candidates } = room();
+        const names = nameGroups({
+            groups: [
+                { group: "s1", vector: heard(bob), seconds: 120 },
+                { group: "s2", vector: heard(alice), seconds: 90 },
+            ],
+            candidates,
+            cohort,
+        });
+
+        expect(names.map((name) => [name.group, name.person, name.outcome])).toEqual([
+            ["s1", "Bob Example", "named"],
+            ["s2", "Alice Example", "named"],
+        ]);
+        for (const name of names) {
+            expect(name.cosine).toBeGreaterThan(0.8);
+            // The cohort's own level is zero, so a person's group stands several spreads above it.
+            expect(name.normalised).toBeGreaterThan(4);
+            expect(name.lead).toBeGreaterThan(4);
+            expect(name.confidence).toBeGreaterThan(0.5);
+            expect(name.confidence).toBeLessThanOrEqual(1);
+        }
+    });
+
+    test("gives one group to each person first when both groups lean to the same print", () => {
+        const { heard, alice, bob, cohort, candidates } = room();
+        // The second group is a blend that leans slightly to Alice; the first one is plainly hers.
+        const blend = alice.map((value, i) => 0.52 * value + 0.48 * bob[i]!);
+        const names = nameGroups({
+            groups: [
+                { group: "s1", vector: heard(alice, 0.1), seconds: 200 },
+                { group: "s2", vector: blend, seconds: 200 },
+            ],
+            candidates,
+            cohort,
+        });
+
+        expect(names[0]).toMatchObject({ person: "Alice Example", outcome: "named" });
+        // Bob takes the group Alice did not need. It is shown as a guess, because its own vector preferred her.
+        expect(names[1]).toMatchObject({ person: "Bob Example", outcome: "guess" });
+        expect(names[1]!.confidence).toBeLessThan(names[0]!.confidence);
+    });
+
+    test("lets a spare group join its best person when that person leads clearly", () => {
+        const { heard, alice, bob, cohort, candidates } = room();
+        const names = nameGroups({
+            groups: [
+                { group: "s1", vector: heard(alice), seconds: 300 },
+                { group: "s2", vector: heard(bob), seconds: 200 },
+                { group: "s3", vector: heard(alice), seconds: 40 },
+                { group: "s4", vector: heard(alice), seconds: 2 },
+            ],
+            candidates,
+            cohort,
+        });
+
+        expect(names.map((name) => [name.person, name.outcome])).toEqual([
+            ["Alice Example", "named"],
+            ["Bob Example", "named"],
+            ["Alice Example", "named"],
+            // Two seconds are one short sound: shown, never applied by itself.
+            ["Alice Example", "guess"],
+        ]);
+    });
+
+    test("leaves a group far from everyone unknown, and a person without prints unnamed", () => {
+        const { heard, alice, bob, stranger, cohort, candidates } = room();
+        const names = nameGroups({
+            groups: [
+                { group: "s1", vector: heard(alice), seconds: 100 },
+                { group: "s2", vector: stranger, seconds: 100 },
+            ],
+            candidates: [...candidates, { person: "Carol Example", prints: [] }],
+            cohort,
+        });
+
+        expect(names[0]).toMatchObject({ person: "Alice Example", outcome: "named" });
+        expect(names[1]!.outcome).toBe("unknown");
+        expect(names[1]!.person).toBeUndefined();
+        expect(names[1]!.confidence).toBeLessThan(0.5);
+
+        // Without a cohort the fixed measure of two different people stands in, with the same outcomes.
+        const bare = nameGroups({
+            groups: [
+                { group: "s1", vector: heard(bob), seconds: 100 },
+                { group: "s2", vector: stranger, seconds: 100 },
+            ],
+            candidates,
+            cohort: [],
+        });
+        expect(bare.map((name) => [name.person, name.outcome])).toEqual([
+            ["Bob Example", "named"],
+            [undefined, "unknown"],
+        ]);
+        expect(nameGroups({ groups: [{ group: "s1", vector: alice, seconds: 9 }], candidates: [], cohort })).toEqual([
+            { group: "s1", cosine: 0, normalised: 0, lead: 0, confidence: 0, outcome: "unknown" },
+        ]);
+    });
+});
+
+describe("nameGroupLines", () => {
+    test("a line takes its group's name, and a line that prefers another person is a guess that stays shown", () => {
+        const { heard, alice, bob, cohort, candidates } = room();
+        const names = nameGroups({
+            groups: [
+                { group: "s1", vector: heard(alice), seconds: 100 },
+                { group: "s2", vector: Array<number>(DIMENSION).fill(0), seconds: 100 },
+            ],
+            candidates,
+            cohort,
+        });
+        const lines = nameGroupLines({
+            names,
+            candidates,
+            lines: [
+                { line: 0, group: "s1", vector: heard(alice) },
+                { line: 1, group: "s1", vector: heard(bob) },
+                { line: 2, group: "s1" },
+                { line: 3, group: "s2", vector: heard(bob) },
+                { line: 4, group: "s9", vector: heard(bob) },
+            ],
+        });
+
+        const confidence = names[0]!.confidence;
+        expect(lines[0]).toEqual({ line: 0, group: "s1", person: "Alice Example", confidence, outcome: "named" });
+        expect(lines[1]).toMatchObject({ person: "Alice Example", confidence, outcome: "guess" });
+        expect(lines[1]!.dissent?.person).toBe("Bob Example");
+        expect(lines[1]!.dissent!.lead).toBeGreaterThan(0.5);
+        // No vector of its own: the line cannot dissent.
+        expect(lines[2]).toMatchObject({ person: "Alice Example", outcome: "named" });
+        // A group without a usable vector, and a group nobody named.
+        expect(lines[3]).toEqual({ line: 3, group: "s2", confidence: 0, outcome: "unknown" });
+        expect(lines[4]).toEqual({ line: 4, group: "s9", confidence: 0, outcome: "unknown" });
+    });
+});
+
+test("poolVoice weighs each piece by its seconds and ignores its loudness", () => {
+    const pooled = poolVoice([
+        { vector: [10, 0], seconds: 1 },
+        { vector: [0, 0.1], seconds: 3 },
+        { vector: [0, 0], seconds: 5 },
+        { vector: [1, 2, 3], seconds: 5 },
+    ])!;
+
+    expect(pooled.seconds).toBe(4);
+    expect(pooled.vector[0]! / pooled.vector[1]!).toBeCloseTo(1 / 3, 6);
+    expect(poolVoice([])).toBeUndefined();
+});
