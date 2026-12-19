@@ -2419,6 +2419,75 @@ describe("watchOnce", () => {
         expect(manual.runs).toEqual([]);
     });
 
+    test("a three minute pause during the watched call explains its source and alerts once per pause", async () => {
+        const pausedAt = now - 180000;
+        const to = new Date(pausedAt).toISOString();
+        const from = new Date(pausedAt - 90000).toISOString();
+        const recording = {
+            status: "paused" as const,
+            spans: [{ from, to, stopReason: "paused", pauseCause: "agent" }],
+        };
+        const h = harness({
+            recorder: () => ({
+                running: true,
+                state: { meetingId: "m1", pid: 1, startedAt: from, paused: true, display: 1, frames: 2, bytes: 0 },
+            }),
+            recording: () => recording,
+        });
+        writeAuto(h.store, {
+            sourceId: "wisprflow",
+            sourceMeetingId: live.sourceMeetingId,
+            meetingId: "m1",
+            startedAt: from,
+            recorderStartedAt: from,
+        });
+        const once = (at: number) => watchOnce(h.store, { deps: h.deps, now: at });
+        await once(pausedAt + 119000);
+        expect(h.posted).toEqual([]);
+        await once(now);
+        await once(now + 15000);
+        expect(h.notes).toEqual(["Screen recording is still paused"]);
+        expect(h.posted[0]?.message).toContain("agent");
+        expect(h.posted[0]?.open).toBe(h.store.folder("m1"));
+        expect(h.runs).toEqual([]);
+        const { meetingsOverview } = await import("./lib/overview");
+        const saved = { ...record, start: from, recording };
+        const view = meetingsOverview({
+            records: [saved],
+            config: meetingsConfigSchema.parse({}),
+            days: 1,
+            now: new Date(now),
+        });
+        expect(view.meetings[0]?.screenPause).toMatchObject({ active: true, from: to, seconds: 180, cause: "agent" });
+        const { screenPauses } = await import("./lib/recording-pauses");
+        expect(
+            screenPauses(
+                {
+                    status: "stopped",
+                    spans: [{ from, to, stopReason: "paused" }],
+                    stoppedAt: new Date(now).toISOString(),
+                },
+                now + 15000
+            )[0]
+        ).toMatchObject({ active: false, seconds: 180, cause: "unknown" });
+        expect(
+            screenPauses(
+                {
+                    status: "recording",
+                    spans: [...recording.spans, { from: new Date(pausedAt + 60000).toISOString() }],
+                },
+                now
+            )[0]?.seconds
+        ).toBe(60);
+        recording.spans.push({ from: to, to: new Date(now).toISOString(), stopReason: "paused", pauseCause: "window" });
+        h.deps.settings = async () => ({ ...settings, pauseReminderSec: 0 });
+        await once(now + 180000);
+        expect(h.notes).toHaveLength(1);
+        h.deps.settings = async () => settings;
+        await once(now + 180000);
+        expect(h.notes).toHaveLength(2);
+    });
+
     test("a fresh Wispr recording starts one screen recording and a notification, then keeps it", async () => {
         const h = harness();
 
@@ -5474,7 +5543,7 @@ describe("the meetings recorder loop", () => {
             steps: ["frames", "hang", "frames", "hang"],
             actions: [
                 async (call) => [
-                    await call("pause"),
+                    await call("pause", { requestedBy: "agent" }),
                     await call("pause"),
                     await Bun.sleep(50),
                     await call("resume"),
@@ -5488,6 +5557,7 @@ describe("the meetings recorder loop", () => {
         expect(again).toMatchObject({ code: RPC_ERRORS.alreadyPaused });
         expect(resumed).toEqual({ state: "recording" });
         expect(notPaused).toMatchObject({ code: RPC_ERRORS.notPaused });
+        expect(run.saved?.recording?.spans?.[0]?.pauseCause).toBe("agent");
         expect(run.saved?.recording?.spans?.map((span) => span.stopReason)).toEqual(["paused", "requested"]);
         expect(readdirSync(join(run.folder, "frames"))).toHaveLength(2);
     });

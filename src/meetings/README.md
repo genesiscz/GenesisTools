@@ -142,6 +142,15 @@ by 65 percent. It measures label consistency. It cannot tell you the probability
 that the person spoke. The preview leaves the decision open and adds no questions.
 A score alone cannot make this a speaker assignment or a voice sample.
 
+### When screen capture pauses
+
+`show --json` lists the screen pauses with their start, duration and reported source.
+`overview` shows the latest gap. Older recordings can have an unknown cause.
+These gaps concern the screen and do not establish that the call transcript stopped.
+The watcher alerts once per pause while the same provider meeting remains live.
+Set `sources.wisprflow.autoRecord.pauseReminderSec` to change the default 120 seconds,
+or set it to zero to disable the reminder. The source's notification switch also applies.
+
 ### When a recording has no seats
 
 After enough verified microphone speech, finish asks once who used the microphone.

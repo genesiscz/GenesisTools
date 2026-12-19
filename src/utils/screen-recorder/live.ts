@@ -20,6 +20,7 @@ import {
     type DisplayMode,
     type DisplaySelection,
     isRecorderMethod,
+    type PauseOptions,
     RECORDER_DISPATCH,
     RECORDER_METHODS,
     RECORDER_STATES,
@@ -523,8 +524,8 @@ export class RecorderClient extends RecorderControl {
         return this.call<RecorderStatus>("status");
     }
 
-    pause(): Promise<{ state: RecorderState }> {
-        return this.call("pause");
+    pause(options?: PauseOptions): Promise<{ state: RecorderState }> {
+        return this.call("pause", options);
     }
 
     resume(): Promise<{ state: RecorderState }> {
