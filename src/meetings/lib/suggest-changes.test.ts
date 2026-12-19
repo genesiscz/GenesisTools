@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { SafeJSON } from "@genesiscz/utils/json";
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
@@ -949,6 +950,152 @@ test("a recurring call voice needs independent current anchors and a fresh compa
         const hearings = inputs.hearings!.map((h) => (h.index === 8 ? { ...h, ...patch } : h));
         expect(plan({ ...inputs, hearings }).rows[8]?.band).not.toBe("applied");
     }
+});
+
+test("contrasting room voices can restore an optional source guess, never a speaker decision", async () => {
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const { meetingsConfigSchema } = await import("@genesiscz/utils/meetings/config");
+    const { correctTranscript } = await import("./transcript-corrections");
+    const now = "2026-03-01T10:00:00Z";
+    const names = ["Avery Local", "Birch Example"];
+    const record = meetingRecordSchema.parse({
+        id: "room",
+        title: "Room",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: names.map((name) => ({ name, self: name === names[0], from: ["wisprflow"] })),
+        seats: { room: names, remote: [] },
+    });
+    const measuredLines = Array.from(
+        { length: 24 },
+        (_, index): LineEvidence => ({
+            index,
+            startSec: index * 6,
+            endSec: index * 6 + 4,
+            label: names[index % 2]!,
+            text: "The next page has the list.",
+            micShare: 1,
+            energyMic: 1,
+            energyMicRaw: 1,
+            echoOfCall: 0,
+            speaking: {},
+            speakingUnknown: true,
+        })
+    );
+    const transcript = measuredLines.map(({ label, startSec, endSec, text }) => ({
+        speaker: label,
+        startSec,
+        endSec,
+        text,
+    }));
+    const data: SuggestInputs = {
+        record,
+        now,
+        measuredLines,
+        rules: ["evidence"],
+        sourceWords: [],
+        meeting: {
+            sourceMeetingId: "fixture",
+            title: record.title,
+            start: now,
+            transcript,
+            participants: record.participants,
+            speakers: [],
+            folders: [],
+        },
+        evidence: { speaking: [], segments: [], files: [] },
+        dictionary: { abbrExpansion: "every", entries: [] },
+        hearings: measuredLines.map((l) => ({
+            index: l.index,
+            fromSec: l.startSec,
+            toSec: l.endSec,
+            side: "mic",
+            verified: true,
+            opposite: "clear",
+            kind: "single",
+            group: (l.index % 2 ? "a" : "b").repeat(64),
+            samples: 48000,
+            seconds: 40,
+            share: 0.5,
+            digest: String(l.index).padStart(64, "0"),
+        })),
+    };
+    const plan = (input: SuggestInputs, mode = modes.automatic) => {
+        const proposed = structuredClone(input.record);
+        applySuggestionChanges(proposed, new MeetingEngine(mode).plan(input));
+        return meetingRecordSchema.parse(SafeJSON.parse(SafeJSON.stringify(proposed)));
+    };
+    const read = (saved: MeetingRecord, withSuggested = true, source = transcript) =>
+        correctTranscript({
+            transcript: source,
+            record: saved,
+            config: meetingsConfigSchema.parse({}),
+            format: "json",
+            withSuggested,
+            applyAbove: 0,
+        });
+    const baseline = plan(data, substitute(modes.automatic, { operation: "review", adapter: "focused" }));
+    const after = plan(data);
+    expect(after.items.map((x) => [x.kind, x.id, x.confidence, x.kind === "speaker-range" && x.speaker])).toEqual(
+        baseline.items.map((x) => [x.kind, x.id, x.confidence, x.kind === "speaker-range" && x.speaker])
+    );
+    const out = read(after);
+    const changed = out.entries.findIndex((r) => r.speakerReviewOnly && r.guess);
+    expect(changed).toBeGreaterThanOrEqual(0);
+    const name = names[changed % 2]!;
+    expect(out.entries[changed]).toMatchObject({
+        band: "guess",
+        speaker: `[${name}: 65 %]`,
+        suggestedSpeaker: name,
+        confidence: 0.65,
+    });
+    expect(out.speakers).toEqual(read(baseline).speakers);
+    expect(read(after, false)).toEqual(read(baseline, false));
+    expect(read(plan(data, modes["three-pass"]))).toEqual(out);
+    expect(read(plan({ ...data, record: after }))).toEqual(out);
+    const noGuess = (r: MeetingRecord) => expect(read(r).entries[changed]?.suggestedSpeaker).toBeUndefined();
+    noGuess({ ...after, seats: undefined });
+    noGuess(
+        plan({
+            ...data,
+            speakerCues: [
+                { index: changed, person: "Other Guest", bounded: true, frames: "x", observationGroup: "screen" },
+            ],
+        })
+    );
+    const question = out.entries.find((row) => row.questioned);
+    expect(question?.guess).not.toBe(true);
+    const promise = "I will send the link.";
+    const revised = transcript.map((r, i) => (i === changed ? { ...r, text: promise } : r));
+    const consequential = plan({
+        ...data,
+        meeting: { ...data.meeting, transcript: revised },
+        measuredLines: measuredLines.map((l, i) => (i === changed ? { ...l, text: promise } : l)),
+    });
+    expect(read(consequential, true, revised).entries[changed]?.guess).not.toBe(true);
+    noGuess(plan({ ...data, record: after, hearings: [] }));
+    noGuess(plan({ ...data, record: after }, substitute(modes.automatic, { operation: "review", adapter: "focused" })));
+    expect(
+        read(
+            after,
+            true,
+            transcript.map((r, i) => (i === changed ? { ...r, text: "Edited." } : r))
+        ).entries[changed]?.guess
+    ).not.toBe(true);
+    for (const patch of [
+        { verified: false },
+        { group: "new" },
+        { kind: "overlap" },
+        { opposite: "speech" },
+        { samples: 8000 },
+        { fromSec: -1 },
+    ] as const) {
+        noGuess(plan({ ...data, hearings: data.hearings!.map((h) => (h.index === changed ? { ...h, ...patch } : h)) }));
+    }
+    noGuess(plan({ ...data, hearings: data.hearings!.map((h) => ({ ...h, group: "all" })) }));
+    noGuess(plan({ ...data, hearings: data.hearings!.slice(0, 16) }));
 });
 
 test("a declared pair can challenge a coarse channel tag without learning or applying the guess", async () => {

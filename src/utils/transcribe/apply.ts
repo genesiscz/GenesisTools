@@ -100,7 +100,7 @@ export function isUnclearMarker(text: string, label: string): boolean {
 }
 
 /** `[Name: 60 %]`: a guessed name with its confidence, or `[Name]` with none. */
-function guessMarker(name: string, confidence: number | undefined): string {
+export function guessMarker(name: string, confidence: number | undefined): string {
     return confidence === undefined ? `[${name}]` : `[${name}: ${Math.round(confidence * 100)} %]`;
 }
 

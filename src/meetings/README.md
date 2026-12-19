@@ -132,6 +132,13 @@ A listening question can point to similar passages. A personal answer confirms o
 you hear. Related guesses are optional and disappear after Undo or when the supporting evidence
 changes. A participant list, an automatic match and a caption cannot assign an action to someone.
 
+On a shared microphone, `transcript --with-suggested` can show an optional
+`[Name: 64 %]` when separate recurring voices tend to have different source labels.
+The score is the fraction of the other similar passages with this label, multiplied
+by 65 percent. It measures label consistency. It cannot tell you the probability
+that the person spoke. The preview leaves the decision open and adds no questions.
+A score alone cannot make this a speaker assignment or a voice sample.
+
 ### When a recording has no seats
 
 After enough verified microphone speech, finish asks once who used the microphone.
