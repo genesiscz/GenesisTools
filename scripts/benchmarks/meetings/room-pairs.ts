@@ -16,31 +16,29 @@
  * The cache holds anonymous people (P1, P2 per meeting), anonymous labels, sample spans and pairwise scores. It never
  * holds a name, transcript text or a voice embedding.
  */
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { EMBEDDING_MODEL, SEGMENTATION_MODEL } from "@genesiscz/utils/ai/local/runtimes/sherpa/models";
-import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
-import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
-import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
-import { channelLines } from "../../../src/meetings/lib/channel-operation";
 import { diarizers } from "../../../src/meetings/lib/engine/diarization/registry";
 import { dot, unit } from "../../../src/meetings/lib/engine/embedding/vectors";
 import { encodings, weSpeakerFile } from "../../../src/meetings/lib/engine/embedding/WindowEncoding";
 import { decodeTrack } from "../../../src/meetings/lib/engine/input/RecordingInputs";
-import { channels } from "../../../src/meetings/lib/engine/signal/ChannelEvidence";
-import { channelForSeat } from "../../../src/meetings/lib/engine/signal/channel";
 import { VerifiedPcm } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
-import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
-import { recordSourceAudio } from "../../../src/meetings/lib/source-audio";
-import { sourceRefOf } from "../../../src/meetings/lib/sources";
-import { collectTruth } from "./truth";
+import { cluster, coverOf, pairwiseF1 } from "./diar/lines";
+import {
+    type Excluded,
+    MIN_LINES,
+    MIN_PEOPLE,
+    type Piece,
+    type Prepared,
+    type RoomLine,
+    requireScratchHome,
+    selectRoomMeetings,
+} from "./diar/own";
 
-const MIN_PEOPLE = 2;
-const MIN_LINES = 6;
 const MIN_SPEECH_SEC = 1;
 const RATE = 16000;
 const CUT_SAMPLES = 4 * RATE;
@@ -67,59 +65,6 @@ const args = parseArgs({
 /** The room cutoff on the raw microphone share; the default is the by-channel plan's (`by-channel.ts` micMin). */
 const ROOM_MIN_SHARE = Number(args["room-min"]);
 
-interface RoomLine {
-    index: number;
-    person: string;
-    label: string;
-    fromSec: number;
-    toSec: number;
-    micShare: number;
-    piece: number;
-    fromSample: number;
-    toSample: number;
-}
-
-interface Piece {
-    path: string;
-    sha256: string;
-    sourceMeetingId: string;
-    offsetMs: number;
-    untilSec: number;
-    channel: 0 | 1 | null;
-}
-
-interface Prepared {
-    id: string;
-    date: string;
-    source: string;
-    truthLines: number;
-    people: number;
-    pieces: Piece[];
-    lines: RoomLine[];
-    sides: { room: number; call: number; between: number; unmeasured: number };
-}
-
-interface Excluded {
-    id: string;
-    date: string;
-    reason: string;
-    truthLines?: number;
-    roomLines?: number;
-    roomPeople?: number;
-    sides?: Prepared["sides"];
-}
-
-function scratchHome(): string {
-    const home = env.get("GENESIS_TOOLS_HOME");
-    if (!home) {
-        throw new Error("Set GENESIS_TOOLS_HOME to a scratch copy: this benchmark never reads the user's own store.");
-    }
-    if (realpathSync(home) === realpathSync(homedir())) {
-        throw new Error("GENESIS_TOOLS_HOME is the user's home; use a scratch copy.");
-    }
-    return home;
-}
-
 function cacheDir(): string {
     if (!args.cache) {
         throw new Error("--cache <dir> is required");
@@ -136,159 +81,10 @@ function readJson<T>(file: string): T {
     return SafeJSON.parse(readFileSync(file, "utf8")) as T;
 }
 
-/** The meeting's truth on room lines, with people and labels renamed P1, L1 in order of first appearance. */
-async function prepareOne(store: MeetingStore, record: MeetingRecord): Promise<Prepared | Excluded> {
-    const date = record.id.slice(0, 10);
-    const excluded = (reason: string, extra: Partial<Excluded> = {}): Excluded => ({
-        id: record.id,
-        date,
-        reason,
-        ...extra,
-    });
-    const opened = OpenedMeeting.of(store, record);
-    const meeting = await opened.meeting();
-    const lines = new TranscriptLines(meeting.transcript);
-    const { truth } = collectTruth({ record, lines, relayed: new Set() });
-    if (truth.size === 0) {
-        return excluded("no truth lines");
-    }
-
-    const audio = recordSourceAudio(record);
-    if (!audio || !existsSync(audio.path)) {
-        return excluded("no preserved source audio", { truthLines: truth.size });
-    }
-
-    await opened.prepareChannels(channels.create("measured"));
-    const energy = await opened.energy();
-    const layout = energy.calibration?.layout;
-    const rawPieces = audio.pieces ?? [{ ...audio, offsetMs: 0, layout }];
-    const pieces: Piece[] = [];
-    for (const [index, piece] of rawPieces.entries()) {
-        const channel =
-            piece.layout && piece.layout !== "unknown"
-                ? channelForSeat({ seat: "mic", layout: piece.layout })
-                : undefined;
-        // A piece without a calibrated layout has no physical side: its lines count as unmeasured.
-        pieces.push({
-            path: piece.path,
-            sha256: piece.sha256,
-            sourceMeetingId: piece.sourceMeetingId,
-            offsetMs: piece.offsetMs,
-            untilSec: (rawPieces[index + 1]?.offsetMs ?? Number.POSITIVE_INFINITY) / 1000,
-            channel: channel ?? null,
-        });
-    }
-
-    const shares = new Map((await channelLines(opened)).map((line) => [line.index, line.channel?.micShare ?? null]));
-    const sides = { room: 0, call: 0, between: 0, unmeasured: 0 };
-    const people = new Map<string, string>();
-    const labels = new Map<string, string>();
-    const room: RoomLine[] = [];
-    for (const [index, decided] of [...truth.entries()].sort((a, b) => a[0] - b[0])) {
-        const entry = meeting.transcript[index];
-        const span = lines.span(index);
-        const share = shares.get(index);
-        if (!entry || !span || share == null) {
-            sides.unmeasured += 1;
-            continue;
-        }
-        if (share < ROOM_MIN_SHARE) {
-            sides[share <= 0.2 ? "call" : "between"] += 1;
-            continue;
-        }
-        const pieceIndex = pieces.findIndex(
-            (piece) => span.fromSec >= piece.offsetMs / 1000 && span.toSec <= piece.untilSec
-        );
-        const piece = pieces[pieceIndex]?.channel === null ? undefined : pieces[pieceIndex];
-        // The physical clock of the piece: sample 0 is the piece's second 0 on the record's clock, 16 kHz.
-        const fromSample = piece ? Math.ceil((span.fromSec - piece.offsetMs / 1000) * RATE) : -1;
-        const toSample = piece ? Math.ceil((span.toSec - piece.offsetMs / 1000) * RATE) : -1;
-        if (fromSample < 0 || toSample <= fromSample) {
-            sides.unmeasured += 1;
-            continue;
-        }
-        sides.room += 1;
-        const key = decided.speaker.normalize("NFC").toLowerCase();
-        if (!people.has(key)) {
-            people.set(key, `P${people.size + 1}`);
-        }
-        const label = entry.speaker ?? "";
-        if (!labels.has(label)) {
-            labels.set(label, `L${labels.size + 1}`);
-        }
-        room.push({
-            index,
-            person: people.get(key)!,
-            label: labels.get(label)!,
-            fromSec: span.fromSec,
-            toSec: span.toSec,
-            micShare: share,
-            piece: pieceIndex,
-            fromSample,
-            toSample,
-        });
-    }
-
-    const roomPeople = new Set(room.map((line) => line.person)).size;
-    if (roomPeople < MIN_PEOPLE || room.length < MIN_LINES) {
-        return excluded(`too few room truth lines or people`, {
-            sides,
-            truthLines: truth.size,
-            roomLines: room.length,
-            roomPeople,
-        });
-    }
-
-    return {
-        id: record.id,
-        date,
-        source: sourceRefOf(record)?.sourceMeetingId ?? record.id,
-        truthLines: truth.size,
-        people: roomPeople,
-        pieces,
-        lines: room,
-        sides,
-    };
-}
-
 async function prepare(): Promise<void> {
-    scratchHome();
+    requireScratchHome();
     const dir = cacheDir();
-    const store = new MeetingStore();
-    const kept: Prepared[] = [];
-    const excluded: Excluded[] = [];
-    for (const record of store.list()) {
-        try {
-            const result = await prepareOne(store, record);
-            if ("reason" in result) {
-                excluded.push(result);
-            } else {
-                kept.push(result);
-            }
-        } catch (error) {
-            excluded.push({
-                id: record.id,
-                date: record.id.slice(0, 10),
-                reason: `failed: ${error instanceof Error ? error.message : String(error)}`,
-            });
-        }
-    }
-
-    // One call counts once: of the records on the same source meeting, keep the one with the most decided lines.
-    const bySource = new Map<string, Prepared>();
-    for (const one of kept) {
-        const held = bySource.get(one.source);
-        if (!held || one.truthLines > held.truthLines) {
-            if (held) {
-                excluded.push({ id: held.id, date: held.date, reason: "copy of the same source" });
-            }
-            bySource.set(one.source, one);
-        } else {
-            excluded.push({ id: one.id, date: one.date, reason: "copy of the same source" });
-        }
-    }
-
-    const meetings = [...bySource.values()].sort((a, b) => a.id.localeCompare(b.id));
+    const { meetings, excluded } = await selectRoomMeetings({ roomMinShare: ROOM_MIN_SHARE });
     for (const meeting of meetings) {
         writeJson(join(dir, `${meeting.id}.prepared.json`), meeting);
     }
@@ -407,20 +203,12 @@ async function measureDiarizer(prepared: Prepared, decoded: Decoded[], id: (type
                 unread.push(index);
                 continue;
             }
-            const length = line.toSample - line.fromSample;
-            const cover = new Map<string, number>();
-            const covered: Array<[number, number]> = [];
-            for (const turn of result.turns) {
-                const from = Math.max(turn.fromSample, line.fromSample);
-                const to = Math.min(turn.toSample, line.toSample);
-                if (to > from) {
-                    cover.set(turn.group, (cover.get(turn.group) ?? 0) + to - from);
-                    covered.push([from, to]);
-                }
-            }
-            speechSec[index] = unionLength(covered) / RATE;
-            const [best, size] = [...cover.entries()].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
-            if (best && size > length / 2) {
+            const { group: best, covered } = coverOf(
+                { from: line.fromSample, to: line.toSample },
+                result.turns.map((turn) => ({ from: turn.fromSample, to: turn.toSample, group: turn.group }))
+            );
+            speechSec[index] = covered / RATE;
+            if (best) {
                 if (!named.has(best)) {
                     named.set(best, `G${pieceIndex}.${named.size + 1}`);
                 }
@@ -498,21 +286,8 @@ function windowOf(line: Pick<RoomLine, "fromSample" | "toSample">): number {
     return Math.floor((line.fromSample + line.toSample) / 2 / WINDOW_SAMPLES);
 }
 
-function unionLength(spans: Array<[number, number]>): number {
-    let total = 0;
-    let end = Number.NEGATIVE_INFINITY;
-    for (const [from, to] of spans.sort((a, b) => a[0] - b[0])) {
-        if (to <= end) {
-            continue;
-        }
-        total += to - Math.max(from, end);
-        end = to;
-    }
-    return total;
-}
-
 async function measure(): Promise<void> {
-    scratchHome();
+    requireScratchHome();
     const dir = cacheDir();
     const part = args.part as Part;
     if (!args.meeting || !PARTS.includes(part)) {
@@ -737,61 +512,6 @@ function bootstrap(byMeeting: Map<string, Pair[]>, method: Method, times: number
         values[Math.floor(values.length * 0.025)]!,
         values[Math.min(values.length - 1, Math.floor(values.length * 0.975))]!,
     ];
-}
-
-/** Average-linkage agglomerative clustering on a similarity matrix, merging while the best link is >= cutoff. */
-function cluster(items: readonly number[], similarity: (a: number, b: number) => number, cutoff: number): number[][] {
-    let clusters = items.map((i) => [i]);
-    for (;;) {
-        let best = Number.NEGATIVE_INFINITY;
-        let pick: [number, number] | undefined;
-        for (let a = 0; a < clusters.length; a++) {
-            for (let b = a + 1; b < clusters.length; b++) {
-                let sum = 0;
-                for (const i of clusters[a]!) {
-                    for (const j of clusters[b]!) {
-                        sum += similarity(i, j);
-                    }
-                }
-                const mean = sum / (clusters[a]!.length * clusters[b]!.length);
-                if (mean > best) {
-                    best = mean;
-                    pick = [a, b];
-                }
-            }
-        }
-        if (!pick || best < cutoff) {
-            return clusters;
-        }
-        const [a, b] = pick;
-        clusters = [...clusters.filter((_, k) => k !== a && k !== b), [...clusters[a]!, ...clusters[b]!]];
-    }
-}
-
-function pairwiseF1(items: readonly number[], clusterOf: Map<number, number>, personOf: (i: number) => string) {
-    let tp = 0;
-    let fp = 0;
-    let fn = 0;
-    for (const [n, i] of items.entries()) {
-        for (const j of items.slice(n + 1)) {
-            const said = clusterOf.get(i) === clusterOf.get(j);
-            const same = personOf(i) === personOf(j);
-            if (said && same) {
-                tp++;
-            } else if (said) {
-                fp++;
-            } else if (same) {
-                fn++;
-            }
-        }
-    }
-    const precision = tp + fp ? tp / (tp + fp) : null;
-    const recall = tp + fn ? tp / (tp + fn) : null;
-    const f1 =
-        precision !== null && recall !== null && precision + recall
-            ? (2 * precision * recall) / (precision + recall)
-            : 0;
-    return { tp, fp, fn, precision, recall, f1 };
 }
 
 function round(value: number | null | undefined, digits = 4): number | null {

@@ -1,0 +1,144 @@
+import { describe, expect, it } from "bun:test";
+import { maxAssignment, scoreDer } from "./der";
+import { scoreLines } from "./lines";
+import { formatRttm, parseRttm } from "./rttm";
+import type { DerOptions, SpeakerTurn } from "./types";
+
+const full: DerOptions = { collar: 0, skipOverlap: false };
+const turn = (speaker: string, start: number, end: number): SpeakerTurn => ({ speaker, start, end });
+
+describe("scoreDer", () => {
+    it("scores a perfect hypothesis with other labels as zero error", () => {
+        const reference = [turn("A", 0, 10), turn("B", 10, 20)];
+        const score = scoreDer(reference, [turn("x", 0, 10), turn("y", 10, 20)], full);
+
+        expect(score.der).toBe(0);
+        expect(score.total).toBe(20);
+        expect(score.mapping).toEqual({ x: "A", y: "B" });
+    });
+
+    it("counts speech the hypothesis leaves out as missed", () => {
+        const score = scoreDer([turn("A", 0, 10)], [turn("x", 0, 6)], full);
+
+        expect(score.missed).toBeCloseTo(4);
+        expect(score.der).toBeCloseTo(0.4);
+    });
+
+    it("counts hypothesis speech over silence as false alarm", () => {
+        const score = scoreDer([turn("A", 0, 10)], [turn("x", 0, 10), turn("x", 12, 15)], {
+            ...full,
+            scored: [{ start: 0, end: 20 }],
+        });
+
+        expect(score.falseAlarm).toBeCloseTo(3);
+        expect(score.missed).toBe(0);
+        expect(score.der).toBeCloseTo(0.3);
+    });
+
+    it("counts the wrong speaker as confusion after the best mapping", () => {
+        // x holds A's 10 s and 4 s of B, so x maps to A and the 4 s are confusion.
+        const reference = [turn("A", 0, 10), turn("B", 10, 20)];
+        const score = scoreDer(reference, [turn("x", 0, 14), turn("y", 14, 20)], full);
+
+        expect(score.mapping).toEqual({ x: "A", y: "B" });
+        expect(score.confusion).toBeCloseTo(4);
+        expect(score.der).toBeCloseTo(0.2);
+    });
+
+    it("scores both speakers of an overlap, so one voice there misses the other", () => {
+        const reference = [turn("A", 0, 10), turn("B", 5, 10)];
+        const score = scoreDer(reference, [turn("x", 0, 10)], full);
+
+        expect(score.total).toBe(15);
+        expect(score.missed).toBeCloseTo(5);
+        expect(score.confusion).toBe(0);
+    });
+
+    it("leaves the overlap out when asked", () => {
+        const reference = [turn("A", 0, 10), turn("B", 5, 10)];
+        const score = scoreDer(reference, [turn("x", 0, 10)], { ...full, skipOverlap: true });
+
+        expect(score.total).toBe(5);
+        expect(score.der).toBe(0);
+    });
+
+    it("ignores a collar on each side of every reference boundary", () => {
+        const reference = [turn("A", 0, 10), turn("B", 10, 20)];
+        const hypothesis = [turn("x", 0, 10.2), turn("y", 10.2, 20)];
+
+        expect(scoreDer(reference, hypothesis, full).confusion).toBeCloseTo(0.2);
+
+        const collared = scoreDer(reference, hypothesis, { ...full, collar: 0.25 });
+        expect(collared.der).toBe(0);
+        // Boundaries at 0, 10 and 20: 0.25 + 0.5 + 0.25 s fall out of 20 s.
+        expect(collared.total).toBeCloseTo(19);
+    });
+
+    it("scores only inside the UEM", () => {
+        const reference = [turn("A", 0, 10)];
+        const hypothesis = [turn("x", 0, 10), turn("x", 30, 40)];
+        const score = scoreDer(reference, hypothesis, { ...full, scored: [{ start: 0, end: 20 }] });
+
+        expect(score.falseAlarm).toBe(0);
+        expect(score.der).toBe(0);
+    });
+
+    it("maps one to one, so a second hypothesis label for one person is confusion", () => {
+        const reference = [turn("A", 0, 10), turn("A", 20, 30), turn("B", 10, 20)];
+        const hypothesis = [turn("x", 0, 10), turn("z", 20, 30), turn("y", 10, 20)];
+        const score = scoreDer(reference, hypothesis, full);
+
+        expect(score.hypothesisSpeakers).toBe(3);
+        expect(score.confusion).toBeCloseTo(10);
+    });
+
+    it("counts a speaker once where its own turns overlap", () => {
+        const score = scoreDer([turn("A", 0, 10)], [turn("x", 0, 6), turn("x", 4, 10)], full);
+
+        expect(score.der).toBe(0);
+    });
+});
+
+describe("maxAssignment", () => {
+    it("finds the best total where the greedy pick loses", () => {
+        // Greedy takes 9 (row 0, col 0) and is left with 1 + 1; the best is 8 + 8 + 1.
+        const weights = [
+            [9, 8, 0],
+            [8, 0, 0],
+            [0, 0, 1],
+        ];
+
+        expect(maxAssignment(weights)).toEqual([1, 0, 2]);
+    });
+
+    it("leaves a row out when there are more rows than columns", () => {
+        expect(maxAssignment([[1], [5], [2]])).toEqual([-1, 0, -1]);
+    });
+});
+
+describe("scoreLines", () => {
+    it("groups a line by the hypothesis speaker covering more than half of it", () => {
+        const lines = [
+            { person: "P1", fromSec: 0, toSec: 4 },
+            { person: "P1", fromSec: 10, toSec: 14 },
+            { person: "P2", fromSec: 20, toSec: 24 },
+            { person: "P2", fromSec: 30, toSec: 34 },
+        ];
+        const turns = [turn("a", 0, 15), turn("b", 20, 24), turn("a", 33, 34)];
+        const score = scoreLines({ meeting: "m", diarizer: "d", lines, turns });
+
+        expect(score.uncovered).toBe(1);
+        expect(score.groups).toBe(2);
+        expect(score.people).toBe(2);
+        expect(score.pairPrecision).toBe(1);
+        expect(score.pairRecall).toBe(0.5);
+    });
+});
+
+describe("rttm", () => {
+    it("round-trips turns", () => {
+        const turns = [turn("A", 0.5, 1.25), turn("B", 2, 3)];
+
+        expect(parseRttm(formatRttm("f1", turns)).get("f1")).toEqual(turns);
+    });
+});
