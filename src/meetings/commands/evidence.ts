@@ -191,6 +191,7 @@ async function evidence(
             }
 
             const raw = await rawEvidence(opened, {
+                savedOnly: opts.sourceCopy,
                 attendance: opts.attendance,
                 ...(choice ? { wordCheck: choice } : {}),
                 screenLines,
@@ -213,7 +214,10 @@ async function evidence(
             return;
         }
 
-        const screen = screenRecordFacts({ id: record.id, read: await openScreenRecord(store, record) });
+        const screen = screenRecordFacts({
+            id: record.id,
+            read: await openScreenRecord(store, record, { opened, savedOnly: opts.sourceCopy }),
+        });
 
         const lines = lineEvidence(meeting.transcript, found, presence, energy.share);
         const selfLabelWords = meeting.transcript
