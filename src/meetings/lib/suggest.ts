@@ -962,16 +962,23 @@ export function planSuggestions(
         ...(review ? { review } : {}),
         meeting: source.id,
         expected: suggestionInputKey(source),
-        fresh: draft.items.slice(source.items.length),
-        updated: source.items.flatMap((before, i) => {
-            const after = draft.items[i]!;
-            return Bun.deepEquals(before, after) ? [] : [{ id: before.id, before: structuredClone(before), after }];
-        }),
+        ...suggestionItemChanges(source, draft),
         stays: source.participants.flatMap((person, i) => {
             const after = draft.participants[i]!.stays;
             return Bun.deepEquals(person.stays, after)
                 ? []
                 : [{ name: person.name, before: structuredClone(person.stays), after }];
+        }),
+    };
+}
+
+/** Freeze the item part of an append-only draft, including holds applied after blind review. */
+export function suggestionItemChanges(source: MeetingRecord, draft: MeetingRecord) {
+    return {
+        fresh: draft.items.slice(source.items.length),
+        updated: source.items.flatMap((before, i) => {
+            const after = draft.items[i]!;
+            return Bun.deepEquals(before, after) ? [] : [{ id: before.id, before: structuredClone(before), after }];
         }),
     };
 }
