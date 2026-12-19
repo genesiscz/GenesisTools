@@ -181,6 +181,7 @@ const reviewSpan = z.object({ fromSec: z.number().nonnegative(), toSec: z.number
 const reviewEvidence = z.object({
     rank: z.number(),
     consequential: z.boolean(),
+    inputChoices: z.array(z.string()).optional(),
     versions: z.record(z.string(), z.string()).optional(),
     parents: z.record(z.string(), z.string()).optional(),
     voice: z
@@ -494,7 +495,25 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             question.evidence = { ...question.evidence, retired: "speaker-eligibility" };
             continue;
         }
-        const choices = passageChoices(question, indices, speakers);
+        let choices = passageChoices(question, indices, speakers);
+        const review = reviewEvidenceOf(question);
+        const address = question.evidence?.transcriptLine;
+        if (
+            context.materialReview &&
+            review &&
+            typeof address === "number" &&
+            indices.includes(address) &&
+            question.evidence?.reason !== "not-the-seat-person"
+        ) {
+            const offered = speakers.correctionChoices(address, choices);
+            if (offered.length > choices.length) {
+                review.inputChoices = choices;
+                choices = offered;
+            } else {
+                delete review.inputChoices;
+            }
+            question.evidence = { ...question.evidence, review };
+        }
         if (!Bun.deepEquals(choices, question.choices)) {
             question.choices = choices;
             delete question.signature;

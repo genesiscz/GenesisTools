@@ -1140,6 +1140,11 @@ Agent findings may attach an explicit `signature` and `candidates` to speaker ra
 question. Only matching labels and evidence identities propagate an answer to unasked ranges. Unknown call-channel
 observations produce unresolved candidate ranges, never an inferred shared voice identity or propagated answer.
 
+When a listening question has only one possible name on the selected channel, automatic and
+three-pass also offer people who could have spoken on the other channel during the same clip.
+A correction across channels applies to this clip alone. It cannot supply a training sample
+or suggest names for related passages. A departed participant is still excluded.
+
 ### Indicator facts, compact evidence and local speech
 
 `evidence <meeting> --raw --json` always includes `channel: { micShare: number | null }` on each timed transcript line.
