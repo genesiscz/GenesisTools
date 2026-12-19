@@ -1,10 +1,7 @@
 import type { PhysicalSpan } from "../signal/VerifiedPcm";
 import { type FrameScores, frameStates } from "./FrameOverlap";
 import { frameGeometry } from "./native-protocol";
-import { RecurringVoices } from "./RecurringVoices";
-import type { AnonymousTurn } from "./turns";
 import type { VoiceLinker } from "./VoiceLinker";
-import { correspondence } from "./WindowedTurns";
 
 const rate = 16_000;
 export const recordingGrid = Object.freeze({
@@ -12,19 +9,15 @@ export const recordingGrid = Object.freeze({
     step: 5 * rate,
     context: 2.5 * rate,
     minRun: 0.2 * rate,
-    minVoice: 1.2 * rate,
 });
 const { width, step, context, minRun } = recordingGrid;
 
-/** How one window names its local voices before the linker joins them. */
+/** How one window treats its local voices. Every window names its voices anew, so only the linker joins
+ * windows, and each final voice comes back as one set of spans. */
 export interface LocalVoices {
-    /** True: a voice keeps its id into the next window when both windows agree on it. False: every window names
-     * its voices anew, so only the linker joins windows, and each final voice comes back as one set of spans. */
-    readonly chain: boolean;
     /** The least exclusive speech, in samples, that gets a vector. */
     readonly minVoice: number;
 }
-const chained: LocalVoices = Object.freeze({ chain: true, minVoice: recordingGrid.minVoice });
 const { stride, receptiveField } = frameGeometry;
 const voices = [1, 2, 4];
 // Pinned three-speaker powerset in increasing cardinality and lexicographic order.
@@ -91,8 +84,8 @@ export class RecordingTurns {
     constructor(
         private readonly infer: (window: Float32Array) => Promise<FrameScores>,
         private readonly embed: (audio: Float32Array) => readonly number[] | undefined,
-        private readonly linker: () => VoiceLinker = () => new RecurringVoices(),
-        private readonly local: LocalVoices = chained
+        private readonly linker: () => VoiceLinker,
+        private readonly local: LocalVoices
     ) {}
 
     async detect(samples: Float32Array, origin = 0) {
@@ -107,7 +100,6 @@ export class RecordingTurns {
         const identities = this.linker();
         const outputs = new Map<string, Array<{ fromSample: number; toSample: number; group: string }>>();
         const warnings: Array<{ fromSample: number; toSample: number }> = [];
-        let previous: AnonymousTurn[] = [];
         let next = 0,
             encodedSamples = 0,
             calls = 0;
@@ -118,24 +110,7 @@ export class RecordingTurns {
             const window = new Float32Array(width);
             window.set(samples.subarray(fromSample, toSample), fromSample - start);
             const rows = spans(await this.infer(window), start, { fromSample, toSample });
-            const current = rows.flatMap((row) =>
-                voices
-                    .filter((bit) => row.mask & bit)
-                    .map((bit) => ({
-                        fromSample: row.fromSample,
-                        toSample: row.toSample,
-                        group: String(bit),
-                    }))
-            );
-            const names = this.local.chain
-                ? correspondence(previous, current, { fromSample, toSample: Math.min(toSample, base + context) })
-                : new Map<string, string>();
-            for (const bit of voices) {
-                if (!names.has(String(bit))) {
-                    names.set(String(bit), String(next++));
-                }
-            }
-            previous = current.map((turn) => ({ ...turn, group: names.get(turn.group)! }));
+            const names = new Map(voices.map((bit) => [bit, String(next++)]));
             const core = rows.flatMap((row) => {
                 const fromSample = Math.max(base, row.fromSample),
                     toSample = Math.min(base + step, row.toSample);
@@ -148,7 +123,7 @@ export class RecordingTurns {
             }
             const present: string[] = [];
             for (const bit of voices) {
-                const group = names.get(String(bit))!;
+                const group = names.get(bit)!;
                 const turns = outputs.get(group) ?? [];
                 const active = core.filter((row) => row.mask & bit);
                 if (!active.length) {
@@ -181,9 +156,7 @@ export class RecordingTurns {
         }
         const aliases = identities.assign();
         const linked = [...outputs.values()].flat().map((t) => ({ ...t, group: aliases.get(t.group) ?? t.group }));
-        const turns = (this.local.chain ? linked : joined(linked)).sort(
-            (a, b) => a.fromSample - b.fromSample || a.toSample - b.toSample
-        );
+        const turns = joined(linked).sort((a, b) => a.fromSample - b.fromSample || a.toSample - b.toSample);
         return { turns, warnings, calls, encodedSamples };
     }
 }

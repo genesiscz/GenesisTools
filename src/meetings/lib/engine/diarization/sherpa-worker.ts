@@ -89,10 +89,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
             return "embedding" in result ? result.embedding : undefined;
         };
         const measured = await withFrameModel(segmentation, async (infer, runtime) => {
-            const detector =
-                grouping === "global"
-                    ? new RecordingTurns(infer, embed, () => new GlobalVoices({ maxVoices }), globalLocalVoices)
-                    : new RecordingTurns(infer, embed);
+            const detector = new RecordingTurns(infer, embed, () => new GlobalVoices({ maxVoices }), globalLocalVoices);
             return { ...(await detector.detect(samples, origin)), runtime };
         });
         if (

@@ -31,25 +31,24 @@ test("only the pinned segmentation frame grid may end past the physical audio", 
     ).toThrow();
 });
 
-describe("one speaker analysis for the entire track", () => {
-    test("disjoint returns can share a group but simultaneous lookalikes and ambiguous rivals cannot", async () => {
-        const { RecurringVoices } = await import("./RecurringVoices");
-        const voices = new RecurringVoices();
-        voices.add("a", [1, 0], 48000);
-        voices.add("b", [0, 1], 40000);
-        voices.add("c", [1, 0.01], 32000);
-        voices.add("d", [1, 0], 30000);
-        voices.separate(["c", "d"]);
-        voices.add("e", [1, 1], 20000);
-        const groups = voices.assign();
-        const key = (group: string) => groups.get(group) ?? group;
-        expect(key("a")).toBe(key("c"));
-        expect(key("b")).not.toBe(key("a"));
-        expect(key("d")).not.toBe(key("c"));
-        expect(key("e")).toBe("e");
-        expect(() => voices.add("f", [1, 0], 32000)).toThrow();
-        expect(() => new RecurringVoices().add("a", [NaN, 0], 32000)).toThrow();
-    });
+describe("one segmentation grid over the entire track", () => {
+    /** Joins the groups whose vectors are equal, so a test sees the grid and not a clustering rule. */
+    const sameVector = () => {
+        const owners = new Map<string, string>();
+        const aliases = new Map<string, string>();
+        return {
+            separate() {},
+            add(group: string, vector: readonly number[]) {
+                const owner = owners.get(vector.join());
+                if (owner === undefined) {
+                    owners.set(vector.join(), group);
+                } else {
+                    aliases.set(group, owner);
+                }
+            },
+            assign: () => aliases,
+        };
+    };
 
     test("cores own each physical sample once and only exclusive speech reaches the encoder", async () => {
         const { RecordingTurns } = await import("./RecordingTurns");
@@ -81,7 +80,9 @@ describe("one speaker analysis for the entire track", () => {
             (audio) => {
                 inputs.push(audio.length);
                 return audio[Math.floor(audio.length / 2)]! > 0.3 ? [1, 0] : [0, 1];
-            }
+            },
+            sameVector,
+            { minVoice: 1.2 * rate }
         );
         const result = await detector.detect(samples);
         expect(windows).toBe(3);
@@ -112,7 +113,12 @@ describe("one speaker analysis for the entire track", () => {
 
     test("a broken model cannot report a silent meeting", async () => {
         const { RecordingTurns } = await import("./RecordingTurns");
-        const detector = new RecordingTurns(async () => ({ dims: [1, 589, 7], data: new Float32Array(589 * 7) }), same);
+        const detector = new RecordingTurns(
+            async () => ({ dims: [1, 589, 7], data: new Float32Array(589 * 7) }),
+            same,
+            sameVector,
+            { minVoice: rate }
+        );
         await expect(detector.detect(new Float32Array(10000))).rejects.toThrow("normalized");
     });
 });
@@ -241,7 +247,7 @@ describe("all voices of one recording grouped at once", () => {
         expect(new Set([...aliases.values(), key("a0"), key("b0")]).size).toBe(2);
     });
 
-    test("without chains a voice that crosses windows returns as one turn, and the seats give the bound", async () => {
+    test("a voice that crosses windows returns as one turn, and the seats give the bound", async () => {
         const { RecordingTurns } = await import("./RecordingTurns");
         const { GlobalVoices, globalLocalVoices } = await import("./GlobalVoices");
         const { voiceBounds } = await import("../input/RecordingInputs");
@@ -275,9 +281,6 @@ describe("all voices of one recording grouped at once", () => {
             globalLocalVoices
         ).detect(samples);
         expect(unheard.turns).toHaveLength(1);
-        windows = 0;
-        const chained = await new RecordingTurns(infer, () => [1, 0]).detect(samples);
-        expect(new Set(chained.turns.map((t) => t.group)).size).toBe(1);
 
         const seats = { room: ["Avery", { name: "Blake", fromSec: 60 }], remote: [{ name: "Casey" }] };
         expect(voiceBounds(seats, "mic")).toEqual({ maxVoices: 3 });
@@ -287,7 +290,7 @@ describe("all voices of one recording grouped at once", () => {
     });
 });
 
-test("the recording binding needs the pinned model and never reports a missing installation as silence", async () => {
+test("the global binding needs the pinned model and never reports a missing installation as silence", async () => {
     const { diarizers } = await import("./registry");
     const { VerifiedPcm } = await import("../signal/VerifiedPcm");
     const pcm = VerifiedPcm.create(new Float32Array(rate), {
@@ -300,8 +303,8 @@ test("the recording binding needs the pinned model and never reports a missing i
         fromSample: 0,
         clockMapId: "base",
     });
-    const selected = diarizers.create("recording");
-    expect(selected.id).toBe("recording");
+    const selected = diarizers.create("global");
+    expect(selected.id).toBe("global");
     expect(
         await selected.detect({
             pcm,
@@ -334,7 +337,7 @@ test("a recording capture cannot follow a changed model, clock, signal, channel 
         pcmDigest: pcm.address.pcmDigest,
     };
     const cache = new RecordingCapture();
-    const key = { address: pcm.address, backend: "recording", ...assets };
+    const key = { address: pcm.address, backend: "global", ...assets };
     cache.keep(key, found);
     const again = RecordingCapture.read(cache.export());
     expect(again.lookup(key)).toEqual(found);
@@ -346,10 +349,10 @@ test("a recording capture cannot follow a changed model, clock, signal, channel 
     // A replay with other seats asks for another bound and never gets the groups of the old one.
     expect(() => again.lookup({ ...key, maxVoices: 3 })).toThrow("capture");
     const bounded = new RecordingCapture();
-    bounded.keep({ ...key, backend: "global", maxVoices: 3 }, found);
-    expect(bounded.lookup({ ...key, backend: "global", maxVoices: 3 })).toEqual(found);
-    expect(() => bounded.lookup({ ...key, backend: "global", maxVoices: 4 })).toThrow("capture");
-    expect(() => bounded.lookup({ ...key, backend: "global" })).toThrow("capture");
+    bounded.keep({ ...key, maxVoices: 3 }, found);
+    expect(bounded.lookup({ ...key, maxVoices: 3 })).toEqual(found);
+    expect(() => bounded.lookup({ ...key, maxVoices: 4 })).toThrow("capture");
+    expect(() => bounded.lookup(key)).toThrow("capture");
     const changed = cache.export();
     changed[0]!.digest = "a".repeat(64);
     expect(() => RecordingCapture.read(changed)).toThrow("capture");

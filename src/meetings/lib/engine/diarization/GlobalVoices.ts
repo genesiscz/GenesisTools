@@ -38,7 +38,7 @@ export const globalRule: GlobalRule = Object.freeze({
 });
 
 /** The global route names the voices of each window anew and embeds short speech too: the second pass places it. */
-export const globalLocalVoices = Object.freeze({ chain: false, minVoice: 0.4 * 16000 });
+export const globalLocalVoices = Object.freeze({ minVoice: 0.4 * 16000 });
 
 interface Observation {
     readonly group: string;

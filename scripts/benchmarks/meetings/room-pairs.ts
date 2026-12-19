@@ -1,6 +1,6 @@
 /**
  * Room pairs: can a voice embedding per line tell apart people who share one room microphone better than the
- * recording diarizer? Scored on every pair of room lines a person decided (the truth of `truth.ts`).
+ * global diarizer? Scored on every pair of room lines a person decided (the truth of `truth.ts`).
  *
  * A line is a room line when the calibrated physical channels put it on the microphone side: the raw measured
  * microphone share is at least the by-channel room cutoff (0.85) and echo removal does not change its side. The
@@ -10,7 +10,7 @@
  * each slow part runs in its own process (its runtime and peak memory are its own):
  *
  *   bun scripts/benchmarks/meetings/room-pairs.ts prepare --cache <dir> [--room-min 0.85]
- *   bun scripts/benchmarks/meetings/room-pairs.ts measure --cache <dir> --meeting <id> --part <embed|recording|global>
+ *   bun scripts/benchmarks/meetings/room-pairs.ts measure --cache <dir> --meeting <id> --part <embed|global>
  *   bun scripts/benchmarks/meetings/room-pairs.ts score --cache <dir> --out <file.json> [--control <YYYY-MM-DD>]
  *
  * The cache holds anonymous people (P1, P2 per meeting), anonymous labels, sample spans and pairwise scores. It never
@@ -43,7 +43,7 @@ const RATE = 16000;
 const CUT_SAMPLES = 4 * RATE;
 const FIXED_CUTOFF = 0.5;
 const WINDOW_SAMPLES = 300 * RATE;
-const DIARIZER_PARTS = ["recording", "global"] as const;
+const DIARIZER_PARTS = ["global"] as const;
 const PARTS = ["embed", ...DIARIZER_PARTS] as const;
 type Part = (typeof PARTS)[number];
 
@@ -284,7 +284,7 @@ interface Loaded {
 
 function load(dir: string, id: string): Loaded | undefined {
     const file = (part: string) => join(dir, `${id}.${part}.json`);
-    if (!existsSync(file("embed")) || !existsSync(file("recording"))) {
+    if (!existsSync(file("embed")) || !existsSync(file("global"))) {
         return undefined;
     }
     const prepared = readJson<Prepared>(file("prepared"));
@@ -310,7 +310,7 @@ function load(dir: string, id: string): Loaded | undefined {
     const usable = prepared.lines
         .map((_, i) => i)
         .filter((i) => ["early", "middle", "late", "weMiddle"].every((key) => embed.cosines[key]![i]![i] !== null));
-    const speech = diarized.recording!.speechSec;
+    const speech = diarized.global!.speechSec;
     const short = new Set(usable.filter((i) => speech[i]! < MIN_SPEECH_SEC));
     return { prepared, embed, diarized, usable, short, avg3 };
 }

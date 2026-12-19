@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { PhysicalAddress } from "../signal/VerifiedPcm";
 import type { Detection } from "./Diarizer";
 import { recordingGrid } from "./RecordingTurns";
-import { recurrence } from "./RecurringVoices";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const span = z.strictObject({ fromSample: z.number().int().nonnegative(), toSample: z.number().int().positive() });
@@ -57,7 +56,6 @@ export class RecordingCapture {
             segmentationDigest,
             embeddingDigest,
             recordingGrid,
-            recurrence,
             address,
             ...(maxVoices === undefined ? [] : [{ maxVoices }]),
         ]);

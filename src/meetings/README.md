@@ -250,7 +250,8 @@ The probe also checks that the delegated compute route gives the same turns as t
 grouping it runs. No mode binds that grouping.
 
 The benchmark-only diarizers `sherpa`, `sherpa-wespeaker`, `constrained`, `frame-aware` and `windowed`
-were removed after the global grouping beat them on the same tests
+were removed after the global grouping beat them on the same tests. The `recording` diarizer and its
+one-pass linker were removed when `automatic` moved to `global`
 ([the decision](../../docs/adr/0074-meetings-global-grouping.md)).
 
 The [global diarizer](lib/engine/diarization/GlobalVoices.ts) (`global`) cuts the recording into 10 s

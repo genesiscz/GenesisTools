@@ -10,7 +10,6 @@ import type { Detection, Diarizer, TurnRequest } from "./Diarizer";
 import { globalLocalVoices, globalRule } from "./GlobalVoices";
 import { frameModelDigest, groupingMethod, linksWindows, sampleLimit, segments, settings } from "./native-protocol";
 import { recordingGrid } from "./RecordingTurns";
-import { recurrence } from "./RecurringVoices";
 import { capturedTurns, type TurnResult } from "./turns";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -231,9 +230,9 @@ export class SherpaDiarizer implements Diarizer {
                             ...(linksWindows(this.grouping)
                                 ? {
                                       recordingGrid,
-                                      ...(this.grouping === "global"
-                                          ? { globalRule, globalLocalVoices, maxVoices }
-                                          : { recurrence }),
+                                      globalRule,
+                                      globalLocalVoices,
+                                      maxVoices,
                                       origin,
                                       calls: frames?.calls,
                                       encodedSamples: frames?.encodedSamples,
