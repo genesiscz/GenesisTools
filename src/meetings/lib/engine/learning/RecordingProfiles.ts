@@ -99,7 +99,11 @@ export type ProofRefusal =
     | "same-recording"
     | "source-meeting-missing"
     | "item-not-confirmed"
-    | "no-clean-window"
+    /** The item predates the clean-window key (2026-12-17): nothing measured the window when it was confirmed. */
+    | "clean-window-absent"
+    /** A correction of the transcript contradicted the window, or the window held more than the line's voice. */
+    | "clean-window-false"
+    | "clean-window-other"
     | "later"
     | "other-project"
     | "later-and-other-project";
@@ -152,12 +156,13 @@ function proofRefusal(store: MeetingStore, record: MeetingRecord): (sample: Voic
             return "item-not-confirmed";
         }
 
-        if (
-            !([0, 1] as const).some(
-                (channel) => target.evidence?.cleanWindow === windowKey(sample, sample.source.lineKey, channel)
-            )
-        ) {
-            return "no-clean-window";
+        const clean = target.evidence?.cleanWindow;
+        if (!([0, 1] as const).some((channel) => clean === windowKey(sample, sample.source.lineKey, channel))) {
+            return clean === undefined
+                ? "clean-window-absent"
+                : clean === false
+                  ? "clean-window-false"
+                  : "clean-window-other";
         }
 
         const later = !(Date.parse(sample.confirmedAt) < start) || !(Date.parse(source.record.start) < start);
