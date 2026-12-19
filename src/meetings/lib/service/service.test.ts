@@ -5555,6 +5555,84 @@ test("compute receipts fence concurrent claims, forgotten replies, cancellation 
     expect(calls).toBe(2);
 });
 
+test("an aborted selector open releases the owner slot and disposes a late result without using it", async () => {
+    const { Database } = await import("bun:sqlite");
+    const { openLedger } = await import("../compute/ledger");
+    const { ComputeHost } = await import("../compute/jobs");
+    const { digest, encode, submissionSchema } = await import("../compute/contract");
+    const { selectionWorker } = await import("../compute/selection");
+    const { fixtureSelectionProfile: profile } = await import("../testing/compute");
+    const { withTimeout } = await import("@genesiscz/utils/async");
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const lateRelease = Promise.withResolvers<void>();
+    let opened = 0;
+    const used: number[] = [];
+    const released: number[] = [];
+    const worker = selectionWorker({
+        profile,
+        approved: () => true,
+        async open() {
+            const id = ++opened;
+            if (id === 1) {
+                started.resolve();
+                await gate.promise;
+            }
+            return {
+                id: profile.id,
+                async choose() {
+                    used.push(id);
+                    return [0];
+                },
+                dispose() {
+                    released.push(id);
+                    if (id === 1) {
+                        lateRelease.resolve();
+                    }
+                },
+            };
+        },
+    });
+    using db = new Database(":memory:");
+    using host = new ComputeHost({ ledger: openLedger(db), workers: [worker] });
+    const owner = "a".repeat(64);
+    function submit() {
+        const body = encode({ candidates: [{ key: 0, excerpt: "Example" }] });
+        const submission = submissionSchema.parse({
+            v: 1,
+            profile: profile.id,
+            intent: crypto.randomUUID(),
+            createdMs: Date.now(),
+            bytes: body.length,
+            sha256: digest(body),
+            spec: { kind: "select", format: "json", choices: 1 },
+        });
+        expect(host.submit(owner, submission)).toMatchObject({ seq: 0 });
+        expect(host.accept(owner, { submission, body })).toMatchObject({ seq: 1 });
+        return submission.intent;
+    }
+    try {
+        const first = submit();
+        await withTimeout(started.promise, 2000);
+        expect(await host.cancelAndWait(owner, first)).toMatchObject({
+            status: { state: "stopped", fault: "cancelled" },
+        });
+        expect(host.bufferedBytes).toBe(0);
+        const second = submit();
+        await withTimeout(host.settled(), 2000);
+        expect(host.result(owner, second)).toMatchObject({ output: { kind: "select", keys: [0] } });
+        expect(released).toEqual([2]);
+        gate.resolve();
+        await withTimeout(lateRelease.promise, 2000);
+        expect(used).toEqual([2]);
+        expect(released).toEqual([2, 1]);
+        expect(host.bufferedBytes).toBe(0);
+    } finally {
+        gate.resolve();
+        await host.settled();
+    }
+}, 10000);
+
 test("compute host bounds awaiting uploads, enforces expiry and rejects altered input without dispatch", async () => {
     const { Database } = await import("bun:sqlite");
     const { openLedger } = await import("../compute/ledger");
