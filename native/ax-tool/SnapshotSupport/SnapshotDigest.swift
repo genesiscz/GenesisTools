@@ -2,11 +2,23 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 
+private let hexDigits = Array("0123456789abcdef".utf8)
+
 /// AX wrapper hashes belong to a client connection, not the observed app's UI state.
 public func snapshotDigest(_ rows: [[String: Any]]) throws -> String {
     let observed = rows.map { $0.filter { $0.key != "identity" } }
     let bytes = try JSONSerialization.data(withJSONObject: observed, options: [.sortedKeys])
-    return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    let digest = SHA256.hash(data: bytes)
+    // Each observed row gets several keys. Avoid a Foundation formatter call per byte.
+    return String(unsafeUninitializedCapacity: SHA256.Digest.byteCount * 2) { buffer in
+        var offset = 0
+        for byte in digest {
+            buffer[offset] = hexDigits[Int(byte >> 4)]
+            buffer[offset + 1] = hexDigits[Int(byte & 15)]
+            offset += 2
+        }
+        return offset
+    }
 }
 
 public func snapshotTargetKey(_ row: [String:Any], ancestors: [[String:Any]] = []) throws -> String {
