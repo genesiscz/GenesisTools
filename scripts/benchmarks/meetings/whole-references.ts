@@ -6,13 +6,16 @@ import { join } from "node:path";
 import { removeRecursive } from "@genesiscz/utils/fs/remove";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { participantNamer, sameParticipant } from "@genesiscz/utils/meetings/participant-names";
 import { nameKey } from "@genesiscz/utils/meetings/people";
-import { type MeetingItem, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, type MeetingRecord, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { journalEntrySchema } from "../../../src/meetings/lib/decision-actions";
 import { authorityAt, type DecisionClaim } from "../../../src/meetings/lib/engine/learning/authority";
+import { questionClip } from "../../../src/meetings/lib/listen-clips";
+import { reviewEvidenceOf } from "../../../src/meetings/lib/questions";
 import { readSourceCopy } from "../../../src/meetings/lib/source-copy";
 import { sourceRefOf } from "../../../src/meetings/lib/sources";
 import { readJson } from "./regression-inputs";
@@ -52,12 +55,15 @@ export function referenceRows({
     claims,
     roster,
     transcript,
+    original,
 }: {
+    original?: MeetingRecord;
     claims: readonly DecisionClaim[];
     roster: readonly string[];
     transcript: TranscriptEntry[];
 }) {
     const lines = new TranscriptLines(transcript);
+    const listen = meetingsConfigSchema.parse({}).global.playback.listen;
     const names = roster.map(nameKey);
     const references = new Map<number, Reference & { grade: Grade }>();
     const excluded = new Set<number>();
@@ -109,6 +115,17 @@ export function referenceRows({
         if (item.kind !== "question" || item.about !== "speaker") {
             continue;
         }
+        // A selected excerpt can be shorter than the stored range. Padding is context,
+        // never evidence that the listener adjudicated the rest of the line.
+        const playback = original
+            ? questionClip({
+                  record: original,
+                  question: item,
+                  transcript: lines,
+                  listen,
+                  pads: { beforeSec: 0, afterSec: 0 },
+              })
+            : reviewEvidenceOf(item)?.representative;
         for (const targetId of item.decides) {
             const sibling = byId.get(targetId);
             if (
@@ -145,7 +162,8 @@ export function referenceRows({
                     start === item.fromSec &&
                     end !== undefined &&
                     (item.toSec === start || item.toSec === end) &&
-                    (!item.clip || (item.clip.fromSec <= start && item.clip.toSec >= end));
+                    (!item.clip || (item.clip.fromSec <= start && item.clip.toSec >= end)) &&
+                    (!playback || (playback.fromSec <= start && playback.toSec >= end));
                 add(index, item.answer, exact ? (claim.actor.kind === "listen" ? "listen" : "window") : "grouped");
             }
         }
@@ -162,7 +180,7 @@ export function referenceRows({
 /** Compute the exact blind input digest by the same staging procedure as the predictor.
  * The pinned journal and original record are read only here and never copied to that child.
  */
-export function historicalReferences(folder: string, journalFile: string) {
+export function historicalReferences(folder: string, journalFile: string, history?: string) {
     const stat = lstatSync(journalFile);
     assert.ok(
         stat.isFile() && stat.nlink === 1 && realpathSync(journalFile) === journalFile,
@@ -170,7 +188,7 @@ export function historicalReferences(folder: string, journalFile: string) {
     );
     const scratch = realpathSync(mkdtempSync(join(tmpdir(), "meeting-references-")));
     try {
-        const input = stageCase(folder, scratch);
+        const input = stageCase(folder, scratch, history);
         const original = meetingRecordSchema.parse(readJson(join(folder, "meeting.json")));
         const prepared = meetingRecordSchema.parse(readJson(join(scratch, "case", "meeting.json")));
         const ref = sourceRefOf(original);
@@ -193,6 +211,7 @@ export function historicalReferences(folder: string, journalFile: string) {
             liveItems: new Map([[original.id, new Map(original.items.map((item) => [item.id, item]))]]),
         });
         const grades = referenceRows({
+            original,
             claims,
             roster: prepared.participants.map((p) => p.name),
             transcript: source.value.transcript,

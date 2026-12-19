@@ -477,7 +477,7 @@ async function main() {
         }
         case "references": {
             const { historicalReferences } = await import("./whole-references");
-            const grades = historicalReferences(realpathSync(need("case")), resolve(need("journal")));
+            const grades = historicalReferences(realpathSync(need("case")), resolve(need("journal")), values.history);
             writeReceipt(need("out"), grades);
             return {
                 input: grades.input,
