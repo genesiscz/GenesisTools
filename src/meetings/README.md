@@ -1169,6 +1169,11 @@ Agent findings may attach an explicit `signature` and `candidates` to speaker ra
 question. Only matching labels and evidence identities propagate an answer to unasked ranges. Unknown call-channel
 observations produce unresolved candidate ranges, never an inferred shared voice identity or propagated answer.
 
+The listening budget is an upper bound. On a verified recording, the opt-in modes keep
+questions for commitments, genuine conflicts, possible splits and useful repeated passages.
+An isolated correction can stay optional in the transcript. The receipt counts deferred
+targets separately. An omitted question never confirms an answer.
+
 When a listening question has only one possible name on the selected channel, automatic and
 three-pass also offer people who could have spoken on the other channel during the same clip.
 A correction across channels applies to this clip alone. It cannot supply a training sample
