@@ -1190,6 +1190,21 @@ describe("duplicate: a second record of one meeting", () => {
         const original = await store.create(
             {
                 title: "CLI planning",
+                project: "Atlas",
+                seats: { room: ["Avery"], remote: [] },
+                speakers: {
+                    labels: { Left: "Avery" },
+                    assignments: [
+                        {
+                            id: "a1",
+                            label: "Left",
+                            person: "Birch",
+                            fromSec: 0,
+                            toSec: 4,
+                            at: "2026-11-05T13:02:36.000Z",
+                        },
+                    ],
+                },
                 start: "2026-11-05T13:02:36.000Z",
                 createdBy: "new",
                 items: [
@@ -1208,6 +1223,9 @@ describe("duplicate: a second record of one meeting", () => {
         );
         const printed = spyOn(out, "result").mockImplementation(() => {});
         try {
+            const ordinary = await duplicateMeeting({ store, ref: original.id });
+            expect(store.read(ordinary.id)?.seats).toEqual(original.seats);
+            expect(store.read(ordinary.id)?.speakers).toEqual(original.speakers);
             for (const flag of ["--without-items", "--no-items"]) {
                 const program = new Command();
                 registerMeetingCommands(program);
@@ -1220,6 +1238,10 @@ describe("duplicate: a second record of one meeting", () => {
                 const copy = new MeetingStore(store.storage).read(result.id)!;
                 expect(copy.items).toEqual([]);
                 expect(copy.title).toBe(`CLI ${flag}`);
+                expect(copy.seats).toBeUndefined();
+                expect(copy.speakers).toEqual({ labels: {} });
+                expect(copy.project).toBe("Atlas");
+                expect(new MeetingStore(store.storage).read(original.id)).toEqual(original);
                 expect(copy.history[0]?.change).toBe(`duplicated from ${original.id} without items`);
             }
         } finally {
@@ -1237,6 +1259,11 @@ describe("duplicate: a second record of one meeting", () => {
 
         const result = await duplicateMeeting({ store, ref: original.id, title: "Planning B" });
         expect(result.title).toBe("Planning B");
+        const fullTitle = "The longer call about software release comparison preparation";
+        const detailed = await duplicateMeeting({ store, ref: original.id, title: fullTitle });
+        expect(detailed.title).toBe(fullTitle);
+        expect(detailed.omittedFromId).toBe("comparison-preparation");
+        expect(result.omittedFromId).toBeUndefined();
         const reopened = new MeetingStore(store.storage).read(result.id)!;
         expect(reopened.history).toHaveLength(1);
         expect(reopened.history[0]?.change).toBe(`duplicated from ${original.id}`);
