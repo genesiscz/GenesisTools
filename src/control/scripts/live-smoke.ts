@@ -5,7 +5,6 @@ import { join, resolve } from "node:path";
 import { ReplEngine } from "@app/node-repl/lib/engine";
 import { evaluationSchema } from "@genesiscz/utils/ai/evaluation/evaluate";
 import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
-import { createEvaluator } from "@genesiscz/utils/ai/evaluation/service";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
@@ -19,6 +18,7 @@ import { judgeOutcome } from "../lib/decision/decisions";
 import { fillForm } from "../lib/decision/fill";
 import { NativeControlDriver } from "../lib/decision/native";
 import { NativeVisualDriver, visualObservationSchema, visualTask } from "../lib/decision/visual";
+import { createControlEvaluator } from "../lib/model-policy";
 import { axCommandLine, ensureBinary, setCursorFeedbackEnabled } from "../lib/runner";
 import { benchmarkNativeRefresh } from "./native-refresh-benchmark";
 import { benchmarkControlTask } from "./task-benchmark";
@@ -478,7 +478,7 @@ async function exerciseFixture() {
     if (semantic) {
         const previousFront = SafeJSON.parse((await command([native, "snapshot"])).stdout) as { pid: number };
         try {
-            const evaluate = await createEvaluator({ provider: "typesafe" });
+            const evaluate = await createControlEvaluator({ provider: "typesafe" });
             const driver = new NativeControlDriver({ app: String(fixturePid), windowId: state.window.id });
             const filled = await fillForm({ driver, data: { input: "Semantic fixture value" }, evaluate });
             assert.equal(filled.status, "filled", SafeJSON.stringify(filled));
@@ -912,7 +912,7 @@ async function exerciseFixture() {
             intent: visualJev ? "Click the Paint control" : "Paint",
             chooser: visualJev ? "jev" : "exact",
             execute: true,
-            evaluate: visualJev ? await createEvaluator({ provider: "typesafe" }) : undefined,
+            evaluate: visualJev ? await createControlEvaluator({ provider: "typesafe" }) : undefined,
         });
         assert.equal(result.choice.status, "resolved", SafeJSON.stringify(result.choice));
         assert.equal(result.action?.ok, true, SafeJSON.stringify(result.action));

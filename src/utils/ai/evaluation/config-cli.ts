@@ -97,7 +97,7 @@ async function showConfig(options: ConfigOptions): Promise<void> {
             pc.white(spec.key),
             pc.bold(saved ?? spec.fallback),
             saved === undefined ? formatDotStatus("dim", "built-in") : formatDotStatus("ok", "saved"),
-            truncateDisplay(spec.values ? spec.values.join(" | ") : "any", 22),
+            truncateDisplay(spec.values ? spec.values.join(" | ") : "any", 28),
             truncateDisplay(spec.describe, 46),
         ]);
     }

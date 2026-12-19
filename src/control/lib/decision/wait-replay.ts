@@ -1,7 +1,8 @@
-import { createEvaluator, type Evaluator } from "@genesiscz/utils/ai/evaluation/service";
+import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
 import type { EvaluationProviderId } from "@genesiscz/utils/ai/evaluation/types";
 import { Stopwatch } from "@genesiscz/utils/Stopwatch";
 import { z } from "zod";
+import { createControlEvaluator } from "../model-policy";
 import { awaitCondition, type ObservationChangeSource, type WaitClock, type WaitState } from "./await";
 import type { ControlDriver } from "./native";
 import type { Observation } from "./observation";
@@ -135,7 +136,7 @@ export async function replayWait(options: {
             : async (call) => {
                   live ??= options.evaluate
                       ? Promise.resolve(options.evaluate)
-                      : createEvaluator({ provider: options.provider });
+                      : createControlEvaluator({ provider: options.provider });
                   return (await live)(call);
               };
     const result = await awaitCondition({

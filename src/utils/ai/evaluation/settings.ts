@@ -17,6 +17,10 @@ import { DEFAULT_EVALUATION_PROVIDER, EVALUATION_PROVIDERS } from "./types";
 export const FOCUS_STEAL_GUARDS = ["always", "agents", "off"] as const;
 export type FocusStealGuard = (typeof FOCUS_STEAL_GUARDS)[number];
 
+export const CONTROL_MODEL_MODES = ["off", "subscriptions", "all"] as const;
+export type ControlModelMode = (typeof CONTROL_MODEL_MODES)[number];
+export const DEFAULT_CONTROL_MODELS: ControlModelMode = "subscriptions";
+
 export const jevSettingsSchema = z
     .object({
         provider: z.enum(EVALUATION_PROVIDERS),
@@ -33,12 +37,13 @@ export const jevSettingsSchema = z
         speak: z.enum(["off", "decisions", "all"]),
         historyDepth: z.number().int().nonnegative(),
         browser: z.object({ port: z.number().int().positive() }).partial(),
+        control: z.object({ models: z.enum(CONTROL_MODEL_MODES) }).partial(),
     })
     .partial();
 
 export type JevSettings = z.infer<typeof jevSettingsSchema>;
 /** A settable path. Nested groups are addressed with a dot, as in `browser.port`. */
-export type JevSettingKey = keyof JevSettings | "browser.port";
+export type JevSettingKey = Exclude<keyof JevSettings, "browser" | "control"> | "browser.port" | "control.models";
 
 export interface SettingSpec {
     key: JevSettingKey;
@@ -94,6 +99,12 @@ export const JEV_SETTINGS: readonly SettingSpec[] = [
         fallback: "9222",
     },
     {
+        key: "control.models",
+        describe: "Only 'all' allows API charges",
+        values: CONTROL_MODEL_MODES,
+        fallback: DEFAULT_CONTROL_MODELS,
+    },
+    {
         key: "cursorOverlay",
         describe: "draw the cursor overlay where an act landed, so a watching human sees it",
         values: ["on", "off"],
@@ -123,8 +134,10 @@ export function settingAt(settings: JevSettings, key: JevSettingKey): string | n
         return settings.browser?.port;
     }
 
-    const value = settings[key as keyof JevSettings];
-    return typeof value === "object" ? undefined : value;
+    if (key === "control.models") {
+        return settings.control?.models;
+    }
+    return settings[key];
 }
 
 function withSetting(settings: JevSettings, key: JevSettingKey, value: string | number): JevSettings {
@@ -132,6 +145,9 @@ function withSetting(settings: JevSettings, key: JevSettingKey, value: string | 
         return { ...settings, browser: { ...settings.browser, port: Number(value) } };
     }
 
+    if (key === "control.models") {
+        return { ...settings, control: { ...settings.control, models: z.enum(CONTROL_MODEL_MODES).parse(value) } };
+    }
     return { ...settings, [key]: value };
 }
 
@@ -142,7 +158,10 @@ function withoutSetting(settings: JevSettings, key: JevSettingKey): JevSettings 
         return Object.keys(browser).length === 0 ? omit(settings, "browser") : { ...settings, browser };
     }
 
-    return omit(settings, key as keyof JevSettings);
+    if (key === "control.models") {
+        return omit(settings, "control");
+    }
+    return omit(settings, key);
 }
 
 function omit(settings: JevSettings, key: keyof JevSettings): JevSettings {

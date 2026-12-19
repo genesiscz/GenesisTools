@@ -1,9 +1,10 @@
 import { evaluationSchema } from "@genesiscz/utils/ai/evaluation/evaluate";
-import { type EvaluationResponse, type Evaluator, evaluateRequest } from "@genesiscz/utils/ai/evaluation/service";
+import type { EvaluationResponse, Evaluator } from "@genesiscz/utils/ai/evaluation/service";
 import type { EvaluationProviderId } from "@genesiscz/utils/ai/evaluation/types";
 import { DEFAULT_EVALUATION_PROVIDER } from "@genesiscz/utils/ai/evaluation/types";
 import { Stopwatch } from "@genesiscz/utils/Stopwatch";
 import { z } from "zod";
+import { evaluateControl } from "../model-policy";
 import { judgeOutcome, resolveIntent } from "./decisions";
 import { replayCaseSchema } from "./fixtures";
 import { candidatesFor } from "./observation";
@@ -35,7 +36,7 @@ export async function replayControl(options: {
     const evaluate: Evaluator = async (call) => {
         if (chooser === "jev") {
             requests++;
-            const result = await (options.evaluate ?? evaluateRequest)({ ...call, provider: options.provider });
+            const result = await (options.evaluate ?? evaluateControl)({ ...call, provider: options.provider });
             usageKnown &&= result.usage.inputTokens !== undefined && result.usage.outputTokens !== undefined;
             inputTokens += result.usage.inputTokens ?? 0;
             outputTokens += result.usage.outputTokens ?? 0;
