@@ -136,6 +136,9 @@ private func onscreenWindowBounds(_ id: CGWindowID, pid: pid_t) -> CGRect? {
 private var workflowInput: WorkflowArguments?
 private var liveArguments: [String]?
 private var liveNotifications: LiveNotifications?
+/// A single request can verify the same window many times. Share only the
+/// permission preflight within that request, never the window evidence itself.
+private var livePreflightPassed = false
 
 /// Reuse the CLI parser, snapshot verification, modal checks and dispatch. A refusal that
 /// exits the CLI also ends this connection. The owner never replays the failed request.
@@ -148,6 +151,7 @@ func cmdLiveSession(appName: String) {
     while let line = readLine() {
         autoreleasepool {
             workflowDispatchState = nil
+            livePreflightPassed = false
             workflowTruncate = false
             workflowQuery = nil
             workflowQueryReport = nil
@@ -278,8 +282,11 @@ private func workflowLaunch(_ pid: pid_t) -> Double {
 }
 
 private func workflowWindows(_ pid: pid_t, matching id: CGWindowID? = nil) -> [[CFString: Any]] {
-    guard CGPreflightScreenCaptureAccess() else {
-        workflowPermissionFailure(.screenRecording)
+    if liveArguments == nil || !livePreflightPassed {
+        guard CGPreflightScreenCaptureAccess() else {
+            workflowPermissionFailure(.screenRecording)
+        }
+        livePreflightPassed = liveArguments != nil
     }
     // Asking for all windows repeatedly is expensive on a busy desktop. An ID query
     // also returns hidden windows, so explicitly require the onscreen bit and owner.
@@ -459,8 +466,11 @@ private func workflowSnapshot(appName: String, pid: pid_t, launch: Double, windo
     var firstRead = true
     let recovered = try recoverSnapshotRead(isTransient: { $0 is SnapshotUnstable || ObservedTreeError.isVanished($0) }) {
         let initialTree = firstRead ? settled : nil
+        // The caller just checked the window. Keep the closing geometry check
+        // around every capture, and reopen the window on every recovery attempt.
+        let currentWindow = try firstRead && liveArguments != nil && settled == nil
+            ? window : observedWindow(window.ax, pid: pid)
         firstRead = false
-        let currentWindow = try observedWindow(window.ax, pid: pid)
         guard currentWindow.id == window.id, try observedLaunch(pid) == launch else {
             throw SnapshotError.refusal(.scopeChanged, "window or app instance changed during observation recovery")
         }
