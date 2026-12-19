@@ -9,6 +9,7 @@ import { voiceReadiness } from "./voice-readiness";
 import type { WordCheckChoice } from "./word-check";
 
 export interface RawEvidenceOptions {
+    savedOnly?: boolean;
     /** Who was in the call and when: a platform or its export file (`--attendance`). */
     attendance?: string;
     /** The word check of the term part (`--word-check`); absent, each language uses its own. */
@@ -48,7 +49,7 @@ export async function rawEvidence(opened: OpenedMeeting, options: RawEvidenceOpt
 
     try {
         const linesPerLead = options.screenLines ?? DEFAULT_SCREEN_LINES;
-        const read = await openScreenRecord(opened.store, current);
+        const read = await openScreenRecord(opened.store, current, { opened, savedOnly: options.savedOnly });
         const terms = rawTerms({
             meeting,
             record: current,
@@ -57,7 +58,7 @@ export async function rawEvidence(opened: OpenedMeeting, options: RawEvidenceOpt
             ...(check.check ? { wordCheck: check.check } : { unavailable: check.reason }),
         });
         const raw = rawMeeting({
-            localSpeech: localSpeechDuring({ start: meeting.start, end: meeting.end }),
+            localSpeech: options.savedOnly ? [] : localSpeechDuring({ start: meeting.start, end: meeting.end }),
             record: current,
             meeting,
             evidence: found,
