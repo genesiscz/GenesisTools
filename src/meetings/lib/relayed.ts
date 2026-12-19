@@ -872,7 +872,9 @@ async function recoverRows(
     const wanted = new Set(rows.map(rowKey));
     const family = relayedRequestId(rows);
     for (const view of requests.list?.() ?? []) {
-        if (!view.id.startsWith("relayed:")) {
+        // A withdrawn batch and its replacement can have the same timestamp. A failed
+        // delivery never has an answer and cannot mask a valid decision or an active window.
+        if (!view.id.startsWith("relayed:") || !["pending", "declined", "done"].includes(view.outcome.status)) {
             continue;
         }
         for (const row of view.request.rows ?? []) {
@@ -898,7 +900,8 @@ async function recoverRows(
         } else if (
             view?.outcome.status === "pending" &&
             !view.id.startsWith(family) &&
-            Date.now() - Date.parse(view.request.createdAt) < RELAYED_WINDOW_START_MS
+            (Date.now() - Date.parse(view.request.createdAt) < RELAYED_WINDOW_START_MS ||
+                !(await requests.claim(view.id, async () => undefined)).claimed)
         ) {
             receipt.request = view.id;
             receipt.instructions = stopped("info", [
