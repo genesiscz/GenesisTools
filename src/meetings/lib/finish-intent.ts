@@ -17,6 +17,8 @@ import {
 } from "@genesiscz/utils/storage/atomic-file";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
+import { escapeTerminalControls, truncateText } from "@genesiscz/utils/string";
+import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { z } from "zod";
 import { loadMeetingContext } from "./engine/context/observations";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
@@ -435,6 +437,18 @@ export async function runFinishIntent(
             screenSpellingLines,
             transcript: { state: "available", sourceId: source.meeting.sourceMeetingId, entries: applied.entries },
         };
+        const pendingTerms = proposed.items
+            .filter((item) => item.kind === "term")
+            .filter((item) => item.status === "suggested" && item.proposed);
+        if (pendingTerms.length) {
+            const examples = pendingTerms.slice(0, 3).map((item) => {
+                const at = item.atSec === undefined ? "" : ` at ${formatClock(item.atSec)}`;
+                return `${item.id}${at} “${truncateText(escapeTerminalControls(item.heard), 60)}”`;
+            });
+            warnings.push(
+                `Optional spelling suggestions include ${examples.join(", ")}. See items --kind term for all ${pendingTerms.length}.`
+            );
+        }
         const document = engine.publisher.build(documentInput);
         if (document.speakerCoverage) {
             warnings.push(document.speakerCoverage);

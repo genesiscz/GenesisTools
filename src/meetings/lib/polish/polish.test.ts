@@ -1122,6 +1122,9 @@ describe("authorless document", () => {
             expect(document.status).toBe("partial");
             expect(document.claims.filter((c) => c.kind === "decision" || c.kind === "action")).toEqual([]);
             expect(document.claims).toContainEqual(expect.objectContaining({ kind: "uncertainty", quote: text }));
+            expect(document.reasons.join(" ")).toContain("line 1 at 00:08");
+            expect(document.reasons.join(" ")).toContain(text.slice(0, 12));
+            expect(document.reasons.join(" ")).not.toContain("term item");
             expect(document.markdown).toContain("No explicit commitment was identified");
         }
     });
@@ -1149,7 +1152,7 @@ describe("authorless document", () => {
         const section = good.markdown.split("## Action items")[1]!.split("## ")[0]!;
         expect(section).toContain("Proposed meeting");
         for (const n of [1, 2, 3, 4]) {
-            expect(section).toContain("#transcript-line-" + n);
+            expect(section).toContain(`#transcript-line-${n}`);
         }
         expect(good.markdown).toContain("## Selected excerpts");
         const message =
