@@ -2,7 +2,7 @@ import type { Seat } from "../../sound";
 import type { LineSpan } from "../../speaker-eligibility";
 import type { DetectedRoute } from "../diarization/DetectedRoute";
 import { checkRouteClock } from "../diarization/RecordingEvidence";
-import type { VoiceMask, VoiceSampler, VoiceSamplingInput } from "../sampling/VoiceSampler";
+import { MATCH_MIN_SEC, type VoiceMask, type VoiceSampler, type VoiceSamplingInput } from "../sampling/VoiceSampler";
 import { type PieceClockMap, transcriptToSamples } from "../signal/clock";
 import { acousticDigest, containsSamples, type PhysicalSpan, type VerifiedPcm } from "../signal/VerifiedPcm";
 
@@ -16,7 +16,10 @@ export interface Hearing extends LineSpan {
     cleanWindow?: string;
     kind: "single" | "multiple" | "overlap" | "echo" | "uncertain";
     digest: string;
+    /** Exclusive physical speech. A different clip selector cannot change this value. */
     samples: number;
+    /** Audio sent to the matching stage. It may include padding or trimmed sections. */
+    selectedSamples?: number;
     group?: string;
     /** Total observed speech on this channel assigned to this anonymous group. */
     share: number;
@@ -132,7 +135,18 @@ export class RecordingObservations {
         const groups = new Set(input.turns.map((t) => t.group));
         const overlap = result.intervals.some((i) => i.reason === "overlap");
         const selected = echo ? [] : result.windows;
-        const samples = selected.reduce((sum, w) => sum + w.toSample - w.fromSample, 0);
+        const selectedSamples = selected.reduce((sum, w) => sum + w.toSample - w.fromSample, 0);
+        const samples = result.intervals.reduce(
+            (sum, slice) =>
+                slice.masks.includes("speech") &&
+                !slice.masks.includes("echo") &&
+                !slice.masks.includes("overlap") &&
+                slice.groups.length === 1
+                    ? sum + slice.toSample - slice.fromSample
+                    : sum,
+            0
+        );
+        const enoughSpeech = samples >= Math.ceil(input.pcm.address.sampleRate * MATCH_MIN_SEC);
         const digest = acousticDigest([result.upstreamDigest, result.selector, result.version, selected]);
         const kind = echo
             ? "echo"
@@ -140,7 +154,7 @@ export class RecordingObservations {
               ? "overlap"
               : groups.size > 1
                 ? "multiple"
-                : groups.size === 1 && samples > 0
+                : groups.size === 1 && enoughSpeech
                   ? "single"
                   : "uncertain";
         const group = kind === "single" ? groups.values().next().value : undefined;
@@ -158,6 +172,7 @@ export class RecordingObservations {
             kind,
             digest,
             samples,
+            selectedSamples,
             ...(group ? { group: acousticDigest([this.revision, group]) } : {}),
             share: this.total ? duration / this.total : 0,
             seconds: duration / input.pcm.address.sampleRate,

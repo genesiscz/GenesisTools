@@ -55,6 +55,7 @@ const trace = z.strictObject({
             group: digest.optional(),
             seconds: z.number().nonnegative(),
             samples: ordinal,
+            selectedSamples: ordinal.optional(),
             share: z.number().min(0).max(1),
         })
         .optional(),

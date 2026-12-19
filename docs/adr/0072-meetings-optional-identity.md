@@ -38,6 +38,14 @@ and supplies acoustic observations. Do not count those observations as two voice
 On a replan, discard the support when the evidence disappears. The earlier assignment
 remains available to the isolated benchmark as `current-activity`.
 
+## Speech duration and selected audio
+
+The recognizer can receive the whole line, an interior, or bounded windows. None of those
+choices changes how long a single voice spoke. Count detector intervals on the physical
+clock where exactly one group is speaking, with no overlap warning or echo. Use that
+duration for identity evidence. Report the selected audio length separately. A short
+utterance with a long silent tail cannot gain authority by choosing a longer cut.
+
 ## Consequences
 
 Learning and clean-window selection still require the original strict conditions. A boundary

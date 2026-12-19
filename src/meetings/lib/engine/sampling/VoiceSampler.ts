@@ -63,7 +63,7 @@ export interface VoiceWindowSelection {
     readonly excluded: readonly (PhysicalSpan & { readonly reason: IntervalReason | "trimmed-or-too-short" })[];
 }
 
-const MATCH_MIN_SEC = 0.4;
+export const MATCH_MIN_SEC = 0.4;
 const TEACH_MIN_SEC = 1.5;
 
 function intervalReason({

@@ -1343,7 +1343,24 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     expect(read(4, 2, 4)).toBeUndefined();
     const whole = measured.observe({ index: 0, fromSec: 3, toSec: 7 }, MeetingEngine.named("legacy").sampler, false);
     expect(whole?.digest).not.toEqual(clean?.digest);
-    expect(whole!.samples).toBeGreaterThan(clean!.samples);
+    expect(whole!.samples).toBe(clean!.samples);
+    expect(whole!.selectedSamples!).toBeGreaterThan(clean!.selectedSamples!);
+    // A longer match window may include quiet audio. It cannot create more observed speech.
+    for (const mode of ["legacy", "automatic"] as const) {
+        const short = measured.observe(
+            { index: 1, fromSec: 13.9, toSec: 15 },
+            MeetingEngine.named(mode).sampler,
+            false
+        );
+        expect(short).toMatchObject({ kind: "uncertain", samples: DECODE_RATE / 10 });
+        expect(short?.wholeVoice).not.toBe(true);
+        const partial = measured.observe(
+            { index: 2, fromSec: 13.25, toSec: 15 },
+            MeetingEngine.named(mode).sampler,
+            false
+        );
+        expect(partial).toMatchObject({ kind: "single", samples: (3 * DECODE_RATE) / 4 });
+    }
     expect(
         () => new RecordingObservations({ pcm, clock: { ...clock, id: "other" }, route, seat: "mic", verified: true })
     ).toThrow("clock");
