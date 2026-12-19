@@ -1040,6 +1040,43 @@ test("a blind recording audit compares the same intervals and separates mixed, m
     expect(() => scoreAudit(audit, { input: "b".repeat(64), answers })).toThrow("recording");
     expect(() => scoreAudit(audit, { input, answers: [{ ...answers[0], to: 0.9 }] })).toThrow("interval");
     expect(() => scoreAudit(audit, { input, answers: [{ ...answers[0], answer: 2 }] })).toThrow("interval");
+    // Historical audits only knew that there was a guess. An absent key says nothing about who was shown.
+    expect(scored.results[2]).toMatchObject({ guesses: { correct: 0, wrong: 0, unavailable: 3 } });
+    const visible = audit.map((arm) => ({
+        ...arm,
+        observations: arm.observations.map((row) => (row.band === "guess" ? { ...row, guessed: 0 } : row)),
+    }));
+    expect(scoreAudit(visible, { input, answers }).results[2]).toMatchObject({
+        correct: 0,
+        wrong: 0,
+        withheld: 2,
+        protectedMixed: 1,
+        guesses: { correct: 1, wrong: 2, unavailable: 0, onMixed: 1 },
+    });
+    for (const [mode, guessed] of [
+        ["legacy", 1],
+        ["automatic", 2],
+    ] as const) {
+        const corrupt = audit.map((arm) =>
+            arm.mode === mode
+                ? {
+                      ...arm,
+                      observations: arm.observations.map((row) => ({ ...row, guessed })),
+                  }
+                : arm
+        );
+        expect(() => scoreAudit(corrupt, { input, answers })).toThrow("assignments");
+    }
+});
+
+test("the audit reads only a visible, unambiguous guess from the transcript", async () => {
+    const { visibleGuess } = await import("../../../scripts/benchmarks/meetings/whole-score");
+    expect(visibleGuess("[Alice Example: 61 %]")).toEqual({ name: "Alice Example", percent: 61 });
+    expect(visibleGuess("[Alice Example]")).toEqual({ name: "Alice Example" });
+    expect(visibleGuess("[A: B: 0 %]")).toEqual({ name: "A: B", percent: 0 });
+    expect(visibleGuess("Alice Example")).toBeUndefined();
+    expect(visibleGuess("[Alice Example: 200 %]")).toBeUndefined();
+    expect(visibleGuess(null)).toBeUndefined();
 });
 
 test("historical replay admits source roster and declared seats only, never post-call answers or corrections", async () => {
