@@ -14,7 +14,7 @@ import {
     ensureGenesisToolsService,
     serviceActionClientTimeoutMs,
 } from "@genesiscz/utils/genesis-tools/service/clients";
-import { out } from "@genesiscz/utils/logger";
+import { logger, out } from "@genesiscz/utils/logger";
 import type { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
 import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
 import { type Command, Option } from "commander";
@@ -25,13 +25,48 @@ async function showRequestWindow(
     request: PersonRequest,
     fromNotification: boolean
 ): Promise<RequestOutcome> {
-    return requestOutcomeSchema.parse(
+    const result = requestOutcomeSchema.parse(
         await client.call(
             "requests.present",
             { id: request.id, ...(fromNotification ? { takesFocus: true } : {}) },
             { timeoutMs: serviceActionClientTimeoutMs(person.actions.showWindow.timeoutMs) }
         )
     );
+    // Only the presenter of this fresh click follows through. Reading or opening an old receipt has no effects.
+    if (
+        request.id.startsWith("relayed:") &&
+        result.status === "done" &&
+        result.via === "app-window" &&
+        result.method === "click"
+    ) {
+        try {
+            const [{ recordRelayedClick }, { withMeetingsClient }, { MeetingStore }] = await Promise.all([
+                import("@app/meetings/lib/relayed"),
+                import("@app/meetings/lib/service/client"),
+                import("@genesiscz/utils/meetings/record"),
+            ]);
+            const saved = await withMeetingsClient((meetings) =>
+                recordRelayedClick({
+                    id: request.id,
+                    requests: createRequestJournal(),
+                    store: new MeetingStore(),
+                    client: meetings,
+                })
+            );
+            if (saved?.skipped.length) {
+                logger.warn(
+                    { request: request.id, skipped: saved.skipped.length },
+                    "Some meeting answers changed before confirmation. Check their receipts with listen --confirm-relayed."
+                );
+            }
+        } catch (error) {
+            logger.warn(
+                { request: request.id, error },
+                "The window saved the confirmation. Recover it in Meetings with listen --confirm-relayed."
+            );
+        }
+    }
+    return result;
 }
 
 export function registerRequestCommand(program: Command): void {

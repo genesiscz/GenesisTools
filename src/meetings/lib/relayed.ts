@@ -784,11 +784,84 @@ function rowKey(row: RelayedRow): string {
     return relayedRowId(row.meeting.id, row.item, row.entry.token);
 }
 
+/** Reject an unrelated request that copied a row id but showed a different decision. */
+function showsCurrentRow(view: RequestView, row: RelayedRow, record: MeetingRecord): boolean {
+    const expected = requestRow(row, record);
+    const shown = view.request.rows?.find((item) => item.id === expected.id);
+    return (
+        view.request.buttons?.confirm === CONFIRM_AS_MINE &&
+        shown?.title === expected.title &&
+        shown?.quote === expected.quote &&
+        shown?.detail === expected.detail
+    );
+}
+
+/** Only an explicit tick in the dedicated window can trigger a write from the detached presenter.
+ * The Meetings service checks the saved request and replacement token again under its normal decision path. */
+export async function recordRelayedClick(options: {
+    id: string;
+    requests: Pick<RequestJournal, "get">;
+    store: MeetingStore;
+    client: Pick<MeetingsClient, "call">;
+}): Promise<RelayedResult | undefined> {
+    const { id, requests, store, client } = options;
+    const view = requests.get(id);
+    if (
+        view?.outcome.status !== "done" ||
+        view.outcome.method !== "click" ||
+        view.outcome.via !== "app-window" ||
+        !view.outcome.picked?.length
+    ) {
+        return;
+    }
+    const shown = view.request.rows ?? [];
+    const ids = shown.map((row) => row.id).sort();
+    const family = `relayed:${sha256Json(ids)}`;
+    if (
+        (view.id !== family && !(view.id.startsWith(`${family}:`) && /^\d+$/.test(view.id.slice(family.length + 1)))) ||
+        new Set(ids).size !== ids.length
+    ) {
+        return;
+    }
+    const picked = new Set(view.outcome.picked);
+    const groups = new Map<string, string[]>();
+    for (const row of shown) {
+        if (!picked.has(row.id)) {
+            continue;
+        }
+        const [meeting, item, token, ...rest] = row.id.split("/");
+        if (!meeting || !item || !token || rest.length || meeting.startsWith(".") || meeting === "last") {
+            return;
+        }
+        groups.set(meeting, [...(groups.get(meeting) ?? []), item]);
+    }
+    const selected = await selectRows({
+        groups: Array.from(groups, ([meeting, items]) => ({ meeting, items })),
+        store,
+        client,
+    });
+    const rows = selected.rows.filter(
+        (row) => picked.has(rowKey(row)) && showsCurrentRow(view, row, selected.records.get(row.meeting.id)!)
+    );
+    if (!rows.length) {
+        return;
+    }
+    return adoptTicked({
+        rows,
+        client,
+        request: view.request,
+        picked: view.outcome.picked,
+        skipped: selected.receipt.skipped,
+        stay: STAY,
+    });
+}
+
 /** Requests are indexed by the entire batch. A retry may name a different batch, so match the exact decision token too. */
 async function recoverRows(
     rows: RelayedRow[],
     requests: RelayedRequests,
     options: ConfirmationOptions,
+    records: Map<string, MeetingRecord>,
     receipt: RelayedResult
 ): Promise<RelayedRow[]> {
     const latest = new Map<string, RequestView>();
@@ -809,7 +882,15 @@ async function recoverRows(
     for (const row of rows) {
         const view = latest.get(rowKey(row));
         if (view?.outcome.status === "done") {
-            accepted.set(view, [...(accepted.get(view) ?? []), row]);
+            if (showsCurrentRow(view, row, records.get(row.meeting.id)!)) {
+                accepted.set(view, [...(accepted.get(view) ?? []), row]);
+            } else {
+                receipt.skipped.push({
+                    meeting: row.meeting.id,
+                    item: row.label,
+                    reason: "The window showed a different decision. Nothing was adopted.",
+                });
+            }
         } else if (view?.outcome.status === "declined" && !options.askAgain && !view.id.startsWith(family)) {
             receipt.left.push({ meeting: row.meeting.id, item: row.label });
         } else {
@@ -860,7 +941,7 @@ export async function confirmRelayed(options: ConfirmationOptions): Promise<Rela
     const requests =
         options.requests ??
         (await import("@genesiscz/utils/genesis-tools/areas/person/journal")).createRequestJournal();
-    const remaining = rows.length ? await recoverRows(rows, requests, options, receipt) : [];
+    const remaining = rows.length ? await recoverRows(rows, requests, options, records, receipt) : [];
     if (!remaining.length) {
         const notes = reasons();
         if (receipt.left.length) {
@@ -924,7 +1005,7 @@ async function askRows(
         instructions: stopped("info", [
             ...lead,
             "Ask the user to answer that window; each row has its quote and a Play button.",
-            `After the user answers, run the same command again; it records the ticked answers as the user's: ${rerun}`,
+            `The window records ticked answers. Check the receipt or recover an interrupted save with: ${rerun}`,
             `The answer so far: ${toolCommand("genesis-tools", "request", "show", id)}`,
             ...skippedLines,
         ]),
