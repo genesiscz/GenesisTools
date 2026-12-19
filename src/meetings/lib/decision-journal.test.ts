@@ -192,6 +192,48 @@ async function fixture(
     return { store, meeting, journal, ledger, item, events };
 }
 
+test("clearing seats and speaker mappings is explicit and one Undo restores all three without changing meeting tags", async () => {
+    const { setMeetingFields } = await import("./meeting-fields");
+    const fx = await fixture(
+        [],
+        {},
+        {
+            labels: ["weekly"],
+            seats: { room: ["Avery"], remote: [{ name: "Birch" }] },
+            speakers: {
+                labels: { Left: "Avery" },
+                assignments: [{ id: "a1", label: "Left", person: "Birch", fromSec: 1, toSec: 4, at: now }],
+            },
+        }
+    );
+    const read = () => new MeetingStore(fx.store.storage).read(fx.meeting.id)!;
+    const run = (change: Parameters<typeof setMeetingFields>[0]["change"]) =>
+        setMeetingFields({
+            record: read(),
+            store: fx.store,
+            actor: { kind: "cli" },
+            config: new MeetingsConfigStore(),
+            change: meetingFieldsChange(change),
+        });
+    await expect(run({ seats: { room: [], remote: [] }, unset: ["seats"] })).rejects.toThrow("both");
+    expect(read()).toEqual(fx.meeting);
+    const { decided } = await run({ unset: ["seats", "speaker-labels", "assignments"] });
+    expect(read().seats).toBeUndefined();
+    expect(read().speakers).toEqual({ labels: {} });
+    expect(read().labels).toEqual(["weekly"]);
+    const journal = new DecisionJournal({ store: new MeetingStore(fx.store.storage) });
+    expect(journal.read(fx.meeting.id).at(-1)?.action).toMatchObject({
+        kind: "set",
+        unset: ["seats", "speaker-labels", "assignments"],
+    });
+    await journal.revert({ meeting: fx.meeting.id, token: decided.entry!.token, actor: { kind: "cli" } });
+    expect(read().seats).toEqual(fx.meeting.seats);
+    expect(read().speakers).toEqual(fx.meeting.speakers);
+    await run({ unset: ["seats"] });
+    expect(read().seats).toBeUndefined();
+    expect(read().speakers).toEqual(fx.meeting.speakers);
+});
+
 test("a live subscriber receives one journal rejection after subscribing and stops at the round end", async () => {
     const { store, meeting, journal } = await fixture([question("i1")]);
     const path = join(store.folder(meeting.id), ANSWER_LOG_FILE);

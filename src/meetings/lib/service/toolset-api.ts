@@ -1,4 +1,5 @@
 import { meetingCommentSchema } from "@app/meetings/lib/comment-schema";
+import { unsetSpeakerFields } from "@app/meetings/lib/decision-actions";
 import { FINDING_KINDS, findingSchema } from "@app/meetings/lib/findings";
 import { lineDecisionSchema } from "@app/meetings/lib/from-decisions";
 import { matchDraftSchema } from "@app/meetings/lib/match-preview";
@@ -465,12 +466,13 @@ export const set = defineMethod({
             labels: z.array(z.string().min(1)).optional(),
             unlabel: z.array(z.string().min(1)).optional(),
             seats: meetingSeatsSchema.optional(),
+            unset: unsetSpeakerFields.optional(),
         })
         .strict(),
     result: z.unknown(),
     resultName: recordDoc,
     effect: "reversible",
-    doc: "Change the meeting's title, project, labels or seats. Room and remote seats accept names or half-open intervals {name, fromSec?, toSec?}. A new project or label joins the known ones. unlabel removes labels.",
+    doc: "Change the meeting's title, project, labels or seats. Room and remote seats accept names or half-open intervals {name, fromSec?, toSec?}. A new project or label joins the known ones. unlabel removes labels. unset accepts seats, speaker-labels or assignments. Undo restores those fields.",
 });
 
 export const person = z.object({ name: z.string().min(1), email: z.string().min(1).optional() });
