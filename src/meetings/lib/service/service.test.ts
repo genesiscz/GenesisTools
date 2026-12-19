@@ -5536,6 +5536,8 @@ describe("recoverable meeting finish", () => {
         const voices = readVoiceLibrary();
         const resolved = await finishMeeting(next, { store: reopen() });
         expect(resolved).toMatchObject({ status: "partial", committed: true });
+        expect(resolved.reasons.join(" ")).toContain("i2 at 00:00");
+        expect(resolved.reasons.join(" ")).toContain("notes");
         expect(readVoiceLibrary()).toEqual(voices);
         expect(
             reopen()

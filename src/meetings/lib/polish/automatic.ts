@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { isPersonActor, type MeetingItem, type MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { escapeTerminalControls, truncateText } from "@genesiscz/utils/string";
+import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { importanceOf } from "@genesiscz/utils/transcribe/importance";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { openQuestions, type QuestionItem } from "../questions";
@@ -283,6 +285,21 @@ function summaryClaims(passages: readonly AutomaticPassage[], speech: readonly A
         }));
 }
 
+/** Point to what the author withheld. A conditional promise is not a spelling error. */
+function uncertainSpeech(claims: AutomaticClaim[]) {
+    const uncertain = claims.flatMap((claim) => (claim.kind === "uncertainty" ? [claim] : []));
+    if (!uncertain.length) {
+        return [];
+    }
+    const examples = uncertain.slice(0, 3).map(({ citation, quote }) => {
+        const at = citation.startSec === null ? "" : ` at ${formatClock(citation.startSec)}`;
+        const excerpt = truncateText(escapeTerminalControls(quote.replace(/\s+/gu, " ").trim()), 72);
+        return `line ${citation.line}${at} “${excerpt}”`;
+    });
+    const suffix = uncertain.length > examples.length ? ` and ${uncertain.length - examples.length} more` : "";
+    return [`See Uncertainties for possible decisions or actions at ${examples.join(", ")}${suffix}.`];
+}
+
 function deriveDocument(input: AutomaticPolishInput) {
     const passages = transcriptPassages(input);
     const cited = passages.filter(({ citation }) => citation.sourceId.trim());
@@ -317,9 +334,7 @@ function deriveDocument(input: AutomaticPolishInput) {
         ...(passages.some(({ citation }) => citation.startSec === null)
             ? ["Some transcript lines have no recording time."]
             : []),
-        ...(speech.some(({ kind }) => kind === "uncertainty")
-            ? ["Some consequential wording is unresolved in the transcript."]
-            : []),
+        ...uncertainSpeech(speech),
         ...(consequentialQuestions ? ["Consequential questions remain open."] : []),
     ];
     return {
