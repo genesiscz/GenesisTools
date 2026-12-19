@@ -172,6 +172,11 @@ func argValue(_ flag: String) -> String? {
     return args[idx + 1]
 }
 
+// This worker has no app target or AX operations and needs no desktop permissions.
+if command == "live-choice" {
+    cmdLiveChoice()
+    exit(0)
+}
 if command == "cursor-feedback" {
     runCursorFeedbackCommand()
     exit(0)

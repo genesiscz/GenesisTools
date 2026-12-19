@@ -1,3 +1,4 @@
+import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { z } from "zod";
 import type { LiveBridge } from "./live-bridge";
@@ -13,6 +14,7 @@ import {
     type selector,
     stepSchema,
 } from "./live-contract";
+import { LiveDecision, type LiveDecisionAdapter } from "./live-decision";
 import { type ChoiceProvider, choiceId, selectedIds, streamChoices } from "./live-provider";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
 
@@ -99,6 +101,7 @@ function holds(state: ComputerState, expected: Condition) {
 export class LiveSession {
     private readonly lifetime = new AbortController();
     private busy = false;
+    private readonly decision: LiveDecision;
     private windowId?: number;
     private pid?: number;
     private disposed = false;
@@ -118,8 +121,15 @@ export class LiveSession {
         private readonly computer: ComputerUse,
         private readonly bridge: LiveBridge,
         private readonly release: () => void,
-        private readonly provider: ChoiceProvider = streamChoices
+        private readonly evaluate: Evaluator,
+        private readonly provider: ChoiceProvider = streamChoices,
+        apple?: () => LiveDecisionAdapter
     ) {
+        this.decision = new LiveDecision(options.planner ?? (options.jev ? { kind: "jev" } : { kind: "apple" }), {
+            evaluate,
+            chat: provider,
+            apple,
+        });
         this.windowId = options.window_id;
     }
 
@@ -343,8 +353,16 @@ export class LiveSession {
         signal?: AbortSignal,
         learning = false
     ) {
-        if (!this.options.jev && plan.some((step) => step.op === "click" && step.fallback)) {
-            throw new Error("Enable jev:true to authorize semantic target fallback");
+        for (const step of plan) {
+            if (step.op !== "click" || !step.fallback) {
+                continue;
+            }
+            if (!this.options.jev && !this.options.planner) {
+                throw new Error("Select a planner or enable jev:true to authorize semantic target fallback");
+            }
+            if (step.fallback.provider && !this.options.jev) {
+                throw new Error("A per-step provider is only for legacy jev:true. Select the session planner instead.");
+            }
         }
         this.checkVision(
             plan.flatMap((step) => (step.op === "click_ocr" ? [step.expect, { ocr: step.text }] : [step.expect]))
@@ -386,28 +404,56 @@ export class LiveSession {
                         let resolvedTarget = step.target;
                         let row = unique(state, step.target);
                         if (!row && step.op === "click" && step.fallback) {
-                            const fallback = step.fallback;
-                            const allowed = fallback.allowed
-                                .map((target) => unique(state, target))
-                                .filter((candidate) => candidate?.enabled);
-                            if (allowed.length) {
+                            const { allowed, intent, provider } = step.fallback;
+                            const candidates = allowed.flatMap((target) => {
+                                const element = unique(state, target);
+                                if (!element?.enabled || !element.actions.some((a) => a.raw === "AXPress")) {
+                                    return [];
+                                }
+                                return [
+                                    {
+                                        target,
+                                        element,
+                                        description: [element.role, target.label, target.identifier]
+                                            .filter(Boolean)
+                                            .join(" ")
+                                            .slice(0, 500),
+                                    },
+                                ];
+                            });
+                            if (new Set(candidates.map((c) => c.element.ref)).size !== candidates.length) {
+                                throw new Error("Duplicate live fallback candidates");
+                            }
+                            if (candidates.length) {
                                 budget.take("request");
-                                const decision = await this.computer.resolve_target({
-                                    app: this.options.app,
-                                    revision: state.revision,
-                                    chooser: "jev",
-                                    intent: fallback.intent,
-                                    provider: fallback.provider,
-                                    timeout_ms: budget.remaining(),
+                                const adapter = provider
+                                    ? new LiveDecision(
+                                          { kind: "jev", provider },
+                                          { evaluate: this.evaluate, chat: this.provider }
+                                      )
+                                    : this.decision;
+                                const index = await adapter.choose({
+                                    goal: intent,
+                                    descriptions: candidates.map((c) => c.description),
+                                    timeoutMs: budget.remaining(),
                                     signal: budget.signal,
                                 });
-                                row = allowed.find((candidate) => candidate?.ref === decision.ref);
-                                if (row) {
-                                    resolvedTarget =
-                                        fallback.allowed.find(
-                                            (candidate) => unique(state, candidate)?.ref === row?.ref
-                                        ) ?? step.target;
+                                const chosen = candidates[index];
+                                // Inference may outlive the observation. Bind by the original selector
+                                // and reject a changed control before submitting a fresh native ref.
+                                state = await this.read(budget, false);
+                                const current = unique(state, chosen.target);
+                                if (
+                                    !current?.enabled ||
+                                    current.role !== chosen.element.role ||
+                                    current.label !== chosen.element.label ||
+                                    current.identifier !== chosen.element.identifier ||
+                                    !current.actions.some((a) => a.raw === "AXPress")
+                                ) {
+                                    throw new Error("Chosen control changed during prediction");
                                 }
+                                resolvedTarget = chosen.target;
+                                row = current;
                             }
                         }
                         if (!row?.enabled) {
@@ -453,6 +499,7 @@ export class LiveSession {
 
     close() {
         this.lifetime.abort();
+        this.decision.close();
         this.bridge.close();
         if (!this.busy) {
             this.dispose();

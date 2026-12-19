@@ -1,10 +1,19 @@
+import { evaluationProviderSchema } from "@genesiscz/utils/ai/evaluation/types";
 import { z } from "zod";
 
 export const appSchema = z.string().trim().min(1).max(300);
+export const plannerSchema = z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("apple") }).strict(),
+    z.object({ kind: z.literal("jev"), provider: evaluationProviderSchema.optional() }).strict(),
+    z.object({ kind: z.literal("chat"), model: z.string().trim().min(1).max(300) }).strict(),
+]);
+export type Planner = z.infer<typeof plannerSchema>;
+
 export const liveOptions = z
     .object({
         app: appSchema,
         jev: z.boolean().default(false),
+        planner: plannerSchema.optional(),
         window_index: z.number().int().nonnegative().optional(),
         frame_rate: z.number().int().min(1).max(30).optional(),
         perception: z.literal("ocr").optional(),
@@ -12,6 +21,7 @@ export const liveOptions = z
         timeout_ms: z.number().int().min(1).max(120000).default(10000),
     })
     .strict()
+    .refine((o) => !o.jev || !o.planner, "Choose either planner or the legacy jev flag")
     .refine((o) => o.window_index === undefined || o.window_id === undefined, "Choose one window selector");
 
 export const name = z.string().min(1).max(500);
@@ -52,7 +62,7 @@ export const stepSchema = z.discriminatedUnion("op", [
                 .object({
                     intent: z.string().trim().min(1).max(4000),
                     allowed: z.array(selector).min(1).max(32),
-                    provider: z.enum(["vercel", "typesafe"]).optional(),
+                    provider: evaluationProviderSchema.optional(),
                 })
                 .strict()
                 .optional(),
