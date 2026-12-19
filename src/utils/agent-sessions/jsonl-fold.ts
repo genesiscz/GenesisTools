@@ -30,6 +30,8 @@ interface StoredFold<S> {
     issues: string[];
     /** Non-empty lines up to `consumed`; absent in a store written before `maxRecords` existed. */
     records?: number;
+    /** The reader's `parserVersion` that folded `state`; absent in a store written before it was kept. */
+    parserVersion?: string;
     state: S;
 }
 
@@ -105,6 +107,7 @@ function validFold<S>(value: unknown, validState: (state: unknown) => state is S
         Array.isArray(value.issues) &&
         value.issues.every((issue: unknown) => typeof issue === "string") &&
         (!("records" in value) || (typeof value.records === "number" && Number.isSafeInteger(value.records))) &&
+        (!("parserVersion" in value) || typeof value.parserVersion === "string") &&
         "state" in value &&
         validState(value.state)
     );
@@ -121,7 +124,8 @@ function storedAlready<S>(stored: unknown, fold: StoredFold<S>, validState: (sta
         stored.ino === fold.ino &&
         stored.consumed === fold.consumed &&
         stored.mark === fold.mark &&
-        stored.records === fold.records
+        stored.records === fold.records &&
+        stored.parserVersion === fold.parserVersion
     );
 }
 
@@ -143,6 +147,12 @@ export interface FoldJsonlOptions<S> {
     path: string;
     /** The JSON file that keeps every file's fold for this kind of read (one per reader). */
     storePath: string;
+    /**
+     * The reader's `parserVersion`. A fold kept under another one, or under none, is folded from the start again: its
+     * state came from other code, and a file that never changes again would keep it for good (a session title read
+     * under an older prompt filter, 2026-12-17).
+     */
+    parserVersion: string;
     initial: () => S;
     /** The persisted state is untrusted JSON; reject a malformed state before copying or applying to it. */
     validState: (state: unknown) => state is S;
@@ -201,6 +211,7 @@ export function foldJsonlResumable<S>(options: FoldJsonlOptions<S>): S | null {
         const kept = candidates.find(
             (candidate): candidate is StoredFold<S> =>
                 validFold(candidate, options.validState) &&
+                candidate.parserVersion === options.parserVersion &&
                 candidate.ino === ino &&
                 candidate.consumed <= size &&
                 (options.maxRecords === undefined || candidate.records !== undefined)
@@ -210,7 +221,16 @@ export function foldJsonlResumable<S>(options: FoldJsonlOptions<S>): S | null {
         const fold: StoredFold<S> =
             usable && kept
                 ? { ...kept, records: kept.records ?? 0, issues: [...kept.issues], state: options.copy(kept.state) }
-                : { ino, consumed: 0, line: 0, mark: "", issues: [], records: 0, state: options.initial() };
+                : {
+                      ino,
+                      consumed: 0,
+                      line: 0,
+                      mark: "",
+                      issues: [],
+                      records: 0,
+                      parserVersion: options.parserVersion,
+                      state: options.initial(),
+                  };
         if (!usable) {
             prefix = readPrefixMark(fd, 0);
         }
@@ -338,7 +358,10 @@ function foldCompressed<S>(options: FoldJsonlOptions<S>): S | null {
     const memory = memoryKey(options.storePath, options.path);
     const kept = [memoryFolds.get(memory), store.files[options.path]].find(
         (candidate): candidate is StoredFold<S> =>
-            validFold(candidate, options.validState) && candidate.ino === status.ino && candidate.mark === mark
+            validFold(candidate, options.validState) &&
+            candidate.parserVersion === options.parserVersion &&
+            candidate.ino === status.ino &&
+            candidate.mark === mark
     );
 
     if (kept) {
@@ -355,6 +378,7 @@ function foldCompressed<S>(options: FoldJsonlOptions<S>): S | null {
         line: 0,
         mark,
         issues: [],
+        parserVersion: options.parserVersion,
         state: options.initial(),
     };
 

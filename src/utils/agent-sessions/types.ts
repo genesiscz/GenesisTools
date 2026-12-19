@@ -486,6 +486,14 @@ export interface RowAnchorIds {
  */
 export type RowAnchorWalk = (row: Record<string, unknown>, gapBefore: boolean) => RowAnchorIds;
 
+/** `NativeSessionReader.lastPrompt`: the newest prompt a person typed, and the time of the newest record. */
+export interface LastPromptRead {
+    /** One line, at most `LAST_PROMPT_MAX_CHARS` characters; null when the bounded tail holds no typed prompt. */
+    prompt: string | null;
+    /** Epoch ms of the newest record of the session's own chain; null when its rows carry no time or none was read. */
+    lastActivityAt: number | null;
+}
+
 export interface ContinuedInOptions {
     /** How many bytes of the end of the source to read; the pointer is its last row. Default 64 KB. */
     maxBytes?: number;
@@ -553,6 +561,17 @@ export interface NativeSessionReader<Kind extends string = AgentKind> {
      * same function is each harness's `HookFacts.currentModel`, so a hook reads it without loading a reader.
      */
     currentModel(transcriptPath: string): string | null;
+    /**
+     * What the user last typed in a session, and when the newest record of its own chain was written, from a bounded
+     * tail of its transcript (`readers/session-prompt.ts`: 64 KiB, doubled up to 1 MiB while an answer is missing; a
+     * cap that hides one is logged). Only the user's own words count: a tool result, a harness notice, injected context
+     * (AGENTS.md, the environment, a skill list) and a compaction summary are skipped, since nobody typed them. The
+     * prompt is cleaned to one line and cut to `LAST_PROMPT_MAX_CHARS`. Claude reads its `user` rows, Codex its
+     * `UserMessage` and `user_message` events, Grok its `user` rows that carry no `synthetic_reason`. Grok's rows
+     * carry no time, so its `lastActivityAt` is null and a caller falls back to the file time. `tools <agent> who`
+     * asks here and never parses a transcript itself.
+     */
+    lastPrompt(transcriptPath: string): LastPromptRead;
     /**
      * The tool calls a transcript gained since `fromOffset`, each with its tool, input, folder and time, and the
      * offset the next read starts at. Synchronous and bounded (a read that starts far behind takes only the newest
@@ -674,6 +693,7 @@ export type HistoryOperations<Kind extends AgentKind> = Pick<
     | "readForward"
     | "continuedIn"
     | "currentModel"
+    | "lastPrompt"
     | "readToolCalls"
     | "scanInsights"
     | "rowAnchors"

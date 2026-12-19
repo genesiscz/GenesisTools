@@ -1,5 +1,8 @@
 import { isBareSlashCommandText } from "@genesiscz/utils/ai/transcripts/clean-text";
-import { HARNESS_DELIVERY_PREFIXES } from "@genesiscz/utils/ai/transcripts/prompt-parts";
+import { isHarnessDeliveryText, withoutDelegationLabel } from "@genesiscz/utils/ai/transcripts/prompt-parts";
+
+// It lives beside the prefix list, so `ownPromptText` there reads the same rule; callers keep this import.
+export { isHarnessDeliveryText } from "@genesiscz/utils/ai/transcripts/prompt-parts";
 
 /**
  * Codex and Grok wrap machine-generated context in a leading tag and send it as a user-role
@@ -20,7 +23,6 @@ const WRAPPER_PREFIXES = [
     "<local-command-caveat>",
     "<system-reminder>",
     "## Context Usage",
-    ...HARNESS_DELIVERY_PREFIXES,
 ] as const;
 
 // A slash command WITH arguments is kept: `/rename board-polish` is the user's own text, and the
@@ -53,18 +55,23 @@ export function cleanSessionTitle(raw: string | null | undefined): string | null
     return text || null;
 }
 
-/** A user-role turn the harness delivered (a peer's message, a task result, an Esc marker), not a prompt. */
-export function isHarnessDeliveryText(text: string): boolean {
-    const trimmed = text.trimStart();
-    return HARNESS_DELIVERY_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
-}
-
 export function isWrapperUserText(text: string): boolean {
     const trimmed = text.trimStart();
 
-    if (WRAPPER_PREFIXES.some((prefix) => trimmed.startsWith(prefix))) {
+    // A harness delivery (a peer's message, a task result, a T3 Code notice) is no prompt either.
+    if (WRAPPER_PREFIXES.some((prefix) => trimmed.startsWith(prefix)) || isHarnessDeliveryText(trimmed)) {
         return true;
     }
 
     return isBareSlashCommandText(trimmed);
+}
+
+/**
+ * A user-role text as the session's own words, for the first prompt (the title of a session nobody named) and the
+ * search text every reader collects: null for a wrapper ({@link isWrapperUserText}), else the text without the label
+ * in front of a task delegated through T3 (`withoutDelegationLabel`), which is the session's own assignment.
+ */
+export function ownSessionText(text: string): string | null {
+    const own = withoutDelegationLabel(text);
+    return own.trim() && !isWrapperUserText(own) ? own : null;
 }

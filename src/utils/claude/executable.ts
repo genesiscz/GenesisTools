@@ -88,7 +88,7 @@ function isExecutable(path: string): boolean {
 }
 
 /**
- * Runs `<path> --version` and expects exit 0 (the banner varies: a patched build prints "Claude Mod"). cmux puts its own `claude` wrapper on PATH in every
+ * Runs `<path> --version` and expects exit 0 (the banner varies: a patched build prints "Claude Code++", an older one "Claude Mod"). cmux puts its own `claude` wrapper on PATH in every
  * cmux terminal; without a real Claude Code that wrapper prints "Error: claude not found in PATH" and exits 127, so
  * `tools update` ran every plugin step against it (2026-11-30, a Mac with no Claude Code). Detached, so the
  * probe leads its own process group and a wrapper's child ends with it.

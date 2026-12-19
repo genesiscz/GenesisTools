@@ -27,9 +27,17 @@ import {
 } from "./claude-fork";
 import { canonicalClaudeTranscript } from "./claude-locate";
 import { claudeSessionHolders, isClaudeLaunchProcess } from "./claude-peer";
+import { claudeLastPromptIn } from "./claude-prompt";
 import { claudeResumeModel } from "./claude-tail-usage";
 import { appendClaudeTitle, lastClaudeAiTitleIn, lastClaudeTitleIn } from "./claude-title";
+import { CLAUDE_LAST_PROMPT, writeTranscript } from "./fixtures/last-prompt";
 import { SESSION_MODEL_FIRST_TAIL_BYTES, SESSION_MODEL_TAIL_BYTES } from "./session-model";
+import {
+    cleanTypedPrompt,
+    LAST_PROMPT_FIRST_TAIL_BYTES,
+    LAST_PROMPT_MAX_CHARS,
+    LAST_PROMPT_MAX_TAIL_BYTES,
+} from "./session-prompt";
 
 const MAIN_ID = "11111111-2222-4333-8444-555555555555";
 
@@ -1254,4 +1262,116 @@ test("a resume keeps the last real turn's model, with [1m] when that turn read m
     expect(claudeResumeModel(transcript("long-result.jsonl", [turn("claude-opus-5-5", 40_000), toolResult]))).toBe(
         "claude-opus-5-5"
     );
+});
+
+test("lastPrompt is the newest prompt a person typed, on one line, and the clock is the newest row of the session's own chain", () => {
+    const { rows, prompt, lastActivityAt, before } = CLAUDE_LAST_PROMPT;
+    expect(claudeHistoryReader.lastPrompt(writeTranscript(rows, `${MAIN_ID}.jsonl`))).toEqual({
+        prompt,
+        lastActivityAt,
+    });
+    expect(claudeHistoryReader.lastPrompt(writeTranscript(rows.slice(0, before.rows), `${MAIN_ID}.jsonl`))).toEqual({
+        prompt: before.prompt,
+        lastActivityAt: before.lastActivityAt,
+    });
+    // A sub-agent's own transcript holds only side-chain rows: there they are the prompt and the clock.
+    const agentRows = [
+        {
+            type: "user",
+            isSidechain: true,
+            timestamp: "2026-12-15T11:00:00.000Z",
+            message: { content: "scan the repo" },
+        },
+        { type: "assistant", isSidechain: true, timestamp: "2026-12-15T11:00:09.000Z", message: { content: [] } },
+    ];
+    expect(claudeHistoryReader.lastPrompt(writeTranscript(agentRows, "agent-a1.jsonl"))).toEqual({
+        prompt: "scan the repo",
+        lastActivityAt: Date.parse("2026-12-15T11:00:09.000Z"),
+    });
+    const missing = join(mkdtempSync(join(tmpdir(), "gt-last-prompt-missing-")), "missing.jsonl");
+    expect(claudeHistoryReader.lastPrompt(missing)).toEqual({ prompt: null, lastActivityAt: null });
+});
+
+test("a task delegated through T3 is the session's first prompt without T3's label", async () => {
+    const { path, source } = fixture();
+    writeFileSync(path, jsonl(...CLAUDE_LAST_PROMPT.rows));
+    expect((await readClaudeMetadata(source)).metadata?.firstPrompt).toBe(CLAUDE_LAST_PROMPT.firstPrompt);
+});
+
+test("claudeLastPromptIn walks back past tool results, meta rows, wrapper-only prompts and broken lines", () => {
+    const line = (row: Record<string, unknown>) => SafeJSON.stringify(row);
+    const user = (minute: string, content: unknown, extra: Record<string, unknown> = {}) =>
+        line({ type: "user", timestamp: `2026-08-26T09:${minute}:00.000Z`, message: { content }, ...extra });
+
+    expect(
+        claudeLastPromptIn([
+            user("00", "the real one"),
+            user("01", "meta", { isMeta: true }),
+            user("02", "<system-reminder>x</system-reminder>"),
+            user("03", [{ type: "tool_result", tool_use_id: "t1", content: "no output" }]),
+            "{not json",
+        ])
+    ).toEqual({ prompt: "the real one", lastActivityAt: Date.parse("2026-08-26T09:03:00.000Z") });
+    // Text blocks count even when a tool result rides along.
+    expect(
+        claudeLastPromptIn([
+            user("04", [
+                { type: "tool_result", tool_use_id: "t2", content: "stdout noise" },
+                { type: "text", text: "now explain it" },
+            ]),
+        ]).prompt
+    ).toBe("now explain it");
+    expect(claudeLastPromptIn([line({ type: "file-history-snapshot" })])).toEqual({
+        prompt: null,
+        lastActivityAt: null,
+    });
+});
+
+test("cleanTypedPrompt drops the harness blocks around a prompt and keeps it on one line", () => {
+    expect(cleanTypedPrompt("<system-reminder>noise\nmore</system-reminder>fix the bug")).toBe("fix the bug");
+    expect(cleanTypedPrompt("<task-notification>agent done</task-notification>ok next")).toBe("ok next");
+    expect(cleanTypedPrompt("<command-name>/rename</command-name>rename it")).toBe("rename it");
+    expect(cleanTypedPrompt("line one\n\n  line two")).toBe("line one line two");
+    expect(cleanTypedPrompt("<system-reminder>only noise</system-reminder>")).toBe("");
+});
+
+test(`lastPrompt cuts a prompt to ${LAST_PROMPT_MAX_CHARS} characters`, () => {
+    const long = writeTranscript([
+        { type: "user", timestamp: "2026-12-15T09:00:00.000Z", message: { content: "a".repeat(5_000) } },
+    ]);
+    expect(claudeHistoryReader.lastPrompt(long).prompt).toBe(`${"a".repeat(LAST_PROMPT_MAX_CHARS - 3)}...`);
+});
+
+test("lastPrompt reads a longer tail while the prompt is missing, and logs the cap when 1 MiB holds none", () => {
+    const prompt = { type: "user", timestamp: "2026-12-15T09:00:00.000Z", message: { content: "explain the drain" } };
+    const result = (bytes: number, minute: number) => ({
+        type: "user",
+        timestamp: `2026-12-15T09:${String(minute).padStart(2, "0")}:00.000Z`,
+        message: { content: [{ type: "tool_result", tool_use_id: `t${minute}`, content: "r".repeat(bytes) }] },
+    });
+    const deep = writeTranscript([prompt, result(3 * LAST_PROMPT_FIRST_TAIL_BYTES, 10)]);
+    expect(claudeHistoryReader.lastPrompt(deep)).toEqual({
+        prompt: "explain the drain",
+        lastActivityAt: Date.parse("2026-12-15T09:10:00.000Z"),
+    });
+
+    const debug = spyOn(logger, "debug");
+
+    try {
+        const rows = Math.ceil(LAST_PROMPT_MAX_TAIL_BYTES / (100 * 1024)) + 2;
+        const buried = writeTranscript([
+            prompt,
+            ...Array.from({ length: rows }, (_, index) => result(100 * 1024, 10 + index)),
+        ]);
+        expect(claudeHistoryReader.lastPrompt(buried)).toEqual({
+            prompt: null,
+            lastActivityAt: Date.parse(`2026-12-15T09:${String(10 + rows - 1).padStart(2, "0")}:00.000Z`),
+        });
+        expect(debug).toHaveBeenCalledWith(
+            expect.objectContaining({ path: buried, cap: LAST_PROMPT_MAX_TAIL_BYTES, missing: "prompt" }),
+            "[last-prompt] tail cap reached; the older rows were not read"
+        );
+    } finally {
+        debug.mockRestore();
+    }
 });

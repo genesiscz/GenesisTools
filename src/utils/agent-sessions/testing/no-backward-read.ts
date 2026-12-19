@@ -6,6 +6,7 @@ import type {
     HistoryRecordRead,
     HistorySourceRecord,
     HistoryStatisticsRead,
+    LastPromptRead,
     RowAnchorWalk,
     SpawnLink,
     ToolCallsRead,
@@ -25,6 +26,11 @@ export async function noContinuedIn(): Promise<string | undefined> {
 /** `currentModel` for a test reader whose sessions never name a model. */
 export function noCurrentModel(): string | null {
     return null;
+}
+
+/** `lastPrompt` for a test reader whose sessions hold no typed prompt and no timed record. */
+export function noLastPrompt(): LastPromptRead {
+    return { prompt: null, lastActivityAt: null };
 }
 
 /** `classifyPath` for a test reader that no file watcher asks. */
