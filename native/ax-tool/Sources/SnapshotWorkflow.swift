@@ -276,9 +276,19 @@ private func workflowLaunch(_ pid: pid_t) -> Double {
     }
 }
 
-private func workflowWindows(_ pid: pid_t) -> [[CFString: Any]] {
+private func workflowWindows(_ pid: pid_t, matching id: CGWindowID? = nil) -> [[CFString: Any]] {
     guard CGPreflightScreenCaptureAccess() else {
         workflowPermissionFailure(.screenRecording)
+    }
+    // Asking for all windows repeatedly is expensive on a busy desktop. An ID query
+    // also returns hidden windows, so explicitly require the onscreen bit and owner.
+    if let id {
+        let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow, .excludeDesktopElements], id)
+            as? [[CFString: Any]] ?? []
+        return rows.filter {
+            ($0[kCGWindowNumber] as? CGWindowID) == id && ($0[kCGWindowOwnerPID] as? pid_t) == pid
+                && ($0[kCGWindowIsOnscreen] as? Bool) == true
+        }
     }
     return (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
         as? [[CFString: Any]] ?? []).filter { ($0[kCGWindowOwnerPID] as? Int32) == pid }
@@ -363,7 +373,7 @@ private func observedWindow(_ ax: AXUIElement, pid: pid_t) throws -> ObservedWin
             + (sessionScreenLocked() ? " (the screen is locked, CGSSessionScreenIsLocked, and macOS reports no window geometry until it unlocks)" : ""))
     }
     let nativeID = nativeAXWindowID(ax)
-    let matches = workflowWindows(pid).filter { info in
+    let matches = workflowWindows(pid, matching: nativeID).filter { info in
         guard let expectedID = info[kCGWindowNumber] as? CGWindowID else { return false }
         guard let raw = info[kCGWindowBounds] as? NSDictionary,
               let bounds = CGRect(dictionaryRepresentation: raw) else {
@@ -376,9 +386,11 @@ private func observedWindow(_ ax: AXUIElement, pid: pid_t) throws -> ObservedWin
         throw ObservedTreeError("selected AX window has \(matches.count) matching on-screen CG windows; refusing an ambiguous or offscreen screenshot")
     }
     // Matching a frame is safe only when exactly one AX window owns it too.
-    let sameFrame = axWindows(AXUIElementCreateApplication(pid)).filter { workflowSameFrame(axFrame($0), frame) }
-    guard nativeID != nil || sameFrame.count == 1 else {
-        throw ObservedTreeError("multiple AX windows share the selected frame; cannot prove screenshot ownership")
+    if nativeID == nil {
+        let sameFrame = axWindows(AXUIElementCreateApplication(pid)).filter { workflowSameFrame(axFrame($0), frame) }
+        guard sameFrame.count == 1 else {
+            throw ObservedTreeError("multiple AX windows share the selected frame; cannot prove screenshot ownership")
+        }
     }
     return ObservedWindow(ax: ax, id: id, bounds: frame)
 }
@@ -796,13 +808,18 @@ private func workflowPermissionFailure(_ grant: PermissionGrant) -> Never {
 }
 
 private func workflowWindowByID(_ id: Int, pid: pid_t) -> ObservedWindow {
-    let cgWindows = workflowWindows(pid).filter { ($0[kCGWindowNumber] as? Int) == id }
+    guard let windowID = CGWindowID(exactly: id), windowID > 0 else {
+        workflowFailure("invalid window ID", category: .scopeChanged)
+    }
+    let cgWindows = workflowWindows(pid, matching: windowID)
     guard cgWindows.count == 1, let bounds = cgWindows[0][kCGWindowBounds] as? NSDictionary,
           let frame = CGRect(dictionaryRepresentation: bounds) else {
         workflowFailure("selected window is closed or offscreen; run see again", category: .scopeChanged)
     }
     let matches = axWindows(AXUIElementCreateApplication(pid)).filter {
-        return matchesNativeWindowIdentity(reportedID: nativeAXWindowID($0), expectedID: CGWindowID(id),
+        let reported = nativeAXWindowID($0)
+        if let reported, reported != windowID { return false }
+        return matchesNativeWindowIdentity(reportedID: reported, expectedID: windowID,
             frameMatches: workflowSameFrame(axFrame($0), frame))
     }
     guard matches.count == 1 else {
@@ -1185,6 +1202,7 @@ func cmdAct(appName _: String) {
     workflowPermissions()
     let pid = resolveApp(appName)
     let launch = workflowLaunch(pid)
+    let observationStart = liveNotifications?.revision
     let token: SnapshotToken
     var elementIndex: Int
     var window: ObservedWindow
@@ -1446,8 +1464,19 @@ func cmdAct(appName _: String) {
             } else {
                 ActionCursor.emit(action, point: center, background: frontmostPid() != pid)
             }
-            // Presentation can span a cold helper launch or glide. Revalidate after that wait.
-            try validateAfterFeedback()
+            // A live AX press or set with feedback off has just resolved the target against
+            // a fresh tree. Only reuse that check across an uninterrupted dispatch. Keep
+            // the second walk after any wait, preparation, UI signal or change of window.
+            if let observationStart, !ActionCursor.enabled, !prepared, !opensMenu,
+               action == "press" || action == "set", nativeAXWindowID(window.ax) == window.id,
+               observationStart == liveNotifications?.revision {
+                try inputGate.check()
+                guard try observedLaunch(pid) == launch, (axAttribute(element, "AXEnabled") as? Bool) != false else {
+                    throw SnapshotError.refusal(.staleObservation, "live target changed before dispatch")
+                }
+            } else {
+                try validateAfterFeedback()
+            }
         } else {
             ActionCursor.emit(action, point: nil, background: frontmostPid() != pid)
         }

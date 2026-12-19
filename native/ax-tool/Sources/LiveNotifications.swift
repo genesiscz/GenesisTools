@@ -40,6 +40,12 @@ final class LiveNotifications: @unchecked Sendable {
         }
     }
 
+    var revision: Int {
+        condition.lock()
+        defer { condition.unlock() }
+        return sequence
+    }
+
     func signal() {
         condition.lock()
         sequence += 1

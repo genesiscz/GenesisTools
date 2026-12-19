@@ -133,6 +133,10 @@ final class SnapshotSupportTests: XCTestCase {
         XCTAssertEqual(snapshotWindowPoint(CGPoint(x: -115, y: -279), in: bounds), CGPoint(x: 85, y: 121))
     }
 
+    func testDigestKeepsTheWireEncodingOfAnEmptyTree() throws {
+        XCTAssertEqual(try snapshotDigest([]), "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945")
+    }
+
     func testAChangedControlValueInvalidatesTheObservation() throws {
         let before: [[String: Any]] = [["index": 1, "AXValue": "seed"]]
         let after: [[String: Any]] = [["index": 1, "AXValue": "changed"]]
