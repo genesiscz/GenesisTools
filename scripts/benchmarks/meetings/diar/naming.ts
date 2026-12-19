@@ -7,6 +7,7 @@
  *   bun scripts/benchmarks/meetings/diar/naming.ts score --corpus own [--groups <a,b>] [--library cold|as-is]
  *       [--prints same-track|any-seat] [--cohort library|library+ami]
  *   bun scripts/benchmarks/meetings/diar/naming.ts tune [--groups <a,b>]
+ *   bun scripts/benchmarks/meetings/diar/naming.ts tune-strangers [--groups <a,b>]
  *
  * AMI: the four people of a series return in its meetings a to d. The prints of each person come from the reference
  * turns of one meeting, and the groups of each other meeting of the series are named. A group source is `reference`
@@ -37,6 +38,7 @@ import {
     nameGroupsWith,
     poolVoice,
 } from "../../../../src/meetings/lib/engine/identity/GroupNaming";
+import type { LineLabel } from "../../../../src/meetings/lib/speaker-labels/types";
 import { nameByVoice, type VoiceLine } from "../../../../src/meetings/lib/voice-names";
 import { SEVERAL, SOMEONE_ELSE } from "./ledger";
 import { parseRttm } from "./rttm";
@@ -92,7 +94,13 @@ interface VoicedLine extends Line {
 interface Shown extends Span {
     readonly person?: string;
     readonly kind: "named" | "guess" | "unknown";
+    /** Today's label that the product shows for review and never applies (review-only, or a guess by exclusion). */
+    readonly review?: boolean;
 }
+
+/** The names as the product applies them: a review-only label of today's naming counts as a guess. */
+const asApplied = (shown: readonly Shown[]): Shown[] =>
+    shown.map((line) => (line.review && line.kind === "named" ? { ...line, kind: "guess" } : line));
 
 function readJson<T>(path: string): T {
     return SafeJSON.parse(readFileSync(path, "utf8")) as T;
@@ -458,13 +466,9 @@ interface Trial {
     readonly withoutPrints?: string;
 }
 
-/** Today's naming: each line alone against the saved prints, with the gates of the shipped configuration. */
-function nameToday(
-    trial: Pick<Trial, "lines" | "candidates" | "audio" | "id">,
-    store: VoiceStore,
-    extra = {}
-): Shown[] {
-    const lines = trial.lines.flatMap((line): VoiceLine[] =>
+/** A line of the room microphone as the engine sees it; with `grouped`, it carries its voice group. */
+function voiceLinesOf(lines: readonly VoicedLine[], audio: string, model: string, grouped = false): VoiceLine[] {
+    return lines.flatMap((line): VoiceLine[] =>
         line.vector
             ? [
                   {
@@ -473,12 +477,13 @@ function nameToday(
                       track: "source-mic",
                       fromSec: line.start,
                       toSec: line.end,
+                      ...(grouped && line.group ? { group: line.group } : {}),
                       channels: [
                           {
                               quality: "ready",
-                              model: store.model,
+                              model,
                               embedding: line.vector,
-                              source: { audioPath: trial.audio, size: 0, mtimeMs: 0 },
+                              source: { audioPath: audio, size: 0, mtimeMs: 0 },
                               channel: 0,
                               fromSec: line.start,
                               toSec: line.end,
@@ -489,23 +494,73 @@ function nameToday(
               ]
             : []
     );
+}
+
+const attendedAt = (people: readonly string[]) =>
+    people.map((person) => ({ person, seat: "mic" as const, fromSec: 0, toSec: Number.MAX_SAFE_INTEGER }));
+
+/**
+ * What a line shows. P6 counted every label with a person as a name; `review` marks the ones the product only shows
+ * (`asApplied` counts them as guesses). A label of group naming that is a guess is a guess.
+ */
+function shownOf(lines: readonly VoicedLine[], labels: readonly LineLabel[]): Shown[] {
+    const byIndex = new Map(labels.map((label) => [label.index, label]));
+    return lines.map((line): Shown => {
+        const label = byIndex.get(line.index);
+        const person = label?.person;
+        const review = label?.reviewOnly === true || label?.reason === "exclusion";
+        return { start: line.start, end: line.end, person, kind: person ? "named" : "unknown", review };
+    });
+}
+
+/** Today's naming: each line alone against the saved prints, with the gates of the shipped configuration. */
+function nameToday(
+    trial: Pick<Trial, "lines" | "candidates" | "audio" | "id">,
+    store: VoiceStore,
+    extra = {}
+): Shown[] {
     const labels = nameByVoice({
         ...voiceSettings,
         store,
-        lines,
-        attended: trial.candidates.map(({ person }) => ({
-            person,
-            seat: "mic" as const,
-            fromSec: 0,
-            toSec: Number.MAX_SAFE_INTEGER,
-        })),
+        lines: voiceLinesOf(trial.lines, trial.audio, store.model),
+        attended: attendedAt(trial.candidates.map(({ person }) => person)),
         ...extra,
     });
-    const byIndex = new Map(labels.map((label) => [label.index, label]));
-    return trial.lines.map((line): Shown => {
-        const person = byIndex.get(line.index)?.person;
-        return { start: line.start, end: line.end, person, kind: person ? "named" : "unknown" };
+    return shownOf(trial.lines, labels);
+}
+
+/**
+ * The engine path for one room: `nameByVoice` with group naming. The ledger lines and the hypothesis lines that overlap
+ * none of them are the meeting's lines, so each group pools about the speech it would pool in the product. The store
+ * holds prints of every seat; the engine itself takes same-track prints for names and any-seat prints for guesses.
+ */
+function nameByEngine(input: {
+    meeting: string;
+    placed: readonly VoicedLine[];
+    others: readonly VoicedLine[];
+    store: VoiceStore;
+    sources: ReadonlyMap<VoicePrint, SampleSource>;
+    people: readonly string[];
+    cohort: number[][];
+}): Shown[] {
+    const free = input.others.filter((other) =>
+        input.placed.every((line) => line.end <= other.start || line.start >= other.end)
+    );
+    const lines = [
+        ...input.placed,
+        ...free.map((line, i): VoicedLine => ({ ...line, index: input.placed.length + i })),
+    ];
+    const labels = nameByVoice({
+        ...voiceSettings,
+        store: input.store,
+        lines: voiceLinesOf(lines, input.meeting, input.store.model, true),
+        attended: attendedAt(input.people),
+        meeting: input.meeting,
+        sources: input.sources,
+        naming: "group",
+        cohort: input.cohort,
     });
+    return asApplied(shownOf(input.placed, labels));
 }
 
 function nameByGroups(trial: Pick<Trial, "lines" | "groups" | "candidates" | "cohort">, rule: GroupNamingRule) {
@@ -710,18 +765,30 @@ function scoreAmi(): void {
             }
 
             const today = emptyTally();
+            const todayApplied = emptyTally();
             const groups = emptyTally();
             const strangerToday = emptyTally();
+            const strangerTodayApplied = emptyTally();
             const strangerGroups = emptyTally();
-            const counts = { groups: 0, named: 0, guess: 0, unknown: 0, people: 0 };
+            const counts = {
+                groups: 0,
+                named: 0,
+                guess: 0,
+                unknown: 0,
+                people: 0,
+                elimination: 0,
+                eliminationRight: 0,
+            };
             const stated: Array<{ confidence: number; right: boolean }> = [];
             for (const trial of own) {
                 const alone = nameToday(trial, printsStore(trial.prints, trial.printsFrom));
                 const named = nameByGroups(trial, rule);
                 addTally(today, speechTally(trial.reference, alone));
+                addTally(todayApplied, speechTally(trial.reference, asApplied(alone)));
                 addTally(groups, speechTally(trial.reference, named.shown));
                 const stranger = trial.reference.filter((turn) => turn.speaker === trial.withoutPrints);
                 addTally(strangerToday, speechTally(stranger, alone));
+                addTally(strangerTodayApplied, speechTally(stranger, asApplied(alone)));
                 addTally(strangerGroups, speechTally(stranger, named.shown));
                 counts.groups += named.names.length;
                 counts.people += trial.candidates.length;
@@ -729,16 +796,26 @@ function scoreAmi(): void {
                 for (const name of named.names) {
                     counts[name.outcome]++;
                     const truth = owners.get(name.group);
-                    if (name.person && truth) {
+                    if (name.basis === "elimination") {
+                        counts.elimination++;
+                        counts.eliminationRight += truth === name.person ? 1 : 0;
+                    }
+
+                    if (name.person && truth && name.basis === undefined) {
                         stated.push({ confidence: name.confidence, right: name.person === truth });
                     }
                 }
             }
             out.println(`  ${source}, each line alone (today): ${tallyText(today, "s")}`);
+            out.println(`  ${source}, today, review-only names as guesses: ${tallyText(todayApplied, "s")}`);
             out.println(`  ${source}, whole groups: ${tallyText(groups, "s")}`);
             if (open) {
                 out.println(
                     `  ${source}, the speech of the person without prints, today: ${tallyText(strangerToday, "s")}`
+                );
+                out.println(
+                    `  ${source}, the speech of the person without prints, today, review-only names as guesses: ` +
+                        tallyText(strangerTodayApplied, "s")
                 );
                 out.println(
                     `  ${source}, the speech of the person without prints, groups: ${tallyText(strangerGroups, "s")}`
@@ -747,11 +824,23 @@ function scoreAmi(): void {
             out.println(
                 `  ${source}: ${(counts.groups / own.length).toFixed(1)} groups for ` +
                     `${(counts.people / own.length).toFixed(1)} people per meeting; ` +
-                    `groups named ${counts.named}, guessed ${counts.guess}, unknown ${counts.unknown}`
+                    `groups named ${counts.named}, guessed ${counts.guess}, unknown ${counts.unknown}; ` +
+                    `guessed by elimination ${counts.elimination}, ${counts.eliminationRight} of them right`
             );
             out.println(`  ${source}, the stated confidence of the named and guessed groups:`);
             printBands(stated);
-            rows.push({ source, open, pairs: own.length, today, groups, strangerToday, strangerGroups, counts });
+            rows.push({
+                source,
+                open,
+                pairs: own.length,
+                today,
+                todayApplied,
+                groups,
+                strangerToday,
+                strangerTodayApplied,
+                strangerGroups,
+                counts,
+            });
         }
     }
 
@@ -894,17 +983,21 @@ function scoreOwn(): void {
                         : undefined,
             })
         );
-        const today = lineTally(
-            room,
-            nameToday({ id: meeting, audio: meeting, lines, candidates }, store, { meeting, sources: sourcesOf })
-        );
+        const alone = nameToday({ id: meeting, audio: meeting, lines, candidates }, store, {
+            meeting,
+            sources: sourcesOf,
+        });
+        const today = lineTally(room, alone);
         add("today", today);
+        const todayApplied = lineTally(room, asApplied(alone));
+        add("today, review-only names as guesses", todayApplied);
         const sampled = candidates.filter((candidate) => candidate.prints.length).length;
         out.println(
             `meeting ${number}: ${room.length} room lines of ${new Set(room.map((line) => line.person)).size} people, ` +
                 `${people.length} people in the ledger, ${sampled} with usable prints, cohort ${cohort.length}`
         );
         out.println(`  each line alone (today): ${tallyText(today, "lines")}`);
+        out.println(`  today, review-only names as guesses: ${tallyText(todayApplied, "lines")}`);
         for (const source of sources) {
             const turns = turnsOf("own", source, meeting);
             if (!turns) {
@@ -928,6 +1021,11 @@ function scoreOwn(): void {
             const named = nameByGroups({ lines: placed, groups: grouped.groups, candidates, cohort }, rule);
             const tally = lineTally(room, named.shown);
             add(source, tally);
+            const engine = lineTally(
+                room,
+                nameByEngine({ meeting, placed, others: grouped.lines, store, sources: sourcesOf, people, cohort })
+            );
+            add(`${source}, engine`, engine);
             const outcomes = { named: 0, guess: 0, unknown: 0 };
             for (const name of named.names) {
                 outcomes[name.outcome]++;
@@ -935,6 +1033,10 @@ function scoreOwn(): void {
             out.println(
                 `  ${source}, whole groups: ${tallyText(tally, "lines")}; ${grouped.groups.length} groups ` +
                     `(named ${outcomes.named}, guessed ${outcomes.guess}, unknown ${outcomes.unknown})`
+            );
+            out.println(
+                `  ${source}, engine (nameByVoice with group naming, same-track names, any-seat guesses): ` +
+                    tallyText(engine, "lines")
             );
             if (args.detail) {
                 // People appear as numbers, so the output can be pasted into a note.
@@ -974,9 +1076,8 @@ function scoreOwn(): void {
     saveVoices();
     out.println("All meetings:");
     for (const [key, tally] of totals) {
-        out.println(
-            `  ${key === "today" ? "each line alone (today)" : `${key}, whole groups`}: ${tallyText(tally, "lines")}`
-        );
+        const label = key === "today" ? "each line alone (today)" : key.includes(",") ? key : `${key}, whole groups`;
+        out.println(`  ${label}: ${tallyText(tally, "lines")}`);
     }
 
     if (args.out) {
@@ -1180,6 +1281,48 @@ function tune(): void {
     }
 }
 
+/**
+ * The rule for attendees without prints (`substantialSeconds`), on the tuning trials that hold one person back; a
+ * trial where everybody has prints never meets it. `off` is the rule of P6.
+ */
+function tuneStrangers(): void {
+    const sources = (args.groups ?? "reference,sherpa2-count,fluid-default").split(",");
+    const trials = amiTrials(sources, (series) => !REPORT_SERIES.includes(series)).filter(
+        (trial) => trial.withoutPrints !== undefined
+    );
+    out.println(`Rules for a person without prints, ${trials.length} tuning trials, groups ${sources.join(", ")}`);
+    const text = (value: number) => (value >= 1e9 ? "off" : String(value));
+    for (const substantialSeconds of [8, 30, 45, 60, 90, 120, 180, 1e9]) {
+        const rule = { ...groupNaming, substantialSeconds };
+        for (const source of sources) {
+            const all = emptyTally();
+            const stranger = emptyTally();
+            const elimination = { right: 0, all: 0 };
+            for (const trial of trials.filter((one) => one.source === source)) {
+                const named = nameByGroups(trial, rule);
+                addTally(all, speechTally(trial.reference, named.shown));
+                const theirs = trial.reference.filter((turn) => turn.speaker === trial.withoutPrints);
+                addTally(stranger, speechTally(theirs, named.shown));
+                const owners = ownersOf(trial).groups;
+                for (const name of named.names.filter((one) => one.basis === "elimination")) {
+                    elimination.all++;
+                    elimination.right += owners.get(name.group) === name.person ? 1 : 0;
+                }
+            }
+            const whole = Object.values(all).reduce((sum, value) => sum + value, 0);
+            const theirs = Object.values(stranger).reduce((sum, value) => sum + value, 0);
+            out.println(
+                `substantial ${text(substantialSeconds)} s, ${source}: ` +
+                    `right ${share(all.right, whole)}, wrong ${share(all.wrong, whole)}, ` +
+                    `guess right ${share(all.guessRight, whole)}, guess wrong ${share(all.guessWrong, whole)}; ` +
+                    `that person: wrong ${share(stranger.wrong, theirs)}, guess right ${share(stranger.guessRight, theirs)}, ` +
+                    `guess wrong ${share(stranger.guessWrong, theirs)}; by elimination ${elimination.right} of ${elimination.all} right`
+            );
+        }
+    }
+    saveVoices();
+}
+
 async function main(): Promise<void> {
     await prepareVoiceModel();
     Voices.model = localVoiceBackend().model;
@@ -1193,8 +1336,10 @@ async function main(): Promise<void> {
         }
     } else if (command === "tune") {
         tune();
+    } else if (command === "tune-strangers") {
+        tuneStrangers();
     } else {
-        throw new Error("Usage: naming.ts embed|score|tune (see the head of the file)");
+        throw new Error("Usage: naming.ts embed|score|tune|tune-strangers (see the head of the file)");
     }
 }
 
