@@ -1824,6 +1824,31 @@ describe("speaker answers and their project voice prints", () => {
         }
     });
 
+    test("voice backfill cannot turn a copy into another owner of an answer that can outlive Undo", async () => {
+        const { duplicateMeeting } = await import("./duplicate");
+        const fx = await voiceAnswerFixture();
+        const client = new InProcessMeetingsClient({ deps: { store: () => fx.store } });
+        try {
+            const meeting = fx.meeting.id;
+            const answer = await fx.answer();
+            const copy = await duplicateMeeting({ store: fx.store, ref: meeting });
+            expect(fx.journal.read(copy.id)[0]?.copiedFrom).toBe(meeting);
+            fx.embed.mockClear();
+            const learn = (id: string) => client.call("voice.backfill", { meetings: [id] });
+            expect((await learn(copy.id)).added).toBe(0);
+            expect(fx.embed).not.toHaveBeenCalled();
+            expect((await learn(meeting)).added).toBe(2);
+            expect((await learn(copy.id)).added).toBe(0);
+            await fx.journal.revert({ meeting, token: answer.entry!.token, actor: person });
+            expect((await learn(copy.id)).added).toBe(0);
+            expect(readVoiceStore(fx.project).people).toEqual({});
+            expect(fx.store.read(copy.id)?.items.find((item) => item.id === "i2")?.status).toBe("confirmed");
+        } finally {
+            client.close();
+            fx.restore();
+        }
+    });
+
     test("voice backfill skips replaced and reverted answers, even with their recordings available", async () => {
         const fx = await voiceAnswerFixture();
         try {

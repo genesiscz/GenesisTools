@@ -183,7 +183,8 @@ export interface VoiceTarget {
 }
 
 export function answeredVoiceTargets(entry: JournalEntry, people: readonly string[]): VoiceTarget[] {
-    if (!["answer", "confirm"].includes(entry.action.kind) || !isPersonActor(entry.actor.kind)) {
+    // A duplicate preserves the transcript decision, but the original owns its voice sample and Undo.
+    if (entry.copiedFrom || !["answer", "confirm"].includes(entry.action.kind) || !isPersonActor(entry.actor.kind)) {
         return [];
     }
     // Listen replayed an earlier human answer: that answer already gave its samples, so it is not a second confirmation.
