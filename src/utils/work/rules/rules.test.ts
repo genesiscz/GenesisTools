@@ -422,11 +422,13 @@ describe("the role override", () => {
         return (stamp?.facts ?? []).filter((fact) => fact.path.startsWith("role-override"));
     }
 
-    test("a poster finishes its idea only with a reason, and the journal and the log keep it", async () => {
+    test("a poster finishes its idea at once only with a reason, and the journal and the log keep it", async () => {
         const id = await spotIdea("finder");
         const finish = { verb: "finish", ref: id, proof: "done" } as const;
+        // A refused finish now waits for the owner (P18), so the refusal and its offer are shown on a drop.
+        const drop = { verb: "drop" as const, refs: [id], why: "not worth it" };
 
-        const refused = await write(ctx("finder"), finish);
+        const refused = await write(ctx("finder"), drop);
         expect(refused.ok).toBe(false);
         expect(refused.diagnostics[0].code).toBe("ROLE_REFUSED");
         expect(refused.diagnostics[0].message).toContain("needs lead or owner; this session is poster.");
@@ -434,7 +436,7 @@ describe("the role override", () => {
         expect(refused.next[0].do).toContain("--override");
         expect(refused.next.at(-1)?.do).toBe("ask the owner");
 
-        const blank = await write(ctx("finder", { override: "   " }), finish);
+        const blank = await write(ctx("finder", { override: "   " }), drop);
         expect(blank.ok).toBe(false);
         expect(blank.diagnostics[0].message).toContain("Repeat with --override");
 
@@ -542,5 +544,119 @@ describe("the role override", () => {
         expect(done.diagnostics.find((d) => d.code === "OVERRIDE_NOT_NEEDED")?.message).toBe(
             `this session may finish ${id}; --override was not used.`
         );
+    });
+});
+
+describe("fixed, waits for the owner (P18)", () => {
+    async function spotted(session: string, type: "idea" | "risk" = "idea"): Promise<string> {
+        const reply = await write(ctx(session), { verb: "spot", title: `a ${type}`, type, fields: {} });
+
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => d.message).join("; "));
+        }
+
+        return reply.data.items[0].id;
+    }
+
+    function stored(id: string): { state: string; tags: unknown } {
+        const row = db
+            .query<{ state: string; tags: string }, [string]>("SELECT state, tags FROM items WHERE id = ?")
+            .get(id);
+
+        if (row === null) {
+            throw new Error(`no item ${id}`);
+        }
+
+        return { state: row.state, tags: SafeJSON.parse(row.tags, { strict: true }) };
+    }
+
+    test("a refused finish moves the item to fixed with its proof and commits, and the reply says it waits for the owner", async () => {
+        const id = await spotted("finder");
+        const reply = await write(ctx("fixer"), {
+            verb: "finish",
+            ref: id,
+            proof: "bun run test, the Mac, abc1234",
+            commits: ["abc1234"],
+        });
+        expect(reply.ok && reply.data.items[0].state).toBe("fixed");
+        expect(reply.diagnostics[0]).toMatchObject({ code: "AWAITS_OWNER", severity: "warning" });
+        expect(reply.diagnostics[0].message).toContain("needs lead or owner; this session is none of these.");
+        expect(reply.next[0].ask).toContain("Confirm it, or reopen it with the reason?");
+        expect(stored(id)).toEqual({ state: "fixed", tags: ["awaits-owner"] });
+        const moved = db
+            .query<{ payload: string }, [string]>("SELECT payload FROM changes WHERE item = ? AND kind = 'moved'")
+            .get(id);
+        expect(SafeJSON.parse(moved?.payload ?? "null", { strict: true })).toEqual({
+            from: "spotted",
+            to: "fixed",
+            proof: { text: "bun run test, the Mac, abc1234", commits: ["abc1234"] },
+        });
+        expect(db.query("SELECT target FROM pointers WHERE item = ?").all(id)).toEqual([{ target: "abc1234" }]);
+
+        const again = await write(ctx("fixer"), { verb: "finish", ref: id, proof: "again" });
+        expect(again.ok && again.data.noop).toBe(true);
+        expect(again.diagnostics[0].message).toBe(`${id} waits for the owner's confirm already.`);
+
+        const forced = await write(ctx("fixer", { override: "the owner said so in chat" }), {
+            verb: "finish",
+            ref: id,
+            proof: "p",
+        });
+        expect(forced.ok && forced.data.items[0].state).toBe("done");
+        expect(stored(id)).toEqual({ state: "done", tags: [] });
+    });
+
+    test("the poster closes its own spotted find with a commit; without one, or once accepted, it waits for the owner", async () => {
+        const withCommit = await spotted("finder");
+        const closed = await write(ctx("finder"), {
+            verb: "finish",
+            ref: withCommit,
+            proof: "p",
+            commits: ["abc1234"],
+        });
+        expect(closed.ok && closed.data.items[0].state).toBe("done");
+        expect(closed.diagnostics.map((d) => d.code)).not.toContain("AWAITS_OWNER");
+
+        const without = await spotted("finder");
+        const parked = await write(ctx("finder"), { verb: "finish", ref: without, proof: "p" });
+        expect(parked.ok && parked.data.items[0].state).toBe("fixed");
+        expect(parked.diagnostics[0].code).toBe("AWAITS_OWNER");
+
+        const accepted = await spotted("finder", "risk");
+        const owner = ctx("lead", { actor: actor("lead", "owner") });
+        expect((await write(owner, { verb: "accept", refs: [accepted] })).ok).toBe(true);
+        const late = await write(ctx("finder"), { verb: "finish", ref: accepted, proof: "p", commits: ["abc1234"] });
+        expect(late.ok && late.data.items[0].state).toBe("fixed");
+
+        const ownerOnly = resolveWorkRules([
+            { layer: "config.project", rules: { types: { idea: { writes: { finish: ["owner"] } } } } },
+        ]);
+        const ruled = await spotted("finder");
+        const held = await write(ctx("finder", { rules: ownerOnly }), {
+            verb: "finish",
+            ref: ruled,
+            proof: "p",
+            commits: ["abc1234"],
+        });
+        expect(held.ok && held.data.items[0].state).toBe("fixed");
+    });
+
+    test("an agent that spots an idea, a risk or a limit is told that only the owner closes it", async () => {
+        for (const type of ["idea", "risk", "limit"] as const) {
+            const reply = await write(ctx("finder"), { verb: "spot", title: `a ${type}`, type, fields: {} });
+            expect(reply.diagnostics.find((d) => d.code === "OWNER_CLOSES")?.message).toContain(
+                `Only the owner (or a lead) closes items of type ${type}`
+            );
+        }
+
+        const bug = await write(ctx("finder"), { verb: "spot", title: "a bug", type: "bug", fields: {} });
+        expect(bug.diagnostics.map((d) => d.code)).not.toContain("OWNER_CLOSES");
+        const own = await write(ctx("me", { actor: actor("me", "owner") }), {
+            verb: "spot",
+            title: "mine",
+            type: "idea",
+            fields: {},
+        });
+        expect(own.diagnostics.map((d) => d.code)).not.toContain("OWNER_CLOSES");
     });
 });

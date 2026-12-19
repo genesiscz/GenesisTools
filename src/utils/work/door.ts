@@ -17,9 +17,10 @@ export interface WorkDoorCall {
     override?: string;
     /**
      * Set by the `work` area when the call came through the actions service from a person at a surface (the hub):
-     * the write is the owner's, in this project. Absent: the caller is this process, as for the CLI.
+     * the write is the owner's, in this project. Absent: the caller is this process, as for the CLI. `surface` names
+     * where the person sits ("web" for the dashboard); "hub" when absent.
      */
-    atSurface?: { project: string };
+    atSurface?: { project: string; surface?: string };
 }
 
 /**

@@ -47,6 +47,28 @@ function kindOf(schema: JsonSchema): "boolean" | "number" | "array" | "string" {
     return "string";
 }
 
+/** zod spells "a value or null" two ways; both read here as the schema of the value, which also takes null. */
+function valueOrNull<T extends JsonSchema>(schema: T): T {
+    const options = schema.anyOf;
+    const value =
+        options?.length === 2 && options.some((option) => option.type === "null")
+            ? options.find((option) => option.type !== "null")
+            : undefined;
+
+    if (value === undefined || typeof value.type !== "string") {
+        return schema;
+    }
+
+    const { anyOf: _anyOf, ...rest } = schema;
+    return { ...value, ...rest, type: [value.type, "null"] } as T;
+}
+
+/** True for a key that takes a value or null: its `--no-<key>` flag sends the null. */
+function takesNull(schema: JsonSchema): boolean {
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+    return types.includes("null") && kindOf(schema) !== "boolean";
+}
+
 function valuesOf(schema: JsonSchema): unknown[] | undefined {
     if (schema.enum !== undefined) {
         return schema.enum;
@@ -96,7 +118,9 @@ export function toCliCommands(api: ApiDescriptor, program: Command, options: Cli
 
     for (const method of api.methods) {
         const schema = jsonSchemaOf(method.params);
-        const properties = (schema.properties ?? {}) as Record<string, JsonSchema & { description?: string }>;
+        const properties = Object.fromEntries(
+            Object.entries(schema.properties ?? {}).map(([key, property]) => [key, valueOrNull(property)])
+        ) as Record<string, JsonSchema & { description?: string }>;
         const required = new Set(schema.required ?? []);
         const words = options.positional?.[method.name] ?? [];
         const command = program.command(method.name).description(method.doc);
@@ -128,6 +152,10 @@ export function toCliCommands(api: ApiDescriptor, program: Command, options: Cli
             } else {
                 command.option(flag, describe(property));
             }
+
+            if (takesNull(property)) {
+                command.option(`--no-${kebab(key)}`, `clear ${key}`);
+            }
         }
 
         const extras = options.extra?.(method) ?? [];
@@ -156,6 +184,8 @@ export function toCliCommands(api: ApiDescriptor, program: Command, options: Cli
             for (const [key, value] of Object.entries(opts)) {
                 if (extraKeys.has(key)) {
                     extra[key] = value;
+                } else if (properties[key] !== undefined && value === false && takesNull(properties[key])) {
+                    params[key] = null;
                 } else if (properties[key] !== undefined) {
                     const values = valuesOf(properties[key]);
 

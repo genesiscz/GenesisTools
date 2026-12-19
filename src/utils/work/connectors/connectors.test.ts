@@ -11,7 +11,7 @@ import { projectRuleLoader, setWorkConfigValue } from "../rules/load";
 import { type WorkContext, write } from "../service";
 import { applyChange } from "../store/apply";
 import { openWorkDb } from "../store/db";
-import { selectItem, selectPairings } from "../store/rows";
+import { journalHead, selectItem, selectPairings } from "../store/rows";
 import { sqlView } from "../store/view";
 import { connectorConfigOf } from "./config";
 import { outOfScope, outsideRefs } from "./scope";
@@ -72,6 +72,7 @@ class FakeConnector implements Connector<unknown> {
     /** Titles edited outside by key; a push leaves them unless forced, as the tracker does. */
     editedOutside = new Map<string, string>();
     pulls: ConnectorContext[] = [];
+    asks: { remoteKeys: readonly string[]; tree?: boolean }[] = [];
     remote = new Map<string, RemoteItem>();
 
     async status() {
@@ -107,14 +108,26 @@ class FakeConnector implements Connector<unknown> {
                 title: intent.pairing?.origin.title === "remote" ? prior?.title : intent.item.title,
                 state: intent.item.state,
                 labels: intent.labels,
+                ...(prior?.parentKey !== undefined ? { parentKey: prior.parentKey } : {}),
             });
             return { ok: true as const, remoteKey: key };
         });
     }
 
-    async pull(ask: { remoteKeys: readonly string[] }, context: ConnectorContext) {
+    /** With `tree`, the items below the asked ones follow them level by level, as the tracker reads them. */
+    async pull(ask: { remoteKeys: readonly string[]; tree?: boolean }, context: ConnectorContext) {
         this.pulls.push(context);
-        return ask.remoteKeys.map((key) => this.remote.get(key)).filter((r): r is RemoteItem => r !== undefined);
+        this.asks.push(ask);
+        const found = ask.remoteKeys.map((key) => this.remote.get(key)).filter((r): r is RemoteItem => r !== undefined);
+        let level = [...found];
+
+        while (ask.tree && level.length > 0) {
+            const keys = new Set(level.map((remote) => remote.remoteKey));
+            level = [...this.remote.values()].filter((remote) => keys.has(remote.parentKey ?? ""));
+            found.push(...level);
+        }
+
+        return found;
     }
 }
 
@@ -422,6 +435,15 @@ describe("the sync consumer", () => {
         expect(fake.pulls.at(-1)).toMatchObject({ project: "Other", settings: { target: "Other" } });
     });
 
+    test("a new place in the order is not pushed", async () => {
+        const first = await spot("s1", "bug", "first");
+        const second = await spot("s1", "bug", "second");
+        expect((await runSyncOnce(deps())).pushed).toBe(2);
+        expect((await write(ctx("s1"), { verb: "move", ref: second, before: first })).ok).toBe(true);
+        expect((await runSyncOnce(deps())).pushed).toBe(0);
+        expect(fake.pushed).toHaveLength(2);
+    });
+
     test("a write never calls the connector; the consumer pushes after it, with the label, and a repeat pushes nothing new", async () => {
         const id = await spot("s1", "bug");
         expect(fake.pushed).toHaveLength(0);
@@ -639,6 +661,118 @@ describe("drift in the other direction", () => {
     });
 });
 
+describe("the tree on a pull (P4)", () => {
+    /** An outside epic E, its feature F, and two tasks T1 and T2 under F. */
+    function outsideTree(): void {
+        fake.remote.set("E", { remoteKey: "E", title: "epic", type: "epic", state: "open", parentKey: null });
+        fake.remote.set("F", { remoteKey: "F", title: "feature", type: "feature", state: "open", parentKey: "E" });
+        fake.remote.set("T1", { remoteKey: "T1", title: "task one", state: "open", parentKey: "F" });
+        fake.remote.set("T2", { remoteKey: "T2", title: "task two", state: "open", parentKey: "F" });
+    }
+
+    /** The item of this project paired with an outside key. */
+    function itemOf(key: string): ItemId {
+        const pairing = selectPairings(db, { project: "App", connector: "fake", remoteKey: key })[0];
+        expect(pairing).toBeDefined();
+        return pairing.item;
+    }
+
+    test("a pull of a child puts it under the item paired with its outside parent, also one in another project", async () => {
+        outsideTree();
+        const epic = (await pullRemote({ ...deps(), project: "Other" }, { connector: "fake", remoteKeys: ["E"] }))
+            .made[0];
+        const lone = await pullRemote(deps(), { connector: "fake", remoteKeys: ["T1"] });
+        expect(lone.notes).toEqual(["T1: its outside parent F is not paired here; pull F to place it"]);
+        expect(sqlView(db).parentOf(lone.made[0])).toBeNull();
+
+        const feature = (await pullRemote(deps(), { connector: "fake", remoteKeys: ["F"] })).made[0];
+        expect(selectItem(db, feature)?.project).toBe("App");
+        expect(sqlView(db).parentOf(feature)).toBe(epic);
+
+        // The task pulled before its parent was paired goes under it with the next pull.
+        const again = await pullRemote(deps(), { connector: "fake", remoteKeys: ["T1"] });
+        expect(again).toMatchObject({ made: [], updated: [lone.made[0]], drift: [] });
+        expect(sqlView(db).parentOf(lone.made[0])).toBe(feature);
+    });
+
+    test("--tree imports three levels, parents first and each under its parent; a second pull changes nothing", async () => {
+        outsideTree();
+        fake.remote.set("X", { remoteKey: "X", title: "not below E", state: "open", parentKey: null });
+        const first = await pullRemote(deps(), { connector: "fake", remoteKeys: ["E"], tree: true });
+        expect(fake.asks).toEqual([{ remoteKeys: ["E"], tree: true }]);
+        expect(first.made.map((id) => selectPairings(db, { item: id })[0].remoteKey)).toEqual(["E", "F", "T1", "T2"]);
+        expect(first.notes).toBeUndefined();
+        const view = sqlView(db);
+        expect(view.parentOf(itemOf("E"))).toBeNull();
+        expect(view.parentOf(itemOf("F"))).toBe(itemOf("E"));
+        expect(view.parentOf(itemOf("T1"))).toBe(itemOf("F"));
+        expect(view.parentOf(itemOf("T2"))).toBe(itemOf("F"));
+        expect(selectPairings(db, { connector: "fake", remoteKey: "X" })).toEqual([]);
+
+        const head = journalHead(db);
+        expect(await pullRemote(deps(), { connector: "fake", remoteKeys: ["E"], tree: true })).toEqual({
+            made: [],
+            updated: [],
+            drift: [],
+        });
+        expect(journalHead(db)).toBe(head);
+    });
+
+    test("a node below that is paired in another project stays there, and its children go under it", async () => {
+        outsideTree();
+        const feature = (await pullRemote({ ...deps(), project: "Other" }, { connector: "fake", remoteKeys: ["F"] }))
+            .made[0];
+        const pulled = await pullRemote(deps(), { connector: "fake", remoteKeys: ["E"], tree: true });
+        expect(pulled.made).toHaveLength(3);
+        expect(pulled.notes).toEqual([`F is paired with ${feature} in another project; it stays there`]);
+        expect(sqlView(db).parentOf(itemOf("T1"))).toBe(feature);
+        expect(sqlView(db).parentOf(feature)).toBeNull();
+    });
+
+    test("a local re-parent of an item born outside turns the pairing to drift; a pull keeps it, taking theirs puts it back", async () => {
+        outsideTree();
+        await pullRemote(deps(), { connector: "fake", remoteKeys: ["E"], tree: true });
+        const [epic, feature, task] = [itemOf("E"), itemOf("F"), itemOf("T1")];
+        const moved = await write(ctx("s1"), { verb: "move", ref: task, parent: epic });
+        expect(moved.ok).toBe(true);
+        expect((await runSyncOnce(deps())).drift).toBe(1);
+        expect(selectPairings(db, { item: task })[0]).toMatchObject({
+            state: "drift",
+            note: "changed here, owned outside: parent",
+        });
+
+        const head = journalHead(db);
+        const pulled = await pullRemote(deps(), { connector: "fake", remoteKeys: ["T1"] });
+        expect(pulled).toMatchObject({ made: [], updated: [], drift: [task] });
+        expect(pulled.notes?.[0]).toContain("moved here");
+        expect(sqlView(db).parentOf(task)).toBe(epic);
+        expect(journalHead(db)).toBe(head);
+
+        await resolveDrift(deps(), { item: task, take: "theirs" });
+        expect(sqlView(db).parentOf(task)).toBe(feature);
+        expect(selectPairings(db, { item: task })[0].state).toBe("in-sync");
+        expect(await pullRemote(deps(), { connector: "fake", remoteKeys: ["T1"] })).toEqual({
+            made: [],
+            updated: [],
+            drift: [],
+        });
+    });
+
+    test("a pull right after a local move, before a sync pass reads it, keeps the move and drifts", async () => {
+        outsideTree();
+        await pullRemote(deps(), { connector: "fake", remoteKeys: ["E"], tree: true });
+        const task = itemOf("T2");
+        expect((await write(ctx("s1"), { verb: "move", ref: task, parent: null })).ok).toBe(true);
+        const pulled = await pullRemote(deps(), { connector: "fake", remoteKeys: ["E"], tree: true });
+        expect(pulled).toMatchObject({ made: [], updated: [], drift: [task] });
+        expect(sqlView(db).parentOf(task)).toBeNull();
+        expect(selectPairings(db, { item: task })[0]).toMatchObject({
+            state: "drift",
+            note: "changed here, owned outside: parent",
+        });
+    });
+});
+
 describe("the connector config", () => {
     test("a later layer wins key by key; settings and push merge; an unnamed connector is null", () => {
         const { config } = connectorConfigOf(
@@ -663,7 +797,7 @@ describe("the connector config", () => {
 });
 
 describe("the connector methods", () => {
-    test("pull, sync and release previews do not change the store or call connectors", async () => {
+    test("pull, sync and release previews do not change the store; only the pull reads the outside", async () => {
         const id = await spot("s1", "bug");
         fake.remote.set("R-1", { remoteKey: "R-1", title: "outside" });
         const preview = { ...session(true), call: { dryRun: true } };
@@ -680,7 +814,7 @@ describe("the connector methods", () => {
             data: { preview: { create: [id], update: [], hold: [] } },
         });
         expect(await callWork("sync", { release: id }, preview)).toMatchObject({ ok: true, dryRun: true });
-        expect(fake.pulls).toEqual([]);
+        expect(fake.pulls).toHaveLength(1);
         expect(fake.pushed).toEqual([]);
         expect(db.query("SELECT * FROM changes ORDER BY seq").all()).toEqual(changes);
         expect(db.query("SELECT * FROM cursors").all()).toEqual(cursors);
@@ -698,6 +832,37 @@ describe("the connector methods", () => {
             },
         };
     }
+
+    test("a pull dry run reads the tree and lists the items it would make, under their outside parents, writing nothing", async () => {
+        fake.remote.set("E", { remoteKey: "E", title: "epic", state: "open", parentKey: null });
+        fake.remote.set("F", { remoteKey: "F", title: "feature", state: "open", parentKey: "E" });
+        const head = journalHead(db);
+        const reply = await callWork(
+            "pull",
+            { connector: "fake", keys: ["E"], tree: true },
+            { ...session(true), call: { dryRun: true } }
+        );
+        expect(reply).toMatchObject({
+            ok: true,
+            dryRun: true,
+            data: {
+                made: [],
+                updated: [],
+                drift: [],
+                preview: {
+                    make: [
+                        { key: "E", title: "epic", parentKey: null },
+                        { key: "F", title: "feature", parentKey: "E" },
+                    ],
+                    update: [],
+                    drift: [],
+                },
+            },
+        });
+        expect(fake.asks).toEqual([{ remoteKeys: ["E"], tree: true }]);
+        expect(journalHead(db)).toBe(head);
+        expect(selectPairings(db, { connector: "fake" })).toEqual([]);
+    });
 
     test("bulk resolution attempts every pairing and reports every thrown connector error", async () => {
         const id = await spot("s1", "bug", "ours");
@@ -916,6 +1081,6 @@ describe("the counts per project (P8)", () => {
         await runSyncOnce(deps());
         await write(ctx("other"), { verb: "comment", ref: id, text: "a note" });
         await runSyncOnce(deps());
-        expect(projectCounts(db)).toEqual([{ project: "App", spotted: 2, reopened: 0, held: 1 }]);
+        expect(projectCounts(db)).toEqual([{ project: "App", spotted: 2, reopened: 0, fixed: 0, held: 1 }]);
     });
 });

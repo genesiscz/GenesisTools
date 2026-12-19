@@ -1,0 +1,127 @@
+/**
+ * One feed of the journal per process. A subscriber hears which items changed since the last report; a browser tab of
+ * the dashboard reads it through the web door. The feed reads the journal head on a timer, on one connection that
+ * stays open.
+ *
+ * It does not watch the folder of the database. On macOS the folder watch (@parcel/watcher on FSEvents) opens and
+ * closes a file to tell a create from a rename, and a close of `work.db-shm` or `work.db` in this process drops every
+ * POSIX lock the process holds on that file, the locks of the open connection included. The next opener in another
+ * process then truncates the wal-index under this process, which dies with a bus error inside SQLite (the live
+ * dashboard, twice on 2026-12-07; the close was traced to `FSEventsCallback`).
+ */
+import type { Database } from "bun:sqlite";
+import { logger } from "@genesiscz/utils/logger";
+import { openWorkDb, workDbPath } from "./db";
+import { journalHead } from "./rows";
+
+const log = logger.child({ component: "work:feed" });
+
+export interface WorkChange {
+    /** The journal position after these changes. */
+    seq: number;
+    /** The ids of the items that changed. */
+    items: string[];
+    /** The request ids of the writes, so a tab can drop the echo of its own write. */
+    requests: string[];
+    /** How many of the changes came from a write that named no request id. */
+    unnamed: number;
+}
+
+export interface WorkFeed {
+    /** The journal position up to which every change is reported. */
+    head(): number;
+    subscribe(onChange: (change: WorkChange) => void): () => void;
+    /** Reads the journal now and reports what is new. The timer calls it. */
+    check(): void;
+}
+
+// This read is the upper bound of the delay a tab sees. Measured on 2026-12-07 with a CLI write beside an open
+// stream and no folder watch: at 1 s, each of eleven changes reached the stream between 0.75 s before and 0.47 s
+// after the CLI had ended. The read is one indexed query.
+const POLL_MS = 1000;
+
+export function createWorkFeed(options: { path?: string; pollMs?: number } = {}): WorkFeed {
+    const path = options.path ?? workDbPath();
+    const listeners = new Set<(change: WorkChange) => void>();
+    let db: Database | null = null;
+    let last = 0;
+    let armed = false;
+
+    const store = (): Database => {
+        if (db === null) {
+            db = openWorkDb(path);
+            last = journalHead(db);
+        }
+
+        return db;
+    };
+
+    const check = (): void => {
+        const source = store();
+        const head = journalHead(source);
+
+        if (head <= last) {
+            return;
+        }
+
+        const rows = source
+            .query<{ item: string; request: string | null }, [number]>(
+                "SELECT item, request FROM changes WHERE seq > ? ORDER BY seq"
+            )
+            .all(last);
+        last = head;
+        const change: WorkChange = {
+            seq: head,
+            items: [...new Set(rows.map((row) => row.item))],
+            requests: [...new Set(rows.flatMap((row) => (row.request !== null ? [row.request] : [])))],
+            unnamed: rows.filter((row) => row.request === null).length,
+        };
+
+        for (const listener of [...listeners]) {
+            try {
+                listener(change);
+            } catch (error) {
+                log.warn({ err: error }, "work feed: a subscriber threw; the others still hear the change");
+            }
+        }
+    };
+
+    const arm = (): void => {
+        if (armed) {
+            return;
+        }
+
+        armed = true;
+        store();
+        setInterval(check, options.pollMs ?? POLL_MS).unref();
+    };
+
+    return {
+        head() {
+            check();
+            return last;
+        },
+        subscribe(onChange) {
+            arm();
+            listeners.add(onChange);
+            return () => {
+                listeners.delete(onChange);
+            };
+        },
+        check,
+    };
+}
+
+declare global {
+    var genesisToolsWorkFeed: WorkFeed | undefined;
+}
+
+/** The feed of this process. It lives on `globalThis`, so a module reload (Vite) arms no second timer; it never closes. */
+export function workFeed(): WorkFeed {
+    globalThis.genesisToolsWorkFeed ??= createWorkFeed();
+    return globalThis.genesisToolsWorkFeed;
+}
+
+export function subscribeWorkChanges(onChange: (change: WorkChange) => void): () => void {
+    return workFeed().subscribe(onChange);
+}

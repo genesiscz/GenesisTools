@@ -52,6 +52,7 @@ const WRITE_OPTIONS = [
 const VIEW_OPTIONS: Partial<Record<WorkMethodName, { flags: string; description: string }[]>> = {
     context: [{ flags: "--explain", description: "print the evidence of each fact and the candidates that lost" }],
     config: [{ flags: "--explain", description: "print the value of each layer" }],
+    watch: [{ flags: "--off", description: "stop watching (the method's on: false)" }],
 };
 
 function isMethod(name: string): name is WorkMethodName {
@@ -80,6 +81,19 @@ export async function runMethod(
 ): Promise<void> {
     if (!isMethod(method)) {
         return;
+    }
+
+    if (method === "uiSet" && typeof params.value === "string") {
+        // The CLI gives the value as text; JSON is read as JSON, anything else stays a string.
+        try {
+            params.value = SafeJSON.parse(params.value, { strict: true });
+        } catch {
+            // A plain word is a string value.
+        }
+    }
+
+    if (method === "watch" && extra.off === true) {
+        params.on = false;
     }
 
     if (method === "configSet") {
@@ -167,6 +181,13 @@ export function registerWorkCommands(program: Command): void {
     commands.get("batch")?.addHelpText("after", batchHelp());
     // The spec's spelling (P5 decision 5); the method keeps the camel-case name every other door uses.
     commands.get("addMember")?.alias("add-member");
+    commands.get("tagSet")?.alias("tag-set");
+    commands.get("tagRename")?.alias("tag-rename");
+    commands.get("tagDelete")?.alias("tag-delete");
+    commands.get("uiGet")?.alias("ui-get");
+    commands.get("uiSet")?.alias("ui-set");
+    commands.get("commentEdit")?.alias("comment-edit");
+    commands.get("commentDelete")?.alias("comment-delete");
     commands
         .get("configSet")
         ?.alias("config-set")

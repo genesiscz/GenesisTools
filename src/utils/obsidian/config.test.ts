@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { resolveVaultRoot, setVaultRoot } from "./config";
+import { configCandidates } from "./discovery";
 
 /**
  * The vault root moved out of its own file into the shared plugin config, so the migration has
@@ -94,6 +96,28 @@ describe("vault root in the shared plugin config", () => {
 
         // Whatever discovery answers, it must not be the path that no longer exists.
         expect(resolveVaultRoot(plugin, legacy)).not.toBe("/no/such/vault");
+    });
+
+    it("a sandboxed data root never falls back to the open vault of the real home", async () => {
+        const { plugin, legacy, vault } = sandbox();
+        const home = dirname(vault);
+        const obsidianJson = configCandidates({ HOME: home })[0];
+
+        write(obsidianJson, { vaults: { real: { path: vault, ts: 1, open: true } } });
+
+        await env.testing.withOverrides(
+            { HOME: home, GENESIS_TOOLS_HOME: join(home, "sandbox"), OBSIDIAN_CONFIG_DIR: undefined },
+            () => {
+                expect(resolveVaultRoot(plugin, legacy)).toBeNull();
+            }
+        );
+        // The control: a data root that is the home itself still finds the open vault.
+        await env.testing.withOverrides(
+            { HOME: home, GENESIS_TOOLS_HOME: home, OBSIDIAN_CONFIG_DIR: undefined },
+            () => {
+                expect(resolveVaultRoot(plugin, legacy)).toBe(vault);
+            }
+        );
     });
 
     it("survives a corrupt shared config without throwing", () => {

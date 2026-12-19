@@ -573,6 +573,8 @@ export const env = {
         getBrowserUrl: () => getTrimmed("SPOTIFY_BROWSER_URL"),
     },
 
+    work: envClient.work,
+
     db: envClient.db,
 
     // Generic Stripe accessors only — which env var maps to which product/price

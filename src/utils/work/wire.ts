@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import { PAIRING_STATES } from "./connectors/types";
-import { ITEM_STATES, ITEM_TYPES, SEVERITIES } from "./model/vocab";
+import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, notifyRuleSchema } from "./rules/config";
 
 const state = z.enum(ITEM_STATES);
@@ -20,10 +20,9 @@ export const itemRowSchema = z.object({
     title: z.string(),
     project: z.string(),
     slot: z.string().optional(),
+    parent: z.string().optional(),
+    children: z.number().int().optional(),
 });
-
-/** A list row; with `fields` the caller picks columns, so each one is optional on the wire. */
-export const listRowSchema = itemRowSchema.partial();
 
 const pairingRowSchema = z.object({
     connector: z.string(),
@@ -34,6 +33,20 @@ const pairingRowSchema = z.object({
     driftDirection: z.enum(["local", "remote"]).optional(),
     note: z.string().optional(),
 });
+
+/**
+ * A list row; with `fields` the caller picks columns, so each one is optional on the wire. `updated` comes with
+ * order updated, `pairings` with a pairing filter.
+ */
+export const listRowSchema = itemRowSchema
+    .extend({
+        rank: z.string().optional(),
+        due: z.string().optional(),
+        tags: z.array(z.string()).optional(),
+        updated: z.string().optional(),
+        pairings: z.array(pairingRowSchema).optional(),
+    })
+    .partial();
 
 export type PairingRow = z.infer<typeof pairingRowSchema>;
 const pairings = z.array(pairingRowSchema).optional();
@@ -55,6 +68,55 @@ export const treeResultSchema = z.object({
     spotted: z.number().int(),
 });
 
+/** How many items are below one, on all levels, per state. */
+export const rollupSchema = z.object({
+    total: z.number().int(),
+    open: z.number().int(),
+    states: z.record(z.string(), z.number().int()),
+});
+
+export const outlineNodeSchema = itemRowSchema.extend({
+    type: z.union([type, z.literal("project")]),
+    key: z.string(),
+    above: z.string().nullable(),
+    via: z.enum(["root", "parent", "member"]),
+    depth: z.number().int(),
+    children: z.number().int(),
+    rollup: rollupSchema,
+    match: z.boolean(),
+    rank: z.string().optional(),
+    tags: z.array(z.string()),
+    for: z.string().optional(),
+    start: z.string().optional(),
+    due: z.string().optional(),
+    estimate: z.number().optional(),
+    updatedTs: z.string(),
+    createdTs: z.string(),
+    stateSinceTs: z.string(),
+    blockedBy: z.number().int(),
+    blocks: z.number().int(),
+    ready: z.boolean(),
+    hours: z.object({ estimate: z.number(), spent: z.number().optional(), left: z.number().optional() }).optional(),
+    checks: z.object({ done: z.number().int(), total: z.number().int() }).optional(),
+});
+
+export const outlineResultSchema = z.object({
+    project: z.string().optional(),
+    nodes: z.array(outlineNodeSchema),
+    truncated: z.boolean(),
+});
+
+const counts = z.record(z.string(), z.number().int());
+
+export const facetsSchema = z.object({
+    projects: counts,
+    states: counts,
+    types: counts,
+    severities: counts,
+    tags: z.array(z.object({ tag: z.string(), count: z.number().int() })),
+    workers: z.array(z.object({ worker: z.string(), count: z.number().int() })),
+});
+
 export const nextActionSchema = z.object({
     do: z.string(),
     call: z.object({ method: z.string(), params: z.record(z.string(), z.unknown()) }).optional(),
@@ -64,7 +126,7 @@ export const nextActionSchema = z.object({
 export const triageRowSchema = z.object({
     ref: z.string(),
     pairings,
-    group: z.enum(["spotted", "reopened-no-worker", "active-worker-gone", "spotted-in-finished"]),
+    group: z.enum(TRIAGE_GROUPS),
     type,
     state,
     title: z.string(),
@@ -74,9 +136,52 @@ export const triageRowSchema = z.object({
     severity: z.enum(SEVERITIES).optional(),
     spottedIn: z.object({ ref: z.string(), title: z.string(), state }).optional(),
     spottedBy: z.string().optional(),
+    spottedHarness: z.string().optional(),
+    createdTs: z.string(),
+    checks: z.object({ done: z.number().int(), total: z.number().int() }).optional(),
     worker: z.string().optional(),
     next: z.array(nextActionSchema),
 });
+
+export const changeRowSchema = z.object({
+    seq: z.number().int(),
+    ts: z.string(),
+    item: z.string(),
+    project: z.string(),
+    kind: z.string(),
+    actor: z.string(),
+    surface: z.string().optional(),
+    request: z.string().optional(),
+    summary: z.string(),
+    data: z.unknown().optional(),
+});
+
+export const changesResultSchema = z.object({ changes: z.array(changeRowSchema), head: z.number().int() });
+
+export const uiGetResultSchema = z.object({
+    values: z.record(z.string(), z.object({ value: z.unknown(), rev: z.number().int() }).nullable()),
+});
+export const uiSetResultSchema = z.object({ rev: z.number().int() });
+
+export const watchResultSchema = z.object({ item: z.string(), watching: z.boolean() });
+export const watchingResultSchema = z.object({ items: z.array(z.string()) });
+
+export const tagRowSchema = z.object({
+    name: z.string(),
+    saved: z.boolean(),
+    scope: z.string(),
+    color: z.string().optional(),
+    note: z.string().optional(),
+    usages: z.number().int(),
+    open: z.number().int(),
+    variants: z.array(z.string()),
+    projects: z.array(z.string()),
+});
+
+export const tagsResultSchema = z.object({ tags: z.array(tagRowSchema) });
+export const tagSetResultSchema = z.object({ tag: tagRowSchema });
+export const tagRenameResultSchema = z.object({ items: z.number().int(), merged: z.boolean() });
+export const tagDeleteResultSchema = z.object({ items: z.number().int() });
 
 /** The reply envelope every door returns (`Reply<T>` in `src/utils/output/reply.ts`). */
 export function replySchemaOf(data: z.ZodType) {
@@ -91,6 +196,7 @@ export function replySchemaOf(data: z.ZodType) {
                 severity: z.enum(["error", "warning", "info"]),
                 message: z.string(),
                 field: z.string().optional(),
+                data: z.unknown().optional(),
             })
         ),
         next: z.array(nextActionSchema),

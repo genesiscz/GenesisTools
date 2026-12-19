@@ -1,16 +1,21 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { claimedHandoffTree, handoffClaimantIds, WIDGET_WORK_PREVIEW_CHARS } from "./claimed-handoffs";
+import { workFormatters } from "./formatters";
 import type { ChangeKind } from "./model/change";
 import type { Actor } from "./model/item";
 import { asItemId } from "./model/item";
+import { RANK_CROWDED } from "./model/rank";
 import type { ItemState, ItemType } from "./model/vocab";
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
-import { listItems, showItem, triage } from "./read";
+import { listItems, projectCounts, showItem, triage, workerLabel, workerOf } from "./read";
 import { reopen } from "./reopen";
 import { type WorkContext, write } from "./service";
 import { applyChange } from "./store/apply";
 import { openWorkDb } from "./store/db";
+import { selectChangesAfter, selectItem } from "./store/rows";
+import { WORK_MIGRATIONS } from "./store/schema";
+import { SIBLING_ORDER } from "./store/view";
 
 function actor(sessionId: string | null, extra: Partial<Actor> = {}): Actor {
     return {
@@ -227,6 +232,138 @@ describe("writes", () => {
         ).toEqual([asItemId(d)]);
     });
 
+    test("a move places an item between two others; its revision and update time stay", async () => {
+        const c = ctx("s1");
+        const [a, b, d] = [await spotted(c, "a"), await spotted(c, "b"), await spotted(c, "d")];
+        const order = () =>
+            db
+                .query<{ id: string }, []>(`SELECT id FROM items ORDER BY ${SIBLING_ORDER}`)
+                .all()
+                .map((row) => row.id);
+        const journal = () => db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM changes").get()?.n;
+        expect(order()).toEqual([a, b, d]);
+        const was = selectItem(db, d);
+
+        expect((await write(c, { verb: "move", ref: d, after: a })).ok).toBe(true);
+        expect(order()).toEqual([a, d, b]);
+        expect(selectItem(db, d)).toMatchObject({ rev: was?.rev, updatedTs: was?.updatedTs });
+
+        const writes = journal();
+        const again = await write(c, { verb: "move", ref: d, after: a, before: b });
+        expect(again.ok && again.data.noop).toBe(true);
+        expect(journal()).toBe(writes);
+
+        expect((await write(c, { verb: "move", ref: d, before: a })).ok).toBe(true);
+        expect(order()).toEqual([d, a, b]);
+        const wrong = await write(c, { verb: "move", ref: d, after: b, before: a });
+        expect(wrong.ok).toBe(false);
+        expect(wrong.diagnostics[0].code).toBe("MOVE_ORDER");
+    });
+
+    test("a move next to a row with no rank gives that row the next key at the end", async () => {
+        const c = ctx("s1");
+        const [a, b, d] = [await spotted(c, "a"), await spotted(c, "b"), await spotted(c, "d")];
+        db.run("UPDATE items SET rank = NULL WHERE id = ?", [b]);
+        expect((await write(c, { verb: "move", ref: a, after: b })).ok).toBe(true);
+        expect(
+            db
+                .query<{ id: string }, []>(`SELECT id FROM items ORDER BY ${SIBLING_ORDER}`)
+                .all()
+                .map((row) => row.id)
+        ).toEqual([d, b, a]);
+    });
+
+    test("a null parent takes an item out, through move and through edit; a null field clears it", async () => {
+        const c = ctx("s1");
+        const [a, b] = [await spotted(c, "a"), await spotted(c, "b")];
+        const parents = () => showItem(db, b)?.refs.out.filter((r) => r.kind === "parent").length;
+
+        expect((await write(c, { verb: "move", ref: b, parent: a })).ok).toBe(true);
+        expect(parents()).toBe(1);
+        expect((await write(c, { verb: "move", ref: b, parent: null })).ok).toBe(true);
+        expect(parents()).toBe(0);
+        const none = await write(c, { verb: "move", ref: b, parent: null });
+        expect(none.ok && none.data.noop).toBe(true);
+
+        expect((await write(c, { verb: "edit", ref: b, parent: a })).ok).toBe(true);
+        expect((await write(c, { verb: "edit", ref: b, parent: null })).ok).toBe(true);
+        expect(parents()).toBe(0);
+
+        expect((await write(c, { verb: "edit", ref: b, fields: { due: "2026-12-24", estimate: 3 } })).ok).toBe(true);
+        expect((await write(c, { verb: "edit", ref: b, fields: { due: null } })).ok).toBe(true);
+        expect(selectItem(db, b)?.fields).toMatchObject({ estimate: 3 });
+        expect(selectItem(db, b)?.fields.due).toBeUndefined();
+    });
+
+    test("a move refuses a cycle, through a parent and through a handoff that holds the new parent", async () => {
+        const c = ctx("s1");
+        const [a, b] = [await spotted(c, "a"), await spotted(c, "b")];
+        expect((await write(c, { verb: "move", ref: b, parent: a })).ok).toBe(true);
+        const cycle = await write(c, { verb: "move", ref: a, parent: b });
+        expect(cycle.ok).toBe(false);
+        expect(cycle.diagnostics[0].code).toBe("PARENT_CYCLE");
+
+        const stamp = {
+            v: 1 as const,
+            actor: actor("s1"),
+            ts: "2026-11-17T20:00:00.000Z",
+            origin: { via: "local" as const },
+        };
+        applyChange(db, {
+            ...stamp,
+            item: asItemId("h_cycle"),
+            kind: "created",
+            payload: { title: "pack", project: "Proj", type: "handoff", state: "open", tags: [], fields: {} },
+        });
+        applyChange(db, {
+            ...stamp,
+            item: asItemId("h_cycle"),
+            kind: "linked",
+            payload: { kind: "member", to: b, slot: "t1" },
+        });
+        const through = await write(c, { verb: "move", ref: "h_cycle", parent: b });
+        expect(through.ok).toBe(false);
+        expect(through.diagnostics[0].code).toBe("PARENT_CYCLE");
+    });
+
+    test("the journal applied again to an empty store gives the same ranks", async () => {
+        const c = ctx("s1");
+        const [a, b, d] = [await spotted(c, "a"), await spotted(c, "b"), await spotted(c, "d")];
+        expect((await write(c, { verb: "move", ref: d, before: a })).ok).toBe(true);
+        expect((await write(c, { verb: "move", ref: a, after: b })).ok).toBe(true);
+        const ranks = (from: Database) =>
+            from.query<{ id: string; rank: string }, []>("SELECT id, rank FROM items ORDER BY id").all();
+        const copy = openWorkDb(":memory:");
+
+        for (const { seq: _seq, ...change } of selectChangesAfter(db, 0, 1000)) {
+            applyChange(copy, change);
+        }
+
+        expect(ranks(copy)).toEqual(ranks(db));
+        copy.close();
+    });
+
+    test("600 moves to one spot keep every key short: the store spreads a crowded spot", async () => {
+        const c = ctx("s1");
+        const ids: string[] = [];
+
+        for (let index = 0; index < 6; index++) {
+            ids.push(await spotted(c, `item ${index}`));
+        }
+
+        for (let index = 0; index < 600; index++) {
+            const moved = index % 2 === 0 ? ids[4] : ids[5];
+            const reply = await write(c, { verb: "move", ref: moved, after: ids[1] });
+            expect(reply.ok).toBe(true);
+        }
+
+        const rows = db
+            .query<{ id: string; rank: string }, []>(`SELECT id, rank FROM items ORDER BY ${SIBLING_ORDER}`)
+            .all();
+        expect(Math.max(...rows.map((row) => row.rank.length))).toBeLessThanOrEqual(RANK_CROWDED);
+        expect(rows.map((row) => row.id)).toEqual([ids[0], ids[1], ids[5], ids[4], ids[2], ids[3]]);
+    });
+
     test("accept, finish, a second finish answers a noop, drop needs a reason", async () => {
         const c = ctx("s1");
         const id = await spotted(c);
@@ -355,5 +492,156 @@ describe("triage", () => {
         expect(byRef.get(a)?.where).toBe("a.ts:3");
         expect(byRef.get(a)?.next.map((n) => n.call?.method)).toEqual(["accept", "drop", "addMember", "handoff"]);
         expect(byRef.get(b)?.group).toBe("reopened-no-worker");
+    });
+
+    test("an item the owner claimed is never 'worker gone': the owner is a person, not a session (W1-20)", async () => {
+        const owner = ctx("owner-web", fakeDelivery("delivered"), { kind: "owner" });
+        const id = await spotted(ctx("s1"), "taken on the board");
+        await write(owner, { verb: "accept", refs: [id] });
+        await write(owner, { verb: "claim", ref: id });
+        const rows = await triage(db, "Proj", async () => false);
+        expect(rows.find((r) => r.ref === id)).toBeUndefined();
+        expect(workerOf(db, asItemId(id))).toMatchObject({ kind: "owner" });
+        expect(
+            workerLabel({ kind: "owner", harness: "web", sessionId: null, sessionTitle: null, model: null, host: null })
+        ).toBe("Owner · web");
+    });
+});
+
+describe("fixed, waits for the owner (P18)", () => {
+    const owner = (delivery: SessionDelivery = fakeDelivery("delivered")) =>
+        ctx("owner-1", delivery, { kind: "owner" });
+
+    async function fixedIdea(agent: WorkContext, title: string): Promise<string> {
+        const id = await spotted(agent, title, { type: "idea" });
+        const reply = await write(agent, { verb: "finish", ref: id, proof: `proof of ${title}` });
+
+        if (!reply.ok || reply.data.items[0].state !== "fixed") {
+            throw new Error(`${id} did not wait for the owner`);
+        }
+
+        return id;
+    }
+
+    function refsOf(result: ReturnType<typeof listItems>): string[] {
+        return result.ok ? result.rows.map((row) => row.ref).sort() : [];
+    }
+
+    test("the owner confirms two fixed items at once: both are done, keep the agent's proof and worker, and lose the tag", async () => {
+        const agent = ctx("finder");
+        const first = await fixedIdea(agent, "first");
+        const second = await fixedIdea(agent, "second");
+        const waiting = await spotted(agent, "still spotted", { type: "idea" });
+        expect(refsOf(listItems(db, { states: ["fixed"] }))).toEqual([first, second].sort());
+        expect(refsOf(listItems(db, { tag: "awaits-owner" }))).toEqual([first, second].sort());
+
+        const refused = await write(ctx("finder"), { verb: "confirm", refs: [first] });
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostics[0].code).toBe("ROLE_REFUSED");
+        expect(refused.diagnostics[0].message).toContain(`confirm of ${first} (type idea) needs lead or owner`);
+
+        const confirmed = await write(owner(), { verb: "confirm", refs: [first, second, waiting] });
+        expect(confirmed.ok && confirmed.data.items.map((item) => `${item.id} ${item.state}`)).toEqual([
+            `${first} done`,
+            `${second} done`,
+            `${waiting} spotted`,
+        ]);
+        expect(confirmed.diagnostics.map((d) => d.code)).toEqual(["NOOP"]);
+        expect(refsOf(listItems(db, { tag: "awaits-owner" }))).toEqual([]);
+        expect(selectItem(db, first)?.tags).toEqual([]);
+        expect(workerOf(db, asItemId(first))?.sessionId).toBe("finder");
+        expect(
+            showItem(db, first)
+                ?.log.filter((change) => change.kind === "moved")
+                .map((change) => change.payload)
+        ).toEqual([
+            { from: "spotted", to: "fixed", proof: { text: "proof of first" } },
+            { from: "fixed", to: "done" },
+        ]);
+    });
+
+    test("a rejection reopens a fixed item with the reason and sends it to the agent", async () => {
+        const delivery = fakeDelivery("delivered");
+        const id = await fixedIdea(ctx("finder", delivery), "half done");
+        const reply = await reopen(owner(delivery), { ref: id, why: "the second case still fails" });
+        expect(reply.ok).toBe(true);
+
+        if (!reply.ok) {
+            return;
+        }
+
+        expect(reply.data.item.state).toBe("reopened");
+        expect(reply.data.item.tags).toEqual([]);
+        expect(reply.data.worker?.sessionId).toBe("finder");
+        expect(delivery.sent[0].text).toContain("Why: the second case still fails");
+    });
+
+    test("triage shows a fixed item under awaits-owner with confirm and reopen as its next actions", async () => {
+        const id = await fixedIdea(ctx("finder"), "waits");
+        const rows = await triage(db, "Proj", async () => true);
+        const row = rows.find((r) => r.ref === id);
+        expect(row).toMatchObject({ group: "awaits-owner", state: "fixed" });
+        expect(row?.worker).toBeDefined();
+        expect(row?.next.map((n) => n.call?.method)).toEqual(["confirm", "reopen"]);
+        const text = workFormatters().triage.text(rows, { tty: false, width: 120 }).join("\n");
+        expect(text).toContain("awaits-owner:");
+        expect(text).toContain("fixed by:");
+    });
+
+    test("a typed awaits-owner tag is left out, and a fixed item keeps the one its state gives", async () => {
+        const made = await write(ctx("s1"), { verb: "add", type: "task", title: "tagged" });
+        const id = made.ok ? made.data.items[0].id : "";
+        const typed = await write(ctx("s1"), { verb: "edit", ref: id, tags: ["x", "awaits-owner"] });
+        expect(typed.ok && typed.data.items[0].tags).toEqual(["x"]);
+        expect(typed.diagnostics.map((d) => d.code)).toEqual(["TAG_DERIVED"]);
+
+        const fixed = await fixedIdea(ctx("finder"), "tags stay");
+        const kept = await write(ctx("finder"), { verb: "edit", ref: fixed, tags: ["y"] });
+        expect(kept.ok && kept.data.items[0].tags).toEqual(["y", "awaits-owner"]);
+    });
+
+    test("the migration keeps every item and drops a typed awaits-owner tag; a replay of the journal gives the same items", async () => {
+        const agent = ctx("finder");
+        const confirmed = await fixedIdea(agent, "confirmed");
+        const waiting = await fixedIdea(agent, "waiting");
+        const rejected = await fixedIdea(agent, "rejected");
+        await write(owner(), { verb: "confirm", refs: [confirmed] });
+        await reopen(owner(), { ref: rejected, why: "not yet" });
+        await write(agent, { verb: "edit", ref: waiting, tags: ["ui"] });
+        const plain = await spotted(agent, "plain");
+
+        const items = (target: Database) => target.query("SELECT * FROM items ORDER BY id").all();
+        const replayed = openWorkDb(":memory:");
+
+        try {
+            for (const change of selectChangesAfter(db, 0, 10_000)) {
+                applyChange(replayed, change);
+            }
+
+            expect(items(replayed)).toEqual(items(db));
+        } finally {
+            replayed.close();
+        }
+
+        // A row from an older build with a typed copy of the tag keeps only what its state gives.
+        db.run("UPDATE items SET tags = ? WHERE id = ?", ['["ui","awaits-owner"]', plain]);
+        const before = items(db).length;
+        const migration = WORK_MIGRATIONS.find((m) => m.id === "2026-12-work-v4-awaits-owner");
+        expect(migration).toBeDefined();
+        migration?.apply(db, { tableName: "items" });
+        expect(items(db)).toHaveLength(before);
+        expect(selectItem(db, plain)?.tags).toEqual(["ui"]);
+        expect(selectItem(db, waiting)?.tags).toEqual(["ui", "awaits-owner"]);
+        expect(selectItem(db, confirmed)?.state).toBe("done");
+    });
+
+    test("the widget counts carry the items that wait for the owner, and a confirm takes them off", async () => {
+        const agent = ctx("finder");
+        const waiting = await fixedIdea(agent, "waiting");
+        await spotted(agent, "still spotted");
+        expect(projectCounts(db)).toEqual([{ project: "Proj", spotted: 1, reopened: 0, fixed: 1, held: 0 }]);
+
+        await write(owner(), { verb: "confirm", refs: [waiting] });
+        expect(projectCounts(db)).toEqual([{ project: "Proj", spotted: 1, reopened: 0, fixed: 0, held: 0 }]);
     });
 });
