@@ -197,6 +197,25 @@ export class LineSpeakers {
         );
     }
 
+    /** Names a listener could choose if the channel itself was wrong. Keep the same
+     * attendance, mute, endpoint and seat boundaries on each hypothetical input. */
+    correctionChoices(index: number, eligible: string[]): string[] {
+        const line = this.rows.get(index);
+        if (!line || eligible.length > 1) {
+            return eligible;
+        }
+        const names = [...eligible];
+        for (const share of [0, 1]) {
+            const route = this.resolve({ ...line, micShare: share, energyMic: share, energyMicRaw: share });
+            for (const name of route.choices) {
+                if (!names.some((n) => sameName(n, name))) {
+                    names.push(name);
+                }
+            }
+        }
+        return names;
+    }
+
     choices(indices: readonly number[]): string[] | undefined {
         const [first, ...others] = indices.flatMap((i) => this.eligibility.get(i) ?? []);
         return first?.choices.filter((name) =>
