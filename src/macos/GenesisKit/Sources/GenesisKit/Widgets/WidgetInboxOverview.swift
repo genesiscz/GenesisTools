@@ -524,10 +524,17 @@ struct WidgetInboxRowHead: View, Equatable {
             Image(systemName: LiveWidgetView.kindSymbol(value.kind)).font(.system(size: 11))
                 .foregroundStyle(.secondary).frame(width: 14).padding(.top, 1)
             VStack(alignment: .leading, spacing: 3) {
-                (value.titleIsMarkdown ? Text(.init(value.title)) : Text(value.title))
-                    .font(.system(size: 12.5, weight: open ? .semibold : .medium))
-                    .lineLimit(open ? value.openLineLimit : 2)
-                    .fixedSize(horizontal: false, vertical: true)
+                let title = value.titleIsMarkdown ? Text(.init(value.title)) : Text(value.title)
+                if open {
+                    // Open, a long question folds at the card's limit with Show all under it; closed, a click opens it.
+                    WidgetFoldedText(text: title, lines: value.openLineLimit,
+                                     identifier: value.identifierPrefix + value.id + ".title")
+                        .font(.system(size: 12.5, weight: .semibold))
+                } else {
+                    title.font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 // A sub-agent's decision names its thread and lead: each session numbers its own (DECISION 46 b).
                 if let askedIn = value.askedIn, !askedIn.isEmpty {
                     WidgetAskedInLine(askedIn)
