@@ -114,9 +114,15 @@ export function assignmentsOf(
 
 /**
  * Puts the assignments into the record: the same label and stretch given again replaces the earlier one (to the same
- * person it changes nothing), anything else is a new `a<n>` entry.
+ * person it changes nothing), anything else is a new `a<n>` entry. `adopts` names an unchanged assignment that
+ * becomes the latest act all the same: a person gives again what an agent gave, so the journal names the person.
  */
-export function putAssignments(record: MeetingRecord, assigned: Assigned[], now: string): void {
+export function putAssignments(
+    record: MeetingRecord,
+    assigned: Assigned[],
+    now: string,
+    adopts?: (known: SpeakerAssignment) => boolean
+): void {
     if (assigned.length === 0) {
         return;
     }
@@ -132,7 +138,7 @@ export function putAssignments(record: MeetingRecord, assigned: Assigned[], now:
         if (known && known.person === one.person && known.email === one.email) {
             // The latest act wins in the transcript (`at`): a later assignment that gave part of this stretch to
             // someone else is undone by giving the stretch again, so the entry becomes the latest act once more.
-            if (overriddenSince(next, known)) {
+            if (overriddenSince(next, known) || adopts?.(known)) {
                 next[index] = { ...known, at: now };
             }
 

@@ -31,6 +31,7 @@ import {
     type MeetingStore,
     meetingItemSchema,
     nextId,
+    type SpeakerAssignment,
     type SpellingReach,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule, meetingRuleNames } from "@genesiscz/utils/meetings/rules";
@@ -276,6 +277,11 @@ interface ActionContext {
     prepared: Prepared;
     /** A saved entry of this meeting by its token, for reopen and revert. */
     entryOf(token: string | undefined): JournalEntry | undefined;
+    /**
+     * Set when a person decides: whether this saved assignment is not yet a person's own. Giving it again, unchanged,
+     * then makes it the person's (voice seeds and learning read only a person's assignments).
+     */
+    adopts?(assignment: SpeakerAssignment): boolean;
 }
 
 interface ActionHandler<K extends JournalActionKind> {
@@ -1121,13 +1127,13 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
 
             return { transcript: await inputs.transcript(record) };
         },
-        mutate: (record, action, { now, prepared }) => {
+        mutate: (record, action, { now, prepared, adopts }) => {
             const { assigned, skipped } = assignmentsOf(action, prepared.transcript);
             // Said with the plan and with the saved decision, so no door gives a person's answer away unseen.
             const warnings = assignmentConflicts({ record, transcript: prepared.transcript, assigned }).map(
                 (conflict) => assignConflictText(conflict, action.person)
             );
-            putAssignments(record, assigned, now);
+            putAssignments(record, assigned, now, adopts);
             const change = assigned.map((one) => `${assignmentText(one)} → ${one.person}`).join(", ");
             return {
                 history: { command: "speakers assign", change },
@@ -2566,6 +2572,20 @@ export class DecisionJournal {
                 }
                 return entry;
             },
+            ...(action.kind === "assign" && isPersonActor(request.actor.kind)
+                ? {
+                      adopts: (assignment) =>
+                          !this.read(meeting).some(
+                              (entry) =>
+                                  !entry.revertedBy &&
+                                  entry.action.kind === "assign" &&
+                                  isPersonActor(entry.actor.kind) &&
+                                  entry.assignments?.some(
+                                      ({ after }) => after?.id === assignment.id && after?.at === assignment.at
+                                  )
+                          ),
+                  }
+                : {}),
         };
         const plan = DICTIONARY_ACTIONS.has(action.kind)
             ? dictionaryPlan({

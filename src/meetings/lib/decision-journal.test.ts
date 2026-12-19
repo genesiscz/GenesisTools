@@ -3460,6 +3460,33 @@ describe("speaker assignments (assign)", () => {
         ).rejects.toMatchObject({ code: "item-changed" });
     });
 
+    test("a person who gives again what an agent gave makes the assignment their own; a second time changes nothing", async () => {
+        const fx = await assignFixture();
+        // The adoption is a later act, so this journal's clock moves with every decision.
+        let tick = 0;
+        const journal = new DecisionJournal({
+            store: fx.store,
+            ledger: () => undefined,
+            split: { transcript: async () => transcript },
+            now: () => new Date(Date.parse(now) + 1000 * tick++),
+        });
+        const action = {
+            kind: "assign" as const,
+            person: "Dana Example",
+            stretches: [{ label: "S1", fromSec: 5, toSec: 35 }],
+        };
+        const relayer = { kind: "agent", harness: "fixture", session: null } as const;
+        await journal.apply({ meeting: fx.meeting.id, action, actor: relayer });
+        const repeated = await journal.apply({ meeting: fx.meeting.id, action, actor: relayer });
+        const adopted = await journal.apply({ meeting: fx.meeting.id, action, actor: person });
+        const again = await journal.apply({ meeting: fx.meeting.id, action, actor: person });
+
+        expect(repeated.entry).toBeUndefined();
+        expect(adopted.entry).toMatchObject({ actor: person, assignments: [{ id: "a1" }] });
+        expect(again.entry).toBeUndefined();
+        expect(fx.record().speakers.assignments?.map((one) => [one.id, one.person])).toEqual([["a1", "Dana Example"]]);
+    });
+
     // record.ts: "A later assignment over the same lines wins". A stretch given again keeps its id, so the order of
     // the acts, not the order of the list, must decide a line two assignments cover.
     test("the latest act wins on a line two assignments cover, also when it gives an earlier stretch again", async () => {
