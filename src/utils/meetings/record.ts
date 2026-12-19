@@ -294,6 +294,21 @@ export const speakerAssignmentSchema = z.object({
 });
 export type SpeakerAssignment = z.infer<typeof speakerAssignmentSchema>;
 
+/** A line that several people speak stores them in order, joined like this, as its `speaker` and its question's answer. */
+export const VOICE_JOIN = " + ";
+
+/** The people a stored speaker value names: the one person, or each voice of a joined value once, in order. */
+export function speakerVoices(name: string): string[] {
+    return [
+        ...new Set(
+            name
+                .split(VOICE_JOIN)
+                .map((part) => part.trim())
+                .filter(Boolean)
+        ),
+    ];
+}
+
 /** A suggestion a rule made and a person decides: confirm or reject. */
 export const meetingItemSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("removal"), fromSec: z.number(), toSec: z.number(), heard: z.string(), ...itemBase }),
@@ -638,6 +653,32 @@ export function joinAliases(record: Pick<MeetingRecord, "id" | "join">): Map<str
             .filter((part) => part.record !== record.id)
             .map((part) => [part.record, part.offsetMs])
     );
+}
+
+/**
+ * Until 2026-12-20 an answer that named several voices took the joined name of an earlier such line for one more
+ * person. Each new answer then held every earlier one, and the stored names doubled with each line (megabytes in one
+ * item). A read counts each voice once; the next write of the record stores the repaired values.
+ */
+function repairJoinedVoices(record: { items: MeetingItem[] }): void {
+    const once = (value: string) => {
+        const voices = speakerVoices(value).join(VOICE_JOIN);
+        return voices.length < value.length ? voices : value;
+    };
+
+    for (const item of record.items) {
+        if (item.kind === "speaker-range") {
+            if (item.voices?.some((voice) => voice.includes(VOICE_JOIN))) {
+                item.voices = [...new Set(item.voices.flatMap(speakerVoices))];
+            }
+
+            if (item.speaker?.includes(VOICE_JOIN)) {
+                item.speaker = once(item.speaker);
+            }
+        } else if (item.kind === "question" && item.about === "speaker" && item.answer?.includes(VOICE_JOIN)) {
+            item.answer = once(item.answer);
+        }
+    }
 }
 
 export const meetingRecordSchema = z.object({
@@ -1059,6 +1100,7 @@ export class MeetingStore {
             return undefined;
         }
 
+        repairJoinedVoices(parsed.data);
         return parsed.data;
     }
 

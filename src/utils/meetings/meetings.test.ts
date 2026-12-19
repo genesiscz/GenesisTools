@@ -1046,6 +1046,53 @@ describe("meeting records", () => {
         expect(new MeetingStore(store.storage).read(created.id)?.sources).toEqual(fields.sources);
     });
 
+    test("a read counts each voice of a doubled several-voices name once", async () => {
+        stores += 1;
+        const store = new MeetingStore(new Storage(`meetings-joined-voices-${stores}`));
+        const created = await store.create(
+            { title: "Planning", start: "2026-11-12T14:00:00.000Z", createdBy: "new" as const },
+            { command: "test", change: "create" }
+        );
+        const doubled = "Alice Example + Bob Example + Alice Example + Bob Example";
+        const raw = SafeJSON.parse(fs.readFileSync(store.path(created.id), "utf8"));
+        raw.items = [
+            {
+                id: "i1",
+                kind: "speaker-range",
+                status: "confirmed",
+                label: "Speaker 1",
+                fromSec: 0,
+                toSec: 0,
+                speaker: doubled,
+                voices: ["Alice Example", "Bob Example", "Alice Example + Bob Example"],
+                rules: [],
+                suggestedAt: "2026-11-12T14:00:00.000Z",
+            },
+            {
+                id: "i2",
+                kind: "question",
+                status: "confirmed",
+                about: "speaker",
+                fromSec: 0,
+                toSec: 5,
+                question: "Who speaks?",
+                choices: ["Alice Example", "Bob Example"],
+                decides: ["i1"],
+                answer: doubled,
+                rules: [],
+                suggestedAt: "2026-11-12T14:00:00.000Z",
+            },
+        ];
+        fs.writeFileSync(store.path(created.id), SafeJSON.stringify(raw));
+
+        const items = new MeetingStore(store.storage).read(created.id)?.items;
+        expect(items?.[0]).toMatchObject({
+            speaker: "Alice Example + Bob Example",
+            voices: ["Alice Example", "Bob Example"],
+        });
+        expect(items?.[1]).toMatchObject({ answer: "Alice Example + Bob Example" });
+    });
+
     test("preserved source-audio metadata validates its source identity, digest and size", () => {
         const base = {
             id: "fixture",

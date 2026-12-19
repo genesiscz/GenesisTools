@@ -108,6 +108,7 @@ import {
 } from "./lib/join-retirements";
 import { joinedTranscript, mergedParticipants } from "./lib/joined-source";
 import { chunkLineTable, type LineTableRow, lineTable, lineTableTsv } from "./lib/line-table";
+import { recordPeople } from "./lib/listen-answers";
 import { localSpeechDuring, localSpeechLines } from "./lib/local-speech";
 import { askProjectAtEnd } from "./lib/meeting-end";
 import { OpenedMeeting } from "./lib/opened-meeting";
@@ -3608,6 +3609,46 @@ describe("several voices", () => {
         expect(draft.items[0]).toMatchObject({ speaker: "Alice Example", status: "confirmed" });
         expect(draft.items[0]).not.toHaveProperty("voices");
         expect(draft.items[0]).not.toHaveProperty("segments");
+    });
+
+    test("a second several-voices answer never takes the first line's joined name for a third person", () => {
+        const range = (id: string, at: number) => ({
+            id,
+            kind: "speaker-range" as const,
+            status: "suggested" as const,
+            label: "Speaker 1",
+            fromSec: at,
+            toSec: at,
+            rules: [],
+            suggestedAt: now,
+        });
+        const question = (id: string, at: number, decides: string) => ({
+            id,
+            kind: "question" as const,
+            status: "suggested" as const,
+            about: "speaker" as const,
+            fromSec: at,
+            toSec: at + 5,
+            question: "Who speaks?",
+            choices: ["Alice Example", "Bob Example"],
+            decides: [decides],
+            rules: [],
+            suggestedAt: now,
+        });
+        const draft = meetingRecordSchema.parse({
+            ...record,
+            items: [range("i1", 0), question("i2", 0, "i1"), range("i3", 10), question("i4", 10, "i3")],
+        });
+        const transcript = [line("Speaker 1", 0, "First part here."), line("Speaker 1", 10, "Second part here.")];
+
+        answerQuestion(draft, "i2", { answer: "Alice Example + Bob Example", now, transcript });
+        expect(recordPeople(draft)).not.toContain("Alice Example + Bob Example");
+        answerQuestion(draft, "i4", { answer: "Alice Example + Bob Example", now, transcript });
+
+        expect(draft.items[2]).toMatchObject({
+            speaker: "Alice Example + Bob Example",
+            voices: ["Alice Example", "Bob Example"],
+        });
     });
 });
 

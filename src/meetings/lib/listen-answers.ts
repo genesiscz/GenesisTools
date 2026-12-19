@@ -1,5 +1,5 @@
 import { foldText } from "@genesiscz/utils/meetings/people-directory";
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, type MeetingRecord, speakerVoices } from "@genesiscz/utils/meetings/record";
 import { heardLineAt } from "@genesiscz/utils/transcribe/apply";
 import type { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
@@ -189,16 +189,19 @@ function nameTokens(name: string): string[] {
     return foldWords(name.replace(/\([^)]*\)/g, ""));
 }
 
+/** Every person the record names. A line that several people speak gives its voices, never their joined name. */
 export function recordPeople(record: MeetingRecord): string[] {
     return [
-        ...new Set([
-            ...record.participants.map((person) => person.name),
-            ...(record.attendance?.people.map((person) => person.name) ?? []),
-            ...Object.values(record.speakers.labels),
-            ...record.items.flatMap((item) =>
-                item.kind === "speaker-range" && item.status === "confirmed" && item.speaker ? [item.speaker] : []
-            ),
-        ]),
+        ...new Set(
+            [
+                ...record.participants.map((person) => person.name),
+                ...(record.attendance?.people.map((person) => person.name) ?? []),
+                ...Object.values(record.speakers.labels),
+                ...record.items.flatMap((item) =>
+                    item.kind === "speaker-range" && item.status === "confirmed" && item.speaker ? [item.speaker] : []
+                ),
+            ].flatMap(speakerVoices)
+        ),
     ];
 }
 
