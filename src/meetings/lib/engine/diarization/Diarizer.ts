@@ -4,8 +4,6 @@ import type { AnonymousTurn, TurnResult } from "./turns";
 export interface TurnModels {
     readonly segmentation: string;
     readonly embedding: string;
-    /** Optional local reference, never provisioned or used for identity. */
-    readonly wespeaker?: string;
 }
 
 export interface TurnRequest {

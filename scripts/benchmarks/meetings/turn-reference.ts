@@ -1,4 +1,5 @@
 import type { Detection, TurnRequest } from "../../../src/meetings/lib/engine/diarization/Diarizer";
+import { diarizers } from "../../../src/meetings/lib/engine/diarization/registry";
 import { type AnonymousTurn, scoreTurns } from "../../../src/meetings/lib/engine/diarization/turns";
 import { MeetingEngine } from "../../../src/meetings/lib/engine/MeetingEngine";
 import { modes, substitute } from "../../../src/meetings/lib/engine/modes";
@@ -10,7 +11,8 @@ import {
     validPhysicalSpan,
 } from "../../../src/meetings/lib/engine/signal/VerifiedPcm";
 
-const backends = ["sherpa", "sherpa-wespeaker", "constrained", "frame-aware", "windowed"] as const;
+/** Every detector a mode can bind, except the replay of the provider's own turns. */
+const backends = diarizers.ids.filter((id) => id !== "captured");
 
 /** A single request fixes the physical route. No references or captured labels enter inference. */
 export async function probeTurnBackends(
@@ -34,24 +36,15 @@ export async function probeTurnBackends(
     }
 
     const ordered = reverse ? rows.reverse() : rows;
-    const control = ordered.find((row) => row.adapter === "sherpa")?.result.runtime;
-    for (const { adapter, result } of ordered) {
+    const [control] = ordered.flatMap((row) => (row.result.runtime ? [row.result.runtime] : []));
+    for (const { result } of ordered) {
         const runtime = result.runtime;
         if (
             runtime &&
-            ((adapter === "windowed" && runtime.settings.origin !== request.pcm.address.fromSample) ||
-                (adapter === "frame-aware") !== (result.overlapWarnings !== undefined))
-        ) {
-            throw new Error("Unbound acoustic comparison inputs");
-        }
-        if (!runtime || !control) {
-            continue;
-        }
-        const sameEncoder = control.embeddingDigest === runtime.embeddingDigest;
-        if (
-            control.segmentationDigest !== runtime.segmentationDigest ||
-            (adapter === "sherpa-wespeaker") === sameEncoder ||
-            ((adapter === "frame-aware" || adapter === "constrained") && control.nativeDigest !== runtime.nativeDigest)
+            control &&
+            (runtime.segmentationDigest !== control.segmentationDigest ||
+                runtime.embeddingDigest !== control.embeddingDigest ||
+                runtime.settings.origin !== request.pcm.address.fromSample)
         ) {
             throw new Error("Unexpected acoustic comparison inputs");
         }

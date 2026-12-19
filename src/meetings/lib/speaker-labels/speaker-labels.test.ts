@@ -32,7 +32,7 @@ import { groupTurns, transcriptMarkdown, transcriptTextLines } from "@genesiscz/
 import * as terms from "@genesiscz/utils/transcribe/terms";
 import { alignTurns } from "../engine/diarization/alignment";
 import { boundNativeTail } from "../engine/diarization/native-protocol";
-import { detectTurns } from "../engine/diarization/registry";
+import { detectTurns, diarizers } from "../engine/diarization/registry";
 import { nativeSegments, sherpaTurns } from "../engine/diarization/SherpaDiarizer";
 import { capturedTurns, projectTurnClusters, scoreTurns, type TurnProjection } from "../engine/diarization/turns";
 import { embedVoiceWindows, type WindowEmbedding } from "../engine/embedding/encode";
@@ -2258,25 +2258,17 @@ describe("anonymous turns on one measured route", () => {
         }
         const models = { segmentation: "/missing/segmentation", embedding: "/missing/embedding" };
         const request = { pcm, models, timeoutMs: 1000, lines: [turn("0", 80, 400)] };
-        for (const adapter of [
-            "captured",
-            "sherpa",
-            "sherpa-wespeaker",
-            "constrained",
-            "frame-aware",
-            "windowed",
-        ] as const) {
+        for (const adapter of diarizers.ids) {
             const engine = new MeetingEngine(substitute(modes.automatic, { operation: "diarize", adapter }));
             expect(engine.mode.parts.speech).toBe(adapter);
             expect(engine.diarizer.id).toBe(adapter);
             expect((await engine.diarizer.detect(request)).kind).toBe(adapter === "captured" ? "ok" : "unavailable");
         }
-        expect(await detectTurns("constrained", { ...request, signal: AbortSignal.abort() })).toMatchObject({
+        expect(await detectTurns("recording", { ...request, signal: AbortSignal.abort() })).toMatchObject({
             kind: "cancelled",
         });
-        expect((await detectTurns("sherpa-wespeaker", request)).kind).toBe("unavailable");
         expect(await detectTurns("captured", request)).toMatchObject({ kind: "ok", pcmDigest: pcm.address.pcmDigest });
-        expect((await detectTurns("sherpa", request)).kind).toBe("unavailable");
+        expect((await detectTurns("recording", request)).kind).toBe("unavailable");
         expect((await sherpaTurns({ pcm, models, timeoutMs: 1000 })).kind).toBe("unavailable");
         expect((await sherpaTurns({ pcm, models, timeoutMs: 1000, signal: AbortSignal.abort() })).kind).toBe(
             "cancelled"

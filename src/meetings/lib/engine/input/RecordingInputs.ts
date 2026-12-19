@@ -13,7 +13,6 @@ import { recordSourceAudio } from "../../source-audio";
 import { channelFor } from "../../speaker-eligibility";
 import type { SamplingEvidence } from "../../speaker-labels/voice";
 import type { SuggestInputs } from "../../suggest";
-import { weSpeakerFile } from "../embedding/WindowEncoding";
 import { windowKey } from "../learning/material";
 import type { MeetingEngine } from "../MeetingEngine";
 import { MAX_RECORDING_SEC } from "../signal/ChannelEvidence";
@@ -308,11 +307,7 @@ export class RecordingInputs {
                   const span = transcriptToSamples(clock, { fromSec: line.startSec, toSec: line.endSec });
                   return span && line.liveVoiceId !== undefined ? [{ ...span, group: String(line.liveVoiceId) }] : [];
               });
-        const models = {
-            embedding: EMBEDDING_MODEL.file,
-            segmentation: SEGMENTATION_MODEL.file,
-            wespeaker: weSpeakerFile(),
-        };
+        const models = { embedding: EMBEDDING_MODEL.file, segmentation: SEGMENTATION_MODEL.file };
         const route = await scope
             .measureAsync("detect.recording", () =>
                 engine.detectRoute({

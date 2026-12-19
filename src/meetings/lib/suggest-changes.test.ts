@@ -484,8 +484,8 @@ test("trial selections are ephemeral, sealed to the source and reject missing ac
     const { modes, substitute } = await import("./engine/modes");
     const { record, store } = await makeCall({ scenario: ordinary });
     const before = store.read(record.id);
-    const comparison = substitute(modes.automatic, { operation: "diarize", adapter: "sherpa" });
-    expect(comparison.parts.speech).toBe("sherpa");
+    const comparison = substitute(modes.automatic, { operation: "diarize", adapter: "captured" });
+    expect(comparison.parts.speech).toBe("captured");
     expect(modes.automatic.parts.speech).toBe("recording");
     expect(modes.automatic.parts.learn).toBe("verified");
     expect(modes["three-pass"].parts.learn).toBe("verified");

@@ -1145,7 +1145,9 @@ test("the selected window reaches the speaker labeler with its ordinary library 
     expect(() => route.bind({ ...input, targetGroup: "room" })).toThrow();
     const wrongClock = VerifiedPcm.create(pcm.copySamples(), { ...pcm.address, clockMapId: "other" });
     expect(() => route.bind({ ...input, pcm: wrongClock })).toThrow();
-    const nativeEngine = new MeetingEngine(substitute(partialEngine.mode, { operation: "diarize", adapter: "sherpa" }));
+    const nativeEngine = new MeetingEngine(
+        substitute(partialEngine.mode, { operation: "diarize", adapter: "recording" })
+    );
     expect(() => nativeEngine.voiceReader({ sound: meetingSound, evidence })).toThrow();
     expect(() => nativeEngine.voiceReader({ sound: meetingSound, evidence, route })).toThrow();
     const heard: string[] = [];

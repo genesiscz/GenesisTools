@@ -6,7 +6,7 @@ export const settings = Object.freeze({ clustering, minDurationOn: 0.3, minDurat
 // The interpretation of the seven scores, frame stride and receptive field are model-specific.
 export const frameModelDigest = "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079";
 export const frameGeometry = Object.freeze({ stride: 270, receptiveField: 991 });
-export const groupingMethod = z.enum(["native", "constrained", "frame-aware", "windowed", "recording"]);
+export const groupingMethod = z.enum(["native", "recording"]);
 
 /** Only the bounded frame path avoids the native clusterer's quadratic memory growth. */
 export function sampleLimit(grouping: z.infer<typeof groupingMethod>) {
