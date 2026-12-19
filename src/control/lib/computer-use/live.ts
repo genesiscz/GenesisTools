@@ -11,10 +11,12 @@ import {
     type LiveStep,
     type liveOptions,
     name,
+    predictionSchema,
     type selector,
     stepSchema,
 } from "./live-contract";
 import { LiveDecision, type LiveDecisionAdapter } from "./live-decision";
+import { predictContinuation, type ScheduledStep } from "./live-prediction";
 import { type ChoiceProvider, choiceId, selectedIds, streamChoices } from "./live-provider";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
 
@@ -301,7 +303,7 @@ export class LiveSession {
      * Input literals are replaced with positional parameters. No local persistence. */
     async learn(steps: LiveStep[], signal?: AbortSignal) {
         const plan = batch.parse(steps);
-        const result = await this.execute(plan, () => plan, signal, true);
+        const result = await this.execute(plan, () => plan, signal, "learn");
         if (!result.ok) {
             return result;
         }
@@ -321,6 +323,15 @@ export class LiveSession {
     async run(steps: LiveStep[], signal?: AbortSignal) {
         const plan = batch.parse(steps);
         return this.execute(plan, () => plan, signal);
+    }
+
+    async predict(input: z.input<typeof predictionSchema>, signal?: AbortSignal) {
+        const parsed = predictionSchema.parse(input);
+        this.checkVision(parsed.choices.map((c) => c.when));
+        const schedule = predictContinuation(parsed, this.decision);
+        const plan = [...parsed.prefix, ...parsed.choices.flatMap((c) => c.steps)];
+        const result = await this.execute(plan, schedule.steps, signal, "predict");
+        return { ...result, prediction: schedule.trace };
     }
 
     async stream(input: z.input<typeof streamingPlan>, signal?: AbortSignal) {
@@ -349,9 +360,9 @@ export class LiveSession {
 
     private async execute(
         plan: LiveStep[],
-        source: (budget: OperationBudget) => Iterable<LiveStep> | AsyncIterable<LiveStep>,
+        source: (budget: OperationBudget) => Iterable<ScheduledStep> | AsyncIterable<ScheduledStep>,
         signal?: AbortSignal,
-        learning = false
+        mode: "run" | "learn" | "predict" = "run"
     ) {
         for (const step of plan) {
             if (step.op !== "click" || !step.fallback) {
@@ -372,11 +383,21 @@ export class LiveSession {
             let effect: "none" | "dispatched" | "unknown" | "not_started" = "none";
             try {
                 const first = plan[0];
-                const needsImage = first.op === "click_ocr" || (first.op === "wait" && "ocr" in first.expect);
+                const needsImage =
+                    mode !== "predict" && (first.op === "click_ocr" || (first.op === "wait" && "ocr" in first.expect));
                 let state = await this.read(budget, needsImage);
                 for await (const step of source(budget)) {
                     budget.remaining();
                     effect = "none";
+                    if (step.op === "guard") {
+                        // The original observation may predate both inference and changes
+                        // caused by the prefix. Never wait for a wrong prediction to become true.
+                        state = await this.read(budget, step.image);
+                        if (!holds(state, step.when)) {
+                            throw new Error("Predicted state did not match. No continuation was dispatched.");
+                        }
+                        continue;
+                    }
                     if (step.op === "click_ocr") {
                         if (!state.visual) {
                             state = await this.read(budget);
@@ -461,7 +482,7 @@ export class LiveSession {
                         }
                         budget.take("action");
                         effect = "unknown";
-                        if (learning && step.op === "click") {
+                        if (mode === "learn" && step.op === "click") {
                             // Persist the admitted selector only. Replaying a learned routine
                             // never grants new permission to contact the chooser.
                             plan[completed] = { op: "click", target: resolvedTarget, expect: step.expect };

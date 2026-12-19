@@ -8,7 +8,7 @@ import { recoveryOptionsSchema } from "../decision/recovery";
 import { nativeSequenceSchema } from "../decision/sequence";
 import { bindingSchema, workflowPlanSchema } from "../decision/workflow";
 
-import { appSchema, batch, liveOptions } from "./live-contract";
+import { appSchema, batch, liveOptions, predictionSchema } from "./live-contract";
 
 export { appSchema } from "./live-contract";
 /**
@@ -47,7 +47,10 @@ const point = {
     coordinate_space: z.enum(["image", "screen"]).default("image"),
 };
 export const computerSchemas = {
-    run_live: z.object({ session: liveOptions, steps: batch }).strict(),
+    run_live: z
+        .object({ session: liveOptions, steps: batch.optional(), predict: predictionSchema.optional() })
+        .strict()
+        .refine((input) => (input.steps === undefined) !== (input.predict === undefined), "Choose steps or predict"),
     assist_task: z
         .object({
             app: appSchema,
