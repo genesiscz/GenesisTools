@@ -199,6 +199,13 @@ extension SnapshotSupportTests {
 }
 
 final class CursorFeedbackGateTests: XCTestCase {
+    func testOnlyBestEffortLiveFeedbackRunsAheadOfTheGlide() {
+        let live = ["ax-tool", "live-session", "--app", "Fixture"]
+        XCTAssertFalse(cursorWaitsForPresentation(arguments: live, environment: [:]))
+        XCTAssertTrue(cursorWaitsForPresentation(arguments: live, environment: ["GENESIS_CONTROL_CURSOR_WAIT": "required"]))
+        XCTAssertTrue(cursorWaitsForPresentation(arguments: ["ax-tool", "act", "--app", "live-session"], environment: [:]))
+    }
+
     func testNoActivateKeepsTheOverlay() {
         // --no-activate used to switch the overlay off, because the helper was activated when it
         // showed (cmux -> ax-tool, 2026-09-21). The helper now runs with the .prohibited activation
