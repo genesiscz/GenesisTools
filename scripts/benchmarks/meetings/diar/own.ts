@@ -30,6 +30,7 @@ import { recordSourceAudio } from "../../../../src/meetings/lib/source-audio";
 import { sourceRefOf } from "../../../../src/meetings/lib/sources";
 import { collectTruth } from "../truth";
 import { benchPath, freeBytes } from "./corpus";
+import { SEVERAL, SOMEONE_ELSE } from "./ledger";
 import type { Corpus, CorpusItem, TruthLedger } from "./types";
 
 const RATE = 16000;
@@ -307,7 +308,8 @@ function readLedger(): LedgerTruth | undefined {
     const disputed = new Set(ledger.conflicts.map((conflict) => `${conflict.meeting}#${conflict.line}`));
     const byMeeting = new Map<string, Map<number, string>>();
     for (const row of ledger.lines) {
-        if (disputed.has(`${row.meeting}#${row.line}`)) {
+        // A line with several voices, or with a voice nobody named, has no single person to score a group against.
+        if (disputed.has(`${row.meeting}#${row.line}`) || row.person === SEVERAL || row.person === SOMEONE_ELSE) {
             continue;
         }
 

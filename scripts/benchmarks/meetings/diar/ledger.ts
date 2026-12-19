@@ -1,7 +1,8 @@
 /**
  * The truth ledger: every transcript line a human named, from three sources, never overwritten and never resolved.
  *
- *   bun scripts/benchmarks/meetings/diar/ledger.ts build [--answers <file>...] [--listening <file>] [--out <file>]
+ *   bun scripts/benchmarks/meetings/diar/ledger.ts build [--answers <file>...] [--pages <dir>] [--listening <file>]
+ *     [--out <file>]
  *
  * Sources:
  * - `record`: the lines a person decided in the meeting records (`collectTruth`), read from the store without writing.
@@ -10,15 +11,17 @@
  *   lists them, because the files and their record ids hold names and live outside the repository:
  *   `{ "sources": [{ "meeting": <record id>, "answers": <file>, "slots": <page data file> } |
  *   { "meeting": <record id>, "key": <answer key with startSec, endSec, speaker, scope> }] }`.
- * - `page`: the exports of the room-truth page (`{ check: "room-truth-v1", answers: [...] }`), one `--answers` each.
+ * - `page`: the exports of the room-truth page (`{ check: "room-truth-v1", answers: [...] }`). Every `*.json` in
+ *   `--pages` (default BENCH/truth/pages) is read on each build, so a saved export stays in the ledger for good;
+ *   `--answers` adds a file from another place.
  *
  * Names pass through the merges of the store's people book, so an alias and its person are one name. An answer of
  * "several people" or "someone else" stays a row (person `several` or `someone-else`); "cannot tell" is dropped.
  * Two sources that name one line differently become a conflict that holds every row; the ledger never picks.
  */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -243,7 +246,13 @@ function listeningRows(options: {
     return rows;
 }
 
-function pageRows(file: string, opened: Map<string, Opened>, unmatched: string[]): LineTruth[] {
+function pageRows(options: {
+    file: string;
+    opened: Map<string, Opened>;
+    canonical: (name: string) => string;
+    unmatched: string[];
+}): LineTruth[] {
+    const { file, opened, canonical, unmatched } = options;
     const exported = readJson<{
         check: string;
         answers: Array<{ meeting: string; line: number; from: number; to: number; answer: string }>;
@@ -256,7 +265,8 @@ function pageRows(file: string, opened: Map<string, Opened>, unmatched: string[]
     const decidedAt = statSync(file).mtime.toISOString();
     for (const answer of exported.answers) {
         const person =
-            answerPerson(answer.answer, undefined) ?? (answer.answer === "cannot-tell" ? undefined : answer.answer);
+            answerPerson(answer.answer, undefined) ??
+            (answer.answer === "cannot-tell" ? undefined : canonical(answer.answer));
         const start = opened.get(answer.meeting)?.lines.span(answer.line)?.fromSec;
         if (start === undefined || Math.abs(start - answer.from) > ANSWER_MATCH_SEC) {
             unmatched.push(`${file} ${answer.meeting} line ${answer.line}: no such line at ${answer.from} s`);
@@ -286,6 +296,7 @@ async function build(): Promise<void> {
         options: {
             answers: { type: "string", multiple: true, default: [] },
             listening: { type: "string", default: join(benchDir(), "truth", "listening-sources.json") },
+            pages: { type: "string", default: join(benchDir(), "truth", "pages") },
             out: { type: "string", default: join(benchDir(), "truth", "ledger.json") },
         },
     }).values;
@@ -338,8 +349,15 @@ async function build(): Promise<void> {
         out.log.warn(`no listening sources at ${args.listening}`);
     }
 
-    for (const file of args.answers) {
-        rows.push(...pageRows(file, opened, unmatched));
+    const saved = existsSync(args.pages)
+        ? readdirSync(args.pages)
+              .filter((name) => name.endsWith(".json"))
+              .sort()
+              .map((name) => join(args.pages, name))
+        : [];
+    const exports = [...new Set([...saved, ...args.answers].map((file) => resolve(file)))];
+    for (const file of exports) {
+        rows.push(...pageRows({ file, opened, canonical, unmatched }));
     }
 
     const ledger: TruthLedger = { ...assembleLedger(rows, new Date().toISOString()), duplicates };
@@ -347,7 +365,7 @@ async function build(): Promise<void> {
     writeFileSync(args.out, SafeJSON.stringify(ledger, null, 1), { mode: 0o600 });
 
     const sources: TruthSource[] = ["record", "listening", "page"];
-    out.log.info(`ledger written to ${args.out}`);
+    out.log.info(`ledger written to ${args.out} (${exports.length} page exports)`);
     for (const source of sources) {
         const own = ledger.lines.filter((line) => line.source === source);
         out.log.info(`${source}: ${own.length} lines in ${new Set(own.map((line) => line.meeting)).size} meetings`);
@@ -365,7 +383,9 @@ async function build(): Promise<void> {
 if (import.meta.main) {
     const phase = process.argv[2];
     if (phase !== "build") {
-        throw new Error("usage: ledger.ts build [--answers <file>...] [--listening <file>] [--out <file>]");
+        throw new Error(
+            "usage: ledger.ts build [--answers <file>...] [--pages <dir>] [--listening <file>] [--out <file>]"
+        );
     }
 
     await build();
