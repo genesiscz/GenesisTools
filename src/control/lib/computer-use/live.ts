@@ -16,6 +16,7 @@ import {
     stepSchema,
 } from "./live-contract";
 import { LiveDecision, type LiveDecisionAdapter } from "./live-decision";
+import { nativeStep } from "./live-native";
 import { predictContinuation, type ScheduledStep } from "./live-prediction";
 import { type ChoiceProvider, choiceId, selectedIds, streamChoices } from "./live-provider";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
@@ -269,36 +270,6 @@ export class LiveSession {
         );
     }
 
-    private dispatch(
-        step: Exclude<LiveStep, { op: "wait" | "click_ocr" }>,
-        row: ComputerElement,
-        budget: OperationBudget
-    ) {
-        const target = {
-            app: this.options.app,
-            element_ref: row.ref,
-            window_id: this.windowId,
-            signal: budget.signal,
-            timeout_ms: budget.remaining(),
-        };
-        switch (step.op) {
-            case "click":
-                return this.computer.click({ ...target, background: true });
-            case "focus":
-                return this.computer.focus(target);
-            case "set":
-                return this.computer.set_value({ ...target, value: step.value });
-            case "paste":
-                return this.computer.paste({ ...target, text: step.text });
-            case "type":
-                return this.computer.type_text({ ...target, text: step.text });
-            case "key":
-                return this.computer.press_key({ ...target, key: step.key, activate: false });
-            case "scroll":
-                return this.computer.scroll({ ...target, direction: step.direction, seconds: 0 });
-        }
-    }
-
     /** Return a portable, editable routine only after all steps verified.
      * Input literals are replaced with positional parameters. No local persistence. */
     async learn(steps: LiveStep[], signal?: AbortSignal) {
@@ -376,10 +347,18 @@ export class LiveSession {
             }
         }
         this.checkVision(
-            plan.flatMap((step) => (step.op === "click_ocr" ? [step.expect, { ocr: step.text }] : [step.expect]))
+            plan.flatMap((step) =>
+                step.op === "click_ocr" ? [step.expect, { ocr: step.text }] : "expect" in step ? [step.expect] : []
+            )
         );
         return this.exclusive(async (budget) => {
             let completed = 0;
+            type Delivery = {
+                step: number;
+                route: string;
+                effect: "already_satisfied" | "not_started" | "unknown" | "dispatched";
+            };
+            const deliveries: Delivery[] = [];
             let effect: "none" | "dispatched" | "unknown" | "not_started" = "none";
             try {
                 const first = plan[0];
@@ -398,7 +377,9 @@ export class LiveSession {
                         }
                         continue;
                     }
+                    let expected: Condition;
                     if (step.op === "click_ocr") {
+                        expected = step.expect;
                         if (!state.visual) {
                             state = await this.read(budget);
                         }
@@ -408,6 +389,12 @@ export class LiveSession {
                         }
                         budget.take("action");
                         effect = "unknown";
+                        const delivery: Delivery = {
+                            step: completed,
+                            route: match.element_ref ? "covered-ax" : "ocr",
+                            effect,
+                        };
+                        deliveries.push(delivery);
                         const result = await this.computer.click({
                             app: this.options.app,
                             window_id: this.windowId,
@@ -417,11 +404,20 @@ export class LiveSession {
                             timeout_ms: budget.remaining(),
                         });
                         effect = result.action.effect;
+                        delivery.effect = effect;
                         if (!result.ok || !result.state) {
                             throw new Error(result.error ?? "Visual action refresh unavailable");
                         }
                         state = this.accept(result.state);
                     } else if (step.op !== "wait") {
+                        if (
+                            step.op === "click" &&
+                            step.delivery === "window" &&
+                            "ocr" in step.expect &&
+                            !state.visual
+                        ) {
+                            state = await this.read(budget);
+                        }
                         let resolvedTarget = step.target;
                         let row = unique(state, step.target);
                         if (!row && step.op === "click" && step.fallback) {
@@ -462,7 +458,7 @@ export class LiveSession {
                                 const chosen = candidates[index];
                                 // Inference may outlive the observation. Bind by the original selector
                                 // and reject a changed control before submitting a fresh native ref.
-                                state = await this.read(budget, false);
+                                state = await this.read(budget, step.delivery === "window" && "ocr" in step.expect);
                                 const current = unique(state, chosen.target);
                                 if (
                                     !current?.enabled ||
@@ -480,32 +476,55 @@ export class LiveSession {
                         if (!row?.enabled) {
                             throw new Error("Missing or disabled live target");
                         }
-                        budget.take("action");
-                        effect = "unknown";
+                        const operation = nativeStep(step.op, step, { computer: this.computer, state, row, budget });
+                        expected = operation.expect;
+                        if (operation.route === "window" && holds(state, expected)) {
+                            throw new Error("Window delivery requires an observable change after the click");
+                        }
                         if (mode === "learn" && step.op === "click") {
                             // Persist the admitted selector only. Replaying a learned routine
                             // never grants new permission to contact the chooser.
-                            plan[completed] = { op: "click", target: resolvedTarget, expect: step.expect };
+                            plan[completed] = {
+                                op: "click",
+                                target: resolvedTarget,
+                                expect: step.expect,
+                                ...(step.delivery ? { delivery: step.delivery } : {}),
+                            };
                         }
-                        const result = await this.dispatch(step, row, budget);
-                        effect = result.action.effect;
-                        if (!result.ok || !result.state) {
-                            throw new Error(result.error ?? "Action refresh unavailable");
+                        const delivery: Delivery = {
+                            step: completed,
+                            route: operation.route,
+                            effect: operation.send ? "not_started" : "already_satisfied",
+                        };
+                        deliveries.push(delivery);
+                        if (operation.send) {
+                            budget.take("action");
+                            effect = "unknown";
+                            delivery.effect = effect;
+                            const result = await operation.send();
+                            effect = result.action.effect;
+                            delivery.effect = effect;
+                            if (!result.ok || !result.state) {
+                                throw new Error(result.error ?? "Action refresh unavailable");
+                            }
+                            state = this.accept(result.state);
                         }
-                        state = this.accept(result.state);
+                    } else {
+                        expected = step.expect;
                     }
-                    state = (await this.wait(state, [step.expect], budget)).state;
+                    state = (await this.wait(state, [expected], budget)).state;
                     completed++;
                     effect = "none";
                 }
                 if (!completed) {
                     throw new Error("No live choice selected");
                 }
-                return { ok: true as const, completed, state, metrics: budget.snapshot() };
+                return { ok: true as const, completed, state, deliveries, metrics: budget.snapshot() };
             } catch (error) {
                 return {
                     ok: false as const,
                     completed,
+                    deliveries,
                     effect,
                     error: error instanceof Error ? error.message : String(error),
                     metrics: budget.snapshot(),
