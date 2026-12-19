@@ -35,7 +35,7 @@ import { RecordingProfiles } from "./engine/learning/RecordingProfiles";
 import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
 import type { ModeName } from "./engine/modes";
 import type { MeetingsMode } from "./engine/modes/catalog";
-import { type ResolvedMode, resolveMode } from "./engine/modes/resolve";
+import { describeMode, type ResolvedMode, resolveMode } from "./engine/modes/resolve";
 import { indicatorGapLine, indicatorGapSummary, indicatorGaps } from "./indicator-facts";
 import { localSpeechDuring } from "./local-speech";
 import { OpenedMeeting } from "./opened-meeting";
@@ -684,6 +684,14 @@ export async function previewSuggestionRuns(
             "Preview uses the evidence already available. A full run can collect additional attendance and channel evidence."
         );
     }
+
+    const saved = resolveMode({ command: "suggest", record, config: current });
+    if (saved.mode !== "legacy") {
+        warnings.push(
+            `Preview plans with the legacy mode. This meeting runs ${describeMode(saved)}, so a real run can differ.`
+        );
+    }
+
     const { inputs, features } = await readSuggestInputs(
         opened,
         seed,

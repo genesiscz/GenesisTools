@@ -295,7 +295,9 @@ describe("suggest runner word settings", () => {
         spies.push(spyOn(opened, "presence").mockResolvedValueOnce(before).mockResolvedValue(after));
         const measure = spyOn(evidenceModule, "lineEvidence");
         spies.push(measure);
-        await previewSuggestionRuns(opened, config, draft);
+        opened.record.mode = "automatic";
+        const preview = await previewSuggestionRuns(opened, config, draft);
+        expect(preview.warnings.join(" ")).toContain("Preview plans with the legacy mode. This meeting runs automatic");
         expect(measure.mock.calls).toContainEqual([
             meeting.transcript,
             { segments: [], speaking: [] },
