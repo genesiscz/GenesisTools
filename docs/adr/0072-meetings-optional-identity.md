@@ -46,6 +46,20 @@ clock where exactly one group is speaking, with no overlap warning or echo. Use 
 duration for identity evidence. Report the selected audio length separately. A short
 utterance with a long silent tail cannot gain authority by choosing a longer cut.
 
+## Declared two-person calls
+
+Only when one person has the room seat and another has the call seat for the
+whole meeting can the physical input adapter inspect a conflicting segment tag.
+Both measured levels must agree. Keep this track separate from the samples used
+for occupancy, learning and departure. A repeated, independently observed
+single voice can make the line a scored guess. It cannot confer support on
+a disputed channel.
+
+An undisputed remote route can corroborate an existing provider name when
+the same dominant group has independent earlier or later active account
+anchors. Protect contrary live observations, muted participants, uncertain
+activity and direct decisions. A seat alone still cannot identify a speaker.
+
 ## Consequences
 
 Learning and clean-window selection still require the original strict conditions. A boundary

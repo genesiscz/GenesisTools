@@ -127,6 +127,7 @@ export async function decodeTrack(
  * filesystem path or a proposed identity into this boundary.
  */
 export class RecordingInputs {
+    readonly alternatives = new Map<number, Hearing>();
     private readonly observations = new Map<number, { track: RecordingObservations; hearing: Hearing; file: string }>();
     readonly report: RecordingReport;
 
@@ -210,6 +211,12 @@ export class RecordingInputs {
                         await this.measureChannel(bound, seat, channel, opposite);
                     }
                 }
+                for (const [index, status] of opposite) {
+                    const alt = this.alternatives.get(index);
+                    if (alt) {
+                        alt.opposite = status;
+                    }
+                }
                 for (const row of this.report.hearings.slice(start)) {
                     const status = opposite.get(row.index);
                     if (status) {
@@ -250,6 +257,7 @@ export class RecordingInputs {
             } catch (error) {
                 signal?.throwIfAborted();
                 this.observations.clear();
+                this.alternatives.clear();
                 this.report.hearings = [];
                 this.report.tracks = [];
                 unavailable.push(
@@ -319,6 +327,22 @@ export class RecordingInputs {
         });
         for (const line of inputs.measuredLines!) {
             if (channelFor(line).side === seat || line.startSec < zeroSec || line.endSec > piece.until) {
+                continue;
+            }
+            if (
+                inputs.record.seats &&
+                inputs.record.participants.length === 2 &&
+                channelFor(line).side === "mixed" &&
+                engine.channel.alternative?.(line) === seat
+            ) {
+                const alternate = observation.observe(
+                    { index: line.index, fromSec: line.startSec, toSec: line.endSec },
+                    engine.sampler,
+                    seat === "mic" && ((line.echoOfCall ?? 0) >= 0.5 || (line.echo ?? 0) >= 0.5)
+                );
+                if (alternate?.verified) {
+                    this.alternatives.set(line.index, alternate);
+                }
                 continue;
             }
             const activity = observation.activityAt({ fromSec: line.startSec, toSec: line.endSec });

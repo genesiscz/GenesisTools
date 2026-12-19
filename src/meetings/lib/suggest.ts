@@ -321,6 +321,8 @@ export interface SuggestInputs {
     /** Measurements shared with the sampled questions of the same run, on the source labels. */
     measuredLines?: LineEvidence[];
     hearings?: readonly Hearing[];
+    /** Optional candidates only. Never feed an alternate channel to a learning or occupancy rule. */
+    channelAlternatives?: ReadonlyMap<number, Hearing>;
     speakerCues?: readonly import("./engine/context/ScreenActivity").ScreenSpeakerCue[];
     /** The microphone channel's share of the audio energy over a time range (R2.1), when the audio is at hand. */
     energyMicShare?: (fromSec: number, toSec: number) => number | undefined;
@@ -578,7 +580,13 @@ function buildSuggestions(
     });
     const activity =
         assignment.activity && options.hearings
-            ? new assignment.activity(record, speakers, options.hearings, options.speakerCues)
+            ? new assignment.activity(
+                  record,
+                  speakers,
+                  options.hearings,
+                  options.speakerCues,
+                  options.channelAlternatives
+              )
             : undefined;
     if (needsSpeakers && initialStats) {
         using _speakers = prof.section("rule.speakers");
