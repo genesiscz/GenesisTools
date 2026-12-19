@@ -8,6 +8,7 @@ const trials = new Map<string, BindingChange>([
     ["whole-line", { operation: "sample", adapter: "whole-line" }],
     ["bounded-window", { operation: "sample", adapter: "bounded-window" }],
     ["no-screen", { operation: "observe", adapter: "metadata-only" }],
+    ["no-label-hints", { operation: "review", adapter: "focused" }],
     ["all-ranked", { operation: "review", adapter: "consequential" }],
     ["tagged-inputs", { operation: "channel", adapter: "measured" }],
     ["recurring-activity", { operation: "assign", adapter: "recurring" }],

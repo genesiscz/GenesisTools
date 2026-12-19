@@ -798,7 +798,9 @@ function buildSuggestions(
         stretchTargets,
         materialReview: policy.material,
         actionMentions: policy.material ? actionMentions(options.meeting.transcript, options.points ?? []) : undefined,
-        ...(policy.material && attribution.heard?.size ? { recording: { record, heard: attribution.heard } } : {}),
+        ...(policy.material && attribution.heard?.size
+            ? { recording: { record, heard: attribution.heard, speakerCues: options.speakerCues } }
+            : {}),
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
         speakers,
         presence: options.presence,
@@ -818,7 +820,20 @@ function buildSuggestions(
     if (options.rules.some((rule) => rule !== "terms")) {
         refreshSpeakerQuestions(record.items, context);
     }
-    const askedItems = policy.asked({ previous: record.items, taken, context, record });
+    // A previous presentation hint must not survive a missing recording or a different review policy.
+    if (options.rules.includes("evidence")) {
+        for (const item of taken) {
+            if (
+                item.kind === "speaker-range" &&
+                item.status === "suggested" &&
+                !item.decision &&
+                item.evidence?.repeatedLabel
+            ) {
+                delete item.evidence.repeatedLabel;
+            }
+        }
+    }
+    const askedItems = policy.asked(record.items, taken, context);
     const voiceQuestions = groupSpeakerQuestions(taken, askedItems, context);
     const candidates = taken
         .filter(

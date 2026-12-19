@@ -11,7 +11,7 @@ export const automatic = defineMeetingsMode({
         assign: "declared",
         observe: "stored-ocr",
         terms: "contextual",
-        review: "focused",
+        review: "repeated-labels",
         learn: "verified",
         publish: "extract",
     },
