@@ -40,7 +40,7 @@ stderr, so stdout holds only the result. `--source auto|local|mcp` picks the sou
 
 ### Meetings
 
-- `meetings list [query]` (alias `ls`): list or search meetings, newest first. The query matches the title, the
+- `meetings list [query]` (alias `ls`): list or search meetings, newest first. Use `--json` or `--format json` for the same JSON output. The query matches the title, the
   summary or the notes.
   - `--since <iso>`, `--until <iso>`: only meetings that start in this window.
   - `--folder <name>`: only meetings in a folder whose name contains this text. Local source only; the MCP ignores it

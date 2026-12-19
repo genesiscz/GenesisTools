@@ -74,7 +74,7 @@ async function listMeetings(query: string | undefined, opts: Record<string, unkn
     const source = parseSource(opts.source, ["meetings", "list"]);
     const format = await pickEnumFlag({
         tool: TOOL,
-        given: opts.format,
+        given: opts.json ? "json" : opts.format,
         fallback: "table",
         values: LIST_FORMATS,
         flag: "--format",
@@ -454,6 +454,7 @@ export function registerMeetingsCommand(program: Command): void {
         .option("--limit <n>", "how many", "25")
         .option("--source [source]", "auto | local | mcp")
         .option("--format [format]", "table | json")
+        .addOption(new Option("--json", "short for --format json").conflicts("format"))
         .action(listMeetings);
 
     meetings
