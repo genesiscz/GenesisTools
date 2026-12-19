@@ -166,7 +166,7 @@ function observe(context: QuestionContext, { target, line }: Source, version: st
         index: line.index,
         targetId: target.id,
         version,
-        material: commitmentAt(line.text, context),
+        material: commitmentAt(line, context),
         fromSec: line.startSec,
         toSec: line.endSec,
     };
