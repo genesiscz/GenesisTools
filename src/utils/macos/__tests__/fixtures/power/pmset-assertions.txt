@@ -1,0 +1,64 @@
+2026-12-08 20:50:56 +0100 
+Assertion status system-wide:
+   BackgroundTask                 1
+   ApplePushServiceTask           0
+   UserIsActive                   1
+   PreventUserIdleDisplaySleep    1
+   SoftwareUpdateTask             0
+   PreventSystemSleep             0
+   PreventSystemSleepSecurityIndicator 0
+   ExternalMedia                  0
+   InternalPreventDisplaySleep    1
+   PreventUserIdleSystemSleep     1
+   NetworkClientActive            0
+Listed by owning process:
+   pid 78676(caffeinate): [0x0009a2000001958e] 00:00:20 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting for 300 secs
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+	Timeout will fire in 280 secs Action=TimeoutActionRelease
+   pid 559(coreaudiod): [0x0009a1dd0001867e] 00:00:55 PreventUserIdleSystemSleep named: "com.apple.audio.AudioTap-D1EF0011-2C89-45A9-9C0A-31A0C2039297.context.preventuseridlesleep"  
+	Created for PID: 1146. 
+	Resources: audio-in 26988A6F-104D-489C-A7FE-D78D39D50BF3 
+   pid 559(coreaudiod): [0x0009a1dd00018db4] 00:00:55 PreventUserIdleSystemSleep named: "com.apple.audio.BuiltInSpeakerDevice.context.preventuseridlesleep"  
+	Created for PID: 87406. 
+	Resources: audio-out BuiltInSpeakerDevice 
+   pid 559(coreaudiod): [0x000928630001892d] 08:39:13 PreventUserIdleSystemSleep named: "com.apple.audio.AudioTap-E9F62659-135B-42AC-ACC1-03A73D2ED7B3.context.preventuseridlesleep"  
+	Created for PID: 26157. 
+	Resources: audio-in 3D841432-0A62-4DE9-9CFC-E3D824C3AD7A 
+   pid 559(coreaudiod): [0x0009286300018b33] 08:39:13 PreventUserIdleSystemSleep named: "com.apple.audio.AudioTap-0F1D5B9F-B8E3-44F0-BF68-DD96B9A191B2.context.preventuseridlesleep"  
+	Created for PID: 26157. 
+	Resources: audio-in A2BFF19C-BA62-4067-BD0A-355AFC63C24A 
+   pid 559(coreaudiod): [0x000928630001a503] 08:39:13 PreventUserIdleSystemSleep named: "com.apple.audio.AudioTap-23B71B16-CA3E-4F41-A8CD-AA535F1B5BD5.context.preventuseridlesleep"  
+	Created for PID: 26157. 
+	Resources: audio-in 2182A1AA-CB20-405E-9F5F-A0AE4365573A 
+   pid 559(coreaudiod): [0x0009286300018ba7] 08:39:13 PreventUserIdleSystemSleep named: "com.apple.audio.AudioTap-71128E7F-BFD8-4310-AA43-CB12149384FE.context.preventuseridlesleep"  
+	Created for PID: 26157. 
+	Resources: audio-in 323DAF6C-57A8-4A0E-8C01-191649F21A7F 
+   pid 373(mds): [0x000964b9000b9503] 04:21:47 BackgroundTask named: "com.apple.metadata.mds.power"  
+   pid 61777(caffeinate): [0x0009a15d000191a7] 00:03:03 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting for 300 secs
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+	Timeout will fire in 116 secs Action=TimeoutActionRelease
+   pid 66880(caffeinate): [0x0009a19e0001922c] 00:01:58 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting for 300 secs
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+	Timeout will fire in 181 secs Action=TimeoutActionRelease
+   pid 68421(caffeinate): [0x0009a1b200019249] 00:01:38 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting for 300 secs
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+	Timeout will fire in 202 secs Action=TimeoutActionRelease
+   pid 419(WindowServer): [0x00094501000980f1] 00:00:00 UserIsActive named: "com.apple.iohideventsystem.queue.tickle serviceID:100000d36 service:AppleHIDKeyboardEventDriverV2 product:Apple Internal Keyboard / Trackpad eventType:3"  
+	Timeout will fire in 3600 secs Action=TimeoutActionRelease
+   pid 61424(caffeinate): [0x0009a158000191a1] 00:03:08 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting for 300 secs
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+	Timeout will fire in 111 secs Action=TimeoutActionRelease
+   pid 359(powerd): [0x0009286c00018271] 08:39:04 PreventUserIdleSystemSleep named: "Powerd - Prevent sleep while display is on"  
+   pid 359(powerd): [0x00099cbe00109568] 00:00:01 InternalPreventDisplaySleep named: "com.apple.powermanagement.delayDisplayOff"  
+	Timeout will fire in 299 secs Action=TimeoutActionTurnOff
+   pid 92906(Amphetamine): [0x000941230001a1c7] 06:53:38 PreventUserIdleSystemSleep named: "Amphetamine (Single-Use - System)"  
+   pid 92906(Amphetamine): [0x000941230005a1c8] 06:53:38 PreventUserIdleDisplaySleep named: "Amphetamine (Single-Use - Display)"  
+Kernel Assertions: 0x104=USB,MAGICWAKE
+   id=582  level=255 0x100=MAGICWAKE creat=27.11.2026, 23:44  mod=08.12.2026, 16:40 description=en0 owner=IOSkywalkNetworkBSDClient
+   id=2376  level=255 0x4=USB creat=08.12.2026, 16:10 description=com.apple.usb.externaldevice.02200000 owner=USB3.1 Hub
+   id=2378  level=255 0x4=USB creat=08.12.2026, 16:09 description=com.apple.usb.externaldevice.02210000 owner=USB 10/100/1000 LAN

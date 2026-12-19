@@ -25,7 +25,7 @@ import {
     writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import * as zlib from "node:zlib";
 import { createZstdCompress, constants as zlibConstants } from "node:zlib";
 
@@ -56,6 +56,7 @@ import {
     parseDayLogName,
 } from "@genesiscz/utils/logger/day-logs";
 import { getCloneId } from "@genesiscz/utils/macos/apfs";
+import * as macPower from "@genesiscz/utils/macos/power";
 import { isObject } from "@genesiscz/utils/object";
 import { ripgrepBinary } from "@genesiscz/utils/ripgrep";
 import { atomicWriteIo } from "@genesiscz/utils/storage/atomic-file";
@@ -91,6 +92,7 @@ import {
     type NativeCompressionEntry,
     openInodes,
     plan as planTransparent,
+    remnantsOf,
     resolveStale,
     sampleRatio,
     settle as settleTransparent,
@@ -2906,23 +2908,94 @@ describe.skipIf(process.platform !== "darwin")("transparent APFS compression", (
         } finally {
             failed.mockRestore();
         }
-        const power = spyOn(Bun, "spawn").mockImplementationOnce(() =>
-            originalSpawn(["/usr/bin/printf", "Now drawing from 'Battery Power'\\n"], {
-                env: process.env,
-                stdout: "pipe",
-                stderr: "pipe",
-            })
-        );
+        // The whole reader is replaced: it asks ioreg before pmset, so a mocked first spawn never reached the answer.
+        const onBattery = spyOn(macPower, "readPowerState").mockResolvedValueOnce({
+            source: "battery",
+            batteryPercent: 40,
+        });
         try {
             const result = await applyTransparent({ candidates: [c], stale: [], writer: DITTO_WRITER });
             expect(result.skippedBattery).toBe(true);
             expect(result.files).toBe(0);
             expect(statSync(c.path).ino).toBe(c.ino);
         } finally {
-            power.mockRestore();
+            onBattery.mockRestore();
+        }
+
+        const unknown = spyOn(macPower, "readPowerState").mockResolvedValueOnce(null);
+        try {
+            await expect(applyTransparent({ candidates: [c], stale: [], writer: DITTO_WRITER })).rejects.toThrow(
+                "Could not establish power source"
+            );
+            expect(statSync(c.path).ino).toBe(c.ino);
+        } finally {
+            unknown.mockRestore();
         }
     });
 
+    it("finds the scratch copy and the aside of one file beside it, and nothing of another file", () => {
+        const c = fixture("remnants");
+        const folder = dirname(c.path);
+        const own = [".cold-123-session.jsonl", ".cold-old-123-session.jsonl"].map((name) => join(folder, name));
+        const others = [
+            ".cold-123-other.jsonl",
+            ".cold-123-xsession.jsonl",
+            ".cold-old-abc-session.jsonl",
+            "session.jsonl.cold-conflict-1",
+        ];
+        for (const path of [...own, ...others.map((name) => join(folder, name))]) {
+            writeFileSync(path, "x");
+        }
+
+        expect(remnantsOf(c.path).sort()).toEqual(own.sort());
+        expect(remnantsOf(join(folder, "gone", "session.jsonl"))).toEqual([]);
+    });
+    it("stops starting files once the input budget is spent, and reports what waits", async () => {
+        const a = fixture("budget-a");
+        const b = fixture("budget-b");
+        const result = await applyTransparent({
+            candidates: [a, b],
+            stale: [],
+            writer: DITTO_WRITER,
+            onBattery: true,
+            maxInputBytes: a.alloc,
+        });
+        expect(result.files).toBe(1);
+        expect(result.deferred).toEqual({ files: 1, bytes: b.alloc });
+        expect((fileFlags(a.path) ?? 0) & 0x20).toBe(0x20);
+        expect(statSync(b.path).ino).toBe(b.ino);
+        expect(fileFlags(b.path) ?? 0).toBe(0);
+    });
+    it("starts one more file while the started bytes are below the budget, so a run may pass it by the last file", async () => {
+        const a = fixture("budget-over-a");
+        const b = fixture("budget-over-b");
+        const result = await applyTransparent({
+            candidates: [a, b],
+            stale: [],
+            writer: DITTO_WRITER,
+            onBattery: true,
+            maxInputBytes: a.alloc + 1,
+        });
+        expect(result.files).toBe(2);
+        expect(result.deferred).toEqual({ files: 0, bytes: 0 });
+    });
+    it("counts the clone partners of a started file against the budget, so the next file waits", async () => {
+        const a = fixture("budget-partner-a");
+        const partner = `${a.path}.partner`;
+        expect(Bun.spawnSync(["/bin/cp", "-c", "-p", a.path, partner], { env: process.env }).exitCode).toBe(0);
+        const b = fixture("budget-partner-b");
+        const result = await applyTransparent({
+            candidates: [{ ...a, partners: [partner] }, b],
+            stale: [],
+            writer: DITTO_WRITER,
+            onBattery: true,
+            maxInputBytes: a.alloc + 1,
+        });
+        expect(result.files).toBe(1);
+        expect(result.outcomes.map((outcome) => outcome.path)).toEqual([a.path, partner]);
+        expect(result.deferred).toEqual({ files: 1, bytes: b.alloc });
+        expect(statSync(b.path).ino).toBe(b.ino);
+    });
     it("preserves both open inodes even before the new descriptor has appended", async () => {
         const c = fixture("two-open-inodes");
         const original = openSync(c.path, "a");
