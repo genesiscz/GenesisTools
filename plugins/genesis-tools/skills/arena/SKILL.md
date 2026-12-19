@@ -25,6 +25,7 @@ counts the orchestrator; for an arena that already runs, add it with `track --ev
 | `<Topic>.brief.2.md` | orchestrator | The real case: data, diffs, past failures. Read only after the blind draft. |
 | `<Topic>.<n>.arena.md` | seat n | Frontmatter (seat, model, effort, round, status). Sections: 1 Original design (blind, frozen), 2 Design with the case in consideration (frozen), 3 Current design (rewritten each round), 4 Round log (appended), 5 Sign-off. |
 | `rounds/<Topic>.<n>.r<R>.md` | `arena.ts snapshot` | A frozen copy of seat n's file after round R closed. Peers read these, never the live file. |
+| `rounds/<Topic>.<n>.r<R>.final.ts` | `arena.ts snapshot` | A frozen copy of seat n's `code/seat-<n>/final.ts`, taken with its file (none while the seat has no `final.ts`). Peers read its blocks with `blocks --round <R>`, never the live file. |
 | `<Topic>.ledger.md` | orchestrator | One row per question the seats answer differently: each seat's position, status `open`/`settled`/`decided`/`dropped`, the round that settled it. |
 | `<Topic>.master.arena.md` | orchestrator | The agreed design. |
 | `<Topic>.track.jsonl` | `arena.ts track` | Every spawn, resume, fresh start and done, with time, phase and agent id. |
@@ -59,6 +60,51 @@ applies them for you:
    agent id the spawn returned. `usage` moves each start to the prompt row in the transcript
    nearest in time (up to 120 s either side), so a late log does not shift tokens into the wrong
    phase. A role that is not a seat (the judge) is tracked as `--seat judge --agent <id>`.
+4. **A seat that finishes before its peers keeps its own cache warm by polling.** A round needs
+   every seat's file before the next snapshot, so a fast seat would sit idle until the slowest one
+   ends, and its cache goes cold after 5 minutes. Its brief therefore tells it not to end its turn
+   but to run `arena.ts wait --seat <n> --until round=<R>` (`status=grounded` after phase 2) again
+   and again. Each call returns within 170 s (under the 180 s after which Claude Code moves a
+   subagent's foreground command to the background and ends its turn), so the seat makes an API
+   call at least every 4 minutes, and each call reads the cache and keeps it alive. Exit 0 means
+   every peer is there: the seat ends its turn with its report. Exit 3 means it waits on: it runs
+   the same command again at once. Exit 4 means the seat has not set its own field yet: waiting
+   then could deadlock two seats that each wait for the other, so the script refuses, and the seat
+   finishes its step first. After 30 minutes of polling it ends its turn anyway and names
+   the seat it waited for, because that peer has likely stopped (a rate limit, an error). The cost
+   is one cache read of the seat's context per poll, about a tenth of the cold resume it saves.
+   The orchestrator then gets every seat's completion within about 3 minutes of the last one, and
+   each resume after the snapshot is warm (Martin, 2026-12-08: "every 4 minutes it should wakeup
+   until the second one is rdy").
+
+## Code the seats write: one place, marked blocks, lifted without retyping
+
+Martin, 2026-12-08, after seats wrote probe files such as `arena-seat1/peer2p.ts` into ad hoc scratch folders:
+"they have pre-defined place where they do these ... they will cp / log it for you so you can easily take the
+parts and implement it right away when the arena settles".
+
+- **One folder per seat:** `<dir>/code/seat-<n>/` (`init` creates it with `probes/`). Probes, compile
+  checks of a peer's code and throwaway files go into `probes/`, named `<row id>-<what>.ts` (`L3-flat-row.ts`),
+  so a round entry cites its evidence by path. Nothing goes to `/tmp` or a folder the seat invents.
+- **One compiled design file:** `<dir>/code/seat-<n>/final.ts` holds every code block of section 3, and it
+  compiles (`tsc-rs --noEmit` with a `tsconfig.json` in the same folder that points at the real code).
+  Each block a builder will need sits between `// @arena-block <name> -> <repo path>` and `// @arena-end`.
+- **The seat file cites, it does not copy:** section 3 shows signatures and short excerpts, and names each full
+  block as `code/seat-<n>/final.ts#<name>`. This keeps a seat file small (round 1 of the CmsDocumentsTable
+  arena had seat files of 150 KB, mostly repeated code), so a fresh seat or a peer reads it cheaply.
+- **The log for the orchestrator:** `arena.ts blocks --seat <n> [--json]` lists each marked block with its
+  lines, its target path and the sha256 of its text. The master names the winning blocks by
+  `seat-<n>/<name>`; the build lifts them with fable-replace, never by retyping:
+  - with fable-replace `copy`: `@@ code/seat-<n>/final.ts`, then
+    `<<< copy to=<repo path> lines=<a>-<b> sha256=<hex>` and `>>>` (or `symbol=<name>`; `at=replace` with the target
+    declaration's name as the body swaps it; `imports=fix` only adds target imports). Dry-run first: the op prints the
+    hash to put into `sha256=`. In a script: `moves: [{ mode: "copy", from, to, lines, sha256 }]`;
+  - A sha256 that no longer matches means the seat changed the block after the master: read it again.
+- **Read by section, never whole:** `rg -n '^## |^### ' <file>` first, then the line range. In a round, a peer's
+  `final.ts` is read by block from its frozen copy of the previous round (`arena.ts blocks --seat <k> --round <R-1>
+  --json`, then the range of `rounds/<Topic>.<k>.r<R-1>.final.ts`), never from the live file the peer may be rewriting.
+- **Compile once, cite the command:** a claim about types names the probe file and the command with its exit
+  code; a peer reruns that file instead of writing its own copy.
 
 ## Phases
 
@@ -92,8 +138,9 @@ the check that the design did not overfit. When every seat is grounded, run `are
 ### 3. Review rounds
 
 Start round R for all seats in one message (`advise` first for each seat). Each seat reads the
-peers' snapshots of the previous round, `rounds/<Topic>.<k>.r<R-1>.md`, never their live files:
-a peer may be rewriting its section 3 at the same moment. It appends `### Round R` to its round
+peers' snapshots of the previous round, `rounds/<Topic>.<k>.r<R-1>.md`, and the code frozen with them,
+`rounds/<Topic>.<k>.r<R-1>.final.ts`, never their live files: a peer may be rewriting its section 3 or its
+`final.ts` at the same moment. It appends `### Round R` to its round
 log (per peer: agree, disagree with evidence, adopt), rewrites section 3, and ends with its
 position on every question where the seats differ.
 
@@ -171,7 +218,7 @@ sections, rounds, snapshots and sign-offs exist.
   writes the briefs, the ledger and the master; the script writes the snapshots. Nobody edits a
   peer's file.
 - **Read frozen copies.** In a round, seats read the snapshots of the previous round, so every seat
-  argues against the same text.
+  argues against the same text and the same code.
 - **The ledger is the truth.** The master may not contain a decision that is not a settled or decided
   row, and every settled row must be in the master.
 - **General, then specific.** The case grounds the design; it does not define it. The master says
