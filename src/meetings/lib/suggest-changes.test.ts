@@ -805,6 +805,15 @@ test("automatic recognizes current call activity without a recorder account and 
         hearings: inputs.hearings!.map((row) => ({ ...row, verified: false })),
     });
     expect(read(unverified)[0]?.band).not.toBe("applied");
+    for (const mode of ["automatic", "three-pass"] as const) {
+        const conflict = plan(mode, {
+            ...inputs,
+            measuredLines: measuredLines.map((row) => ({ ...row, energyMicRaw: 0.63 })),
+            hearings: inputs.hearings!.map((row) => ({ ...row, opposite: "speech", kind: "single" })),
+        });
+        expect(read(conflict)[0]?.band).not.toBe("applied");
+        expect(read(plan(mode, { ...inputs, record: conflict }))[0]?.band).toBe("applied");
+    }
     const caption = {
         index: 0,
         person: rival,

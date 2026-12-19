@@ -2,6 +2,7 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { echoChangesSide } from "../../energy";
 import type { NewItem } from "../../new-item";
 import { speakingStateFor } from "../../speaker-eligibility";
 import type { LineSpeakers } from "../../speaker-evidence";
@@ -140,6 +141,24 @@ export class CorroboratedAttribution extends GuardedAttribution {
     private check(item: SpeakerProposal, context: AttributionContext, lines: LineEvidence[]) {
         const { speakers, labels } = context;
         const { indicatorSupport, recordingSupport: priorGroup, ...evidence } = item.evidence ?? {};
+        // A playback estimate can erase a short response on the other channel. A speaker indicator
+        // does not resolve that disagreement when the other input also contains speech.
+        if (
+            lines.some((line) => {
+                const turn = context.heard?.get(line.index);
+                return turn?.opposite === "speech" && echoChangesSide(line);
+            })
+        ) {
+            return guardSpeakerAttribution(
+                {
+                    ...item,
+                    evidence: { ...evidence, reviewOnly: true, attributionGuard: "review-only", channelConflict: true },
+                },
+                speakers,
+                labels,
+                lines
+            );
+        }
         // A previous positive is neither independent nor current. Rebuild it on every plan.
         if (
             (evidence.callActivity === "paired" || evidence.callActivity === "recurring") &&

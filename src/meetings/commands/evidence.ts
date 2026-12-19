@@ -149,13 +149,16 @@ async function evidence(
             throw new Error("--screen-lines needs a whole number of lines, 0 or more");
         }
 
+        const measured = channelAdapters.create("measured");
+        if (wantsVoice) {
+            await opened.previewChannels(measured);
+        } else if (opts.table || opts.raw || format === "lines") {
+            await opened.prepareChannels(measured);
+        }
         if (opts.table) {
             const raw = await channelEvidence(opened, clockWindow(opts) ?? { fromSec: 0, toSec: Infinity });
             out.print(`${compactEvidence(raw)}\n`);
             return;
-        }
-        if (wantsVoice) {
-            await opened.previewChannels(channelAdapters.create("measured"));
         }
         const voice = wantsVoice
             ? new Map(

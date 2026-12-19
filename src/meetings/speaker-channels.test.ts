@@ -1553,8 +1553,10 @@ test("the actual byChannel dry-run door writes nothing, apply persists the same 
     ]);
     const load = spyOn(OpenedMeeting.prototype, "meeting").mockResolvedValue(fixture.meeting);
     const evidence = spyOn(OpenedMeeting.prototype, "evidence").mockResolvedValue(fixture.evidence);
-    // No measured audio: the plan reads the tagged segments' share.
-    const energy = spyOn(OpenedMeeting.prototype, "energy").mockResolvedValue({});
+    // This fixture has a calibrated left microphone and a call on the right.
+    const energy = spyOn(OpenedMeeting.prototype, "energy").mockResolvedValue({
+        share: (from: number) => (from < 20 ? 0 : 1),
+    });
     const file = join(store.folder(record.id), "meeting.json");
     const before = {
         bytes: readFileSync(file, "utf8"),
@@ -1731,12 +1733,21 @@ test("byChannel decides on the measured microphone share, not the rounded one sh
     ];
     const load = spyOn(OpenedMeeting.prototype, "meeting").mockResolvedValue(fixture.meeting);
     const evidence = spyOn(OpenedMeeting.prototype, "evidence").mockResolvedValue(fixture.evidence);
-    // No measured audio: the plan reads the tagged segments' share.
-    const energy = spyOn(OpenedMeeting.prototype, "energy").mockResolvedValue({});
+    // A calibrated reading falls just outside the decision threshold.
+    const energy = spyOn(OpenedMeeting.prototype, "energy").mockResolvedValue({ share: () => 0.2004 });
     try {
         const plan = await attributeByChannel({ store, record, input: { label: "Room", minChars: 0, dryRun: true } });
         expect(plan.ranges).toEqual([]);
         expect(plan.mixed).toHaveLength(1);
+        for (const measurement of [{}, { share: Object.assign(() => 0.05, { raw: () => 0.95 }) }]) {
+            energy.mockResolvedValue(measurement);
+            const next = await attributeByChannel({
+                store,
+                record,
+                input: { label: "Room", minChars: 0, dryRun: true, micMax: 0.3 },
+            });
+            expect(next.ranges).toEqual([]);
+        }
     } finally {
         load.mockRestore();
         evidence.mockRestore();
