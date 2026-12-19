@@ -14,6 +14,11 @@ public func cursorFeedbackEnabled(arguments: [String], environment: [String: Str
         && environment["GENESIS_CONTROL_CURSOR"] != "off"
 }
 
+/// Live input can overlap the overlay's glide. Demonstrations explicitly require a receipt.
+public func cursorWaitsForPresentation(arguments: [String], environment: [String: String]) -> Bool {
+    arguments.dropFirst().first != "live-session" || environment["GENESIS_CONTROL_CURSOR_WAIT"] == "required"
+}
+
 public struct CursorFeedbackEvent: Codable {
     public var action: String
     public var x: Double?

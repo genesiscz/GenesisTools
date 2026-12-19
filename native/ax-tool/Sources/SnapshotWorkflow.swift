@@ -1464,10 +1464,10 @@ func cmdAct(appName _: String) {
             } else {
                 ActionCursor.emit(action, point: center, background: frontmostPid() != pid)
             }
-            // A live AX press or set with feedback off has just resolved the target against
+            // A live AX press or set has just resolved the target against
             // a fresh tree. Only reuse that check across an uninterrupted dispatch. Keep
             // the second walk after any wait, preparation, UI signal or change of window.
-            if let observationStart, !ActionCursor.enabled, !prepared, !opensMenu,
+            if let observationStart, !ActionCursor.presentationMayHaveBlocked, !prepared, !opensMenu,
                action == "press" || action == "set", nativeAXWindowID(window.ax) == window.id,
                observationStart == liveNotifications?.revision {
                 try inputGate.check()
