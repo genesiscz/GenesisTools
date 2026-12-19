@@ -35,7 +35,14 @@ const entries = z
         })
     )
     .max(32);
-type Key = { address: PhysicalAddress; backend: string; segmentationDigest: string; embeddingDigest: string };
+type Key = {
+    address: PhysicalAddress;
+    backend: string;
+    segmentationDigest: string;
+    embeddingDigest: string;
+    /** The roster bound of the request: a replay with other seats must not return the old groups. */
+    maxVoices?: number;
+};
 
 /** Private transport between two sibling sandboxes. Only anonymous detections can be reused.
  * The application request never supplies a capture. Both sides independently hash the decoded input.
@@ -43,7 +50,7 @@ type Key = { address: PhysicalAddress; backend: string; segmentationDigest: stri
 export class RecordingCapture {
     private readonly rows = new Map<string, z.infer<typeof entries>[number]>();
 
-    private key({ address, backend, segmentationDigest, embeddingDigest }: Key) {
+    private key({ address, backend, segmentationDigest, embeddingDigest, maxVoices }: Key) {
         return sha256Json([
             "recorded-turns/1",
             backend,
@@ -52,6 +59,7 @@ export class RecordingCapture {
             recordingGrid,
             recurrence,
             address,
+            ...(maxVoices === undefined ? [] : [{ maxVoices }]),
         ]);
     }
 
@@ -62,7 +70,8 @@ export class RecordingCapture {
             (result.runtime &&
                 (input.backend !== result.runtime.backend ||
                     input.embeddingDigest !== result.runtime.embeddingDigest ||
-                    input.segmentationDigest !== result.runtime.segmentationDigest))
+                    input.segmentationDigest !== result.runtime.segmentationDigest ||
+                    input.maxVoices !== result.runtime.settings.maxVoices))
         ) {
             throw new Error("Unbound recording capture");
         }

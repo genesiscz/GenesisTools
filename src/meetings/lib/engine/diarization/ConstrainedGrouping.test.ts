@@ -668,7 +668,7 @@ test("the recording binding needs the pinned model and never reports a missing i
     ).toMatchObject({ kind: "unavailable" });
 });
 
-test("a recording capture cannot follow a changed model, clock, signal or channel", async () => {
+test("a recording capture cannot follow a changed model, clock, signal, channel or voice bound", async () => {
     const { RecordingCapture } = await import("./RecordingCapture");
     const { VerifiedPcm } = await import("../signal/VerifiedPcm");
     const input = {
@@ -699,6 +699,13 @@ test("a recording capture cannot follow a changed model, clock, signal or channe
     }
     expect(() => again.lookup({ ...key, backend: "other" })).toThrow("capture");
     expect(() => again.lookup({ ...key, embeddingDigest: "a".repeat(64) })).toThrow("capture");
+    // A replay with other seats asks for another bound and never gets the groups of the old one.
+    expect(() => again.lookup({ ...key, maxVoices: 3 })).toThrow("capture");
+    const bounded = new RecordingCapture();
+    bounded.keep({ ...key, backend: "global", maxVoices: 3 }, found);
+    expect(bounded.lookup({ ...key, backend: "global", maxVoices: 3 })).toEqual(found);
+    expect(() => bounded.lookup({ ...key, backend: "global", maxVoices: 4 })).toThrow("capture");
+    expect(() => bounded.lookup({ ...key, backend: "global" })).toThrow("capture");
     const changed = cache.export();
     changed[0]!.digest = "a".repeat(64);
     expect(() => RecordingCapture.read(changed)).toThrow("capture");

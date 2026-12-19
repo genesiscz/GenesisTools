@@ -150,6 +150,7 @@ export class SherpaDiarizer implements Diarizer {
                     backend: this.id,
                     embeddingDigest: expectedEmbedding,
                     segmentationDigest: expectedSegmentation,
+                    maxVoices,
                 });
             }
             stage = frameCheck ? "frame runtime or native worker unavailable" : "native worker unavailable";
