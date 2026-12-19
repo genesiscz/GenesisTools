@@ -160,7 +160,8 @@ public enum LiveRecordingCommand: Equatable, Sendable {
 
     public var parameters: [String: Any] {
         switch self {
-        case .pause, .resume: return [:]
+        case .pause: return ["requestedBy": "window"]
+        case .resume: return [:]
         case .stop: return ["wait": true]
         case let .mute(source): return ["source": source.rawValue, "muted": true]
         case let .unmute(source): return ["source": source.rawValue, "muted": false]
