@@ -1,5 +1,5 @@
 import { isGrok, resolveGrokContext } from "@genesiscz/utils/agent/hosts/grok";
-import { grokTurnState } from "@genesiscz/utils/agent-sessions/readers/grok-turn-state";
+import { grokHoldsTurn, grokTurnState } from "@genesiscz/utils/agent-sessions/readers/grok-turn-state";
 import { deferredLocator } from "@genesiscz/utils/harness/deferred";
 import { interpreterScriptIndex } from "@genesiscz/utils/harness/interpreter-entry";
 import type { HarnessDriver } from "@genesiscz/utils/harness/types";
@@ -29,7 +29,7 @@ export const grokHarness: HarnessDriver<"grok"> = {
     parts: {
         locate: deferredLocator("grok-locate", "grokLocate"),
         parse: () => import("@genesiscz/utils/agent-sessions/readers/grok-parse").then((m) => m.grokParse),
-        turnState: { read: grokTurnState },
+        turnState: { read: grokTurnState, holdsTurn: grokHoldsTurn },
         launch: grokLaunch,
         transcript: {
             recordsTerminalEvent: true,
@@ -76,6 +76,10 @@ export const grokHarness: HarnessDriver<"grok"> = {
             headless: { flags: ["-p", "--prompt", "--prompt-file"], subcommands: [] },
         },
         worker: grokWorker,
+        prompt: {
+            supported: false,
+            reason: "how the Grok TUI shows a draft in its prompt, and the keys that empty it, were not measured yet; a draft there is not taken out",
+        },
         dialog: {
             supported: false,
             reason: "the keys of the Grok ask_user_question dialog were not measured live yet; answer it in the terminal",

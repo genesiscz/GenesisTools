@@ -38,6 +38,7 @@ export type SessionInputRefusal =
     | "tmux-hidden"
     | "dialog-open"
     | "draft-present"
+    | "changed"
     | "timeout";
 
 export type SessionInputOutcome =
@@ -76,6 +77,11 @@ export interface SessionInput {
      * `--force`. The tty and tmux guards still apply.
      */
     force?: boolean;
+    /**
+     * The last check, after every guard and right before the write: a dialog answer reads the screen again here, so a
+     * dialog that changed since it was shown gets no key. A refusal (`changed`) sends nothing.
+     */
+    expect?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
     /**
      * Only a surface the hook journal recorded for this session. A surface the locator matched to the session by a
      * unique tab title is skipped, because another session can share that topic: a caller that must not guess
@@ -311,6 +317,14 @@ export async function sendToSession(input: SessionInput, deps: SessionInputDeps 
             if (!again.ok) {
                 return refusal(input, "tmux-hidden", `nothing was sent to ${ref}: ${again.reason}`);
             }
+        }
+    }
+
+    if (input.expect) {
+        const still = await input.expect();
+
+        if (!still.ok) {
+            return refusal(input, "changed", `nothing was sent to ${ref}: ${still.reason}`);
         }
     }
 

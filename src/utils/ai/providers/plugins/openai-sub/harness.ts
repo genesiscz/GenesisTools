@@ -1,5 +1,5 @@
 import { isCodex, resolveCodexContext } from "@genesiscz/utils/agent/hosts/codex";
-import { codexTurnState } from "@genesiscz/utils/agent-sessions/readers/codex-turn-state";
+import { codexHoldsTurn, codexTurnState } from "@genesiscz/utils/agent-sessions/readers/codex-turn-state";
 import { codexCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import { deferredLocator, deferredPeerSession } from "@genesiscz/utils/harness/deferred";
 import { interpreterScriptIndex } from "@genesiscz/utils/harness/interpreter-entry";
@@ -30,7 +30,7 @@ export const codexHarness: HarnessDriver<"codex"> = {
     parts: {
         locate: deferredLocator("codex-locate", "codexLocate"),
         parse: () => import("@genesiscz/utils/agent-sessions/readers/codex-parse").then((m) => m.codexParse),
-        turnState: { read: codexTurnState },
+        turnState: { read: codexTurnState, holdsTurn: codexHoldsTurn },
         launch: codexLaunch,
         transcript: {
             recordsTerminalEvent: true,
@@ -75,6 +75,10 @@ export const codexHarness: HarnessDriver<"codex"> = {
             headless: { flags: [], subcommands: ["exec", "e", "app-server", "mcp-server", "mcp", "proto"] },
         },
         worker: codexWorker,
+        prompt: {
+            supported: false,
+            reason: "how the Codex TUI shows a draft in its prompt, and the keys that empty it, were not measured yet; a draft there is not taken out",
+        },
         dialog: {
             supported: false,
             reason: "the keys of the Codex request_user_input dialog were not measured live yet; answer it in the terminal",

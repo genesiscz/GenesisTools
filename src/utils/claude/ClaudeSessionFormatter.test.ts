@@ -9,6 +9,7 @@ import { stripAnsi } from "@genesiscz/utils/string";
 import { ClaudeSessionFormatter } from "./ClaudeSessionFormatter";
 import { IncludeSpec } from "./cli/dsl";
 import type { TailTarget } from "./session.types";
+import { renderMarkdown } from "./terminal-markdown";
 import type { ConversationMessage } from "./types";
 
 type Row = Record<string, unknown>;
@@ -702,3 +703,24 @@ describe("ClaudeSessionFormatter output", () => {
 function closingLine(line: string): boolean {
     return /^ {2}└─+ ✓ done( \(\d+ms\))? ─$/.test(line);
 }
+
+describe("renderMarkdown", () => {
+    it("keeps a blank line between an item's paragraphs, and a task's box beside its text", () => {
+        expect(stripAnsi(renderMarkdown("- First.\n\n  Second."))).toBe("- First.\n\n  Second.");
+        expect(stripAnsi(renderMarkdown("- [x] Done\n- [ ] Todo\n  - nested"))).toBe(
+            "- [x] Done\n- [ ] Todo\n  - nested"
+        );
+    });
+
+    it("renders a reply with a nested list instead of falling back to raw markdown", () => {
+        const shown = stripAnsi(
+            renderMarkdown(
+                "**Refs:** at `abc`\n\n- [95%] tiles are static.\n- Three traps:\n  - `CodebookId` is closed.\n  - Order is lost."
+            )
+        );
+
+        expect(shown).toBe(
+            "Refs: at abc\n\n- [95%] tiles are static.\n- Three traps:\n  - CodebookId is closed.\n  - Order is lost."
+        );
+    });
+});

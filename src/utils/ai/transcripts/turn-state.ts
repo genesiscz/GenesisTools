@@ -41,6 +41,9 @@ export type {
 /** A turn's last records can hold a long tool result, so this is larger than the activity tail. */
 export const TURN_TAIL_BYTES = 256 * 1024;
 
+/** The longer tails `readTurnState` reads, in order, while a tail holds no record of the conversation. */
+const TURN_TAIL_WIDER = [4 * 1024 * 1024, 32 * 1024 * 1024];
+
 /**
  * Grok's `events.jsonl` lines are short (`phase_changed` is about 80 bytes), and a session that waits on a
  * permission prompt writes nothing after the request, so the open request is within the last few lines.
@@ -222,8 +225,33 @@ export function readTurnState(
             return null;
         }
 
-        const tail = readTailAt(filePath, TURN_TAIL_BYTES);
-        const { records, offsets } = tailRecords(tail);
+        const reader = harnessDriver(provider).parts.turnState;
+        let tail = readTailAt(filePath, TURN_TAIL_BYTES);
+        let { records, offsets } = tailRecords(tail);
+
+        // A tail of bookkeeping alone says nothing about the last turn, and read as a turn that never ended: three
+        // sessions idle for one to five days read STALLED on 2026-12-15, with 287 KB of plugin reload notices after
+        // their last reply. So a longer tail is read until it holds a record of the conversation.
+        for (const bytes of TURN_TAIL_WIDER) {
+            if (tail.start === 0 || reader.holdsTurn(records)) {
+                break;
+            }
+
+            logger.debug(
+                { filePath, provider, bytes },
+                "[transcripts] the tail holds no turn record; reading a longer one"
+            );
+            tail = readTailAt(filePath, bytes);
+            ({ records, offsets } = tailRecords(tail));
+        }
+
+        if (tail.start > 0 && !reader.holdsTurn(records)) {
+            logger.debug(
+                { filePath, provider, cap: TURN_TAIL_WIDER.at(-1), skippedBytes: tail.start },
+                "[transcripts] no turn record in the longest tail; the state comes from the modification time"
+            );
+        }
+
         const permission = readDialogPermission(provider, filePath);
 
         return {

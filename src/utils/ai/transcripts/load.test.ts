@@ -8,10 +8,11 @@ import { compressBytes } from "@genesiscz/utils/compress/zstd";
 import { SafeJSON } from "@genesiscz/utils/json";
 import * as fileScan from "./file-scan";
 import { readPrefixMark } from "./file-scan";
-import { transcriptEnvelope, transcriptParser, transcriptSnapshot } from "./load";
+import { transcriptEnvelope, transcriptParser, transcriptSnapshot, transcriptTailEnvelope } from "./load";
 import { readRecordsAppendOnly } from "./record-cache";
 import type { ResolvedTranscript } from "./resolve";
 import { foldTurnsAppendOnly } from "./turn-fold-cache";
+import * as turnIndex from "./turn-index";
 
 function fixtureRoot(): string {
     return mkdtempSync(join(tmpdir(), "gt-load-"));
@@ -165,6 +166,75 @@ describe("transcriptEnvelope", () => {
         } finally {
             whole.mockRestore();
             window.mockRestore();
+        }
+    });
+
+    test("a tail read since a time returns every turn of the window, and parses only as far back as it reaches", async () => {
+        const file = join(fixtureRoot(), "since.jsonl");
+        const start = Date.parse("2026-09-01T10:00:00.000Z");
+        const rows = Array.from({ length: 5000 }, (_, i) =>
+            SafeJSON.stringify({
+                type: "response_item",
+                timestamp: new Date(start + i * 1_000).toISOString(),
+                payload: {
+                    type: "message",
+                    role: i % 2 ? "assistant" : "user",
+                    content: [{ type: i % 2 ? "output_text" : "input_text", text: String(i) }],
+                },
+            })
+        );
+        writeFileSync(file, `${rows.join("\n")}\n`);
+        const resolved: ResolvedTranscript = {
+            provider: "codex",
+            source: "native",
+            sessionId: "fixture",
+            filePath: file,
+        };
+        const parser = await transcriptParser("codex");
+        const window = spyOn(parser, "fromLines");
+        const windows = { tailMinBytes: 1, tailWindows: [4096, 65_536] };
+
+        try {
+            // More turns fall in the window than the smallest tail holds: a wider window is read, none is dropped.
+            const since = await transcriptTailEnvelope(resolved, 0, { ...windows, since: start + 4900 * 1_000 });
+            expect(since?.turns.map((turn) => turn.text)).toEqual(
+                Array.from({ length: 100 }, (_, i) => String(4900 + i))
+            );
+            const parsed = window.mock.calls.reduce((sum, [, lines]) => sum + lines.length, 0);
+            expect(parsed).toBeLessThan(rows.length / 10);
+
+            // No window short of the whole file reaches back that far: the caller parses the whole transcript.
+            expect(await transcriptTailEnvelope(resolved, 0, { ...windows, since: start })).toBeNull();
+        } finally {
+            window.mockRestore();
+        }
+    });
+
+    test("a read that skips the turn index never asks for one", async () => {
+        const file = join(fixtureRoot(), "skip.jsonl");
+        const line = SafeJSON.stringify({
+            type: "response_item",
+            timestamp: "2026-09-01T10:00:00.000Z",
+            payload: { type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] },
+        });
+        writeFileSync(file, `${line}\n`);
+        const resolved: ResolvedTranscript = {
+            provider: "codex",
+            source: "native",
+            sessionId: "fixture",
+            filePath: file,
+        };
+        const index = spyOn(turnIndex, "indexedClaudeEnvelope");
+
+        try {
+            const read = await transcriptEnvelope(resolved, { limit: 2 }, { skipTurnIndex: true });
+            expect(read.turns.map((turn) => turn.text)).toEqual(["hi"]);
+            expect(index).not.toHaveBeenCalled();
+
+            await transcriptEnvelope(resolved, { limit: 2 });
+            expect(index).toHaveBeenCalledTimes(1);
+        } finally {
+            index.mockRestore();
         }
     });
 

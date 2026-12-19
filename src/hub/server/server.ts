@@ -317,6 +317,8 @@ async function startHubServerOwned(options: HubServerOptions): Promise<HubServer
 
             const controller = new AbortController();
             connection.subscriptions.set(id, controller);
+            // The client waits for this, not for a first line: a door may stay quiet for a while.
+            send(connection, { id, accepted: true });
             let batch: string[] = [];
             const write = (line: string): void => {
                 if (controller.signal.aborted) {
@@ -390,7 +392,11 @@ async function startHubServerOwned(options: HubServerOptions): Promise<HubServer
 
         // The doors read transcripts under this process's roots; a caller with another CODEX_HOME (or Claude or
         // Grok home) would get another home's answer, so it does the work itself.
-        if (request.op === "call" && request.rootsKey !== undefined && request.rootsKey !== rootsKey) {
+        if (
+            (request.op === "call" || request.op === "subscribe") &&
+            request.rootsKey !== undefined &&
+            request.rootsKey !== rootsKey
+        ) {
             send(connection, { id: request.id, ok: false, code: "other-roots" });
             return;
         }
