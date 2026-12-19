@@ -3,9 +3,15 @@ import CryptoKit
 import Foundation
 import SnapshotSupport
 
+/// One entry per resident worker. The OCR reuse key still checks application,
+/// launch, window bounds and scale before any line can be reused.
+final class LiveOcrCache {
+    var state: OcrCacheState = .missing
+}
+
 struct VisualPerceptionOptions {
     let ocr: Bool
-    let fast: Bool
+    let liveCache: LiveOcrCache?
     let crop: VisualRect?
     let width: Int?
     /// `--perception-reuse`: the cache file of the previous OCR read, so only changed regions are read.
@@ -49,7 +55,7 @@ func visualPerception(image: CGImage, png: Data, gray: GrayImage?, pid: pid_t, l
             context.interpolationQuality = .high
             context.draw(cropped, in: CGRect(x: 0, y: 0, width: outWidth, height: outHeight))
             guard let processed = context.makeImage() else { throw VisualCaptureError.invalid("cannot render OCR image") }
-            let blocks = runOCR(on: processed, fast: options?.fast == true)["blocks"] as? [[String: Any]] ?? []
+            let blocks = runOCR(on: processed, fast: options?.liveCache != nil)["blocks"] as? [[String: Any]] ?? []
             // Multiply before dividing, as VisualTransform.sourceRect does, so a full read maps
             // back to exactly the source rects it always produced.
             return blocks.compactMap { block in
@@ -66,13 +72,14 @@ func visualPerception(image: CGImage, png: Data, gray: GrayImage?, pid: pid_t, l
 
         let region = transform.crop.cgRect
         let found: [OcrText]
-        var cached: (path: String, key: OcrReuseKey, thumb: GrayImage, lines: [OcrLine])?
-        if let path = options?.reusePath {
+        var cached: (key: OcrReuseKey, thumb: GrayImage, lines: [OcrLine])?
+        let prior = options?.liveCache?.state ?? options?.reusePath.map { loadOcrReuseCache(path: $0) }
+        if let prior {
             guard let gray else { throw VisualCaptureError.invalid("cannot prepare the OCR reuse image") }
             let key = OcrReuseKey(pid: pid, launch: launch, windowID: windowID, bounds: VisualRect(bounds), transform: transform)
-            let outcome = try readOcrLines(state: loadOcrReuseCache(path: path), key: key, image: gray, region: region, read: read)
+            let outcome = try readOcrLines(state: prior, key: key, image: gray, region: region, read: read)
             found = outcome.lines.map { OcrText(text: $0.text, confidence: $0.confidence, source: $0.source.cgRect) }
-            cached = (path, key, outcome.thumb, outcome.lines)
+            cached = (key, outcome.thumb, outcome.lines)
             reuseReport = outcome.report.dictionary
         } else {
             found = try read(region)
@@ -94,11 +101,16 @@ func visualPerception(image: CGImage, png: Data, gray: GrayImage?, pid: pid_t, l
         guard regions.count <= 200 else { throw VisualCaptureError.invalid("more than 200 OCR regions; use a smaller perception crop") }
         if let cached {
             // Only the lines this read returned are kept: text inside AX inputs never reaches the file.
-            do {
-                try writeOcrReuseCache(OcrReuseCache(key: cached.key, thumb: cached.thumb, lines: kept), path: cached.path)
-            } catch {
-                fputs("OCR reuse cache not written: \(error.localizedDescription)\n", stderr)
-                reuseReport?["cacheError"] = error.localizedDescription
+            let cache = OcrReuseCache(key: cached.key, thumb: cached.thumb, lines: kept)
+            if let live = options?.liveCache {
+                live.state = .loaded(cache)
+            } else if let path = options?.reusePath {
+                do {
+                    try writeOcrReuseCache(cache, path: path)
+                } catch {
+                    fputs("OCR reuse cache not written: \(error.localizedDescription)\n", stderr)
+                    reuseReport?["cacheError"] = error.localizedDescription
+                }
             }
         }
     }

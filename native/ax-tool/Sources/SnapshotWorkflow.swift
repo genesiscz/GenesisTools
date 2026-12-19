@@ -917,7 +917,7 @@ func cmdSee(appName _: String) {
                 }
                 width = number
             }
-            perception = VisualPerceptionOptions(ocr: true, fast: liveArguments != nil, crop: crop, width: width,
+            perception = VisualPerceptionOptions(ocr: true, liveCache: liveNotifications?.ocrCache, crop: crop, width: width,
                                                  reusePath: workflowArgument("--perception-reuse"))
         }
         jsonOutput(try workflowSnapshot(appName: appName, pid: pid, launch: launch, window: window, index: index,
