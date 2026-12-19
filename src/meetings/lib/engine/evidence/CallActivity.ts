@@ -10,12 +10,12 @@ import type { Hearing } from "../input/RecordingObservations";
  * did not identify this computer's owner. The activity and display name are one
  * observation, checked against the physical audio. Never infer a name from silence. */
 export class CallActivity {
-    private readonly heard;
-    private readonly people;
-    private readonly cues;
+    protected readonly heard;
+    protected readonly people;
+    protected readonly cues;
     constructor(
-        private readonly record: MeetingRecord,
-        private readonly speakers: LineSpeakers,
+        protected readonly record: MeetingRecord,
+        protected readonly speakers: LineSpeakers,
         hearings: readonly Hearing[],
         captions: readonly import("../context/ScreenActivity").ScreenSpeakerCue[] = []
     ) {
@@ -24,7 +24,7 @@ export class CallActivity {
         this.people = record.participants.filter((p) => !p.self).map((p) => p.name);
     }
 
-    private device(person: string) {
+    protected device(person: string) {
         return (
             this.speakers.isRoomDevice(person) ||
             this.record.seats?.microphones?.some((input) => input.deviceId && sameName(input.deviceId, person))

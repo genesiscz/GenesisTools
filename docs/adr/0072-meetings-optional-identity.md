@@ -24,6 +24,20 @@ channel measures and a clear or edge-only opposite input. Another persistent loc
 echo, a tied address or a contrary name blocks this extension. Extended lines never recruit
 other lines. The thresholds are conservative evidence rules, not calibrated probabilities.
 
+## A voice on the call channel
+
+The opt-in recurring assignment uses current speaker indications only on exactly aligned,
+verified single-voice call lines. At least eight independent observations spanning a minute
+must match the live speaker label and the active account. A fresh contrary account blocks
+the group. A continuation needs its own compatible live name, sufficient measured speech,
+agreement of physical channel evidence and no conflicting identity. Opposite speech away
+from the edges blocks the continuation. A missing speaker label stays missing.
+
+This is conditional evidence within one recording. The same model both forms the group
+and supplies acoustic observations. Do not count those observations as two voice models.
+On a replan, discard the support when the evidence disappears. The earlier assignment
+remains available to the isolated benchmark as `current-activity`.
+
 ## Consequences
 
 Learning and clean-window selection still require the original strict conditions. A boundary

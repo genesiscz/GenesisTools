@@ -821,6 +821,127 @@ test("automatic recognizes current call activity without a recorder account and 
     expect(read(restored)[0]).toMatchObject({ speaker: person, band: "applied" });
 });
 
+test("a recurring call voice needs independent current anchors and a fresh compatible line", async () => {
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const { meetingsConfigSchema } = await import("@genesiscz/utils/meetings/config");
+    const { correctTranscript } = await import("./transcript-corrections");
+    const now = "2026-03-01T10:00:00Z";
+    const person = "Birch Example",
+        rival = "Willow Example";
+    const record = meetingRecordSchema.parse({
+        id: "test",
+        title: "Example",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [person, rival].map((name) => ({ name, from: ["platform-roster"] })),
+    });
+    const measuredLines = Array.from(
+        { length: 12 },
+        (_, index): LineEvidence => ({
+            index,
+            startSec: index * 10,
+            endSec: index * 10 + 5,
+            label: person,
+            text: "The next page is ready.",
+            micShare: 0.01,
+            energyMic: 0.01,
+            energyMicRaw: 0.01,
+            liveName: person,
+            speaking: index < 8 ? { [person]: 2 } : {},
+            speakingUnknown: index >= 8,
+        })
+    );
+    const transcript = measuredLines.map((l) => ({
+        speaker: l.label,
+        text: l.text,
+        startSec: l.startSec,
+        endSec: l.endSec,
+    }));
+    const inputs: SuggestInputs = {
+        record,
+        now,
+        measuredLines,
+        rules: ["evidence"],
+        sourceWords: [],
+        meeting: {
+            sourceMeetingId: "test",
+            title: "Example",
+            start: now,
+            speakers: [],
+            participants: record.participants,
+            folders: [],
+            transcript,
+        },
+        dictionary: { abbrExpansion: "every", entries: [] },
+        evidence: { segments: [], files: [], speaking: [] },
+        hearings: measuredLines.map((line) => ({
+            index: line.index,
+            fromSec: line.startSec,
+            toSec: line.endSec,
+            group: "a".repeat(64),
+            samples: 48000,
+            seconds: 50,
+            share: 0.6,
+            digest: "e".repeat(64),
+            kind: "single",
+            side: "call",
+            verified: true,
+            opposite: "clear",
+        })),
+    };
+    const plan = (data: SuggestInputs, mode = modes.automatic) => {
+        const proposed = structuredClone(data.record);
+        applySuggestionChanges(proposed, new MeetingEngine(mode).plan(data));
+        const rows = correctTranscript({
+            record: proposed,
+            transcript,
+            config: meetingsConfigSchema.parse({}),
+            format: "json",
+            withSuggested: true,
+        }).entries;
+        return { proposed, rows };
+    };
+    expect(
+        plan(inputs, substitute(modes.automatic, { operation: "assign", adapter: "corroborated" })).rows[8]?.band
+    ).not.toBe("applied");
+    const saved = plan(inputs);
+    expect(saved.rows[8]).toMatchObject({ band: "applied", speaker: person });
+    expect(plan(inputs, modes["three-pass"]).rows).toEqual(saved.rows);
+    expect(plan({ ...inputs, record: saved.proposed }).rows).toEqual(saved.rows);
+    const rivalLine = { liveName: rival, label: rival, speaking: { [rival]: 1 }, speakingUnknown: false };
+    const disputed = measuredLines.map((line) => (line.index === 11 ? { ...line, ...rivalLine } : line));
+    expect(plan({ ...inputs, measuredLines: disputed }).rows[8]?.band).not.toBe("applied");
+    expect(plan({ ...inputs, record: saved.proposed, measuredLines: disputed }).rows[8]?.band).not.toBe("applied");
+    expect(
+        plan({ ...inputs, measuredLines: measuredLines.map((l) => ({ ...l, speakingUnknown: true })) }).rows[8]?.band
+    ).not.toBe("applied");
+    for (const patch of [
+        { liveName: rival },
+        { muted: [person] },
+        { tie: true },
+        { micShare: 0.9 },
+        { speaking: { [rival]: 1 } },
+    ]) {
+        const rows = measuredLines.map((l) => (l.index === 8 ? { ...l, ...patch } : l));
+        expect(plan({ ...inputs, measuredLines: rows }).rows[8]?.band).not.toBe("applied");
+    }
+    for (const patch of [
+        { kind: "overlap" },
+        { kind: "multiple" },
+        { opposite: "speech" },
+        { opposite: undefined },
+        { verified: false },
+        { samples: 1000 },
+        { fromSec: 81 },
+        { group: "other" },
+    ] as const) {
+        const hearings = inputs.hearings!.map((h) => (h.index === 8 ? { ...h, ...patch } : h));
+        expect(plan({ ...inputs, hearings }).rows[8]?.band).not.toBe("applied");
+    }
+});
+
 test("a missing recorder account requires opposing observed voices and current activity on each mic line", async () => {
     const { MeetingEngine } = await import("./engine/MeetingEngine");
     const { correctTranscript } = await import("./transcript-corrections");

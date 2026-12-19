@@ -480,7 +480,13 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             (context.materialReview &&
                 reviewEvidenceOf(question) &&
                 ranges.length > 0 &&
-                ranges.every((r) => r.evidence?.callActivity === "current" && !needsSpeakerReview(r))) ||
+                ranges.every(
+                    (r) =>
+                        (r.evidence?.callActivity === "current" ||
+                            r.evidence?.callActivity === "recurring" ||
+                            r.evidence?.callActivity === "paired") &&
+                        !needsSpeakerReview(r)
+                )) ||
             ranges.some((r) => r.status === "rejected" && r.evidence?.retired) ||
             (new Set(indices.map((i) => speakers.key(i))).size > 1 && ranges.length > 1)
         ) {
