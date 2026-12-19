@@ -194,6 +194,11 @@ the unedited record and three source copies, the original recording copied as `r
 the frame and OCR indexes, and the original energy and echo caches. Each worker writes to its own
 temporary store. No name, transcript, file path or enrollment leaves the worker in the report.
 A three-pass review packet is pending work. An unchanged provider label is not a verified name.
+
+A version 2 blind replay can omit both energy and echo files. This also removes the stored
+channel assignment from the replay input. Automatic and three-pass measure verified stereo
+audio in temporary storage. A failed calibration stays unavailable. The same measurement runs
+for an explicit `evidence --voice-features` request. Ordinary reads only consult saved measurements.
 The comparison measures queue size and coverage. Verifying accuracy requires separate listening.
 
 Add `--audit "$private_rows"` to save a private scoring key with source ordinals, timing, speaker
