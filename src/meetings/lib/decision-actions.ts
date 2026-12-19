@@ -10,7 +10,7 @@ import { voicePrintSchema } from "@genesiscz/utils/meetings/voice-store";
 import { dictionaryEntrySchema } from "@genesiscz/utils/transcribe/dictionary";
 import { z } from "zod";
 import { sentCommentSchema } from "./comment-schema";
-import { refinePlainReason, savedFindingSchema } from "./findings";
+import { normalizeFindingReason, refinePlainReason, savedFindingSchema } from "./findings";
 import { linePointSchema } from "./moment-schema";
 import { rejectFilterSchema } from "./reject-filter";
 
@@ -183,6 +183,9 @@ export const DECISION_ACTION_OPTIONS = [
 /** A decision to apply now: an add's new findings give their reasons in plain words (U18); a saved line need not. */
 export const decisionActionSchema = z
     .discriminatedUnion("kind", [...DECISION_ACTION_OPTIONS])
+    .overwrite((action) =>
+        action.kind === "add" ? { ...action, findings: action.findings.map(normalizeFindingReason) } : action
+    )
     .superRefine((action, ctx) => {
         if (action.kind !== "add") {
             return;

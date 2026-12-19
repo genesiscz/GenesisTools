@@ -5,7 +5,7 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { type Finding, PLAIN_WORDS } from "./findings";
 import { personInitials } from "./person-initials";
-import { hasCodeWord } from "./reason-words";
+import { hasCodeWord, withoutRulePrefix } from "./reason-words";
 
 /** The speaker a decision gives a line whose label tracks no one person there. */
 export const UNSURE_SPEAKER = "?";
@@ -29,7 +29,7 @@ export const lineDecisionSchema = z.object({
     idx: z.number().int().min(0),
     speaker: text,
     confidence: z.number().min(0).max(1),
-    reason: text.refine((reason) => !hasCodeWord(reason), PLAIN_WORDS),
+    reason: text.overwrite(withoutRulePrefix).refine((reason) => !hasCodeWord(reason), PLAIN_WORDS),
 });
 
 /** A decisions file: an array of line decisions, or `{ decisions: [...] }`. */
