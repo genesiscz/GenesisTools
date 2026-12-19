@@ -411,8 +411,9 @@ export async function runFinishIntent(
         // instruction or the glossary without an addressed human decision.
         const terms = engine.terms.select(contextResult);
         const screenTerms = terms.filter((term) => term.authority === "review" && term.evidence.screen);
-        if (screenTerms.length) {
-            const lines = [...new Set(screenTerms.map((term) => term.occurrence.entry + 1))];
+        const screenSpellingLines = [...new Set(screenTerms.map((term) => term.occurrence.entry))];
+        if (screenSpellingLines.length) {
+            const lines = screenSpellingLines.map((index) => index + 1);
             warnings.push(
                 `Screen spelling evidence available on ${lines.length} transcript lines (first: ${lines.slice(0, 3).join(", ")}). Unconfirmed spellings were left unchanged.`
             );
@@ -431,6 +432,7 @@ export async function runFinishIntent(
             disputed,
             glossary,
             issues: [...corrections.issues, ...issues],
+            screenSpellingLines,
             transcript: { state: "available", sourceId: source.meeting.sourceMeetingId, entries: applied.entries },
         };
         const document = engine.publisher.build(documentInput);

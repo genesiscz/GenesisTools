@@ -24,6 +24,8 @@ export interface AutomaticPolishInput {
         | { state: "unavailable"; reason: string };
     /** Confirmed context leads. A supplied definition still needs authority in the record. */
     glossary?: readonly AutomaticGlossaryTerm[];
+    /** Original zero-based line addresses only. Unconfirmed screen text is never published. */
+    screenSpellingLines?: readonly number[];
     /** Conflicting observations can withhold an inferred owner, never overrule a direct decision. */
     disputed?: readonly { fromSec: number; toSec: number }[];
     /** Critical evidence or review failures already observed by the caller. */
