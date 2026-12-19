@@ -1423,6 +1423,15 @@ test("the selected term adapter needs a declared and observed acronym and treats
     const input = make("VQT.", known);
     const terms = (engine: InstanceType<typeof MeetingEngine>, source = input) =>
         engine.plan(source).fresh.filter((item) => item.kind === "term");
+    const noGlossary = make("No independent mention.", []);
+    const globalWords = { ...noGlossary, sourceWords: known.map((value) => ({ value })) };
+    const legacy = MeetingEngine.named("legacy");
+    expect(terms(legacy, globalWords).some((item) => item.heard === "komentu")).toBeFalse();
+    expect(terms(legacy, globalWords)).toContainEqual(
+        expect.objectContaining({ heard: "merge questy", proposed: "merge requesty" })
+    );
+    const repeated = { ...make("We also use comments.", []), sourceWords: globalWords.sourceWords };
+    expect(terms(legacy, repeated).some((item) => item.heard === "komentu")).toBeTrue();
     const control = terms(MeetingEngine.named("legacy"));
     expect(control.some((item) => item.heard === "komentu")).toBe(true);
     const alternate = new MeetingEngine(substitute(modes.automatic, { operation: "terms", adapter: "legacy" }));
