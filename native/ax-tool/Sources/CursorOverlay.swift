@@ -58,7 +58,12 @@ enum ActionCursor {
     /// The line under the label: the text a set, paste or type writes, or the keys a key act sends.
     private static var detail: String?
 
+    private static let waitsForPresentation = cursorWaitsForPresentation(
+        arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment)
+    private(set) static var presentationMayHaveBlocked = false
+
     static func resetForLiveCommand() {
+        presentationMayHaveBlocked = false
         suppressedForNonActivatingPanel = false
         targetApp = nil
         targetRole = nil
@@ -151,7 +156,9 @@ enum ActionCursor {
                 event.displayY = Double(point.y-bounds.minY)
             }
         }
-        let ready = send(event, waitForPresentation: waitForPresentation)
+        let wait = waitForPresentation && waitsForPresentation
+        if wait { presentationMayHaveBlocked = true }
+        let ready = send(event, waitForPresentation: wait)
         if !ready && ProcessInfo.processInfo.environment["GENESIS_CONTROL_CURSOR_WAIT"] == "required" {
             errorExit("Cursor presentation was not acknowledged; input was stopped. Inspect current state before retrying.")
         }
@@ -183,6 +190,7 @@ enum ActionCursor {
                 return ready
             }
             guard event.point != nil else { return false }
+            presentationMayHaveBlocked = true
             let helper = Process()
             helper.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
             helper.arguments = ["cursor-feedback", "--server", "--initial", data.base64EncodedString()]

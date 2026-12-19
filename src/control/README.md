@@ -1184,7 +1184,9 @@ hands the front straight back. The click-through overlay never moves the physica
 It is best-effort feedback, not proof of success. Core Animation drives motion without an idle timer. The helper fades
 and exits after 20 seconds without actions, with a ten-minute absolute lifetime; the next action starts it again.
 
-Feedback waits up to 1.5 seconds for an event-specific receipt after the helper submits its layers, finishes the glide
+Live sessions send best-effort feedback without waiting for the glide. The overlay may still be moving when
+the application responds. Set `GENESIS_CONTROL_CURSOR_WAIT=required` to synchronize live input with the overlay.
+Ordinary commands wait up to 1.5 seconds for an event-specific receipt after the helper submits its layers, finishes the glide
 and gets two display callbacks. Set `GENESIS_CONTROL_CURSOR_WAIT=required` for demonstrations: missing geometry,
 disabled feedback or a missing receipt then stops input. Ordinary mode reports a feedback failure and stays best
 effort. Drag waits before mouse-down, then streams samples. Targets are revalidated after the wait; feedback never

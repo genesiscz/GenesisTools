@@ -95,6 +95,7 @@ For one MCP call, send `run_live({session: {app, window_id}, steps})` with the s
 It closes the session and returns a summary without expired element references. Both paths accept
 one window ID or index. Without either, the ordinary window selection rules apply. A live session
 pins the process launch and window, accepts one operation at a time and expires after five minutes.
+The live cursor animates concurrently with input. Use `GENESIS_CONTROL_CURSOR_WAIT=required` for synchronized demonstrations.
 Each operation has its own `timeout_ms` in the session options (10,000 by default, up to 120,000).
 Use `computer.close_session({app})` to dispose of a retained live session.
 
