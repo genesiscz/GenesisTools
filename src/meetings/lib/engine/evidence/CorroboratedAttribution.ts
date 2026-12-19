@@ -159,9 +159,35 @@ export class CorroboratedAttribution extends GuardedAttribution {
                 lines
             );
         }
+        if (evidence.callActivity === "possible-input") {
+            const current =
+                lines.length > 0 &&
+                lines.every((line) => {
+                    const next = context.activity?.evaluate(line);
+                    return next?.activity === "possible-input" && next.speaker === item.speaker;
+                });
+            return guardSpeakerAttribution(
+                {
+                    ...item,
+                    speaker: current ? item.speaker : undefined,
+                    evidence: {
+                        ...evidence,
+                        listen: true,
+                        reviewOnly: true,
+                        attributionGuard: "review-only",
+                        cleanWindow: false,
+                    },
+                },
+                speakers,
+                labels,
+                lines
+            );
+        }
         // A previous positive is neither independent nor current. Rebuild it on every plan.
         if (
-            (evidence.callActivity === "paired" || evidence.callActivity === "recurring") &&
+            (evidence.callActivity === "paired" ||
+                evidence.callActivity === "recurring" ||
+                evidence.callActivity === "declared-input") &&
             !evidence.channelConflict &&
             !evidence.labelConflict &&
             lines.length &&
@@ -183,6 +209,7 @@ export class CorroboratedAttribution extends GuardedAttribution {
         if (
             evidence.callActivity === "paired" ||
             evidence.callActivity === "recurring" ||
+            evidence.callActivity === "declared-input" ||
             (evidence.callActivity === "current" &&
                 (!lines.length ||
                     !lines.every((line) => {

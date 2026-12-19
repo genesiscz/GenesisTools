@@ -616,6 +616,7 @@ async function readSuggestInputs(
         });
         inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
         inputs.hearings = recording.report.hearings;
+        inputs.channelAlternatives = recording.alternatives;
         recording.report.profiles = {
             policy: enabled ? (profiles?.support.policy ?? "no-project") : "disabled",
             eligible: profiles?.view.library.samples.length ?? 0,

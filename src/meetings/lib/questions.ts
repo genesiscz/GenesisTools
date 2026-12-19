@@ -489,6 +489,7 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
                     (r) =>
                         (r.evidence?.callActivity === "current" ||
                             r.evidence?.callActivity === "recurring" ||
+                            r.evidence?.callActivity === "declared-input" ||
                             r.evidence?.callActivity === "paired") &&
                         !needsSpeakerReview(r)
                 )) ||
