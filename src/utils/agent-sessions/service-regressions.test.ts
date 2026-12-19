@@ -147,6 +147,7 @@ function fixtureReader(options: {
             pendingCall: () => null,
         },
         windowTurns: () => [],
+        windowRow: () => null,
         readBackward: noBackwardRead,
         continuedIn: noContinuedIn,
         currentModel: noCurrentModel,

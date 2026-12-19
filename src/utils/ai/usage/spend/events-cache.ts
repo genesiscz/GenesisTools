@@ -7,7 +7,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync, type Storage } from "@genesiscz/utils/storage/storage";
 import { accountIdForFile, resolveDriverRoots } from "./account-roots";
 import { type AgentId, type ByAgent, MONITOR_DRIVERS, type MonitorDriver } from "./drivers";
-import { findRecentTranscripts, readTail } from "./monitor";
+import { findRecentTranscripts, readCompleteLines, readTail } from "./monitor";
 import { priceUsage } from "./priced-usage";
 import { spendEventUsage, totalTokensOf } from "./reports/cost";
 import { parseNativeChunk } from "./reports/native";
@@ -343,15 +343,27 @@ interface ReadAppendedOptions {
 }
 
 function readAppendedBytes(options: ReadAppendedOptions): void {
-    const { driver, entry, file, pricing } = options;
-    const chunk = options.tailReader(file, entry.offset, options.size);
+    const { entry, file } = options;
+    const seen = new Set(entry.recentIds);
     // A live agent appends to these files, so a stat can land mid-line. Parse
     // only through the last newline and leave the offset there; the fragment is
     // re-read whole once the writer finishes it.
-    const lastNewline = chunk.lastIndexOf("\n");
-    const complete = lastNewline >= 0 ? chunk.slice(0, lastNewline + 1) : "";
-    const parsed = parseNativeChunk({ driver, source: driver.id, file, chunk: complete, state: entry.state });
-    const seen = new Set(entry.recentIds);
+    entry.offset = readCompleteLines({
+        file,
+        offset: entry.offset,
+        size: options.size,
+        tailReader: options.tailReader,
+        onLines: (chunk) => collectChunk({ ...options, seen, chunk }),
+    });
+
+    if (entry.recentIds.length > RECENT_ID_WINDOW) {
+        entry.recentIds = entry.recentIds.slice(-RECENT_ID_WINDOW);
+    }
+}
+
+function collectChunk(options: ReadAppendedOptions & { seen: Set<string>; chunk: string }): void {
+    const { driver, entry, file, pricing, seen } = options;
+    const parsed = parseNativeChunk({ driver, source: driver.id, file, chunk: options.chunk, state: entry.state });
 
     for (const event of parsed.events) {
         if (Number.isNaN(Date.parse(event.timestamp))) {
@@ -379,9 +391,4 @@ function readAppendedBytes(options: ReadAppendedOptions): void {
     }
 
     entry.state = parsed.state;
-    entry.offset += Buffer.byteLength(complete, "utf8");
-
-    if (entry.recentIds.length > RECENT_ID_WINDOW) {
-        entry.recentIds = entry.recentIds.slice(-RECENT_ID_WINDOW);
-    }
 }

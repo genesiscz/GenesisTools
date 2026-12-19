@@ -6,6 +6,16 @@ import type { SessionAnalysisReader } from "./analysis-types";
 import type { DailyStats, HistoryFileStatistics, SessionMetadataRecord, TokenUsage } from "./cache-types";
 import type { SessionWorkflowReader } from "./workflow-types";
 
+/** The records just outside a window of a transcript, oldest first (`NativeSessionReader.windowTurns`). */
+export interface WindowContext {
+    before: readonly Record<string, unknown>[];
+    after: readonly Record<string, unknown>[];
+    /** `before` starts at the file's first record; otherwise what came before it is unknown. */
+    fromFileStart: boolean;
+    /** `after` ends at the file's last record. */
+    toFileEnd: boolean;
+}
+
 /** One session's file changes as its transcript records them (`NativeSessionReader.readChanges`), and that transcript. */
 export interface SessionChangesRead {
     transcriptPath: string;
@@ -16,6 +26,16 @@ export interface ChangesWindowRequest {
     turns: number;
     /** Calls whose final turn must be held. */
     cover?: readonly string[];
+    /**
+     * The window starts at the last turn before this time (epoch ms) at the latest, so one read holds a whole period.
+     * A provider whose ledger keeps no turn times grows the window by `turns` alone.
+     */
+    since?: number;
+    /**
+     * Turns that start after this time (epoch ms) may be left out, and are then named in `laterTurns`. A provider that
+     * cannot bound the end of its window reads to the end and leaves none out.
+     */
+    until?: number;
 }
 
 export interface WindowWriter {
@@ -26,6 +46,8 @@ export interface WindowWriter {
 
 export interface SessionChangesWindow extends SessionChangesRead {
     earlierTurns: ReadonlySet<string>;
+    /** Turns after the window's end (`ChangesWindowRequest.until`): neither read nor computed. */
+    laterTurns: ReadonlySet<string>;
     editedDirs: readonly string[];
     shellCalls: ReadonlySet<string>;
     /** Completed named commands with an explicit result turn. A log-only row for one belongs to that turn. */
@@ -512,7 +534,18 @@ export interface NativeSessionReader<Kind extends string = AgentKind> {
          */
         pendingCall(records: readonly Record<string, unknown>[]): PendingToolCall | null;
     };
-    windowTurns(values: Record<string, unknown>[]): TranscriptTurn[];
+    /**
+     * A window of native records (oldest first) to turns. `context` holds the records the caller read around the window,
+     * so a reader can complete what the window cuts: a Claude response is one row per content block, and its usage
+     * belongs on its first row with its last row's figures. A reader whose turns need nothing outside the window
+     * ignores it.
+     */
+    windowTurns(values: Record<string, unknown>[], context?: WindowContext): TranscriptTurn[];
+    /**
+     * A line too long for a transcript window (over 64 KB), cut to the record `windowTurns` needs of it without
+     * decoding the whole line, or null when a window loses nothing of a neighbouring turn by skipping it.
+     */
+    windowRow(line: Buffer): Record<string, unknown> | null;
     /**
      * The facts a session analysis reads from one transcript: its model calls, its compactions and the quota
      * readings it carries (`analysis-types.ts`). A harness whose files lack a fact answers `supported: false` with the
@@ -569,8 +602,13 @@ export interface NativeSessionReader<Kind extends string = AgentKind> {
      * listing asks here and never parses a record itself.
      */
     midWork(records: readonly Record<string, unknown>[]): boolean;
-    /** Native data for session insights, or null when the provider has no additional data. */
-    scanInsights: ((text: string) => { native: NativeScan | null; defaultModel: string | null }) | null;
+    /**
+     * Native data for session insights, or null when the provider has no additional data. It folds the session file's
+     * lines one at a time (a whole text also works), so a multi-GB session is never held as one string.
+     */
+    scanInsights:
+        | ((lines: string | Iterable<string>) => { native: NativeScan | null; defaultModel: string | null })
+        | null;
     /**
      * What a file under one of `roots()` is to this reader, from its path relative to that root: a session's
      * transcript, a sub-agent's, or the metadata beside one; null for a file that `discover` and `read` never read (a

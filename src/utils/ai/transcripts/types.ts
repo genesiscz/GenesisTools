@@ -80,8 +80,10 @@ export interface TranscriptEnvelope {
     /**
      * `"tail"`: a bounded read of the newest turns (`transcriptTailEnvelope`). It has no session-wide position, so
      * `turnCount` and `totals` are absent and `nextOffset` counts only `turns`; never page or follow from it.
+     * `"building"`: an empty page of a large session whose turn index is not finished yet (each read adds a capped
+     * part of it); ask again later.
      */
-    window?: "tail";
+    window?: "tail" | "building";
 }
 
 export function totalsOf(turns: readonly TranscriptTurn[]): TranscriptTotals {
