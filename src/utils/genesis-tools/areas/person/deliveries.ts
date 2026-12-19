@@ -24,5 +24,7 @@ export const personConfigSchema = z.object({
             grouping: z.enum(["grouped", "separate"]).default("grouped"),
         })
         .default({ sound: "default", repeatAfterMinutes: 30, repeatTimes: 2, grouping: "grouped" }),
+    /** Allow the next chat answer to join the same confirmation before a detached presenter takes its claim. */
+    relay: z.object({ batchSeconds: z.number().min(0).max(20).default(10) }).prefault({}),
     dialog: z.object({ takesFocus: z.boolean().default(true) }).default({ takesFocus: true }),
 });
