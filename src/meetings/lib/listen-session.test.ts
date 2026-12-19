@@ -245,6 +245,59 @@ describe("optional review policy", () => {
         expect(result.deferred.flatMap((d) => d.targetIds)).toEqual(["i1"]);
     });
 
+    test("an ordinary single clip remains optionally correctable while a conflict and a promise stay in the queue", async () => {
+        const transcript = [
+            "The catalog includes a second page.",
+            "The index shows the last page.",
+            "I will send the link.",
+        ].map((text, index) => ({ speaker: "Host channel", text, startSec: index * 5, endSec: index * 5 + 4 }));
+        const { meeting } = await fixture(
+            transcript.map(({ startSec, endSec }, i) =>
+                speaker(`i${i + 1}`, startSec, "Alice Example", {
+                    evidence: {
+                        transcriptLine: i,
+                        endSec,
+                        reviewOnly: true,
+                        ...(i === 1 ? { channelConflict: true } : {}),
+                    },
+                })
+            )
+        );
+        const heard = new Map(
+            transcript.map((line, index) => [
+                index,
+                {
+                    index,
+                    fromSec: line.startSec,
+                    toSec: line.endSec,
+                    kind: "single" as const,
+                    side: "call" as const,
+                    verified: true,
+                    samples: 32000,
+                    seconds: 40,
+                    share: 0.8,
+                    digest: "f".repeat(64),
+                    group: "c".repeat(64),
+                },
+            ])
+        );
+        const requests = transcript.map(({ startSec }, i) => candidate(`i${i + 1}`, startSec));
+        const context = {
+            listenBelow: 0.6,
+            transcript,
+            points: [],
+            materialReview: true,
+            recording: { record: meeting, heard },
+        };
+        const before = structuredClone(meeting.items);
+        const selected = selectReviewQuestions(requests, meeting.items, { context, budget: 12 });
+        expect(selected.questions.flatMap((q) => q.decides).sort()).toEqual(["i2", "i3"]);
+        expect(selected.deferred).toEqual([{ reason: "low-consequence", targetIds: ["i1"] }]);
+        expect(meeting.items).toEqual(before);
+        heard.delete(0);
+        expect(selectReviewQuestions(requests, meeting.items, { context }).questions).toHaveLength(3);
+    });
+
     test("three voices at 300 different times have three representatives and only the answered clip can be confirmed", async () => {
         const { MeetingEngine } = await import("./engine/MeetingEngine");
         const { applySuggestionChanges } = await import("./suggest");

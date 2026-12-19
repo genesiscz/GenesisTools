@@ -9,6 +9,7 @@ import {
     type NewQuestion,
     type QuestionContext,
     type ReviewQuestionEvidence,
+    rangeLines,
     reviewEvidenceOf,
     reviewTargetBounds,
 } from "../../questions";
@@ -142,6 +143,35 @@ function rankReview(question: NewQuestion, evidence: ReviewQuestionEvidence): nu
     return Number(consequential) + benefit / (1 + benefit);
 }
 
+/** A single low-impact point with no linked evidence can be corrected in place.
+ * Missing measurements, multiple voices, competing accounts and actions still need review. */
+function optionalPoint(row: ReviewQueueEntry, item: MeetingItem | undefined, context?: QuestionContext) {
+    if (
+        !context?.materialReview ||
+        !context.recording ||
+        row.question.about !== "speaker" ||
+        row.evidence.consequential ||
+        row.evidence.voice ||
+        row.targets.size !== 1 ||
+        item?.kind !== "speaker-range" ||
+        item.fromSec !== item.toSec ||
+        item.evidence?.channelConflict ||
+        item.evidence?.labelConflict ||
+        item.evidence?.strangerStretch !== undefined ||
+        item.evidence?.exclusionStretch !== undefined ||
+        item.voices ||
+        item.segments
+    ) {
+        return false;
+    }
+    const [line, second] = rangeLines(context, item);
+    if (!line || second) {
+        return false;
+    }
+    const clip = context.recording.heard.get(line.index);
+    return clip?.verified && clip.kind === "single" && clip.fromSec === line.startSec && clip.toSec === line.endSec;
+}
+
 /** Ordinary review picks shared, source-addressed questions from already computed suggestions. */
 export function selectReviewQuestions(
     candidates: readonly NewQuestion[],
@@ -249,9 +279,19 @@ export function selectReviewQuestions(
     const covered = new Set<string>();
     let remaining = Math.max(0, options.budget ?? Infinity);
     const selected = new Map<ReviewQueueEntry, number>();
-    const pendingRows = [...queue].sort(byRank);
-    /** Drops covered targets, moves the address to the remaining ones and judges and ranks on what is left. */
-    function narrow({ question, evidence }: ReviewQueueEntry) {
+    for (const row of queue) {
+        const { question, evidence } = row;
+        if (represented?.has(row)) {
+            deferred.push({ reason: "priority", targetIds: question.decides });
+            continue;
+        }
+        if (
+            optionalPoint(row, byId.get(question.decides[0]!), options.context) &&
+            (!row.cluster || (byCluster.get(row.cluster)?.length ?? 0) <= 1)
+        ) {
+            deferred.push({ reason: "low-consequence", targetIds: question.decides });
+            continue;
+        }
         const targetIds = question.decides.filter((id) => !covered.has(id));
         if (targetIds.length === question.decides.length) {
             return false;
