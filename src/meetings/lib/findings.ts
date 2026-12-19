@@ -2,7 +2,7 @@ import { type MeetingItem, meetingItemSchema, nextId, QUESTION_TOPICS } from "@g
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { z } from "zod";
 import { transcriptTimeSchema as clock } from "./moment-schema";
-import { hasCodeWord } from "./reason-words";
+import { hasCodeWord, withoutRulePrefix } from "./reason-words";
 
 const confidence = z.number().min(0).max(1);
 const text = z.string().trim().min(1);
@@ -126,8 +126,14 @@ export function refinePlainReason(finding: Finding, ctx: z.RefinementCtx, path: 
     }
 }
 
+export function normalizeFindingReason(finding: Finding): Finding {
+    return finding.reason ? { ...finding, reason: withoutRulePrefix(finding.reason) } : finding;
+}
+
 /** A new finding, from `items add` flags, `--from-file` or the toolset: its reason is in plain words. */
-export const findingSchema = savedFindingSchema.superRefine((finding, ctx) => refinePlainReason(finding, ctx));
+export const findingSchema = savedFindingSchema
+    .overwrite(normalizeFindingReason)
+    .superRefine((finding, ctx) => refinePlainReason(finding, ctx));
 export const FINDING_KINDS = ["speaker-range", "label", "join", "term", "question", "removal"] as const;
 
 /** A file of findings: an array, or `{ findings: [...] }`. */

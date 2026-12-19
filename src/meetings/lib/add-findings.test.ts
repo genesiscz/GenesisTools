@@ -532,6 +532,27 @@ describe("an agent's reason is written for the person who reads it (U18)", () =>
     const PLAIN_WORDS = "Write the reason in plain words for the person who reads it";
     const label = { kind: "label", from: 0, to: 6103, label: "Bob Example", meaningless: true };
 
+    test("a rule prefix is stripped from new prose only, never from an old decision", async () => {
+        const { findingSchema, findingsFileSchema, savedFindingSchema } = await import("./findings");
+        const { decisionActionSchema } = await import("./decision-actions");
+        const { lineDecisionSchema } = await import("./from-decisions");
+        const reason = "the label holds several voices";
+        const raw = { ...label, reason: `RA: ${reason}` };
+        expect(findingSchema.parse(raw).reason).toBe(reason);
+        expect(findingsFileSchema.parse({ findings: [raw] })[0]?.reason).toBe(reason);
+        expect(decisionActionSchema.parse({ kind: "add", findings: [raw] })).toMatchObject({
+            findings: [{ reason }],
+        });
+        expect(lineDecisionSchema.parse({ idx: 4, speaker: "?", confidence: 0.6, reason: raw.reason }).reason).toBe(
+            reason
+        );
+        expect(savedFindingSchema.parse(raw).reason).toBe(`RA: ${reason}`);
+        expect(findingSchema.parse({ ...raw, reason: "API: keep this literal" }).reason).toBe("API: keep this literal");
+        for (const invalid of ["RA:", "RA: 42", "RA: E1", "RA: meeting.indicatorGaps", "RA: uses seat-of-one"]) {
+            expect(findingSchema.safeParse({ ...raw, reason: invalid }).success).toBe(false);
+        }
+    });
+
     test("a field name, a rule id or a labeler code in a reason is refused with a plain-words hint", async () => {
         const { findingSchema } = await import("./findings");
 
