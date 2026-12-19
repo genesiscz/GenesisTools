@@ -1021,10 +1021,16 @@ function scoreOwn(): void {
             const named = nameByGroups({ lines: placed, groups: grouped.groups, candidates, cohort }, rule);
             const tally = lineTally(room, named.shown);
             add(source, tally);
-            const engine = lineTally(
-                room,
-                nameByEngine({ meeting, placed, others: grouped.lines, store, sources: sourcesOf, people, cohort })
-            );
+            const byEngine = nameByEngine({
+                meeting,
+                placed,
+                others: grouped.lines,
+                store,
+                sources: sourcesOf,
+                people,
+                cohort,
+            });
+            const engine = lineTally(room, byEngine);
             add(`${source}, engine`, engine);
             const outcomes = { named: 0, guess: 0, unknown: 0 };
             for (const name of named.names) {
@@ -1068,6 +1074,16 @@ function scoreOwn(): void {
                             `confidence ${Math.round(100 * name.confidence)} %; standardised score (cosine): ` +
                             `${scores.map((one) => `${alias(one.person)} ${one.score.toFixed(1)} (${one.cosine.toFixed(2)})`).join(", ") || "no prints"}; truth lines: ` +
                             [...truth].map(([person, count]) => `${person} ${count}`).join(", ")
+                    );
+                    const shown = new Map<string, number>();
+                    room.forEach((_, i) => {
+                        if (placed[i]!.group === name.group) {
+                            const key = `${byEngine[i]!.kind} ${alias(byEngine[i]!.person)}`;
+                            shown.set(key, (shown.get(key) ?? 0) + 1);
+                        }
+                    });
+                    out.println(
+                        `      engine on its lines: ${[...shown].map(([key, count]) => `${key} ${count}`).join(", ")}`
                     );
                 }
             }
