@@ -6,7 +6,8 @@ import { out } from "@genesiscz/utils/logger";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { Command } from "commander";
 import { callerActor } from "../lib/decision-journal";
-import { finishParamsSchema } from "../lib/finish";
+import { describeMode } from "../lib/engine/modes/resolve";
+import { type FinishParams, type FinishResult, finishMode, finishParamsSchema } from "../lib/finish";
 import { initPolished } from "../lib/polish/adopt";
 import { buildPolished, type PolishBuildResult, PolishedModuleUnlinkedError } from "../lib/polish/build";
 import { MEETINGS_FINISH_TIMEOUT_MS } from "../lib/service/api";
@@ -15,6 +16,12 @@ import { fail, warnOriginal } from "../lib/shared";
 
 /** The diff lines `--check` prints; a first build over a hand-written file differs on thousands of lines. */
 const DIFF_LINES_SHOWN = 80;
+
+/** The same words `meetings suggest` prints for its mode; the receipt's mode alone when the meeting changed since. */
+async function finishModeText(params: FinishParams, result: FinishResult): Promise<string> {
+    const resolved = await finishMode(params, { store: new MeetingStore() });
+    return resolved.mode === result.mode ? describeMode(resolved) : result.mode;
+}
 
 /** A verdict that fails `--check`: the file is behind its sources, edited by hand, missing or from a newer build. */
 function checkFails(result: PolishBuildResult): boolean {
@@ -93,7 +100,10 @@ export function registerPolishCommands(program: Command): void {
             "--intent <id>",
             "a unique ID for this attempt. Reuse it with the same input after an interruption"
         )
-        .option("--mode <mode>", "automatic (default) or three-pass")
+        .option(
+            "--mode <mode>",
+            "automatic or three-pass for this call; without it the meeting's saved mode, its project's, then automatic"
+        )
         .option("--review <file>", "blind observations as JSON, for three-pass mode")
         .option("--json", "print the full receipt, including any review packet")
         .action(async (ref: string, opts: { intent: string; mode?: string; review?: string; json?: boolean }) => {
@@ -122,6 +132,7 @@ export function registerPolishCommands(program: Command): void {
                 out.result(
                     [
                         `${result.ref} — ${result.status}`,
+                        `Mode: ${await finishModeText(params, result)}.`,
                         ...(result.document ? [result.document.path] : []),
                         ...result.reasons,
                         ...(result.packet ? ["Rerun with --json to read the blind review packet."] : []),

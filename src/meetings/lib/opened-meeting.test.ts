@@ -468,6 +468,7 @@ test("CLI suggestions use the shared runner and render its warnings", async () =
         fresh: [],
         retired: [],
         warnings: ["context fixture warning"],
+        mode: { command: "suggest", mode: "legacy", from: "default" },
     });
     const warn = spyOn(ui, "warn").mockImplementation(() => {});
     const result = spyOn(out, "result").mockImplementation(() => {});

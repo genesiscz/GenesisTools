@@ -32,6 +32,7 @@ export const MEETINGS_REGISTRARS: LazyRegistrar[] = [
         names: ["decide", "suggest", "rows", "items", "confirm", "reject", "reopen", "speakers", "transcript"],
         load: async () => (await import("./commands/items")).registerItemCommands,
     },
+    { names: ["mode"], load: async () => (await import("./commands/mode")).registerModeCommand },
     { names: ["thresholds"], load: async () => (await import("./commands/thresholds")).registerThresholdsCommand },
     { names: ["journal"], load: async () => (await import("./commands/journal")).registerJournalCommand },
     { names: ["levels", "evidence"], load: async () => (await import("./commands/evidence")).registerEvidenceCommand },

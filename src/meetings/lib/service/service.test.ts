@@ -1204,7 +1204,7 @@ test("voices.workers answers what auto means from the CPU sample; voices.preview
     const suggest = await import("../suggest-run");
     const run = spyOn(suggest, "runSuggest").mockImplementation(async ({ onProgress }) => {
         onProgress?.(4, 4);
-        return { fresh: [], retired: [], warnings: [] };
+        return { fresh: [], retired: [], warnings: [], mode: { command: "suggest", mode: "legacy", from: "default" } };
     });
     closing.push(() => run.mockRestore());
     await table.call("voices.preview", { meeting: REVIEW.id }, context);
@@ -1714,6 +1714,7 @@ describe.each(Object.keys(ADAPTERS) as Array<keyof typeof ADAPTERS>)("the Meetin
             fresh: [],
             retired: [],
             warnings: ["Fixture warning"],
+            mode: { command: "suggest", mode: "legacy", from: "default" },
         });
         closing.push(() => run.mockRestore());
         const record = meetingRecordSchema.parse({ ...REVIEW, project: undefined });
@@ -1752,7 +1753,12 @@ describe.each(Object.keys(ADAPTERS) as Array<keyof typeof ADAPTERS>)("the Meetin
             } finally {
                 clock.mockRestore();
             }
-            return { fresh: [], retired: [], warnings: [] };
+            return {
+                fresh: [],
+                retired: [],
+                warnings: [],
+                mode: { command: "suggest", mode: "legacy", from: "default" },
+            };
         });
         closing.push(() => run.mockRestore());
         const updates: Array<{ fraction?: number; label?: string }> = [];
@@ -1785,7 +1791,12 @@ describe.each(Object.keys(ADAPTERS) as Array<keyof typeof ADAPTERS>)("the Meetin
                     { once: true }
                 );
             });
-            return { fresh: [], retired: [], warnings: [] };
+            return {
+                fresh: [],
+                retired: [],
+                warnings: [],
+                mode: { command: "suggest", mode: "legacy", from: "default" },
+            };
         });
         closing.push(() => run.mockRestore());
         const controller = new AbortController();
@@ -5209,6 +5220,37 @@ describe("recoverable meeting finish", () => {
         },
         15000
     );
+
+    test("finish runs the saved mode without a flag and refuses a saved mode it cannot run, before any write", async () => {
+        using _guard = isolatedRoutes();
+        const { MeetingsConfigStore } = await import("@genesiscz/utils/meetings/config");
+        const { meetingMode, projectMode } = await import("../engine/modes/resolve");
+        const { store, params, saved, record } = await fixture();
+        const config = new MeetingsConfigStore();
+        await config.addProject("finish-work");
+        await projectMode({ config, project: "finish-work", mode: "legacy" });
+        await store.update(record.id, { command: "set", change: "project finish-work" }, (current) => {
+            current.project = "finish-work";
+        });
+        const before = saved();
+
+        await expect(finishMeeting(params, { store })).rejects.toThrow(
+            "finish cannot run mode legacy, saved on project finish-work"
+        );
+        await expect(finishMeeting(params, { store })).rejects.toThrow("meetings projects mode finish-work automatic");
+        expect(saved()).toEqual(before);
+        // Refused before the intent lock: no receipt claims the intent.
+        expect(existsSync(join(store.root, ".finish"))).toBe(false);
+
+        await meetingMode({ store, config, record: store.read(record.id)!, mode: "three-pass" });
+        // The meeting's own mode wins over the project's legacy, so the same intent now runs.
+        expect(await finishMeeting(params, { store })).toMatchObject({ mode: "three-pass" });
+        const flagged = await finishMeeting(
+            { ref: record.id, intent: crypto.randomUUID(), mode: "automatic" },
+            { store }
+        );
+        expect(flagged).toMatchObject({ mode: "automatic", committed: true });
+    });
 
     test("one write across concurrent requests and lost replies, with a pinned payload and no hand edit lost", async () => {
         using _guard = isolatedRoutes();

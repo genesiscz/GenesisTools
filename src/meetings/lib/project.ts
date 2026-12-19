@@ -3,12 +3,15 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { logger } from "@genesiscz/utils/logger";
 import {
+    MEETINGS_MODES,
     type MeetingsConfigStore,
     matchProjects,
+    meetingsModeSchema,
     type ProjectMatchFacts,
     projectNameSchema,
 } from "@genesiscz/utils/meetings/config";
 import * as p from "@genesiscz/utils/prompts/p";
+import { MODE_DEFAULTS } from "./engine/modes/resolve";
 
 const { log } = logger.scoped("meetings-project");
 
@@ -71,6 +74,10 @@ export async function resolveProject(options: {
 
         if (await options.config.addProject(options.flag)) {
             ui.ok(`Added project ${options.flag} to the known projects.`);
+
+            if (!options.quiet && isInteractive()) {
+                await askProjectMode(options.config, options.flag);
+            }
         }
 
         return { project: options.flag, how: "flag" };
@@ -130,5 +137,37 @@ export async function resolveProject(options: {
 
     await options.config.addProject(name);
     ui.ok(`Added project ${name} to the known projects.`);
+    await askProjectMode(options.config, name);
     return { project: name, how: "picked" };
+}
+
+const COMMAND_DEFAULTS = "\u0000defaults";
+
+/**
+ * A new project's engine mode, asked where the project is made, so every later step of its meetings (suggest, finish,
+ * the voice refresh, enrolment) runs the same one. Skipping keeps each command's default.
+ */
+async function askProjectMode(config: MeetingsConfigStore, project: string): Promise<void> {
+    const picked = await p.select({
+        message: `Which engine mode should the meetings of ${project} run?`,
+        cancel: "back",
+        options: [
+            {
+                value: COMMAND_DEFAULTS,
+                label: "Each command's default",
+                hint: `suggest ${MODE_DEFAULTS.suggest}, finish ${MODE_DEFAULTS.finish}`,
+            },
+            ...MEETINGS_MODES.map((mode) => ({ value: mode, label: mode })),
+        ],
+    });
+
+    if (p.isCancel(picked) || picked === COMMAND_DEFAULTS) {
+        return;
+    }
+
+    const mode = meetingsModeSchema.parse(picked);
+    await config.setProjectMode(project, mode);
+    ui.ok(
+        `Saved mode ${mode} on project ${project}. Change it: ${toolCommand("meetings projects mode", project, "<mode>")}`
+    );
 }

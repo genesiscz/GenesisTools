@@ -10,6 +10,7 @@ import * as appModule from "@app/macos/lib/permissions/app";
 import { registerEvidenceCommand } from "@app/meetings/commands/evidence";
 import * as channelOperation from "@app/meetings/lib/channel-operation";
 import { DecisionJournal } from "@app/meetings/lib/decision-journal";
+import type { MeetingModeReport, ProjectModeReport } from "@app/meetings/lib/engine/modes/resolve";
 import { OpenedMeeting } from "@app/meetings/lib/opened-meeting";
 import { PLAYERS } from "@app/meetings/lib/players";
 import * as rawEvidenceModule from "@app/meetings/lib/raw-evidence";
@@ -285,6 +286,7 @@ interface MeetingHandle {
     setSettings(patch: unknown): Promise<SettingsAnswer>;
     mark(label: string): Promise<RecordingMarker>;
     voiceEnroll(input: unknown): Promise<unknown>;
+    mode(input?: unknown): Promise<MeetingModeReport>;
 }
 
 type VoiceMethods = typeof voiceLibraryMethods;
@@ -331,6 +333,7 @@ interface MeetingsHandle {
         pair(input: unknown): Promise<unknown>;
         unpair(input: unknown): Promise<unknown>;
         people(input?: unknown): Promise<Array<{ project: string; name: string }>>;
+        mode(input: unknown): Promise<ProjectModeReport>;
     };
 }
 
@@ -3166,7 +3169,12 @@ describe("live recording settings from the movies and meetings toolsets", () => 
             { command: "new", change: "test" }
         );
         const runner = await import("@app/meetings/lib/suggest-run");
-        const run = spyOn(runner, "runSuggest").mockResolvedValue({ fresh: [], retired: ["i7"], warnings: [] });
+        const run = spyOn(runner, "runSuggest").mockResolvedValue({
+            fresh: [],
+            retired: ["i7"],
+            warnings: [],
+            mode: { command: "suggest", mode: "legacy", from: "default" },
+        });
 
         try {
             const { meetings } = (await new MeetingsToolset().load(ctx)) as {
@@ -3330,6 +3338,45 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         );
         expect(await meetings.projects.labels({ project: "r2-mc10-new", add: ["Kickoff"] })).toEqual(["Kickoff"]);
         expect(await meetings.projects.labels({ project: "r2-mc10-new" })).toEqual(["Kickoff"]);
+    });
+
+    test("meetings: projects.mode and a meeting's mode save the mode every step resolves, and name their CLI twins", async () => {
+        const meetings = await loadMeetings();
+        await expect(meetings.projects.mode({ project: "repl-mode-nosuch" })).rejects.toThrow(
+            "No project repl-mode-nosuch. The known ones:"
+        );
+        await meetings.projects.labels({ project: "repl-mode", add: ["Kickoff"] });
+        expect(await meetings.projects.mode({ project: "repl-mode" })).toEqual({
+            project: "repl-mode",
+            commands: { suggest: "legacy", finish: "automatic" },
+        });
+        expect(await meetings.projects.mode({ project: "repl-mode", mode: "automatic" })).toMatchObject({
+            mode: "automatic",
+        });
+        const store = new MeetingStore();
+        const record = await store.create(
+            { title: "Modes", start: "2026-11-02T15:00:00.000Z", createdBy: "new", project: "repl-mode" },
+            { command: "new", change: "test" }
+        );
+        const meeting = meetings.open(record.id);
+        expect((await meeting.mode()).commands).toMatchObject({
+            suggest: { mode: "automatic", from: "project" },
+            finish: { mode: "automatic", from: "project" },
+        });
+        expect((await meeting.mode({ mode: "three-pass" })).commands.suggest).toMatchObject({
+            mode: "three-pass",
+            from: "meeting",
+        });
+        expect(store.read(record.id)?.history.at(-1)).toMatchObject({ command: "mode", change: "mode three-pass" });
+        expect((await meeting.mode({ clear: true })).saved).toEqual({ project: "automatic" });
+        expect(await meetings.projects.mode({ project: "repl-mode", clear: true })).toEqual({
+            project: "repl-mode",
+            commands: { suggest: "legacy", finish: "automatic" },
+        });
+
+        const api = new MeetingsToolset().api;
+        expect(describeMethod([api], "meetings.projects.mode")).toContain("meetings projects mode");
+        expect(describeMethod([api], "meetings.Meeting.mode")).toContain("meetings mode");
     });
 
     // R2-MC11: kind was any string, so a misspelt kind answered no rows, which reads as "the meeting has none".

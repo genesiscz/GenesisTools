@@ -9,7 +9,12 @@ import { WORD_CHECKS } from "@app/meetings/lib/word-check";
 import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { OCR_BOX_LEVELS } from "@genesiscz/utils/macos/ocr-boxes";
-import { EXPORT_IF_EDITED, MEETING_PLAYERS } from "@genesiscz/utils/meetings/config";
+import {
+    EXPORT_IF_EDITED,
+    MEETING_PLAYERS,
+    MEETINGS_MODES,
+    meetingsModeSchema,
+} from "@genesiscz/utils/meetings/config";
 import { ITEM_STATUSES } from "@genesiscz/utils/meetings/record";
 import {
     RECORDER_SET_SETTINGS_DOC,
@@ -102,7 +107,7 @@ export const open = defineMethod({
 export const finish = defineMethod({
     ...meetingFinish,
     name: "finish",
-    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Mode defaults to automatic. Three-pass can return a blind review packet. Submit it with a new intent, the same ref and mode, and review {packetId, sourceRevision, observations}. Return one {targetId, answer} per target. An unclear answer is {kind: "unclear"}. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, and document {path, digest, version} or packet when available. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> --intent <id> [--mode automatic|three-pass] [--review <file>] --json.`,
+    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Without mode it runs the meeting's saved mode, else its project's, else automatic (meetings.open(ref).mode() shows it). A saved legacy or guarded mode is refused with the command that changes it. Three-pass can return a blind review packet. Submit it with a new intent, the same ref and mode, and review {packetId, sourceRevision, observations}. Return one {targetId, answer} per target. An unclear answer is {kind: "unclear"}. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, and document {path, digest, version} or packet when available. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> --intent <id> [--mode automatic|three-pass] [--review <file>] --json.`,
 });
 export const look = defineMethod({
     name: "look",
@@ -473,6 +478,25 @@ export const set = defineMethod({
     resultName: recordDoc,
     effect: "reversible",
     doc: "Change the meeting's title, project, labels or seats. Room and remote seats accept names or half-open intervals {name, fromSec?, toSec?}. A new project or label joins the known ones. unlabel removes labels. unset accepts seats, speaker-labels or assignments. Undo restores those fields.",
+});
+
+export const meetingModeMethod = defineMethod({
+    name: "mode",
+    params: z.object({ mode: meetingsModeSchema.optional(), clear: z.literal(true).optional() }).strict(),
+    result: z.unknown(),
+    resultName: "{ meeting, project?, saved: { meeting?, project? }, commands: { suggest, finish } }",
+    effect: "reversible",
+    doc: `The engine mode of this meeting. With no argument it only reads: what is saved on the meeting and on its project, and the mode suggest and finish run now, each with from (flag, meeting, project or default). mode saves one on the meeting (it wins over the project's); clear removes it. CLI twin: ${toolCommand("meetings mode")} <meeting> [${MEETINGS_MODES.join("|")}] [--clear].`,
+});
+export const projectsMode = defineMethod({
+    name: "projects.mode",
+    params: z
+        .object({ project: z.string().min(1), mode: meetingsModeSchema.optional(), clear: z.literal(true).optional() })
+        .strict(),
+    result: z.unknown(),
+    resultName: "{ project, mode?, commands: { suggest, finish } }",
+    effect: "reversible",
+    doc: `A project's engine mode: every step (suggest, finish, the voice refresh, enrolment) of its meetings runs it unless the meeting saves its own. With only project it reads; mode saves; clear removes it, so each command runs its default again (suggest legacy, finish automatic). An unknown project is refused. CLI twin: ${toolCommand("meetings projects mode")} <project> [${MEETINGS_MODES.join("|")}] [--clear].`,
 });
 
 export const person = z.object({ name: z.string().min(1), email: z.string().min(1).optional() });
@@ -1171,6 +1195,7 @@ export const meetingsToolsetApi = defineApi({
         locate,
         overview,
         projectsLabels,
+        projectsMode,
         projectsPair,
         projectsUnpair,
         projectsPeople,
@@ -1230,6 +1255,7 @@ export const meetingsToolsetApi = defineApi({
                 speakers,
                 rename,
                 set,
+                meetingModeMethod,
                 recordingSettings,
                 setRecordingSettings,
                 recordingMark,

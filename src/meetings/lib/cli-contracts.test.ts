@@ -241,7 +241,12 @@ test("an agent sees the original warning and can preview and undo only its journ
     const caller = spyOn(journal, "callerActor").mockReturnValue(actor);
     const connection = spyOn(clients, "withMeetingsClient").mockImplementation(async (use) => use(client));
     const printed = spyOn(out, "result").mockImplementation(() => {});
-    const suggest = spyOn(suggestRun, "runSuggest").mockResolvedValue({ fresh: [], retired: [], warnings: [] });
+    const suggest = spyOn(suggestRun, "runSuggest").mockResolvedValue({
+        fresh: [],
+        retired: [],
+        warnings: [],
+        mode: { command: "suggest", mode: "legacy", from: "default" },
+    });
     try {
         for (const ref of [original.id, copy.id]) {
             await run("suggest", ref, "--rules", "terms", "--json");
@@ -1475,7 +1480,7 @@ test("suggest updates one terminal spinner and keeps piped and JSON results quie
         for (const done of [0, 1, 2]) {
             onProgress?.(done, 2);
         }
-        return { fresh: [], warnings: [], retired: [] };
+        return { fresh: [], warnings: [], mode: { command: "suggest", mode: "legacy", from: "default" }, retired: [] };
     });
     const messages: string[] = [];
     const spinner = spyOn(p, "spinner").mockReturnValue({
@@ -5162,6 +5167,7 @@ test("voices apply delegates to the existing speakers pass and never confirms it
         fresh: [],
         retired: [],
         warnings: ["fixture warning"],
+        mode: { command: "suggest", mode: "legacy", from: "default" },
     });
     p6VoiceSpies.push(run);
     expect(await applyVoices({ store, meeting: record.id })).toEqual({
@@ -5189,7 +5195,7 @@ test("a second naming pass on one meeting waits for the running one, then runs",
             await release.promise;
         }
         order.push(`end ${pass}`);
-        return { fresh: [], retired: [], warnings: [] };
+        return { fresh: [], retired: [], warnings: [], mode: { command: "suggest", mode: "legacy", from: "default" } };
     });
     p6VoiceSpies.push(run);
     const first = applyVoices({ store, meeting: record.id });

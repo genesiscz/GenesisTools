@@ -29,6 +29,17 @@ For `--mode three-pass`, a `review` receipt provides a blind packet. Collect obs
 `{ packetId, sourceRevision, observations }` with `--mode three-pass --review <file>` or the REPL `review` argument, using a
 fresh intent for the submission. Request a fresh packet if its source changed.
 
+## Engine mode per project and meeting
+
+Every step that plans a meeting (`suggest`, `finish`, the voice refresh, enrolment) runs one engine mode, decided the
+same way: the call's `--mode`, else the mode saved on the meeting, else its project's, else the command's default
+(`suggest` legacy, `finish` automatic). Set it once with the project, before working on its meetings:
+`tools meetings projects mode <project> automatic` or `await meetings.projects.mode({ project, mode: "automatic" })`.
+A meeting's own mode wins: `tools meetings mode <meeting> three-pass` or `await meetings.open(id).mode({ mode })`.
+Without a mode both read what is saved and what each command runs; `--clear` (`clear: true`) removes it. `suggest` and
+`finish` print the mode they ran and where it came from. `finish` refuses a saved `legacy` or `guarded` mode with the
+command that changes it, because those modes publish only through `meetings polish build`.
+
 ## Two modes
 
 - **Three-pass, the default when an agent runs this skill.** The tool gathers the facts and judges nothing; the agent

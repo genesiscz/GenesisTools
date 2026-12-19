@@ -372,6 +372,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
             const { finishMeeting } = await import("../finish");
             return finishMeeting(params, {
                 store: storeOf(),
+                config: () => deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read(),
                 signal: context.signal,
                 onCommit: (meeting) =>
                     context.emit?.("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] }),

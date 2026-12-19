@@ -634,6 +634,76 @@ test("automatic requests measured recording turns even without a voice library, 
     expect(store.read(record.id)).toEqual(record);
 });
 
+test("resolveMode: the call's flag, then the meeting's mode, then its project's, then the command's default", async () => {
+    const { MODE_DEFAULTS, resolveMode } = await import("./engine/modes/resolve");
+    const config = {
+        projects: { work: { mode: "three-pass" as const, labels: [] }, shop: { labels: [] } },
+    };
+    const run = (command: "suggest" | "finish", record: { project?: string; mode?: "guarded" }, flag?: "automatic") =>
+        resolveMode({ command, record, config, ...(flag ? { flag } : {}) });
+
+    expect(run("suggest", { project: "work", mode: "guarded" }, "automatic")).toEqual({
+        command: "suggest",
+        mode: "automatic",
+        from: "flag",
+        project: "work",
+        overrides: { mode: "guarded", from: "meeting" },
+    });
+    expect(run("finish", { project: "work", mode: "guarded" })).toEqual({
+        command: "finish",
+        mode: "guarded",
+        from: "meeting",
+        project: "work",
+    });
+    expect(run("finish", { project: "work" })).toEqual({
+        command: "finish",
+        mode: "three-pass",
+        from: "project",
+        project: "work",
+    });
+    expect(run("suggest", { project: "work" })).toMatchObject({ mode: "three-pass", from: "project" });
+    // Nothing saved anywhere: each command runs the mode it ran before modes could be saved.
+    expect(MODE_DEFAULTS).toEqual({ suggest: "legacy", finish: "automatic" });
+    for (const record of [{}, { project: "shop" }, { project: "gone" }]) {
+        expect(run("suggest", record)).toMatchObject({ mode: "legacy", from: "default" });
+        expect(run("finish", record)).toMatchObject({ mode: "automatic", from: "default" });
+    }
+});
+
+test("a project's saved mode reaches suggest without a flag, and the meeting's own mode wins over it", async () => {
+    const { makeCall } = await import("./testing/scenarios");
+    const { previewSuggestions } = await import("./suggest-run");
+    const { meetingMode, projectMode } = await import("./engine/modes/resolve");
+    const { MeetingsConfigStore } = await import("@genesiscz/utils/meetings/config");
+    const { record: made, store } = await makeCall({ scenario: ordinary });
+    const config = new MeetingsConfigStore();
+    await config.addProject("mode-work");
+    await expect(projectMode({ config, project: "mode-nosuch", mode: "automatic" })).rejects.toThrow(
+        "No project mode-nosuch."
+    );
+    expect(await projectMode({ config, project: "mode-work", mode: "automatic" })).toEqual({
+        project: "mode-work",
+        mode: "automatic",
+        commands: { suggest: "automatic", finish: "automatic" },
+    });
+    const record = await store.update(made.id, { command: "set", change: "project mode-work" }, (current) => {
+        current.project = "mode-work";
+    });
+    const recording = (preview: { warnings: string[] }) =>
+        preview.warnings.some((warning) => warning.startsWith("Recording analysis unavailable"));
+    const options = { store, rules: ["speakers" as const, "evidence" as const], wordCheck: "off" as const };
+
+    expect(recording(await previewSuggestions({ ...options, record }))).toBe(true);
+    const legacy = await meetingMode({ store, config, record, mode: "legacy" });
+    expect(legacy.commands.suggest).toMatchObject({ mode: "legacy", from: "meeting" });
+    expect(legacy.saved).toEqual({ meeting: "legacy", project: "automatic" });
+    expect(recording(await previewSuggestions({ ...options, record: store.read(record.id)! }))).toBe(false);
+    const cleared = await meetingMode({ store, config, record: store.read(record.id)!, clear: true });
+    expect(cleared.commands.finish).toMatchObject({ mode: "automatic", from: "project", project: "mode-work" });
+    expect(store.read(record.id)?.mode).toBeUndefined();
+    await expect(meetingMode({ store, config, record, mode: "legacy", clear: true })).rejects.toThrow("not both");
+});
+
 test("automatic re-plans its own unresolved suggestions after a seat answer and Undo without accumulating copies", async () => {
     const { MeetingEngine } = await import("./engine/MeetingEngine");
     const { makeCall } = await import("./testing/scenarios");

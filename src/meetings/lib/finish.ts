@@ -1,9 +1,17 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { z } from "zod";
 import type { TurnCheck } from "./compute/TurnCheck";
 import type { RecordingEvidence } from "./engine/diarization/RecordingEvidence";
+import { describeMode, type ResolvedMode, resolveMode } from "./engine/modes/resolve";
 import { blindReviewPacketSchema, blindReviewSubmissionSchema } from "./engine/review/blind";
 
+/**
+ * The modes `finish` can run. `legacy` and `guarded` bind the `authored` publication, which only the manual polish
+ * command writes (`AuthoredPublication`), so a meeting that saves one of them is refused with the command that changes
+ * it (docs/adr/0073-meetings-mode-per-project.md).
+ */
 const mode = z.enum(["automatic", "three-pass"]);
 const ref = z.string().trim().min(1);
 const intent = z.string().min(1).max(256).regex(/^\S+$/);
@@ -15,7 +23,8 @@ export const finishParamsSchema = z
         mode: mode.optional(),
         review: blindReviewSubmissionSchema.optional(),
     })
-    .refine((params) => !params.review || params.mode === "three-pass", "A review requires three-pass mode.");
+    // Without a mode, the saved one decides; `finishMeeting` refuses a review whose resolved mode is not three-pass.
+    .refine((params) => !params.review || params.mode !== "automatic", "A review requires three-pass mode.");
 
 export const finishResultSchema = z.strictObject({
     ref,
@@ -42,14 +51,53 @@ export interface FinishContext {
     /** Local observation hook. The blind packet never carries a model observation. */
     onRecording?: (report: import("./engine/input/RecordingInputs").RecordingReport) => void;
     store: MeetingStore;
+    /** The meetings config whose project modes apply (tests pass one); the config file by default. */
+    config?: () => Promise<MeetingsConfig>;
     signal?: AbortSignal;
     /** Notify the local service once on a real record write, including a write followed by interrupted publication. */
     onCommit?: (meeting: string) => void;
 }
 
-/** One intent per payload. Submitting a blind answer uses a new intent and the first call's packet binding. */
+/**
+ * The mode a finish runs: `resolveMode` over the meeting the ref names; an unknown ref keeps finish's default. The CLI
+ * calls it too, to say where the mode of a receipt came from.
+ */
+export async function finishMode(input: FinishParams, context: FinishContext): Promise<ResolvedMode> {
+    const record = context.store.resolve(input.ref);
+
+    if (!record) {
+        return resolveMode({ command: "finish", flag: input.mode, record: {}, config: { projects: {} } });
+    }
+
+    const config = await (context.config?.() ?? new MeetingsConfigStore().read());
+    return resolveMode({ command: "finish", flag: input.mode, record, config });
+}
+
+/**
+ * One intent per payload. Submitting a blind answer uses a new intent and the first call's packet binding. Without a
+ * `mode` the meeting's saved mode decides, then its project's, then `automatic`. A saved mode finish cannot run is
+ * refused with the command that changes it, never replaced by another mode in silence.
+ */
 export async function finishMeeting(params: FinishParams, context: FinishContext): Promise<FinishResult> {
     const input = finishParamsSchema.parse(params);
+    const resolved = await finishMode(input, context);
+    const runnable = mode.safeParse(resolved.mode);
+
+    if (!runnable.success) {
+        throw new Error(
+            `finish cannot run mode ${describeMode(resolved)}: ${resolved.mode} publishes only through the manual polish command. ` +
+                `Save a mode finish runs (${mode.options.join(" or ")}): ${toolCommand("meetings mode", input.ref, "automatic")}` +
+                (resolved.from === "project"
+                    ? ` for this meeting, or ${toolCommand("meetings projects mode", resolved.project ?? "<project>", "automatic")} for the project`
+                    : "") +
+                `. Or pass --mode automatic for this call.`
+        );
+    }
+
+    if (input.review && runnable.data !== "three-pass") {
+        throw new Error(`A review requires three-pass mode; this finish runs ${describeMode(resolved)}.`);
+    }
+
     const { runFinishIntent } = await import("./finish-intent");
-    return runFinishIntent({ ...input, mode: input.mode ?? "automatic" }, context);
+    return runFinishIntent({ ...input, mode: runnable.data }, context);
 }

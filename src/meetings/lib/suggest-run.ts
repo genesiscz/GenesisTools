@@ -35,6 +35,7 @@ import { RecordingProfiles } from "./engine/learning/RecordingProfiles";
 import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
 import type { ModeName } from "./engine/modes";
 import type { MeetingsMode } from "./engine/modes/catalog";
+import { type ResolvedMode, resolveMode } from "./engine/modes/resolve";
 import { indicatorGapLine, indicatorGapSummary, indicatorGaps } from "./indicator-facts";
 import { localSpeechDuring } from "./local-speech";
 import { OpenedMeeting } from "./opened-meeting";
@@ -137,6 +138,7 @@ function entrySpans(entries: TranscriptEntry[]): Array<{ index: number; fromSec:
 const SUGGEST_ATTEMPTS = 5;
 
 export interface RunSuggestOptions {
+    /** The call's own mode. Absent: the meeting's saved mode, its project's, then `legacy` (`resolveMode`). */
     mode?: ModeName;
     store: MeetingStore;
     record: MeetingRecord;
@@ -165,9 +167,13 @@ export interface RunSuggestOptions {
  * writes nothing and the next one plans again from the record as it is now, up to `SUGGEST_ATTEMPTS` times
  * (`StaleSuggestionError` after the last).
  */
-export async function runSuggest(
-    options: RunSuggestOptions
-): Promise<{ fresh: MeetingItem[]; retired: string[]; warnings: string[]; deviceOffers?: RoomDeviceOffer[] }> {
+export async function runSuggest(options: RunSuggestOptions): Promise<{
+    fresh: MeetingItem[];
+    retired: string[];
+    warnings: string[];
+    deviceOffers?: RoomDeviceOffer[];
+    mode: ResolvedMode;
+}> {
     const { store, record } = options;
     using _run = prof.section("run");
     const warnings: string[] = [];
@@ -229,6 +235,7 @@ export async function runSuggest(
             retired: saved.retired,
             warnings,
             ...suggestDeviceOffers(opened, options.rules, saved.config),
+            mode: saved.mode,
         };
     }
 }
@@ -240,7 +247,9 @@ export async function runSuggest(
  * inputs leaves the file as it was, byte for byte.
  */
 async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMeeting, snapshot: MeetingRecord) {
-    const engine = MeetingEngine.named(options.mode ?? "legacy");
+    const config = await prof.measureAsync("config", () => opened.config());
+    const mode = resolveMode({ command: "suggest", flag: options.mode, record: snapshot, config });
+    const engine = MeetingEngine.named(mode.mode);
     const verify = captureSuggestionRevision({
         store: options.store,
         record: snapshot,
@@ -248,7 +257,6 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
         profileHistory: engine.requiresProfileHistory,
     });
     const warnings: string[] = [];
-    const config = await prof.measureAsync("config", () => opened.config());
     let ranVoicePass = false;
     if (options.rules.includes("speakers") || options.rules.includes("evidence")) {
         const { voiceProgressForMeeting, voiceSignalForMeeting } = await import("./speaker-labels/voice");
@@ -306,7 +314,7 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
         inputs.wordCheck?.dispose();
     }
 
-    return { fresh, retired, warnings, config };
+    return { fresh, retired, warnings, config, mode };
 }
 
 function suggestDeviceOffers(opened: OpenedMeeting, rules: SuggestRule[], config: MeetingsConfig) {
@@ -814,8 +822,16 @@ export async function previewComparison({
     return { ...result, recipe: engine.mode, revision: revision.digest };
 }
 
-export function previewSuggestions(options: PreviewOptions) {
-    return previewWithInputs(options, MeetingEngine.named(options.mode ?? "legacy"), {});
+/** The plan `runSuggest` would save, in the mode it would run (`resolveMode`), without writing anything. */
+export async function previewSuggestions(options: PreviewOptions) {
+    const opened = options.opened ?? OpenedMeeting.of(options.store, options.record);
+    const mode = resolveMode({
+        command: "suggest",
+        flag: options.mode,
+        record: options.record,
+        config: await opened.config(),
+    });
+    return previewWithInputs({ ...options, opened }, MeetingEngine.named(mode.mode), {});
 }
 
 export function previewForFinish(options: Omit<PreviewOptions, "mode"> & { engine: MeetingEngine }) {

@@ -41,6 +41,7 @@ import { planFindings } from "../lib/add-findings";
 import { decideResult, decisionOf, filteredNothing, reopenResult } from "../lib/decide";
 import { decisionActionSchema } from "../lib/decision-actions";
 import { callerActor, planAgentReverts } from "../lib/decision-journal";
+import { describeMode } from "../lib/engine/modes/resolve";
 import { FINDING_KINDS, findingProblems, findingSchema, findingsFileSchema } from "../lib/findings";
 import { joinGaps } from "../lib/join-clock";
 import { setMeetingFields } from "../lib/meeting-fields";
@@ -320,7 +321,7 @@ async function suggest(
     let voiceLabel: string | undefined;
     hintIfSeatsUnset(record);
     try {
-        const { fresh, retired, warnings, deviceOffers } = await runSuggest({
+        const { fresh, retired, warnings, deviceOffers, mode } = await runSuggest({
             store,
             record,
             rules,
@@ -346,6 +347,7 @@ async function suggest(
         });
 
         const saved = store.read(record.id) ?? record;
+        ui.info(`Mode: ${describeMode(mode)}.`);
         const attendance = attendanceWarning(saved);
         for (const warning of warnings) {
             ui.warn(warning);

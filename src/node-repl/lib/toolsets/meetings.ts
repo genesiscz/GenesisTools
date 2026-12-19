@@ -4,6 +4,7 @@ import { attributeByChannel, channelEvidence, lineEligibilityFor } from "@app/me
 import { configValueAt, parseConfigPath, setConfigValue } from "@app/meetings/lib/config-edit";
 import { decideItems, reopenItems } from "@app/meetings/lib/decide";
 import { callerActor, DecisionJournal } from "@app/meetings/lib/decision-journal";
+import { meetingMode, projectMode } from "@app/meetings/lib/engine/modes/resolve";
 import { compressFrames } from "@app/meetings/lib/frame-compress";
 import { findingsFromDecisions } from "@app/meetings/lib/from-decisions";
 import { liveMeetingLevels, savedMeetingLevels } from "@app/meetings/lib/levels";
@@ -63,6 +64,7 @@ import {
     locate,
     type look,
     type measure,
+    meetingModeMethod,
     meetingsToolsetApi,
     overview,
     pack,
@@ -73,6 +75,7 @@ import {
     prepareListen,
     preview,
     projectsLabels,
+    projectsMode,
     projectsPair,
     projectsPeople,
     projectsPreview,
@@ -484,6 +487,9 @@ export class MeetingsToolset extends ReplToolset {
                     // The CLI's lookup: a project nobody knows is refused, not answered with no labels (R2-MC10).
                     labels: async (input: z.input<typeof projectsLabels.params>) =>
                         projectLabels({ config: new MeetingsConfigStore(), ...projectsLabels.params.parse(input) }),
+                    // The CLI's own core: tools meetings projects mode <project> [mode] [--clear].
+                    mode: async (input: z.input<typeof projectsMode.params>) =>
+                        projectMode({ config: new MeetingsConfigStore(), ...projectsMode.params.parse(input) }),
                     pair: async (input: z.input<typeof projectsPair.params>) => {
                         const parsed = projectsPair.params.parse(input);
                         const config = await new MeetingsConfigStore().pairPeople({
@@ -981,6 +987,14 @@ export class MeetingsToolset extends ReplToolset {
                 });
                 return describe(record);
             },
+            // The CLI's own core: tools meetings mode <meeting> [mode] [--clear].
+            mode: async (input: z.input<typeof meetingModeMethod.params> = {}) =>
+                meetingMode({
+                    store,
+                    config: new MeetingsConfigStore(),
+                    record: current(),
+                    ...meetingModeMethod.params.parse(input),
+                }),
             editorProject: async (input: z.input<typeof editorProject.params> = {}) => {
                 const options = editorProject.params.parse(input);
                 // lazy: saves 5.5 ms cold import (tools ts imports lazy, 2026-11-05) — only an editor project needs it

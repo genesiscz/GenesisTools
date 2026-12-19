@@ -10,6 +10,7 @@ import pc from "picocolors";
 import { withMeetingsClient } from "../lib/service/client";
 import { fail } from "../lib/shared";
 import { matchPreviewFlags, windowJson } from "../lib/window-reads";
+import { MODE_ARGUMENT, projectModeAction } from "./mode";
 
 function matchSummary(config: MeetingsConfig, name: string): string {
     const project = config.projects[name];
@@ -321,6 +322,19 @@ export function registerProjectsCommand(program: Command): void {
         .option("--add <label...>", "labels to add")
         .option("--remove <label...>", "labels to remove")
         .action(labels);
+    projects
+        .command("mode")
+        .argument("<name>", "the project name")
+        .argument("[mode]", MODE_ARGUMENT)
+        .description(
+            "Show or save the engine mode of a project: every step of its meetings runs it unless a meeting saves its own"
+        )
+        .option(
+            "--clear",
+            "remove the project's mode, so each command runs its default (suggest legacy, finish automatic)"
+        )
+        .option("--json", "print { project, mode?, commands } as JSON")
+        .action(projectModeAction);
     projects
         .command("pair")
         .argument("<name>", "the project name")

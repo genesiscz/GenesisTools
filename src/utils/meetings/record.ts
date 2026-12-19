@@ -10,7 +10,7 @@ import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { dictionaryLevelSchema } from "@genesiscz/utils/transcribe/dictionary";
 import { z } from "zod";
 import { calendarEntrySchema, calendarPersonSchema } from "./calendar-entry";
-import { projectNameSchema } from "./config";
+import { meetingsModeSchema, projectNameSchema } from "./config";
 import { CHANNEL_LAYOUTS } from "./energy";
 import { MEETING_PLATFORM_IDS } from "./platform";
 import { storedMeetingSeatsSchema } from "./seats";
@@ -645,6 +645,8 @@ export const meetingRecordSchema = z.object({
     id: z.string().min(1),
     title: z.string(),
     project: projectNameSchema.optional(),
+    /** The engine mode saved for this meeting. It wins over the project's mode; a call's own flag wins over both. */
+    mode: meetingsModeSchema.optional(),
     /** Root record whose recording this duplicate shares, retained even when journal items are omitted. */
     voiceRootMeeting: z.string().min(1).optional(),
     /** Labels inside the project ("Checkout 2.0"): a meeting has one project and any labels. */

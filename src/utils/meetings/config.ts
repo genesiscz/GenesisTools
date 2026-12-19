@@ -67,8 +67,18 @@ const projectMatchSchema = z.object({
     people: z.array(pairedPersonSchema).default([]),
 });
 
+/**
+ * The engine modes of `tools meetings` (`src/meetings/lib/engine/modes/`, whose table must name each one). A project
+ * or a meeting may save one, and every command that plans a meeting resolves it the same way.
+ */
+export const MEETINGS_MODES = ["legacy", "guarded", "automatic", "three-pass"] as const;
+export type MeetingsModeName = (typeof MEETINGS_MODES)[number];
+export const meetingsModeSchema = z.enum(MEETINGS_MODES);
+
 const projectSchema = z.object({
     dictionary: dictionaryLevelSchema.optional(),
+    /** The engine mode of this project's meetings. A meeting's own `mode` wins; unset, each command keeps its default. */
+    mode: meetingsModeSchema.optional(),
     match: projectMatchSchema.optional(),
     /** Labels a meeting of this project can carry, to group meetings finer than a project (shop: "Checkout 2.0"). */
     labels: strings,
@@ -1515,6 +1525,28 @@ export class MeetingsConfigStore {
         });
 
         return config.projects[project]?.labels ?? [];
+    }
+
+    /** Saves the engine mode of a known project, or removes it (`undefined`). An unknown project is refused. */
+    async setProjectMode(project: string, mode: MeetingsModeName | undefined): Promise<MeetingsConfig> {
+        projectNameSchema.parse(project);
+        return this.update((raw) => {
+            const settings = objectAt(raw, "projects")[project];
+
+            if (!isObject(settings)) {
+                const known = Object.keys(objectAt(raw, "projects"));
+                throw new UnknownProjectError(
+                    project,
+                    `No project ${project}. The known ones: ${known.join(", ") || "none"}`
+                );
+            }
+
+            if (mode) {
+                settings.mode = mode;
+            } else {
+                delete settings.mode;
+            }
+        });
     }
 
     async setPersonDetails(options: {
