@@ -305,6 +305,41 @@ describe("callers read line eligibility when it is given", () => {
         ]);
     });
 
+    test("the guesses of one voice group are one question for all their lines, wherever they sit", () => {
+        const guess = (id: string, fromSec: number, voiceGroup: string, speaker = "Carol Example") => ({
+            ...range,
+            id,
+            fromSec,
+            toSec: fromSec,
+            speaker,
+            evidence: {
+                reviewOnly: true,
+                listen: true,
+                endSec: fromSec + 6,
+                reason: "named",
+                voiceGroup,
+                band: "check",
+            },
+        });
+        const items = record([
+            guess("i1", 10, "g1"),
+            guess("i2", 20, "g2", "Bob Example"),
+            guess("i3", 40, "g1"),
+        ]).items;
+        const questions = groupSpeakerQuestions(items, new Set(), { listenBelow: 0.6, transcript, points: [] });
+        // The guess is the first choice, so it is the suggested answer.
+        expect(questions.map((q) => [q.decides, q.choices[0], q.evidence?.voiceGroup])).toEqual([
+            [["i1", "i3"], "Carol Example", "g1"],
+            [["i2"], "Bob Example", "g2"],
+        ]);
+        expect(questions[0]!.question).toBe("One voice speaks these 2 lines. Is it Carol Example, or someone else?");
+        expect([questions[0]!.fromSec, questions[0]!.toSec]).toEqual([10, 46]);
+        // A line already asked about leaves the group's question.
+        expect(
+            groupSpeakerQuestions(items, new Set(["i3"]), { listenBelow: 0.6, transcript, points: [] })[0]?.decides
+        ).toEqual(["i1"]);
+    });
+
     test("a line that does not sound like its seat's only person offers the others in the call, never that person alone", () => {
         const stranger = record([
             {

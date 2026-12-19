@@ -365,6 +365,8 @@ export function groupSpeakerQuestions(
     context: QuestionContext
 ): NewQuestion[] {
     const groups: RangeItem[][] = [];
+    // The guesses of one voice group are one question for all its lines, wherever they sit in the meeting.
+    const voiceGroups = new Map<string, RangeItem[]>();
     let previousKey: string | undefined;
     for (const item of items) {
         if (item.kind !== "speaker-range" || item.status !== "suggested" || asked.has(item.id)) {
@@ -376,12 +378,21 @@ export function groupSpeakerQuestions(
             continue;
         }
         const indices = context.speakers?.linesFor(item).map((line) => line.index) ?? [];
-        const key = [
-            ev?.reason,
-            stretch ?? item.id,
-            ev?.exclusionPerson ?? ev?.seatPerson,
-            ...new Set(indices.map((i) => context.speakers?.key(i))),
-        ].join("|");
+        const lineKeys = [...new Set(indices.map((i) => context.speakers?.key(i)))];
+        if (typeof ev?.voiceGroup === "string") {
+            const key = [ev.voiceGroup, ev.reason, item.speaker, ...lineKeys].join("|");
+            const group = voiceGroups.get(key);
+            if (group) {
+                group.push(item);
+            } else {
+                voiceGroups.set(key, [item]);
+                groups.push(voiceGroups.get(key)!);
+            }
+            previousKey = undefined;
+            continue;
+        }
+
+        const key = [ev?.reason, stretch ?? item.id, ev?.exclusionPerson ?? ev?.seatPerson, ...lineKeys].join("|");
         if (key !== previousKey) {
             groups.push([]);
         }
@@ -393,6 +404,7 @@ export function groupSpeakerQuestions(
         const owner = first.evidence?.seatPerson;
         const person = first.evidence?.exclusionPerson ?? first.speaker ?? first.candidates?.[0];
         const stranger = first.evidence?.reason === "not-the-seat-person";
+        const voiceGroup = typeof first.evidence?.voiceGroup === "string" ? first.evidence.voiceGroup : undefined;
         let fromSec = first.fromSec;
         let toSec = -Infinity;
         for (const range of ranges) {
@@ -428,9 +440,11 @@ export function groupSpeakerQuestions(
             toSec,
             question: stranger
                 ? `This does not sound like ${owner}. Who is speaking?`
-                : typeof person === "string"
-                  ? `Is ${person} speaking here, or someone else?`
-                  : "Who is speaking here?",
+                : voiceGroup !== undefined && ranges.length > 1 && typeof person === "string"
+                  ? `One voice speaks these ${ranges.length} lines. Is it ${person}, or someone else?`
+                  : typeof person === "string"
+                    ? `Is ${person} speaking here, or someone else?`
+                    : "Who is speaking here?",
             choices,
             decides: ranges.map((r) => r.id),
             rules: first.rules,
@@ -438,6 +452,7 @@ export function groupSpeakerQuestions(
                 reason: first.evidence?.reason,
                 ...(context.materialReview ? { labels: [...new Set(ranges.map((item) => item.label))] } : {}),
                 ...(stranger ? { seatPerson: owner } : { reviewOnly: true, margin: first.evidence?.margin }),
+                ...(voiceGroup === undefined ? {} : { voiceGroup, band: first.evidence?.band }),
             },
         };
     });
