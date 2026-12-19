@@ -5402,6 +5402,86 @@ describe("recoverable meeting finish", () => {
         }
     });
 
+    test("a competing voice and a split report reopen only their own three-pass claims after reload", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, meeting, saved } = await fixture();
+        await store.update(params.ref, { command: "test", change: "independent speaker checks" }, (record) => {
+            for (const [index, entry] of meeting.transcript.entries()) {
+                const speaker = record.participants[index]!.name;
+                const id = `i${index * 2 + 1}`;
+                const source = { status: "suggested" as const, rules: [], suggestedAt: record.start };
+                record.items.push({
+                    ...source,
+                    id,
+                    kind: "speaker-range",
+                    label: entry.speaker,
+                    speaker,
+                    fromSec: entry.startSec!,
+                    toSec: entry.startSec!,
+                    confidence: 0.98,
+                    evidence: { transcriptLine: index, endSec: entry.endSec },
+                });
+                record.items.push({
+                    ...source,
+                    id: `i${index * 2 + 2}`,
+                    kind: "question",
+                    question: "Who speaks here?",
+                    about: "speaker",
+                    fromSec: entry.startSec!,
+                    toSec: entry.endSec!,
+                    choices: record.participants.map((p) => p.name),
+                    decides: [id],
+                });
+            }
+        });
+        const before = saved();
+        const offered = await finishMeeting({ ...params, mode: "three-pass" }, { store });
+        expect(saved()).toEqual(before);
+        const { packetId, sourceRevision, targets } = offered.packet!;
+        expect(targets.map((t) => t.targetId)).toEqual(["i1", "i3"]);
+        const review = {
+            packetId,
+            sourceRevision,
+            observations: [
+                { targetId: "i1", answer: { kind: "speaker" as const, value: "Robin Vale" } },
+                { targetId: "i3", answer: { kind: "both" as const, timing: "successive" as const } },
+            ],
+        };
+        const input = { ref: params.ref, intent: crypto.randomUUID(), mode: "three-pass" as const, review };
+        const voices = readVoiceLibrary();
+        const response = await finishMeeting(input, { store: reopen() });
+        expect(response).toMatchObject({ status: "partial", committed: true });
+        const record = reopen().read(params.ref)!;
+        const read = () =>
+            correctTranscript({
+                record,
+                transcript: meeting.transcript,
+                config: meetingsConfigSchema.parse({}),
+                withSuggested: true,
+                format: "json",
+            }).entries;
+        expect(read().map((line) => line.band)).toEqual(["open", "open"]);
+        expect(read().map((line) => line.text)).toEqual(meeting.transcript.map((line) => line.text));
+        expect(read().every((line) => !line.suggestedSpeaker && line.questioned)).toBe(true);
+        expect(record.items.find((i) => i.id === "i4")).toMatchObject({
+            question: expect.stringContaining("several voices"),
+        });
+        expect(response.reasons.join(" ")).toContain("00:10");
+        expect(readFileSync(response.document!.path, "utf8")).toContain("00:10");
+        expect(record.items.some((i) => i.status === "confirmed")).toBeFalse();
+        expect(readVoiceLibrary()).toEqual(voices);
+        const after = saved();
+        expect(await finishMeeting(input, { store: reopen() })).toEqual(response);
+        expect(saved()).toEqual(after);
+        const direct = record.items.find((i) => i.id === "i1")!;
+        direct.status = "confirmed";
+        expect(read().map((line) => line.band)).toEqual(["confirmed", "open"]);
+        const split = record.items.find((i) => i.id === "i3")!;
+        expect(split.evidence?.cleanWindow).toBe(false);
+        split.status = "rejected";
+        expect(read()[0]?.band).toBe("confirmed");
+    });
+
     test("a blind reply cannot apply to edited input, and expert observations never teach a voice", async () => {
         using _guard = isolatedRoutes();
         const { store, params, reopen, saved } = await fixture();

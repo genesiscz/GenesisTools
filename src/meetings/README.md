@@ -194,6 +194,11 @@ of every file. The directory needs a version 1 manifest with role `unreviewed-co
 the unedited record and three source copies, the original recording copied as `recording.ogg`,
 the frame and OCR indexes, and the original energy and echo caches. Each worker writes to its own
 temporary store. No name, transcript, file path or enrollment leaves the worker in the report.
+A different speaker or a report of several voices reopens the disputed line. The receipt and
+document give the time. The listener can correct the name or split the voices. An independent
+observation supplies neither a confirmation nor a training example. An uncertain reply leaves
+the original question pending.
+
 A three-pass review packet is pending work. An unchanged provider label is not a verified name.
 
 A version 2 blind replay can omit both energy and echo files. This also removes the stored

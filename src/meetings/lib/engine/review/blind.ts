@@ -1,9 +1,10 @@
 import { sha256Json } from "@genesiscz/utils/hash";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
-import { linesOf, type QuestionItem, reviewTargetBounds } from "../../questions";
+import { linesOf, type QuestionItem, reviewEvidenceOf, reviewTargetBounds } from "../../questions";
 import { REVIEW_DEFERRAL_REASONS } from "./material-questions";
 
 const timeRange = z.strictObject({ fromSec: z.number().nonnegative(), toSec: z.number().nonnegative() });
@@ -260,6 +261,70 @@ export function prepareReview({
 }
 
 export { prepareReview as prepareMeetingReview };
+
+/** Record a disagreement against only the reviewed suggestion. The reviewer supplies no
+ * authoritative name, transcript edit, learned voice, or permanently accepted split. */
+export function applyReviewHolds(
+    draft: MeetingRecord,
+    packet: BlindReviewPacket,
+    review: Extract<BlindReviewReconciliation, { status: "reconciled" }>
+): string[] {
+    const targets = new Map(packet.targets.map((target) => [target.targetId, target]));
+    const items = new Map(draft.items.map((item) => [item.id, item]));
+    const notices: string[] = [];
+    for (const observation of review.observations) {
+        if (observation.disposition === "agrees") {
+            continue;
+        }
+        const target = targets.get(observation.targetId)!;
+        const item = items.get(target.targetId);
+        const timing = formatClock(target.fromSec) + " to " + formatClock(target.toSec);
+        const message = `Independent review ${observation.disposition} at ${timing} for ${observation.questionIds.join(", ")}.`;
+        const multiple = observation.answer.kind === "both";
+        if (
+            item?.kind !== "speaker-range" ||
+            item.status !== "suggested" ||
+            item.decision ||
+            observation.answer.kind === "unclear"
+        ) {
+            notices.push(message);
+            continue;
+        }
+        const prompt = multiple
+            ? "The reviewer heard several voices. Who spoke, and did they overlap or take turns?"
+            : "The reviewer disputed this speaker. Who do you hear?";
+        notices.push(`${message} ${prompt}`);
+        item.evidence = {
+            ...item.evidence,
+            reviewOnly: true,
+            listen: true,
+            attributionGuard: "review-only",
+            cleanWindow: false,
+            independentReview: multiple ? "multiple" : "disputed",
+        };
+        for (const id of observation.questionIds) {
+            const question = items.get(id);
+            if (question?.kind !== "question" || question.status !== "suggested" || question.decision) {
+                continue;
+            }
+            question.question = prompt;
+            delete question.signature;
+            // Do not suggest a single voice to peer passages based on a disputed sample.
+            const previous = reviewEvidenceOf(question);
+            if (previous?.voice) {
+                delete previous.voice;
+            }
+            question.evidence = {
+                ...question.evidence,
+                reviewOnly: true,
+                cleanWindow: false,
+                ...(previous && { review: previous }),
+            };
+            delete question.evidence.offerRelated;
+        }
+    }
+    return notices;
+}
 
 /** Independent evidence is advisory. This operation cannot apply a decision or enroll a voice. */
 export function reconcileBlindReview(sealed: SealedMeetingReview, submission: unknown): BlindReviewReconciliation {
