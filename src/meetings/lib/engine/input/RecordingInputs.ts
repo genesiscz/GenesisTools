@@ -383,10 +383,11 @@ export class RecordingInputs {
     ) {
         const { engine, inputs, signal } = this.request;
         const zeroSec = piece.offsetMs / 1000;
-        const lines = inputs.measuredLines!.filter(
-            (line) => line.startSec >= zeroSec && line.endSec <= piece.until && channelFor(line).side === seat
-        );
-        if (!lines.length) {
+        const inPiece = inputs.measuredLines!.filter((line) => line.startSec >= zeroSec && line.endSec <= piece.until);
+        const lines = inPiece.filter((line) => channelFor(line).side === seat);
+        // A side with no line of its own is still the other side's opposite. Without its turns, every line of a
+        // meeting that one side alone spoke in stays "opposite-unmeasured" and offers no clean window.
+        if (!inPiece.length) {
             return;
         }
         const { clock, pcm, clamped, sampleCount } = await decodeTrack(piece, seat, channel, signal, {
@@ -460,7 +461,7 @@ export class RecordingInputs {
                 opposite.set(line.index, activity);
             }
         }
-        for (const voice of observation.groupVoices()) {
+        for (const voice of lines.length ? observation.groupVoices() : []) {
             this.groupVoices.set(voice.group, voice);
         }
 
