@@ -15,6 +15,8 @@ import { speakerLabelRule } from "../../speaker-labels";
 import { ATTENDANCE_CONFIDENCE } from "../../speaker-labels/seat";
 import type { LineLabel } from "../../speaker-labels/types";
 import { anchorScores, speakerScoresOf } from "../../speaker-scores";
+import { voiceTurnAsks } from "../../voice-turn-retirement";
+import { hearsEvery } from "../../voice-turns";
 import { confidentVoiceName, ownVoiceName, statedNames } from "./ProposalReconciler";
 import { type FusionSettings, type LegacyAgreement, ledRival } from "./SpeakerAgreement";
 
@@ -76,11 +78,7 @@ export function labeledItems(options: {
     const ranges = (items: readonly NewItem[]) => byLabel(items.filter((item) => item.kind === "speaker-range"));
     const confirmed = ranges(record.items.filter((item) => item.status === "confirmed"));
     const statedAt = statedNames(record.items);
-    // The stated ranges an open question still asks about: a line cut at its voice turns may stand only beside these.
-    const asked = new Set(
-        record.items.flatMap((item) => (item.kind === "question" && item.status === "suggested" ? item.decides : []))
-    );
-    const askedAt = statedNames(record.items.filter((item) => asked.has(item.id)));
+    const askedAt = voiceTurnAsks(record);
     const assignments = byLabel(record.speakers.assignments ?? []);
     // A confirmed range or an assignment already names the line: it takes no proposal and no piece of a split range.
     const settled = (speaker: string, at: number) =>
@@ -114,20 +112,16 @@ export function labeledItems(options: {
         }
 
         // A range a person or an agent stated names this line: the pass may agree with it, never give the line to
-        // anyone else, whatever the stated range's age or confidence. A line cut at its voice turns stands beside a
-        // stated name only when an open question still asks about it and the name is one of its voices.
+        // anyone else, whatever the stated range's age or confidence. A line cut at its voice turns stands only where an
+        // open question asks about every stated name of the line and the cut hears each of their voices (ADR 0078).
         const voices = label.turns && turnVoices(label.turns.segments);
-        const stated = statedAt(entry.speaker, at, label.index);
-        const askedNames = voices ? askedAt(entry.speaker, at, label.index) : [];
-        if (
-            stated.some(
-                (name) =>
-                    !label.person ||
-                    (voices
-                        ? !askedNames.some((other) => sameName(other, name)) ||
-                          !voices.some((voice) => sameName(voice, name))
-                        : !sameName(name, label.person))
-            )
+        if (voices) {
+            const asked = askedAt(entry.speaker, at, label.index);
+            if (!asked.length || !asked.every((name) => hearsEvery(voices, name))) {
+                continue;
+            }
+        } else if (
+            statedAt(entry.speaker, at, label.index).some((name) => !label.person || !sameName(name, label.person))
         ) {
             continue;
         }

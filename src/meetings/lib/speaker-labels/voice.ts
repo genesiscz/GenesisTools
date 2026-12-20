@@ -53,6 +53,7 @@ import {
     type VerifiedSoundSlice,
 } from "../sound";
 import { nameByVoice, type TurnLine, type VoiceGroups, type VoiceLine } from "../voice-names";
+import { voiceTurnAsks } from "../voice-turn-retirement";
 import type { LabelContext, LineLabel, SpeakerLabeler, VoiceSupport } from "./types";
 
 const prof = profiler.scope("meetings-suggest");
@@ -609,9 +610,11 @@ export function voiceLabeler(options: {
                     ? (await options.opened.meeting()).transcript
                     : undefined;
             const contextLines = new Map(context.lines.map((line) => [line.index, line]));
+            const asks = voiceTurnAsks(options.opened.record);
             const turnLines: TurnLine[] = [...(options.groups?.turns ?? [])].flatMap(([index, turns]) => {
                 const line = contextLines.get(index);
                 const entry = spoken?.[index];
+                const asked = entry?.startSec === undefined ? [] : asks(entry.speaker, entry.startSec, index);
                 return line && entry
                     ? [
                           {
@@ -621,6 +624,7 @@ export function voiceLabeler(options: {
                               turns,
                               text: entry.text,
                               ...(entry.words ? { words: entry.words } : {}),
+                              ...(asked.length ? { asked } : {}),
                           },
                       ]
                     : [];

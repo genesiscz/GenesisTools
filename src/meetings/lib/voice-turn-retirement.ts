@@ -1,6 +1,8 @@
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { statedNames } from "./engine/evidence/ProposalReconciler";
+import { hearsEvery } from "./voice-turns";
 
 type RangeItem = Extract<MeetingItem, { kind: "speaker-range" }>;
 
@@ -9,6 +11,29 @@ export const VOICE_TURNS_RETIREMENT = "the voice turns of its line name every vo
 
 const retiredHere = (item: MeetingItem) =>
     item.status === "rejected" && !item.decision && item.evidence?.retired === VOICE_TURNS_RETIREMENT;
+
+/**
+ * The names an open question asks about on one transcript line, where a cut at the line's voice turns may stand: every
+ * stated name of the line (`statedNames`) is one an open question decides. Empty on any other line: there the
+ * grouping's second voice alone is no guess (ADR 0078). A question and its ranges that this file retired still ask,
+ * so the cut that settled them stays on the next run.
+ */
+export function voiceTurnAsks(record: MeetingRecord): (label: string, at: number, index: number) => string[] {
+    const open = (item: MeetingItem) => item.status === "suggested" || retiredHere(item);
+    const asked = new Set(record.items.flatMap((item) => (item.kind === "question" && open(item) ? item.decides : [])));
+    const stated = statedNames(record.items);
+    const askedAt = statedNames(
+        record.items.flatMap((item) =>
+            asked.has(item.id) && open(item)
+                ? [retiredHere(item) ? { ...item, status: "suggested" as const } : item]
+                : []
+        )
+    );
+    return (label, at, index) => {
+        const names = askedAt(label, at, index);
+        return stated(label, at, index).every((name) => names.some((other) => sameName(other, name))) ? names : [];
+    };
+}
 
 /** A guess that cuts one line at its voice turns (`evidence.voiceTurns`), still open. */
 function turnGuesses(record: MeetingRecord): RangeItem[] {
@@ -36,7 +61,7 @@ function settles(guess: RangeItem, item: RangeItem): boolean {
         item.label === guess.label &&
         item.fromSec === guess.fromSec &&
         (typeof line !== "number" || line === guess.evidence?.transcriptLine) &&
-        (!item.speaker || (guess.voices ?? []).some((voice) => sameName(voice, item.speaker!)))
+        (!item.speaker || hearsEvery(guess.voices ?? [], item.speaker))
     );
 }
 

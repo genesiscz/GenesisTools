@@ -25,7 +25,7 @@ import {
 import type { HeardTurn } from "./engine/input/RecordingObservations";
 import type { Seat, TrackKind } from "./sound";
 import type { LabelContext, LineLabel } from "./speaker-labels/types";
-import { marksSentences, segmentLine, type TurnName, type TurnRefusal } from "./voice-turns";
+import { hearsEvery, marksSentences, segmentLine, type TurnName, type TurnRefusal } from "./voice-turns";
 
 type VoiceSettings = MeetingsConfig["global"]["speakerLabels"]["voice"];
 export type VoiceGate = VoiceSettings["gate"];
@@ -58,6 +58,8 @@ export interface TurnLine {
     turns: readonly HeardTurn[];
     text: string;
     words?: TranscriptEntry["words"];
+    /** The names an open question asks about on the line (`voiceTurnAsks`). A line without one is not cut. */
+    asked?: readonly string[];
 }
 
 /** A voice group's own vector from the grouping (`global`), with the model it was encoded in. It names nobody. */
@@ -575,7 +577,8 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
 /**
  * The lines heard as several voices whose every turn has a named group: one guess per line, cut where the voices
  * change (`segmentLine`). The label names the line's voices joined (`VOICE_JOIN`) and carries the segments; it is
- * review-only, so it shows with its percentage and is never applied.
+ * review-only, so it shows with its percentage and is never applied. Only a line an open question asks about is cut,
+ * and only when the cut hears every voice of each name asked: elsewhere the line keeps its whole-line guess.
  */
 function nameVoiceTurns(
     lines: readonly TurnLine[],
@@ -583,9 +586,17 @@ function nameVoiceTurns(
     meeting: string | undefined
 ): Map<number, LineLabel> {
     const labels = new Map<number, LineLabel>();
-    const refused: Partial<Record<TurnRefusal, number[]>> = {};
+    const refused: Partial<Record<TurnRefusal | "not-asked" | "unheard", number[]>> = {};
+    const refuse = (reason: keyof typeof refused, index: number) => {
+        refused[reason] = [...(refused[reason] ?? []), index];
+    };
     const punctuated = marksSentences(lines.map((line) => line.text));
     for (const line of lines) {
+        if (!line.asked?.length) {
+            refuse("not-asked", line.index);
+            continue;
+        }
+
         const segmented = segmentLine({
             turns: line.turns,
             names,
@@ -595,13 +606,18 @@ function nameVoiceTurns(
             punctuated,
         });
         if ("refused" in segmented) {
-            refused[segmented.refused] = [...(refused[segmented.refused] ?? []), line.index];
+            refuse(segmented.refused, line.index);
             continue;
         }
 
         const voices = segmented.segments
             .map((segment) => segment.person)
             .filter((person, index, all) => all.findIndex((other) => sameName(other, person)) === index);
+        if (!line.asked.every((name) => hearsEvery(voices, name))) {
+            refuse("unheard", line.index);
+            continue;
+        }
+
         labels.set(line.index, {
             labeler: "voice",
             index: line.index,

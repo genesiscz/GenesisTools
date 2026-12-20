@@ -14,6 +14,7 @@ import { LineSpeakers } from "./speaker-evidence";
 import { applySuggestionChanges, planSuggestions, type SuggestInputs } from "./suggest";
 import { compareObservations, exercise, expectedChange, legacyDriver } from "./testing/behavior-driver";
 import { ordinary } from "./testing/scenarios";
+import { VOICE_TURNS_RETIREMENT } from "./voice-turn-retirement";
 
 test("a retired speaker range retires its question when no line choices can be rebuilt", () => {
     const meeting: SourceMeeting = {
@@ -377,6 +378,100 @@ test("a range split by line proposals leaves no piece on a line a person already
         [2, people],
         [0, "Bob Example"],
     ]);
+});
+
+test("a line cut at its voice turns is proposed only where an open question asks who speaks it", () => {
+    const now = "2026-11-01T09:00:00Z";
+    const [alice, bob] = ["Alice Example", "Bob Example"];
+    const asked = (id: number, at: number, speaker: string) => [
+        {
+            id: `i${id}`,
+            kind: "speaker-range",
+            status: "suggested",
+            label: "Speaker 1",
+            fromSec: at,
+            toSec: at,
+            speaker,
+            confidence: 0.5,
+            rules: ["agent"],
+            evidence: { transcriptLine: at / 10 },
+            suggestedAt: now,
+        },
+        {
+            id: `i${id + 1}`,
+            kind: "question",
+            status: "suggested",
+            about: "speaker",
+            fromSec: at,
+            toSec: at,
+            question: "Who speaks, and where do they change?",
+            choices: [alice, bob],
+            decides: [`i${id}`],
+            rules: ["user"],
+            suggestedAt: now,
+        },
+    ];
+    const record = meetingRecordSchema.parse({
+        id: "turns",
+        title: "Planning",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [{ name: alice }, { name: bob }],
+        items: [...asked(1, 0, alice), ...asked(3, 20, `${alice} + ${bob}`)],
+    });
+    const text = "We ship on Friday. Fine, I test it then.";
+    const meeting: SourceMeeting = {
+        title: "Planning",
+        sourceMeetingId: "turns",
+        start: now,
+        participants: [],
+        speakers: [],
+        folders: [],
+        transcript: [0, 10, 20].map((startSec) => ({ speaker: "Speaker 1", startSec, text })),
+    };
+    const cut = (index: number) => ({
+        index,
+        labeler: "voice" as const,
+        seat: "mic" as const,
+        reason: "named" as const,
+        person: `${alice} + ${bob}`,
+        score: 0.6,
+        reviewOnly: true,
+        band: "check" as const,
+        turns: {
+            segments: [
+                { fromWord: 0, person: alice, score: 0.6 },
+                { fromWord: 4, person: bob, score: 0.6 },
+            ],
+            placement: "share" as const,
+        },
+    });
+    const cutLines = (from: MeetingRecord) =>
+        labeledItems({
+            agreement: new LegacyAgreement(),
+            record: from,
+            meeting,
+            found: [],
+            labels: [cut(0), cut(1), cut(2)],
+        }).flatMap((item) =>
+            item.kind === "speaker-range" && item.evidence?.voiceTurns
+                ? [[item.evidence.transcriptLine, item.voices, item.segments?.map((one) => one.fromWord)]]
+                : []
+        );
+    // Line 1 has no question: the grouping's second voice alone is no guess. Line 2's agent heard both, joined.
+    expect(cutLines(record)).toEqual([
+        [0, [alice, bob], [0, 4]],
+        [2, [alice, bob], [0, 4]],
+    ]);
+
+    // The next run, after the cut retired line 0's question and range, cuts the line again: the retirement holds.
+    const retired = structuredClone(record);
+    for (const item of retired.items.slice(0, 2)) {
+        item.status = "rejected";
+        item.evidence = { ...item.evidence, retired: VOICE_TURNS_RETIREMENT };
+    }
+    expect(cutLines(retired)).toEqual(cutLines(record));
 });
 
 describe("callers read line eligibility when it is given", () => {

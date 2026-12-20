@@ -1,3 +1,4 @@
+import { speakerVoices } from "@genesiscz/utils/meetings/record";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import type { GroupBand } from "./engine/identity/GroupNaming";
@@ -34,6 +35,11 @@ export const voiceTurnRule: VoiceTurnRule = Object.freeze({
 
 /** A word that ends a sentence: a full stop, a question or an exclamation mark, or an ellipsis, maybe before a quote. */
 const SENTENCE_END = /[.?!…]["'”»)\]]*$/;
+
+/** Every voice of `name` (one person, or several joined with `VOICE_JOIN`) is one of `voices`. */
+export function hearsEvery(voices: readonly string[], name: string): boolean {
+    return speakerVoices(name).every((one) => voices.some((voice) => sameName(voice, one)));
+}
 
 /** Whether a transcript marks where its sentences end: at least half of its lines hold a sentence end. */
 export function marksSentences(texts: readonly string[]): boolean {

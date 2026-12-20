@@ -1872,6 +1872,13 @@ describe("one speaker per line in every view", () => {
             ["suggested", undefined, undefined],
         ]);
 
+        // An agent who heard both voices, joined, is settled by a cut that hears them both.
+        const both = meetingRecordSchema.parse({
+            ...base,
+            items: [stated("Ann Lee + Bob Roe", [MeetingRule.Agent]), question, cut],
+        });
+        expect(retireByVoiceTurns(both, at)).toEqual({ retired: ["i1", "i2"], reopened: [] });
+
         // A cut that does not hear the agent's person, and a person's own range, stay asked.
         for (const range of [stated("Cleo Roe", [MeetingRule.Agent]), stated("Ann Lee", [MeetingRule.User])]) {
             const other = meetingRecordSchema.parse({ ...base, items: [range, question, cut] });

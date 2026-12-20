@@ -1904,6 +1904,7 @@ test("group naming cuts a line heard as several voices at its turns, each piece 
         seat: "mic" as const,
         turns,
         text: "Takže to pošleš zítra? Jo, pošlu to ráno.",
+        asked: ["Alice Example"],
     };
     const input = {
         ...settings,
@@ -1972,6 +1973,14 @@ test("group naming cuts a line heard as several voices at its turns, each piece 
     expect(nameByVoice({ ...input, turnLines: [{ ...turnLine, turns: breath }] }).some((l) => l.index === 10)).toBe(
         false
     );
+
+    // Only a line an open question asks about is cut, and only when the cut hears every voice of each name asked.
+    const askedCut = (asked?: string[]) =>
+        nameByVoice({ ...input, turnLines: [{ ...turnLine, asked }] }).find((label) => label.index === 10);
+    expect(askedCut(undefined)).toBeUndefined();
+    expect(askedCut(["Cleo Example"])).toBeUndefined();
+    expect(askedCut(["Alice Example + Cleo Example"])).toBeUndefined();
+    expect(askedCut(["Alice Example + Bob Example"])?.person).toBe("Alice Example + Bob Example");
 });
 
 test("group naming: the source's own label names its lines from the answers on it, and joins the voice group's guess", () => {
