@@ -3,7 +3,15 @@ import type { LineSpan } from "../../speaker-eligibility";
 import type { DetectedRoute } from "../diarization/DetectedRoute";
 import type { TurnVoice } from "../diarization/Diarizer";
 import { checkRouteClock } from "../diarization/RecordingEvidence";
-import { MATCH_MIN_SEC, type VoiceMask, type VoiceSampler, type VoiceSamplingInput } from "../sampling/VoiceSampler";
+import {
+    MATCH_MIN_SEC,
+    type OfferRefusal,
+    type SampleOffer,
+    type SamplingInterval,
+    type VoiceMask,
+    type VoiceSampler,
+    type VoiceSamplingInput,
+} from "../sampling/VoiceSampler";
 import { type PieceClockMap, transcriptToSamples } from "../signal/clock";
 import { acousticDigest, containsSamples, type PhysicalSpan, type VerifiedPcm } from "../signal/VerifiedPcm";
 
@@ -12,8 +20,10 @@ export interface Hearing extends LineSpan {
     verified: boolean;
     /** Absent when the other channel has no independently verified observation. */
     opposite?: "speech" | "clear" | "edge";
-    /** A usable interior alone never certifies the entire input for reuse. */
+    /** The sampler offers the whole line as its sample. A usable interior alone never certifies the entire input. */
     wholeVoice?: boolean;
+    /** The stretch the sampler offers as the line's sample, in transcript seconds, with the group of `group`'s ids. */
+    window?: { fromSec: number; toSec: number; group: string };
     cleanWindow?: string;
     kind: "single" | "multiple" | "overlap" | "echo" | "uncertain";
     digest: string;
@@ -22,8 +32,12 @@ export interface Hearing extends LineSpan {
     /** Audio sent to the matching stage. It may include padding or trimmed sections. */
     selectedSamples?: number;
     group?: string;
-    /** Report only: the first reason the line is not one whole voice. */
-    notWhole?: "unverified" | "not-single" | "short" | `interval-${string}`;
+    /** Report only: the first reason the line offers no sample window. */
+    notWhole?: "unverified" | OfferRefusal;
+    /** Report only: the sampler's intervals of the line, with the group ids of `group`. */
+    intervals?: readonly SamplingInterval[];
+    /** Report only: the first refusal of the line's clean window that does not depend on the sampler's offer. */
+    otherRefusal?: string;
     /** Total observed speech on this channel assigned to this anonymous group. */
     share: number;
     seconds: number;
@@ -200,24 +214,33 @@ export class RecordingObservations {
                   : "uncertain";
         const group = kind === "single" ? groups.values().next().value : undefined;
         const duration = group ? (this.duration.get(group) ?? 0) : 0;
-        const unclean = result.intervals.find((interval) => interval.reason !== "clean");
-        const notWhole: Hearing["notWhole"] = !this.track.verified
-            ? "unverified"
-            : kind !== "single"
-              ? "not-single"
-              : input.span.toSample - input.span.fromSample < 1.5 * rate
-                ? "short"
-                : !result.intervals.length
-                  ? "interval-none"
-                  : unclean
-                    ? `interval-${unclean.reason}`
-                    : undefined;
+        const offer: SampleOffer | { refused: "unverified" } = !this.track.verified
+            ? { refused: "unverified" }
+            : echo
+              ? { refused: "not-single" }
+              : sampler.offer({ span: input.span, intervals: result.intervals, sampleRate: rate, single: group });
+        const named = (raw: string) => acousticDigest([this.revision, raw]);
+        const { span } = input;
+        const offered = "window" in offer ? offer.window : undefined;
+        // A line's own edge keeps the line's own second, so the clean-window key of a whole line never moves.
+        const second = (sample: number, edge: number, own: number) =>
+            sample === edge ? own : this.clock.zeroSec + sample * this.clock.secPerSample;
         return {
             ...line,
             side: this.side,
             verified: this.track.verified,
-            wholeVoice: notWhole === undefined,
-            ...(notWhole ? { notWhole } : {}),
+            wholeVoice: offered?.fromSample === span.fromSample && offered.toSample === span.toSample,
+            ...(offered
+                ? {
+                      window: {
+                          fromSec: second(offered.fromSample, span.fromSample, line.fromSec),
+                          toSec: second(offered.toSample, span.toSample, line.toSec),
+                          group: named(offered.group),
+                      },
+                  }
+                : {}),
+            ...("refused" in offer ? { notWhole: offer.refused } : {}),
+            intervals: result.intervals.map((piece) => ({ ...piece, groups: piece.groups.map(named) })),
             kind,
             digest,
             samples,

@@ -311,34 +311,41 @@ export class RecordingInputs {
                         line = measured.get(row.index);
                     const channel = line && channelFor(line);
                     const physical = channelForSeat({ seat: row.side, layout: pieceLayout });
-                    const refused =
+                    const before =
                         physical === undefined
                             ? "no-physical-channel"
                             : this.request.measurements
                               ? "measured-clock"
-                              : !row.wholeVoice
-                                ? `whole-${row.notWhole ?? "unknown"}`
-                                : status !== "clear"
-                                  ? `opposite-${status ?? "unmeasured"}`
-                                  : !key || !line
-                                    ? "no-line-key"
-                                    : line.tie
-                                      ? "tie"
-                                      : !channel?.strong
-                                        ? "weak-channel"
-                                        : channel.source !== "both"
-                                          ? `channel-${channel.source}`
-                                          : channel.side !== row.side
-                                            ? "channel-side"
-                                            : row.side === "mic" &&
-                                                !(line.echoOfCall !== undefined && line.echoOfCall <= 0.1)
-                                              ? "echo-of-call"
-                                              : undefined;
+                              : undefined;
+                    const after =
+                        status !== "clear"
+                            ? `opposite-${status ?? "unmeasured"}`
+                            : !key || !line
+                              ? "no-line-key"
+                              : line.tie
+                                ? "tie"
+                                : !channel?.strong
+                                  ? "weak-channel"
+                                  : channel.source !== "both"
+                                    ? `channel-${channel.source}`
+                                    : channel.side !== row.side
+                                      ? "channel-side"
+                                      : row.side === "mic" && !(line.echoOfCall !== undefined && line.echoOfCall <= 0.1)
+                                        ? "echo-of-call"
+                                        : undefined;
+                    const otherRefusal = before ?? after;
+                    if (otherRefusal) {
+                        row.otherRefusal = otherRefusal;
+                    }
+
+                    const refused = before ?? (row.window ? after : `whole-${row.notWhole ?? "unknown"}`);
                     this.countLine(refused ?? "clean-window");
-                    if (!refused && physical !== undefined && key) {
+                    if (!refused && physical !== undefined && key && row.window) {
+                        // The key binds the offered stretch, so a sample of the whole line cannot claim a part's proof.
                         row.cleanWindow = windowKey(
                             {
-                                ...row,
+                                fromSec: row.window.fromSec,
+                                toSec: row.window.toSec,
                                 seat: row.side,
                                 track: row.side === "mic" ? "source-mic" : "source-call",
                                 sourceSha: piece.sha256,
