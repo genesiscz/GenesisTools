@@ -5,6 +5,7 @@ import {
     type MeetingRecord,
     type MeetingStore,
     missingMeetingText,
+    VOICE_JOIN,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { VoiceMatch } from "@genesiscz/utils/meetings/voice";
@@ -132,7 +133,10 @@ function lineNames(record: MeetingRecord, window: { fromSec: number; toSec: numb
         const found = line.voice ?? record.evidence?.voice?.lines[String(line.index)];
         const voice = voicePrediction(found, covering);
         return {
-            suggestedName: person(suggested?.speaker),
+            // A line cut at its voice turns suggests its voices, each under the name the meeting shows.
+            suggestedName: suggested?.voices?.length
+                ? suggested.voices.map(shown).join(VOICE_JOIN)
+                : person(suggested?.speaker),
             confirmedName: person(assigned?.person ?? (multiple ? null : (confirmed?.speaker ?? globalName))),
             ...(multiple && !assigned
                 ? {

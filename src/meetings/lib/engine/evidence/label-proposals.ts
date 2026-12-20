@@ -18,6 +18,13 @@ import { anchorScores, speakerScoresOf } from "../../speaker-scores";
 import { confidentVoiceName, ownVoiceName, statedNames } from "./ProposalReconciler";
 import { type FusionSettings, type LegacyAgreement, ledRival } from "./SpeakerAgreement";
 
+/** The people of a line's voice segments, each once, in the order they first speak. */
+function turnVoices(segments: ReadonlyArray<{ person: string }>): string[] {
+    return segments
+        .map((segment) => segment.person)
+        .filter((person, index, all) => all.findIndex((other) => sameName(other, person)) === index);
+}
+
 /**
  * What a labeler found for a line, as agreement another range can record (`evidence.agreeing`): the seat's reading of
  * the audio levels, and a voice match that led a rival. A label that waits for a person's review agrees with nothing.
@@ -69,6 +76,11 @@ export function labeledItems(options: {
     const ranges = (items: readonly NewItem[]) => byLabel(items.filter((item) => item.kind === "speaker-range"));
     const confirmed = ranges(record.items.filter((item) => item.status === "confirmed"));
     const statedAt = statedNames(record.items);
+    // The stated ranges an open question still asks about: a line cut at its voice turns may stand only beside these.
+    const asked = new Set(
+        record.items.flatMap((item) => (item.kind === "question" && item.status === "suggested" ? item.decides : []))
+    );
+    const askedAt = statedNames(record.items.filter((item) => asked.has(item.id)));
     const assignments = byLabel(record.speakers.assignments ?? []);
     // A confirmed range or an assignment already names the line: it takes no proposal and no piece of a split range.
     const settled = (speaker: string, at: number) =>
@@ -102,8 +114,21 @@ export function labeledItems(options: {
         }
 
         // A range a person or an agent stated names this line: the pass may agree with it, never give the line to
-        // anyone else, whatever the stated range's age or confidence.
-        if (statedAt(entry.speaker, at, label.index).some((name) => !label.person || !sameName(name, label.person))) {
+        // anyone else, whatever the stated range's age or confidence. A line cut at its voice turns stands beside a
+        // stated name only when an open question still asks about it and the name is one of its voices.
+        const voices = label.turns && turnVoices(label.turns.segments);
+        const stated = statedAt(entry.speaker, at, label.index);
+        const askedNames = voices ? askedAt(entry.speaker, at, label.index) : [];
+        if (
+            stated.some(
+                (name) =>
+                    !label.person ||
+                    (voices
+                        ? !askedNames.some((other) => sameName(other, name)) ||
+                          !voices.some((voice) => sameName(voice, name))
+                        : !sameName(name, label.person))
+            )
+        ) {
             continue;
         }
 
@@ -166,7 +191,40 @@ export function labeledItems(options: {
         }
 
         // A voice group's guess fills only a line nothing names: never a line its source label names.
-        if (label.voiceGroup !== undefined && sourceNames(entry.speaker, at)) {
+        if ((label.voiceGroup !== undefined || label.turns) && sourceNames(entry.speaker, at)) {
+            continue;
+        }
+
+        if (label.turns && voices) {
+            proposed.set(label.index, {
+                kind: "speaker-range",
+                status: "suggested",
+                label: entry.speaker,
+                fromSec: at,
+                toSec: at,
+                speaker: label.person,
+                voices,
+                segments: label.turns.segments.map((segment) => ({
+                    fromWord: segment.fromWord,
+                    speaker: segment.person,
+                })),
+                confidence: label.score ?? 0,
+                rules: [speakerLabelRule(label.labeler)],
+                evidence: {
+                    labeler: label.labeler,
+                    reason: label.reason,
+                    seat: label.seat,
+                    transcriptLine: label.index,
+                    endSec: spans.end(label.index),
+                    ...(label.score === undefined ? {} : { score: label.score }),
+                    ...(label.band ? { band: label.band } : {}),
+                    reviewOnly: true,
+                    voiceTurns: {
+                        placement: label.turns.placement,
+                        scores: label.turns.segments.map((segment) => segment.score),
+                    },
+                },
+            });
             continue;
         }
 

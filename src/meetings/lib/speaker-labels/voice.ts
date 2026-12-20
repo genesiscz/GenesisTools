@@ -52,7 +52,7 @@ import {
     saveSoundClock,
     type VerifiedSoundSlice,
 } from "../sound";
-import { nameByVoice, type VoiceGroups, type VoiceLine } from "../voice-names";
+import { nameByVoice, type TurnLine, type VoiceGroups, type VoiceLine } from "../voice-names";
 import type { LabelContext, LineLabel, SpeakerLabeler, VoiceSupport } from "./types";
 
 const prof = profiler.scope("meetings-suggest");
@@ -605,11 +605,30 @@ export function voiceLabeler(options: {
                 : await meetingVoiceLines(options.opened, context);
             // The source's own labels are a grouping too, read only where a person's answers can confirm them.
             const spoken =
-                options.groups && context.answered?.size ? (await options.opened.meeting()).transcript : undefined;
+                options.groups && (context.answered?.size || options.groups.turns?.size)
+                    ? (await options.opened.meeting()).transcript
+                    : undefined;
+            const contextLines = new Map(context.lines.map((line) => [line.index, line]));
+            const turnLines: TurnLine[] = [...(options.groups?.turns ?? [])].flatMap(([index, turns]) => {
+                const line = contextLines.get(index);
+                const entry = spoken?.[index];
+                return line && entry
+                    ? [
+                          {
+                              index,
+                              seat: line.seat,
+                              ...(line.eligible ? { eligible: line.eligible } : {}),
+                              turns,
+                              text: entry.text,
+                              ...(entry.words ? { words: entry.words } : {}),
+                          },
+                      ]
+                    : [];
+            });
             const lines = options.groups
                 ? read.map((line) => {
                       const group = options.groups?.lines.get(line.index);
-                      const sourceLabel = spoken?.[line.index]?.speaker;
+                      const sourceLabel = context.answered?.size ? spoken?.[line.index]?.speaker : undefined;
                       return group === undefined && sourceLabel === undefined
                           ? line
                           : {
@@ -637,6 +656,7 @@ export function voiceLabeler(options: {
                     ? {
                           naming: "group" as const,
                           groups: options.groups?.voices,
+                          turnLines,
                           ...(guess ? { guess: { store: guess.store, sources: guess.sources } } : {}),
                       }
                     : {}),
@@ -728,6 +748,9 @@ export function voiceLabeler(options: {
                         answeredGrouped: lines.filter((line) => line.group !== undefined && answered.has(line.index))
                             .length,
                         answeredNames: named.filter((label) => label.groupBasis === "answered").length,
+                        turnLines: turnLines.length,
+                        turnLabels: named.filter((label) => label.turns).length,
+                        turnShare: named.filter((label) => label.turns?.placement === "share").length,
                     },
                     "voice group naming"
                 );

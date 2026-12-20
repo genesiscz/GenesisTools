@@ -34,7 +34,13 @@ import { MAX_RECORDING_SEC } from "../signal/ChannelEvidence";
 import { channelForSeat } from "../signal/channel";
 import { type PieceClockInput, sourceClock, transcriptToSamples } from "../signal/clock";
 import { acousticDigest, VerifiedPcm } from "../signal/VerifiedPcm";
-import { type GroupVoiceRow, type Hearing, RecordingObservations, type SamplingTally } from "./RecordingObservations";
+import {
+    type GroupVoiceRow,
+    type HeardTurn,
+    type Hearing,
+    RecordingObservations,
+    type SamplingTally,
+} from "./RecordingObservations";
 
 const scope = profiler.scope("meetings-parts");
 const rate = 16000;
@@ -186,6 +192,8 @@ export class RecordingInputs {
     readonly alternatives = new Map<number, Hearing>();
     /** The grouping's pooled vector of every anonymous group, by `Hearing.group`. */
     readonly groupVoices = new Map<string, GroupVoiceRow>();
+    /** The grouping's turns inside each line heard as several voices, by line index. */
+    private readonly lineTurns = new Map<number, HeardTurn[]>();
     private readonly observations = new Map<number, { track: RecordingObservations; hearing: Hearing; file: string }>();
     readonly report: RecordingReport;
 
@@ -363,6 +371,7 @@ export class RecordingInputs {
                 this.observations.clear();
                 this.alternatives.clear();
                 this.groupVoices.clear();
+                this.lineTurns.clear();
                 this.report.hearings = [];
                 this.report.tracks = [];
                 unavailable.push(
@@ -486,16 +495,30 @@ export class RecordingInputs {
                 continue;
             }
             this.report.hearings.push(hearing);
+            if (hearing.verified && (hearing.kind === "multiple" || hearing.kind === "overlap")) {
+                this.lineTurns.set(
+                    line.index,
+                    observation.turnsIn({ index: line.index, fromSec: line.startSec, toSec: line.endSec })
+                );
+            }
             if (inputs.record.project && hearing.verified && hearing.kind === "single") {
                 this.observations.set(line.index, { track: observation, hearing, file: piece.path });
             }
         }
     }
 
-    /** The anonymous voice groups with the grouping's vectors, and the group of each line heard as one voice. */
-    voiceGroups(): { voices: ReadonlyMap<string, GroupVoiceRow>; lines: ReadonlyMap<number, string> } {
+    /**
+     * The anonymous voice groups with the grouping's vectors, the group of each line heard as one voice, and the turns
+     * of each line heard as several voices.
+     */
+    voiceGroups(): {
+        voices: ReadonlyMap<string, GroupVoiceRow>;
+        lines: ReadonlyMap<number, string>;
+        turns: ReadonlyMap<number, readonly HeardTurn[]>;
+    } {
         return {
             voices: this.groupVoices,
+            turns: this.lineTurns,
             lines: new Map(
                 this.report.hearings.flatMap((row) =>
                     row.group === undefined ? [] : [[row.index, row.group] as const]

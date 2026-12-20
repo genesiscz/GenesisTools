@@ -1882,6 +1882,92 @@ test("group naming: the lines a person named in this meeting name their voice gr
     expect(labels[0]!.voiceGroup).toBeUndefined();
 });
 
+test("group naming cuts a line heard as several voices at its turns, each piece a guess of its group's person", () => {
+    const stay = (person: string) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 1000 });
+    const at = (index: number) => ({ index, fromSec: index * 40, toSec: index * 40 + 30 });
+    const answered = new Map([
+        ...[0, 1, 2].map((index): [number, string] => [index, "Alice Example"]),
+        ...[4, 5, 6].map((index): [number, string] => [index, "Bob Example"]),
+    ]);
+    const lines = [
+        ...[0, 1, 2, 3].map((index) => line([1, 0.02 * index], { ...at(index), group: "s1" })),
+        ...[4, 5, 6, 7].map((index) => line([0.02 * index, 1], { ...at(index), group: "s2" })),
+    ];
+    // Alice from 400 s to 403 s, a breath of Bob's group, Bob from 403.2 s to 406 s.
+    const turns = [
+        { fromSec: 400, toSec: 403, group: "s1" },
+        { fromSec: 403, toSec: 403.3, group: "s2" },
+        { fromSec: 403.2, toSec: 406, group: "s2" },
+    ];
+    const turnLine = {
+        index: 10,
+        seat: "mic" as const,
+        turns,
+        text: "Takže to pošleš zítra? Jo, pošlu to ráno.",
+    };
+    const input = {
+        ...settings,
+        store: storeOf({}),
+        lines,
+        attended: [stay("Alice Example"), stay("Bob Example")],
+        naming: "group" as const,
+        certain: answered,
+        answered,
+    };
+    const labels = nameByVoice({ ...input, turnLines: [turnLine] });
+    const cut = labels.find((label) => label.index === 10);
+
+    expect(cut).toMatchObject({ person: "Alice Example + Bob Example", reason: "named", reviewOnly: true });
+    // No word times: the cut sits at the share of the speech time (3.2 s of 6 s, the letters of "Jo,"), and every
+    // piece keeps 80 % of its group's name.
+    expect(cut?.turns?.placement).toBe("share");
+    expect(cut?.turns?.segments.map((segment) => [segment.fromWord, segment.person])).toEqual([
+        [0, "Alice Example"],
+        [4, "Bob Example"],
+    ]);
+    const group = labels.find((label) => label.index === 3)!;
+    expect(cut?.turns?.segments[0]?.score).toBeCloseTo(0.8 * group.score!, 5);
+    expect(cut?.band).toBe("check");
+
+    // Word times place the cut on the first word whose middle comes after the turn starts: one word a second here,
+    // so "zítra?" (403 s to 404 s) is Bob's by its time. The transcript marks its sentences, so the cut moves to the
+    // sentence start one word on; without the marks it stays at "zítra?".
+    const timedWords = (text: string) =>
+        text.split(" ").map((word, i, all) => ({
+            range: { location: all.slice(0, i).join(" ").length + (i ? 1 : 0), length: word.length },
+            startSec: 400 + i,
+            endSec: 400.8 + i,
+            sourceId: "fixture",
+        }));
+    const timedCut = (text: string) =>
+        nameByVoice({ ...input, turnLines: [{ ...turnLine, text, words: timedWords(text) }] }).find(
+            (label) => label.index === 10
+        );
+    const timed = timedCut(turnLine.text);
+    expect(timed?.turns?.placement).toBe("words");
+    expect(timed?.turns?.segments.map((segment) => segment.fromWord)).toEqual([0, 4]);
+    expect(timed?.score).toBeCloseTo(Math.min(group.score!, labels.find((label) => label.index === 7)!.score!), 5);
+    expect(timedCut("takže to pošleš zítra jo pošlu to ráno")?.turns?.segments.map((one) => one.fromWord)).toEqual([
+        0, 3,
+    ]);
+    // Voices that change more than four words from any sentence end change inside a sentence: the grouping is wrong
+    // there, so the line keeps its question.
+    expect(timedCut("Takže to pošleš zítra ráno nebo až v pondělí odpoledne, kdy to stihneš.")).toBeUndefined();
+
+    // A turn whose group has no name, or a person the line cannot have, leaves the line to its question.
+    const unnamed = [...turns, { fromSec: 406, toSec: 408, group: "s9" }];
+    expect(nameByVoice({ ...input, turnLines: [{ ...turnLine, turns: unnamed }] }).some((l) => l.index === 10)).toBe(
+        false
+    );
+    const onlyAlice = { ...turnLine, eligible: ["Alice Example"] };
+    expect(nameByVoice({ ...input, turnLines: [onlyAlice] }).some((label) => label.index === 10)).toBe(false);
+    // One voice with a breath of another is no cut.
+    const breath = [turns[0]!, turns[1]!];
+    expect(nameByVoice({ ...input, turnLines: [{ ...turnLine, turns: breath }] }).some((l) => l.index === 10)).toBe(
+        false
+    );
+});
+
 test("group naming: the source's own label names its lines from the answers on it, and joins the voice group's guess", () => {
     const stay = (person: string) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 1000 });
     const at = (index: number) => ({ index, fromSec: index * 40, toSec: index * 40 + 30 });

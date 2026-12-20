@@ -44,6 +44,13 @@ export interface Hearing extends LineSpan {
 }
 
 /** Report only: seconds of the sampler's intervals and of its refused intervals, by reason. */
+/** One turn of the grouping inside a line, in transcript seconds and cut to the line, under the id of `Hearing.group`. */
+export interface HeardTurn {
+    readonly fromSec: number;
+    readonly toSec: number;
+    readonly group: string;
+}
+
 export interface SamplingTally {
     intervals: Record<string, number>;
     excluded: Record<string, number>;
@@ -138,6 +145,25 @@ export class RecordingObservations {
             return "speech";
         }
         return head || tail ? "edge" : "clear";
+    }
+
+    /** The grouping's turns inside a line, in order of their start; empty when the line is outside the track. */
+    turnsIn(line: LineSpan): HeardTurn[] {
+        const { pcm, clock, route } = this.track;
+        const span = transcriptToSamples(clock, line);
+        if (!span || !containsSamples(pcm.address, span)) {
+            return [];
+        }
+
+        const seconds = (sample: number) => clock.zeroSec + sample * clock.secPerSample;
+        return route.result.turns
+            .filter((turn) => turn.fromSample < span.toSample && turn.toSample > span.fromSample)
+            .map((turn) => ({
+                fromSec: seconds(Math.max(turn.fromSample, span.fromSample)),
+                toSec: seconds(Math.min(turn.toSample, span.toSample)),
+                group: acousticDigest([this.revision, turn.group]),
+            }))
+            .sort((a, b) => a.fromSec - b.fromSec);
     }
 
     input(line: LineSpan, echo: boolean): VoiceSamplingInput | undefined {

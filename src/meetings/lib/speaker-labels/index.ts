@@ -111,7 +111,7 @@ export function mergeLineLabels(
                     label.reason === "named" &&
                     label.person &&
                     (!guarded || !label.reviewOnly) &&
-                    (label.voiceGroup === undefined || !namedElsewhere)
+                    ((label.voiceGroup === undefined && !label.turns) || !namedElsewhere)
             );
             if (
                 matched &&

@@ -1,10 +1,12 @@
 import { IntervalIndex } from "@genesiscz/utils/array";
+import { logger } from "@genesiscz/utils/logger";
 import { DEFAULT_APPLY_ABOVE, type MeetingsConfig } from "@genesiscz/utils/meetings/config";
-import { printOffsetMs, toJoinedSec } from "@genesiscz/utils/meetings/record";
+import { printOffsetMs, toJoinedSec, VOICE_JOIN } from "@genesiscz/utils/meetings/record";
 import type { ChannelEmbedding, LineEmbedding } from "@genesiscz/utils/meetings/voice";
 import type { SampleSource } from "@genesiscz/utils/meetings/voice-library";
 import type { VoicePrint, VoiceStore } from "@genesiscz/utils/meetings/voice-store";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { addVector, dot, unit } from "./engine/embedding/vectors";
 
 export { addVector, dot, meanVoice, unit } from "./engine/embedding/vectors";
@@ -20,8 +22,10 @@ import {
     nameGroups,
     poolVoice,
 } from "./engine/identity/GroupNaming";
+import type { HeardTurn } from "./engine/input/RecordingObservations";
 import type { Seat, TrackKind } from "./sound";
 import type { LabelContext, LineLabel } from "./speaker-labels/types";
+import { marksSentences, segmentLine, type TurnName, type TurnRefusal } from "./voice-turns";
 
 type VoiceSettings = MeetingsConfig["global"]["speakerLabels"]["voice"];
 export type VoiceGate = VoiceSettings["gate"];
@@ -42,6 +46,18 @@ type ReadyVoice = Extract<ChannelEmbedding, { quality: "ready" }>;
 export interface VoiceGroups {
     readonly voices: ReadonlyMap<string, GroupVoiceInput>;
     readonly lines: ReadonlyMap<number, string>;
+    /** The grouping's turns of each line heard as several voices, by line index. */
+    readonly turns?: ReadonlyMap<number, readonly HeardTurn[]>;
+}
+
+/** A line the grouping heard as several voices: its turns, and the words a segment starts at. */
+export interface TurnLine {
+    index: number;
+    seat: Seat;
+    eligible?: string[];
+    turns: readonly HeardTurn[];
+    text: string;
+    words?: TranscriptEntry["words"];
 }
 
 /** A voice group's own vector from the grouping (`global`), with the model it was encoded in. It names nobody. */
@@ -88,6 +104,8 @@ interface NamingInputs {
      * person speaking (`speakerLabels.voice.skipUnsampledNeverSpeaking`). They are no possible speaker of a line.
      */
     neverShownSpeaking?: readonly string[];
+    /** `group` naming: the lines heard as several voices, cut at their turns when every turn's group has a name. */
+    turnLines?: readonly TurnLine[];
 }
 
 interface WindowPrint {
@@ -353,7 +371,7 @@ function ownWindow(input: {
  * the person its answered lines name, or the answered person its voice is closest to (`nameGroupsByAnswers`). Such a
  * name is always a guess, and it wins over a name from prints that disagrees.
  */
-function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
+function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel>; groups: Map<string, TurnName> } {
     const prints = options.guess ? { ...options, store: options.guess.store, sources: options.guess.sources } : options;
     const people: string[] = [];
     const stays = options.attended.map((stay) => {
@@ -422,6 +440,7 @@ function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
     }
 
     const labels = new Map<number, LineLabel>();
+    const groupNames = new Map<string, TurnName>();
     for (const { sample, groups, anchors } of channels.values()) {
         const members = [...groups.values()].flat();
         const present = stays.filter(
@@ -483,6 +502,12 @@ function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
             return { ...wide, outcome: "guess", basis: wide.basis ?? "any-seat" };
         });
         const byGroup = new Map(names.map((name) => [name.group, name]));
+        for (const name of names) {
+            // A name by elimination is a guess only where its exclusion setting allows one; a turn takes no such name.
+            if (name.person && name.outcome !== "unknown" && name.basis !== "elimination") {
+                groupNames.set(name.group, { person: name.person, confidence: name.confidence, band: groupBand(name) });
+            }
+        }
         const linesOf = (answered: boolean) =>
             [...groups].flatMap(([group, own]) =>
                 (byGroup.get(group)?.basis === "answered") === answered
@@ -544,6 +569,59 @@ function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
             );
         }
     }
+    return { lines: labels, groups: groupNames };
+}
+
+/**
+ * The lines heard as several voices whose every turn has a named group: one guess per line, cut where the voices
+ * change (`segmentLine`). The label names the line's voices joined (`VOICE_JOIN`) and carries the segments; it is
+ * review-only, so it shows with its percentage and is never applied.
+ */
+function nameVoiceTurns(
+    lines: readonly TurnLine[],
+    names: ReadonlyMap<string, TurnName>,
+    meeting: string | undefined
+): Map<number, LineLabel> {
+    const labels = new Map<number, LineLabel>();
+    const refused: Partial<Record<TurnRefusal, number[]>> = {};
+    const punctuated = marksSentences(lines.map((line) => line.text));
+    for (const line of lines) {
+        const segmented = segmentLine({
+            turns: line.turns,
+            names,
+            text: line.text,
+            words: line.words,
+            eligible: line.eligible,
+            punctuated,
+        });
+        if ("refused" in segmented) {
+            refused[segmented.refused] = [...(refused[segmented.refused] ?? []), line.index];
+            continue;
+        }
+
+        const voices = segmented.segments
+            .map((segment) => segment.person)
+            .filter((person, index, all) => all.findIndex((other) => sameName(other, person)) === index);
+        labels.set(line.index, {
+            labeler: "voice",
+            index: line.index,
+            seat: line.seat,
+            person: voices.join(VOICE_JOIN),
+            score: segmented.score,
+            band: segmented.band,
+            reason: "named",
+            reviewOnly: true,
+            turns: { segments: segmented.segments, placement: segmented.placement },
+        });
+    }
+
+    if (lines.length) {
+        logger.debug(
+            { meeting, lines: lines.length, punctuated, cut: labels.size, refused },
+            "voice turns: lines cut at their turns"
+        );
+    }
+
     return labels;
 }
 
@@ -645,13 +723,23 @@ export function nameByVoice(options: NamingInputs): LineLabel[] {
     // and from the source's labels that answers confirm; a name the per-line pass gives stays.
     const grouped = nameByVoiceGroup(options);
     const labelled = nameBySourceLabel(options);
-    return alone.map((label) => {
-        const group = joinGuesses(grouped.get(label.index), labelled.get(label.index));
-        if (!group?.person || namesByItself(label)) {
+    // A line heard as several voices has no group of its own; its turns' groups name its pieces.
+    const turned = nameVoiceTurns(options.turnLines ?? [], grouped.groups, options.meeting);
+    const named = alone.map((label) => {
+        const group = joinGuesses(grouped.lines.get(label.index), labelled.get(label.index));
+        const turns = turned.get(label.index);
+        turned.delete(label.index);
+        if (namesByItself(label)) {
             return label;
         }
-        return { ...group, reviewOnly: true };
+
+        if (turns) {
+            return turns;
+        }
+
+        return group?.person ? { ...group, reviewOnly: true } : label;
     });
+    return [...named, ...turned.values()].sort((a, b) => a.index - b.index);
 }
 
 function nameLinesByVoice(options: NamingInputs): LineLabel[] {

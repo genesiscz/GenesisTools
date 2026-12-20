@@ -32,6 +32,14 @@ export interface LineLabel {
     voiceGroup?: string;
     /** Group naming: the name comes from lines of this meeting that a person named, not from saved samples. */
     groupBasis?: "answered";
+    /**
+     * Group naming of a line heard as several voices: the person of each piece, from the word it starts at, named by
+     * the voice group of its turn. `person` joins the voices (`VOICE_JOIN`); the line is a guess, never applied.
+     */
+    turns?: {
+        segments: Array<{ fromWord: number; person: string; score: number }>;
+        placement: "words" | "share";
+    };
     reviewOnly?: boolean;
     /** Distance below the voice match threshold for the closest enrolled seat-mate. */
     margin?: number;

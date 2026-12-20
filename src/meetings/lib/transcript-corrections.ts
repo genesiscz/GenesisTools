@@ -671,6 +671,42 @@ export function correctTranscript(options: {
                     : {}),
                 ...(band ? { band, guess: band === "guess" } : proposal ? { guess: false } : {}),
             };
+            // A line cut at its voice turns shows each piece as a guess of its own voice, with that voice's percentage.
+            if (
+                band === "guess" &&
+                !assigned &&
+                proposal?.status === "suggested" &&
+                proposal.segments?.length &&
+                proposal.evidence?.voiceTurns !== undefined &&
+                atSec === proposal.fromSec
+            ) {
+                const scores = turnScores(proposal.evidence.voiceTurns);
+                const shown = new Map<string, { name: string; score: number | undefined }>();
+                const pieces = splitEntry(
+                    line,
+                    proposal.segments.map((segment, index) => {
+                        const name = nameOf(segment.speaker);
+                        const score = scores[index] ?? confidence;
+                        const speaker = guessMarker(name, score);
+                        shown.set(speaker, { name, score });
+                        return { fromWord: segment.fromWord, speaker };
+                    })
+                );
+                return pieces.map((piece): TranscriptEntry => {
+                    const { name, score } = shown.get(piece.speaker)!;
+                    const guessed: TranscriptEntry = {
+                        ...piece,
+                        suggestedSpeaker: name,
+                        ...(score === undefined ? {} : { confidence: score }),
+                        band: "guess",
+                        guess: true,
+                        speakerReviewOnly: true,
+                    };
+                    guessedAs.set(guessed, name);
+                    return guessed;
+                });
+            }
+
             const hint = sourceIndex === undefined ? undefined : repeated?.get(sourceIndex);
             if (
                 hint &&
@@ -765,6 +801,15 @@ export function correctTranscript(options: {
         guesses: ranked(counts.guesses),
         unattributed: ranked(counts.unattributed),
     };
+}
+
+/** The percentage of each piece of a line cut at its voice turns (`evidence.voiceTurns.scores`), in order. */
+function turnScores(value: unknown): number[] {
+    if (typeof value !== "object" || value === null || !("scores" in value) || !Array.isArray(value.scores)) {
+        return [];
+    }
+
+    return value.scores.filter((score): score is number => typeof score === "number");
 }
 
 /**
