@@ -448,6 +448,20 @@ describe("callers read line eligibility when it is given", () => {
         });
     });
 
+    test("a line several people speak offers each of its voices, never their joined name", () => {
+        const joined = "Bob Example + Carol Example";
+        const plain = speakers();
+        const both = new LineSpeakers({
+            record: record([{ ...range, speaker: joined, voices: ["Bob Example", "Carol Example"] }]),
+            meeting,
+            lines: [callLine()],
+            presence: [{ name: "Bob Example", fromSec: 0, toSec: 200 }],
+            people: [joined],
+        });
+        expect(both.choices([0])).toEqual(plain.choices([0]));
+        expect(both.eligibility.get(0)).toEqual(plain.eligibility.get(0));
+    });
+
     test("a grouped review question offers the eligible person the presence window rules out", () => {
         const item = record([{ ...range, evidence: { reviewOnly: true, endSec: 126 } }]).items[0]!;
         const fallback = { listenBelow: 0.6, transcript, points: [], presence };

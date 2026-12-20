@@ -5,7 +5,7 @@ import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import { participantNamer } from "@genesiscz/utils/meetings/participant-names";
 import { type RoomDevice, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, type MeetingRecord, speakerVoices } from "@genesiscz/utils/meetings/record";
 
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { seatSpan, wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
@@ -99,7 +99,11 @@ export class LineSpeakers {
                         ...(line.liveName ? [line.liveName] : []),
                         ...(line.voice?.person ? [line.voice.person] : []),
                     ]),
-                ].map(personName)
+                ]
+                    // A range or a label several people speak names them joined (`VOICE_JOIN`): each voice is a
+                    // candidate, the joined value is not.
+                    .flatMap(speakerVoices)
+                    .map(personName)
             ),
         ];
         const shown = options.merges?.length
