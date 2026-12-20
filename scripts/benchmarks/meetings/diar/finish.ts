@@ -598,6 +598,11 @@ function truthOf(truth: TruthLedger, meeting: string): Map<number, string> {
     return lines;
 }
 
+/** The name inside a guess mark (`[Name: 60 %]`, `[Name]`), so a merged person's old name folds like a plain one. */
+function guessedName(shown: string): string {
+    return /^\[(.+?)(?:: \d+ %)?\]$/.exec(shown)?.[1] ?? shown;
+}
+
 function scoreMeeting(input: {
     lines: readonly LineResult[];
     truth: Map<number, string>;
@@ -616,7 +621,7 @@ function scoreMeeting(input: {
             continue;
         }
 
-        const right = sameName(canonical(shown), canonical(person));
+        const right = sameName(canonical(guessedName(shown)), canonical(person));
         if (line.disposition === "guess") {
             tally.none += 1;
             tally[right ? "guessRight" : "guessWrong"] += 1;
