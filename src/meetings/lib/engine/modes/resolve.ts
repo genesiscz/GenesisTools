@@ -1,6 +1,7 @@
 import { logger } from "@genesiscz/utils/logger";
 import type { MeetingsConfig, MeetingsConfigStore, MeetingsModeName } from "@genesiscz/utils/meetings/config";
 import { MEETING_UNCHANGED, type MeetingRecord, type MeetingStore } from "@genesiscz/utils/meetings/record";
+import { type ModeChoice, modeChoices } from "./choices";
 
 const { log } = logger.scoped("meetings-mode");
 
@@ -89,7 +90,17 @@ export function describeMode(resolved: ResolvedMode): string {
     }
 }
 
-export interface MeetingModeReport {
+/** What every mode report offers a picker: the modes with their words, and what a level that saves none runs. */
+export interface ModeOffer {
+    readonly choices: readonly ModeChoice[];
+    readonly defaults: typeof MODE_DEFAULTS;
+}
+
+function modeOffer(): ModeOffer {
+    return { choices: modeChoices(), defaults: MODE_DEFAULTS };
+}
+
+export interface MeetingModeReport extends ModeOffer {
     readonly meeting: string;
     readonly project?: string;
     /** What is saved on each level; absent when nothing is. */
@@ -109,6 +120,7 @@ export function meetingModeReport(record: MeetingRecord, config: Pick<MeetingsCo
         ...(record.project ? { project: record.project } : {}),
         saved: { ...(record.mode ? { meeting: record.mode } : {}), ...(projectMode ? { project: projectMode } : {}) },
         commands,
+        ...modeOffer(),
     };
 }
 
@@ -154,7 +166,7 @@ export async function meetingMode(options: {
     return meetingModeReport(saved, await options.config.read());
 }
 
-export interface ProjectModeReport {
+export interface ProjectModeReport extends ModeOffer {
     readonly project: string;
     readonly mode?: MeetingsModeName;
     /** What each command runs on a meeting of this project that saves no mode of its own. */
@@ -190,5 +202,6 @@ export async function projectMode(options: {
         project,
         ...(saved ? { mode: saved } : {}),
         commands: { suggest: saved ?? MODE_DEFAULTS.suggest, finish: saved ?? MODE_DEFAULTS.finish },
+        ...modeOffer(),
     };
 }

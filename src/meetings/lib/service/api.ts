@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { callerRecordSchema } from "@genesiscz/utils/agent/identity/caller-record";
 import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { genesisToolsSourceRoot as meetingsSourceRoot } from "@genesiscz/utils/genesis-tools/service/clients";
-import { TONE_PRESET_NAMES, toneSoundSettingSchema } from "@genesiscz/utils/meetings/config";
+import { meetingsModeSchema, TONE_PRESET_NAMES, toneSoundSettingSchema } from "@genesiscz/utils/meetings/config";
 import { MEETINGS_CONFLICT_CODES, MEETINGS_STATE_CODES } from "@genesiscz/utils/meetings/conflict";
 import { echoMetricSchema } from "@genesiscz/utils/meetings/echo";
 import { pairedBySchema, roomDeviceOfferSchema, roomDeviceSchema } from "@genesiscz/utils/meetings/people";
@@ -34,6 +34,7 @@ import type { SpeakerHint, SpeakerLeave } from "@genesiscz/utils/transcribe/spea
 import { z } from "zod";
 import { commentListenerSchema, meetingCommentSchema } from "../comment-schema";
 import { decisionActionSchema, journalEntrySchema, skipSchema } from "../decision-actions";
+import { meetingModeReportSchema, projectModeReportSchema } from "../engine/modes/report-schema";
 import { finishParamsSchema, finishResultSchema } from "../finish";
 import {
     configEditSchema,
@@ -87,6 +88,9 @@ export type MeetingsRole = (typeof MEETINGS_ROLES)[number];
 
 /** A meeting as a command names it: an id, a unique prefix, `last`, or `wisprflow:<id>`. */
 const meetingRef = z.string().min(1);
+
+/** Read, save or clear: `mode` saves one, `clear` removes the saved one, neither only reads. */
+const modeChange = { mode: meetingsModeSchema.optional(), clear: z.literal(true).optional() };
 
 export const helloParamsSchema = z.object({
     role: z.enum(MEETINGS_ROLES),
@@ -1351,6 +1355,15 @@ const projectsLabels = defineMethod({
     effect: "reversible",
 });
 
+const projectsMode = defineMethod({
+    name: "projects.mode",
+    params: z.object({ project: projectName, ...modeChange }).strict(),
+    result: projectModeReportSchema,
+    resultName: "{ project, mode?, commands: { suggest, finish }, choices, defaults }",
+    doc: "A project's engine mode, as `projects mode --json` prints it: the saved mode, what each command runs on a meeting of the project that saves none, every mode to pick from (id, title, description) and each command's default. mode saves one; clear removes it. An unknown project is refused.",
+    effect: "reversible",
+});
+
 const projectsUnpair = defineMethod({
     name: "projects.unpair",
     params: z
@@ -1548,6 +1561,16 @@ const meetingSuggest = defineMethod({
     }),
     resultName: "{ added, warnings, deviceOffers? }",
     doc: "Run the normal suggestion rules and return recoverable attendance and word-check warnings to the window.",
+    effect: "reversible",
+});
+
+const meetingMode = defineMethod({
+    name: "meeting.mode",
+    params: z.object({ meeting: meetingRef, ...modeChange }).strict(),
+    result: meetingModeReportSchema,
+    resultName:
+        "{ meeting, project?, saved: { meeting?, project? }, commands: { suggest, finish }, choices, defaults }",
+    doc: "The engine mode of one meeting, as `meetings mode --json` prints it: what the meeting and its project save, the mode suggest and finish run now with where it came from, every mode to pick from (id, title, description) and each command's default. mode saves one on the meeting; clear removes it, so its project's applies again. Nothing runs until the next suggest or finish.",
     effect: "reversible",
 });
 
@@ -2062,6 +2085,7 @@ export const meetingsApi = defineApi({
         meetingVoice,
         meetingSuggest,
         meetingFinish,
+        meetingMode,
         meetingSeatsSuggest,
         meetingThresholdsPreview,
         transcript,
@@ -2117,6 +2141,7 @@ export const meetingsApi = defineApi({
         projectsRemove,
         projectsRestore,
         projectsLabels,
+        projectsMode,
         projectsUnpair,
         projectsPreview,
         projectsSuggestions,

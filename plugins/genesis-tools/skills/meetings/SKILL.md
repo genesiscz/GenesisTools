@@ -36,7 +36,10 @@ same way: the call's `--mode`, else the mode saved on the meeting, else its proj
 (`suggest` legacy, `finish` automatic). Set it once with the project, before working on its meetings:
 `tools meetings projects mode <project> automatic` or `await meetings.projects.mode({ project, mode: "automatic" })`.
 A meeting's own mode wins: `tools meetings mode <meeting> three-pass` or `await meetings.open(id).mode({ mode })`.
-Without a mode both read what is saved and what each command runs; `--clear` (`clear: true`) removes it. `suggest` and
+Without a mode both read what is saved and what each command runs; `--clear` (`clear: true`) removes it. Both answers
+(and `--json`) also list every mode as `choices` (`id`, `title`, a one-sentence `description`) and each command's
+`defaults`; read the descriptions there instead of guessing what a mode does. The Meetings window has the same pickers:
+"Engine mode" on a project's summary and "Mode for this meeting" in the Context tab. `suggest` and
 `finish` print the mode they ran and where it came from. `finish` refuses a saved `legacy` or `guarded` mode with the
 command that changes it, because those modes publish only through `meetings polish build`.
 

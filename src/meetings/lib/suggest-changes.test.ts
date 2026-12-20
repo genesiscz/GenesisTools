@@ -1070,11 +1070,17 @@ test("a project's saved mode reaches suggest without a flag, and the meeting's o
     await expect(projectMode({ config, project: "mode-nosuch", mode: "automatic" })).rejects.toThrow(
         "No project mode-nosuch."
     );
-    expect(await projectMode({ config, project: "mode-work", mode: "automatic" })).toEqual({
+    const { MEETINGS_MODES } = await import("@genesiscz/utils/meetings/config");
+    const saved = await projectMode({ config, project: "mode-work", mode: "automatic" });
+    expect(saved).toMatchObject({
         project: "mode-work",
         mode: "automatic",
         commands: { suggest: "automatic", finish: "automatic" },
+        defaults: { suggest: "legacy", finish: "automatic" },
     });
+    // Every saved name is a choice with words, in the saved order, so a picker needs no list of its own.
+    expect(saved.choices.map((choice) => choice.id)).toEqual([...MEETINGS_MODES]);
+    expect(saved.choices.every((choice) => choice.title.length > 0 && choice.description.length > 0)).toBe(true);
     const record = await store.update(made.id, { command: "set", change: "project mode-work" }, (current) => {
         current.project = "mode-work";
     });
@@ -1086,6 +1092,7 @@ test("a project's saved mode reaches suggest without a flag, and the meeting's o
     const legacy = await meetingMode({ store, config, record, mode: "legacy" });
     expect(legacy.commands.suggest).toMatchObject({ mode: "legacy", from: "meeting" });
     expect(legacy.saved).toEqual({ meeting: "legacy", project: "automatic" });
+    expect(legacy.choices).toEqual(saved.choices);
     expect(recording(await previewSuggestions({ ...options, record: store.read(record.id)! }))).toBe(false);
     const cleared = await meetingMode({ store, config, record: store.read(record.id)!, clear: true });
     expect(cleared.commands.finish).toMatchObject({ mode: "automatic", from: "project", project: "mode-work" });

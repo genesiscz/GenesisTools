@@ -81,6 +81,7 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as ocr from "@genesiscz/utils/macos/ocr";
+import { MEETINGS_MODES } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
@@ -3346,10 +3347,15 @@ describe("live recording settings from the movies and meetings toolsets", () => 
             "No project repl-mode-nosuch. The known ones:"
         );
         await meetings.projects.labels({ project: "repl-mode", add: ["Kickoff"] });
-        expect(await meetings.projects.mode({ project: "repl-mode" })).toEqual({
+        const read = await meetings.projects.mode({ project: "repl-mode" });
+        expect(read).toMatchObject({
             project: "repl-mode",
             commands: { suggest: "legacy", finish: "automatic" },
+            defaults: { suggest: "legacy", finish: "automatic" },
         });
+        expect(read.mode).toBeUndefined();
+        // The same choices the window's picker lists: every saved name with its title and sentence.
+        expect(read.choices.map((choice) => choice.id)).toEqual([...MEETINGS_MODES]);
         expect(await meetings.projects.mode({ project: "repl-mode", mode: "automatic" })).toMatchObject({
             mode: "automatic",
         });
@@ -3369,10 +3375,9 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         });
         expect(store.read(record.id)?.history.at(-1)).toMatchObject({ command: "mode", change: "mode three-pass" });
         expect((await meeting.mode({ clear: true })).saved).toEqual({ project: "automatic" });
-        expect(await meetings.projects.mode({ project: "repl-mode", clear: true })).toEqual({
-            project: "repl-mode",
-            commands: { suggest: "legacy", finish: "automatic" },
-        });
+        const cleared = await meetings.projects.mode({ project: "repl-mode", clear: true });
+        expect(cleared).toMatchObject({ project: "repl-mode", commands: { suggest: "legacy", finish: "automatic" } });
+        expect(cleared.mode).toBeUndefined();
 
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.projects.mode")).toContain("meetings projects mode");

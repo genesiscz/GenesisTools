@@ -368,6 +368,12 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 ...(result.deviceOffers ? { deviceOffers: result.deviceOffers } : {}),
             };
         },
+        "meeting.mode": async ({ meeting, ...change }) => {
+            const store = storeOf();
+            const record = recordOf(store, meeting);
+            const { meetingMode } = await import("../engine/modes/resolve");
+            return meetingMode({ store, config: deps.configStore?.() ?? new MeetingsConfigStore(), record, ...change });
+        },
         "meeting.finish": async (params, context) => {
             const { finishMeeting } = await import("../finish");
             return finishMeeting(params, {
@@ -794,6 +800,10 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         "projects.remove": async (params) => (await library()).removeKnownProject(params, storeOf(), deps),
         "projects.restore": async (params) => (await library()).restoreRemovedProject(params, storeOf(), deps),
         "projects.labels": async (params) => (await library()).changeProjectLabels(params, deps),
+        "projects.mode": async (params) => {
+            const { projectMode } = await import("../engine/modes/resolve");
+            return projectMode({ config: deps.configStore?.() ?? new MeetingsConfigStore(), ...params });
+        },
         "projects.unpair": async (params) => (await library()).unpairProjects(params, deps),
         "projects.preview": async (params) => (await library()).previewProjects(params, storeOf(), deps),
         "projects.suggestions": async () => (await library()).suggestProjectValues(storeOf(), deps),

@@ -3,7 +3,6 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { logger } from "@genesiscz/utils/logger";
 import {
-    MEETINGS_MODES,
     type MeetingsConfigStore,
     matchProjects,
     meetingsModeSchema,
@@ -11,6 +10,7 @@ import {
     projectNameSchema,
 } from "@genesiscz/utils/meetings/config";
 import * as p from "@genesiscz/utils/prompts/p";
+import { modeChoices } from "./engine/modes/choices";
 import { MODE_DEFAULTS } from "./engine/modes/resolve";
 
 const { log } = logger.scoped("meetings-project");
@@ -157,7 +157,7 @@ async function askProjectMode(config: MeetingsConfigStore, project: string): Pro
                 label: "Each command's default",
                 hint: `suggest ${MODE_DEFAULTS.suggest}, finish ${MODE_DEFAULTS.finish}`,
             },
-            ...MEETINGS_MODES.map((mode) => ({ value: mode, label: mode })),
+            ...modeChoices().map((choice) => ({ value: choice.id, label: choice.id, hint: choice.description })),
         ],
     });
 

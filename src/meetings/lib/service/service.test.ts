@@ -4107,6 +4107,16 @@ async function captureExamples(): Promise<Example[]> {
     );
     await ask(
         window,
+        "projects.mode",
+        { project: "Atlas", mode: "automatic" },
+        "The project's picker: a save answers the saved mode, the modes to pick from and each command's default."
+    );
+    await ask(window, "meeting.mode", { meeting: REVIEW.id }, "A meeting that saves no mode runs its project's.");
+    await ask(window, "meeting.mode", { meeting: REVIEW.id, mode: "three-pass" }, "Saved on the meeting, it wins.");
+    await ask(window, "meeting.mode", { meeting: REVIEW.id, clear: true }, "Same as project again.");
+    await ask(window, "projects.mode", { project: "Atlas", clear: true }, "Each command runs its default again.");
+    await ask(
+        window,
         "config.edit",
         {
             edits: [

@@ -484,9 +484,10 @@ export const meetingModeMethod = defineMethod({
     name: "mode",
     params: z.object({ mode: meetingsModeSchema.optional(), clear: z.literal(true).optional() }).strict(),
     result: z.unknown(),
-    resultName: "{ meeting, project?, saved: { meeting?, project? }, commands: { suggest, finish } }",
+    resultName:
+        "{ meeting, project?, saved: { meeting?, project? }, commands: { suggest, finish }, choices, defaults }",
     effect: "reversible",
-    doc: `The engine mode of this meeting. With no argument it only reads: what is saved on the meeting and on its project, and the mode suggest and finish run now, each with from (flag, meeting, project or default). mode saves one on the meeting (it wins over the project's); clear removes it. CLI twin: ${toolCommand("meetings mode")} <meeting> [${MEETINGS_MODES.join("|")}] [--clear].`,
+    doc: `The engine mode of this meeting. With no argument it only reads: what is saved on the meeting and on its project, and the mode suggest and finish run now, each with from (flag, meeting, project or default), every mode to pick from as choices (id, title, description) and each command's defaults. mode saves one on the meeting (it wins over the project's); clear removes it. CLI twin: ${toolCommand("meetings mode")} <meeting> [${MEETINGS_MODES.join("|")}] [--clear].`,
 });
 export const projectsMode = defineMethod({
     name: "projects.mode",
@@ -494,9 +495,9 @@ export const projectsMode = defineMethod({
         .object({ project: z.string().min(1), mode: meetingsModeSchema.optional(), clear: z.literal(true).optional() })
         .strict(),
     result: z.unknown(),
-    resultName: "{ project, mode?, commands: { suggest, finish } }",
+    resultName: "{ project, mode?, commands: { suggest, finish }, choices, defaults }",
     effect: "reversible",
-    doc: `A project's engine mode: every step (suggest, finish, the voice refresh, enrolment) of its meetings runs it unless the meeting saves its own. With only project it reads; mode saves; clear removes it, so each command runs its default again (suggest legacy, finish automatic). An unknown project is refused. CLI twin: ${toolCommand("meetings projects mode")} <project> [${MEETINGS_MODES.join("|")}] [--clear].`,
+    doc: `A project's engine mode: every step (suggest, finish, the voice refresh, enrolment) of its meetings runs it unless the meeting saves its own. With only project it reads; mode saves; clear removes it, so each command runs its default again (suggest legacy, finish automatic). The answer lists every mode as choices (id, title, description) and the defaults. An unknown project is refused. CLI twin: ${toolCommand("meetings projects mode")} <project> [${MEETINGS_MODES.join("|")}] [--clear].`,
 });
 
 export const person = z.object({ name: z.string().min(1), email: z.string().min(1).optional() });

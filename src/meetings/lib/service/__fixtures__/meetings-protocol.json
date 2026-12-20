@@ -33,6 +33,7 @@
             "meeting.voice",
             "meeting.suggest",
             "meeting.finish",
+            "meeting.mode",
             "meeting.seats.suggest",
             "meeting.thresholds.preview",
             "meeting.transcript",
@@ -88,6 +89,7 @@
             "projects.remove",
             "projects.restore",
             "projects.labels",
+            "projects.mode",
             "projects.unpair",
             "projects.preview",
             "projects.suggestions",
@@ -127,7 +129,7 @@
             "people.changed",
             "voices.job"
           ],
-          "version": "2826a66ad078"
+          "version": "ee0564c194f4"
         }
       }
     },
@@ -1431,6 +1433,7 @@
             "meeting.voice",
             "meeting.suggest",
             "meeting.finish",
+            "meeting.mode",
             "meeting.seats.suggest",
             "meeting.thresholds.preview",
             "meeting.transcript",
@@ -1486,6 +1489,7 @@
             "projects.remove",
             "projects.restore",
             "projects.labels",
+            "projects.mode",
             "projects.unpair",
             "projects.preview",
             "projects.suggestions",
@@ -1525,7 +1529,7 @@
             "people.changed",
             "voices.job"
           ],
-          "version": "2826a66ad078"
+          "version": "ee0564c194f4"
         }
       }
     },
@@ -5373,12 +5377,310 @@
       }
     },
     {
+      "method": "projects.mode",
+      "direction": "client→service",
+      "note": "The project's picker: a save answers the saved mode, the modes to pick from and each command's default.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 93,
+        "method": "projects.mode",
+        "params": {
+          "project": "Atlas",
+          "mode": "automatic"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 93,
+        "result": {
+          "project": "Atlas",
+          "mode": "automatic",
+          "commands": {
+            "suggest": "automatic",
+            "finish": "automatic"
+          },
+          "choices": [
+            {
+              "id": "legacy",
+              "title": "Legacy",
+              "description": "The rules from before the engine: the recorder's own speaker turns and whole-line voice samples. Finish refuses it; its notes come from polish build."
+            },
+            {
+              "id": "guarded",
+              "title": "Guarded",
+              "description": "Like Legacy, but speaker naming asks instead of guessing when a voice match is weak. Finish refuses it too."
+            },
+            {
+              "id": "automatic",
+              "title": "Automatic",
+              "description": "Decodes the recording again: speaker turns per channel, voices matched as groups, screen text read, and the notes drawn from the transcript."
+            },
+            {
+              "id": "three-pass",
+              "title": "Three-pass",
+              "description": "Like Automatic, but finish first hands a blind review packet to an agent and takes its observations before it writes the notes."
+            }
+          ],
+          "defaults": {
+            "suggest": "legacy",
+            "finish": "automatic"
+          }
+        }
+      }
+    },
+    {
+      "method": "meeting.mode",
+      "direction": "client→service",
+      "note": "A meeting that saves no mode runs its project's.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 94,
+        "method": "meeting.mode",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 94,
+        "result": {
+          "meeting": "2026-11-03-1000-design-review",
+          "project": "Atlas",
+          "saved": {
+            "project": "automatic"
+          },
+          "commands": {
+            "suggest": {
+              "command": "suggest",
+              "project": "Atlas",
+              "mode": "automatic",
+              "from": "project"
+            },
+            "finish": {
+              "command": "finish",
+              "project": "Atlas",
+              "mode": "automatic",
+              "from": "project"
+            }
+          },
+          "choices": [
+            {
+              "id": "legacy",
+              "title": "Legacy",
+              "description": "The rules from before the engine: the recorder's own speaker turns and whole-line voice samples. Finish refuses it; its notes come from polish build."
+            },
+            {
+              "id": "guarded",
+              "title": "Guarded",
+              "description": "Like Legacy, but speaker naming asks instead of guessing when a voice match is weak. Finish refuses it too."
+            },
+            {
+              "id": "automatic",
+              "title": "Automatic",
+              "description": "Decodes the recording again: speaker turns per channel, voices matched as groups, screen text read, and the notes drawn from the transcript."
+            },
+            {
+              "id": "three-pass",
+              "title": "Three-pass",
+              "description": "Like Automatic, but finish first hands a blind review packet to an agent and takes its observations before it writes the notes."
+            }
+          ],
+          "defaults": {
+            "suggest": "legacy",
+            "finish": "automatic"
+          }
+        }
+      }
+    },
+    {
+      "method": "meeting.mode",
+      "direction": "client→service",
+      "note": "Saved on the meeting, it wins.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 95,
+        "method": "meeting.mode",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review",
+          "mode": "three-pass"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 95,
+        "result": {
+          "meeting": "2026-11-03-1000-design-review",
+          "project": "Atlas",
+          "saved": {
+            "meeting": "three-pass",
+            "project": "automatic"
+          },
+          "commands": {
+            "suggest": {
+              "command": "suggest",
+              "project": "Atlas",
+              "mode": "three-pass",
+              "from": "meeting"
+            },
+            "finish": {
+              "command": "finish",
+              "project": "Atlas",
+              "mode": "three-pass",
+              "from": "meeting"
+            }
+          },
+          "choices": [
+            {
+              "id": "legacy",
+              "title": "Legacy",
+              "description": "The rules from before the engine: the recorder's own speaker turns and whole-line voice samples. Finish refuses it; its notes come from polish build."
+            },
+            {
+              "id": "guarded",
+              "title": "Guarded",
+              "description": "Like Legacy, but speaker naming asks instead of guessing when a voice match is weak. Finish refuses it too."
+            },
+            {
+              "id": "automatic",
+              "title": "Automatic",
+              "description": "Decodes the recording again: speaker turns per channel, voices matched as groups, screen text read, and the notes drawn from the transcript."
+            },
+            {
+              "id": "three-pass",
+              "title": "Three-pass",
+              "description": "Like Automatic, but finish first hands a blind review packet to an agent and takes its observations before it writes the notes."
+            }
+          ],
+          "defaults": {
+            "suggest": "legacy",
+            "finish": "automatic"
+          }
+        }
+      }
+    },
+    {
+      "method": "meeting.mode",
+      "direction": "client→service",
+      "note": "Same as project again.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 96,
+        "method": "meeting.mode",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review",
+          "clear": true
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 96,
+        "result": {
+          "meeting": "2026-11-03-1000-design-review",
+          "project": "Atlas",
+          "saved": {
+            "project": "automatic"
+          },
+          "commands": {
+            "suggest": {
+              "command": "suggest",
+              "project": "Atlas",
+              "mode": "automatic",
+              "from": "project"
+            },
+            "finish": {
+              "command": "finish",
+              "project": "Atlas",
+              "mode": "automatic",
+              "from": "project"
+            }
+          },
+          "choices": [
+            {
+              "id": "legacy",
+              "title": "Legacy",
+              "description": "The rules from before the engine: the recorder's own speaker turns and whole-line voice samples. Finish refuses it; its notes come from polish build."
+            },
+            {
+              "id": "guarded",
+              "title": "Guarded",
+              "description": "Like Legacy, but speaker naming asks instead of guessing when a voice match is weak. Finish refuses it too."
+            },
+            {
+              "id": "automatic",
+              "title": "Automatic",
+              "description": "Decodes the recording again: speaker turns per channel, voices matched as groups, screen text read, and the notes drawn from the transcript."
+            },
+            {
+              "id": "three-pass",
+              "title": "Three-pass",
+              "description": "Like Automatic, but finish first hands a blind review packet to an agent and takes its observations before it writes the notes."
+            }
+          ],
+          "defaults": {
+            "suggest": "legacy",
+            "finish": "automatic"
+          }
+        }
+      }
+    },
+    {
+      "method": "projects.mode",
+      "direction": "client→service",
+      "note": "Each command runs its default again.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 97,
+        "method": "projects.mode",
+        "params": {
+          "project": "Atlas",
+          "clear": true
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 97,
+        "result": {
+          "project": "Atlas",
+          "commands": {
+            "suggest": "legacy",
+            "finish": "automatic"
+          },
+          "choices": [
+            {
+              "id": "legacy",
+              "title": "Legacy",
+              "description": "The rules from before the engine: the recorder's own speaker turns and whole-line voice samples. Finish refuses it; its notes come from polish build."
+            },
+            {
+              "id": "guarded",
+              "title": "Guarded",
+              "description": "Like Legacy, but speaker naming asks instead of guessing when a voice match is weak. Finish refuses it too."
+            },
+            {
+              "id": "automatic",
+              "title": "Automatic",
+              "description": "Decodes the recording again: speaker turns per channel, voices matched as groups, screen text read, and the notes drawn from the transcript."
+            },
+            {
+              "id": "three-pass",
+              "title": "Three-pass",
+              "description": "Like Automatic, but finish first hands a blind review packet to an agent and takes its observations before it writes the notes."
+            }
+          ],
+          "defaults": {
+            "suggest": "legacy",
+            "finish": "automatic"
+          }
+        }
+      }
+    },
+    {
       "method": "config.edit",
       "direction": "client→service",
       "note": "The page's Save rules: a project's source folders and title words in one write; expect names the value read.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 93,
+        "id": 98,
         "method": "config.edit",
         "params": {
           "edits": [
@@ -5400,7 +5702,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 93,
+        "id": 98,
         "result": [
           {
             "path": [
@@ -5435,7 +5737,7 @@
       "note": "Each recent meeting against the saved rules (now) and the draft being edited.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 94,
+        "id": 99,
         "method": "projects.preview",
         "params": {
           "draft": {
@@ -5450,7 +5752,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 94,
+        "id": 99,
         "result": [
           {
             "id": "2026-11-03-1400-retro",
@@ -5482,7 +5784,7 @@
       "note": "An entry in the project's dictionary.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 95,
+        "id": 100,
         "method": "dictionary.add",
         "params": {
           "entry": {
@@ -5495,7 +5797,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 95,
+        "id": 100,
         "result": {
           "entry": {
             "type": "fix",
@@ -5513,7 +5815,7 @@
       "note": "An Undo's add of an entry made again since: dictionary-exists, and it is left as it is.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 96,
+        "id": 101,
         "method": "dictionary.add",
         "params": {
           "entry": {
@@ -5527,7 +5829,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 96,
+        "id": 101,
         "error": {
           "code": 1100,
           "message": "Atlass is in the project Atlas dictionary already; it was left as it is",
@@ -5547,7 +5849,7 @@
       "note": "The global entries, then the project's, each with its level.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 97,
+        "id": 102,
         "method": "dictionary.show",
         "params": {
           "project": "Atlas"
@@ -5555,7 +5857,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 97,
+        "id": 102,
         "result": {
           "project": "Atlas",
           "abbrExpansion": "every",
@@ -5575,7 +5877,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 98,
+        "id": 103,
         "method": "dictionary.test",
         "params": {
           "phrase": "The Atlass page",
@@ -5584,7 +5886,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 98,
+        "id": 103,
         "result": {
           "phrase": "The Atlass page",
           "text": "The Atlas page",
@@ -5612,7 +5914,7 @@
       "note": "removed: false when it was not there.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 99,
+        "id": 104,
         "method": "dictionary.remove",
         "params": {
           "value": "Atlass",
@@ -5621,7 +5923,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 99,
+        "id": 104,
         "result": {
           "value": "Atlass",
           "level": "project Atlas",
@@ -5635,7 +5937,7 @@
       "note": "The pairings one calendar entry made; left: the person is no longer paired with the project.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 100,
+        "id": 105,
         "method": "projects.unpair",
         "params": {
           "entry": "cal-2041"
@@ -5643,7 +5945,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 100,
+        "id": 105,
         "result": {
           "removed": [
             {
@@ -5662,7 +5964,7 @@
       "note": "One person from one project: nothing when they were not paired.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 101,
+        "id": 106,
         "method": "projects.unpair",
         "params": {
           "project": "Atlas",
@@ -5674,7 +5976,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 101,
+        "id": 106,
         "result": {
           "removed": []
         }
@@ -5686,13 +5988,13 @@
       "note": "The values the rule fields offer: each source's folders, the Calendar app's calendars, words and labels in use.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 102,
+        "id": 107,
         "method": "projects.suggestions",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 102,
+        "id": 107,
         "result": {
           "folders": {
             "wisprflow": {
@@ -5726,7 +6028,7 @@
       "note": "The people of the project's meetings not paired with it yet.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 103,
+        "id": 108,
         "method": "projects.meetingPeople",
         "params": {
           "project": "Atlas"
@@ -5734,7 +6036,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 103,
+        "id": 108,
         "result": [
           {
             "name": "Alex Example",
@@ -5754,7 +6056,7 @@
       "note": "Pair one of them; a person not on a calendar entry is paired by hand, with the meeting in the note.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 104,
+        "id": 109,
         "method": "projects.pairFromMeetings",
         "params": {
           "project": "Atlas",
@@ -5767,7 +6069,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 104,
+        "id": 109,
         "result": {
           "project": "Atlas",
           "paired": [
@@ -5789,7 +6091,7 @@
       "note": "Its settings, pairings and meetings.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 105,
+        "id": 110,
         "method": "projects.rename",
         "params": {
           "from": "Atlas",
@@ -5798,7 +6100,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 105,
+        "id": 110,
         "result": {
           "from": "Atlas",
           "to": "Harbor",
@@ -5814,7 +6116,7 @@
       "note": "Refused while a meeting has it; unassign leaves the meeting without a project.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 106,
+        "id": 111,
         "method": "projects.remove",
         "params": {
           "name": "Harbor"
@@ -5822,7 +6124,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 106,
+        "id": 111,
         "error": {
           "code": 1100,
           "message": "1 meeting has the project Harbor: 2026-11-03-1000-design-review. Rename it instead, or remove it with --unassign to leave them without a project.",
@@ -5842,7 +6144,7 @@
       "note": "The backup keeps the removed settings.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 107,
+        "id": 112,
         "method": "projects.remove",
         "params": {
           "name": "Harbor",
@@ -5851,7 +6153,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 107,
+        "id": 112,
         "result": {
           "name": "Harbor",
           "unassigned": [
@@ -6123,6 +6425,7 @@
             "meeting.voice",
             "meeting.suggest",
             "meeting.finish",
+            "meeting.mode",
             "meeting.seats.suggest",
             "meeting.thresholds.preview",
             "meeting.transcript",
@@ -6178,6 +6481,7 @@
             "projects.remove",
             "projects.restore",
             "projects.labels",
+            "projects.mode",
             "projects.unpair",
             "projects.preview",
             "projects.suggestions",
@@ -6217,7 +6521,7 @@
             "people.changed",
             "voices.job"
           ],
-          "version": "2826a66ad078"
+          "version": "ee0564c194f4"
         }
       }
     },
@@ -6315,7 +6619,7 @@
       "note": "Keep audio outside the temporary clip cache and publish its Context entry.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 108,
+        "id": 113,
         "method": "moment.save",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6329,7 +6633,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 108,
+        "id": 113,
         "result": {
           "entry": {
             "id": "c1",
@@ -6368,7 +6672,7 @@
       "note": "Each line's features per channel; a silent channel has no pitch.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 109,
+        "id": 114,
         "method": "meeting.voice",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -6376,7 +6680,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 109,
+        "id": 114,
         "result": [
           {
             "index": 0,
@@ -6425,7 +6729,7 @@
       "note": "Voices asked: each line also carries its cluster, with a speaker only when a confirmed line anchors it.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 110,
+        "id": 115,
         "method": "meeting.voice",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6434,7 +6738,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 110,
+        "id": 115,
         "result": [
           {
             "index": 0,
@@ -6491,7 +6795,7 @@
       "note": "No calibrated channels: unknown, with the reason and no metric.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 111,
+        "id": 116,
         "method": "acoustic.inspect",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6501,7 +6805,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 111,
+        "id": 116,
         "result": {
           "quality": "unknown",
           "reason": "channel layout is unknown"
@@ -6514,7 +6818,7 @@
       "note": "A sample under 1.5 seconds is an unknown voice, not a refusal.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 112,
+        "id": 117,
         "method": "voice.score",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6525,7 +6829,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 112,
+        "id": 117,
         "result": {
           "model": "unavailable",
           "quality": "unknown",
@@ -6540,7 +6844,7 @@
       "note": "The record with the person and the stay.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 113,
+        "id": 118,
         "method": "meeting.people.edit",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6552,7 +6856,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 113,
+        "id": 118,
         "result": {
           "version": 1,
           "id": "2026-11-03-1000-design-review",
@@ -6707,6 +7011,16 @@
             },
             {
               "at": "2026-11-03T10:00:00.000Z",
+              "command": "mode",
+              "change": "mode three-pass"
+            },
+            {
+              "at": "2026-11-03T10:00:00.000Z",
+              "command": "mode",
+              "change": "mode cleared"
+            },
+            {
+              "at": "2026-11-03T10:00:00.000Z",
               "command": "projects rename",
               "change": "project Atlas → Harbor"
             },
@@ -6735,7 +7049,7 @@
       "note": "The record without the person.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 114,
+        "id": 119,
         "method": "meeting.people.edit",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6745,7 +7059,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 114,
+        "id": 119,
         "result": {
           "version": 1,
           "id": "2026-11-03-1000-design-review",
@@ -6862,6 +7176,16 @@
             },
             {
               "at": "2026-11-03T10:00:00.000Z",
+              "command": "mode",
+              "change": "mode three-pass"
+            },
+            {
+              "at": "2026-11-03T10:00:00.000Z",
+              "command": "mode",
+              "change": "mode cleared"
+            },
+            {
+              "at": "2026-11-03T10:00:00.000Z",
               "command": "projects rename",
               "change": "project Atlas → Harbor"
             },
@@ -6895,7 +7219,7 @@
       "note": "The Undo of the removal: the block, its pairings and the meeting it left without a project come back.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 115,
+        "id": 120,
         "method": "projects.restore",
         "params": {
           "backup": "<home>/backups/meetings/2026-11-03-1000-project-Harbor-19.json"
@@ -6903,7 +7227,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 115,
+        "id": 120,
         "result": {
           "name": "Harbor",
           "meetings": [
@@ -6921,13 +7245,13 @@
       "note": "Every rule's sentence by its id, as a review row words an item's rules.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 116,
+        "id": 121,
         "method": "rules.names",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 116,
+        "id": 121,
         "result": {
           "names": {
             "platform-prehistory": "The name appears before the call first shows that person.",
@@ -6968,7 +7292,7 @@
       "note": "The source meetings near the record's start, nearest first; this one is linked to the record already.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 117,
+        "id": 122,
         "method": "meeting.sources.near",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -6976,7 +7300,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 117,
+        "id": 122,
         "result": {
           "meetings": [
             {
@@ -7001,7 +7325,7 @@
       "note": "A source meeting another record holds: refused, so two records never share one source meeting.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 118,
+        "id": 123,
         "method": "meeting.link",
         "params": {
           "meeting": "2026-11-03-1400-retro",
@@ -7010,7 +7334,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 118,
+        "id": 123,
         "error": {
           "code": 1100,
           "message": "wisprflow:wf-2041 is linked to 2026-11-03-1000-design-review already. Merge the two records instead: tools meetings merge 2026-11-03-1400-retro --into 2026-11-03-1000-design-review",
@@ -7029,7 +7353,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 119,
+        "id": 124,
         "method": "voice.backfill",
         "params": {
           "project": "Unassigned-fixture",
@@ -7038,7 +7362,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 119,
+        "id": 124,
         "result": {
           "dryRun": true,
           "rows": [],
@@ -7052,7 +7376,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 120,
+        "id": 125,
         "method": "meeting.seats.suggest",
         "params": {
           "meeting": "2026-11-03-1400-retro"
@@ -7060,7 +7384,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 120,
+        "id": 125,
         "result": {
           "meeting": "2026-11-03-1400-retro",
           "current": {
@@ -7139,7 +7463,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 121,
+        "id": 126,
         "method": "meeting.thresholds.preview",
         "params": {
           "meeting": "nope",
@@ -7148,7 +7472,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 121,
+        "id": 126,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -7167,7 +7491,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 122,
+        "id": 127,
         "method": "voices.move",
         "params": {
           "id": "vs_missing",
@@ -7178,7 +7502,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 122,
+        "id": 127,
         "result": {
           "status": "stale",
           "reason": "Stale voice sample selection."
@@ -7190,7 +7514,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 123,
+        "id": 128,
         "method": "voices.reject",
         "params": {
           "id": "vs_missing",
@@ -7199,7 +7523,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 123,
+        "id": 128,
         "result": {
           "status": "stale",
           "reason": "Stale voice sample selection."
@@ -7211,7 +7535,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 124,
+        "id": 129,
         "method": "voices.undo",
         "params": {
           "token": "missing"
@@ -7219,7 +7543,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 124,
+        "id": 129,
         "result": {
           "status": "refused",
           "reason": "Unknown voice correction token."
@@ -7232,7 +7556,7 @@
       "note": "dryRun: read only; a library with no repeated line lists none.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 125,
+        "id": 130,
         "method": "voices.dedupe",
         "params": {
           "dryRun": true
@@ -7240,7 +7564,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 125,
+        "id": 130,
         "result": {
           "dryRun": true,
           "rows": [],
@@ -7254,7 +7578,7 @@
       "note": "preview: read only. A target the people list knows becomes a people merge (undo people.unmerge); a new name re-keys the samples (undo voices.undo).",
       "request": {
         "jsonrpc": "2.0",
-        "id": 126,
+        "id": 131,
         "method": "voices.rename",
         "params": {
           "from": {
@@ -7268,7 +7592,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 126,
+        "id": 131,
         "result": {
           "status": "preview",
           "mechanism": "merge",
@@ -7289,7 +7613,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 127,
+        "id": 132,
         "method": "voices.quality",
         "params": {
           "project": "Atlas"
@@ -7297,7 +7621,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 127,
+        "id": 132,
         "result": {
           "learnt": []
         }
@@ -7308,7 +7632,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 129,
+        "id": 134,
         "method": "voices.jobs",
         "params": {
           "project": "Empty-fixture"
@@ -7316,7 +7640,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 129,
+        "id": 134,
         "result": []
       }
     },
@@ -7325,7 +7649,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 130,
+        "id": 135,
         "method": "voices.jobs.cancel",
         "params": {
           "id": "missing"
@@ -7333,7 +7657,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 130,
+        "id": 135,
         "result": null
       }
     },
@@ -7364,7 +7688,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 131,
+        "id": 136,
         "method": "people.devices.decide",
         "params": {
           "action": "map",
@@ -7374,7 +7698,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 131,
+        "id": 136,
         "result": {
           "changed": true,
           "device": {
@@ -7390,13 +7714,13 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 132,
+        "id": 137,
         "method": "people.devices.list",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 132,
+        "id": 137,
         "result": {
           "devices": [
             {
@@ -7413,7 +7737,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 133,
+        "id": 138,
         "method": "meeting.finish",
         "params": {
           "ref": "nope",
@@ -7422,7 +7746,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 133,
+        "id": 138,
         "result": {
           "ref": "nope",
           "intent": "finish-fixture",
@@ -7441,7 +7765,7 @@
       "note": "A presence suggestion has no voice withdrawal.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 134,
+        "id": 139,
         "method": "voices.corrections",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -7449,7 +7773,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 134,
+        "id": 139,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "key": "40b970e6557560de6111c3b0036b6401568a59e4551ff4f876dcb1fbdafa5b37",
@@ -7465,7 +7789,7 @@
       "note": "An expired comparison cannot withdraw another suggestion.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 135,
+        "id": 140,
         "method": "voices.withdraw",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7475,7 +7799,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 135,
+        "id": 140,
         "error": {
           "code": 1100,
           "message": "Stale or unknown correction. Compare this meeting again.",
