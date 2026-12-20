@@ -229,6 +229,8 @@ struct MeetingRecordView: Decodable, Equatable {
     var title: String
     var seats: MeetingSeats? = nil
     var project: String?
+    /// The engine mode saved on this meeting (`meeting.mode`); nil: its project's, else each command's default.
+    var mode: String? = nil
     var labels: [String]
     let start: String
     let end: String?

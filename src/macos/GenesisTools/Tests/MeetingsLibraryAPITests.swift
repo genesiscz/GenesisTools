@@ -220,3 +220,106 @@ final class MeetingsLibraryAPITests: XCTestCase {
         XCTAssertEqual(decoded.edits, [guarded, plain])
     }
 }
+
+/// The engine mode pickers (EngineModePicker): the fixture's `projects.mode` and `meeting.mode` decode, the menu lists
+/// what the answer lists, and a refused save keeps the saved value.
+@MainActor
+final class MeetingsEngineModeTests: XCTestCase {
+    private static let review = "2026-11-03-1000-design-review"
+
+    /// The fixture's replies for one method, with their params, in the order they were captured.
+    private func replies(_ method: String) throws -> [(params: [String: Any], result: [String: Any])] {
+        try LibraryFixture.examples().compactMap { example in
+            guard example["method"] as? String == method,
+                  let result = (example["reply"] as? [String: Any])?["result"] as? [String: Any] else { return nil }
+            return ((example["request"] as? [String: Any])?["params"] as? [String: Any] ?? [:], result)
+        }
+    }
+
+    private func roundTrip<P: Codable>(_ type: P.Type, _ params: [String: Any]) throws {
+        let encoded = try MeetingsService.paramsObject(try MeetingsService.decode(P.self, params))
+        XCTAssertTrue(NSDictionary(dictionary: encoded).isEqual(to: params), "\(encoded) is not \(params)")
+    }
+
+    func testTheFixtureModeExamplesDecodeAndRoundTrip() throws {
+        let projects = try replies(MeetingsAPI.ProjectsMode.name)
+        let meetings = try replies(MeetingsAPI.MeetingMode.name)
+        XCTAssertEqual(projects.count, 2)
+        XCTAssertEqual(meetings.count, 3)
+        for example in projects { try roundTrip(MeetingsAPI.ProjectsMode.Params.self, example.params) }
+        for example in meetings { try roundTrip(MeetingsAPI.MeetingMode.Params.self, example.params) }
+
+        // A1: the project saved as automatic shows automatic; cleared, it shows the default choice.
+        let saved = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self, projects[0].result))
+        XCTAssertEqual(saved.saved, "automatic")
+        XCTAssertFalse(saved.choices.isEmpty)
+        let cleared = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self, projects[1].result))
+        XCTAssertNil(cleared.saved)
+        XCTAssertEqual(cleared.inheritTitle, "Default (suggest Legacy, finish Automatic)")
+
+        // A2: a meeting that saves none in a project that saves automatic reads "Same as project (Automatic)".
+        let inherits = EngineModeState.meeting(try MeetingsService.decode(MeetingsAPI.MeetingMode.Result.self, meetings[0].result))
+        XCTAssertNil(inherits.saved)
+        XCTAssertEqual(inherits.inheritTitle, "Same as project (Automatic)")
+        XCTAssertEqual(inherits.source, "Runs Automatic, saved on project Atlas.")
+        let own = EngineModeState.meeting(try MeetingsService.decode(MeetingsAPI.MeetingMode.Result.self, meetings[1].result))
+        XCTAssertEqual(own.saved, "three-pass")
+        XCTAssertEqual(own.source, "Runs Three-pass, saved on this meeting.")
+        XCTAssertNil(EngineModeState.meeting(try MeetingsService.decode(MeetingsAPI.MeetingMode.Result.self, meetings[2].result)).saved)
+    }
+
+    /// A3: the choices are the service's, so a mode the TypeScript registry adds reaches the menu with no Swift change.
+    func testAModeTheServiceAddsReachesThePickerWithoutASwiftChange() async throws {
+        var result = try XCTUnwrap(try replies(MeetingsAPI.ProjectsMode.name).first?.result)
+        var choices = try XCTUnwrap(result["choices"] as? [[String: Any]])
+        choices.append(["id": "four-pass", "title": "Four-pass", "description": "An invented mode for this test."])
+        result["choices"] = choices
+        let decoded = try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self, result)
+        let model = EngineModeModel { _, _ in .project(decoded) }
+        await model.load(.project("Atlas"))
+        let shown = try XCTUnwrap(model.state.value)
+        XCTAssertEqual(shown.choices.last, MeetingsAPI.ModeChoice(id: "four-pass", title: "Four-pass", description: "An invented mode for this test."))
+        XCTAssertEqual(shown.choices.count, choices.count)
+        XCTAssertEqual(shown.title(of: "four-pass"), "Four-pass")
+    }
+
+    /// A4: a refused save leaves the control on the saved value and says why; the next pick clears the reason.
+    func testARefusedSaveKeepsTheSavedValueAndSaysWhy() async throws {
+        let read = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self,
+                                                                      try XCTUnwrap(try replies(MeetingsAPI.ProjectsMode.name).first?.result)))
+        var asked: [MeetingsAPI.ModeChange] = []
+        var refuse = true
+        let model = EngineModeModel { _, change in
+            asked.append(change)
+            if change != .read, refuse {
+                throw MeetingsCLI.Failure(sentence: "The config is locked by another write.", detail: "config.lock held", code: "failed")
+            }
+            return read
+        }
+        await model.load(.project("Atlas"))
+        XCTAssertEqual(model.shown, "automatic")
+        await model.pick("legacy")
+        XCTAssertEqual(asked, [.read, .save("legacy")])
+        XCTAssertEqual(model.shown, "automatic", "the control goes back to the saved value")
+        XCTAssertFalse(model.isSaving)
+        XCTAssertEqual(model.saveFailure?.sentence, "The config is locked by another write.")
+        XCTAssertEqual(model.saveFailure?.detail, "config.lock held")
+
+        refuse = false
+        await model.pick(nil)
+        XCTAssertEqual(asked.last, .clear, "Default clears the saved mode")
+        XCTAssertNil(model.saveFailure)
+        await model.pick("automatic")
+        XCTAssertEqual(asked.count, 3, "a pick of the value already saved writes nothing")
+    }
+
+    /// A failed read is an error state with the reason, never an empty menu.
+    func testAFailedReadShowsItsReason() async throws {
+        let model = EngineModeModel { _, _ in
+            throw MeetingsCLI.Failure(sentence: "No meeting matches nope.", detail: "meeting-not-found", code: "meeting-not-found")
+        }
+        await model.load(.meeting("nope"))
+        XCTAssertNil(model.state.value)
+        XCTAssertEqual(model.state.failure?.sentence, "No meeting matches nope.")
+    }
+}
