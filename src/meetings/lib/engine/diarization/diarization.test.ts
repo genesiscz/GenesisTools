@@ -217,6 +217,32 @@ describe("all voices of one recording grouped at once", () => {
         }
     });
 
+    test("two small modes of one voice stay one voice, which the sparse graph of the recipe split", async () => {
+        const { GlobalVoices, globalRule } = await import("./GlobalVoices");
+        // Voice c is heard in two conditions: two tight modes with a cosine of 0.61, under the merge cosine.
+        const jitter = (salt: number) => [0.05 * (salt % 7), 0.04 * (salt % 5), 0.03 * (salt % 3)];
+        const modes = [
+            ...Array.from({ length: 185 }, (_, i) => ["a", [1, 0, 0, 0, 0, ...jitter(i)]] as const),
+            ...Array.from({ length: 185 }, (_, i) => ["b", [0, 1, 0, 0, 0, ...jitter(i)]] as const),
+            ...Array.from({ length: 15 }, (_, i) => ["c1", [0, 0, 1, 0.8, 0, ...jitter(i)]] as const),
+            ...Array.from({ length: 15 }, (_, i) => ["c2", [0, 0, 1, 0, 0.8, ...jitter(i)]] as const),
+        ];
+        const count = (rule: typeof globalRule) => {
+            const voices = new GlobalVoices({}, rule);
+            for (const [index, [, vector]] of modes.entries()) {
+                voices.add(String(index), vector, long);
+                voices.separate([String(index)]);
+            }
+            const aliases = voices.assign();
+            const key = (index: number) => aliases.get(String(index)) ?? String(index);
+            return { voices: new Set(modes.map((_, index) => key(index))).size, key };
+        };
+        const kept = count(globalRule);
+        expect(kept.voices).toBe(3);
+        expect(kept.key(370)).toBe(kept.key(385));
+        expect(count({ ...globalRule, keepShare: 0.012 }).voices).toBe(4);
+    });
+
     test("the second pass places short and silent groups and keeps two voices of one window apart", async () => {
         const { GlobalVoices } = await import("./GlobalVoices");
         const voices = new GlobalVoices();

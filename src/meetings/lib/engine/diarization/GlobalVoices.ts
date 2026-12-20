@@ -23,9 +23,11 @@ export interface GlobalRule {
     readonly constrained: boolean;
 }
 
-// Cosine values of the 3D-Speaker recipe for this embedding model. None is a probability of identity.
+// Cosine values of the 3D-Speaker recipe for this embedding model. None is a probability of identity. The recipe kept
+// 1.2 % of each row; 6 % is the middle of the AMI development plateau of right voice counts (ADR 0080), and a
+// sparser graph split one person heard in two conditions into two voices.
 export const globalRule: GlobalRule = Object.freeze({
-    keepShare: 0.012,
+    keepShare: 0.06,
     minKeep: 6,
     maxVoices: 15,
     spectralFloor: 40,
