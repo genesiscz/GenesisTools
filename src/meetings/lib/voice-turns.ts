@@ -59,9 +59,15 @@ export interface SegmentedLine {
 }
 
 /** Why a line heard as several voices gets no cut: a kept turn's group has no name, or names a person the line cannot
- * have, or one person speaks every kept turn, or the pieces of the other voices are too short, or a cut falls inside a
- * sentence of a transcript that marks its sentences. */
-export type TurnRefusal = "unnamed-group" | "not-eligible" | "one-voice" | "too-few-words" | "no-sentence-end";
+ * have, or one person speaks every kept turn, or a voice comes back after another, or the pieces of the other voices
+ * are too short, or a cut falls inside a sentence of a transcript that marks its sentences. */
+export type TurnRefusal =
+    | "unnamed-group"
+    | "not-eligible"
+    | "one-voice"
+    | "voice-returns"
+    | "too-few-words"
+    | "no-sentence-end";
 
 interface Run {
     fromSec: number;
@@ -72,10 +78,11 @@ interface Run {
 
 /**
  * The guess for a line the grouping heard as several voices. Every turn of `minTurnSec` or more must have a name, the
- * turns of one person in a row are one segment, each segment starts at the word where its turn starts (by word times
- * when every word has one, else by the share of the speech time over the words' letters), a cut in a transcript that
- * marks its sentences moves to the nearest sentence start, and a piece of fewer than `minWords` words joins the piece
- * before it. A line that cannot be cut so says why (`TurnRefusal`).
+ * turns of one person in a row are one segment, a person who speaks again after another leaves the line uncut, each
+ * segment starts at the word where its turn starts (by word times when every word has one, else by the share of the
+ * speech time over the words' letters), a cut in a transcript that marks its sentences moves to the nearest sentence
+ * start, and a piece of fewer than `minWords` words joins the piece before it. A line that cannot be cut so says why
+ * (`TurnRefusal`).
  */
 export function segmentLine(input: {
     turns: readonly HeardTurn[];
@@ -113,6 +120,11 @@ export function segmentLine(input: {
     }
     if (distinctPeople(runs) < 2) {
         return { refused: "one-voice" };
+    }
+
+    // One person, a moment of another, the first again: the grouping heard a second voice inside one person's speech.
+    if (distinctPeople(runs) < runs.length) {
+        return { refused: "voice-returns" };
     }
 
     const spans = [...input.text.matchAll(/\S+/g)].map((match) => ({

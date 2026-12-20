@@ -1961,6 +1961,12 @@ test("group naming cuts a line heard as several voices at its turns, each piece 
     );
     const onlyAlice = { ...turnLine, eligible: ["Alice Example"] };
     expect(nameByVoice({ ...input, turnLines: [onlyAlice] }).some((label) => label.index === 10)).toBe(false);
+    // A voice that comes back (Alice, Bob, Alice again) is the grouping hearing a second voice inside one person's
+    // speech: no cut.
+    const back = [...turns, { fromSec: 406, toSec: 408, group: "s1" }];
+    expect(nameByVoice({ ...input, turnLines: [{ ...turnLine, turns: back }] }).some((l) => l.index === 10)).toBe(
+        false
+    );
     // One voice with a breath of another is no cut.
     const breath = [turns[0]!, turns[1]!];
     expect(nameByVoice({ ...input, turnLines: [{ ...turnLine, turns: breath }] }).some((l) => l.index === 10)).toBe(
