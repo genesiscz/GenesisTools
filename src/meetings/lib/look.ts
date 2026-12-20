@@ -1,3 +1,4 @@
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import { strongestRange } from "@genesiscz/utils/meetings/range-strength";
 import {
     type MeetingItem,
@@ -111,7 +112,9 @@ export function lineSpeakerFacts(record: MeetingRecord, window: { fromSec: numbe
     };
 }
 
-function lineNames(record: MeetingRecord, window: { fromSec: number; toSec: number }) {
+/** `shown` is a person's name as the meeting shows it (`meetingNamer`). The line's label stays the source's own. */
+function lineNames(record: MeetingRecord, window: { fromSec: number; toSec: number }, shown: (name: string) => string) {
+    const person = (name: string | null | undefined) => (name ? shown(name) : null);
     const facts = lineSpeakerFacts(record, window);
     const pairs = new Map<number, z.output<typeof echoPair>>();
     for (const item of record.items) {
@@ -127,13 +130,18 @@ function lineNames(record: MeetingRecord, window: { fromSec: number; toSec: numb
     return (line: LineEvidence) => {
         const { covering, suggested, confirmed, assigned, multiple, globalName } = facts(line);
         const found = line.voice ?? record.evidence?.voice?.lines[String(line.index)];
+        const voice = voicePrediction(found, covering);
         return {
-            suggestedName: suggested?.speaker ?? null,
-            confirmedName: assigned?.person ?? (multiple ? null : (confirmed?.speaker ?? globalName ?? null)),
+            suggestedName: person(suggested?.speaker),
+            confirmedName: person(assigned?.person ?? (multiple ? null : (confirmed?.speaker ?? globalName))),
             ...(multiple && !assigned
-                ? { confirmedVoices: confirmed?.voices ?? confirmed?.segments?.map((part) => part.speaker) }
+                ? {
+                      confirmedVoices: (confirmed?.voices ?? confirmed?.segments?.map((part) => part.speaker))?.map(
+                          shown
+                      ),
+                  }
                 : {}),
-            voice: voicePrediction(found, covering),
+            voice: voice && { ...voice, person: person(voice.person), candidate: person(voice.candidate) },
             echoPair: pairs.get(line.index) ?? null,
         };
     };
@@ -163,10 +171,13 @@ export async function lookMeeting(store: MeetingStore, input: z.input<typeof mee
         throw new Error(missingMeetingText(store, meeting, `No meeting "${meeting}"`));
     }
 
-    const { entries, evidence, energy, presence, timeline } = await rangeSources(OpenedMeeting.of(store, record));
+    const opened = OpenedMeeting.of(store, record);
+    const { entries, evidence, energy, presence, timeline } = await rangeSources(opened);
+    // A name a people-book merge joins reads as the merge's name, as in the transcript and the review rows.
+    const shown = meetingNamer(record, opened.peopleMerges);
     const window = { fromSec, toSec };
     const layout = energy?.calibration?.layout ?? record.evidence?.channels?.layout ?? "unknown";
-    const names = lineNames(record, window);
+    const names = lineNames(record, window, shown);
     const lines = lineEvidence(entries, evidence ?? { segments: [], speaking: [] }, undefined, energy?.share, {
         window,
     }).map((line) => ({
@@ -213,7 +224,7 @@ export async function lookMeeting(store: MeetingStore, input: z.input<typeof mee
         presence
             ?.filter((stay) => stay.fromSec <= toSec && stay.toSec > fromSec && stay.toSec > stay.fromSec)
             .map((stay) => ({
-                name: stay.name,
+                name: shown(stay.name),
                 fromSec: Math.max(fromSec, stay.fromSec),
                 toSec: Math.min(toSec, stay.toSec),
             })) ?? null;

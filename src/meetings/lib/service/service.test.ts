@@ -436,6 +436,20 @@ test("look suppresses a global name where a confirmed label is meaningless", asy
     } finally {
         open.mockRestore();
     }
+
+    // A name a people-book merge joins reads as the merge's name, as the transcript and the review rows show it.
+    await new PeopleBook({ storage: store.storage }).merge({
+        people: [{ name: "Sam Example" }, { name: "Samuel Example" }],
+        name: "Samuel Example",
+    });
+    const merged = spyOn(OpenedMeeting, "of").mockReturnValue(OpenedMeeting.of(store, record, linkedSource(record)));
+    try {
+        const result = await lookMeeting(store, { meeting: record.id, from: 0, to: 25 });
+        expect(result.lines.at(-1)?.confirmedName).toBe("Samuel Example");
+        expect(result.lines.at(-1)?.label).toBe("Speaker 1");
+    } finally {
+        merged.mockRestore();
+    }
 });
 
 test("screen look parses only the requested window and viable display baselines in capture order", async () => {
