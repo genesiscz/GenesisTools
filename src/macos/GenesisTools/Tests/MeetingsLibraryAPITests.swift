@@ -313,6 +313,34 @@ final class MeetingsEngineModeTests: XCTestCase {
         XCTAssertEqual(asked.count, 3, "a pick of the value already saved writes nothing")
     }
 
+    /// A saved project mode is announced with the project name, so an open meeting of it reads its mode again; a
+    /// refused save and a save on a meeting announce nothing.
+    func testASavedProjectModeIsAnnouncedToItsOpenMeetings() async throws {
+        let read = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self,
+                                                                      try XCTUnwrap(try replies(MeetingsAPI.ProjectsMode.name).first?.result)))
+        var announced: [String] = []
+        let token = NotificationCenter.default.addObserver(forName: EngineModeModel.projectModeSaved, object: nil, queue: nil) { saved in
+            announced.append(saved.object as? String ?? "")
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        var refuse = true
+        let model = EngineModeModel { _, change in
+            if change != .read, refuse {
+                throw MeetingsCLI.Failure(sentence: "The config is locked by another write.", detail: "config.lock held", code: "failed")
+            }
+            return read
+        }
+        await model.load(.project("Atlas"))
+        await model.pick("legacy")
+        XCTAssertEqual(announced, [], "a refused save announces nothing")
+        refuse = false
+        await model.pick("legacy")
+        XCTAssertEqual(announced, ["Atlas"])
+        await model.load(.meeting(Self.review))
+        await model.pick("guarded")
+        XCTAssertEqual(announced, ["Atlas"], "a meeting saves only its own mode")
+    }
+
     /// A failed read is an error state with the reason, never an empty menu.
     func testAFailedReadShowsItsReason() async throws {
         let model = EngineModeModel { _, _ in

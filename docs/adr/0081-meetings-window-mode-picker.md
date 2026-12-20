@@ -41,6 +41,7 @@ the modes in words a person can choose by.
 
 ## Consequences
 
-- The meeting's picker reads again when the record's mode or project changes. A change of the project's mode on the
-  project summary reaches an open meeting's picker only when the meeting is read again.
+- The meeting's picker reads again when the record's mode or project changes, and when the project summary saves the
+  meeting's project a mode: the project's picker announces the save, and an open meeting of that project listens. A
+  change of the project's mode by the CLI reaches an open meeting's picker only when the meeting is read again.
 - Settings → Meetings → Projects has no mode control; the project summary in the window is the one place.

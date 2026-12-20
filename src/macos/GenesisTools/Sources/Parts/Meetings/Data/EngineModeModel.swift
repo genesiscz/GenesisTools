@@ -76,6 +76,10 @@ final class EngineModeModel {
 
     typealias Call = @MainActor (Target, MeetingsAPI.ModeChange) async throws -> EngineModeState
 
+    /// Posted after a project saved or cleared its mode; `object` is the project name. The picker of an open meeting
+    /// of that project reads again then, because its "Same as project (…)" and the mode it runs name the old one.
+    static let projectModeSaved = Notification.Name("meetings.project.modeSaved")
+
     private(set) var target: Target?
     private(set) var state: Loadable<EngineModeState> = .idle
     /// True while a pick is being saved; `pending` is what the control shows meanwhile.
@@ -131,6 +135,9 @@ final class EngineModeModel {
             let next = try await call(target, mode.map { .save($0) } ?? .clear)
             guard current == generation else { return }
             state = .loaded(next)
+            if case .project(let project) = target {
+                NotificationCenter.default.post(name: Self.projectModeSaved, object: project)
+            }
         } catch {
             guard current == generation else { return }
             saveFailure = asFailure(error)

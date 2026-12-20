@@ -39,6 +39,11 @@ struct ContextTab: View {
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 // A save, a change by the CLI (the record reloads) and a new project each read the mode again.
                 .task(id: [record.id, record.project ?? "", record.mode ?? ""]) { await mode.load(.meeting(record.id)) }
+                // The project summary beside this tab can save the project a new mode while the meeting stays open.
+                .onReceive(NotificationCenter.default.publisher(for: EngineModeModel.projectModeSaved)) { saved in
+                    guard let project = record.project, saved.object as? String == project else { return }
+                    Task { await mode.load(.meeting(record.id)) }
+                }
                 Divider()
                 if record.context.isEmpty {
                     EmptyState(symbol: "doc.on.doc", text: "No context yet",
