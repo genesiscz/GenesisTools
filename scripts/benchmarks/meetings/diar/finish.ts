@@ -70,6 +70,7 @@ import {
     countBy,
     invalidity,
     type LineResult,
+    piecesOf,
     rulesKey,
 } from "./rehearsal";
 import type { TruthLedger } from "./types";
@@ -520,6 +521,7 @@ async function observe(store: MeetingStore, meeting: string): Promise<Observatio
             };
         }
 
+        const pieces = piecesOf(aligned, index, observed.lines.length);
         return {
             line: index,
             from: line.from ?? null,
@@ -528,6 +530,7 @@ async function observe(store: MeetingStore, meeting: string): Promise<Observatio
             disposition: line.disposition,
             authority: line.authority,
             shown: line.name ?? (line.disposition === "source" ? raw.speaker : null),
+            ...(pieces ? { segments: observed.lines.slice(...pieces).map((piece) => piece.name) } : {}),
         };
     });
     return { questions, lines, unaligned: aligned.filter((at) => at === undefined).length };

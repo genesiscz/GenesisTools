@@ -18,6 +18,8 @@ export interface LineResult {
     /** Who gave the line its name, as the behavior driver reads it. Absent in runs written before it was kept. */
     readonly authority?: SemanticLine["authority"];
     readonly shown: string | null;
+    /** The shown name of each piece, when the line shows cut into pieces (a voice-turn guess, a split answer). */
+    readonly segments?: ReadonlyArray<string | null>;
 }
 
 /** An open question without its text or names. */
@@ -125,6 +127,24 @@ export function countBy<T>(rows: readonly T[], key: (row: T) => string): Record<
  * corrected line that starts when it starts, else the last corrected line that started before it (the line it was
  * merged into). Undefined when the raw line has no start time.
  */
+/**
+ * The corrected lines of one raw line that shows cut into pieces: the rows from its own row up to the next raw line's
+ * row, when more than one. Undefined for a line shown whole or merged into another.
+ */
+export function piecesOf(
+    aligned: ReadonlyArray<number | undefined>,
+    index: number,
+    rows: number
+): [number, number] | undefined {
+    const at = aligned[index];
+    if (at === undefined) {
+        return undefined;
+    }
+
+    const next = aligned.slice(index + 1).find((row) => row !== undefined) ?? rows;
+    return next > at + 1 ? [at, next] : undefined;
+}
+
 export function alignToSource(input: {
     raw: readonly { startSec?: number }[];
     observed: readonly { from: number | undefined }[];
