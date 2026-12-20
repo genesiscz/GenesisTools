@@ -25,7 +25,8 @@
     "typescript": "7.0.1-rc"
   },
   "overrides": {
-    "ai": "^7.0.0"
+    "ai": "^7.0.0",
+    "cross-spawn": "^7.1.2"
   },
   "engines": {
     "node": "24.x"
