@@ -10,7 +10,7 @@ export interface RescheduleTaskInput {
 }
 
 export const rescheduleTask = createServerFn({ method: "POST" })
-    .inputValidator((d: Omit<RescheduleTaskInput, "userId">) => d)
+    .validator((d: Omit<RescheduleTaskInput, "userId">) => d)
     .handler(async ({ data }) => {
         const userId = await requireUserId();
 

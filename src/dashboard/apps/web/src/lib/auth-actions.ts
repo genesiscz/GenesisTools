@@ -100,7 +100,7 @@ function handleWorkOSError(error: unknown, email?: string): AuthError {
 
 // Sign in with email and password
 export const signInFn = createServerFn({ method: "POST" })
-    .inputValidator((data: unknown) => {
+    .validator((data: unknown) => {
         const parsed = signInSchema.safeParse(data);
         if (!parsed.success) {
             return {
@@ -142,7 +142,7 @@ export const signInFn = createServerFn({ method: "POST" })
 
 // Sign up with email and password
 export const signUpFn = createServerFn({ method: "POST" })
-    .inputValidator((data: unknown) => {
+    .validator((data: unknown) => {
         const parsed = signUpSchema.safeParse(data);
         if (!parsed.success) {
             return {
@@ -193,7 +193,7 @@ export const signUpFn = createServerFn({ method: "POST" })
 
 // Verify email with code
 export const verifyEmailFn = createServerFn({ method: "POST" })
-    .inputValidator((data: unknown) => {
+    .validator((data: unknown) => {
         const parsed = verifyEmailSchema.safeParse(data);
         if (!parsed.success) {
             return {
@@ -235,7 +235,7 @@ export const verifyEmailFn = createServerFn({ method: "POST" })
 
 // Get OAuth sign-in URL
 export const getOAuthUrlFn = createServerFn({ method: "GET" })
-    .inputValidator((data: { provider: "GoogleOAuth" | "GitHubOAuth" }) => data)
+    .validator((data: { provider: "GoogleOAuth" | "GitHubOAuth" }) => data)
     .handler(async ({ data }) => {
         const clientId = env.workos.getClientId();
         const redirectUri = env.workos.getRedirectUri();

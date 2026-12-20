@@ -211,7 +211,7 @@ export const getActivityLogsFromServer = createServerFn({
 export const createTimerOnServer = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { name: string; timerType: "stopwatch" | "countdown" | "pomodoro"; duration?: number }) => d)
+    .validator((d: { name: string; timerType: "stopwatch" | "countdown" | "pomodoro"; duration?: number }) => d)
     .handler(async ({ data }): Promise<Timer> => {
         const userId = await requireUserId();
         const now = new Date().toISOString();
@@ -243,7 +243,7 @@ export const createTimerOnServer = createServerFn({
 export const deleteTimerFromServer = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { timerId: string }) => d)
+    .validator((d: { timerId: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
 
@@ -263,7 +263,7 @@ export const deleteTimerFromServer = createServerFn({
 // ============================================
 
 export const startTimer = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string; expectedVersion?: number }) => d)
+    .validator((d: { id: string; expectedVersion?: number }) => d)
     .handler(async ({ data }) => {
         const userId = await requireUserId();
 
@@ -279,7 +279,7 @@ export const startTimer = createServerFn({ method: "POST" })
     });
 
 export const pauseTimer = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string; expectedVersion?: number }) => d)
+    .validator((d: { id: string; expectedVersion?: number }) => d)
     .handler(async ({ data }) => {
         const userId = await requireUserId();
 
@@ -301,7 +301,7 @@ export const pauseTimer = createServerFn({ method: "POST" })
     });
 
 export const resetTimer = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string; expectedVersion?: number }) => d)
+    .validator((d: { id: string; expectedVersion?: number }) => d)
     .handler(async ({ data }) => {
         const userId = await requireUserId();
 
@@ -317,7 +317,7 @@ export const resetTimer = createServerFn({ method: "POST" })
     });
 
 export const lapTimer = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string; expectedVersion?: number }) => d)
+    .validator((d: { id: string; expectedVersion?: number }) => d)
     .handler(async ({ data }) => {
         const userId = await requireUserId();
 
@@ -333,7 +333,7 @@ export const lapTimer = createServerFn({ method: "POST" })
     });
 
 export const advancePomodoroPhase = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string; expectedVersion?: number }) => d)
+    .validator((d: { id: string; expectedVersion?: number }) => d)
     .handler(async ({ data }) => {
         const userId = await requireUserId();
 
@@ -352,7 +352,7 @@ export const advancePomodoroPhase = createServerFn({ method: "POST" })
     });
 
 export const setPomodoroSettings = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string; expectedVersion?: number; settings: PomodoroSettings }) => d)
+    .validator((d: { id: string; expectedVersion?: number; settings: PomodoroSettings }) => d)
     .handler(async ({ data }) => {
         const userId = await requireUserId();
 
@@ -370,7 +370,7 @@ export const setPomodoroSettings = createServerFn({ method: "POST" })
     });
 
 export const updateTimerMetadata = createServerFn({ method: "POST" })
-    .inputValidator(
+    .validator(
         (d: {
             id: string;
             expectedVersion?: number;
@@ -397,7 +397,7 @@ export const updateTimerMetadata = createServerFn({ method: "POST" })
 export const getActivityLogsForTimer = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { timerId?: string }) => d)
+    .validator((d: { timerId?: string }) => d)
     .handler(async ({ data }): Promise<ParsedActivityLog[]> => {
         const userId = await requireUserId();
 
@@ -517,7 +517,7 @@ export function queryProductivityStatsForUser(options: {
 }
 
 export const getProductivityStats = createServerFn({ method: "GET" })
-    .inputValidator((d: { startIso: string; endIso: string }) => d)
+    .validator((d: { startIso: string; endIso: string }) => d)
     .handler(async ({ data }): Promise<ProductivityStats> => {
         const userId = await requireUserId();
 

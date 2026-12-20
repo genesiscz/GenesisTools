@@ -45,7 +45,7 @@ export const listBookmarks = createServerFn({ method: "GET" }).handler(async ():
 // ============================================
 
 export const createBookmark = createServerFn({ method: "POST" })
-    .inputValidator((d: Omit<NewBookmark, "userId">) => d)
+    .validator((d: Omit<NewBookmark, "userId">) => d)
     .handler(async ({ data }): Promise<BookmarkRow> => {
         const userId = await requireUserId();
         try {
@@ -71,7 +71,7 @@ export const createBookmark = createServerFn({ method: "POST" })
 // ============================================
 
 export const updateBookmark = createServerFn({ method: "POST" })
-    .inputValidator(
+    .validator(
         (d: { id: string; patch: Partial<Pick<Bookmark, "title" | "description" | "faviconUrl" | "tags" | "url">> }) =>
             d
     )
@@ -102,7 +102,7 @@ export const updateBookmark = createServerFn({ method: "POST" })
 // ============================================
 
 export const deleteBookmark = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
         try {
@@ -124,7 +124,7 @@ export const deleteBookmark = createServerFn({ method: "POST" })
 // ============================================
 
 export const fetchUrlMetadata = createServerFn({ method: "POST" })
-    .inputValidator((d: { url: string }) => d)
+    .validator((d: { url: string }) => d)
     .handler(async ({ data }): Promise<UrlMetadata> => {
         await requireUserId();
 

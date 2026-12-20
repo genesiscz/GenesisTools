@@ -9,7 +9,7 @@ import {
     listReadingHighlights,
     listReadingItems,
     updateReadingItem,
-} from "../reading.server";
+} from "../reading.functions";
 import { READING_SYNC_CHANNEL, readingKeys } from "../reading-keys";
 
 const queryConfig = {

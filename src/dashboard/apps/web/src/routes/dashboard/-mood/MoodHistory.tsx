@@ -3,7 +3,7 @@ import { Card } from "@ui/components/card";
 import { ScrollArea } from "@ui/components/scroll-area";
 import { cn } from "@ui/lib/utils";
 import { Trash2 } from "lucide-react";
-import type { MoodEntryRow } from "@/lib/mood/mood.server";
+import type { MoodEntryRow } from "@/lib/mood/mood.functions";
 import { ENERGY_COLOR, ENERGY_LABELS, formatDayShort, type MoodValue, moodMeta } from "@/lib/mood/mood-scale";
 
 interface MoodHistoryProps {

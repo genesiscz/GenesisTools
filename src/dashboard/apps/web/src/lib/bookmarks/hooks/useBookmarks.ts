@@ -1,4 +1,4 @@
-import type { BookmarkRow } from "../bookmarks.server";
+import type { BookmarkRow } from "../bookmarks.functions";
 import {
     useBookmarksQuery,
     useCreateBookmarkMutation,

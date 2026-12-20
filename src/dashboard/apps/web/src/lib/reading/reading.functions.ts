@@ -47,7 +47,7 @@ export const listReadingItems = createServerFn({ method: "GET" }).handler(async 
 // ============================================
 
 export const createReadingItem = createServerFn({ method: "POST" })
-    .inputValidator((d: Omit<NewReadingItem, "userId">) => d)
+    .validator((d: Omit<NewReadingItem, "userId">) => d)
     .handler(async ({ data }): Promise<ReadingItemRow> => {
         const userId = await requireUserId();
         try {
@@ -110,14 +110,10 @@ function pickReadingItemPatch(patch: ReadingItemPatch): ReadingItemPatch {
 interface UpdateReadingItemForUserOptions {
     userId: string;
     data: { id: string; patch: ReadingItemPatch };
-    onUpdated?: (userId: string) => void;
+    onUpdated: (userId: string) => void;
 }
 
-export function updateReadingItemForUser({
-    userId,
-    data,
-    onUpdated = (updatedUserId) => emitDomainEvent(updatedUserId, "reading", { type: "updated" }),
-}: UpdateReadingItemForUserOptions): ReadingItemRow {
+export function updateReadingItemForUser({ userId, data, onUpdated }: UpdateReadingItemForUserOptions): ReadingItemRow {
     const updated = db
         .update(readingItems)
         .set({ ...pickReadingItemPatch(data.patch), updatedAt: new Date().toISOString() })
@@ -135,11 +131,17 @@ export function updateReadingItemForUser({
 }
 
 export const updateReadingItem = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string; patch: ReadingItemPatch }) => d)
+    .validator((d: { id: string; patch: ReadingItemPatch }) => d)
     .handler(async ({ data }): Promise<ReadingItemRow> => {
         const userId = await requireUserId();
         try {
-            return updateReadingItemForUser({ userId, data });
+            // The handler hands over the event bus: a reference outside a handler would pull the server-only
+            // event-bus.server module into the client bundle, which the Start import protection refuses.
+            return updateReadingItemForUser({
+                userId,
+                data,
+                onUpdated: (updatedUserId) => emitDomainEvent(updatedUserId, "reading", { type: "updated" }),
+            });
         } catch (err) {
             console.error("[reading] updateReadingItem failed:", err);
             throw err;
@@ -151,7 +153,7 @@ export const updateReadingItem = createServerFn({ method: "POST" })
 // ============================================
 
 export const deleteReadingItem = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
         try {
@@ -176,7 +178,7 @@ export const deleteReadingItem = createServerFn({ method: "POST" })
 // ============================================
 
 export const listReadingHighlights = createServerFn({ method: "GET" })
-    .inputValidator((d: { itemId: string }) => d)
+    .validator((d: { itemId: string }) => d)
     .handler(async ({ data }): Promise<ReadingHighlightRow[]> => {
         const userId = await requireUserId();
         try {
@@ -197,7 +199,7 @@ export const listReadingHighlights = createServerFn({ method: "GET" })
 // ============================================
 
 export const createReadingHighlight = createServerFn({ method: "POST" })
-    .inputValidator((d: Omit<NewReadingHighlight, "userId">) => d)
+    .validator((d: Omit<NewReadingHighlight, "userId">) => d)
     .handler(async ({ data }): Promise<ReadingHighlightRow> => {
         const userId = await requireUserId();
         try {
@@ -223,7 +225,7 @@ export const createReadingHighlight = createServerFn({ method: "POST" })
 // ============================================
 
 export const deleteReadingHighlight = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
         try {

@@ -35,7 +35,7 @@ function extractWorkOSMessage(error: unknown): string {
 // Always returns success — prevents email enumeration on unknown addresses.
 // Errors are logged server-side only.
 export const forgotPasswordFn = createServerFn({ method: "POST" })
-    .inputValidator((data: unknown) => {
+    .validator((data: unknown) => {
         const parsed = forgotPasswordSchema.safeParse(data);
 
         if (!parsed.success) {
@@ -63,7 +63,7 @@ export const forgotPasswordFn = createServerFn({ method: "POST" })
     });
 
 export const resetPasswordFn = createServerFn({ method: "POST" })
-    .inputValidator((data: unknown) => {
+    .validator((data: unknown) => {
         const parsed = resetPasswordSchema.safeParse(data);
 
         if (!parsed.success) {

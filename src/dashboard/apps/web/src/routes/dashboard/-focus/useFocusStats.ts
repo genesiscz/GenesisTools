@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAssistantStreakQuery } from "@/lib/assistant/hooks/useAssistantQueries";
-import { aggregateFocusStats } from "@/lib/timer/timer-sync.server";
+import { aggregateFocusStats } from "@/lib/timer/timer-sync.functions";
 
 export interface AggregatedFocusStats {
     timeFocusedTodayMs: number;

@@ -97,7 +97,7 @@ export const listGoals = createServerFn({ method: "GET" }).handler(async (): Pro
 // ============================================
 
 export const createGoal = createServerFn({ method: "POST" })
-    .inputValidator((d: CreateGoalInput) => d)
+    .validator((d: CreateGoalInput) => d)
     .handler(async ({ data }): Promise<GoalRow> => {
         const userId = await requireUserId();
         try {
@@ -140,7 +140,7 @@ export const createGoal = createServerFn({ method: "POST" })
 // ============================================
 
 export const updateGoal = createServerFn({ method: "POST" })
-    .inputValidator((d: UpdateGoalInput) => d)
+    .validator((d: UpdateGoalInput) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
         try {
@@ -164,7 +164,7 @@ export const updateGoal = createServerFn({ method: "POST" })
 // ============================================
 
 export const deleteGoal = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
         try {
@@ -189,7 +189,7 @@ export const deleteGoal = createServerFn({ method: "POST" })
 // ============================================
 
 export const createKeyResult = createServerFn({ method: "POST" })
-    .inputValidator((d: CreateKeyResultInput) => d)
+    .validator((d: CreateKeyResultInput) => d)
     .handler(async ({ data }): Promise<GoalKeyResult> => {
         const userId = await requireUserId();
         try {
@@ -230,7 +230,7 @@ export const createKeyResult = createServerFn({ method: "POST" })
 // ============================================
 
 export const updateKeyResult = createServerFn({ method: "POST" })
-    .inputValidator((d: UpdateKeyResultInput) => d)
+    .validator((d: UpdateKeyResultInput) => d)
     .handler(async ({ data }): Promise<GoalKeyResult> => {
         const userId = await requireUserId();
         try {
@@ -259,7 +259,7 @@ export const updateKeyResult = createServerFn({ method: "POST" })
 // ============================================
 
 export const deleteKeyResult = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
         try {

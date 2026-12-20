@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { GoalKeyResult } from "@/drizzle";
-import type { CreateKeyResultInput, GoalRow, GoalStatus, UpdateKeyResultInput } from "@/lib/goals/goals.server";
+import type { CreateKeyResultInput, GoalRow, GoalStatus, UpdateKeyResultInput } from "@/lib/goals/goals.functions";
 import { categoryMeta } from "@/lib/goals/meta";
 import { deriveProgress } from "@/lib/goals/progress";
 import { KeyResultForm } from "./KeyResultForm";

@@ -7,7 +7,7 @@ import { ProgressBar, TagChip } from "@ui/custom";
 import { Check, ExternalLink, Highlighter, Minus, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { ReadingStatus } from "@/lib/reading/hooks/useReading";
-import type { ReadingItemRow } from "@/lib/reading/reading.server";
+import type { ReadingItemRow } from "@/lib/reading/reading.functions";
 import { BookCover } from "./BookCover";
 import { StarRatingInput } from "./StarRatingInput";
 

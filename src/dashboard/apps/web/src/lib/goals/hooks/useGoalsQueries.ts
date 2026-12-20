@@ -12,7 +12,7 @@ import {
     type UpdateKeyResultInput,
     updateGoal,
     updateKeyResult,
-} from "../goals.server";
+} from "../goals.functions";
 import { goalKeys } from "../goals-keys";
 
 export const GOALS_SYNC_CHANNEL = "goals_sync_channel";

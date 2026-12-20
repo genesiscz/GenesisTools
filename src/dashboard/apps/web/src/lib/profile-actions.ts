@@ -58,7 +58,7 @@ const MIME_TO_EXT: Record<string, string> = {
 };
 
 export const updateAvatarFn = createServerFn({ method: "POST" })
-    .inputValidator((data: unknown) => {
+    .validator((data: unknown) => {
         const parsed = updateAvatarSchema.safeParse(data);
 
         if (!parsed.success) {

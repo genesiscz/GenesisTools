@@ -1,4 +1,4 @@
-import type { CreateHabitInput, HabitWithStats } from "../habits.server";
+import type { CreateHabitInput, HabitWithStats } from "../habits.functions";
 import {
     useArchiveHabitMutation,
     useCreateHabitMutation,

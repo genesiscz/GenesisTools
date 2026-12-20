@@ -12,7 +12,7 @@ import {
     useDeleteReadingHighlightMutation,
     useReadingHighlightsQuery,
 } from "@/lib/reading/hooks/useReadingQueries";
-import type { ReadingItemRow } from "@/lib/reading/reading.server";
+import type { ReadingItemRow } from "@/lib/reading/reading.functions";
 
 interface ReadingDetailDialogProps {
     item: ReadingItemRow | null;

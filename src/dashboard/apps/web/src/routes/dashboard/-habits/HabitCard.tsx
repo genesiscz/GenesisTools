@@ -3,7 +3,7 @@ import { IconButton } from "@ui/components/icon-button";
 import { cn } from "@ui/lib/utils";
 import { Check, Flame, Loader2, Trash2 } from "lucide-react";
 import { useState } from "react";
-import type { HabitWithStats } from "@/lib/habits/habits.server";
+import type { HabitWithStats } from "@/lib/habits/habits.functions";
 import { DeleteHabitDialog } from "./DeleteHabitDialog";
 import { HabitHeatmap } from "./HabitHeatmap";
 import { getHabitColor, getHabitIcon } from "./habit-catalog";

@@ -1,4 +1,4 @@
-import type { MoodEntryRow } from "../mood.server";
+import type { MoodEntryRow } from "../mood.functions";
 import { addDays, localDayKey } from "../mood-scale";
 import { useDeleteMoodMutation, useMoodEntriesQuery, useUpsertMoodMutation } from "./useMoodQueries";
 

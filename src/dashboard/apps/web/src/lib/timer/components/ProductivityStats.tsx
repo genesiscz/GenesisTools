@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Award, Clock, Coffee, Flame, Target, Timer, TrendingUp, Zap } from "lucide-react";
-import { getProductivityStats } from "@/lib/timer/timer-sync.server";
+import { getProductivityStats } from "@/lib/timer/timer-sync.functions";
 import { cn } from "@/lib/utils";
 
 interface ProductivityStatsProps {

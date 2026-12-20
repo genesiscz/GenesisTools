@@ -2,7 +2,7 @@
  * Timer SSE compat layer — delegates to the generic domain bus
  * (src/lib/events/event-bus.server.ts) with domain="timer".
  *
- * Kept as a thin shim so existing timer call sites (timer-sync.server.ts)
+ * Kept as a thin shim so existing timer call sites (timer-sync.functions.ts)
  * and the /api/timer-events route need ZERO changes while timer events now
  * also flow through the shared bus that /api/events exposes.
  */
