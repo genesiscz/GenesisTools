@@ -43,7 +43,6 @@ export interface Hearing extends LineSpan {
     seconds: number;
 }
 
-/** Report only: seconds of the sampler's intervals and of its refused intervals, by reason. */
 /** One turn of the grouping inside a line, in transcript seconds and cut to the line, under the id of `Hearing.group`. */
 export interface HeardTurn {
     readonly fromSec: number;
@@ -51,6 +50,7 @@ export interface HeardTurn {
     readonly group: string;
 }
 
+/** Report only: seconds of the sampler's intervals and of its refused intervals, by reason. */
 export interface SamplingTally {
     intervals: Record<string, number>;
     excluded: Record<string, number>;
