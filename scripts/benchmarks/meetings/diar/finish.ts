@@ -502,11 +502,16 @@ async function observe(store: MeetingStore, meeting: string): Promise<Observatio
     const observed = await observeCall({ store, record, linked });
     // A line the engine leaves alone shows the provider's label.
     const transcript = (await OpenedMeeting.of(store, record, linked).meeting()).transcript;
+    const aligned = alignToSource({ raw: transcript, observed: observed.lines });
     if (recordMode() === "blind") {
-        assert.equal(transcript.length, observed.lines.length);
+        // A fresh record shows each line once, or as the pieces of a line cut at its voice turns, from the line's start.
+        const exact = transcript.filter((raw, index) => {
+            const at = aligned[index];
+            return at !== undefined && observed.lines[at]?.from === raw.startSec;
+        });
+        assert.equal(exact.length, transcript.length);
     }
 
-    const aligned = alignToSource({ raw: transcript, observed: observed.lines });
     const lines = transcript.map((raw, index): LineResult => {
         const at = aligned[index];
         const line = at === undefined ? undefined : observed.lines[at];
