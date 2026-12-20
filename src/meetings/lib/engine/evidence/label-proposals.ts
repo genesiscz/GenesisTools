@@ -70,6 +70,10 @@ export function labeledItems(options: {
     const confirmed = ranges(record.items.filter((item) => item.status === "confirmed"));
     const statedAt = statedNames(record.items);
     const assignments = byLabel(record.speakers.assignments ?? []);
+    // A confirmed range or an assignment already names the line: it takes no proposal and no piece of a split range.
+    const settled = (speaker: string, at: number) =>
+        !!confirmed.get(speaker)?.some((item) => covers(item, speaker, at)) ||
+        !!assignments.get(speaker)?.some((item) => item.fromSec <= at && item.toSec >= at);
     const foundByLabel = ranges(options.found);
     const storedByLabel = ranges(record.items.filter((one) => one.status === "suggested" || one.status === "rejected"));
     // The lines a range covers: a binary search over the lines by start, then its own label.
@@ -93,10 +97,7 @@ export function labeledItems(options: {
             continue;
         }
 
-        if (
-            confirmed.get(entry.speaker)?.some((item) => covers(item, entry.speaker, at)) ||
-            assignments.get(entry.speaker)?.some((item) => item.fromSec <= at && item.toSec >= at)
-        ) {
+        if (settled(entry.speaker, at)) {
             continue;
         }
 
@@ -417,9 +418,10 @@ export function labeledItems(options: {
             return [item];
         }
 
-        // Only the covered lines are replaced. The rest of a coarse old range keeps its rule and person.
+        // Only the covered lines are replaced. The rest of a coarse old range keeps its rule and person, except on a
+        // line that already has a name: a leftover there would ask about a line a person answered.
         return lines
-            .filter((line) => !proposed.has(line.index))
+            .filter((line) => !proposed.has(line.index) && !settled(item.label, line.at))
             .map((line) => ({
                 ...item,
                 fromSec: line.at,
