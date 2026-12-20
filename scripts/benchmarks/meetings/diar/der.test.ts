@@ -283,12 +283,10 @@ describe("sample windows", () => {
     ]);
 
     it("gives each voice group the truth person with most of its exclusive seconds", () => {
-        expect(groupOwners(dump, truth)).toEqual(
-            new Map([
-                ["g1", "Alice"],
-                ["g2", "Bob"],
-            ])
-        );
+        const owners = groupOwners(dump, truth);
+        expect([...owners.keys()].sort()).toEqual(["g1", "g2"]);
+        expect(owners.get("g1")).toEqual({ person: "Alice", share: 104_000 / 136_000 });
+        expect(owners.get("g2")).toEqual({ person: "Bob", share: 34_000 / 38_000 });
     });
 
     it("counts the lines each rule accepts, and the accepted truth lines whose voice is another person's", () => {
@@ -301,6 +299,7 @@ describe("sample windows", () => {
             truth: 5,
             truthAccepted: 1,
             wrong: 0,
+            mixed: 0,
             unowned: 0,
             replay: 2,
         });
@@ -308,6 +307,7 @@ describe("sample windows", () => {
             accepted: 5,
             truthAccepted: 4,
             wrong: 1,
+            mixed: 0,
         });
         expect(windowRules([], true).map((rule) => rule.name)).toContain("dominant-stretch 70 % 1.0 s");
     });
