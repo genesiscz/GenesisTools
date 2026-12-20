@@ -6,6 +6,8 @@ import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { MutedCallLines } from "./call-mutes";
+import { labeledItems } from "./engine/evidence/label-proposals";
+import { LegacyAgreement } from "./engine/evidence/SpeakerAgreement";
 import { addQualityQuestions } from "./listen-quality";
 import { groupSpeakerQuestions, questionFor, refreshSpeakerQuestions } from "./questions";
 import { LineSpeakers } from "./speaker-evidence";
@@ -305,6 +307,76 @@ test("a voice group's guess never takes a line whose source label already names 
             item.kind === "speaker-range" && item.evidence?.voiceGroup ? [item.evidence.transcriptLine] : []
         )
     ).toEqual([0, 1]);
+});
+
+test("a range split by line proposals leaves no piece on a line a person already named", () => {
+    const now = "2026-11-01T09:00:00Z";
+    const record = meetingRecordSchema.parse({
+        id: "split",
+        title: "Planning",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [{ name: "Alice Example" }, { name: "Bob Example" }],
+        speakers: {
+            assignments: [{ id: "a1", label: "Speaker 1", fromSec: 10, toSec: 10, person: "Bob Example", at: now }],
+        },
+    });
+    const meeting: SourceMeeting = {
+        title: "Planning",
+        sourceMeetingId: "split",
+        start: now,
+        participants: [],
+        speakers: [],
+        folders: [],
+        transcript: [
+            { speaker: "Speaker 1", startSec: 0, text: "We ship the release on Friday morning." },
+            { speaker: "Speaker 1", startSec: 10, text: "Then I test the release on Thursday." },
+            { speaker: "Speaker 1", startSec: 20, text: "And we tell the team on Wednesday." },
+        ],
+    };
+    const people = ["Alice Example", "Bob Example"];
+    const items = labeledItems({
+        agreement: new LegacyAgreement(),
+        record,
+        meeting,
+        found: [
+            {
+                kind: "speaker-range",
+                status: "suggested",
+                label: "Speaker 1",
+                fromSec: 0,
+                toSec: 20,
+                confidence: 0.4,
+                candidates: people,
+                rules: ["E1", "R18"],
+                evidence: { listen: true },
+            },
+        ],
+        labels: [
+            {
+                index: 0,
+                labeler: "voice",
+                seat: "mic",
+                reason: "named",
+                person: "Bob Example",
+                score: 0.9,
+                reviewOnly: true,
+                band: "sure",
+                voiceGroup: "g1",
+                groupBasis: "answered",
+            },
+        ],
+    });
+    // Line 0 takes the guess, line 2 keeps the doubt, and line 1, which a person named, gets nothing to ask about.
+    expect(
+        items.flatMap((item) =>
+            item.kind === "speaker-range" ? [[item.evidence?.transcriptLine, item.speaker ?? item.candidates]] : []
+        )
+    ).toEqual([
+        [2, people],
+        [0, "Bob Example"],
+    ]);
 });
 
 describe("callers read line eligibility when it is given", () => {
@@ -1191,7 +1263,8 @@ test("contrasting room voices can restore an optional source guess, never a spea
         createdAt: now,
         createdBy: "new",
         participants: names.map((name) => ({ name, self: name === names[0], from: ["wisprflow"] })),
-        seats: { room: names, remote: [] },
+        // Somebody is remote: with nobody remote the room rule itself keeps the source label as a guess.
+        seats: { room: names, remote: [{ name: "Cedar Example" }] },
     });
     const measuredLines = Array.from(
         { length: 24 },

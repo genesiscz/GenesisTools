@@ -820,6 +820,43 @@ describe("a second person in the room on the user's microphone (R18)", () => {
         expect(bob.length).toBeGreaterThan(0);
         expect(bob.every((item) => item.speaker === USER && (item.confidence ?? 1) <= 0.7)).toBe(true);
     });
+
+    test("with nobody remote, a source that names two people of the room keeps its label as a guess", () => {
+        const seated = meetingRecordSchema.parse({ ...record, seats: { room: [USER, "Bob"], remote: [] } });
+        const both = scene(
+            Array.from({ length: 12 }, (_, index) => ({ label: index % 2 ? "Bobby" : USER, mic: 0.95 }))
+        );
+        // The source wrote a nickname: the people directory says whose it is.
+        const samePerson = (a: string, b: string) => [a, b].sort().join() === "Bob,Bobby";
+        const named = ranges(
+            suggestItems({ ...base, record: seated, ...both, energyMicShare: both.share, samePerson })
+        ).filter((item) => item.rules.includes("R18"));
+
+        expect(named.length).toBeGreaterThan(0);
+        expect(named.map((item) => [item.label, item.speaker, item.confidence, item.candidates])).toEqual(
+            named.map((item) => [item.label, item.label === USER ? USER : "Bob", 0.6, [USER, "Bob"]])
+        );
+
+        const one = scene(Array.from({ length: 12 }, () => ({ label: USER, mic: 0.95 })));
+        const doubted = ranges(
+            suggestItems({ ...base, record: seated, ...one, energyMicShare: one.share, samePerson })
+        ).filter((item) => item.rules.includes("R18"));
+
+        expect(doubted.length).toBeGreaterThan(0);
+        expect(doubted.every((item) => !item.speaker && item.confidence === 0.4)).toBe(true);
+
+        // A call platform labels a line by its account, not by its voice: with somebody remote the doubt stays.
+        const called = meetingRecordSchema.parse({
+            ...record,
+            seats: { room: [USER, "Bob"], remote: [{ name: "Carol Example" }] },
+        });
+        const remote = ranges(
+            suggestItems({ ...base, record: called, ...both, energyMicShare: both.share, samePerson })
+        ).filter((item) => item.rules.includes("R18"));
+
+        expect(remote.length).toBeGreaterThan(0);
+        expect(remote.every((item) => !item.speaker && item.confidence === 0.4)).toBe(true);
+    });
 });
 
 describe("the recorder swapped the user's label and another person's for a stretch (R20)", () => {

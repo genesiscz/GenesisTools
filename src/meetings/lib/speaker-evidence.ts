@@ -586,6 +586,8 @@ const OWNER_WITH_LOCAL_VOICE_MAX = 0.7;
 /** The label with the most microphone lines leads the next one by this factor before it may stand for the user. */
 const LABEL_VOICE_MARGIN = 1.25;
 const LABEL_VOICE_CONFIDENCE = 0.5;
+/** A source that separates the room's voices names a shared-microphone line: a guess to check, never applied. */
+const ROOM_LABEL_CONFIDENCE = 0.6;
 interface Span {
     fromSec: number;
     toSec: number;
@@ -901,6 +903,8 @@ function localVoiceFinding(options: {
     eligible: Eligibility;
     mappedCall: boolean;
     hasSeats: boolean;
+    /** The person of the room this line's source label names, when the source separates the room's voices. */
+    roomLabel?: string;
     observedCallPeople: () => string[];
 }): EvidenceFinding | undefined {
     const { line, selfName, voices, found } = options;
@@ -950,10 +954,12 @@ function localVoiceFinding(options: {
         };
     }
     if ((options.eligible.channel.side === "mic" || options.mappedCall) && choices.length > 1) {
+        const named = options.roomLabel && choices.find((name) => sameName(name, options.roomLabel!));
         return {
+            ...(named ? { speaker: named } : {}),
             candidates: choices,
             rules: [MeetingRule.Channel, MeetingRule.LocalVoice],
-            confidence: 0.4,
+            confidence: named ? ROOM_LABEL_CONFIDENCE : 0.4,
             listen: true,
             echo: (line.echo ?? 0) >= ECHO_SIMILARITY,
         };
@@ -1195,6 +1201,20 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
         }
     }
 
+    // With nobody remote there is no call platform that labels a line by its account. A source whose labels then name
+    // two people of the room separates the room's voices itself, so its label is a guess of who speaks a
+    // shared-microphone line, where the room alone gives only candidates.
+    const roomLabels = new Map<string, string>();
+    for (const label of byLabel.keys()) {
+        const person = (seats?.room ?? [])
+            .map((row) => seatSpan(row).name)
+            .find((name) => sameName(name, label) || !!options.samePerson?.(name, label));
+        if (person) {
+            roomLabels.set(label, person);
+        }
+    }
+
+    const separatesRoom = !seats?.remote.length && new Set(roomLabels.values()).size > 1;
     const platformLines = lines
         .filter((line) => platformLabels.has(line.label))
         .sort((a, b) => a.startSec - b.startSec);
@@ -1306,6 +1326,7 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
                       voices,
                       eligible,
                       hasSeats,
+                      roomLabel: separatesRoom ? roomLabels.get(label) : undefined,
                       platformLabel: platformLabels.has(label),
                       mappedCall:
                           eligible.channel.side === "call" &&
