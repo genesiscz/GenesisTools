@@ -1,0 +1,124 @@
+---
+status: Accepted
+date: 2026-12-20
+---
+
+# A person's answers and a room source's own labels name lines as guesses
+
+After ADR 0075 the owner named 129 lines of five own meetings by ear on the listening pages. A rehearsal of the
+automatic finish on those meetings as they are (`finish.ts run --record as-is`) used none of the answers: the open
+questions rose from 89 to 139, and the lines without any name rose from 205 to 1616, because in two meetings the
+finish replaced the provider's speaker labels with nothing (694 and 777 lines). The strict library tier offered 0
+samples to all five.
+
+Five causes, each measured on the meeting of 2026-11-19 (720 lines, 26 answered, nobody remote):
+
+1. The answers reached the records through an agent that relayed the page's export. An assignment an agent gives is
+   no person's statement, so no answer seeded anything.
+2. An answer is an assignment at the line's start (`fromSec == toSec`). The seed reader took an assignment only when
+   it covered the whole line, so even a person's assignment seeded nothing.
+3. The record has room seats, no remote seat and microphone tags only. The channel calibration needs tagged call
+   segments, found none, and gave no layout, so no line had a seat and no voice naming ran (`lines: 0`).
+4. A seed line whose audio is no clean single-speaker sample left the seed set, and with it the answer.
+5. Only acoustic groups got names. The provider of that recording already separates its speakers, and its label was
+   right on 25 of the 26 answered lines, but no layer read it.
+
+## Decision
+
+1. **A person adopts an agent's assignment by giving it again.** `putAssignments` moves the assignment's time when a
+   person actor (`window`, `listen`, `cli`, `request`) gives an identical assignment that no person entry of the
+   journal holds yet. A second repeat changes nothing. Agents cannot adopt.
+2. **A person's line assignment is a seed.** The seed reader returns two sets: `certain` (training-grade lines, as
+   before) and `answered` (the lines a person named, kept also where the audio is no sample). Only `certain` lines
+   give a vector.
+3. **Answers name a voice group.** `nameGroupsByAnswers` names a group by the majority of its answered lines. A group
+   with no answered line is compared with the answered voices of the same meeting (cosine floor 0.45, lead 0.05 over
+   the next person, floor 0.55 when only one person has answers). The confidence is the rule of succession,
+   `(count + 1) / (total + 2)`, with a ceiling of 0.97, and of 0.75 when the seat has fewer groups than seated people
+   (a merged group). The name carries `basis: "answered"`; its band is `sure` from 0.8.
+4. **The source's own speaker label is a group.** Inside one seat, the lines of one provider label are a group that
+   answers name by the same rule. A line that the label group and the acoustic group both name gets
+   `1 - (1 - a)(1 - b)` when they agree. When they disagree it gets the more confident name, the other one as `next`,
+   and the band `check`.
+5. **A sure answered guess asks no question and applies nothing** (the owner's choice between three options: apply
+   the name to the group, ask one question per group, or show a sure guess). The line shows the name with its
+   percentage. No sample is saved and no learning receipt is written.
+6. **A room-only meeting takes the declared channel order.** A record with room seats, no remote seat, at least the
+   calibration minimum of microphone tags, no call tag, and a median microphone share of 0.9 or more on the declared
+   microphone channel gets the declared layout, with a reason that starts "room-only meeting:".
+7. **A split range leaves no piece on a line that already has a name.** When line proposals replace part of a wider
+   range, the rest of that range is kept per line, but not on a line that a confirmed range or an assignment names.
+   Before, 9 of the 12 questions that the finish opened on the meeting of 2026-11-19 asked about lines the owner had
+   answered.
+8. **With nobody remote, the source's label is a guess without any answer.** The room rule (R18) gives a
+   shared-microphone line the people of the room as candidates at 0.4, whatever its label says, because a call
+   platform labels a line by its account. With no remote seat there is no such platform. When the labels of the
+   source then name two or more people of the room (by name, or through the people directory for a nickname), the
+   rule keeps the label's person as the line's speaker at 0.6, with the same candidates. The attribution guard marks
+   it review-only, so it is never applied and never learnt. With somebody remote the rule is unchanged.
+
+## Results
+
+All numbers come from `scripts/benchmarks/meetings/diar/finish.ts run --arm global --record as-is`, then
+`rehearsal`, on the Mac, on scratch clones of the five answered meetings. "Before" is each meeting as it is, "after"
+is the same meeting after the automatic finish.
+
+1. The five answered meetings, 5942 lines, 89 open questions and 205 lines without a name before the finish. After
+   the finish (open questions; lines with a guess, with the source's name, without a name; the 1243 confirmed lines
+   and the names on the 367 truth lines are the same in every row, and `changed` is 0 in every row):
+   - before this decision (`4c6e396130`, answers given by an agent): 139; 1333, 141, 1616.
+   - after it, answers still given by an agent (`582cbc8b7b`, label `final-plain`): 135; 2224, 743, 125.
+   - after it, the same answers repeated by the person (`582cbc8b7b`, label `final-mine`): 120; 2239, 729, 124.
+2. The meeting of 2026-11-19 alone (732 lines, 26 answered, nobody remote), same three rows: 23 questions and 694
+   lines without a name; 10 and 4; 3 and 4. With the person's answers 376 lines carry a guess, and 358 of them are
+   `sure`.
+3. The questions that stay open after the last row, by rule set: 64 that ask where the voices change inside a
+   line, 34 about a range an agent stated, 12 where a voice guess meets another rule, 4 of the room rule alone, 6
+   others. Decision 7 removed 9 questions on the meeting of 2026-11-19. Decision 8 changed the row without a
+   person's answers on the two meetings with nobody remote: 591 and 777 lines without a name before it (label
+   `rehearsal-newcode` at `dd80368081`), 4 and 21 after it.
+4. Blind replay of eight ledger meetings (no answers, cold library; `finish.ts run --arm global`, then `score`), 426
+   truth lines. Names: right 43, wrong 10 before and after. Guesses: 99 right and 19 wrong at `dd80368081`, 127
+   right and 23 wrong at `582cbc8b7b`. The gain is the two meetings with nobody remote: 3 right and 0 wrong to 25
+   and 1, and 8 and 0 to 14 and 3. Questions 104 and 105.
+5. A hold-out of the answers. A scratch home kept every second answer of each person and meeting as the person's
+   own (67 lines) and held 62 back; `finish.ts run --record as-is` at `582cbc8b7b` (label `holdout`), then the shown
+   name of each held-back line against its answer, with one nickname folded by hand. 46 lines show a plain name
+   (confirmed earlier, the source's, or another rule's): 45 right, 1 wrong, and that wrong name was in the record
+   before. 16 lines show a guess: the 8 at 80 % or more are all right, and of the 8 below 80 %, 4 are right and 4
+   wrong. No held-back line stays without a name.
+6. `tsc-rs --noEmit -p tsconfig.json` exit 0 and `bun run test src/meetings src/utils/meetings
+   scripts/benchmarks/meetings` 1952 pass, 0 fail, on the Mac checkout at the tree of `582cbc8b7b`.
+
+## Rejected
+
+- **Apply the group's name to its other lines.** One wrong answer would rename a whole group with no trace of doubt,
+  and the provider label of one meeting is right on only 11 of 17 answered lines.
+- **A fixed confidence for a majority** (the first version gave 0.9 to any majority). A label with 11 of 17 answers
+  for one person would read 90 %. The rule of succession reads 63 %, band `check`.
+- **Learn voice samples from listening answers.** An answer says who speaks a line, not that the audio is one clean
+  voice. The guard on voice samples stays; the owner enrols a voice with the confirmed `voices add` command.
+- **Let an agent's relayed answers count as a person's.** The journal could not tell an agent's guess from a relayed
+  answer afterwards. The person repeats the assignments once instead (decision 1).
+- **Leave the source label to the repeated-label review alone.** That review shows a source label as an optional
+  reading (65 % at most, no named range) only when verified hearings show another voice group on the same
+  microphone, and it is off as soon as the record holds one assignment. On a blind replay of the meeting of
+  2026-11-19 it left 624 of 732 lines without a name. It stays as it is for meetings with somebody remote.
+- **The room label rule in every meeting.** With somebody remote, one stray line under a second room person's label
+  would turn every line of the recording account into a guess of its owner, which is the case R18 exists for.
+
+## Consequences
+
+- Answers that an agent wrote for a person do nothing until the person repeats them. One shell script with the same
+  `decide` commands, run by the person, is enough.
+- A finish still raises the count of open questions, because the review fills its budget again with the next items
+  (low-confidence ranges an agent stated, conflicts between an old suggestion and a new guess). The count is no
+  measure of how sure the transcript is; the lines by disposition are.
+- A line that several people speak is still one line with one name. The 54 open questions of one meeting that ask
+  where the voices change inside a line are untouched.
+- The voice backfill still learns only from answered questions and confirmations, not from assignments.
+- A voice sample that a person enrols by hand (`voices add --confirmed`) gives the automatic mode nothing. It has no
+  confirmed item and no learning receipt, so both library tiers refuse it (`item-not-confirmed`). A blind replay of
+  eight meetings with 75 such samples of one person in the library gave the same numbers as without them: right 43,
+  wrong 10, guesses right 95 and wrong 23, questions 104 (`finish.ts run` then `score`, labels `blind-plain` and
+  `blind-enrolled`, on the Mac at `dd80368081`).
