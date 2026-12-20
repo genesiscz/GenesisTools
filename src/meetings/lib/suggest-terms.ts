@@ -27,6 +27,7 @@ import {
     transcriptWords,
     type VocabTerm,
 } from "@genesiscz/utils/transcribe/terms";
+import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { contextEntryText } from "./context-file";
 import type { NewItem } from "./new-item";
 import { DEFAULT_WORD_MIN_OCCURRENCES, heardTimes } from "./questions";
@@ -169,6 +170,49 @@ export function dictionaryKeeps(dictionary: Pick<ResolvedDictionary, "entries">)
             }
 
             return entry.type === "term" ? (entry.spoken ?? []).map((form) => form.toLowerCase()) : [];
+        })
+    );
+}
+
+/** A word, or a code name with its joints ("rezervine.io", "zorb-fe"), as the restart rule reads the transcript. */
+const TOKEN = /[\p{L}\p{N}]+(?:[.\-_][\p{L}\p{N}]+)*/gu;
+/** A cut word shorter than this is too short to say which word it starts. */
+const RESTART_MIN = 4;
+
+/**
+ * The words a speaker cut off and said again in full right after ("draftovac, draftování", "Je to rezer. rezervine.io"),
+ * lower case: every time the word is heard, the next word is longer and starts with all of it but its last letter.
+ * The transcript holds the full form, so the cut one is no mishearing to ask about.
+ */
+export function restartedWords(entries: TranscriptEntry[]): Set<string> {
+    const tokens = entries.flatMap((entry) => entry.text.match(TOKEN) ?? []);
+    const seen = new Map<string, { heard: number; restarted: number }>();
+
+    for (const [at, token] of tokens.entries()) {
+        const word = folded(token);
+        const next = folded(tokens[at + 1] ?? "");
+        const tally = seen.get(token.toLowerCase()) ?? { heard: 0, restarted: 0 };
+        tally.heard++;
+
+        if (word.length >= RESTART_MIN && next.length > word.length && next.startsWith(word.slice(0, -1))) {
+            tally.restarted++;
+        }
+
+        seen.set(token.toLowerCase(), tally);
+    }
+
+    return new Set([...seen].filter(([, tally]) => tally.restarted === tally.heard).map(([word]) => word));
+}
+
+/** A word of a multi-word term shorter than this ("of", "UI") says nothing about the spelling of a name. */
+const TERM_WORD_MIN = 3;
+
+/** The words of the vocabulary's multi-word terms, lower case: "Wispr" of "Wispr Flow" is spelled as a term spells it. */
+export function termWords(vocab: VocabTerm[]): Set<string> {
+    return new Set(
+        vocab.flatMap((term) => {
+            const words = term.term.toLowerCase().split(/\s+/u);
+            return words.length > 1 ? words.filter((word) => word.length >= TERM_WORD_MIN) : [];
         })
     );
 }
@@ -487,7 +531,12 @@ export function termItems(
               vocab,
               wordCheck,
               context,
-              skip: new Set([...keep, ...suspects.map((suspect) => suspect.heard.toLowerCase())]),
+              skip: new Set([
+                  ...keep,
+                  ...suspects.map((suspect) => suspect.heard.toLowerCase()),
+                  ...restartedWords(meeting.transcript),
+                  ...termWords(vocab),
+              ]),
           })
         : [];
     // A keep entry covers the forms of its word ("mokovaný" keeps "mokovanejm" too), and slang is said on purpose,

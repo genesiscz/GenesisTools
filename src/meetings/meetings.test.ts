@@ -164,7 +164,7 @@ import {
 } from "./lib/speaker-scores";
 import { printSpeakerStats } from "./lib/speakers-view";
 import { suggestItems } from "./lib/suggest";
-import { settledTermItems, spokenOnPurpose, wordFamily } from "./lib/suggest-terms";
+import { restartedWords, settledTermItems, spokenOnPurpose, termWords, wordFamily } from "./lib/suggest-terms";
 import { checkDocumentOutput, checkScreenEffects } from "./lib/testing/document-checks";
 import { correctionsOf } from "./lib/transcript-corrections";
 import { transcriptDocument } from "./lib/transcript-document";
@@ -7931,6 +7931,45 @@ describe("suggest: words said on purpose", () => {
             "mobilce",
             "mobilkou",
         ]);
+    });
+
+    test("a word cut and said again in full, and a word of a multi-word term, get no item; a lone misheard word stays", () => {
+        const spoken: SourceMeeting = {
+            ...meeting,
+            transcript: [
+                line("Alice Example", 0, "Ta práce kolem těch zorbovac, zorbování mailů.", 1),
+                line("Carol Example", 20, "Je to kvelbr.", 2),
+                line("Carol Example", 25, "kvelbrion.io.", 2),
+                line("Alice Example", 40, "Nahrávám to přes Plinko Flow a tu přimluhá.", 1),
+            ],
+        };
+        const unknown = ["zorbovac", "kvelbr", "plinko", "přimluhá"];
+        const terms = suggestItems({
+            record,
+            meeting: spoken,
+            rules: ["terms"],
+            dictionary: { abbrExpansion: "every" as const, entries: [{ type: "term", value: "Plinko Flow" }] },
+            sourceWords: [],
+            wordCheck: {
+                provider: "fake",
+                language: "cs",
+                verdict: (word) =>
+                    unknown.includes(word.toLowerCase())
+                        ? { class: "unknown", count: 0 }
+                        : { class: "dictionary", count: 9 },
+                dispose: () => undefined,
+            },
+            now: meeting.start,
+        }).flatMap((item) => (item.kind === "term" ? [item.heard] : []));
+
+        expect(terms).toEqual(["přimluhá"]);
+        expect([...restartedWords(spoken.transcript)]).toEqual(["zorbovac", "kvelbr"]);
+        expect([
+            ...termWords([
+                { term: "Plinko Flow", source: "dictionary" },
+                { term: "Solo", source: "source" },
+            ]),
+        ]).toEqual(["plinko", "flow"]);
     });
 
     test("a repeated unknown word is a question of the group words, most heard first, outside the question budget", () => {
