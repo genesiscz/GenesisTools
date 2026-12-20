@@ -307,7 +307,12 @@ export function correctionsOf(
               })
             : unclearPassages(record, { below: config.global.suggest.listenBelow, unclearLabel, name })),
         ...unlabeled,
-    ];
+        // The mark quotes the label as the transcript shows the person; `speaker` stays the source's own, to find the lines.
+    ].map((passage) =>
+        passage.speaker !== undefined && name(passage.speaker) !== passage.speaker
+            ? { ...passage, shownSpeaker: name(passage.speaker) }
+            : passage
+    );
 
     const address = (item: MeetingItem) => {
         const line = lineOf(item);

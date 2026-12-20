@@ -53,6 +53,8 @@ export interface UnclearPassage {
     fromSec: number;
     toSec: number;
     speaker?: string;
+    /** The label as the mark shows it, where it differs from the source's own (a merged person's present name). */
+    shownSpeaker?: string;
     /** The source line's index when the passage is one line of two that start in its second. */
     line?: number;
     heard?: string;
@@ -541,7 +543,7 @@ export function applyCorrections(entries: TranscriptEntry[], corrections: Transc
                     continue;
                 }
 
-                line.speaker = passageMarker(unclearLabel, passage.speaker!, passage);
+                line.speaker = passageMarker(unclearLabel, passage.shownSpeaker ?? passage.speaker!, passage);
                 if (passage.guess) {
                     line.guess = true;
                     guessed.set(line, passage.guess.name);

@@ -555,7 +555,12 @@ function itemTime(item: MeetingItem): number | undefined {
     return item.kind === "term" || item.kind === "join" ? item.atSec : item.fromSec;
 }
 
-function partsOf(record: MeetingRecord, item: MeetingItem, lines: TranscriptLines | undefined): RowPart[] {
+function partsOf(
+    record: MeetingRecord,
+    item: MeetingItem,
+    lines: TranscriptLines | undefined,
+    name: (name: string) => string = (plain) => plain
+): RowPart[] {
     const parts: RowPart[] = [];
     const at = itemTime(item);
     const line = lines && at !== undefined ? lineAt(lines, at) : undefined;
@@ -565,7 +570,9 @@ function partsOf(record: MeetingRecord, item: MeetingItem, lines: TranscriptLine
         const ranges = itemsNamed(record, item.decides).filter(
             (one): one is Extract<MeetingItem, { kind: "speaker-range" }> => one.kind === "speaker-range"
         );
-        const who = [...new Set(ranges.map((range) => range.label))].join(", ") || line?.entry.speaker;
+        const who =
+            [...new Set(ranges.map((range) => name(range.label)))].join(", ") ||
+            (line ? name(line.entry.speaker) : undefined);
 
         if (who) {
             parts.push({ kind: "who", text: who });
@@ -596,10 +603,13 @@ function partsOf(record: MeetingRecord, item: MeetingItem, lines: TranscriptLine
         if (item.kind === "speaker-range" || item.kind === "label") {
             parts.push({
                 kind: "who",
-                text: item.kind === "speaker-range" && item.speaker ? `${item.label} → ${item.speaker}` : item.label,
+                text:
+                    item.kind === "speaker-range" && item.speaker
+                        ? `${name(item.label)} → ${name(item.speaker)}`
+                        : name(item.label),
             });
         } else if (line) {
-            parts.push({ kind: "who", text: line.entry.speaker });
+            parts.push({ kind: "who", text: name(line.entry.speaker) });
         }
 
         // A removal quotes the words it removes. A range that starts and ends at one time (a split part) quotes the
@@ -657,7 +667,7 @@ function partsOf(record: MeetingRecord, item: MeetingItem, lines: TranscriptLine
 
     if (typeof reason === "string" && reason.trim()) {
         // A labeler's code reads as its sentence (U9); an agent's own words stay as they are.
-        const sentence = labelerReasonSentence(reasonEvidence(item, reason));
+        const sentence = labelerReasonSentence(reasonEvidence(item, reason, name));
         parts.push({ kind: "reason", pieces: sentence ? [{ text: sentence }] : textPieces(reason.trim()) });
     }
 
@@ -693,7 +703,7 @@ function suggestedSpeaker(item: MeetingItem): string | undefined {
  * What a labeler's reason is worded from. The person is the seat's for a voice that does not match it, the one person
  * without a sample for an exclusion, else the speaker the rule named.
  */
-function reasonEvidence(item: MeetingItem, reason: string): ReasonEvidence {
+function reasonEvidence(item: MeetingItem, reason: string, name: (name: string) => string): ReasonEvidence {
     const evidence = item.evidence ?? {};
     const next = nextVoiceSchema.safeParse(evidence.next);
     const person =
@@ -704,9 +714,9 @@ function reasonEvidence(item: MeetingItem, reason: string): ReasonEvidence {
         reason,
         ...(textOf(evidence.labeler) ? { labeler: textOf(evidence.labeler) } : {}),
         ...(textOf(evidence.seat) ? { seat: textOf(evidence.seat) } : {}),
-        ...(person ? { person } : {}),
+        ...(person ? { person: name(person) } : {}),
         ...(typeof evidence.score === "number" ? { score: evidence.score } : {}),
-        ...(next.success ? { next: next.data } : {}),
+        ...(next.success ? { next: { ...next.data, person: name(next.data.person) } } : {}),
     };
 }
 
@@ -935,7 +945,7 @@ export function reviewRow(
 ): ReviewRow {
     const item = speakerReviewCandidate(saved);
     const lines = transcript ? linesOf(transcript) : undefined;
-    const parts = partsOf(record, item, lines);
+    const parts = partsOf(record, item, lines, context.name);
     const needs = inputNeeded(item) ?? (item.kind === "question" && item.status === "suggested" ? "listen" : undefined);
     const decision = item.decision;
     const actor = decision?.actor ?? { kind: "unknown" as const };
@@ -957,7 +967,7 @@ export function reviewRow(
         ...(item.kind === "question" && item.group === "words" ? { occurrences: heardTimes(item) } : {}),
         ...(item.kind === "question" && typeof item.evidence?.reach === "number" ? { reach: item.evidence.reach } : {}),
         ...(item.kind === "question" && item.comment ? { comment: item.comment } : {}),
-        what: itemWhat(item),
+        what: itemWhat(item, context.name ? { name: context.name } : {}),
         parts,
         choices: namedChoices(
             choicesOf(record, item).filter(
@@ -991,7 +1001,15 @@ export function reviewRow(
                   },
               }
             : {}),
-        ...(answer ? { answer } : {}),
+        // A person the row was decided as reads as the meeting shows them; a term's spelling is no person.
+        ...(answer
+            ? {
+                  answer:
+                      context.name && !(item.kind === "question" && item.about !== "speaker") && item.kind !== "term"
+                          ? context.name(answer)
+                          : answer,
+              }
+            : {}),
     };
 }
 

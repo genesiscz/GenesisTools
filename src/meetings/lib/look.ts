@@ -215,7 +215,7 @@ export async function lookMeeting(store: MeetingStore, input: z.input<typeof mee
                       kind: item.kind,
                       status: item.status,
                       atSec: spot,
-                      what: itemWhat(speakerReviewCandidate(item)),
+                      what: itemWhat(speakerReviewCandidate(item), { name: shown }),
                   },
               ]
             : [];

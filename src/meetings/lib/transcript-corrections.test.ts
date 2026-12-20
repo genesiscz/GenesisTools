@@ -1668,6 +1668,51 @@ describe("one speaker per line in every view", () => {
             ["Ann Lee", "Ann Lee"],
             ["Bob Roe", "Bob Roe"],
         ]);
+        // The row's own text names the person once too, where it listed the old spelling beside the name.
+        expect(reviewRows(record, { minPriority: 0, name }).rows[0]?.what).toBe("00:10–00:10 Who? (Ann Lee / Bob Roe)");
+        expect(reviewRows(record, { minPriority: 0 }).rows[0]?.what).toBe(
+            "00:10–00:10 Who? (ann.old@example.com / Ann Lee / Bob Roe)"
+        );
+    });
+
+    test("a row and an unclear mark show a merged person's old source label under the merge's name", () => {
+        const merges = [
+            { token: "m1", people: [{ name: "Annie" }, { name: "Ann Lee" }], name: "Ann Lee", at },
+        ] satisfies PeopleMerge[];
+        const record = meetingRecordSchema.parse({
+            ...base,
+            items: [
+                item({
+                    id: "i1",
+                    kind: "speaker-range",
+                    status: "suggested",
+                    label: "Annie",
+                    fromSec: 5,
+                    toSec: 5,
+                    speaker: "Annie + Bob Roe",
+                    confidence: 0.5,
+                }),
+                item({
+                    id: "i2",
+                    kind: "label",
+                    status: "confirmed",
+                    label: "Annie",
+                    fromSec: 20,
+                    toSec: 20,
+                    meaningless: true,
+                }),
+            ],
+        });
+        const name = meetingNamer(record, merges);
+        const row = reviewRows(record, { minPriority: 0, name }).rows.find((one) => one.id === "i1");
+
+        expect(row?.what).toBe("Ann Lee 00:05 → Ann Lee + Bob Roe");
+        expect(row?.parts.find((part) => part.kind === "who")?.text).toBe("Ann Lee → Ann Lee + Bob Roe");
+
+        const source = [line("Annie", 20, "A line nobody named.")];
+        const marked = correctTranscript({ record, transcript: source, config, format: "json", merges }).entries;
+        expect(marked[0]?.speaker).toContain('"Ann Lee"');
+        expect(marked[0]?.speaker).not.toContain("Annie");
     });
 
     test('an answer "A, then B" with a word split takes the current names, stores two voices and renders two turns', () => {
@@ -1830,6 +1875,9 @@ describe("one speaker per line in every view", () => {
             "Ann Lee-Roe",
             "Bob Roe",
         ]);
+        // A value of several people reads each of them the same way and keeps its order.
+        expect(name("A. Lee + Bob Roe")).toBe("Ann Lee-Roe + Bob Roe");
+        expect(name("Bob Roe, then ann@example.com, then Bob Roe")).toBe("Bob Roe, then Ann Lee-Roe, then Bob Roe");
     });
 });
 
