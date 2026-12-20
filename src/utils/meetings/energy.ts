@@ -249,7 +249,16 @@ export interface ChannelCalibrationOptions {
     reportSourceShare?: boolean;
     /** Loud 100 ms windows each channel needs before the source layout counts as verified. Meetings keep the default; a live test passes fewer. */
     minSourceWindows?: number;
+    /**
+     * Nobody sits remote in this meeting (the record's seats name a room and no remote person). A recording whose
+     * tags are all the microphone's has no call side to measure against, so the source's declared order counts when
+     * the tagged speech lies on its microphone channel.
+     */
+    roomOnly?: boolean;
 }
+
+/** The share of the declared microphone channel that the tagged speech of a room-only meeting must hold. */
+const ROOM_ONLY_MIC_SHARE = 0.9;
 
 /** Tags establish the order in either direction. Without usable tags, separated audio can verify a source's order. */
 export function calibrateChannels(
@@ -260,6 +269,7 @@ export function calibrateChannels(
         sourceLayout,
         reportSourceShare,
         minSourceWindows,
+        roomOnly,
     }: ChannelCalibrationOptions = {}
 ): ChannelCalibration {
     const shares = uncontestedShares(energy, segments);
@@ -298,6 +308,24 @@ export function calibrateChannels(
                 };
             }
         }
+        if (
+            roomOnly &&
+            sourceLayout &&
+            counted.mic >= CALIBRATION_MIN_SEGMENTS &&
+            // Any call tag, also one too short to vote, says that a call side exists.
+            !segments.some((segment) => segment.channel === "system") &&
+            micMedian !== undefined &&
+            (sourceLayout === "left-mic" ? micMedian >= ROOM_ONLY_MIC_SHARE : micMedian <= 1 - ROOM_ONLY_MIC_SHARE)
+        ) {
+            return {
+                layout: sourceLayout,
+                ...(sourceMicShare !== undefined ? { sourceMicShare } : {}),
+                ...medians,
+                segments: counted,
+                reason: `room-only meeting: no call tag, and the declared microphone channel holds the tagged speech (median left share ${micMedian.toFixed(3)})`,
+            };
+        }
+
         return {
             layout: "unknown",
             ...(sourceMicShare !== undefined ? { sourceMicShare } : {}),

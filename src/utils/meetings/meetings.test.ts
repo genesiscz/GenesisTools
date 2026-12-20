@@ -1573,6 +1573,25 @@ describe("calibrateChannels", () => {
         expect(calibrateChannels(energy, []).layout).toBe("unknown");
     });
 
+    test("a room-only meeting with microphone tags only takes the declared order when its speech lies on that channel", () => {
+        const tagged = Array.from({ length: 24 }, (_, i) => ({ startSec: 8 * i, endSec: 8 * i + 5, channel: "mic" }));
+        const left = Float32Array.from({ length: 24 * 80 }, (_, i) => (i % 80 < 50 ? 1000 : 1));
+        const energy = { left, right: left.map(() => 1) };
+        const room = { sourceLayout: "left-mic", roomOnly: true } as const;
+
+        const calibrated = calibrateChannels(energy, tagged, room);
+        expect(calibrated).toMatchObject({ layout: "left-mic", segments: { mic: 24, system: 0 } });
+        expect(calibrated.reason).toContain("room-only meeting");
+        // Somebody sits remote, or the seats are not known: the one-sided tags prove nothing.
+        expect(calibrateChannels(energy, tagged, { sourceLayout: "left-mic" }).layout).toBe("unknown");
+        // The tagged speech lies on the other channel than the declared microphone.
+        expect(calibrateChannels(energy, tagged, { ...room, sourceLayout: "right-mic" }).layout).toBe("unknown");
+        // A call tag, or too few microphone tags, keep the ordinary rule.
+        const call = { startSec: 6, endSec: 7, channel: "system" };
+        expect(calibrateChannels(energy, [...tagged, call], room).layout).toBe("unknown");
+        expect(calibrateChannels(energy, tagged.slice(0, 19), room).layout).toBe("unknown");
+    });
+
     test("a mono recording, or too few tagged segments, leaves the layout unknown and the share out", () => {
         const mono = calibrateChannels(energyOf("both"), segments);
         expect(mono).toMatchObject({ layout: "unknown", micMedian: 0.5, systemMedian: 0.5 });
