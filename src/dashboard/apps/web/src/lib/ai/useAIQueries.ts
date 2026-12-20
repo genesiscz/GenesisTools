@@ -6,7 +6,7 @@ import {
     listConversations,
     listMessages,
     updateConversationTitle,
-} from "./ai.server";
+} from "./ai.functions";
 
 // ============================================
 // Query keys

@@ -8,7 +8,7 @@ import { Check, Loader2, Sparkles } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { MoodCheckInValues } from "@/lib/mood/hooks/useMood";
-import type { MoodEntryRow } from "@/lib/mood/mood.server";
+import type { MoodEntryRow } from "@/lib/mood/mood.functions";
 import { ENERGY_COLOR, ENERGY_LABELS, MOOD_SCALE, MOOD_VALUES, type MoodValue } from "@/lib/mood/mood-scale";
 
 interface MoodCheckInProps {

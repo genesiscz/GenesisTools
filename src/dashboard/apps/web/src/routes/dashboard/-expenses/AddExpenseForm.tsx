@@ -4,7 +4,7 @@ import { FormDialog, FormField } from "@ui/custom";
 import type React from "react";
 import { useState } from "react";
 import { CATEGORY_CONFIG, EXPENSE_CATEGORIES, type ExpenseCategory } from "@/lib/expenses/categories";
-import type { CreateExpenseInput } from "@/lib/expenses/expenses.server";
+import type { CreateExpenseInput } from "@/lib/expenses/expenses.functions";
 import { parseDollarsToCents, todayLocalISO } from "@/lib/expenses/money";
 
 interface AddExpenseFormProps {

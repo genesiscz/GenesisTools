@@ -1,6 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { NewBookmark } from "@/drizzle";
-import { createBookmark, deleteBookmark, fetchUrlMetadata, listBookmarks, updateBookmark } from "../bookmarks.server";
+import {
+    createBookmark,
+    deleteBookmark,
+    fetchUrlMetadata,
+    listBookmarks,
+    updateBookmark,
+} from "../bookmarks.functions";
 import { bookmarkKeys } from "../bookmarks-keys";
 
 const queryConfig = {

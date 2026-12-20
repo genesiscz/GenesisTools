@@ -5,7 +5,7 @@ import type {
     GoalStatus,
     UpdateGoalInput,
     UpdateKeyResultInput,
-} from "../goals.server";
+} from "../goals.functions";
 import {
     useCreateGoalMutation,
     useCreateKeyResultMutation,

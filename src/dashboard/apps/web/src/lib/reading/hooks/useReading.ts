@@ -1,4 +1,4 @@
-import type { ReadingItemRow } from "../reading.server";
+import type { ReadingItemRow } from "../reading.functions";
 import {
     useCreateReadingItemMutation,
     useDeleteReadingItemMutation,

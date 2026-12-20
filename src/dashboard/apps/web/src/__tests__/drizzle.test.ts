@@ -7,8 +7,8 @@
 import { desc, eq, inArray } from "drizzle-orm";
 import { afterAll, describe, expect, test, vi } from "vitest";
 import { activityLogs, db, readingItems, sqlite, timers } from "@/drizzle";
-import { updateReadingItemForUser } from "@/lib/reading/reading.server";
-import { queryFocusStatsForUser, queryProductivityStatsForUser } from "@/lib/timer/timer-sync.server";
+import { updateReadingItemForUser } from "@/lib/reading/reading.functions";
+import { queryFocusStatsForUser, queryProductivityStatsForUser } from "@/lib/timer/timer-sync.functions";
 
 describe("Drizzle ORM - Timers", () => {
     const testUserId = `test-user-${Date.now()}`;

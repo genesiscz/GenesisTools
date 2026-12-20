@@ -6,7 +6,7 @@ import {
     deleteExpense,
     type ExpenseRow,
     listExpenses,
-} from "../expenses.server";
+} from "../expenses.functions";
 import { expenseKeys } from "../expenses-keys";
 
 export const EXPENSES_SYNC_CHANNEL = "expenses_sync_channel";

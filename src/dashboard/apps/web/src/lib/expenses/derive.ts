@@ -1,5 +1,5 @@
 import { categoryStyle } from "./categories";
-import type { ExpenseRow } from "./expenses.server";
+import type { ExpenseRow } from "./expenses.functions";
 import { monthOf } from "./money";
 
 export type CategoryBucket = {

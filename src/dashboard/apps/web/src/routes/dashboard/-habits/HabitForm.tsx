@@ -3,7 +3,7 @@ import { FormDialog, FormField } from "@ui/custom";
 import { cn } from "@ui/lib/utils";
 import type React from "react";
 import { useState } from "react";
-import type { CreateHabitInput } from "@/lib/habits/habits.server";
+import type { CreateHabitInput } from "@/lib/habits/habits.functions";
 import { HABIT_COLORS, HABIT_ICONS } from "./habit-catalog";
 
 interface HabitFormProps {

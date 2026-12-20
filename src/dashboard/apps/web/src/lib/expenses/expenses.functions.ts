@@ -40,7 +40,7 @@ export const listExpenses = createServerFn({ method: "GET" }).handler(async (): 
 });
 
 export const createExpense = createServerFn({ method: "POST" })
-    .inputValidator((d: CreateExpenseInput) => d)
+    .validator((d: CreateExpenseInput) => d)
     .handler(async ({ data }): Promise<ExpenseRow> => {
         const userId = await requireUserId();
         const day = assertDay(data.day);
@@ -77,7 +77,7 @@ export const createExpense = createServerFn({ method: "POST" })
     });
 
 export const deleteExpense = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
         try {

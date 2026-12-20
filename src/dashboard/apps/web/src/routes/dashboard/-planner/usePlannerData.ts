@@ -8,11 +8,11 @@ import {
     useDeleteAssistantTaskMutation,
     useUpdateAssistantTaskMutation,
 } from "@/lib/assistant/hooks/useAssistantQueries";
-import { rescheduleTask } from "@/lib/assistant/planner.server";
+import { rescheduleTask } from "@/lib/assistant/planner.functions";
 import type { TaskInput } from "@/lib/assistant/types";
 import { ASSISTANT_SYNC_CHANNEL, broadcastInvalidate } from "@/lib/sync/useBroadcastInvalidation";
-import type { FocusSessionBlock } from "@/lib/timer/timer-sync.server";
-import { aggregateFocusSessions } from "@/lib/timer/timer-sync.server";
+import type { FocusSessionBlock } from "@/lib/timer/timer-sync.functions";
+import { aggregateFocusSessions } from "@/lib/timer/timer-sync.functions";
 
 /** Dev fallback userId when no WorkOS session is present. */
 const DEV_USER_ID = "dev-user";

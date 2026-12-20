@@ -159,7 +159,7 @@ export interface CreateHabitInput {
 }
 
 export const createHabit = createServerFn({ method: "POST" })
-    .inputValidator((d: CreateHabitInput) => d)
+    .validator((d: CreateHabitInput) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
         try {
@@ -199,7 +199,7 @@ export const createHabit = createServerFn({ method: "POST" })
 // ============================================
 
 export const toggleHabitToday = createServerFn({ method: "POST" })
-    .inputValidator((d: { habitId: string }) => d)
+    .validator((d: { habitId: string }) => d)
     .handler(async ({ data }): Promise<{ done: boolean }> => {
         const userId = await requireUserId();
         try {
@@ -248,7 +248,7 @@ export const toggleHabitToday = createServerFn({ method: "POST" })
 // ============================================
 
 export const archiveHabit = createServerFn({ method: "POST" })
-    .inputValidator((d: { habitId: string }) => d)
+    .validator((d: { habitId: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
         try {

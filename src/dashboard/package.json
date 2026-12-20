@@ -13,7 +13,7 @@
     "commander": "^14.0.3",
     "prettier": "^3.6.0",
     "prettier-plugin-tailwindcss": "^0.7.1",
-    "turbo": "^2.7.3"
+    "turbo": "^2.9.14"
   },
   "engines": {
     "node": ">=22"
@@ -29,6 +29,10 @@
     "@tanstack/ai": "0.18.0",
     "@tanstack/ai-client": "0.10.0",
     "@tanstack/ai-event-client": "0.3.2",
-    "@tanstack/ai-utils": "0.2.0"
+    "@tanstack/ai-utils": "0.2.0",
+    "cross-spawn": "^7.1.2",
+    "proxy-addr": "^2.0.8",
+    "shell-quote": "^1.12.0",
+    "solid-js": "^1.9.21"
   }
 }

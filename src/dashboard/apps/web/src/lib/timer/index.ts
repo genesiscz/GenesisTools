@@ -3,4 +3,4 @@
  */
 export * from "./components";
 export * from "./hooks";
-export { getActivityLogsFromServer, getTimersFromServer } from "./timer-sync.server";
+export { getActivityLogsFromServer, getTimersFromServer } from "./timer-sync.functions";

@@ -2,7 +2,7 @@ import { IconButton } from "@ui/components/icon-button";
 import { TagChip } from "@ui/custom";
 import { cn } from "@ui/lib/utils";
 import { ExternalLink, Globe, Trash2 } from "lucide-react";
-import type { BookmarkRow } from "@/lib/bookmarks/bookmarks.server";
+import type { BookmarkRow } from "@/lib/bookmarks/bookmarks.functions";
 
 interface BookmarkCardProps {
     bookmark: BookmarkRow;

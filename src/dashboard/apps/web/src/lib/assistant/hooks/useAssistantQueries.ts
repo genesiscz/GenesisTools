@@ -87,7 +87,7 @@ import {
     updateAssistantHandoff,
     updateAssistantTask,
     upsertAssistantStreak,
-} from "../assistant.server";
+} from "../assistant.functions";
 
 // ============================================
 // Query Key Factories

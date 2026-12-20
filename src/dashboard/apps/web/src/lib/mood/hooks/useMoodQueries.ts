@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useInvalidateAndBroadcast } from "@/lib/sync/useBroadcastInvalidation";
-import { deleteMoodEntry, listMoodEntries, type MoodCheckInInput, upsertMoodEntry } from "../mood.server";
+import { deleteMoodEntry, listMoodEntries, type MoodCheckInInput, upsertMoodEntry } from "../mood.functions";
 import { moodKeys } from "../mood-keys";
 
 export const MOOD_SYNC_CHANNEL = "mood_sync_channel";

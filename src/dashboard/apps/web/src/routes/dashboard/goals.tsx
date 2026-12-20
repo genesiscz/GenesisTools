@@ -10,7 +10,7 @@ import { DashboardLayout } from "@/components/dashboard";
 import { RouteError } from "@/components/RouteError";
 import { RouteSkeleton } from "@/components/RouteSkeleton";
 import { useServerEvents } from "@/lib/events/useServerEvents";
-import type { GoalStatus } from "@/lib/goals/goals.server";
+import type { GoalStatus } from "@/lib/goals/goals.functions";
 import { goalKeys } from "@/lib/goals/goals-keys";
 import { useGoals } from "@/lib/goals/hooks/useGoals";
 import { compareQuartersDesc } from "@/lib/goals/meta";

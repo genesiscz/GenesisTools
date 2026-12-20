@@ -25,7 +25,7 @@ export const listConversations = createServerFn({ method: "GET" }).handler(async
 });
 
 export const createConversation = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string; title: string }) => d)
+    .validator((d: { id: string; title: string }) => d)
     .handler(async ({ data }): Promise<AiConversation> => {
         const userId = await requireUserId();
         const now = new Date().toISOString();
@@ -57,7 +57,7 @@ export const createConversation = createServerFn({ method: "POST" })
     });
 
 export const deleteConversation = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<{ success: true }> => {
         const userId = await requireUserId();
 
@@ -95,7 +95,7 @@ export const deleteConversation = createServerFn({ method: "POST" })
     });
 
 export const updateConversationTitle = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string; title: string }) => d)
+    .validator((d: { id: string; title: string }) => d)
     .handler(async ({ data }): Promise<{ success: true }> => {
         const userId = await requireUserId();
 
@@ -119,7 +119,7 @@ export const updateConversationTitle = createServerFn({ method: "POST" })
 // ============================================
 
 export const listMessages = createServerFn({ method: "GET" })
-    .inputValidator((d: { conversationId: string }) => d)
+    .validator((d: { conversationId: string }) => d)
     .handler(async ({ data }): Promise<AiMessage[]> => {
         const userId = await requireUserId();
 
@@ -147,9 +147,7 @@ export const listMessages = createServerFn({ method: "GET" })
     });
 
 export const appendMessage = createServerFn({ method: "POST" })
-    .inputValidator(
-        (d: { id: string; conversationId: string; role: "user" | "assistant" | "system"; content: string }) => d
-    )
+    .validator((d: { id: string; conversationId: string; role: "user" | "assistant" | "system"; content: string }) => d)
     .handler(async ({ data }): Promise<AiMessage> => {
         const userId = await requireUserId();
 

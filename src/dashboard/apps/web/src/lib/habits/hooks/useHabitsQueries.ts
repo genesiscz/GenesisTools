@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useInvalidateAndBroadcast } from "@/lib/sync/useBroadcastInvalidation";
-import { archiveHabit, type CreateHabitInput, createHabit, listHabits, toggleHabitToday } from "../habits.server";
+import { archiveHabit, type CreateHabitInput, createHabit, listHabits, toggleHabitToday } from "../habits.functions";
 import { HABITS_SYNC_CHANNEL } from "../habits-channel";
 import { habitKeys } from "../habits-keys";
 

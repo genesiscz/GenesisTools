@@ -1,7 +1,7 @@
 import { useDroppable } from "@dnd-kit/core";
 import { useState } from "react";
 import type { AssistantTask } from "@/drizzle";
-import type { FocusSessionBlock } from "@/lib/timer/timer-sync.server";
+import type { FocusSessionBlock } from "@/lib/timer/timer-sync.functions";
 import { FocusSessionGhost } from "./FocusSessionGhost";
 import { NowMarker } from "./NowMarker";
 import { TaskBlock } from "./TaskBlock";

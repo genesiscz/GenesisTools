@@ -3,7 +3,7 @@ import { Button } from "@ui/components/button";
 import { AlertTriangle } from "lucide-react";
 
 interface RouteErrorProps {
-    error: Error;
+    error: unknown;
     reset?: () => void;
 }
 
@@ -22,7 +22,8 @@ export function RouteError({ error, reset }: RouteErrorProps) {
             <div className="space-y-2">
                 <h1 className="font-mono text-xl font-bold text-foreground">Something went wrong</h1>
                 <p className="max-w-md text-sm text-muted-foreground">
-                    {error?.message || "An unexpected error occurred while loading this page."}
+                    {(error instanceof Error && error.message) ||
+                        "An unexpected error occurred while loading this page."}
                 </p>
             </div>
 

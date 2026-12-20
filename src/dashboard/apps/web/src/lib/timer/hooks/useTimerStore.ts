@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Timer } from "@/drizzle";
 import { broadcastInvalidate, CHRONO_SYNC_CHANNEL } from "@/lib/sync/useBroadcastInvalidation";
-import { createTimerOnServer, deleteTimerFromServer, getTimersFromServer } from "@/lib/timer/timer-sync.server";
+import { createTimerOnServer, deleteTimerFromServer, getTimersFromServer } from "@/lib/timer/timer-sync.functions";
 
 /** Dev fallback userId when no WorkOS session is present. */
 const DEV_USER_ID = "dev-user";

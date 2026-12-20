@@ -11,7 +11,7 @@ import { RouteSkeleton } from "@/components/RouteSkeleton";
 import { useServerEvents } from "@/lib/events/useServerEvents";
 import type { ReadingStatus } from "@/lib/reading/hooks/useReading";
 import { useReading } from "@/lib/reading/hooks/useReading";
-import type { ReadingItemRow } from "@/lib/reading/reading.server";
+import type { ReadingItemRow } from "@/lib/reading/reading.functions";
 import { READING_SYNC_CHANNEL, readingKeys } from "@/lib/reading/reading-keys";
 import { useBroadcastInvalidation } from "@/lib/sync/useBroadcastInvalidation";
 import { ReadingCard, ReadingDetailDialog, ReadingForm } from "./-reading";

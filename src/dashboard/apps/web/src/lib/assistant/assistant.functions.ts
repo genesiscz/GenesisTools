@@ -86,7 +86,7 @@ export const getAssistantTasks = createServerFn({
 export const getAssistantTask = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<AssistantTask | null> => {
         const userId = await requireUserId();
 
@@ -113,7 +113,7 @@ export const getAssistantTask = createServerFn({
 export const createAssistantTask = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantTask, "userId">) => d)
+    .validator((d: Omit<NewAssistantTask, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantTask | null> => {
         const userId = await requireUserId();
 
@@ -133,7 +133,7 @@ export const createAssistantTask = createServerFn({
 export const updateAssistantTask = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string; data: Partial<NewAssistantTask> }) => d)
+    .validator((d: { id: string; data: Partial<NewAssistantTask> }) => d)
     .handler(async ({ data: input }): Promise<AssistantTask | null> => {
         const userId = await requireUserId();
 
@@ -158,7 +158,7 @@ export const updateAssistantTask = createServerFn({
 export const deleteAssistantTask = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
 
@@ -200,7 +200,7 @@ export const getAssistantContextParkings = createServerFn({
 export const createAssistantContextParking = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantContextParking, "userId">) => d)
+    .validator((d: Omit<NewAssistantContextParking, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantContextParking | null> => {
         const userId = await requireUserId();
 
@@ -220,7 +220,7 @@ export const createAssistantContextParking = createServerFn({
 export const updateAssistantContextParking = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string; data: Partial<NewAssistantContextParking> }) => d)
+    .validator((d: { id: string; data: Partial<NewAssistantContextParking> }) => d)
     .handler(async ({ data: input }): Promise<AssistantContextParking | null> => {
         const userId = await requireUserId();
 
@@ -246,7 +246,7 @@ export const updateAssistantContextParking = createServerFn({
 export const getAssistantCompletions = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { limit?: number }) => d)
+    .validator((d: { limit?: number }) => d)
     .handler(async ({ data }): Promise<AssistantCompletion[]> => {
         const userId = await requireUserId();
 
@@ -269,7 +269,7 @@ export const getAssistantCompletions = createServerFn({
 export const createAssistantCompletion = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantCompletion, "userId">) => d)
+    .validator((d: Omit<NewAssistantCompletion, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantCompletion | null> => {
         const userId = await requireUserId();
 
@@ -308,7 +308,7 @@ export const getAssistantStreak = createServerFn({
 export const upsertAssistantStreak = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantStreak, "userId">) => d)
+    .validator((d: Omit<NewAssistantStreak, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantStreak | null> => {
         const userId = await requireUserId();
 
@@ -360,7 +360,7 @@ export const getAssistantBadges = createServerFn({
 export const createAssistantBadge = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantBadge, "userId">) => d)
+    .validator((d: Omit<NewAssistantBadge, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantBadge | null> => {
         const userId = await requireUserId();
 
@@ -384,7 +384,7 @@ export const createAssistantBadge = createServerFn({
 export const getAssistantCommunications = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { limit?: number }) => d)
+    .validator((d: { limit?: number }) => d)
     .handler(async ({ data }): Promise<AssistantCommunication[]> => {
         const userId = await requireUserId();
 
@@ -407,7 +407,7 @@ export const getAssistantCommunications = createServerFn({
 export const createAssistantCommunication = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantCommunication, "userId">) => d)
+    .validator((d: Omit<NewAssistantCommunication, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantCommunication | null> => {
         const userId = await requireUserId();
 
@@ -427,7 +427,7 @@ export const createAssistantCommunication = createServerFn({
 export const updateAssistantCommunication = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string; data: Partial<NewAssistantCommunication> }) => d)
+    .validator((d: { id: string; data: Partial<NewAssistantCommunication> }) => d)
     .handler(async ({ data: input }): Promise<AssistantCommunication | null> => {
         const userId = await requireUserId();
 
@@ -452,7 +452,7 @@ export const updateAssistantCommunication = createServerFn({
 export const deleteAssistantCommunication = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
 
@@ -474,7 +474,7 @@ export const deleteAssistantCommunication = createServerFn({
 export const getAssistantDecisions = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { limit?: number }) => d)
+    .validator((d: { limit?: number }) => d)
     .handler(async ({ data }): Promise<AssistantDecision[]> => {
         const userId = await requireUserId();
 
@@ -497,7 +497,7 @@ export const getAssistantDecisions = createServerFn({
 export const createAssistantDecision = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantDecision, "userId">) => d)
+    .validator((d: Omit<NewAssistantDecision, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantDecision | null> => {
         const userId = await requireUserId();
 
@@ -517,7 +517,7 @@ export const createAssistantDecision = createServerFn({
 export const updateAssistantDecision = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string; data: Partial<NewAssistantDecision> }) => d)
+    .validator((d: { id: string; data: Partial<NewAssistantDecision> }) => d)
     .handler(async ({ data: input }): Promise<AssistantDecision | null> => {
         const userId = await requireUserId();
 
@@ -542,7 +542,7 @@ export const updateAssistantDecision = createServerFn({
 export const deleteAssistantDecision = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
 
@@ -564,7 +564,7 @@ export const deleteAssistantDecision = createServerFn({
 export const getAssistantBlockers = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { activeOnly?: boolean }) => d)
+    .validator((d: { activeOnly?: boolean }) => d)
     .handler(async ({ data }): Promise<AssistantBlocker[]> => {
         const userId = await requireUserId();
 
@@ -590,7 +590,7 @@ export const getAssistantBlockers = createServerFn({
 export const getAssistantBlockersByTask = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { taskId: string }) => d)
+    .validator((d: { taskId: string }) => d)
     .handler(async ({ data }): Promise<AssistantBlocker[]> => {
         const userId = await requireUserId();
 
@@ -610,7 +610,7 @@ export const getAssistantBlockersByTask = createServerFn({
 export const createAssistantBlocker = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantBlocker, "userId">) => d)
+    .validator((d: Omit<NewAssistantBlocker, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantBlocker | null> => {
         const userId = await requireUserId();
 
@@ -630,7 +630,7 @@ export const createAssistantBlocker = createServerFn({
 export const updateAssistantBlocker = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string; data: Partial<NewAssistantBlocker> }) => d)
+    .validator((d: { id: string; data: Partial<NewAssistantBlocker> }) => d)
     .handler(async ({ data: input }): Promise<AssistantBlocker | null> => {
         const userId = await requireUserId();
 
@@ -655,7 +655,7 @@ export const updateAssistantBlocker = createServerFn({
 export const resolveAssistantBlocker = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<AssistantBlocker | null> => {
         const userId = await requireUserId();
 
@@ -684,7 +684,7 @@ export const resolveAssistantBlocker = createServerFn({
 export const getAssistantHandoffs = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { limit?: number }) => d)
+    .validator((d: { limit?: number }) => d)
     .handler(async ({ data }): Promise<AssistantHandoff[]> => {
         const userId = await requireUserId();
 
@@ -707,7 +707,7 @@ export const getAssistantHandoffs = createServerFn({
 export const getAssistantHandoffsByTask = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { taskId: string }) => d)
+    .validator((d: { taskId: string }) => d)
     .handler(async ({ data }): Promise<AssistantHandoff[]> => {
         const userId = await requireUserId();
 
@@ -729,7 +729,7 @@ export const getAssistantHandoffsByTask = createServerFn({
 export const createAssistantHandoff = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantHandoff, "userId">) => d)
+    .validator((d: Omit<NewAssistantHandoff, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantHandoff | null> => {
         const userId = await requireUserId();
 
@@ -749,7 +749,7 @@ export const createAssistantHandoff = createServerFn({
 export const updateAssistantHandoff = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string; data: Partial<NewAssistantHandoff> }) => d)
+    .validator((d: { id: string; data: Partial<NewAssistantHandoff> }) => d)
     .handler(async ({ data: input }): Promise<AssistantHandoff | null> => {
         const userId = await requireUserId();
 
@@ -796,7 +796,7 @@ export const getAssistantDeadlineRisks = createServerFn({
 export const getAssistantDeadlineRiskByTask = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { taskId: string }) => d)
+    .validator((d: { taskId: string }) => d)
     .handler(async ({ data }): Promise<AssistantDeadlineRisk | null> => {
         const userId = await requireUserId();
 
@@ -819,7 +819,7 @@ export const getAssistantDeadlineRiskByTask = createServerFn({
 export const createAssistantDeadlineRisk = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantDeadlineRisk, "userId">) => d)
+    .validator((d: Omit<NewAssistantDeadlineRisk, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantDeadlineRisk | null> => {
         const userId = await requireUserId();
 
@@ -843,7 +843,7 @@ export const createAssistantDeadlineRisk = createServerFn({
 export const getAssistantEnergySnapshots = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { limit?: number }) => d)
+    .validator((d: { limit?: number }) => d)
     .handler(async ({ data }): Promise<AssistantEnergySnapshot[]> => {
         const userId = await requireUserId();
 
@@ -864,7 +864,7 @@ export const getAssistantEnergySnapshots = createServerFn({
 export const createAssistantEnergySnapshot = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantEnergySnapshot, "userId">) => d)
+    .validator((d: Omit<NewAssistantEnergySnapshot, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantEnergySnapshot | null> => {
         const userId = await requireUserId();
 
@@ -888,7 +888,7 @@ export const createAssistantEnergySnapshot = createServerFn({
 export const getAssistantDistractions = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { limit?: number }) => d)
+    .validator((d: { limit?: number }) => d)
     .handler(async ({ data }): Promise<AssistantDistraction[]> => {
         const userId = await requireUserId();
 
@@ -909,7 +909,7 @@ export const getAssistantDistractions = createServerFn({
 export const createAssistantDistraction = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantDistraction, "userId">) => d)
+    .validator((d: Omit<NewAssistantDistraction, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantDistraction | null> => {
         const userId = await requireUserId();
 
@@ -933,7 +933,7 @@ export const createAssistantDistraction = createServerFn({
 export const getAssistantWeeklyReviews = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { limit?: number }) => d)
+    .validator((d: { limit?: number }) => d)
     .handler(async ({ data }): Promise<AssistantWeeklyReview[]> => {
         const userId = await requireUserId();
 
@@ -985,7 +985,7 @@ export const getAssistantCurrentWeekReview = createServerFn({
 export const createAssistantWeeklyReview = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantWeeklyReview, "userId">) => d)
+    .validator((d: Omit<NewAssistantWeeklyReview, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantWeeklyReview | null> => {
         const userId = await requireUserId();
 
@@ -1009,7 +1009,7 @@ export const createAssistantWeeklyReview = createServerFn({
 export const getAssistantCelebrations = createServerFn({
     method: "GET",
 })
-    .inputValidator((d: { unshownOnly?: boolean }) => d)
+    .validator((d: { unshownOnly?: boolean }) => d)
     .handler(async ({ data }): Promise<AssistantCelebration[]> => {
         const userId = await requireUserId();
 
@@ -1036,7 +1036,7 @@ export const getAssistantCelebrations = createServerFn({
 export const createAssistantCelebration = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: Omit<NewAssistantCelebration, "userId">) => d)
+    .validator((d: Omit<NewAssistantCelebration, "userId">) => d)
     .handler(async ({ data }): Promise<AssistantCelebration | null> => {
         const userId = await requireUserId();
 
@@ -1056,7 +1056,7 @@ export const createAssistantCelebration = createServerFn({
 export const markAssistantCelebrationShown = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<AssistantCelebration | null> => {
         const userId = await requireUserId();
 
@@ -1078,7 +1078,7 @@ export const markAssistantCelebrationShown = createServerFn({
 export const dismissAssistantCelebration = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<AssistantCelebration | null> => {
         const userId = await requireUserId();
 

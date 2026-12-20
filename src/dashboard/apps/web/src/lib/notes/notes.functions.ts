@@ -29,7 +29,7 @@ export const listNotes = createServerFn({ method: "GET" }).handler(async (): Pro
 // ============================================
 
 export const getNote = createServerFn({ method: "GET" })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<Note | null> => {
         const userId = await requireUserId();
 
@@ -52,7 +52,7 @@ export const getNote = createServerFn({ method: "GET" })
 // ============================================
 
 export const createNote = createServerFn({ method: "POST" })
-    .inputValidator((d: { title: string; body?: string; tags?: string[]; pinned?: number }) => d)
+    .validator((d: { title: string; body?: string; tags?: string[]; pinned?: number }) => d)
     .handler(async ({ data }): Promise<Note> => {
         const userId = await requireUserId();
 
@@ -89,7 +89,7 @@ export const createNote = createServerFn({ method: "POST" })
 // ============================================
 
 export const updateNote = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string; patch: Partial<Pick<NewNote, "title" | "body" | "tags" | "pinned">> }) => d)
+    .validator((d: { id: string; patch: Partial<Pick<NewNote, "title" | "body" | "tags" | "pinned">> }) => d)
     .handler(async ({ data }): Promise<Note> => {
         const userId = await requireUserId();
 
@@ -119,7 +119,7 @@ export const updateNote = createServerFn({ method: "POST" })
 // ============================================
 
 export const deleteNote = createServerFn({ method: "POST" })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
 

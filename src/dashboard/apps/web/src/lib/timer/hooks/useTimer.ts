@@ -10,7 +10,7 @@ import {
     setPomodoroSettings,
     startTimer,
     updateTimerMetadata,
-} from "@/lib/timer/timer-sync.server";
+} from "@/lib/timer/timer-sync.functions";
 import { formatTime, formatTimeCompact, useTimerEngine } from "./useTimerEngine";
 import { useTimerStore } from "./useTimerStore";
 

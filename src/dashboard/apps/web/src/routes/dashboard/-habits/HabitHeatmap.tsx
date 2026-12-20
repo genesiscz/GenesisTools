@@ -1,5 +1,5 @@
 import { cn } from "@ui/lib/utils";
-import type { HabitHeatmapDay } from "@/lib/habits/habits.server";
+import type { HabitHeatmapDay } from "@/lib/habits/habits.functions";
 import { todayKey } from "@/lib/habits/habits-dates";
 import { countToLevel, type HabitColor } from "./habit-catalog";
 

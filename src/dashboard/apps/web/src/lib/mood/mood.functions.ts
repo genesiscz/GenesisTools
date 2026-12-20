@@ -69,7 +69,7 @@ export interface MoodCheckInInput {
 }
 
 export const upsertMoodEntry = createServerFn({ method: "POST" })
-    .inputValidator((d: MoodCheckInInput) => d)
+    .validator((d: MoodCheckInInput) => d)
     .handler(async ({ data }): Promise<MoodEntryRow> => {
         const userId = await requireUserId();
         const day = assertDay(data.day);
@@ -118,7 +118,7 @@ export const upsertMoodEntry = createServerFn({ method: "POST" })
 // ============================================
 
 export const deleteMoodEntry = createServerFn({ method: "POST" })
-    .inputValidator((d: { day: string }) => d)
+    .validator((d: { day: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
         const day = assertDay(data.day);

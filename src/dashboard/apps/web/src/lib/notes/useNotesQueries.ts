@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { NewNote } from "@/drizzle";
-import { createNote, deleteNote, listNotes, updateNote } from "./notes.server";
+import { createNote, deleteNote, listNotes, updateNote } from "./notes.functions";
 import { notesKeys } from "./notes-keys";
 
 const queryConfig = {

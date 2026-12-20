@@ -3,7 +3,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@ui/components/textarea";
 import { FormDialog, FormField } from "@ui/custom";
 import { useState } from "react";
-import type { CreateGoalInput } from "@/lib/goals/goals.server";
+import type { CreateGoalInput } from "@/lib/goals/goals.functions";
 import { CATEGORY_OPTIONS, currentQuarter, quarterOptions } from "@/lib/goals/meta";
 
 interface GoalFormProps {

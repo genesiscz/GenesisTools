@@ -1,7 +1,7 @@
 import type { ActivityLogEntry, ActivityLogQueryOptions, ProductivityStats } from "@dashboard/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { clearActivityLogs, getActivityLogsFromServer } from "@/lib/timer/timer-sync.server";
+import { clearActivityLogs, getActivityLogsFromServer } from "@/lib/timer/timer-sync.functions";
 
 /** Server rows use ISO-string timestamps + nullable numbers; the UI type wants
  *  a Date and optional numbers. Normalize at the boundary. */
@@ -65,7 +65,7 @@ export interface ActivityLogFilter {
 /**
  * Hook for managing activity log data and filtering.
  * Backed by the SQLite activity_logs table via server functions. Timer
- * mutations persist events in `timer-sync.server.ts#mutate`; this query is
+ * mutations persist events in `timer-sync.functions.ts#mutate`; this query is
  * invalidated by `useTimerSSE` on every timer event so the log stays live.
  */
 export function useActivityLog({ userId, refreshInterval }: UseActivityLogOptions): UseActivityLogReturn {

@@ -3,7 +3,7 @@ import { Card } from "@ui/components/card";
 import { AnimatedCard } from "@ui/custom";
 import { Loader2, Trash2 } from "lucide-react";
 import { categoryStyle } from "@/lib/expenses/categories";
-import type { ExpenseRow } from "@/lib/expenses/expenses.server";
+import type { ExpenseRow } from "@/lib/expenses/expenses.functions";
 import { formatCents, formatDayLabel } from "@/lib/expenses/money";
 
 interface ExpenseListProps {

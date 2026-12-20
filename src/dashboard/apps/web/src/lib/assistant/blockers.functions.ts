@@ -6,7 +6,7 @@ import { requireUserId } from "@/lib/auth/requireUser";
 export const deleteAssistantBlocker = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<{ success: boolean }> => {
         const userId = await requireUserId();
 
@@ -24,7 +24,7 @@ export const deleteAssistantBlocker = createServerFn({
 export const reopenAssistantBlocker = createServerFn({
     method: "POST",
 })
-    .inputValidator((d: { id: string }) => d)
+    .validator((d: { id: string }) => d)
     .handler(async ({ data }): Promise<AssistantBlocker | null> => {
         const userId = await requireUserId();
 

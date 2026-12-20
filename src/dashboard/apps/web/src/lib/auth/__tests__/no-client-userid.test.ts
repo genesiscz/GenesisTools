@@ -7,7 +7,7 @@ import { describe, expect, test } from "vitest";
 // member's data. After Phase 2, every data server function derives the user
 // from requireUserId() (the session) — NEVER from the request payload.
 //
-// This statically scans every *.server.ts for an `inputValidator` whose input
+// This statically scans every *.functions.ts for a `validator` whose input
 // shape declares a `userId` field (or is the bare userId string). If this test
 // fails, a server fn reintroduced client-supplied identity — fix it, don't
 // weaken the test.
@@ -24,7 +24,7 @@ function walk(dir: string): string[] {
         const full = join(dir, entry);
         if (statSync(full).isDirectory()) {
             out.push(...walk(full));
-        } else if (entry.endsWith(".server.ts")) {
+        } else if (entry.endsWith(".functions.ts")) {
             out.push(full);
         }
     }
@@ -32,10 +32,10 @@ function walk(dir: string): string[] {
     return out;
 }
 
-// Matches `.inputValidator(... userId ...)` up to the closing `)` of the call.
-const INPUT_VALIDATOR_BLOCK = /\.inputValidator\(([\s\S]*?)\)\s*\.handler/g;
+// Matches `.validator(... userId ...)` up to the closing `)` of the call.
+const INPUT_VALIDATOR_BLOCK = /\.validator\(([\s\S]*?)\)\s*\.handler/g;
 
-describe("no client-supplied userId in server fn inputValidators", () => {
+describe("no client-supplied userId in server fn validators", () => {
     const files = walk(SERVER_FN_DIR);
 
     test("at least the known server-fn files are scanned", () => {
@@ -43,7 +43,7 @@ describe("no client-supplied userId in server fn inputValidators", () => {
     });
 
     for (const file of files) {
-        test(`${file.split("/apps/web/")[1]} has no userId in any inputValidator`, () => {
+        test(`${file.split("/apps/web/")[1]} has no userId in any validator`, () => {
             const src = readFileSync(file, "utf8");
             const offenders: string[] = [];
 
@@ -58,7 +58,7 @@ describe("no client-supplied userId in server fn inputValidators", () => {
                 }
             }
 
-            expect(offenders, `client-supplied userId found in inputValidator:\n${offenders.join("\n")}`).toEqual([]);
+            expect(offenders, `client-supplied userId found in validator:\n${offenders.join("\n")}`).toEqual([]);
         });
     }
 });

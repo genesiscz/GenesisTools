@@ -6,7 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-store";
 import { Store } from "@tanstack/store";
 import { useMemo } from "react";
-import { deleteAssistantBlocker, reopenAssistantBlocker } from "@/lib/assistant/blockers.server";
+import { deleteAssistantBlocker, reopenAssistantBlocker } from "@/lib/assistant/blockers.functions";
 import type { TaskBlocker, TaskBlockerInput, TaskBlockerUpdate } from "@/lib/assistant/types";
 import { generateBlockerId } from "@/lib/assistant/types";
 import { ASSISTANT_SYNC_CHANNEL, useInvalidateAndBroadcast } from "@/lib/sync/useBroadcastInvalidation";
