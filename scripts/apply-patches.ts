@@ -29,9 +29,8 @@ export const PATCHES: PatchEntry[] = [
     // A spinner whose output is not a terminal prints one line per message (clack's CI mode) instead of
     // an animation frame every 80 ms that floods logs and agent output.
     { pkg: "node_modules/@clack/prompts", patch: "patches/@clack%2Fprompts@1.7.0.patch" },
-    // Upstream fix for server.close() hanging on a mid-optimize dep; drop at vite >= 8.3.1.
-    { pkg: "node_modules/vite", patch: "patches/vite@8.2.2.patch", fixedIn: "8.3.1" },
-    // The deps optimizer kept writing into cacheDir after server.close(); applies on top of the patch above.
+    // The deps optimizer kept writing into cacheDir after server.close(). Upstream ships the close() hang fix of the
+    // old vite@8.2.2.patch since 8.3.1, and this patch applies on 8.4.2 without it.
     { pkg: "node_modules/vite", patch: "patches/vite@8.2.2-optimizer-close.patch" },
 ];
 

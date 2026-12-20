@@ -87,5 +87,10 @@
   "patchedDependencies": {
     "react-native-webview@13.16.0": "patches/react-native-webview@13.16.0.patch",
     "react-native-css-interop@0.2.4": "patches/react-native-css-interop@0.2.4.patch"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "proxy-addr": "^2.0.8",
+    "shell-quote": "^1.12.0"
   }
 }

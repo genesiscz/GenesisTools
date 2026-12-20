@@ -1,4 +1,4 @@
-Applied on top of vite@8.2.2.patch. vite main still has this race, so it carries no fixedIn.
+Applies on vite 8.4.2, which ships the close() fix of the removed vite@8.2.2.patch. vite main still has this race, so it carries no fixedIn.
 
 The deps optimizer could keep bundling into cacheDir after server.close() resolved:
 - onCrawlEnd() detaches optimizationResult before awaiting it, so close() neither cancels nor waits for that run;
