@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 struct ContextTab: View {
     @Bindable var detail: MeetingDetailModel
     @State private var targeted = false
+    /// The meeting's engine mode: how its next suggest and finish read the recording and this context.
+    @State private var mode = EngineModeModel()
 
     var body: some View {
         LoadablePane(state: detail.record, reading: "Reading the context…", retry: detail.reloadRecord) { record in
@@ -29,6 +31,14 @@ struct ContextTab: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14).padding(.vertical, 8)
+                Divider()
+                EngineModePicker(model: mode, title: "Mode for this meeting", titleWidth: 130, identifier: "meetings.context.mode") {
+                    Task { await mode.load(.meeting(record.id)) }
+                }
+                .frame(maxWidth: TranscriptBlockView.measure + 80, alignment: .leading)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                // A save, a change by the CLI (the record reloads) and a new project each read the mode again.
+                .task(id: [record.id, record.project ?? "", record.mode ?? ""]) { await mode.load(.meeting(record.id)) }
                 Divider()
                 if record.context.isEmpty {
                     EmptyState(symbol: "doc.on.doc", text: "No context yet",

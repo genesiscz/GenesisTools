@@ -843,6 +843,8 @@ struct ProjectSummary: View {
     let settings: ProjectSettings?
     let wispr: MeetingsSettings.Source?
     let meetingID: String?
+    /// The project's engine mode, read for the project this summary shows.
+    @State private var mode = EngineModeModel()
 
     var body: some View {
         let rules = Self.rules(folders: wispr?.match[name]?.folders ?? [], calendars: settings?.match?.calendar?.calendars ?? [],
@@ -858,6 +860,9 @@ struct ProjectSummary: View {
             // The counts take their own line: beside the two buttons they wrapped in the list's width.
             Text(verbatim: "\(Plural.count(settings?.match?.people.count ?? 0, "paired person", "paired people")) · \(Plural.count(settings?.dictionary?.entries.count ?? 0, "dictionary entry", "dictionary entries"))")
                 .font(.system(size: 11.5)).foregroundStyle(.secondary)
+            EngineModePicker(model: mode, title: "Engine mode", identifier: "meetings.project.mode") {
+                Task { await mode.load(.project(name)) }
+            }
             HStack(spacing: 8) {
                 GhostButton("Edit rules…", symbol: "slider.horizontal.3", tooltip: "Open Settings → Meetings → Projects at this project",
                             identifier: "meetings.project.rules") {
@@ -871,6 +876,7 @@ struct ProjectSummary: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14).padding(.vertical, 10)
+        .task(id: name) { await mode.load(.project(name)) }
     }
 
     /// The rules that hold a value, in the order Settings lists them. A rule without one is left out.
