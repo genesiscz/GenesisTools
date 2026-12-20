@@ -32,7 +32,7 @@ export const getBilling = createServerFn({ method: "GET" }).handler(async () => 
 const checkoutInput = z.object({ tier: z.enum(["pro", "team"]) });
 
 export const startCheckout = createServerFn({ method: "POST" })
-    .inputValidator(checkoutInput)
+    .validator(checkoutInput)
     .handler(async ({ data }) => {
         const user = await currentUser();
         const subscription = await cloudStore.ensureSubscription(user.id);

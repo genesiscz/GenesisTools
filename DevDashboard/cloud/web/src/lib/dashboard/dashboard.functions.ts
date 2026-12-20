@@ -43,7 +43,7 @@ export const listDevices = createServerFn({ method: "GET" }).handler(async () =>
 const removeDeviceInput = z.object({ deviceId: z.string().min(1) });
 
 export const removeDevice = createServerFn({ method: "POST" })
-    .inputValidator(removeDeviceInput)
+    .validator(removeDeviceInput)
     .handler(async ({ data }) => {
         const accountId = await currentUserId();
         const devices = await cloudStore.listDevices(accountId);
@@ -66,7 +66,7 @@ export const getSettings = createServerFn({ method: "GET" }).handler(async () =>
 const updateSettingsInput = z.object({ pushAlertsEnabled: z.boolean() });
 
 export const updateSettings = createServerFn({ method: "POST" })
-    .inputValidator(updateSettingsInput)
+    .validator(updateSettingsInput)
     .handler(async ({ data }) => {
         const accountId = await currentUserId();
         await cloudStore.upsertSettings(accountId, { pushAlertsEnabled: data.pushAlertsEnabled });
@@ -88,7 +88,7 @@ const claimSubdomainInput = z.object({
 });
 
 export const claimSubdomain = createServerFn({ method: "POST" })
-    .inputValidator(claimSubdomainInput)
+    .validator(claimSubdomainInput)
     .handler(async ({ data }) => {
         const accountId = await currentUserId();
 
@@ -147,7 +147,7 @@ const pairDeviceInput = z.object({
 });
 
 export const pairDevice = createServerFn({ method: "POST" })
-    .inputValidator(pairDeviceInput)
+    .validator(pairDeviceInput)
     .handler(async ({ data }) => {
         const accountId = await currentUserId();
 
