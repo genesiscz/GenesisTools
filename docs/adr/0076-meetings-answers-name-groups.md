@@ -106,16 +106,26 @@ is the same meeting after the automatic finish.
   2026-11-19 it left 624 of 732 lines without a name. It stays as it is for meetings with somebody remote.
 - **The room label rule in every meeting.** With somebody remote, one stray line under a second room person's label
   would turn every line of the recording account into a guess of its owner, which is the case R18 exists for.
+- **One candidate per person inside the eligibility rule, for now.** 624 of the 727 open candidate ranges of the
+  five answered meetings list one person twice (a name beside its roster account, a person beside the Guest
+  account). Keying `speakersFor` by person fixed the count and lost names, whichever spelling stood for the person:
+  with the merge's name one meeting lost 20 guesses, with the first spelling another lost 369, because the answers
+  and the voice names are compared with the candidates by spelling. Every such comparison has to become
+  person-aware first.
 
 ## Consequences
 
 - Answers that an agent wrote for a person do nothing until the person repeats them. One shell script with the same
   `decide` commands, run by the person, is enough.
-- A finish still raises the count of open questions, because the review fills its budget again with the next items
-  (low-confidence ranges an agent stated, conflicts between an old suggestion and a new guess). The count is no
+- A finish still raises the count of open questions. Most of the added questions are consequential (a line with a
+  commitment whose speaker is not sure), and the review asks those outside the question cap. The count is no
   measure of how sure the transcript is; the lines by disposition are.
 - A line that several people speak is still one line with one name. The 54 open questions of one meeting that ask
   where the voices change inside a line are untouched.
+- A hand-enrolled voice sample is still refused by both trust tiers. In a blind replay with the recording user's 75
+  hand samples let into the guess tier, no line changed its name and 821 lines changed their percentage (right
+  guesses at 80 % or more: 27 to 47; wrong ones: 1 to 8, all new ones in one meeting whose truth is in doubt). Whether
+  an ear-named line may be a guess-only sample is the owner's decision.
 - The voice backfill still learns only from answered questions and confirmations, not from assignments.
 - A voice sample that a person enrols by hand (`voices add --confirmed`) gives the automatic mode nothing. It has no
   confirmed item and no learning receipt, so both library tiers refuse it (`item-not-confirmed`). A blind replay of
