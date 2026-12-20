@@ -2,6 +2,7 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { z } from "zod";
 import type { PhysicalAddress } from "../signal/VerifiedPcm";
 import type { Detection } from "./Diarizer";
+import { globalLocalVoices, globalRule } from "./GlobalVoices";
 import { recordingGrid } from "./RecordingTurns";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -101,7 +102,14 @@ export class RecordingCapture {
 
     lookup(key: Key): Detection {
         const row = this.rows.get(this.key(key));
-        if (!row || row.value.pcmDigest !== key.address.pcmDigest) {
+        const settings = row?.value.runtime?.settings;
+        // A capture made under another grouping rule holds that rule's groups.
+        const otherRule =
+            settings !== undefined &&
+            "globalRule" in settings &&
+            sha256Json([settings.globalRule, settings.globalLocalVoices]) !==
+                sha256Json([globalRule, globalLocalVoices]);
+        if (!row || row.value.pcmDigest !== key.address.pcmDigest || otherRule) {
             throw new Error("Missing matching recording capture");
         }
         return structuredClone(row.value);

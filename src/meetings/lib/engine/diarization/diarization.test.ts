@@ -407,4 +407,22 @@ test("a recording capture cannot follow a changed model, clock, signal, channel 
     const changed = cache.export();
     changed[0]!.digest = "a".repeat(64);
     expect(() => RecordingCapture.read(changed)).toThrow("capture");
+    // A capture made under another grouping rule holds that rule's groups.
+    const { globalLocalVoices, globalRule } = await import("./GlobalVoices");
+    const ruled = (keepShare: number) => ({
+        ...found,
+        runtime: {
+            backend: "global",
+            version: "1",
+            nativeDigest: "e".repeat(64),
+            ...assets,
+            settings: { globalRule: { ...globalRule, keepShare }, globalLocalVoices },
+        },
+    });
+    const older = new RecordingCapture();
+    older.keep(key, ruled(0.012));
+    expect(() => RecordingCapture.read(older.export()).lookup(key)).toThrow("capture");
+    const current = new RecordingCapture();
+    current.keep(key, ruled(globalRule.keepShare));
+    expect(RecordingCapture.read(current.export()).lookup(key)).toEqual(ruled(globalRule.keepShare));
 });
