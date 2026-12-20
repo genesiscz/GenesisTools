@@ -642,6 +642,11 @@ describe("speaker answers and their project voice prints", () => {
                 },
             ]);
             expect(library.receipts).toMatchObject([{ kind: "learn", token: mine.entry!.token, item: "a1" }]);
+            const { listProjectVoices } = await import("./voices");
+            const listed = await listProjectVoices({ store: fx.store, project: fx.project });
+            expect(listed.people.flatMap((row) => row.samples.map((one) => one.decision))).toEqual([
+                { token: mine.entry!.token, item: "a1" },
+            ]);
             const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
             const view = (guessFrom: VoiceGuessSource) => RecordingProfiles.read(fx.store, next, "verified", guessFrom);
             expect(view("assignments")?.view.library.samples).toHaveLength(0);

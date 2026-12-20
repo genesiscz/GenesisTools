@@ -76,6 +76,8 @@ export interface VoicesAccess {
 
 export interface VoiceSampleRow extends Omit<VoiceSample, "embedding" | "sourceSha" | "transferred"> {
     sample: number;
+    /** The journal entry (`token`) and the item or assignment (`item`) its active learn receipt names, when it has one. */
+    decision?: { token: string; item: string };
     words: string;
     title?: string;
     transferred: boolean;
@@ -254,6 +256,13 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
     const spokenIn = new Map<string, Promise<SpokenIndex>>();
     const people: VoicePersonRow[] = [];
     const directory = groupedOwners(view);
+    const decisions = new Map(
+        view.library.receipts.flatMap((row) =>
+            row.kind === "learn" && row.active !== false
+                ? [[row.id, { token: row.token, item: row.item }] as const]
+                : []
+        )
+    );
     for (const group of selected) {
         const samples: VoiceSampleRow[] = [];
         for (const [index, { sourceSha: _sha, ...sample }] of group.samples.entries()) {
@@ -284,8 +293,10 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
                     log.debug({ error, meeting: sample.meeting }, "voice sample source unavailable");
                 }
             }
+            const decision = decisions.get(sample.id);
             samples.push({
                 ...sample,
+                ...(decision ? { decision } : {}),
                 sample: index + 1,
                 words,
                 available,

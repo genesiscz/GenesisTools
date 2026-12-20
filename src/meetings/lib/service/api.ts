@@ -1651,6 +1651,8 @@ const voiceSampleRowSchema = z.object({
     origin: z.enum(["answer", "confirm", "enrol", "assign", "legacy"]),
     acquiredBy: z.enum(["live", "backfill", "migration", "manual"]),
     source: sourceSchema,
+    /** The journal entry and the item or assignment that taught the sample, from its learn receipt. */
+    decision: z.object({ token: z.string(), item: z.string() }).optional(),
     sample: z.number().int().positive(),
     meeting: z.string(),
     seat: z.enum(["mic", "call"]),
