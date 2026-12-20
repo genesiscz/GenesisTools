@@ -12,6 +12,15 @@ import {
 } from "./rehearsal";
 import { formatRttm, parseRttm } from "./rttm";
 import type { DerOptions, SpeakerTurn } from "./types";
+import {
+    dumpHearings,
+    groupOwners,
+    type HeardLine,
+    type HearingDump,
+    measureWindows,
+    type Piece,
+    windowRules,
+} from "./windows";
 
 const full: DerOptions = { collar: 0, skipOverlap: false };
 const turn = (speaker: string, start: number, end: number): SpeakerTurn => ({ speaker, start, end });
@@ -233,5 +242,113 @@ describe("rehearsal rules", () => {
     it("keys open questions by their sorted rule set", () => {
         expect(rulesKey({ rules: ["voice-group", "acoustic"] })).toBe("acoustic+voice-group");
         expect(rulesKey({ rules: [] })).toBe("none");
+    });
+});
+
+describe("sample windows", () => {
+    const clean = (from: number, to: number, group: string): Piece => [from, to, "clean", group, "speech"];
+    const heard = (line: number, pieces: Piece[], extra: Partial<HeardLine> = {}): HeardLine => {
+        const groups = new Set(pieces.flatMap((piece) => (piece[3] ? piece[3].split("+") : [])));
+        return {
+            line,
+            side: "mic",
+            kind: groups.size === 1 ? "single" : "multiple",
+            verified: true,
+            ...(groups.size === 1 ? { single: [...groups][0] } : {}),
+            cleanWindow: false,
+            pieces,
+            ...extra,
+        };
+    };
+    const dump: HearingDump = {
+        meeting: "2026-01-02_03-04-invented-title",
+        sampler: "exclusive-turn",
+        rate: 16_000,
+        lines: [
+            heard(0, [clean(0, 32_000, "g1")], { cleanWindow: true }),
+            heard(1, [clean(0, 40_000, "g1"), clean(40_000, 44_000, "g2")]),
+            heard(2, [[0, 1600, "uncertain", "", ""], clean(1600, 33_600, "g2")]),
+            heard(3, [clean(0, 32_000, "g1"), clean(32_000, 34_000, "g2")]),
+            heard(4, [clean(0, 32_000, "g3")], { cleanWindow: true }),
+            heard(5, [clean(0, 32_000, "g1")], { refusal: "opposite-speech" }),
+            heard(6, [clean(0, 32_000, "g1")], { kind: "echo" }),
+        ],
+    };
+    const truth = new Map([
+        [0, "Alice"],
+        [1, "Alice"],
+        [2, "Bob"],
+        [3, "Bob"],
+        [5, "Alice"],
+    ]);
+
+    it("gives each voice group the truth person with most of its exclusive seconds", () => {
+        expect(groupOwners(dump, truth)).toEqual(
+            new Map([
+                ["g1", "Alice"],
+                ["g2", "Bob"],
+            ])
+        );
+    });
+
+    it("counts the lines each rule accepts, and the accepted truth lines whose voice is another person's", () => {
+        const [present, stretch] = windowRules(["exclusive-turn", "dominant-stretch"], false);
+        expect(measureWindows({ dump, truth, ...present!, replayed: true })).toEqual({
+            sampler: "exclusive-turn",
+            meeting: "2026-01-02_03-04",
+            lines: 7,
+            accepted: 2,
+            truth: 5,
+            truthAccepted: 1,
+            wrong: 0,
+            unowned: 0,
+            replay: 2,
+        });
+        expect(measureWindows({ dump, truth, ...stretch!, replayed: false })).toMatchObject({
+            accepted: 5,
+            truthAccepted: 4,
+            wrong: 1,
+        });
+        expect(windowRules([], true).map((rule) => rule.name)).toContain("dominant-stretch 70 % 1.0 s");
+    });
+
+    it("keeps the report's intervals and refusals under short group ids", () => {
+        const group = "f".repeat(64);
+        const result = dumpHearings({
+            meeting: "m",
+            sampler: "exclusive-turn",
+            hearings: [
+                {
+                    index: 3,
+                    fromSec: 1,
+                    toSec: 3,
+                    side: "call",
+                    verified: true,
+                    kind: "single",
+                    digest: "d",
+                    samples: 32_000,
+                    group,
+                    window: { fromSec: 1, toSec: 3, group },
+                    cleanWindow: "key",
+                    intervals: [
+                        { fromSample: 0, toSample: 32_000, reason: "clean", masks: ["speech"], groups: [group] },
+                    ],
+                    share: 1,
+                    seconds: 2,
+                },
+            ],
+        });
+        expect(result.lines).toEqual([
+            {
+                line: 3,
+                side: "call",
+                kind: "single",
+                verified: true,
+                single: "g1",
+                window: "g1",
+                cleanWindow: true,
+                pieces: [[0, 32_000, "clean", "g1", "speech"]],
+            },
+        ]);
     });
 });

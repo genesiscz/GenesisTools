@@ -22,7 +22,8 @@ import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { journalEntrySchema } from "./decision-actions";
 import { duplicateMeeting } from "./duplicate";
 import { embedVoiceWindows, type VoiceWindowEncoder } from "./engine/embedding/encode";
-import { sampleVoiceWindows } from "./engine/sampling/registry";
+import { DominantStretchSampler, STRETCH_RULE } from "./engine/sampling/DominantStretchSampler";
+import { samplers, sampleVoiceWindows } from "./engine/sampling/registry";
 import type { VoiceSamplingInput } from "./engine/sampling/VoiceSampler";
 import { fitPieceClock } from "./engine/signal/clock";
 import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
@@ -913,6 +914,76 @@ test("exclusive turns recover usable interiors without joining adjacent groups o
     ).toEqual([]);
 });
 
+test("a dominant-stretch sampler offers the longest stretch of a line's main voice where the whole-line rule offers none", () => {
+    const at = (fromSec: number, toSec: number) => ({ fromSample: fromSec * echoRate, toSample: toSec * echoRate });
+    const line = (turns: VoiceSamplingInput["turns"]): VoiceSamplingInput => ({
+        ...voiceSamplingFixture(),
+        span: at(0, 10),
+        targetGroup: undefined,
+        turns,
+        masks: turns.map((turn) => ({ ...turn, kind: "speech" as const })),
+    });
+    const offer = (id: "exclusive-turn" | "dominant-stretch", input: VoiceSamplingInput, single?: string) => {
+        const sampler = samplers.create(id);
+        const { intervals } = sampler.select(input);
+        return sampler.offer({ span: input.span, intervals, sampleRate: echoRate, single });
+    };
+    // One voice and a silent edge: the whole-line rule refuses the edge, the stretch is the voice.
+    const edge = line([{ ...at(0.5, 10), group: "a" }]);
+    expect(offer("exclusive-turn", edge, "a")).toEqual({ refused: "interval-uncertain" });
+    expect(offer("dominant-stretch", edge, "a")).toEqual({ window: { ...at(0.5, 10), group: "a" } });
+    // A fraction of a second of a second voice.
+    const brief = line([
+        { ...at(0, 9.6), group: "a" },
+        { ...at(9.6, 10), group: "b" },
+    ]);
+    expect(offer("exclusive-turn", brief)).toEqual({ refused: "not-single" });
+    expect(offer("dominant-stretch", brief)).toEqual({ window: { ...at(0, 9.6), group: "a" } });
+    expect(
+        offer(
+            "dominant-stretch",
+            line([
+                { ...at(0, 6), group: "a" },
+                { ...at(6, 10), group: "b" },
+            ])
+        )
+    ).toEqual({ refused: "shared" });
+    // A short overlap joins the stretch. A longer one, or the other voice alone for any time, splits it.
+    const across = (other: { fromSec: number; toSec: number }, alone: boolean) =>
+        offer(
+            "dominant-stretch",
+            line(
+                alone
+                    ? [
+                          { ...at(0, other.fromSec), group: "a" },
+                          { ...at(other.fromSec, other.toSec), group: "b" },
+                          { ...at(other.toSec, 10), group: "a" },
+                      ]
+                    : [
+                          { ...at(0, 10), group: "a" },
+                          { ...at(other.fromSec, other.toSec), group: "b" },
+                      ]
+            )
+        );
+    expect(across({ fromSec: 4, toSec: 4.2 }, false)).toEqual({ window: { ...at(0, 10), group: "a" } });
+    expect(across({ fromSec: 4, toSec: 4.5 }, false)).toEqual({ window: { ...at(4.5, 10), group: "a" } });
+    expect(across({ fromSec: 4, toSec: 4.2 }, true)).toEqual({ window: { ...at(4.2, 10), group: "a" } });
+    // Only short stretches: refused by the default, offered by a variant with a lower minimum.
+    const gaps = line([
+        { ...at(0, 1.2), group: "a" },
+        { ...at(2, 3.2), group: "a" },
+    ]);
+    expect(offer("dominant-stretch", gaps, "a")).toEqual({ refused: "short" });
+    const lenient = new DominantStretchSampler({ ...STRETCH_RULE, minSec: 1 });
+    expect(lenient.offer({ span: gaps.span, intervals: lenient.select(gaps).intervals, sampleRate: echoRate })).toEqual(
+        { window: { ...at(0, 1.2), group: "a" } }
+    );
+    // The windows that the matcher embeds are those of exclusive-turn.
+    expect(sampleVoiceWindows("dominant-stretch", brief).windows).toEqual(
+        sampleVoiceWindows("exclusive-turn", brief).windows
+    );
+});
+
 test("embeddings consume exact per-window PCM and report changed digests without reusing results", async () => {
     const input = voiceSamplingFixture();
     const calls: string[] = [];
@@ -1252,6 +1323,18 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     expect(read(2, 9, 13)?.kind).toBe("overlap");
     expect(read(3, 3, 7, true)).toMatchObject({ kind: "echo", samples: 0 });
     expect(read(4, 2, 4)).toBeUndefined();
+    expect(clean?.window).toMatchObject({ fromSec: 3, toSec: 7 });
+    expect(clean?.window?.group).toBe(clean?.group);
+    // Half a second of a second voice: the whole-line rule offers nothing, the stretch rule the first voice's turn.
+    expect(read(5, 3, 7.5)).toMatchObject({ kind: "multiple", wholeVoice: false, notWhole: "not-single" });
+    expect(read(5, 3, 7.5)?.window).toBeUndefined();
+    const stretch = measured.observe({ index: 5, fromSec: 3, toSec: 7.5 }, samplers.create("dominant-stretch"), false);
+    expect(stretch).toMatchObject({ kind: "multiple", wholeVoice: false, window: { fromSec: 3 } });
+    expect(stretch?.notWhole).toBeUndefined();
+    expect(stretch?.window?.toSec).toBeCloseTo(7, 6);
+    // The report keeps the intervals with the same group ids as the window, for the window benchmark.
+    expect(stretch?.intervals).toHaveLength(2);
+    expect(stretch?.intervals?.[0]?.groups[0]).toBe(stretch?.window?.group);
     const whole = measured.observe({ index: 0, fromSec: 3, toSec: 7 }, MeetingEngine.named("legacy").sampler, false);
     expect(whole?.digest).not.toEqual(clean?.digest);
     expect(whole!.samples).toBe(clean!.samples);
