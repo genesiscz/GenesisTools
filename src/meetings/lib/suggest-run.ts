@@ -31,6 +31,7 @@ import { loadMeetingContext, type MeetingContextResult } from "./engine/context/
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
 import { RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
+import { voiceGuessSource } from "./engine/learning/guess-sources";
 import { RecordingProfiles } from "./engine/learning/RecordingProfiles";
 import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
 import type { ModeName } from "./engine/modes";
@@ -601,7 +602,7 @@ async function readSuggestInputs(
         const enabled = config.global.speakerLabels.voice.enabled;
         const read =
             !options.learning && enabled
-                ? RecordingProfiles.read(store, record, options.engine.mode.parts.learn)
+                ? RecordingProfiles.read(store, record, options.engine.mode.parts.learn, voiceGuessSource(config))
                 : undefined;
         const profiles = options.learning ? await options.engine.knowledge(options.learning) : read;
         // Group naming: the grouping's voices name whole groups, as guesses, with the second library tier.

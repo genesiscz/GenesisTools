@@ -1,21 +1,31 @@
 import { isDeepStrictEqual } from "node:util";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { projectNameSchema } from "@genesiscz/utils/meetings/config";
-import { type MeetingRecord, missingMeetingText, voiceRootMeeting } from "@genesiscz/utils/meetings/record";
+import { MeetingsConfigStore, projectNameSchema, type VoiceGuessSource } from "@genesiscz/utils/meetings/config";
+import {
+    type MeetingRecord,
+    missingMeetingText,
+    type SpeakerAssignment,
+    voiceRootMeeting,
+} from "@genesiscz/utils/meetings/record";
 import { meetingVoiceOwner, readVoiceLibrary, sourceForVoicePrint } from "@genesiscz/utils/meetings/voice-library";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { DecisionJournal } from "./decision-journal";
+import { admitsGuess, voiceGuessSource } from "./engine/learning/guess-sources";
+import { resolveMode } from "./engine/modes/resolve";
 import { recordPeople } from "./listen-answers";
 import { OpenedMeeting } from "./opened-meeting";
 import { errorText } from "./shared";
+import { overriddenSince } from "./speaker-assign";
 import {
     answeredVoiceTargets,
+    assignedVoiceTargets,
     journalVoices,
     prepareVoicePrints,
     type VoicePrintChange,
     type VoiceSourceChecks,
     type VoiceTarget,
     voiceLineVersions,
+    voiceOrigin,
 } from "./voice-samples";
 import type { VoicesAccess } from "./voices";
 
@@ -67,6 +77,45 @@ export function looksLikeOnePerson(name: string, known: readonly string[] = []):
     return true;
 }
 
+/** Whether an assignment still stands as the entry gave it: not undone, not given to another person, not overridden. */
+function assignmentStands(record: MeetingRecord, entry: BackfillDecision["entry"], id: string): boolean {
+    const after = entry.assignments?.find((row) => row.id === id)?.after;
+    const now: readonly SpeakerAssignment[] = record.speakers.assignments ?? [];
+    return !!after && now.some((row) => isDeepStrictEqual(row, after)) && !overriddenSince(now, after);
+}
+
+/**
+ * The sampler's clean window of each line (by transcript index) of a meeting: the finish run's recording stage, as a
+ * preview that writes nothing. A line the sampler did not hear as one whole voice has no key.
+ */
+async function finishCleanWindows(
+    access: VoicesAccess,
+    record: MeetingRecord,
+    signal?: AbortSignal
+): Promise<ReadonlyMap<number, string>> {
+    // The finish engine is loaded only for a backfill of ear-named lines.
+    const [{ previewForFinish }, { MeetingEngine }] = await Promise.all([
+        import("./suggest-run"),
+        import("./engine/MeetingEngine"),
+    ]);
+    const config = await (access.config?.() ?? new MeetingsConfigStore(access.store.storage).read());
+    const mode = resolveMode({ command: "finish", record, config });
+    const opened = OpenedMeeting.of(access.store, record, access.linkedSource?.(record), config);
+    const result = await previewForFinish({
+        store: access.store,
+        record,
+        opened,
+        rules: ["speakers"],
+        engine: MeetingEngine.named(mode.mode),
+        signal,
+    });
+    return new Map(
+        (result.recording?.hearings ?? []).flatMap((row) =>
+            row.cleanWindow ? [[row.index, row.cleanWindow] as const] : []
+        )
+    );
+}
+
 async function prepareDecisions(
     access: VoicesAccess,
     journal: DecisionJournal,
@@ -93,12 +142,17 @@ async function prepareDecisions(
         if (entry.meeting !== record.id) {
             throw new Error(`Decision ${entry.token} belongs to ${entry.meeting}, not ${record.id}.`);
         }
-        for (const target of answeredVoiceTargets(entry, people)) {
+        const assigned = job.guessFrom && admitsGuess(job.guessFrom, "assign") ? assignedVoiceTargets(entry) : [];
+        for (const target of [...answeredVoiceTargets(entry, people), ...assigned]) {
             if (!looksLikeOnePerson(target.voice.person, listed)) {
                 decisions.push({ ...target, changes: [], skipped: "the answer is a sentence, not one person" });
                 continue;
             }
-            if (owners.get(target.voice.item) !== entry.token) {
+            const stands =
+                entry.action.kind === "assign"
+                    ? assignmentStands(record, entry, target.voice.item)
+                    : owners.get(target.voice.item) === entry.token;
+            if (!stands) {
                 decisions.push({ ...target, changes: [], skipped: "confirmation undone or replaced" });
                 continue;
             }
@@ -114,6 +168,17 @@ async function prepareDecisions(
     if (active.length) {
         const opened = OpenedMeeting.of(access.store, record, access.linkedSource?.(record), await access.config?.());
         try {
+            // A line named by ear has no measured window of its own: the sampler of a finish run decides it.
+            const byEar = active.filter((decision) => decision.entry.action.kind === "assign");
+            if (byEar.some((decision) => !decision.saved?.length)) {
+                const windows = await (job.cleanWindows ?? ((one) => finishCleanWindows(access, one, job.signal)))(
+                    record
+                );
+                for (const decision of byEar) {
+                    decision.cleanWindows = windows;
+                }
+            }
+
             for (const prepared of await prepareVoicePrints(opened, active, {
                 dryRun,
                 signal: job.signal,
@@ -154,6 +219,13 @@ export interface LearningRun {
     tokens?: ReadonlySet<string>;
     signal?: AbortSignal;
     acquiredBy?: "live" | "backfill";
+    /**
+     * What the guess tier may learn besides answers (`meetings.voices.guessFrom`). `assignments` adds the lines a person
+     * named by ear; an explicit backfill reads it from the config when the caller gives none.
+     */
+    guessFrom?: VoiceGuessSource;
+    /** The sampler's clean windows of the meeting's lines (default: a finish preview). Tests give their own. */
+    cleanWindows?: (record: MeetingRecord) => Promise<ReadonlyMap<number, string>>;
     progress?: (progress: { done: number; total: number; added: number; skipped: number; step: string }) => void;
     publishWhenFree?: (publish: () => Promise<BackfillRow[]>) => Promise<BackfillRow[]>;
 }
@@ -178,7 +250,13 @@ export async function learnMeetingVoices(options: {
     dryRun: boolean;
     job?: LearningRun;
 }): Promise<BackfillRow[]> {
-    const { access, record, project, dryRun, job = {} } = options;
+    const { access, record, project, dryRun } = options;
+    const job: LearningRun = { ...options.job };
+    if (job.acquiredBy !== "live" && !job.guessFrom) {
+        job.guessFrom = voiceGuessSource(
+            await (access.config?.() ?? new MeetingsConfigStore(access.store.storage).read())
+        );
+    }
     const journal = new DecisionJournal({ store: access.store });
     job.signal?.throwIfAborted();
     const checks: VoiceSourceChecks = new Map();
@@ -235,12 +313,13 @@ export async function learnMeetingVoices(options: {
             if (!reason && current.project !== project) {
                 reason = "meeting project changed";
             }
-            if (
-                !reason &&
-                (item?.status !== "confirmed" ||
-                    item.decision?.token !== entry.token ||
-                    !isDeepStrictEqual(item, original))
-            ) {
+            const stands =
+                entry.action.kind === "assign"
+                    ? assignmentStands(current, entry, voice.item)
+                    : item?.status === "confirmed" &&
+                      item.decision?.token === entry.token &&
+                      isDeepStrictEqual(item, original);
+            if (!reason && !stands) {
                 reason = "confirmation undone or replaced";
             }
             if (!reason && !sameSource) {
@@ -254,7 +333,13 @@ export async function learnMeetingVoices(options: {
                 skip(row, reason, count);
             }
             if (decision.missing) {
-                skip(row, "no complete line with usable channel and voice evidence", decision.missing);
+                skip(
+                    row,
+                    decision.cleanWindows
+                        ? "no clean window of one voice, or no usable channel"
+                        : "no complete line with usable channel and voice evidence",
+                    decision.missing
+                );
             }
             for (const change of decision.changes) {
                 const check = checks.get(change);
@@ -277,7 +362,7 @@ export async function learnMeetingVoices(options: {
                     ...change,
                     project,
                     item: voice.item,
-                    origin: entry.action.kind === "confirm" ? "confirm" : "answer",
+                    origin: voiceOrigin(entry),
                     acquiredBy: job.acquiredBy ?? "backfill",
                     token: entry.token,
                     source: change.source ?? sourceForVoicePrint(change.after, root),

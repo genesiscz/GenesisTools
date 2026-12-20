@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { VoiceGuessSource } from "@genesiscz/utils/meetings/config";
 import {
     type MeetingItem,
     type MeetingRecord,
@@ -13,6 +14,7 @@ import {
     type VoiceSample,
 } from "@genesiscz/utils/meetings/voice-library";
 import { recordPeople } from "../../listen-answers";
+import { admitsGuess, isPersonOrigin } from "./guess-sources";
 import { learningMaterialDigest, windowKey } from "./material";
 import { type LearningProof, type LearningSupport, readLearningSnapshot } from "./profile-view";
 
@@ -47,7 +49,13 @@ export class RecordingProfiles {
             ]);
     }
 
-    static read(store: MeetingStore, record: MeetingRecord, policy: LearningSupport["policy"]) {
+    /** `guessFrom`: what the guess tier may learn besides answers (`meetings.voices.guessFrom`, `voiceGuessSource`). */
+    static read(
+        store: MeetingStore,
+        record: MeetingRecord,
+        policy: LearningSupport["policy"],
+        guessFrom: VoiceGuessSource = "answers"
+    ) {
         const { project } = record;
         if (!project) {
             return;
@@ -63,7 +71,7 @@ export class RecordingProfiles {
         const proofs: LearningProof[] = [];
         const guessProofs: LearningProof[] = [];
         const checkedAt = new Date().toISOString();
-        const refusal = proofRefusal(store, record);
+        const refusal = proofRefusal({ store, record, guessFrom });
         const refusals = new Map<SampleId, ProofRefusal>();
         for (const sample of view.library.samples) {
             const why = refusal(sample);
@@ -85,10 +93,10 @@ export class RecordingProfiles {
         }
         // Revalidate the actor, active receipt, exact after-image, vetoes and model before any vector can be read.
         const selection = { store, project, meeting: record.id, model: view.library.model, owners, policy };
-        const strict = readLearningSnapshot({ ...selection, proofs, refusals, scope: "project" });
+        const strict = readLearningSnapshot({ ...selection, proofs, refusals, scope: "project", tier: "strict" });
         // The second tier, for guesses only: the same checks with the guess-only refusals waived, in every project.
         const guess = guessProofs.length
-            ? readLearningSnapshot({ ...selection, proofs: [...proofs, ...guessProofs], scope: "all" })
+            ? readLearningSnapshot({ ...selection, proofs: [...proofs, ...guessProofs], scope: "all", tier: "guess" })
             : undefined;
         return {
             ...strict,
@@ -114,7 +122,11 @@ export type ProofRefusal =
     | "clean-window-other"
     | "later"
     | "other-project"
-    | "later-and-other-project";
+    | "later-and-other-project"
+    /** A person enrolled the voice by hand (`voices add --confirmed`), and the owner admits enrolments as guesses. */
+    | "hand-enrolled"
+    /** A person named the line by ear (a line assignment), and the owner admits assignments as guesses. */
+    | "ear-named";
 
 /**
  * A human-confirmed sample refused only for these may support a guess (never an applied name, never learning): it
@@ -127,11 +139,24 @@ const GUESS_ONLY: ReadonlySet<ProofRefusal> = new Set([
     "other-project",
     "later-and-other-project",
     "clean-window-absent",
+    "hand-enrolled",
+    "ear-named",
 ]);
+
+/** The refusal of a sample a person saved without an answered question, when the owner admits its origin. */
+const PERSON_REFUSAL = { enrol: "hand-enrolled", assign: "ear-named" } as const satisfies Record<
+    Parameters<typeof admitsGuess>[1],
+    ProofRefusal
+>;
 
 /** The strict proof of a library sample for one meeting: the human confirmed its line in a clean window of an
  * earlier meeting of the same project. A second copy of this recording is never its own reference. */
-function proofRefusal(store: MeetingStore, record: MeetingRecord): (sample: VoiceSample) => ProofRefusal | undefined {
+function proofRefusal(options: {
+    store: MeetingStore;
+    record: MeetingRecord;
+    guessFrom: VoiceGuessSource;
+}): (sample: VoiceSample) => ProofRefusal | undefined {
+    const { store, record, guessFrom } = options;
     const start = Date.parse(record.start);
     const root = voiceRootMeeting(store, record);
     const sources = new Set(
@@ -170,6 +195,12 @@ function proofRefusal(store: MeetingStore, record: MeetingRecord): (sample: Voic
 
         if (source.root === root) {
             return "same-recording";
+        }
+
+        // A hand enrolment or a line named by ear confirms no item, so it never proves a sample for the strict tier.
+        // Where the owner admits its origin it supports guesses, and the guess tier's validator checks it.
+        if (isPersonOrigin(sample.origin)) {
+            return admitsGuess(guessFrom, sample.origin) ? PERSON_REFUSAL[sample.origin] : "item-not-confirmed";
         }
 
         const target = sample.question ? source.items.get(sample.question) : undefined;

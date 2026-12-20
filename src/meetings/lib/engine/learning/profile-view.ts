@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { sha256Json } from "@genesiscz/utils/hash";
-import type { MeetingItem, MeetingStore } from "@genesiscz/utils/meetings/record";
+import type { MeetingItem, MeetingStore, SpeakerAssignment } from "@genesiscz/utils/meetings/record";
 import {
     copyVoiceView,
     groupedOwners,
@@ -106,6 +106,11 @@ interface Selection {
     ratifications?: AuthorityInput["ratifications"];
     /** Report only: why the caller offered a sample no proof. A missing proof is counted under this reason. */
     refusals?: ReadonlyMap<SampleId, string>;
+    /**
+     * `guess`: the second library tier, which names nothing and may hold a sample a person saved without an answered
+     * question. Absent: the strict tier, the only one whose samples may apply a name or teach.
+     */
+    tier?: "strict" | "guess";
 }
 
 export interface FrozenLearning extends Selection {
@@ -114,6 +119,8 @@ export interface FrozenLearning extends Selection {
     asOf: string;
     journals: readonly JournalEntry[];
     liveItems?: AuthorityInput["liveItems"];
+    /** The speaker assignments of each source meeting now, by id. A sample of an assignment lives only while it does. */
+    liveAssignments?: ReadonlyMap<string, readonly SpeakerAssignment[]>;
 }
 
 function selected(input: Pick<FrozenLearning, "view" | "project" | "meeting" | "scope" | "policy" | "owners">) {
@@ -392,6 +399,7 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
     const view = readVoiceLibrary();
     const journals: JournalEntry[] = [];
     const liveItems = new Map<string, ReadonlyMap<string, MeetingItem>>();
+    const liveAssignments = new Map<string, readonly SpeakerAssignment[]>();
     if (libraries.create(input.policy).needsJournal) {
         const requested = new Set(input.proofs.map((row) => row.id));
         const journal = new DecisionJournal({ store: input.store });
@@ -406,11 +414,19 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
             const entries = journal.read(meeting);
             const current = new Map(record.items.map((item) => [item.id, item]));
             liveItems.set(meeting, current);
+            const assignments = record.speakers.assignments ?? [];
+            liveAssignments.set(meeting, assignments);
             for (const entry of entries) {
                 // A missing / hand-edited current item cannot be resurrected by an old journal line.
                 journals.push({
                     ...entry,
                     voices: entry.voices?.filter((change) => {
+                        if (entry.action.kind === "assign") {
+                            // The validator decides whether the assignment still stands; here only its after-image.
+                            const after = entry.assignments?.find((row) => row.id === change.item)?.after;
+                            return !!after && assignments.some((row) => isDeepStrictEqual(row, after));
+                        }
+
                         const item = change.item ?? change.after.question;
                         const active = item && current.get(item);
                         return (
@@ -426,5 +442,5 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
             throw new Error("Voice library changed during capture");
         }
     }
-    return learningSnapshot({ ...input, view, journals, liveItems, asOf: new Date().toISOString() });
+    return learningSnapshot({ ...input, view, journals, liveItems, liveAssignments, asOf: new Date().toISOString() });
 }

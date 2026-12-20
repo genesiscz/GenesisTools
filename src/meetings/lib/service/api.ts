@@ -1648,7 +1648,7 @@ const voiceSampleRowSchema = z.object({
     project: z.string(),
     title: z.string().optional(),
     transferred: z.boolean(),
-    origin: z.enum(["answer", "confirm", "enrol", "legacy"]),
+    origin: z.enum(["answer", "confirm", "enrol", "assign", "legacy"]),
     acquiredBy: z.enum(["live", "backfill", "migration", "manual"]),
     source: sourceSchema,
     sample: z.number().int().positive(),

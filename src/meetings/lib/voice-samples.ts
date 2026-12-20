@@ -40,7 +40,7 @@ export interface VoicePrintChange {
     id?: SampleId;
     token?: string;
     item?: string;
-    origin?: "answer" | "confirm";
+    origin?: "answer" | "confirm" | "assign";
     acquiredBy?: "live" | "backfill";
     before?: VoicePrint;
     after: VoicePrint;
@@ -58,6 +58,13 @@ interface ConfirmedVoice {
     labels?: string[];
     /** The line address the decision carries, when it carries one. */
     line?: number;
+    /** Only the lines of `labels` count: an assignment gives the lines of one label, never another voice's line. */
+    labelOnly?: true;
+}
+
+/** The library origin of the samples a decision gives. */
+export function voiceOrigin(entry: JournalEntry): NonNullable<VoicePrintChange["origin"]> {
+    return entry.action.kind === "confirm" ? "confirm" : entry.action.kind === "assign" ? "assign" : "answer";
 }
 
 /** Whether a print lies in a decided stretch; a stretch of one second holds the print of the line that starts there. */
@@ -180,6 +187,11 @@ export interface VoiceTarget {
     voice: ConfirmedVoice;
     /** Already journaled for this item and project; replay these windows without embedding them again. */
     saved?: VoicePrintChange[];
+    /**
+     * The clean-window key of each line (by transcript index) that the engine's sampler heard as one whole voice. Set
+     * for a line named by ear, which carries no measured window of its own: a line without a key gives no sample.
+     */
+    cleanWindows?: ReadonlyMap<number, string>;
 }
 
 export function answeredVoiceTargets(entry: JournalEntry, people: readonly string[]): VoiceTarget[] {
@@ -198,6 +210,38 @@ export function answeredVoiceTargets(entry: JournalEntry, people: readonly strin
             return [];
         }
         return [{ entry, voice }];
+    });
+}
+
+/**
+ * The lines a person named by ear in an `assign` entry: one target per assignment it gave or changed to one person.
+ * An agent's assignment, and a copied entry, teach nothing. Only `voices backfill` reads these, and only when the owner
+ * admits ear-named lines (`meetings.voices.guessFrom`), so a sample of one is a guess-only sample.
+ */
+export function assignedVoiceTargets(entry: JournalEntry): VoiceTarget[] {
+    if (entry.copiedFrom || entry.action.kind !== "assign" || !isPersonActor(entry.actor.kind)) {
+        return [];
+    }
+
+    return (entry.assignments ?? []).flatMap((change): VoiceTarget[] => {
+        const after = change.after;
+        if (!after || !singleSpeaker(after.person)) {
+            return [];
+        }
+
+        return [
+            {
+                entry,
+                voice: {
+                    item: after.id,
+                    person: after.person.trim(),
+                    fromSec: after.fromSec,
+                    endSec: after.toSec,
+                    labels: [after.label],
+                    labelOnly: true,
+                },
+            },
+        ];
     });
 }
 
@@ -263,7 +307,9 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
         return lines.flatMap((line): LabelContext["lines"] => {
             const inside = named
                 ? named.kind === "found" && line.index === named.index
-                : line.startSec >= voice.fromSec && line.endSec <= voice.endSec;
+                : line.startSec >= voice.fromSec &&
+                  line.endSec <= voice.endSec &&
+                  (!voice.labelOnly || !!voice.labels?.includes(meeting.transcript[line.index]?.speaker ?? ""));
             if (!inside || line.endSec <= line.startSec) {
                 return [];
             }
@@ -326,6 +372,7 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
         const lines = eligible[i]!.flatMap(({ index }) => byLine.get(index) ?? []);
         const changes = await printsOf({
             ...target,
+            cleanWindows: target.cleanWindows,
             owner: meetingVoiceOwner(opened.record, target.voice.person),
             meeting: opened.record.id,
             project,
@@ -360,9 +407,10 @@ async function printsOf(options: {
     files?: Map<string, FileIdentity>;
     checks?: VoiceSourceChecks;
     versions?: ReadonlyMap<string, string>;
+    cleanWindows?: ReadonlyMap<number, string>;
 }): Promise<VoicePrintChange[]> {
-    const { project, entry, voice, hashes } = options;
-    const expected = entry.changes.find((row) => row.id === voice.item)?.after?.evidence?.cleanWindow;
+    const { project, entry, voice, hashes, cleanWindows } = options;
+    const decided = entry.changes.find((row) => row.id === voice.item)?.after?.evidence?.cleanWindow;
     const changes: VoicePrintChange[] = [];
     for (const line of options.lines) {
         const channel = line.channels[0];
@@ -400,6 +448,8 @@ async function printsOf(options: {
             confirmedAt: entry.at,
             question: voice.item,
         };
+        // A line named by ear needs the sampler's clean window of one voice; a decided item may carry its own.
+        const expected = cleanWindows ? (cleanWindows.get(line.index) ?? false) : decided;
         if (expected !== undefined && expected !== windowKey(after, options.keys[line.index]!, channel.channel)) {
             continue;
         }
@@ -410,7 +460,7 @@ async function printsOf(options: {
             model: channel.model,
             after,
             token: entry.token,
-            origin: entry.action.kind === "confirm" ? "confirm" : "answer",
+            origin: voiceOrigin(entry),
             source: sourceForVoicePrint(after, options.rootMeeting, options.keys[line.index]),
         };
         changes.push(change);
@@ -481,10 +531,13 @@ export function journalVoices(entry: JournalEntry | undefined, item?: string, pr
     if (!entry?.voices?.length) {
         return [];
     }
-    const targets = answeredVoiceTargets(
-        entry,
-        entry.voices.map((change) => change.person)
-    );
+    const targets = [
+        ...answeredVoiceTargets(
+            entry,
+            entry.voices.map((change) => change.person)
+        ),
+        ...assignedVoiceTargets(entry),
+    ];
     return entry.voices.flatMap((change) => {
         const decidingItem = change.item ?? change.after.question;
         const matching = targets.filter(
@@ -509,7 +562,7 @@ export function journalVoices(entry: JournalEntry | undefined, item?: string, pr
                 ...change,
                 item: target.voice.item,
                 token: entry.token,
-                origin: entry.action.kind === "confirm" ? "confirm" : "answer",
+                origin: voiceOrigin(entry),
             },
         ];
     });

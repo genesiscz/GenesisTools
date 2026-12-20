@@ -366,7 +366,7 @@ export const journalEntrySchema = z.object({
                 id: idSchema.optional(),
                 token: z.string().optional(),
                 item: z.string().optional(),
-                origin: z.enum(["answer", "confirm"]).optional(),
+                origin: z.enum(["answer", "confirm", "assign"]).optional(),
                 acquiredBy: z.enum(["live", "backfill"]).optional(),
                 before: voicePrintSchema.optional(),
                 after: voicePrintSchema,

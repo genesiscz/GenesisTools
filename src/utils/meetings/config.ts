@@ -841,6 +841,17 @@ const assignSchema = z.object({
         .default(10),
 });
 
+/**
+ * What a voice guess may learn from besides answered questions and confirmations (`meetings.voices.guessFrom`). Each
+ * value takes what the one before it takes:
+ * - `answers`: nothing more (the default, and the only behaviour before the key existed);
+ * - `enrolments`: also the samples a person enrolled by hand (`voices add --confirmed`);
+ * - `assignments`: also the lines a person named by ear (a line assignment), each one a sample after `voices backfill`
+ *   cut it from a clean window of one voice.
+ */
+export const VOICE_GUESS_SOURCES = ["answers", "enrolments", "assignments"] as const;
+export type VoiceGuessSource = (typeof VOICE_GUESS_SOURCES)[number];
+
 /** What an export does with a note that holds edits: see `global.export.ifEdited`. */
 export const EXPORT_IF_EDITED = ["beside", "refuse", "replace"] as const;
 export type ExportIfEdited = (typeof EXPORT_IF_EDITED)[number];
@@ -859,6 +870,13 @@ const storedConfigSchema = z
                          * during a pass brings exactly one more pass.
                          */
                         reproposeDelaySec: z.number().min(0).max(2_147_483).default(1),
+                        /**
+                         * Which samples a person named outside an answered question may support a voice guess. They
+                         * never give an applied name and never enter the strict library tier. One key for the whole
+                         * library, because the guess tier reads the samples of every project. See
+                         * `VOICE_GUESS_SOURCES`.
+                         */
+                        guessFrom: z.enum(VOICE_GUESS_SOURCES).default("answers"),
                     })
                     .prefault({}),
             })

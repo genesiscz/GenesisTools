@@ -19,7 +19,7 @@ import * as fileLines from "@genesiscz/utils/fs/read-lines";
 import { createRequestJournal, type RequestJournal } from "@genesiscz/utils/genesis-tools/areas/person/journal";
 import { type NoticeInput, noticeInputSchema } from "@genesiscz/utils/genesis-tools/areas/person/request";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { MeetingsConfigStore, meetingsConfigSchema, type VoiceGuessSource } from "@genesiscz/utils/meetings/config";
 import type { Correction } from "@genesiscz/utils/meetings/corrections";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import {
@@ -519,6 +519,139 @@ describe("speaker answers and their project voice prints", () => {
             expect(other).not.toThrow();
             await fx.journal.revert({ meeting: fx.meeting.id, token, actor: person });
             expect(view(next)?.view.library.samples ?? []).toHaveLength(0);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a hand enrolment supports a guess only where the owner admits enrolments, and never the strict tier", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { readLearningSnapshot } = await import("./engine/learning/profile-view");
+        const { learningMaterialDigest } = await import("./engine/learning/material");
+        const fx = await voiceAnswerFixture();
+        try {
+            const print: VoicePrint = {
+                meeting: fx.meeting.id,
+                fromSec: 0,
+                toSec: 5,
+                seat: "mic",
+                track: "source-mic",
+                sourceSha: await sha256FileAsync(join(fx.store.folder(fx.meeting.id), "voice-fixture.wav")),
+                embedding: [1, 0],
+                confirmedAt: now,
+            };
+            insertVoiceSample({
+                project: fx.project,
+                owner: { name: "Alice Example" },
+                print,
+                model: "fixture-model",
+                origin: "enrol",
+                acquiredBy: "manual",
+                source: sourceForVoicePrint(print, fx.meeting.id, voiceLineKeys(await fx.opened.meeting())[0]),
+            });
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const view = (record: MeetingRecord, guessFrom: VoiceGuessSource) =>
+                RecordingProfiles.read(fx.store, record, "verified", guessFrom);
+            // The default keeps the refusal of every earlier build.
+            expect(view(next, "answers")?.guess).toBeUndefined();
+            expect(view(next, "answers")?.exclusions).toEqual({ "item-not-confirmed": 1 });
+            expect(view(next, "enrolments")?.view.library.samples).toHaveLength(0);
+            expect(view(next, "enrolments")?.exclusions).toEqual({ "hand-enrolled": 1 });
+            expect(view(next, "enrolments")?.guess?.eligible).toBe(1);
+            expect(view(next, "assignments")?.guess?.eligible).toBe(1);
+            // A meeting never guesses from a sample of its own recording.
+            expect(view({ ...next, id: fx.meeting.id }, "enrolments")?.guess).toBeUndefined();
+            // Even with a proof, the strict tier's validator refuses a sample a person saved without an answer.
+            const sample = readVoiceLibrary().library.samples[0]!;
+            const offered = {
+                store: fx.store,
+                project: fx.project,
+                meeting: next.id,
+                model: "fixture-model",
+                owners: [{ name: "Alice Example" }],
+                policy: "verified" as const,
+                scope: "all" as const,
+                proofs: [
+                    {
+                        id: sample.id,
+                        checkedAt: new Date().toISOString(),
+                        digest: learningMaterialDigest(sample, "fixture-model"),
+                        route: "verified" as const,
+                        speech: "single" as const,
+                    },
+                ],
+            };
+            expect(readLearningSnapshot(offered).exclusions).toEqual({ "guess-only": 1 });
+            expect(readLearningSnapshot({ ...offered, tier: "guess" }).view.library.samples).toHaveLength(1);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a line a person named by ear is a guess-only sample with its entry's receipt; an agent's line teaches nothing; Undo retires it", async () => {
+        const { windowKey } = await import("./engine/learning/material");
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { learnMeetingVoices } = await import("./voice-backfill");
+        const fx = await voiceAnswerFixture();
+        try {
+            const meeting = fx.meeting.id;
+            const keys = voiceLineKeys(await fx.opened.meeting());
+            const sourceSha = await sha256FileAsync(join(fx.store.folder(meeting), "voice-fixture.wav"));
+            const clean = (index: number) =>
+                windowKey(
+                    { sourceSha, track: "source-mic", seat: "mic", fromSec: index * 5, toSec: index * 5 + 5 },
+                    keys[index]!,
+                    0
+                );
+            // The sampler heard lines 0 and 1 as one whole voice each; line 2 has no clean window.
+            const windows = new Map([
+                [0, clean(0)],
+                [1, clean(1)],
+            ]);
+            const line = (fromSec: number) => [{ label: "Voice", fromSec, toSec: fromSec }];
+            const mine = await fx.journal.apply({
+                meeting,
+                actor: person,
+                action: { kind: "assign", person: "Alice Example", stretches: [...line(0), ...line(10)] },
+            });
+            await fx.journal.apply({
+                meeting,
+                actor: { kind: "agent", harness: "fixture", session: null },
+                action: { kind: "assign", person: "Bob Example", stretches: line(5) },
+            });
+            const backfill = (guessFrom: VoiceGuessSource) =>
+                learnMeetingVoices({
+                    access: { store: fx.store },
+                    record: fx.store.read(meeting)!,
+                    project: fx.project,
+                    dryRun: false,
+                    job: { acquiredBy: "backfill", guessFrom, cleanWindows: async () => windows },
+                });
+            await backfill("enrolments");
+            expect(readVoiceLibrary().library.samples).toEqual([]);
+            const rows = await backfill("assignments");
+            expect(rows.reduce((sum, row) => sum + row.added, 0)).toBe(1);
+            const { library } = readVoiceLibrary();
+            expect(library.samples).toMatchObject([
+                {
+                    origin: "assign",
+                    acquiredBy: "backfill",
+                    owner: { name: "Alice Example" },
+                    fromSec: 0,
+                    question: "a1",
+                },
+            ]);
+            expect(library.receipts).toMatchObject([{ kind: "learn", token: mine.entry!.token, item: "a1" }]);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const view = (guessFrom: VoiceGuessSource) => RecordingProfiles.read(fx.store, next, "verified", guessFrom);
+            expect(view("assignments")?.view.library.samples).toHaveLength(0);
+            expect(view("assignments")?.guess?.eligible).toBe(1);
+            expect(view("enrolments")?.guess).toBeUndefined();
+            await fx.journal.revert({ meeting, token: mine.entry!.token, actor: person });
+            expect(view("assignments")?.guess).toMatchObject({
+                eligible: 0,
+                exclusions: { "assignment-changed": 1 },
+            });
         } finally {
             fx.restore();
         }

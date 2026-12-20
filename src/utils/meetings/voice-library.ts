@@ -64,7 +64,11 @@ const sampleSchema = voicePrintSchema
         id: idSchema,
         owner: ownerSchema,
         project: projectNameSchema,
-        origin: z.enum(["answer", "confirm", "enrol", "legacy"]),
+        /**
+         * How a person named the voice: an answered question, a confirm, a hand enrolment, a line assignment by ear
+         * (`assign`, its learn receipt names the assignment and its journal entry), or the old store (`legacy`).
+         */
+        origin: z.enum(["answer", "confirm", "enrol", "assign", "legacy"]),
         source: sourceSchema,
         acquiredBy: z.enum(["live", "backfill", "migration", "manual"]),
         /** A human transfer takes ownership from the original confirmation. Undo restores the previous snapshot. */

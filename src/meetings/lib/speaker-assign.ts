@@ -158,7 +158,7 @@ export function putAssignments(
 }
 
 /** Whether an assignment made after this one gives part of its stretch (the line tolerance at both ends) to another person. */
-function overriddenSince(assignments: readonly SpeakerAssignment[], known: SpeakerAssignment): boolean {
+export function overriddenSince(assignments: readonly SpeakerAssignment[], known: SpeakerAssignment): boolean {
     return assignments.some(
         (other) =>
             other.id !== known.id &&

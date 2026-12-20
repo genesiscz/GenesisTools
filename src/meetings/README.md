@@ -911,6 +911,28 @@ tools meetings voices rename "alice.example" --to "Example Alice (QT)" --yes
 
 The voice library joins two owner names only through an explicit people merge, even when the people list already shows them as one person by name. When two listed owners are such a pair, `voices` and `voices samples` print the merge that joins them, and `--json` carries it in `mergeHints[]` (`owners` and `command`). `people merge` accepts two spellings that the people list joins by name and keeps them as typed, so the voice library groups their samples.
 
+A voice guess (a name with a percentage that nothing applies) may also learn from samples that a person saved without
+an answered question. `meetings.voices.guessFrom` chooses which ones, for the whole library:
+
+- `answers` (the default): none. Only answered questions and confirmations teach, as before the key existed.
+- `enrolments`: also the samples a person enrolled by hand (`voices add --confirmed`).
+- `assignments`: also the lines a person named by ear (a line assignment). `voices backfill` cuts such a line into a
+  sample only where a finish run's sampler hears one whole voice in it (it runs the finish's recording stage, which
+  takes minutes per meeting). The sample's origin is `assign`; its learn receipt names the assignment (`a<n>`) and the
+  journal entry that gave it. An agent's assignment gives no sample.
+
+These samples never give an applied name and never enter the strict library tier, and a meeting never learns from its
+own recording. A sample of an assignment counts only while the assignment stands as the person gave it: an Undo, a new
+person for the line, or a later assignment over it makes the guess tier refuse it (`assignment-changed`), and `voices`
+still lists it. The decision and its measured effect are in `docs/adr/0079-meetings-person-samples-as-guesses.md`.
+
+```sh
+tools meetings config set meetings.voices.guessFrom enrolments
+tools meetings config set meetings.voices.guessFrom assignments
+tools meetings voices backfill --project harbor
+tools meetings config set meetings.voices.guessFrom answers
+```
+
 `voices remove <person>` forgets samples, so a later eligible backfill can recover them. For a numbered selection, give the project and its one-based sample number. Omitting the number selects all of that person's samples in the project. When several projects or people match, use a project or a stable ID. To inspect and confirm a removal across invocations, pass the returned `planToken` with the same selector. A change to the selection or revision makes the plan stale. An all-project bulk removal requires this preview.
 
 ```sh
