@@ -19,6 +19,7 @@ import { overriddenSince } from "./speaker-assign";
 import {
     answeredVoiceTargets,
     assignedVoiceTargets,
+    type HeardLine,
     journalVoices,
     prepareVoicePrints,
     type VoicePrintChange,
@@ -92,7 +93,7 @@ async function finishCleanWindows(
     access: VoicesAccess,
     record: MeetingRecord,
     signal?: AbortSignal
-): Promise<ReadonlyMap<number, string>> {
+): Promise<ReadonlyMap<number, HeardLine>> {
     // The finish engine is loaded only for a backfill of ear-named lines.
     const [{ previewForFinish }, { MeetingEngine }] = await Promise.all([
         import("./suggest-run"),
@@ -111,7 +112,7 @@ async function finishCleanWindows(
     });
     return new Map(
         (result.recording?.hearings ?? []).flatMap((row) =>
-            row.cleanWindow ? [[row.index, row.cleanWindow] as const] : []
+            row.cleanWindow ? [[row.index, { seat: row.side, fromSec: row.fromSec, toSec: row.toSec }] as const] : []
         )
     );
 }
@@ -225,7 +226,7 @@ export interface LearningRun {
      */
     guessFrom?: VoiceGuessSource;
     /** The sampler's clean windows of the meeting's lines (default: a finish preview). Tests give their own. */
-    cleanWindows?: (record: MeetingRecord) => Promise<ReadonlyMap<number, string>>;
+    cleanWindows?: (record: MeetingRecord) => Promise<ReadonlyMap<number, HeardLine>>;
     progress?: (progress: { done: number; total: number; added: number; skipped: number; step: string }) => void;
     publishWhenFree?: (publish: () => Promise<BackfillRow[]>) => Promise<BackfillRow[]>;
 }

@@ -188,10 +188,17 @@ export interface VoiceTarget {
     /** Already journaled for this item and project; replay these windows without embedding them again. */
     saved?: VoicePrintChange[];
     /**
-     * The clean-window key of each line (by transcript index) that the engine's sampler heard as one whole voice. Set
-     * for a line named by ear, which carries no measured window of its own: a line without a key gives no sample.
+     * The lines (by transcript index) that the engine's sampler heard as one whole voice, each with its side and span.
+     * Set for a line named by ear, which carries no measured window of its own: a line not listed gives no sample.
      */
-    cleanWindows?: ReadonlyMap<number, string>;
+    cleanWindows?: ReadonlyMap<number, HeardLine>;
+}
+
+/** A line the sampler heard as one whole voice: the side and the span its clean window covers. */
+export interface HeardLine {
+    seat: Seat;
+    fromSec: number;
+    toSec: number;
 }
 
 export function answeredVoiceTargets(entry: JournalEntry, people: readonly string[]): VoiceTarget[] {
@@ -407,7 +414,7 @@ async function printsOf(options: {
     files?: Map<string, FileIdentity>;
     checks?: VoiceSourceChecks;
     versions?: ReadonlyMap<string, string>;
-    cleanWindows?: ReadonlyMap<number, string>;
+    cleanWindows?: ReadonlyMap<number, HeardLine>;
 }): Promise<VoicePrintChange[]> {
     const { project, entry, voice, hashes, cleanWindows } = options;
     const decided = entry.changes.find((row) => row.id === voice.item)?.after?.evidence?.cleanWindow;
@@ -448,9 +455,15 @@ async function printsOf(options: {
             confirmedAt: entry.at,
             question: voice.item,
         };
-        // A line named by ear needs the sampler's clean window of one voice; a decided item may carry its own.
-        const expected = cleanWindows ? (cleanWindows.get(line.index) ?? false) : decided;
-        if (expected !== undefined && expected !== windowKey(after, options.keys[line.index]!, channel.channel)) {
+        if (cleanWindows) {
+            // A line named by ear needs the sampler's verdict for this side and this very span. The verdict was
+            // measured on the preserved source copy, and the print may come from the recorder's raw file of the same
+            // microphone, so the side and the span are compared, never a digest of another file.
+            const heard = cleanWindows.get(line.index);
+            if (heard?.seat !== after.seat || heard.fromSec !== after.fromSec || heard.toSec !== after.toSec) {
+                continue;
+            }
+        } else if (decided !== undefined && decided !== windowKey(after, options.keys[line.index]!, channel.channel)) {
             continue;
         }
         const change: VoicePrintChange = {

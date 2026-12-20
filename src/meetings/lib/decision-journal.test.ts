@@ -589,30 +589,23 @@ describe("speaker answers and their project voice prints", () => {
     });
 
     test("a line a person named by ear is a guess-only sample with its entry's receipt; an agent's line teaches nothing; Undo retires it", async () => {
-        const { windowKey } = await import("./engine/learning/material");
         const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
         const { learnMeetingVoices } = await import("./voice-backfill");
         const fx = await voiceAnswerFixture();
         try {
             const meeting = fx.meeting.id;
-            const keys = voiceLineKeys(await fx.opened.meeting());
-            const sourceSha = await sha256FileAsync(join(fx.store.folder(meeting), "voice-fixture.wav"));
-            const clean = (index: number) =>
-                windowKey(
-                    { sourceSha, track: "source-mic", seat: "mic", fromSec: index * 5, toSec: index * 5 + 5 },
-                    keys[index]!,
-                    0
-                );
-            // The sampler heard lines 0 and 1 as one whole voice each; line 2 has no clean window.
+            // The sampler heard lines 0 and 1 as one whole voice each; line 2 has no clean window, and line 3 was heard
+            // over another span than the print's, so neither gives a sample.
             const windows = new Map([
-                [0, clean(0)],
-                [1, clean(1)],
+                [0, { seat: "mic" as const, fromSec: 0, toSec: 5 }],
+                [1, { seat: "mic" as const, fromSec: 5, toSec: 10 }],
+                [3, { seat: "mic" as const, fromSec: 15, toSec: 19 }],
             ]);
             const line = (fromSec: number) => [{ label: "Voice", fromSec, toSec: fromSec }];
             const mine = await fx.journal.apply({
                 meeting,
                 actor: person,
-                action: { kind: "assign", person: "Alice Example", stretches: [...line(0), ...line(10)] },
+                action: { kind: "assign", person: "Alice Example", stretches: [...line(0), ...line(10), ...line(15)] },
             });
             await fx.journal.apply({
                 meeting,
