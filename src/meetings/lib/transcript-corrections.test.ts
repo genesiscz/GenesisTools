@@ -23,6 +23,7 @@ import { reviewRows } from "./review-rows";
 import { composedMeeting } from "./sources";
 import { LineSpeakers } from "./speaker-evidence";
 import { checkAnchors, correctionsOf, correctTranscript, ledgerEntryFor, outcomeText } from "./transcript-corrections";
+import { retireByVoiceTurns, VOICE_TURNS_RETIREMENT } from "./voice-turn-retirement";
 
 function line(speaker: string, startSec: number, text: string): TranscriptEntry {
     return { speaker, startSec, text };
@@ -1794,6 +1795,92 @@ describe("one speaker per line in every view", () => {
         const plain = fresh();
         answerQuestion(plain, "i2", { answer: "Ann Lee, then Jiri Roe", transcript: source, now: at });
         expect(plain.items[0]?.status).toBe("suggested");
+    });
+
+    test("a line cut at its voice turns settles an agent's several-voices question, shows each piece as a guess, and gives it back when the cut goes", () => {
+        const source = [line("Voice", 5, "one two three four five six")];
+        const stated = (speaker: string, rules: string[]) =>
+            item({
+                id: "i1",
+                kind: "speaker-range",
+                status: "suggested",
+                label: "Voice",
+                fromSec: 5,
+                toSec: 5,
+                speaker,
+                confidence: 0.5,
+                rules,
+                evidence: { transcriptLine: 0 },
+            });
+        const question = item({
+            id: "i2",
+            kind: "question",
+            status: "suggested",
+            about: "speaker",
+            fromSec: 5,
+            toSec: 5,
+            question: "Who speaks, and where do they change?",
+            choices: ["Ann Lee", "Bob Roe"],
+            decides: ["i1"],
+            rules: [MeetingRule.User],
+        });
+        const cut = item({
+            id: "i3",
+            kind: "speaker-range",
+            status: "suggested",
+            label: "Voice",
+            fromSec: 5,
+            toSec: 5,
+            speaker: "Ann Lee + Bob Roe",
+            voices: ["Ann Lee", "Bob Roe"],
+            segments: [
+                { fromWord: 0, speaker: "Ann Lee" },
+                { fromWord: 3, speaker: "Bob Roe" },
+            ],
+            confidence: 0.6,
+            rules: [MeetingRule.VoiceEmbedding],
+            evidence: { transcriptLine: 0, reviewOnly: true, voiceTurns: { placement: "share", scores: [0.72, 0.6] } },
+        });
+        const record = meetingRecordSchema.parse({
+            ...base,
+            items: [stated("Ann Lee", [MeetingRule.Agent]), question, cut],
+        });
+
+        expect(retireByVoiceTurns(record, at)).toEqual({ retired: ["i1", "i2"], reopened: [] });
+        expect(record.items.slice(0, 2).map((one) => [one.status, one.evidence?.retired])).toEqual([
+            ["rejected", VOICE_TURNS_RETIREMENT],
+            ["rejected", VOICE_TURNS_RETIREMENT],
+        ]);
+        const entries = correctTranscript({
+            record,
+            transcript: source,
+            config,
+            format: "json",
+            withSuggested: true,
+        }).entries;
+        expect(entries.map((entry) => [entry.speaker, entry.text, entry.band])).toEqual([
+            ["[Ann Lee: 72 %]", "one two three", "guess"],
+            ["[Bob Roe: 60 %]", "four five six", "guess"],
+        ]);
+        expect(retireByVoiceTurns(record, at)).toEqual({ retired: [], reopened: [] });
+
+        // The cut goes: the agent's range and its question are open again, as they were.
+        record.items[2]!.status = "rejected";
+        expect(retireByVoiceTurns(record, at)).toEqual({ retired: [], reopened: ["i1", "i2"] });
+        expect(record.items.slice(0, 2).map((one) => [one.status, one.evidence?.retired, one.decidedAt])).toEqual([
+            ["suggested", undefined, undefined],
+            ["suggested", undefined, undefined],
+        ]);
+
+        // A cut that does not hear the agent's person, and a person's own range, stay asked.
+        for (const range of [stated("Cleo Roe", [MeetingRule.Agent]), stated("Ann Lee", [MeetingRule.User])]) {
+            const other = meetingRecordSchema.parse({ ...base, items: [range, question, cut] });
+            expect(retireByVoiceTurns(other, at)).toEqual({ retired: [], reopened: [] });
+        }
+
+        // An agent's name that no question asks about is the line's name, not a doubt: the cut settles nothing.
+        const unasked = meetingRecordSchema.parse({ ...base, items: [stated("Ann Lee", [MeetingRule.Agent]), cut] });
+        expect(retireByVoiceTurns(unasked, at)).toEqual({ retired: [], reopened: [] });
     });
 
     test("a question's proposed split is the suggested choice first, and picking it splits the line at the given words", () => {

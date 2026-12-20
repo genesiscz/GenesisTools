@@ -1,0 +1,104 @@
+import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { MeetingRule } from "@genesiscz/utils/meetings/rules";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
+
+type RangeItem = Extract<MeetingItem, { kind: "speaker-range" }>;
+
+/** `evidence.retired` of an item a line cut at its voice turns settles; only this reason is reopened here. */
+export const VOICE_TURNS_RETIREMENT = "the voice turns of its line name every voice of the line";
+
+const retiredHere = (item: MeetingItem) =>
+    item.status === "rejected" && !item.decision && item.evidence?.retired === VOICE_TURNS_RETIREMENT;
+
+/** A guess that cuts one line at its voice turns (`evidence.voiceTurns`), still open. */
+function turnGuesses(record: MeetingRecord): RangeItem[] {
+    return record.items.filter(
+        (item): item is RangeItem =>
+            item.kind === "speaker-range" &&
+            item.status === "suggested" &&
+            item.evidence?.voiceTurns !== undefined &&
+            (item.voices?.length ?? 0) >= 2
+    );
+}
+
+/**
+ * An agent's one-line range that a voice-turn guess on the same line agrees with: the guess's voices include the person
+ * the agent stated, or the agent stated nobody. A person's own range never qualifies, and a decided one neither.
+ */
+function settles(guess: RangeItem, item: RangeItem): boolean {
+    const line = item.evidence?.transcriptLine;
+    return (
+        item.evidence?.voiceTurns === undefined &&
+        !item.decision &&
+        item.rules.includes(MeetingRule.Agent) &&
+        !item.rules.includes(MeetingRule.User) &&
+        item.fromSec === item.toSec &&
+        item.label === guess.label &&
+        item.fromSec === guess.fromSec &&
+        (typeof line !== "number" || line === guess.evidence?.transcriptLine) &&
+        (!item.speaker || (guess.voices ?? []).some((voice) => sameName(voice, item.speaker!)))
+    );
+}
+
+/**
+ * The open "several voices on this line" questions that a line cut at its voice turns now answers, with the agent's
+ * ranges they decide. A question about a speaker is settled when at least one item it decides is an agent's one-line
+ * range that a guess on the same line agrees with (`settles`) and every other item it decides is already rejected; the
+ * question and those ranges leave the open list as rejected with `VOICE_TURNS_RETIREMENT`. A range no open question
+ * asks about is never touched: an agent's name the transcript applies stays. An item this rule retired earlier comes
+ * back when its question is no longer settled (the guess went away, or no longer hears the agent's person).
+ * Mutates `record`; returns the ids it retired and reopened.
+ */
+export function retireByVoiceTurns(record: MeetingRecord, now: string): { retired: string[]; reopened: string[] } {
+    const guesses = turnGuesses(record);
+    const byId = new Map(record.items.map((item) => [item.id, item]));
+    const settled = new Set<string>();
+    for (const question of record.items) {
+        if (
+            question.kind !== "question" ||
+            question.about !== "speaker" ||
+            !question.decides.length ||
+            (question.status !== "suggested" && !retiredHere(question))
+        ) {
+            continue;
+        }
+
+        const targets = question.decides.map((id) => byId.get(id));
+        const agreed = new Set<MeetingItem>(
+            targets.filter(
+                (item): item is RangeItem =>
+                    item?.kind === "speaker-range" &&
+                    (item.status === "suggested" || retiredHere(item)) &&
+                    guesses.some((guess) => settles(guess, item))
+            )
+        );
+        const rest = targets.every(
+            (item) => item !== undefined && (agreed.has(item) || (item.status === "rejected" && !retiredHere(item)))
+        );
+        if (agreed.size && rest) {
+            settled.add(question.id);
+            for (const item of agreed) {
+                settled.add(item.id);
+            }
+        }
+    }
+
+    const retired: string[] = [];
+    const reopened: string[] = [];
+    for (const item of record.items) {
+        if (item.status === "suggested" && settled.has(item.id)) {
+            item.status = "rejected";
+            item.decidedAt = now;
+            item.evidence = { ...item.evidence, retired: VOICE_TURNS_RETIREMENT };
+            retired.push(item.id);
+        } else if (retiredHere(item) && !settled.has(item.id)) {
+            item.status = "suggested";
+            delete item.decidedAt;
+            const { retired: _reason, ...evidence } = item.evidence ?? {};
+            item.evidence = evidence;
+            reopened.push(item.id);
+        }
+    }
+
+    return { retired, reopened };
+}

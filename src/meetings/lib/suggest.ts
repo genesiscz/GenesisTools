@@ -62,6 +62,7 @@ import type { LineLabel } from "./speaker-labels/types";
 import { type CandidateTallies, lineTallies, rosterTallies, type SamePerson, scoreCandidates } from "./speaker-scores";
 import { knownWord, restoreThresholdRetirements, settledTermItems, type TermThresholds } from "./suggest-terms";
 import { unlabeledStretches, unlabeledView } from "./unlabeled";
+import { retireByVoiceTurns } from "./voice-turn-retirement";
 
 const prof = profiler.scope("meetings-suggest");
 
@@ -985,6 +986,7 @@ export function planSuggestions(
             : undefined;
     const review = buildSuggestions({ ...inputs, record: draft }, assignment, source.items, terms);
     occupancy?.finish();
+    retireByVoiceTurns(draft, inputs.now);
     return {
         ...(review ? { review } : {}),
         meeting: source.id,
