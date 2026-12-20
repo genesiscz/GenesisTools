@@ -557,6 +557,71 @@ describe("callers read line eligibility when it is given", () => {
         expect(both.eligibility.get(0)).toEqual(plain.eligibility.get(0));
     });
 
+    test("a line cut at its voice turns stands beside a stated name it hears, a one-word name too", () => {
+        const asked = (speaker = "Bob Example") =>
+            meetingRecordSchema.parse({
+                ...record([
+                    {
+                        ...range,
+                        speaker,
+                        rules: ["agent"],
+                        confidence: 0.5,
+                        evidence: { transcriptLine: 0, endSec: 126 },
+                    },
+                    {
+                        id: "i2",
+                        kind: "question",
+                        status: "suggested",
+                        about: "speaker",
+                        fromSec: 120,
+                        toSec: 120,
+                        question: "Who speaks, and where do they change?",
+                        choices: ["Bob Example", "Carol Example"],
+                        decides: ["i1"],
+                        rules: ["user"],
+                        suggestedAt: at,
+                    },
+                ]),
+                participants: [
+                    { name: "Bob Example" },
+                    { name: speaker === "Bob Example" ? "Carol Example" : speaker },
+                ],
+            });
+        const cut = (voices: string[]) => ({
+            index: 0,
+            labeler: "voice" as const,
+            seat: "call" as const,
+            reason: "named" as const,
+            person: voices.join(" + "),
+            score: 0.6,
+            reviewOnly: true,
+            band: "check" as const,
+            turns: {
+                segments: voices.map((person, at) => ({ fromWord: at * 8, person, score: 0.6 })),
+                placement: "share" as const,
+            },
+        });
+        const cutVoices = (voices: string[], speaker?: string) =>
+            planSuggestions({
+                record: asked(speaker),
+                meeting: { ...meeting, transcript },
+                now: at,
+                rules: ["speakers"],
+                dictionary: { abbrExpansion: "every", entries: [] },
+                sourceWords: [],
+                measuredLines: [callLine()],
+                presence: [{ name: "Bob Example", fromSec: 0, toSec: 200 }],
+                labels: [cut(voices)],
+            }).fresh.flatMap((item) =>
+                item.kind === "speaker-range" && item.evidence?.voiceTurns ? [item.voices] : []
+            );
+
+        expect(speakers(asked()).eligibility.get(0)?.choices).toEqual(["Bob Example", "Carol Example"]);
+        expect(cutVoices(["Bob Example", "Carol Example"])).toEqual([["Bob Example", "Carol Example"]]);
+        // The agent named the second voice by a one-word name.
+        expect(cutVoices(["Bob Example", "Carol"], "Carol")).toEqual([["Bob Example", "Carol"]]);
+    });
+
     test("a grouped review question offers the eligible person the presence window rules out", () => {
         const item = record([{ ...range, evidence: { reviewOnly: true, endSec: 126 } }]).items[0]!;
         const fallback = { listenBelow: 0.6, transcript, points: [], presence };

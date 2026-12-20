@@ -6,6 +6,7 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { NewItem } from "../../new-item";
 import { type NewQuestion, questionKey } from "../../questions";
 import { anchorScores, speakerScoresOf } from "../../speaker-scores";
+import { hearsEvery } from "../../voice-turns";
 import { type AttributionContext, type AttributionPolicy, eligibleRanges } from "./AttributionPolicy";
 import { guardedSpeakerReview } from "./attribution";
 import type { FusionSettings } from "./SpeakerAgreement";
@@ -257,7 +258,8 @@ export class ProposalReconciler {
                 ? this.prior.get(this.key({ ...item, speaker: undefined }))
                 : undefined);
         // A rule's one-line range never contradicts a line a person or an agent named, whatever its age: it would
-        // only stand beside the stated name as a weaker doubt, and it never updates or reactivates an earlier one.
+        // only stand beside the stated name as a weaker doubt, and it never updates or reactivates an earlier one. A
+        // line cut at its voice turns agrees with a stated name when it hears each voice of that name.
         if (
             item.kind === "speaker-range" &&
             item.fromSec === item.toSec &&
@@ -265,7 +267,9 @@ export class ProposalReconciler {
         ) {
             const index = typeof item.evidence?.transcriptLine === "number" ? item.evidence.transcriptLine : undefined;
             const speaker = item.speaker;
-            if (this.stated(item.label, item.fromSec, index).some((name) => !speaker || !sameName(name, speaker))) {
+            const voices = item.voices?.length ? item.voices : undefined;
+            const agrees = (name: string) => !!speaker && (voices ? hearsEvery(voices, name) : sameName(name, speaker));
+            if (this.stated(item.label, item.fromSec, index).some((name) => !agrees(name))) {
                 return;
             }
         }

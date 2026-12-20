@@ -633,7 +633,7 @@ function nameVoiceTurns(
 
     if (lines.length) {
         logger.debug(
-            { meeting, lines: lines.length, punctuated, cut: labels.size, refused },
+            { meeting, lines: lines.length, punctuated, cut: [...labels.keys()], refused },
             "voice turns: lines cut at their turns"
         );
     }
@@ -741,11 +741,16 @@ export function nameByVoice(options: NamingInputs): LineLabel[] {
     const labelled = nameBySourceLabel(options);
     // A line heard as several voices has no group of its own; its turns' groups name its pieces.
     const turned = nameVoiceTurns(options.turnLines ?? [], grouped.groups, options.meeting);
+    const ownName: number[] = [];
     const named = alone.map((label) => {
         const group = joinGuesses(grouped.lines.get(label.index), labelled.get(label.index));
         const turns = turned.get(label.index);
         turned.delete(label.index);
         if (namesByItself(label)) {
+            if (turns) {
+                ownName.push(label.index);
+            }
+
             return label;
         }
 
@@ -755,6 +760,13 @@ export function nameByVoice(options: NamingInputs): LineLabel[] {
 
         return group?.person ? { ...group, reviewOnly: true } : label;
     });
+    if (ownName.length) {
+        logger.debug(
+            { meeting: options.meeting, lines: ownName },
+            "voice turns: the line's own voice name wins over its cut"
+        );
+    }
+
     return [...named, ...turned.values()].sort((a, b) => a.index - b.index);
 }
 
