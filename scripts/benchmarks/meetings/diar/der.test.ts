@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { maxAssignment, scoreDer } from "./der";
-import { scoreLines } from "./lines";
+import { lineOfClip, scoreLines } from "./lines";
 import {
     alignToSource,
     analysisMisses,
@@ -141,6 +141,26 @@ describe("scoreLines", () => {
         expect(score.people).toBe(2);
         expect(score.pairPrecision).toBe(1);
         expect(score.pairRecall).toBe(0.5);
+    });
+});
+
+describe("lineOfClip", () => {
+    const spans = [
+        { index: 236, fromSec: 1846, toSec: 1865 },
+        { index: 237, fromSec: 1865, toSec: 1890 },
+        { index: 407, fromSec: 3237, toSec: 3243 },
+        { index: 408, fromSec: 3243, toSec: 3250 },
+    ];
+
+    it("names the line that holds the clip, whatever number an older transcript gave it", () => {
+        expect(lineOfClip(spans, { fromSec: 1872, toSec: 1877 })).toBe(237);
+        expect(lineOfClip(spans, { fromSec: 3239, toSec: 3244 })).toBe(407);
+    });
+
+    it("names no line for a clip that two lines share or that no line holds", () => {
+        expect(lineOfClip(spans, { fromSec: 3240, toSec: 3246 })).toBeUndefined();
+        expect(lineOfClip(spans, { fromSec: 100, toSec: 105 })).toBeUndefined();
+        expect(lineOfClip(spans, { fromSec: 1872, toSec: 1872 })).toBeUndefined();
     });
 });
 

@@ -47,6 +47,27 @@ export function coverOf(stretch: Stretch, turns: readonly GroupedStretch[]): { g
     return { group: best && size > length / 2 ? best : null, covered: unionLength(covered) };
 }
 
+/**
+ * The one line a clip was cut from: the line whose time holds at least `share` of the clip. A page built on an older
+ * cut of the transcript numbers its lines another way, so its clip is found by time, never by the old number. A clip
+ * that two lines share, or that no line holds, has no line.
+ */
+export function lineOfClip(
+    spans: ReadonlyArray<{ index: number; fromSec: number; toSec: number }>,
+    clip: { fromSec: number; toSec: number },
+    share = 0.8
+): number | undefined {
+    const length = clip.toSec - clip.fromSec;
+    if (!(length > 0)) {
+        return undefined;
+    }
+
+    const held = spans.filter(
+        (span) => Math.min(span.toSec, clip.toSec) - Math.max(span.fromSec, clip.fromSec) >= share * length
+    );
+    return held.length === 1 ? held[0]!.index : undefined;
+}
+
 /** Average-linkage agglomerative clustering on a similarity matrix, merging while the best link is >= cutoff. */
 export function cluster(
     items: readonly number[],

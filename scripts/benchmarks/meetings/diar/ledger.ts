@@ -32,10 +32,13 @@ import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcr
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { sourceRefOf } from "../../../../src/meetings/lib/sources";
 import { collectTruth } from "../truth";
+import { lineOfClip } from "./lines";
 import type { LineTruth, TruthConflict, TruthLedger, TruthSource } from "./types";
 
 /** An answer whose line starts further than this from the answer's start is about another line. */
 const ANSWER_MATCH_SEC = 2;
+/** How far before a clip the line that holds it may start. */
+const CLIP_LINE_BACK_SEC = 120;
 
 export const SEVERAL = "several";
 export const SOMEONE_ELSE = "someone-else";
@@ -194,7 +197,7 @@ function listeningRows(options: {
     if (source.answers) {
         const file = readJson<{
             input?: string;
-            answers: Array<{ index: number; from: number; answer: string | number }>;
+            answers: Array<{ index: number; from: number; to?: number; answer: string | number }>;
         }>(source.answers);
         // A page data file is a list of entries, or `{ entries, people }` with one choice list for every entry.
         const slots = source.slots
@@ -209,15 +212,30 @@ function listeningRows(options: {
             const labels = people ? new Map(people.map((person) => [person.value, person.label])) : undefined;
             const person = answerPerson(answer.answer, labels);
             const start = opened.lines.span(answer.index)?.fromSec;
-            if (start === undefined || Math.abs(start - answer.from) > ANSWER_MATCH_SEC) {
+            // The page numbered the lines of an older cut of the transcript: its clip names the line by time.
+            const line =
+                start !== undefined && Math.abs(start - answer.from) <= ANSWER_MATCH_SEC
+                    ? answer.index
+                    : answer.to === undefined
+                      ? undefined
+                      : lineOfClip(
+                            opened.lines
+                                .startingBetween(answer.from - CLIP_LINE_BACK_SEC, answer.to)
+                                .flatMap(({ index }) => {
+                                    const span = opened.lines.span(index);
+                                    return span ? [{ index, ...span }] : [];
+                                }),
+                            { fromSec: answer.from, toSec: answer.to }
+                        );
+            if (line === undefined) {
                 unmatched.push(
-                    `${source.answers} line ${answer.index} at ${answer.from} s: the record's line starts at ${start ?? "none"} s`
+                    `${source.answers} line ${answer.index} at ${answer.from} s: the record's line starts at ${start ?? "none"} s, and no one line holds the clip`
                 );
                 continue;
             }
 
             if (person) {
-                add({ line: answer.index, person, origin: source.answers });
+                add({ line, person, origin: source.answers });
             } else if (labels === undefined || typeof answer.answer === "number" || /^\d+$/.test(answer.answer)) {
                 unmatched.push(
                     `${source.answers} line ${answer.index}: answer ${answer.answer} has no name on its page`
