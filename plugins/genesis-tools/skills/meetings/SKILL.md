@@ -121,6 +121,11 @@ search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools me
      (below). To select meetings directly, pass their IDs in place of
      `--project <p>`. Backfill can recover a line before seats are set, using the line's mic share. Add `--dry-run`
      to see counts per meeting and person. The matching REPL call is `await meetings.backfillVoices({ meetings: [meeting], dryRun: true })`. Repeating the command counts existing samples separately.
+   - Hand enrolments and lines a person named by ear (assignments) teach only voice guesses, and only when the owner
+     chose so in `meetings.voices.guessFrom` (`answers`, the default, takes neither; `enrolments`; `assignments`).
+     Never change that key yourself: it is the owner's decision. With `assignments`, the same backfill cuts a sample
+     from each assigned line that a finish run hears as one whole voice; an agent's assignment never gives one.
+     `voices --json` names the decision and item that taught each sample in `samples[].decision`.
    - A join of two recordings that both use a speaker label (`Speaker 1`) gives the later recording's lines that label
      as `Speaker 1 (2)`, so two people never share one label; `tools meetings join <a> <b> --json` and
      `await meetings.join({ meetings: [a, b] })` name the map in `parts[].relabeled`.
