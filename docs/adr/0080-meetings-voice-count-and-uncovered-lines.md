@@ -138,3 +138,25 @@ guard (decision 4) came after these runs, at `84da2f337d`; none of the runs belo
 - The workshop keeps 2 voices for 4 people. Its targets (2 or fewer uncovered lines, pair F1 above 0.5 on the first
   20 lines) were not reached; the line score cannot reach them while a line span holds more silence than speech.
 - Every benchmark capture made under the old rule is now a miss and is computed again.
+
+## Addendum 2026-12-20 15:03: another embedding model does not separate the room people better
+
+The option "another embedding" above was measured and is rejected on evidence.
+
+- `scripts/benchmarks/meetings/diar/embeddings.ts` embeds every room truth line of 1.5 s or more of six own meetings
+  with CAM++ and with four other models of the same sherpa-onnx release (NeMo TitaNet-large, WeSpeaker ResNet293,
+  3D-Speaker ERes2NetV2 and ERes2Net-large), and scores how often a same-person pair of lines is closer than a
+  different-person pair (AUC; 5,161 same-person and 3,109 different-person pairs, no pair crosses a meeting).
+- Pooled AUC on whole lines: CAM++ 0.777, ResNet293 0.771, ERes2Net-large 0.763, ERes2NetV2 0.757, TitaNet-large
+  0.754. On the speech pieces under the grouping's turns: CAM++ 0.692, ERes2Net-large 0.695, the others 0.669 to 0.675.
+- No candidate is higher on two of the three hard meetings (2026-11-12, 2026-11-23, 2026-11-24) without being lower on
+  another meeting, in 200 subsample rounds. All five models fail on the same pairs, within about 0.08 AUC of each
+  other. So the limit is in the audio or in the truth lines, not in the model, and the model stays.
+- A switch would also cost a 4 times larger file, 2.7 times larger vectors, about 7 times the embed time, a re-embed of
+  every saved voice sample, and a new tuning of every cosine threshold.
+
+Correction of the workshop sentence in "Considered options": on whole truth lines CAM++ separates the two people with
+the most lines well (pair AUC 0.966; mean cosine 0.15 between them, 0.56 and 0.54 within each). The pairs it cannot
+separate are the person with the most lines against the two people with few lines: one has a single truth line (pair
+AUC 0.24), the other has five (0.78). The values 0.59 and 0.51 above were measured on the grouping's turn vectors,
+whose dumps no longer exist; they most likely describe one of those two pairs.
