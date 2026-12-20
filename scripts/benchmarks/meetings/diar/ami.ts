@@ -1,8 +1,9 @@
 /**
  * AMI single distant microphone (`Array1-01`, channel 1) with the `only_words` references and the UEM files of
  * github.com/pyannote/AMI-diarization-setup. This is the setup behind the published pyannote AMI SDM numbers.
- * Licence CC BY 4.0. The test split is all 16 meetings; the development split is only its first 6 meetings, the
- * tuning set of this benchmark.
+ * Licence CC BY 4.0. The test split is all 16 meetings; the development split is all 18 meetings of its list, the
+ * tuning set of this benchmark. Until ADR 0080 it was the first 6, all with four people: a voice count rule chosen on
+ * them got 6 of 16 test counts right.
  */
 import {
     closeSync,
@@ -24,8 +25,6 @@ import type { Corpus, CorpusItem, CorpusSplit, Span } from "./types";
 const ID = "ami-sdm";
 const MIRROR = "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus";
 const SETUP = "https://raw.githubusercontent.com/pyannote/AMI-diarization-setup/main";
-/** The development meetings this benchmark tunes on. */
-const DEV_MEETINGS = 6;
 /** One Array1-01 file is at most about 85 MB; refuse a download that could cross the floor. */
 const LARGEST_FILE = 100 * 1024 * 1024;
 const CURL_TIMEOUT_MS = 15 * 60 * 1000;
@@ -63,7 +62,7 @@ async function meetings(split: CorpusSplit): Promise<string[]> {
         .split("\n")
         .map((line) => line.trim())
         .filter(Boolean);
-    return split === "dev" ? all.slice(0, DEV_MEETINGS) : all;
+    return all;
 }
 
 /** Resumable download into `<file>.part`, renamed when curl ends well. */
