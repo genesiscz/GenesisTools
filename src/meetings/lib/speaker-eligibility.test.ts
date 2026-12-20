@@ -441,3 +441,37 @@ test("a control captured as the recorder is never offered as a person on an old 
     expect(result.choices).toEqual([room]);
     expect(result.excluded).toContainEqual({ person: status, reason: "The platform reported a call control." });
 });
+
+test("two names the meeting shows as one person are one candidate, and a name with no second spelling stays", async () => {
+    const { speakersFor, onePersonNames } = await eligibility();
+    const account = "quill@example.com";
+    const twin = "Lark Example Guest";
+    const shown = (name: string) => (name === account ? room : name === twin ? remote : name === "Q" ? room : name);
+    const names = [room, remote, account, twin];
+    const personName = onePersonNames(names, shown)!;
+    expect([...names, guest].map(personName)).toEqual([room, remote, room, remote, guest]);
+    // The shown name stands when the meeting holds it; else the first spelling that is not an account.
+    expect(["Q", room, account].map(onePersonNames([account, "Q", room], shown)!)).toEqual([room, room, room]);
+    expect(["Q", account].map(onePersonNames([account, "Q"], shown)!)).toEqual(["Q", "Q"]);
+    // No second spelling of a person in the meeting: nothing is renamed, whatever the merge would show.
+    expect(onePersonNames(["Q", remote], shown)).toBeUndefined();
+
+    const input: SpeakerFacts = {
+        people: names,
+        seats: { room: [room, { name: account, fromSec: 10 }], remote: [{ name: remote }, { name: twin }] },
+        callStays: [account, remote, twin].map((name) => ({ name, fromSec: 0, toSec: 80 })),
+        speaking: {},
+    };
+    // Unfolded, the user's own microphone has two "people", and the call side offers one remote person twice.
+    expect(speakersFor(line, { ...input, micShare: 1 }).choices).toEqual([room, account]);
+    expect(speakersFor(line, { ...input, micShare: 0 }).choices).toEqual([remote, twin]);
+
+    const mic = speakersFor(line, { ...input, micShare: 1, personName });
+    expect(mic).toMatchObject({ choices: [room], reviewOnly: false });
+    const call = speakersFor(line, { ...input, micShare: 0, personName });
+    expect(call.choices).toEqual([remote]);
+    // The account's seat starts at 10 s, the name's seat covers the meeting: together they cover a line before it.
+    expect(speakersFor({ ...line, fromSec: 2, toSec: 3 }, { ...input, micShare: 1, personName }).choices).toEqual([
+        room,
+    ]);
+});

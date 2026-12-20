@@ -409,6 +409,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                     entries,
                     speakers: new LineSpeakers({
                         devices: opened.roomDevices,
+                        merges: opened.peopleMerges,
                         lines,
                         record: current,
                         meeting,

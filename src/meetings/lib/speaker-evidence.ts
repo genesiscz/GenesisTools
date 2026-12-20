@@ -1,8 +1,10 @@
 import { logger } from "@genesiscz/utils/logger";
 import { DEFAULT_SEAT_RETIRE, type SeatRetireMode } from "@genesiscz/utils/meetings/config";
 import { median, silentCallSpans } from "@genesiscz/utils/meetings/energy";
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import { participantNamer } from "@genesiscz/utils/meetings/participant-names";
 import { type RoomDevice, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
 
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
@@ -19,6 +21,7 @@ import {
     isStrongCallForNaming,
     mutedAccountsFor,
     neverShownSpeaking,
+    onePersonNames,
     type SpeakerFacts,
     speakersFor,
 } from "./speaker-eligibility";
@@ -34,7 +37,10 @@ type SourceRange = { label: string; fromSec: number; toSec: number; evidence?: R
 export class LineSpeakers {
     private readonly rows = new Map<number, LineEvidence>();
     private readonly byLabel = new Map<string, LineEvidence[]>();
-    private readonly facts: Pick<SpeakerFacts, "seats" | "people" | "selfName" | "callStays" | "devices">;
+    private readonly facts: Pick<
+        SpeakerFacts,
+        "seats" | "people" | "selfName" | "callStays" | "devices" | "personName"
+    >;
     private readonly deviceAccounts: Set<string>;
     readonly eligibility = new Map<number, Eligibility>();
     readonly assessment: ReturnType<typeof assessIndicator>;
@@ -49,6 +55,8 @@ export class LineSpeakers {
         presence?: Presence[];
         selfName?: string;
         people?: string[];
+        /** The people book's merges: two names one merge joins are one candidate (`onePersonNames`). */
+        merges?: readonly PeopleMerge[];
     }) {
         const { lines, record, meeting, presence, selfName } = options;
         this.deviceAccounts = roomDeviceAccountKeys(options.devices);
@@ -94,7 +102,27 @@ export class LineSpeakers {
                 ].map(personName)
             ),
         ];
-        this.facts = { seats: record.seats, people, selfName, callStays: selfStays, devices: options.devices };
+        const shown = options.merges?.length
+            ? onePersonNames(
+                  [
+                      ...people,
+                      ...(record.seats?.room ?? []).map((row) => seatSpan(row).name),
+                      ...(record.seats?.remote ?? []).map((row) => row.name),
+                      ...(record.seats?.microphones ?? []).flatMap((group) => group.people),
+                      ...(selfStays ?? []).map((stay) => stay.name),
+                      ...(selfName ? [selfName] : []),
+                  ],
+                  meetingNamer(record, options.merges)
+              )
+            : undefined;
+        this.facts = {
+            seats: record.seats,
+            people,
+            selfName,
+            callStays: selfStays,
+            devices: options.devices,
+            ...(shown ? { personName: shown } : {}),
+        };
         for (const line of lines) {
             this.rows.set(line.index, line);
             const group = this.byLabel.get(line.label) ?? [];
@@ -122,6 +150,11 @@ export class LineSpeakers {
 
     isRoomDevice(name: string): boolean {
         return this.deviceAccounts.has(rosterAccountKey(name));
+    }
+
+    /** The one name a person stands under among a line's candidates, for a name that reaches a labeler by another way. */
+    personName(name: string): string {
+        return this.facts.personName?.(name) ?? name;
     }
 
     /**

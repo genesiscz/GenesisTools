@@ -557,6 +557,7 @@ async function readSuggestInputs(
                   samePerson: await prof.measureAsync("speakers.directory", () =>
                       directorySamePerson({ store, config, meeting: record.id })
                   ),
+                  peopleMerges: opened.peopleMerges,
               }
             : {}),
         now: new Date().toISOString(),

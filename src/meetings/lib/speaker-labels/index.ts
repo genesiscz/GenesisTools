@@ -230,6 +230,7 @@ async function labelContext({
     );
     const speakers = new LineSpeakers({
         devices: opened.roomDevices,
+        merges: opened.peopleMerges,
         lines: measured,
         record,
         meeting,
@@ -269,6 +270,7 @@ async function labelContext({
         ),
         attended: attended.filter((row) => !speakers.isRoomDevice(row.person)),
         neverShownSpeaking: speakers.neverShownSpeaking(attended.map((row) => row.person)),
+        personName: (name) => speakers.personName(name),
         project: record.project,
     };
     const settledFor = (seats: readonly LineLabel[]) =>

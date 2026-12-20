@@ -89,6 +89,11 @@ export interface LabelContext {
      * person speaking. Unset or empty: the indicator says nothing about who did not speak.
      */
     neverShownSpeaking?: readonly string[];
+    /**
+     * The name a person stands under in `lines[].eligible`. A labeler maps every name it brings from elsewhere (a
+     * voice owner, an answer, a stay) through it before it compares that name with a candidate.
+     */
+    personName?: (name: string) => string;
     project: string | undefined;
 }
 

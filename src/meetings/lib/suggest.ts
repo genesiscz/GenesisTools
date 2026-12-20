@@ -1,6 +1,7 @@
 import { sha256Json } from "@genesiscz/utils/hash";
 import { DEFAULT_APPLY_ABOVE, type SeatRetireMode } from "@genesiscz/utils/meetings/config";
 import type { RoomDevice } from "@genesiscz/utils/meetings/people";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { type MeetingItem, type MeetingRecord, meetingItemSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { roomSeatNames, wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
@@ -354,6 +355,8 @@ export interface SuggestInputs {
     restatedIdentifiers?: "skip" | "mark";
     /** One person under two names (the people directory): a speaker range scores them as one candidate. */
     samePerson?: SamePerson;
+    /** The people book's merges: two names one merge joins are one candidate of a line (`onePersonNames`). */
+    peopleMerges?: readonly PeopleMerge[];
     now: string;
     quality?: { longStretchWords: number; features?: LineVoice[] };
     retireTerms?: boolean;
@@ -571,6 +574,7 @@ function buildSuggestions(
     const speakers = new LineSpeakers({
         hearings: assignment.activity ? options.hearings : undefined,
         devices: options.devices,
+        merges: options.peopleMerges,
         lines: sourceLines,
         record,
         meeting: options.meeting,

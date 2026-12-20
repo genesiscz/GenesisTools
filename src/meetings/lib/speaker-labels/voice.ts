@@ -443,13 +443,17 @@ export function meetingPredictionVoices(options: {
     people: readonly string[];
     scope: MeetingsConfig["global"]["speakerLabels"]["voice"]["sampleScope"];
     view?: VoiceLibrarySnapshot;
+    /** The name each person stands under among the candidates of a line (`LabelContext.personName`). */
+    personName?: (name: string) => string;
 }) {
     const view = options.view ?? readVoiceLibrary();
     const owners = options.people.map((name) => meetingVoiceOwner(options.record, name));
     const prints = predictionPrints({ project: options.project, scope: options.scope, owners, view });
     const directory = groupedOwners(view);
     // A roster address and a seat name of one person are one voice owner, so they are one person of the pass.
-    const canonical = oneNamePerVoiceOwner(options.record, options.people, directory);
+    const perOwner = oneNamePerVoiceOwner(options.record, options.people, directory);
+    const { personName } = options;
+    const canonical = personName ? (name: string) => personName(perOwner(name)) : perOwner;
     const names = new Map(owners.map((owner) => [directory.select(owner), canonical(owner.name)]));
     const store: VoiceStore = { version: 1, model: prints.model, people: Object.create(null) };
     const sources = new Map<VoicePrint, SampleSource>();
@@ -547,6 +551,7 @@ export function voiceLabeler(options: {
                 scope: options.settings.sampleScope,
                 people: context.attended.map((stay) => stay.person),
                 view: options.voiceLibrary,
+                personName: context.personName,
             });
             const { store, sources, canonical } = prediction;
             const guess =
@@ -557,6 +562,7 @@ export function voiceLabeler(options: {
                           scope: "all",
                           people: context.attended.map((stay) => stay.person),
                           view: options.guessLibrary,
+                          personName: context.personName,
                       })
                     : undefined;
             const grouping = options.groups && Object.keys((guess ?? prediction).store.people).length > 0;
