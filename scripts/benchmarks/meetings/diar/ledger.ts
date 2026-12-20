@@ -98,6 +98,27 @@ export function assembleLedger(rows: readonly LineTruth[], builtAt: string): Omi
     return { version: 1, builtAt, lines, conflicts };
 }
 
+/** Ledger lines of one meeting: one person per line, conflicts and non-persons left out. */
+export function truthOf(truth: TruthLedger, meeting: string): Map<number, string> {
+    const conflicts = new Set(truth.conflicts.filter((c) => c.meeting === meeting).map((c) => c.line));
+    const lines = new Map<number, string>();
+    for (const row of truth.lines) {
+        if (
+            row.meeting !== meeting ||
+            conflicts.has(row.line) ||
+            row.person === SEVERAL ||
+            row.person === SOMEONE_ELSE ||
+            lines.has(row.line)
+        ) {
+            continue;
+        }
+
+        lines.set(row.line, row.person);
+    }
+
+    return lines;
+}
+
 export function canonicalNames(storeRoot: string): (name: string) => string {
     const file = join(storeRoot, PEOPLE_FILE);
     const merges = existsSync(file) ? parsePeopleBook(readFileSync(file, "utf8"), file).data.merges : [];

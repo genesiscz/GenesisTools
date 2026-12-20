@@ -3,7 +3,7 @@
  *
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts run --scratch <dir>
  *       --arm <diarizer> --bench <BENCH> [--meeting <id,id>] [--library cold|as-is] [--label <name>] [--jobs 1]
- *       [--ledger <ledger.json>] [--record blind|as-is]
+ *       [--ledger <ledger.json>] [--record blind|as-is] [--sample <sampler>]
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts score --bench <BENCH>
  *       --labels <a,b> [--ledger <ledger.json>] [--out <report.json>]
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts rehearsal --bench <BENCH>
@@ -15,7 +15,9 @@
  * and only its audio, source copy, screen and energy caches (no journal, questions or clips). `--library cold`
  * (the default) removes every sample of the scored recording (same meeting, same root meeting or same audio digest).
  * One child per meeting runs the real `runFinishIntent` with `substitute(modes.automatic, diarize: <arm>)` and writes
- * the shown name and disposition of every transcript line to BENCH/finish/<label>/<meeting>.json.
+ * the shown name and disposition of every transcript line to BENCH/finish/<label>/<meeting>.json. `--sample` runs another
+ * registered voice sampler in place of the mode's own. The child also writes the sampler's view of every heard line to
+ * BENCH/finish/<label>/hearings/<meeting>.json, which `windows.ts` reads.
  *
  * `--record as-is` (a rehearsal) keeps the scored meeting as it is today instead: the whole folder is cloned (items, human
  * answers, assignments, history, journal), its record and echo cache follow the audio into the replay store, and the
@@ -51,12 +53,13 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { diarizers } from "../../../../src/meetings/lib/engine/diarization/registry";
 import type { RecordingReport } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
 import { modes, substitute } from "../../../../src/meetings/lib/engine/modes";
+import { type SamplerId, samplers } from "../../../../src/meetings/lib/engine/sampling/registry";
 import { runFinishIntent } from "../../../../src/meetings/lib/finish-intent";
 import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
 import { localCompletionSource } from "../../../../src/meetings/lib/sources";
 import { observeCall } from "../../../../src/meetings/lib/testing/behavior-driver";
 import { benchPath, benchRoot, setBenchRoot } from "./corpus";
-import { canonicalNames, SEVERAL, SOMEONE_ELSE } from "./ledger";
+import { canonicalNames, SEVERAL, SOMEONE_ELSE, truthOf } from "./ledger";
 import { requireScratchHome } from "./own";
 import {
     type AskedQuestion,
@@ -70,6 +73,7 @@ import {
     rulesKey,
 } from "./rehearsal";
 import type { TruthLedger } from "./types";
+import { dumpHearings } from "./windows";
 
 const CHILD_TIMEOUT_MS = 20 * 60_000;
 /** A ledger meeting with fewer truth lines than this says nothing on its own. */
@@ -94,6 +98,7 @@ const { values: args } = parseArgs({
         bench: { type: "string" },
         out: { type: "string" },
         ledger: { type: "string" },
+        sample: { type: "string" },
     },
 });
 
@@ -184,6 +189,20 @@ function commit(): string {
             .trim();
     const head = git(["rev-parse", "--short=10", "HEAD"]);
     return git(["status", "--porcelain", "--untracked-files=no"]) ? `${head}+dirty` : head;
+}
+
+/** `--sample`: a registered voice sampler in place of the automatic mode's own. */
+function sample(): SamplerId | undefined {
+    if (args.sample === undefined) {
+        return undefined;
+    }
+
+    const known = samplers.ids.find((id) => id === args.sample);
+    if (!known) {
+        throw new Error(`--sample must be one of: ${samplers.ids.join(", ")}`);
+    }
+
+    return known;
 }
 
 function arm(): (typeof diarizers.ids)[number] {
@@ -412,6 +431,7 @@ async function run(): Promise<void> {
                     libraryMode(),
                     "--record",
                     recordMode(),
+                    ...(args.sample ? ["--sample", args.sample] : []),
                     "--bench",
                     benchRoot(),
                 ],
@@ -458,6 +478,7 @@ async function run(): Promise<void> {
         label,
         library: libraryMode(),
         record: recordMode(),
+        ...(sample() ? { sample: sample() } : {}),
         commit: head,
         ranAt: new Date().toISOString(),
         wallMs: Math.round(performance.now() - started),
@@ -521,15 +542,19 @@ async function one(): Promise<void> {
     const store = new MeetingStore();
     assert.equal(store.root, genesisToolsDirIn(join(replay, "store"), "meetings"));
     const before = recordMode() === "as-is" ? await observe(store, meeting) : undefined;
-    const trial = substitute(modes.automatic, { operation: "diarize", adapter: id });
+    const sampler = sample();
+    const diarized = substitute(modes.automatic, { operation: "diarize", adapter: id });
+    const trial = sampler ? substitute(diarized, { operation: "sample", adapter: sampler }) : diarized;
     let recording: MeetingRun["recording"];
+    let hearings: RecordingReport["hearings"] = [];
     const started = performance.now();
     const result = await runFinishIntent(
         { ref: meeting, intent: crypto.randomUUID(), mode: "automatic" },
         {
             store,
-            onRecording: ({ hearings: _hearings, ...report }) => {
+            onRecording: ({ hearings: heard, ...report }) => {
                 recording = report;
+                hearings = heard;
             },
         },
         trial
@@ -555,6 +580,13 @@ async function one(): Promise<void> {
         unaligned: after.unaligned,
     };
     writeJson(benchPath("finish", args.label ?? id, `${meeting}.json`), run);
+    if (recording) {
+        mkdirSync(benchPath("finish", args.label ?? id, "hearings"), { recursive: true, mode: 0o700 });
+        writeJson(
+            benchPath("finish", args.label ?? id, "hearings", `${meeting}.json`),
+            dumpHearings({ meeting, sampler: recording.sampler, hearings })
+        );
+    }
 }
 
 interface Tally {
@@ -575,27 +607,6 @@ function add(into: Tally, from: Tally): void {
     for (const key of Object.keys(into) as Array<keyof Tally>) {
         into[key] += from[key];
     }
-}
-
-/** Ledger lines of one meeting: one person per line, conflicts and non-persons left out. */
-function truthOf(truth: TruthLedger, meeting: string): Map<number, string> {
-    const conflicts = new Set(truth.conflicts.filter((c) => c.meeting === meeting).map((c) => c.line));
-    const lines = new Map<number, string>();
-    for (const row of truth.lines) {
-        if (
-            row.meeting !== meeting ||
-            conflicts.has(row.line) ||
-            row.person === SEVERAL ||
-            row.person === SOMEONE_ELSE ||
-            lines.has(row.line)
-        ) {
-            continue;
-        }
-
-        lines.set(row.line, row.person);
-    }
-
-    return lines;
 }
 
 /** The name inside a guess mark (`[Name: 60 %]`, `[Name]`), so a merged person's old name folds like a plain one. */
