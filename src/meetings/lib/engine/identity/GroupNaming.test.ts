@@ -321,10 +321,8 @@ describe("nameGroupsByAnswers", () => {
         const named = (input: Parameters<typeof nameGroupsByAnswers>[0]) =>
             nameGroupsByAnswers(input).names.map((name) => [name.group, name.person, name.confidence]);
 
-        // Two voices in one group: the majority names it, never above the contested confidence.
-        expect(named({ groups: [s1], anchors: [...three, ...one] })).toEqual([
-            ["s1", "Alice Example", groupAnchors.contested],
-        ]);
+        // Two voices in one group: the majority names it, with the share of its answers as the confidence.
+        expect(named({ groups: [s1], anchors: [...three, ...one] })).toEqual([["s1", "Alice Example", 4 / 6]]);
         // An even split decides nothing.
         expect(named({ groups: [s1], anchors: [three[0]!, ...one] })).toEqual([]);
         // Two answers are under the sure count.

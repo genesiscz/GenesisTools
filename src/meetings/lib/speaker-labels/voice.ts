@@ -597,10 +597,20 @@ export function voiceLabeler(options: {
             const read = options.readLines
                 ? await options.readLines(context, store.model)
                 : await meetingVoiceLines(options.opened, context);
+            // The source's own labels are a grouping too, read only where a person's answers can confirm them.
+            const spoken =
+                options.groups && context.answered?.size ? (await options.opened.meeting()).transcript : undefined;
             const lines = options.groups
                 ? read.map((line) => {
                       const group = options.groups?.lines.get(line.index);
-                      return group === undefined ? line : { ...line, group };
+                      const sourceLabel = spoken?.[line.index]?.speaker;
+                      return group === undefined && sourceLabel === undefined
+                          ? line
+                          : {
+                                ...line,
+                                ...(group === undefined ? {} : { group }),
+                                ...(sourceLabel === undefined ? {} : { sourceLabel }),
+                            };
                   })
                 : read;
             const inputs = {
@@ -687,7 +697,10 @@ export function voiceLabeler(options: {
                 }
             }
             const scored = receipt ? new Map(lines.map((line) => [line.index, line])) : undefined;
-            const named = nameByVoice({ ...inputs, certain });
+            // An answer names its line also where the audio is no training material, so the seed checks above do not
+            // apply to it.
+            const answered = new Map([...(context.answered ?? [])].map(([index, name]) => [index, canonical(name)]));
+            const named = nameByVoice({ ...inputs, certain, answered });
             if (options.groups) {
                 logger.debug(
                     {
@@ -703,6 +716,12 @@ export function voiceLabeler(options: {
                         groupedLines: lines.filter((line) => line.group !== undefined).length,
                         labels: named.length,
                         groupLabels: named.filter((label) => label.voiceGroup !== undefined).length,
+                        groupNames: named.filter((label) => label.voiceGroup !== undefined && label.person).length,
+                        certainLines: certain.size,
+                        answeredLines: answered.size,
+                        answeredGrouped: lines.filter((line) => line.group !== undefined && answered.has(line.index))
+                            .length,
+                        answeredNames: named.filter((label) => label.groupBasis === "answered").length,
                     },
                     "voice group naming"
                 );

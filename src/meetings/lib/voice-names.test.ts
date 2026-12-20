@@ -1865,6 +1865,7 @@ test("group naming: the lines a person named in this meeting name their voice gr
         attended: [stay("Alice Example"), stay("Bob Example")],
         naming: "group" as const,
         certain,
+        answered: certain,
     });
 
     expect(
@@ -1879,6 +1880,56 @@ test("group naming: the lines a person named in this meeting name their voice gr
     ]);
     // An answered line keeps what the person said: the voice gives it no label of its own.
     expect(labels[0]!.voiceGroup).toBeUndefined();
+});
+
+test("group naming: the source's own label names its lines from the answers on it, and joins the voice group's guess", () => {
+    const stay = (person: string) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 1000 });
+    const at = (index: number) => ({ index, fromSec: index * 40, toSec: index * 40 + 30 });
+    const alices = [0, 1, 2];
+    const bobs = [6, 7, 8, 9];
+    const lines = [
+        ...alices.map((index) => line([1, 0.02 * index], { ...at(index), group: "s1", sourceLabel: "S1" })),
+        // No voice group: only the label and its three answers name the line.
+        line([0.5, 0.5], { ...at(3), sourceLabel: "S1" }),
+        // The voice group and the label agree.
+        line([0.97, 0.1], { ...at(4), group: "s1", sourceLabel: "S1" }),
+        // Bob's voice group under Alice's label.
+        line([0.03, 0.99], { ...at(5), group: "s2", sourceLabel: "S1" }),
+        ...bobs.map((index) => line([0.02 * index, 1], { ...at(index), group: "s2", sourceLabel: "S2" })),
+    ];
+    const answered = new Map([
+        ...alices.map((index): [number, string] => [index, "Alice Example"]),
+        ...bobs.map((index): [number, string] => [index, "Bob Example"]),
+    ]);
+    const labels = nameByVoice({
+        ...settings,
+        store: storeOf({}),
+        lines,
+        attended: [stay("Alice Example"), stay("Bob Example")],
+        naming: "group" as const,
+        certain: answered,
+        answered,
+    });
+    const shown = (index: number) => {
+        const label = labels[index]!;
+        return [label.person, label.band, label.voiceGroup, label.next?.person, label.reviewOnly, label.groupBasis];
+    };
+
+    expect(shown(3)).toEqual(["Alice Example", "sure", "source:mic:S1", undefined, true, "answered"]);
+    expect(labels[3]!.score).toBeCloseTo(4 / 5);
+    expect(shown(4)).toEqual(["Alice Example", "sure", "s1", undefined, true, "answered"]);
+    // Each grouping adds to the other: more than the label's own 0.8, and more than the three answers in the group.
+    expect(labels[4]!.score).toBeGreaterThanOrEqual(1 - (1 / 5) * (1 / 5));
+    expect(shown(5)).toEqual(["Bob Example", "check", "s2", "Alice Example", true, "answered"]);
+    // Without an answer no label names anybody.
+    const silent = nameByVoice({
+        ...settings,
+        store: storeOf({}),
+        lines,
+        attended: [stay("Alice Example"), stay("Bob Example")],
+        naming: "group" as const,
+    });
+    expect(silent[3]!.person).toBeUndefined();
 });
 
 test("group naming: room prints name a group, call prints only guess, and the attendee without prints is guessed by elimination", () => {

@@ -17,8 +17,6 @@ export interface GroupAnchor {
 export interface GroupAnchorRule {
     /** Answers of one person in a group, with no answer for anybody else there, from which the group is `sure`. */
     readonly sureAnswers: number;
-    /** The top confidence of a group in which the answers name two people: it holds two voices. */
-    readonly contested: number;
     /** A group without answers takes the answered person its voice is closest to, from this cosine. */
     readonly floor: number;
     /** That person leads the next answered person by this cosine. */
@@ -37,7 +35,6 @@ export interface GroupAnchorRule {
 
 export const groupAnchors: GroupAnchorRule = Object.freeze({
     sureAnswers: 3,
-    contested: 0.7,
     floor: 0.45,
     lead: 0.05,
     loneFloor: 0.55,
@@ -54,9 +51,13 @@ export interface AnsweredGroups {
     readonly candidates: readonly GroupCandidate[];
 }
 
-/** `count` answers that agree: 1 gives 0.67, 2 give 0.75, 3 give 0.8. */
-function confidenceOf(count: number, rule: GroupAnchorRule): number {
-    return Math.min(rule.ceiling, 1 - 1 / (count + 2));
+/**
+ * The share of a group's lines that are its person's, from `count` answers for the person among `total` answers in the
+ * group (the rule of succession): 1 of 1 gives 0.67, 3 of 3 give 0.8, 12 of 12 give 0.93, 13 of 14 give 0.88, 7 of 12
+ * give 0.57. Answers for somebody else lower it, because they show a second voice in the group.
+ */
+function confidenceOf(count: number, total: number, rule: GroupAnchorRule): number {
+    return Math.min(rule.ceiling, (count + 1) / (total + 2));
 }
 
 /**
@@ -98,9 +99,8 @@ export function nameGroupsByAnswers(input: {
         }
         const [top, second] = [...counts].sort((a, b) => b[1] - a[1]);
         if (top && top[1] > (second?.[1] ?? 0)) {
-            const confidence = second
-                ? Math.min(rule.contested, confidenceOf(top[1] - second[1], rule))
-                : confidenceOf(top[1], rule);
+            const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+            const confidence = confidenceOf(top[1], total, rule);
             names.push({
                 group: group.group,
                 person: top[0],
@@ -126,10 +126,12 @@ export function nameGroupsByAnswers(input: {
             continue;
         }
 
+        // A compared group has no answer of its own: it needs more answers of its person than an answered group.
         const count = answers(best.person).length;
+        const compared = Math.max(0, count + rule.sureAnswers - rule.sureCompared);
         const confidence = lone
-            ? Math.min(rule.merged, confidenceOf(count, rule))
-            : confidenceOf(count + rule.sureAnswers - rule.sureCompared, rule);
+            ? Math.min(rule.merged, confidenceOf(count, count, rule))
+            : confidenceOf(compared, compared, rule);
         names.push({
             group: group.group,
             person: best.person,

@@ -26,7 +26,7 @@ export function meetingVoiceSeeds(options: {
     applyAbove: number;
     speakers?: LineSpeakers;
     measured?: ReturnType<typeof lineEvidence>;
-}): Pick<LabelContext, "certain" | "seatOnlySeeds"> {
+}): Pick<LabelContext, "certain" | "answered" | "seatOnlySeeds"> {
     const { opened, context, meeting, evidence, presence, applyAbove } = options;
     const record = opened.record;
     const indicators = evidence?.speaking.length
@@ -92,6 +92,7 @@ export function meetingVoiceSeeds(options: {
     );
     const standaloneAnswers = questions.filter((q) => q.decides.length === 0 && q.answer && direct(q));
     const certain = new Map<number, string>();
+    const answered = new Map<number, string>();
     const seatOnlySeeds = new Set<number>();
     // Each line asks which decisions hold its start: index them by label and time once, keeping the newest-first
     // order of the assignments and the record order of the ranges.
@@ -143,6 +144,7 @@ export function meetingVoiceSeeds(options: {
             // start alone (a stretch of one second) is as much the person's as a long stretch.
             if (assignedByPerson.has(`${assignment.id}|${assignment.at}`)) {
                 certain.set(line.index, assignment.person);
+                answered.set(line.index, assignment.person);
             }
             continue;
         }
@@ -195,10 +197,14 @@ export function meetingVoiceSeeds(options: {
             !covering.some((range) => range.status === "rejected" && range.speaker && sameName(range.speaker, first))
         ) {
             certain.set(line.index, first);
+            if (decided.length) {
+                answered.set(line.index, first);
+            }
+
             if (!decided.length && independent.length === 1 && seats.has(line.index)) {
                 seatOnlySeeds.add(line.index);
             }
         }
     }
-    return { certain, seatOnlySeeds };
+    return { certain, answered, seatOnlySeeds };
 }

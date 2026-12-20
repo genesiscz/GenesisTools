@@ -73,6 +73,12 @@ export interface LabelContext {
     sound?: MeetingSound;
     /** Independent, single-speaker lines for this voice pass, keyed by source transcript index. */
     certain?: ReadonlyMap<number, string>;
+    /**
+     * The lines a person named in this meeting (an assignment, an answer, a confirmation by hand), keyed by source
+     * transcript index. Unlike `certain` it holds no line that only a rule names, and it keeps a line whose audio is no
+     * training material: the answer is still who spoke.
+     */
+    answered?: ReadonlyMap<number, string>;
     /** Sole occupancy is provisional if the project voice vetoes the seat owner. */
     seatOnlySeeds?: ReadonlySet<number>;
     /** Lines the seat labeler gave to the only person at their seat, keyed by source transcript index. */

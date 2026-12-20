@@ -33,6 +33,8 @@ export type VoiceLine = LineEmbedding & {
     eligible?: string[];
     /** The voice group of the recording that speaks this line, when the recording was grouped. */
     group?: string;
+    /** The source's own speaker label of the line: the provider's grouping, which answers can confirm. */
+    sourceLabel?: string;
 };
 type ReadyVoice = Extract<ChannelEmbedding, { quality: "ready" }>;
 
@@ -78,6 +80,8 @@ interface NamingInputs {
     lineKeys?: readonly string[];
     sources?: ReadonlyMap<VoicePrint, SampleSource>;
     certain?: LabelContext["certain"];
+    /** The lines a person named in this meeting: they name their voice groups (`nameGroupsByAnswers`). */
+    answered?: LabelContext["answered"];
     applyAbove?: number;
     /**
      * Remote people the call's speaking indicator never shows speaking in this meeting, while it shows another remote
@@ -345,7 +349,7 @@ function ownWindow(input: {
  * group the first does not name. A line takes the name, the confidence and the band of its group; a line whose own
  * vector prefers another person keeps that person as `next`. The result holds only lines of a group with a voice.
  *
- * The lines a person named in this meeting (`certain`) get no label, and they name the groups first: a group takes
+ * The lines a person named in this meeting (`answered`) get no label, and they name the groups first: a group takes
  * the person its answered lines name, or the answered person its voice is closest to (`nameGroupsByAnswers`). Such a
  * name is always a guess, and it wins over a name from prints that disagrees.
  */
@@ -398,10 +402,16 @@ function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
         const key = [sample.seat, sample.track, sample.model, sample.vector.length].join("\0");
         const channel = channels.get(key) ?? { sample, groups: new Map<string, Member[]>(), anchors: [] };
         channels.set(key, channel);
-        const answered = options.certain?.get(line.index);
+        const answered = options.answered?.get(line.index);
         if (answered !== undefined) {
             const person = people.find((other) => sameName(other, answered)) ?? answered;
-            channel.anchors.push({ group: line.group, person, vector: own });
+            // The line's own voice counts only where it is training material; the answer counts in its group anyway.
+            const vector = options.certain?.has(line.index) ? own : undefined;
+            channel.anchors.push({ group: line.group, person, vector });
+            continue;
+        }
+
+        if (options.certain?.has(line.index)) {
             continue;
         }
 
@@ -537,6 +547,90 @@ function nameByVoiceGroup(options: NamingInputs): Map<number, LineLabel> {
     return labels;
 }
 
+/**
+ * The third layer: the source's own speaker label as a voice group. The provider put the lines of one seat under a
+ * label; the lines of that label a person named in this meeting say whose it is and how well the label holds
+ * (`nameGroupsByAnswers`, by the answers alone). A line takes that person as a guess, never as an applied name.
+ */
+function nameBySourceLabel(options: NamingInputs): Map<number, LineLabel> {
+    const labels = new Map<number, LineLabel>();
+    if (!options.answered?.size) {
+        return labels;
+    }
+
+    const spelled = (name: string) => options.attended.find((stay) => sameName(stay.person, name))?.person ?? name;
+    const anchors: GroupAnchor[] = [];
+    const members = new Map<string, VoiceLine[]>();
+    for (const line of options.lines) {
+        if (line.sourceLabel === undefined) {
+            continue;
+        }
+
+        const group = `${line.seat}:${line.sourceLabel}`;
+        const answered = options.answered.get(line.index);
+        if (answered !== undefined) {
+            anchors.push({ group, person: spelled(answered) });
+        } else if (!options.certain?.has(line.index)) {
+            const lines = members.get(group) ?? [];
+            lines.push(line);
+            members.set(group, lines);
+        }
+    }
+    const { names } = nameGroupsByAnswers({
+        groups: [...members.keys()].map((group) => ({ group, vector: [], seconds: 0 })),
+        anchors,
+    });
+    for (const name of names) {
+        const person = name.person;
+        for (const line of members.get(name.group) ?? []) {
+            if (!person || (line.eligible && !line.eligible.some((allowed) => sameName(allowed, person)))) {
+                continue;
+            }
+
+            labels.set(line.index, {
+                labeler: "voice",
+                index: line.index,
+                seat: line.seat,
+                score: name.confidence,
+                band: groupBand(name),
+                voiceGroup: `source:${name.group}`,
+                groupBasis: "answered",
+                person,
+                reason: "named",
+                reviewOnly: true,
+            });
+        }
+    }
+    return labels;
+}
+
+/**
+ * One guess from the two groupings of a line: the recording's voice group and the source's label. Where both name the
+ * same person, each adds to the confidence. Where they name two people, the more confident one is the guess, the other
+ * is kept as `next`, and the line is unsure.
+ */
+function joinGuesses(heard: LineLabel | undefined, labelled: LineLabel | undefined): LineLabel | undefined {
+    if (!heard?.person || !labelled?.person) {
+        return heard?.person ? heard : labelled;
+    }
+
+    const scores = { heard: heard.score ?? 0, labelled: labelled.score ?? 0 };
+    if (sameName(heard.person, labelled.person)) {
+        const score = 1 - (1 - scores.heard) * (1 - scores.labelled);
+        // A guess by elimination carries its own review fields: the answered label is the plainer base.
+        const base = heard.reason === "named" ? heard : labelled;
+        return {
+            ...base,
+            score,
+            groupBasis: "answered",
+            band: base.next ? "check" : groupBand({ confidence: score, basis: "answered" }),
+        };
+    }
+
+    const [first, other] = scores.heard >= scores.labelled ? [heard, labelled] : [labelled, heard];
+    return { ...first, band: "check", next: { person: other.person ?? "", score: other.score ?? 0 } };
+}
+
 /** A per-line label that shows a name by itself: a human sees it as a name, not as a guess. */
 function namesByItself(label: LineLabel): boolean {
     return label.reason === "named" && label.person !== undefined && !label.reviewOnly;
@@ -547,10 +641,12 @@ export function nameByVoice(options: NamingInputs): LineLabel[] {
     if (options.naming !== "group") {
         return alone;
     }
-    // The second layer: a group's name is a guess for each of its lines; a name the per-line pass gives stays.
+    // The second and third layer: a group's name is a guess for each of its lines, from the recording's voice groups
+    // and from the source's labels that answers confirm; a name the per-line pass gives stays.
     const grouped = nameByVoiceGroup(options);
+    const labelled = nameBySourceLabel(options);
     return alone.map((label) => {
-        const group = grouped.get(label.index);
+        const group = joinGuesses(grouped.get(label.index), labelled.get(label.index));
         if (!group?.person || namesByItself(label)) {
             return label;
         }
