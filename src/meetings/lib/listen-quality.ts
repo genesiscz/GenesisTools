@@ -357,12 +357,13 @@ export function uncertainSharedCallRanges(options: {
                 sameName(person.name, options.record.speakers.labels[line.label] ?? line.label) &&
                 personPresent(options.record, person.name, line.startSec)
         );
+        // Two seats of one person (a Guest account beside the person) are one candidate, under the line's own name.
         const names = [
             ...remote,
             ...(sourcePerson && !seats?.room.some((name) => sameName(name, sourcePerson.name))
                 ? [sourcePerson.name]
                 : []),
-        ];
+        ].map((name) => options.speakers?.personName(name) ?? name);
         const eligibility = options.speakers?.eligibility.get(line.index);
         const allowed = eligibility?.choices;
         const candidates = names.filter(

@@ -21,6 +21,7 @@ import { type NoticeInput, noticeInputSchema } from "@genesiscz/utils/genesis-to
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import type { Correction } from "@genesiscz/utils/meetings/corrections";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import {
     isPersonActor,
     type MeetingItem,
@@ -5170,6 +5171,39 @@ test("shared-call unknown ranges judge the call side from the line's eligibility
     };
     const speakers = new LineSpeakers({ record, meeting, lines: lines.map((line) => ({ ...line, micShare: 0.9 })) });
     expect(uncertainSharedCallRanges({ record, lines, speakers })).toEqual([]);
+
+    // Two remote seats that a people-book merge joins are one candidate: beside one other person the question keeps
+    // two candidates, and with nobody else there is no question.
+    const merges: PeopleMerge[] = [
+        {
+            token: "t1",
+            name: "Bob Example",
+            people: [{ name: "Bob Example" }, { name: "Bob Example Guest" }],
+            at: now,
+        },
+    ];
+    const twin = (remote: string[]) =>
+        meetingRecord(`shared-twin-${remote.length}`, {
+            participants: remote.map((name) => ({ name, from: ["user"] })),
+            seats: { room: [], remote: remote.map((name) => ({ name })) },
+        });
+    const three = twin(["Bob Example", "Bob Example Guest", "Carol Example"]);
+    expect(uncertainSharedCallRanges({ record: three, lines })[0]?.candidates).toHaveLength(3);
+    expect(
+        uncertainSharedCallRanges({
+            record: three,
+            lines,
+            speakers: new LineSpeakers({ record: three, meeting, lines, merges }),
+        })[0]?.candidates
+    ).toEqual(["Bob Example", "Carol Example"]);
+    const two = twin(["Bob Example", "Bob Example Guest"]);
+    expect(
+        uncertainSharedCallRanges({
+            record: two,
+            lines,
+            speakers: new LineSpeakers({ record: two, meeting, lines, merges }),
+        })
+    ).toEqual([]);
 });
 
 test("the terminal clip bar keeps the asked forty-to-sixty percent span as its play head moves", () => {
