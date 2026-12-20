@@ -56,6 +56,13 @@ Five causes, each measured on the meeting of 2026-11-19 (720 lines, 26 answered,
    source then name two or more people of the room (by name, or through the people directory for a nickname), the
    rule keeps the label's person as the line's speaker at 0.6, with the same candidates. The attribution guard marks
    it review-only, so it is never applied and never learnt. With somebody remote the rule is unchanged.
+9. **Two names that a people-book merge joins are one candidate of a line.** `onePersonNames` gives the names of a
+   meeting that the meeting shows as one person (`meetingNamer`) one stand-in: the merge's own name when the meeting
+   holds it, else the first spelling that is not an account. `speakersFor` keys seats, stays, coverage and choices
+   by that stand-in. The voice labeler maps every name it brings from elsewhere (a voice owner, an answer, a stay,
+   a seed) through the same function (`LabelContext.personName`) before it compares the name with a candidate, and
+   the "several remote people" question maps its seats the same way. A name with no second spelling in the meeting
+   stays as the record holds it, and the record itself is not rewritten.
 
 ## Results
 
@@ -89,6 +96,17 @@ is the same meeting after the automatic finish.
    wrong. No held-back line stays without a name.
 6. `tsc-rs --noEmit -p tsconfig.json` exit 0 and `bun run test src/meetings src/utils/meetings
    scripts/benchmarks/meetings` 1952 pass, 0 fail, on the Mac checkout at the tree of `582cbc8b7b`.
+7. Decision 9, on the Mac checkout. The rehearsal of the five answered meetings (`--record as-is`, labels
+   `final-mine` at `582cbc8b7b`, `fold3b-mine` at the tree of `ffbb12cadd`, `fold5-mine` at the tree of
+   `e211a5b8fe`): open candidate ranges that list one person twice 624, then 294, then 0 (the 18 ranges whose
+   candidates were one person are gone); no line lost its name; 3 unknown lines became guesses; open questions 120,
+   then 122, then 121 (four voice groups of one meeting are now named by elimination and ask for a check; 2 guess
+   lines there changed from one person to another at 73 %, with no truth line on them); person-confirmed lines
+   changed 0; truth 355 right and 4 wrong in all three. The blind run of eight meetings (426 truth lines, labels
+   `blind-final` at `582cbc8b7b` and `blind-fold3` at the tree of `ffbb12cadd`): applied names right 43 to
+   50, wrong 10 to 10, guesses right 127 to 120 (seven became applied names), wrong 23 to 23, questions 105 to 105.
+   `tsc-rs --noEmit -p tsconfig.json` exit 0 and `bun run test src/meetings src/utils/meetings
+   scripts/benchmarks/meetings` 1953 pass, 0 fail, at the tree of `e211a5b8fe`.
 
 ## Rejected
 
@@ -106,12 +124,14 @@ is the same meeting after the automatic finish.
   2026-11-19 it left 624 of 732 lines without a name. It stays as it is for meetings with somebody remote.
 - **The room label rule in every meeting.** With somebody remote, one stray line under a second room person's label
   would turn every line of the recording account into a guess of its owner, which is the case R18 exists for.
-- **One candidate per person inside the eligibility rule, for now.** 624 of the 727 open candidate ranges of the
-  five answered meetings list one person twice (a name beside its roster account, a person beside the Guest
-  account). Keying `speakersFor` by person fixed the count and lost names, whichever spelling stood for the person:
-  with the merge's name one meeting lost 20 guesses, with the first spelling another lost 369, because the answers
-  and the voice names are compared with the candidates by spelling. Every such comparison has to become
-  person-aware first.
+- **One candidate per person in the eligibility rule alone.** 624 of the 727 open candidate ranges of the five
+  answered meetings listed one person twice (a name beside its roster account, a person beside the Guest account).
+  Keying `speakersFor` by person and nothing else fixed the count and lost names, whichever spelling stood for the
+  person: with the merge's name one meeting lost 20 guesses, with the first spelling another lost 369, because the
+  answers and the voice names were compared with the candidates by spelling. Decision 9 maps those names first.
+- **The people-book merges inside the attendance tallies.** The tallies already fold two names through the people
+  directory. Adding the merges there changed no line and no range in a rehearsal; the duplicates came from the
+  seats that the "several remote people" question reads.
 
 ## Consequences
 
