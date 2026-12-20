@@ -11,6 +11,7 @@ import {
     rulesKey,
 } from "./rehearsal";
 import { formatRttm, parseRttm } from "./rttm";
+import { aucOf, eerOf, pairScores, separationOf } from "./separation";
 import type { DerOptions, SpeakerTurn } from "./types";
 import {
     dumpHearings,
@@ -350,5 +351,64 @@ describe("sample windows", () => {
                 pieces: [[0, 32_000, "clean", "g1", "speech"]],
             },
         ]);
+    });
+});
+
+describe("embedding separation", () => {
+    it("gives AUC 1 and EER 0 when every same-person cosine is above every different-person cosine", () => {
+        expect(aucOf([0.9, 0.8], [0.5, 0.4, 0.3])).toBe(1);
+        expect(eerOf([0.9, 0.8], [0.5, 0.4, 0.3])).toBe(0);
+    });
+
+    it("counts a tie half and an inverted pair as zero", () => {
+        // 0.5 against 0.5 is half, 0.5 against 0.7 is zero, 0.9 beats both: (0.5 + 0 + 1 + 1) / 4.
+        expect(aucOf([0.9, 0.5], [0.5, 0.7])).toBeCloseTo(0.625);
+        expect(aucOf([], [0.5])).toBeNull();
+    });
+
+    it("finds the equal error rate where the missed and accepted shares meet", () => {
+        // At the threshold 0.6 one of four same pairs is missed and one of four different pairs is accepted.
+        expect(eerOf([0.9, 0.8, 0.7, 0.4], [0.65, 0.5, 0.3, 0.2])).toBeCloseTo(0.25);
+    });
+
+    it("splits the pairs by person and keeps each pair of people apart", () => {
+        const items = [
+            { person: "A", vector: [1, 0, 0] },
+            { person: "A", vector: [0.9, 0.1, 0] },
+            { person: "B", vector: [0, 1, 0] },
+            { person: "B", vector: [0.1, 0.9, 0] },
+            { person: "C", vector: [0, 0, 1] },
+        ];
+        const scores = pairScores(items);
+        const separation = separationOf(items);
+
+        expect(scores.same).toHaveLength(2);
+        expect(scores.different).toHaveLength(8);
+        expect(separation.vectors).toEqual({ A: 2, B: 2, C: 1 });
+        expect(separation.within.C).toBeNull();
+        expect(separation.within.A).toBeGreaterThan(0.99);
+        expect(Object.keys(separation.between)).toEqual(["A|B", "A|C", "B|C"]);
+        expect(separation.pairAuc["A|B"]).toBe(1);
+        expect(separation.pairAuc["A|C"]).toBe(1);
+        expect(separation.auc).toBe(1);
+        expect(separation.samePairs).toBe(2);
+        expect(separation.differentPairs).toBe(8);
+    });
+
+    it("never pairs two vectors of one truth line, and pairs only the chosen indices", () => {
+        const items = [
+            { person: "A", line: 1, vector: [1, 0] },
+            { person: "A", line: 1, vector: [1, 0.1] },
+            { person: "A", line: 2, vector: [0.9, 0.2] },
+            { person: "B", line: 3, vector: [0, 1] },
+        ];
+
+        expect(pairScores(items).same).toHaveLength(2);
+        expect(pairScores(items).different).toHaveLength(3);
+        expect(pairScores(items, { indices: [0, 1, 3] })).toEqual({
+            same: [],
+            different: [expect.any(Number), expect.any(Number)],
+        });
+        expect(separationOf(items).samePairs).toBe(2);
     });
 });
