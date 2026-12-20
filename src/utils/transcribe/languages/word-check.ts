@@ -127,7 +127,7 @@ class LayeredWordCheck implements WordCheck {
                 forms.add(form);
             }
 
-            for (const root of this.rules.prefixedRoots(word)) {
+            for (const root of derivedRoots(word, this.rules)) {
                 forms.add(root);
 
                 for (const form of this.rules.writtenForms(root)) {
@@ -137,6 +137,11 @@ class LayeredWordCheck implements WordCheck {
 
             for (const stem of loanForms(word, this.rules)) {
                 stems.add(stem);
+            }
+
+            for (const part of nameSplits(word).flatMap((split) => split.parts)) {
+                stems.add(part);
+                stems.add(part.toLowerCase());
             }
         }
 
@@ -175,7 +180,7 @@ class LayeredWordCheck implements WordCheck {
             return { class: "dictionary", count };
         }
 
-        if (count > 0) {
+        if (count > 0 || this.rules.spokenPattern?.test(word.toLowerCase())) {
             return { class: "spoken", count };
         }
 
@@ -187,14 +192,12 @@ class LayeredWordCheck implements WordCheck {
             return { class: "spoken", count, via: written };
         }
 
-        const root = this.rules
-            .prefixedRoots(word)
-            .find(
-                (candidate) =>
-                    accepts(this.engine, this.known, candidate) ||
-                    this.counts.has(candidate) ||
-                    this.rules.writtenForms(candidate).some((form) => accepts(this.engine, this.known, form))
-            );
+        const root = derivedRoots(word, this.rules).find(
+            (candidate) =>
+                accepts(this.engine, this.known, candidate) ||
+                this.counts.has(candidate) ||
+                this.rules.writtenForms(candidate).some((form) => accepts(this.engine, this.known, form))
+        );
 
         if (root) {
             return { class: "derived", count, via: root };
@@ -211,6 +214,24 @@ class LayeredWordCheck implements WordCheck {
             if (stem) {
                 return { class: "loan", count, via: stem };
             }
+
+            const known = (part: string) =>
+                this.loanWords.has(part.toLowerCase()) ||
+                accepts(loanEngine, this.loanKnown, part) ||
+                accepts(loanEngine, this.loanKnown, part.toLowerCase());
+            const familiar = (part: string) => this.loanWords.has(part.toLowerCase());
+            const name = nameSplits(word).find(
+                (split) =>
+                    split.parts.every(known) &&
+                    (split.acronyms
+                        ? split.parts.some(familiar)
+                        : split.parts.length >= NAME_PARTS_ALONE ||
+                          split.parts.some((part) => familiar(part) || /^\p{Lu}{2,}$/u.test(part)))
+            );
+
+            if (name) {
+                return { class: "loan", count, via: name.parts.join(" ") };
+            }
         }
 
         return { class: "unknown", count };
@@ -222,9 +243,49 @@ class LayeredWordCheck implements WordCheck {
     }
 }
 
+/** The bases a derived word stands on: its prefix gone, its derivational ending gone, or both ("předkliknutý"). */
+function derivedRoots(word: string, rules: LanguageRules): string[] {
+    const prefixed = rules.prefixedRoots(word);
+    const suffixRoots = rules.suffixRoots ?? (() => []);
+
+    return [...new Set([...prefixed, ...suffixRoots(word), ...prefixed.flatMap(suffixRoots)])];
+}
+
+/** A part of a name compound shorter than this ("Q" in "TivQ") is no word of its own. */
+const NAME_PART_MIN = 2;
+/** A name of this many known words needs no acronym inside it ("GoHighLevel", "getAllCases"). */
+const NAME_PARTS_ALONE = 3;
+
+/**
+ * The ways a product name written as one word may split into words: at each capital inside it ("ChatGPT" is "Chat
+ * GPT", "GoHighLevel" is "Go High Level"), or an acronym into two acronyms ("AICRM" is "AI CRM"). The name counts as
+ * known when every part is a known English word and the name is no plain pair of words: it holds an acronym or a
+ * developer or meeting word ("ChatGPT", "CoreML"; for two acronyms one of them), or three words or more. A pair of
+ * plain words is still asked: the engine writes a misheard name that way too ("WhatApp" for "WhatsApp"). Any other
+ * name ("TivQ", "Zebblor") still needs review.
+ */
+function nameSplits(word: string): Array<{ parts: string[]; acronyms: boolean }> {
+    if (/^\p{Lu}{4,}$/u.test(word)) {
+        return Array.from({ length: word.length - 2 * NAME_PART_MIN + 1 }, (_, at) => ({
+            parts: [word.slice(0, at + NAME_PART_MIN), word.slice(at + NAME_PART_MIN)],
+            acronyms: true,
+        }));
+    }
+
+    if (!/^\p{L}+$/u.test(word) || !/\p{Ll}\p{Lu}/u.test(word)) {
+        return [];
+    }
+
+    const parts = word.match(/\p{Lu}+(?!\p{Ll})|\p{Lu}?\p{Ll}+/gu) ?? [];
+    return parts.join("") === word && parts.every((part) => part.length >= NAME_PART_MIN)
+        ? [{ parts, acronyms: false }]
+        : [];
+}
+
 /** Spoken endings can wrap a borrowed-word ending; prime and classify exactly the same candidates. */
 function loanForms(word: string, rules: LanguageRules): string[] {
-    return [...new Set([word, ...rules.writtenForms(word)].flatMap((form) => [form, ...rules.loanStems(form)]))];
+    const stems = [word, ...rules.writtenForms(word)].flatMap((form) => [form, ...rules.loanStems(form)]);
+    return [...new Set([...stems, ...stems.flatMap((stem) => rules.loanSpellings?.(stem) ?? [])])];
 }
 
 function ask(engine: SpellEngine, cache: Map<string, boolean>, words: Iterable<string>): void {

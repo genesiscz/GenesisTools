@@ -101,8 +101,15 @@ function writtenForms(word: string): string[] {
     return [...forms];
 }
 
-/** Czech prefixes on a borrowed verb ("namockovat", "zamergovat", "vysdílet"). "ne" is left out: "nepeníze". */
+/**
+ * Czech prefixes on a borrowed verb ("namockovat", "zamergovat", "vysdílet", "předkliknutý"): the Czech verbal
+ * prefixes, the international ones Czech puts on any word ("subagent", "superrychlý"), and the international combining
+ * forms Czech writes joined ("videonávody", "fotoaparát", "ekoznačka"). Left out, because a misheard word too often
+ * keeps a real one once they are gone: "ne" ("nepeníze"), "vz" ("vznešlo" on "nešlo"), "ob" ("zaobívat" on "ívat"),
+ * and the single letters "o" and "v".
+ */
 const LOAN_PREFIXES = [
+    "před",
     "pře",
     "při",
     "pre",
@@ -120,8 +127,43 @@ const LOAN_PREFIXES = [
     "u",
     "z",
     "s",
+    "pseudo",
+    "kontra",
+    "super",
+    "hyper",
+    "ultra",
+    "multi",
+    "mikro",
+    "makro",
+    "inter",
+    "anti",
+    "mega",
+    "meta",
+    "post",
+    "sub",
+    "elektro",
+    "psycho",
+    "fyzio",
+    "video",
+    "audio",
+    "radio",
+    "termo",
+    "hydro",
+    "neuro",
+    "foto",
+    "auto",
+    "tele",
+    "info",
+    "bio",
+    "eko",
+    "geo",
 ];
-/** Czech endings on a borrowed word ("backendový", "endpointu", "mockovanej", "stagovat"), longest first. */
+/**
+ * The Czech prefix "o" on a borrowed verb ("otestovat", "obrandovaný"): only where a loan ending leaves an English stem,
+ * never for the dictionary roots (see LOAN_PREFIXES).
+ */
+const LOAN_ONLY_PREFIXES = ["o"];
+/** Czech endings on a borrowed word ("backendový", "endpointu", "mockovanej", "stagovat", "hejtili"), longest first. */
 const LOAN_ENDINGS = [
     "ovanejch",
     "ování",
@@ -221,6 +263,12 @@ const LOAN_ENDINGS = [
     "o",
 ];
 const LOAN_MIN_STEM = 3;
+/**
+ * The endings of a borrowed verb made with "-it" ("buildit", "hejtili", "zaflexit"). Czech has many "-it" verbs of its
+ * own, so the English stem must be longer and never an acronym ("menil" is a misspelled "měnil", not "men").
+ */
+const LOAN_VERB_ENDINGS = ["ili", "ila", "ilo", "il", "it"];
+const LOAN_VERB_MIN_STEM = 4;
 
 /** "UI" in "UIčko", "ID" in "IDčkem": a stem in capitals stays short. */
 function isAcronym(stem: string): boolean {
@@ -236,7 +284,7 @@ function loanStems(word: string): string[] {
         stems.add(word.slice(0, -1));
     }
 
-    for (const prefix of ["", ...LOAN_PREFIXES]) {
+    for (const prefix of ["", ...LOAN_ONLY_PREFIXES, ...LOAN_PREFIXES]) {
         if (!lower.startsWith(prefix)) {
             continue;
         }
@@ -255,10 +303,108 @@ function loanStems(word: string): string[] {
                 }
             }
         }
+
+        for (const ending of LOAN_VERB_ENDINGS) {
+            const stem = rest.slice(0, rest.length - ending.length);
+
+            if (rest.toLowerCase().endsWith(ending) && stem.length >= LOAN_VERB_MIN_STEM && !isAcronym(stem)) {
+                stems.add(stem);
+                stems.add(`${stem}e`);
+            }
+        }
     }
 
     return [...stems];
 }
+
+/**
+ * The Czech letters that write an English sound, each turned back on its own: "f" for "ph" ("fyzio" is "physio")
+ * and "z" between vowels for "s" ("analýza", "prezentace"). A closed set of spelling correspondences, not a word list.
+ */
+const ENGLISH_LETTERS: Array<(word: string) => string> = [
+    (word) => word.replace(/f/gu, "ph"),
+    (word) => word.replace(/(?<=[aeiouy])z(?=[aeiouy])/gu, "s"),
+];
+/**
+ * The Czech spellings of an English diphthong: "ej" for "a…e" ("hejt" is "hate", "fejk" is "fake") or "ai" ("mejl"
+ * is "mail"), and "aj" for "i…e" ("lajk" is "like"). `silentE`: the English word ends in an "e" the Czech one drops.
+ */
+const ENGLISH_DIPHTHONGS: Array<{ czech: string; english: string; silentE: boolean }> = [
+    { czech: "ej", english: "ai", silentE: false },
+    { czech: "ej", english: "a", silentE: true },
+    { czech: "aj", english: "i", silentE: true },
+];
+
+/** An English spelling shorter than this matches too many short words ("ejce" would be "ace"). */
+const ENGLISH_SPELLING_MIN = 4;
+
+/**
+ * The English spellings a Czech-spelled loan stem may stand for, the stem itself not included. None for an acronym,
+ * and none for a word with the superlative "nej" ("nejpe" is a cut "nejpe…", not "nape").
+ */
+function englishSpellings(stem: string): string[] {
+    if (isAcronym(stem) || /^nej/iu.test(stem)) {
+        return [];
+    }
+
+    const lower = stem.toLowerCase();
+    let forms = [lower];
+
+    for (const letters of ENGLISH_LETTERS) {
+        forms = [...new Set([...forms, ...forms.map(letters)])];
+    }
+
+    const spelled = forms.flatMap((form) =>
+        ENGLISH_DIPHTHONGS.filter((one) => form.includes(one.czech)).map((one) => {
+            const english = form.replaceAll(one.czech, one.english);
+            return one.silentE && !/[aeiouy]$/u.test(english) ? `${english}e` : english;
+        })
+    );
+
+    return [...new Set([...forms, ...spelled])].filter((form) => form !== lower && form.length >= ENGLISH_SPELLING_MIN);
+}
+
+/** The case endings of a hard adjective, written and spoken ("kliknutý", "kliknutýho", "kliknutej"). */
+const ADJECTIVE_ENDINGS = "(?:ý|á|é|ou|ého|ému|ých|ým|ými|ýho|ýmu|ej|ejch|ejm|ejma)";
+/**
+ * The endings that derive a Czech word from a base the dictionary may hold when it lacks the derived form, with the
+ * base endings they stand for: the diminutives ("otazníčkem" on "otazník", "nástěnečku" on "nástěnka", "lavičce" on
+ * "lavice", "videjka" on "video"), the passive participles ("kliknutý" on "kliknout", "projité" on "projít", "krytý" on "krýt") and a noun
+ * of action ("personalizace" on "personalizovat"). A closed set of word-formation rules.
+ */
+const DERIVED_ENDINGS: Array<[RegExp, string[]]> = [
+    [/íč(?:ek|k\p{L}{0,3}|c[eií])$/u, ["ík"]],
+    [/eč(?:ek|k\p{L}{0,3}|c[eií])$/u, ["ka", "ek", "ko"]],
+    [/ič(?:ek|k\p{L}{0,3}|c[eií])$/u, ["ice"]],
+    [/(?<=[eiu])jk(?:o|a|u|em|y|ách|ama|ám)$/u, ["o"]],
+    [new RegExp(`nut${ADJECTIVE_ENDINGS}$`, "u"), ["nout"]],
+    [new RegExp(`it${ADJECTIVE_ENDINGS}$`, "u"), ["ít"]],
+    [new RegExp(`yt${ADJECTIVE_ENDINGS}$`, "u"), ["ýt"]],
+    [/ac(?:e|i|í|emi|ích|ím)$/u, ["ovat"]],
+];
+/** A base shorter than this is too loose to vouch for a word. */
+const DERIVED_MIN_STEM = 3;
+
+function suffixRoots(word: string): string[] {
+    const lower = word.toLowerCase();
+
+    return [
+        ...new Set(
+            DERIVED_ENDINGS.flatMap(([ending, bases]) => {
+                const at = lower.search(ending);
+                return at >= DERIVED_MIN_STEM ? bases.map((base) => lower.slice(0, at) + base) : [];
+            })
+        ),
+    ];
+}
+
+/**
+ * The spoken compound demonstratives ("tenhleten", "tydlencto", "těhlectěch"): a form of "ten", a "hle" or "dle"
+ * with an optional "n", then optionally "c" and a form of "ten" again. The pronoun is a closed class, and the
+ * subtitles hold only a few of its many spellings.
+ */
+const DEMONSTRATIVE = "t(?:en|o|a|y|i|u|ě|ěch|ěm|ěmi|oho|omu|om|ou)";
+const SPOKEN_DEMONSTRATIVE = new RegExp(`^${DEMONSTRATIVE}(?:hle|dle)n?(?:c?${DEMONSTRATIVE})?$`, "u");
 
 /** The words left once one or two Czech prefixes are gone ("vysdílím", "renamodelujeme"), for the dictionary. */
 function prefixedRoots(word: string): string[] {
@@ -285,5 +431,8 @@ export const CZECH: LanguageRules = {
     wordList: WORD_LIST,
     writtenForms,
     prefixedRoots,
+    suffixRoots,
+    spokenPattern: SPOKEN_DEMONSTRATIVE,
     loanStems,
+    loanSpellings: englishSpellings,
 };
