@@ -66,8 +66,9 @@ const statusCall: StatusCall = {
     command: payload.command,
     dir: payload.cwd,
 };
+// A narrow call reads no status at all, so no status mode is prepared for it.
 const status =
-    post && statusEligible(statusCall, { background: post.background, deferred: false })
+    post && !post.capture.narrow && statusEligible(statusCall, { background: post.background, deferred: false })
         ? await prepareStatus({
               phase: "post",
               roots: post.roots,

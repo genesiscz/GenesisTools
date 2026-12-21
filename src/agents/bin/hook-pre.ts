@@ -80,9 +80,11 @@ if (!denied && diff.enabled) {
         dir: payload.cwd,
     };
     const need = start.readOnly ? "deletions" : "all";
-    const status = statusEligible(statusCall, { background: false, deferred: false })
-        ? await prepareStatus({ phase: "pre", roots: start.roots, need, call: statusCall, config: diff.status })
-        : gitReads(need);
+    // A narrow call reads no status at all, so no status mode is prepared for it.
+    const status =
+        !start.scope && statusEligible(statusCall, { background: false, deferred: false })
+            ? await prepareStatus({ phase: "pre", roots: start.roots, need, call: statusCall, config: diff.status })
+            : gitReads(need);
     const capture = capturePre(payload, diff, { start, status });
 
     logDecision(

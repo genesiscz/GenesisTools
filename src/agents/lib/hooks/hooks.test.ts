@@ -3510,4 +3510,16 @@ describe("the genesis_replace MCP tool reaches the diff hooks as a fable-replace
             "'fable-replace' '--cwd' '/work/repo' 'src/a.ts' 'src/b.ts' 'src/c.ts' 'src/Foo.ts'"
         );
     });
+
+    it("names the file of a flat item", () => {
+        const payload = parseHookPayload(
+            SafeJSON.stringify({
+                hook_event_name: "PreToolUse",
+                tool_name: "mcp__genesis-tools__genesis_replace",
+                tool_input: { cwd: "/work/repo", file: "src/a.ts", find: "x", replace: "y", renameTo: "src/b.ts" },
+            })
+        );
+
+        expect(payload?.command).toBe("'fable-replace' '--cwd' '/work/repo' 'src/a.ts' 'src/b.ts'");
+    });
 });

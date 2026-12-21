@@ -22,6 +22,7 @@ import { changeLogPath } from "@genesiscz/utils/agents/change-log";
 import { env } from "@genesiscz/utils/env";
 import { isDatalessFile, namesCloudRoot } from "@genesiscz/utils/fs/cloud-placeholder";
 import type { StatusEntry } from "@genesiscz/utils/git/porcelain";
+import { repoRootOf } from "@genesiscz/utils/git/repo-root";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { isTestProcess } from "@genesiscz/utils/test-process";
 import { looksLikeCookieJar, redactSecretsInText } from "@genesiscz/utils/transclude/redact";
@@ -68,7 +69,7 @@ import {
     type Writes,
 } from "./attribution";
 import { alreadyGone, beforeCopier, beforeCopy, leftOutOfCapture } from "./before";
-import { transcriptOf } from "./capture";
+import { NARROW_FILE, type NarrowCapture, transcriptOf } from "./capture";
 import { claimChange } from "./claim";
 import { classifyChange, type DiffCategory } from "./classify";
 import { type ChangedFile, changedFiles } from "./collect";
@@ -734,9 +735,18 @@ export function postRoots(payload: HookPayload): {
 export interface PostCapture {
     roots: string[];
     heads: string[];
+    /** A narrow genesis_replace capture (`narrow.json`): no root is read; the named copies are the before state. */
+    narrow?: NarrowCapture;
 }
 
 function readPostCapture(dir: string): PostCapture {
+    const narrowPath = join(dir, NARROW_FILE);
+
+    if (existsSync(narrowPath)) {
+        // Its roots.txt only marks the repositories busy for other calls; no status is read for them.
+        return { roots: [], heads: [], narrow: SafeJSON.parse(readFileSync(narrowPath, "utf8")) as NarrowCapture };
+    }
+
     const headsPath = join(dir, "heads.txt");
     return {
         roots: readFileSync(join(dir, "roots.txt"), "utf8")
@@ -1694,7 +1704,7 @@ export function runDiffPost({
         };
     }
 
-    const { roots, heads } = capture ?? readPostCapture(dir);
+    const { roots, heads, narrow } = capture ?? readPostCapture(dir);
     const reads = status ?? gitReads("all");
     const stampPath = join(dir, "stamp");
     const since = existsSync(stampPath) ? Number(readFileSync(stampPath, "utf8").trim()) * 1000 : Date.now() - 20_000;
@@ -1952,6 +1962,52 @@ export function runDiffPost({
     }).map((change) => ({ ...change, path: canonical(change.path) }));
     const reportedPaths = new Set(reported.map((change) => change.path));
 
+    if (narrow) {
+        // No status said what else changed, so what cannot be shown is said rather than left out.
+        for (const { path, mtimeMs } of narrow.unseen) {
+            const absolute = canonical(path);
+            const stat = statSync(absolute, { throwIfNoEntry: false });
+
+            if (stat?.mtimeMs !== mtimeMs && !reportedPaths.has(absolute)) {
+                captures.push({ path: absolute, before: null, deleted: !stat });
+                touch(absolute, "named");
+                uncaptured += 1;
+                uncapturedFiles.push({ path: absolute, root: repoRootOf(dirname(absolute)) ?? dirname(absolute) });
+            }
+        }
+
+        // A file renamed without an edit is also named in one line, as the root pass names it.
+        const changes = [...named, ...reported.filter((item) => !namedPaths.has(item.path))];
+        const created = changes.filter((change) => change.before === null && !change.deleted);
+        const pairs = new Map<string, Array<{ from: string; to: string }>>();
+
+        for (const gone of changes) {
+            const at = created.findIndex(
+                (change) =>
+                    gone.deleted &&
+                    sameAsBefore(gone.before, { path: change.path, root: "", untracked: true, deleted: false })
+            );
+
+            if (at >= 0) {
+                const root = repoRootOf(dirname(gone.path)) ?? dirname(gone.path);
+                pairs.set(root, [...(pairs.get(root) ?? []), { from: gone.path, to: created[at].path }]);
+                created.splice(at, 1);
+            }
+        }
+
+        for (const [root, moves] of pairs) {
+            renameNotes.push(renameLine(root, moves));
+        }
+
+        const moved = named.some((change) => change.deleted || change.before !== null);
+
+        if (narrow.renameModule && reported.length === 0 && moved) {
+            historyNotes.push(
+                "renameModule: fable-replace's journal has no run of this session for this call, so other files it may have rewritten are not shown"
+            );
+        }
+    }
+
     for (const change of [...named, ...reported.filter((item) => !namedPaths.has(item.path))]) {
         if (full() && !logsEdits) {
             break;
@@ -1965,6 +2021,16 @@ export function runDiffPost({
                 unattributed.push({ path: change.path, root: dirname(change.path), rule: "read-only" });
             }
 
+            continue;
+        }
+
+        // A file the engine wrote back byte for byte is no change; a narrow call has no git status that says so.
+        if (
+            narrow &&
+            change.before !== null &&
+            !change.deleted &&
+            sameAsBefore(change.before, { path: change.path, root: "", untracked: false, deleted: false })
+        ) {
             continue;
         }
 
@@ -1994,6 +2060,7 @@ export function runDiffPost({
         if (
             change.before === null &&
             !change.deleted &&
+            !narrow &&
             !diff.namedPathsShowCreated &&
             !reportedPaths.has(change.path)
         ) {
@@ -2007,7 +2074,8 @@ export function runDiffPost({
 
         const file: ChangedFile = {
             path: change.path,
-            root: dirname(change.path),
+            // A narrow call's files are read as the root pass read them: relative to their repository.
+            root: (narrow ? repoRootOf(dirname(change.path)) : null) ?? dirname(change.path),
             // "Added" is right only when there was genuinely no before-state.
             untracked: change.before === null,
             deleted: change.deleted,
