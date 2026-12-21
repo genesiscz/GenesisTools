@@ -730,6 +730,41 @@ const swiftLocalScopes = (masked: string, name: string): { bindings: Set<number>
         }
     }
 
+    // A `guard` binding holds after its `else` block, not inside it: the keyword's offset → that block's braces.
+    const guardElse = new Map<number, [number, number]>();
+    for (const match of masked.matchAll(/\bguard\b/g)) {
+        const keywords: number[] = [];
+        let depth = 0;
+        // A binding can sit inside a pattern's parentheses (`case .some(let x)`); one inside braces is a closure's own.
+        let braces = 0;
+        for (let k = (match.index ?? 0) + match[0].length; k < masked.length && depth >= 0; k++) {
+            if ("([{".includes(masked[k])) {
+                depth++;
+                braces += masked[k] === "{" ? 1 : 0;
+            } else if (")]}".includes(masked[k])) {
+                depth--;
+                braces -= masked[k] === "}" ? 1 : 0;
+            } else if (braces === 0 && !/[\w.]/.test(masked[k - 1])) {
+                const word = /^(let|var|else)\b/.exec(masked.slice(k, k + 5));
+                if (word?.[1] === "else" && depth === 0) {
+                    const open = masked.indexOf("{", k);
+                    const block = pairs.find(([from]) => from === open);
+                    if (block) {
+                        for (const keyword of keywords) {
+                            guardElse.set(keyword, block);
+                        }
+                    }
+
+                    break;
+                }
+
+                if (word && word[1] !== "else") {
+                    keywords.push(k);
+                }
+            }
+        }
+    }
+
     // `let` and `var` patterns, `for` loop variables.
     for (const match of masked.matchAll(/\b(let|var|for)\b/g)) {
         const keywordAt = match.index ?? 0;
@@ -761,8 +796,16 @@ const swiftLocalScopes = (masked: string, name: string): { bindings: Set<number>
         const prefix = `${masked.slice(statementStart, keywordAt)}${match[1] === "for" ? "for" : ""}`;
         const [, blockEnd] = wholeBlock(keywordAt);
         let range: [number, number] | undefined;
-        if (/\b(?:if|while|for|catch)\b/.test(prefix)) {
-            range = nextBlock(end);
+        const elseBlock = guardElse.get(keywordAt);
+        let afterElse: [number, number] | undefined;
+        if (elseBlock) {
+            range = [keywordAt, elseBlock[0]];
+            afterElse = [elseBlock[1], blockEnd];
+        } else if (/\b(?:if|while|for|catch)\b/.test(prefix)) {
+            const body = nextBlock(end);
+            // A `where` filter of a `for` or `catch` sees the binding; the sequence before it does not.
+            const filter = body && /\bwhere\b(?!\s*:)/.exec(masked.slice(keywordAt, body[0]));
+            range = body && [filter ? keywordAt + filter.index : body[0], body[1]];
         } else if (/\bcase\b/.test(prefix) && !/\bguard\b/.test(prefix)) {
             const nextCase = /\b(?:case|default)\b/.exec(masked.slice(end, blockEnd));
             range = [keywordAt, nextCase === null ? blockEnd : end + nextCase.index];
@@ -778,6 +821,9 @@ const swiftLocalScopes = (masked: string, name: string): { bindings: Set<number>
         for (const word of pattern.matchAll(/(?<![.\w])([A-Za-z_]\w*)(?!\s*\()/g)) {
             if (!SWIFT_KEYWORDS.has(word[1]) && word[1] === name) {
                 bind(keywordAt + match[0].length + (word.index ?? 0), range);
+                if (afterElse) {
+                    ranges.push(afterElse);
+                }
             }
         }
     }
@@ -795,10 +841,26 @@ const swiftLocalScopes = (masked: string, name: string): { bindings: Set<number>
     return { bindings, ranges };
 };
 
+/** The parameter lists (`label:Type` pairs) of the top-level functions called `name`, one per overload. */
+const funcSignatures = (masked: string, name: string): string[] =>
+    [...masked.matchAll(DECLARATION)]
+        .filter((match) => match[3] === "func" && match[4].replace(/`/g, "") === name)
+        .map((match) => {
+            const open = masked.indexOf("(", (match.index ?? 0) + match[0].length);
+            const close = open === -1 ? -1 : closingParen(masked, open);
+            return splitParameters(masked.slice(open + 1, Math.max(open + 1, close)))
+                .map(({ text }) => {
+                    const [names, ...type] = text.split(":");
+                    return `${names.trim().split(/\s+/)[0]}:${type.join(":").split("=")[0].replace(/\s+/g, "")}`;
+                })
+                .join(",");
+        });
+
 /** Whether `masked` (Swift) refers to `name` somewhere no local or member of that spelling hides it. */
 export const usesUnshadowed = (masked: string, name: string): boolean => {
     const { bindings, ranges } = swiftLocalScopes(masked, name);
-    return usesName(masked, name, (at) => !bindings.has(at) && !ranges.some(([from, to]) => at >= from && at <= to));
+    const counts = (at: number): boolean => !bindings.has(at) && !ranges.some(([from, to]) => at >= from && at <= to);
+    return usesName({ masked, name, counts });
 };
 
 export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] => {
@@ -853,9 +915,27 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
             ownText = ownText.replace(move.replacedText ?? "", "");
         }
 
-        const targetDecls = swiftDeclarations(maskSwift(ownText), ownText);
+        const ownMasked = maskSwift(ownText);
+        const targetDecls = swiftDeclarations(ownMasked, ownText);
+        // A declaration of the target answers for a source one of the same name, except a function: the target
+        // needs the same parameter lists, or the copied call may match none of its overloads.
+        const answered = (name: string, decl: SwiftDeclaration, declaredIn: string): boolean => {
+            if (!targetDecls.has(name)) {
+                return false;
+            }
+
+            if (decl.kind !== "func") {
+                return true;
+            }
+
+            const have = new Set(funcSignatures(ownMasked, name));
+            return funcSignatures(declaredIn, name).every((signature) => have.has(signature));
+        };
+        const sourceMasked = maskedOf(sourceAbs);
         // A parameter or local of the same spelling hides a source name only inside its own scope.
-        const reached = [...remainingDecls].filter(([name]) => !targetDecls.has(name) && usesUnshadowed(copied, name));
+        const reached = [...remainingDecls].filter(
+            ([name, decl]) => !answered(name, decl, sourceMasked) && usesUnshadowed(copied, name)
+        );
         const copyMarker = (name: string): string => `<<< copy to=${copies[0].to} symbol=${name} imports=fix\n>>>`;
         const hidden = reached.filter(([, decl]) => isPrivate(decl.access));
         if (hidden.length > 0) {
@@ -883,7 +963,12 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
                 }
 
                 for (const [name, decl] of swiftDeclarations(maskedOf(file), read(file) ?? "")) {
-                    if (isPrivate(decl.access) || seen.has(name) || remainingDecls.has(name) || targetDecls.has(name)) {
+                    if (
+                        isPrivate(decl.access) ||
+                        seen.has(name) ||
+                        remainingDecls.has(name) ||
+                        answered(name, decl, maskedOf(file))
+                    ) {
                         continue;
                     }
 
@@ -1133,8 +1218,8 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
                         continue;
                     }
 
-                    const staysUser = usesName(remainingMasked, name);
-                    const movingUser = elsewhere.find((other) => usesName(other.masked, name))?.move;
+                    const staysUser = usesName({ masked: remainingMasked, name });
+                    const movingUser = elsewhere.find((other) => usesName({ masked: other.masked, name }))?.move;
                     if (staysUser || movingUser !== undefined) {
                         if (!move.widen) {
                             const user = staysUser
@@ -1242,7 +1327,7 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
                 const importsSource = parseSwiftImports(text, masked).some((i) => i.module === sourceModule.name);
                 return (
                     (inSourceModule || importsSource) &&
-                    (movedNames.some((name) => usesName(masked, name)) ||
+                    (movedNames.some((name) => usesName({ masked, name })) ||
                         extensionMembers.some((member) => callsMember(masked, member.name)))
                 );
             });
@@ -1265,7 +1350,7 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
                 edited.set(member.memberIndex, member.widened);
             }
             const usedOutside = new Set(
-                movedNames.filter((name) => users.some((file) => usesName(maskedUser(file), name)))
+                movedNames.filter((name) => users.some((file) => usesName({ masked: maskedUser(file), name })))
             );
             for (const file of users) {
                 const plan = planFor(file);

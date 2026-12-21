@@ -47,12 +47,18 @@ export class MoveError extends Error {
 
 const KEY_BEFORE = new Set(["{", ",", ";", "(", "}"]);
 
+export interface UsesNameParams {
+    masked: string;
+    name: string;
+    counts?: (at: number) => boolean;
+}
+
 /**
  * Whether `masked` refers to `name`. Property access (`a.name`) and an object or interface key
  * (`{ name: 1 }`, `name?: string`) are not references; a spread (`...name`) is. `counts` can turn down a
  * reference by its offset (one a local of the same spelling hides).
  */
-export const usesName = (masked: string, name: string, counts: (at: number) => boolean = () => true): boolean => {
+export const usesName = ({ masked, name, counts = () => true }: UsesNameParams): boolean => {
     for (const match of masked.matchAll(new RegExp(identifierPattern(name), "g"))) {
         const at = match.index ?? 0;
         let k = at - 1;

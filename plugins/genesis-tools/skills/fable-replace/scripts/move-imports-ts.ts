@@ -92,7 +92,7 @@ const blankSpans = (text: string, spans: Array<{ start: number; end: number }>):
 };
 
 const STATEMENT =
-    /^(import|export)([ \t]+type)?[ \t]+((?:[\w$]+[ \t]*,[ \t]*)?(?:\{[^}]*\}|\*(?:[ \t]+as[ \t]+[\w$]+)?)|[\w$]+)\s*from[ \t]*(['"])([^'"\n]+)\4(?:[ \t]+((?:with|assert)[ \t]*\{[^}]*\}))?([ \t]*;)?/gm;
+    /^(import|export)([ \t]+type)?[ \t]+((?:[\w$]+[ \t]*,[ \t]*)?(?:\{[^}]*\}|\*(?:[ \t]+as[ \t]+[\w$]+)?)|[\w$]+)\s*from\s*(['"])([^'"\n]+)\4(?:[ \t]+((?:with|assert)[ \t]*\{[^}]*\}))?([ \t]*;)?/gm;
 
 const parseNamed = (inner: string): NamedSpecifier[] =>
     inner
@@ -223,10 +223,11 @@ const blankStatements = (masked: string, statements: ImportStatement[]): string 
  * a directive. A decorator runs when its class is defined, and `export default make()` runs `make`, so neither is here.
  */
 const LOAD_FREE_LINE =
-    /^(?:(?:export[ \t]+)?(?:default[ \t]+)?(?:declare[ \t]+)?(?:abstract[ \t]+)?(?:async[ \t]+)?(?:const|let|var|function|class|interface|type|enum|namespace|module|global)(?=[ \t{*])|export[ \t]*(?:\{|\*|type[ \t]*\{|=)|export[ \t]+default[ \t]+[\w$.]+[ \t]*;?[ \t]*$|[)}\];"'`])/;
+    /^(?:(?:export[ \t]+)?(?:default[ \t]+)?(?:declare[ \t]+)?(?:abstract[ \t]+)?(?:async[ \t]+)?(?:const|let|var|function|class|interface|type|enum|namespace|module|global)(?=[ \t{*])|export[ \t]*(?:\{|\*|type[ \t]*\{|=)|export[ \t]+default[ \t]+[\w$]+[ \t]*;?[ \t]*$|[)}\];"'`])/;
 const STYLESHEET = /\.(?:css|scss|sass|less|styl|pcss)$/i;
 
 const VARIABLE = /^(?:export[ \t]+)?(?:const|let|var)\b/;
+const CLASS_STATEMENT = /^(?:export[ \t]+)?(?:default[ \t]+)?(?:abstract[ \t]+)?class\b/;
 
 /** `code` with the bracket block that opens at `open` blanked; the index after it. */
 const blankBlock = (code: string, open: number): { code: string; end: number } => {
@@ -244,8 +245,9 @@ const blankBlock = (code: string, open: number): { code: string; end: number } =
 
 /**
  * Whether a top-level `const`, `let` or `var` statement (masked) runs code while its module loads: a call, `new`,
- * `await` or a tagged template in an initializer. The bodies of the functions, methods and classes it defines run
- * only when called, so they are blanked first. A literal, an object or array of literals, or a function is load-free.
+ * `await`, a tagged template, or a read that can call a getter (a property or index access, a spread, destructuring).
+ * The bodies of the functions, methods and classes it defines run only when called, so they are blanked first. A
+ * literal, an object or array of literals, a plain name, or a function is load-free.
  */
 const initializerRuns = (statement: string): boolean => {
     // The initializer starts at the first `=` outside brackets and generic angles: a type annotation can hold `=>`.
@@ -305,10 +307,117 @@ const initializerRuns = (statement: string): boolean => {
         code = `${code.slice(0, arrow + 2)}${" ".repeat(end - arrow - 2)}${code.slice(end)}`;
     }
 
+    // Destructuring reads properties, and a property read or a spread can run a getter.
+    if (
+        /^\s*(?:export[ \t]+)?(?:const|let|var)\s*[{[]/.test(statement) ||
+        /\.\.\.\s*[A-Za-z_$]|(?<![\w$])[A-Za-z_$][\w$]*\s*(?:\?\.|\.)\s*[A-Za-z_$#]|(?<![\w$])[A-Za-z_$][\w$]*\s*(?:\?\.)?\[\s*[^\]\s]/.test(
+            code
+        )
+    ) {
+        return true;
+    }
+
     // A call (not `async (`, `typeof (`), an IIFE's `)(`, `new`, `await`, or a tagged template.
     return /(?<![\w$])(?!(?:async|typeof|void|return|in|of|instanceof|delete|yield)\b)[\w$]+\s*(?:<[\w$,\s.<>[\]|&]*>)?\s*\(|[)\]]\s*\(|\bnew\b|\bawait\b|[\w$)\]]\s*`/.test(
         code
     );
+};
+
+/**
+ * Where the field value that starts at `from` in `statement` (masked) ends: at a `;` or a newline outside its
+ * brackets, or at the brace that closes the class. A newline straight after the `=` does not end it.
+ */
+const fieldValueEnd = (statement: string, from: number): number => {
+    let depth = 0;
+    let started = false;
+    for (let k = from; k < statement.length; k++) {
+        const char = statement[k];
+        if (depth === 0 && (char === ";" || char === "}" || (char === "\n" && started))) {
+            return k;
+        }
+
+        if (char === "{" || char === "(" || char === "[") {
+            depth++;
+        } else if (char === "}" || char === ")" || char === "]") {
+            depth--;
+        }
+
+        started ||= !/\s/.test(char);
+    }
+
+    return statement.length;
+};
+
+/**
+ * Whether the class in `statement` (masked) runs code when it is defined: a `static` block, a static field whose
+ * initializer runs something, a decorator on a member, or a base class that is computed by a call.
+ */
+const classRunsAtLoad = (statement: string): boolean => {
+    const found = /\bclass\b/.exec(statement);
+    if (found === null) {
+        return false;
+    }
+
+    let open = -1;
+    let angles = 0;
+    let parens = 0;
+    for (let k = found.index; k < statement.length && open === -1; k++) {
+        if (statement[k] === "(") {
+            parens++;
+        } else if (statement[k] === ")") {
+            parens--;
+        } else if (statement[k] === "<") {
+            angles++;
+        } else if (statement[k] === ">") {
+            angles = Math.max(0, angles - 1);
+        } else if (statement[k] === "{" && parens === 0 && angles === 0) {
+            open = k;
+        }
+    }
+
+    if (open === -1) {
+        return false;
+    }
+
+    if (/\bextends\b[^{]*\(/.test(statement.slice(found.index, open))) {
+        return true;
+    }
+
+    // Only the class's own members: everything nested deeper runs when it is called.
+    let depth = 0;
+    let members = "";
+    for (let k = open; k < statement.length; k++) {
+        const char = statement[k];
+        if (char === "}" || char === ")" || char === "]") {
+            depth--;
+        }
+
+        members += depth <= 1 || char === "\n" ? char : " ";
+        if (char === "{" || char === "(" || char === "[") {
+            depth++;
+        }
+
+        if (depth === 0) {
+            break;
+        }
+    }
+
+    if (/\bstatic\s*\{|(?:^|[{};\n])\s*@[\w$]/.test(members)) {
+        return true;
+    }
+
+    // A static field's value is read from the statement itself, where its brackets still have their content.
+    for (const field of members.matchAll(
+        /\bstatic\s+(?:(?:readonly|override|declare|accessor)\s+)*#?[\w$]+\s*[?!]?\s*(?::[^=;{(]*)?=(?![=>])/g
+    )) {
+        const from = open + (field.index ?? 0) + field[0].length;
+        const value = statement.slice(from, fieldValueEnd(statement, from));
+        if (initializerRuns(`const x = ${value}`)) {
+            return true;
+        }
+    }
+
+    return false;
 };
 
 /**
@@ -353,7 +462,8 @@ export const runsAtLoadText = (text: string): boolean => {
         return (
             !LOAD_FREE_LINE.test(code) ||
             /\bawait\b/.test(code) ||
-            (VARIABLE.test(code) && initializerRuns(lines.join("\n")))
+            (VARIABLE.test(code) && initializerRuns(lines.join("\n"))) ||
+            ((VARIABLE.test(code) || CLASS_STATEMENT.test(code)) && classRunsAtLoad(lines.join("\n")))
         );
     });
 };
@@ -849,6 +959,8 @@ interface FilePlan {
     /** A default or namespace binding that leaves while the rest of its statement stays. */
     droppedHeads: Map<number, Set<"default" | "namespace">>;
     additions: Addition[];
+    /** Statements left with types only, whose module still has to load: each gets a bare line beside it. */
+    keepsEdge: Set<number>;
     /** Names the file binds at top level (imports and declarations), for skipping duplicates and refusing a clash. */
     bound: Map<string, Binding>;
     style: FileStyle;
@@ -1221,11 +1333,10 @@ const planOps = (plan: FilePlan, label: string): Op[] => {
                       defaultName: dropped.has("default") ? undefined : statement.defaultName,
                       namespace: dropped.has("namespace") ? undefined : statement.namespace,
                   };
+        // `with { type: "json" }` stays: the runtime refuses the module without it.
+        const bareLine = `import ${statement.quote}${specifier}${statement.quote}${statement.attributes === undefined ? "" : ` ${statement.attributes}`}${statement.semicolon ? ";" : ""}`;
         const own = bare
-            ? [
-                  // `with { type: "json" }` stays: the runtime refuses the module without it.
-                  `import ${statement.quote}${specifier}${statement.quote}${statement.attributes === undefined ? "" : ` ${statement.attributes}`}${statement.semicolon ? ";" : ""}`,
-              ]
+            ? [bareLine]
             : removed
               ? []
               : [
@@ -1240,7 +1351,8 @@ const planOps = (plan: FilePlan, label: string): Op[] => {
                               trailingComma: statement.multiline ? statement.trailingComma : style.trailingComma,
                           }),
                 ];
-        const parts = [...(before.get(index) ?? []), ...own, ...(after.get(index) ?? [])];
+        const edge = plan.keepsEdge.has(index) ? [bareLine] : [];
+        const parts = [...(before.get(index) ?? []), ...edge, ...own, ...(after.get(index) ?? [])];
         // `\r\n` too: the dispatcher turns this `\n` into the CRLF file's own line break.
         const eatsNewline =
             parts.length === 0 && (plan.text[statement.end] === "\n" || plan.text.startsWith("\r\n", statement.end));
@@ -1390,7 +1502,7 @@ export const textReader: TsReader = {
     uses: (text) => {
         const masked = maskNonCode(text);
         const body = blankStatements(masked, parseImports(text, masked));
-        return (name) => usesName(body, name);
+        return (name) => usesName({ masked: body, name });
     },
 };
 
@@ -1514,6 +1626,7 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                 bare: new Set(),
                 droppedHeads: new Map(),
                 additions: [],
+                keepsEdge: new Set(),
                 bound,
                 style: fileStyle(abs, text, statements),
                 extraOps: [],
@@ -1626,6 +1739,16 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
         } else {
             plan.removed.add(index);
         }
+    };
+
+    /** Whether a default or namespace binding of the statement is still there after the cleanups so far. */
+    const hasHead = (plan: FilePlan, index: number): boolean => {
+        const statement = plan.statements[index];
+        const dropped = plan.droppedHeads.get(index);
+        return (
+            (statement.defaultName !== undefined && !dropped?.has("default")) ||
+            (statement.namespace !== undefined && !dropped?.has("namespace"))
+        );
     };
 
     // One declaration can bind several names (`const { a, b } = x`); it gets one `export`.
@@ -1868,7 +1991,7 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                 }
 
                 const kept = current.filter((entry) => !copiedHere.has(entry.local));
-                if (kept.length === 0 && statement.defaultName === undefined && statement.namespace === undefined) {
+                if (kept.length === 0 && !hasHead(target, index)) {
                     dropOrBare(target, index);
                 } else {
                     target.named.set(index, kept);
@@ -2193,7 +2316,7 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                     continue;
                 }
 
-                if (kept.length === 0 && statement.defaultName === undefined && statement.namespace === undefined) {
+                if (kept.length === 0 && !hasHead(plan, index)) {
                     dropOrBare(plan, index);
                 } else {
                     plan.named.set(index, kept);
@@ -2258,6 +2381,32 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
             dropHeads(target, index, headsGone);
             if (named.length !== all.length) {
                 target.named.set(index, named);
+            }
+        }
+    }
+
+    // A transpiler drops an import that names only types, and with it the module's load. A statement that lost its
+    // last value binding here keeps a bare line for a module that runs code, whether it went bare first or not.
+    const typeName = (entry: NamedSpecifier): boolean => /^type\s/.test(entry.raw.trim());
+    for (const plan of plans.values()) {
+        for (const [index, named] of plan.named) {
+            const statement = plan.statements[index];
+            const hadValue =
+                statement.defaultName !== undefined ||
+                statement.namespace !== undefined ||
+                (statement.named ?? []).some((entry) => !typeName(entry));
+            if (
+                statement.keyword === "import" &&
+                !statement.typeOnly &&
+                !plan.removed.has(index) &&
+                named.length > 0 &&
+                named.every(typeName) &&
+                !hasHead(plan, index) &&
+                hadValue &&
+                !willLoad(plan.abs, willResolveTo(plan, index)) &&
+                runsAtLoad(plan.resolved[index], statement.specifier)
+            ) {
+                plan.keepsEdge.add(index);
             }
         }
     }

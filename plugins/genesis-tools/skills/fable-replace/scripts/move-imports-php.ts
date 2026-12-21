@@ -193,7 +193,7 @@ const importKind = (declaration: PhpDeclaration): UseEntry["kind"] =>
  * name. A `>` or `:` of its own (`$n>X`, `$a ? $b :X`) is an operator, so the constant after it counts.
  */
 const constUsed = (masked: string, name: string): boolean =>
-    new RegExp(`(?<![\\w$\\\\])(?<!->\\s*)(?<!::\\s*)${name}(?![\\w(\\\\])`).test(masked);
+    new RegExp(`(?<![\\w$\\\\])(?<!->\\s*)(?<!::\\s*)${name}(?![\\w\\\\])(?!\\s*\\()`).test(masked);
 
 const KEYWORDS = new Set([
     "self",
@@ -451,10 +451,16 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                 (current, move) => (move.fromAbs === abs ? current.replace(move.cutText, "") : current),
                 read(abs) ?? ""
             );
-            text += moves
+            // A replaced declaration is gone before any import op runs; every other block lands after the text.
+            text = moves
                 .filter((move) => move.toAbs === abs)
-                .map((move) => `\n${move.blockText}`)
-                .join("");
+                .reduce(
+                    (current, move) =>
+                        move.replacedText === undefined
+                            ? `${current}\n${move.blockText}`
+                            : current.replace(move.replacedText, () => move.blockText),
+                    text
+                );
             finalTexts.set(abs, text);
         }
 
@@ -474,11 +480,15 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
 
         return code;
     };
-    /** The target's own text, without the declarations a replace swaps out. */
+    /** The target's own text, without the declarations this batch cuts from it or a replace swaps out. */
     const ownText = (target: PhpFilePlan): string =>
-        moves
-            .filter((m) => m.toAbs === target.abs && m.replacedText !== undefined)
-            .reduce((text, move) => text.replace(move.replacedText ?? "", ""), target.text);
+        moves.reduce((text, move) => {
+            const cut = move.fromAbs === target.abs ? text.replace(move.cutText, "") : text;
+            return move.toAbs === target.abs && move.replacedText !== undefined
+                ? cut.replace(move.replacedText, "")
+                : cut;
+        }, target.text);
+    const declKey = (d: PhpDeclaration): string => `${importKind(d)}:${nameKey(importKind(d), d.name)}`;
 
     /**
      * A copied class is declared in the target now. The target's own `use` of that class from the source is
@@ -523,7 +533,6 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
             }
         }
 
-        const declKey = (d: PhpDeclaration): string => `${importKind(d)}:${nameKey(importKind(d), d.name)}`;
         const own = new Set(phpDeclarations(maskPhp(ownText(target))).map(declKey));
         const twice = copied.filter((d) => !own.has(declKey(d)));
         if (same(sourceNs, targetNs) && twice.length > 0) {
@@ -581,15 +590,20 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
         const callsIn = (masked: string, name: string): boolean =>
             new RegExp(`(?<![\\w$>:\\\\])${name}\\s*\\(`, "i").test(masked);
 
-        // The source: entries only the moved code used go. A copy leaves its source whole.
+        // The source: entries only the moved code used go. A copy leaves its source whole. What still uses an
+        // entry is the file as the batch leaves it, with the blocks other moves paste into it.
+        const final = finalText(sourceAbs);
+        const finalMasked = maskPhp(final);
+        const finalBlank = usesBlanked(finalMasked, parseUses(final, finalMasked), final);
+        const finalRefs = classReferences(finalBlank, final);
         const cutsHere = fixing.some((move) => move.fromAbs === sourceAbs && !move.copy);
         for (const [index, statement] of cutsHere ? source.uses.entries() : []) {
             const kept = statement.entries.filter((entry) =>
                 entry.kind === "class"
-                    ? !(aliasUsed(originalRefs, entry.alias) && !aliasUsed(remainingRefs, entry.alias))
+                    ? !(aliasUsed(originalRefs, entry.alias) && !aliasUsed(finalRefs, entry.alias))
                     : entry.kind === "function"
-                      ? !(callsIn(source.masked, entry.alias) && !callsIn(remainingMasked, entry.alias))
-                      : !(constUsed(originalBlank, entry.alias) && !constUsed(remainingBlank, entry.alias))
+                      ? !(callsIn(source.masked, entry.alias) && !callsIn(finalMasked, entry.alias))
+                      : !(constUsed(originalBlank, entry.alias) && !constUsed(finalBlank, entry.alias))
             );
             if (kept.length !== statement.entries.length) {
                 source.rewritten.set(index, kept);
@@ -606,7 +620,9 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
             const moved: Array<PhpDeclaration & { move: PlannedMove }> = toTarget.flatMap((move) =>
                 phpDeclarations(maskPhp(move.blockText)).map((d) => ({ ...d, move }))
             );
-            const movedNames = new Set(moved.map((d) => d.name.toLowerCase()));
+            // Keyed by kind and case: `const mode` moving along says nothing about `const MODE` or a function.
+            const movedKeys = new Set(moved.map(declKey));
+            const targetOwn = new Set(phpDeclarations(maskPhp(ownText(target))).map(declKey));
             // What each alias already means in the target.
             const targetUses = new Map(
                 [...target.uses.flatMap((s) => s.entries), ...target.added].map((e) => [bindingKey(e), e.fqn])
@@ -642,6 +658,20 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                 }
 
                 if (bound === undefined) {
+                    // The target's own declaration of that name wins over an import, and PHP refuses both in one file.
+                    if (targetOwn.has(bindingKey(entry))) {
+                        const copying = toTarget.every((move) => move.copy);
+                        throw new MoveError(
+                            withFix(
+                                `${copying ? "copy: the copied" : "move: the moved"} code means ${entry.fqn} by ${entry.alias}, and ${display(targetAbs)} declares its own ${entry.alias}`,
+                                {
+                                    why: `write \\${entry.fqn} out in the code that ${copying ? "is copied" : "moves"}, or rename one of the two first, then ${copying ? "copy" : "move"} again.`,
+                                }
+                            ),
+                            toTarget[0].index
+                        );
+                    }
+
                     target.added.push(entry);
                     targetUses.set(bindingKey(entry), entry.fqn);
                 }
@@ -665,7 +695,10 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                 checkCopies(copies, { sourceAbs, sourceNs, targetNs, target });
             }
 
-            const sourceAliases = new Set(source.uses.flatMap((s) => s.entries.map((e) => e.alias.toLowerCase())));
+            const sourceBindings = new Set(source.uses.flatMap((s) => s.entries.map(bindingKey)));
+            // A capitalised name in code can be a class (any case) or a constant (its exact case).
+            const namesIn = (keys: Set<string>, name: string): boolean =>
+                keys.has(`class:${name.toLowerCase()}`) || keys.has(`const:${name}`);
             const unresolved = new Map<string, string>();
             if (!same(sourceNs, targetNs)) {
                 // A bare name in the source meant its own namespace; in the target it needs a `use`.
@@ -673,8 +706,8 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                     const first = ref.split("\\")[0];
                     if (
                         ref.startsWith("\\") ||
-                        sourceAliases.has(first.toLowerCase()) ||
-                        movedNames.has(first.toLowerCase()) ||
+                        namesIn(sourceBindings, first) ||
+                        namesIn(movedKeys, first) ||
                         (ref === first && remainingConsts.has(first) && !remainingDecls.has(first.toLowerCase()))
                     ) {
                         continue;
@@ -697,19 +730,10 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                 // fallback, so one the source namespace declares (in the file the block leaves) needs a `use function`
                 // or `use const` in the target. A name the target declares itself already resolves there.
                 if (sourceNs !== "") {
-                    const keyOf = (d: PhpDeclaration): string => `${importKind(d)}:${nameKey(importKind(d), d.name)}`;
-                    const targetOwn = new Set(phpDeclarations(maskPhp(ownText(target))).map(keyOf));
                     for (const declaration of phpDeclarations(remainingMasked)) {
                         const kind = importKind(declaration);
-                        const imported = source.uses.some((s) =>
-                            s.entries.some((e) => bindingKey(e) === keyOf(declaration))
-                        );
-                        if (
-                            kind === "class" ||
-                            movedNames.has(declaration.name.toLowerCase()) ||
-                            imported ||
-                            targetOwn.has(keyOf(declaration))
-                        ) {
+                        const key = declKey(declaration);
+                        if (kind === "class" || movedKeys.has(key) || sourceBindings.has(key)) {
                             continue;
                         }
 
@@ -827,19 +851,29 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                         (kind === "class" && fs.existsSync(psr4File(sourceAbs, oldFqn) ?? ""));
                     return kind !== entry.kind && declared && !moved.some((d) => !d.move.copy && named(d));
                 });
-                const classBefore = "\\b(?:new|instanceof|extends|implements|insteadof)\\s+";
-                const returnType = "\\)\\s*:\\s*\\??\\s*";
-                const classAfter = "\\s*(?:::|&?\\s*(?:\\.\\.\\.)?\\s*\\$)";
+                // A type can be a union or an intersection (`\A\Mode|null $v`, `): int|\A\Mode`), so a position is read
+                // across the other members. No two neighbouring parts of these patterns take the same whitespace inside
+                // a repeated group: that backtracks exponentially, and the engine then reports no match. `use` here is a
+                // trait inside a class; a top-level one is blanked already.
+                const typeName = "[(?\\s]*[\\w\\\\]+";
+                const classBefore = `\\b(?:new|instanceof|insteadof|const|(?:extends|implements|use)\\s+(?:\\\\?[\\w\\\\]+\\s*,\\s*)*)\\s*\\??`;
+                const returnType = `\\)\\s*:(?:${typeName}[)\\s]*[|&])*[(?\\s]*`;
+                const otherMembers = `(?:[)\\s]*[|&]${typeName})*\\)?`;
+                const classAfter = `\\s*::|${otherMembers}\\s*(?:&\\s*)?(?:\\.\\.\\.\\s*)?\\$`;
                 const kindPattern: Record<UseEntry["kind"], string> = {
                     class: `(?:(?<=${classBefore}|${returnType})${core}|${core}(?=${classAfter}))`,
                     function: `(?<!${classBefore})${core}(?=\\s*\\()`,
                     const: `(?<!${classBefore}|${returnType})${core}(?!\\s*\\(|${classAfter})`,
                 };
                 const rewritten = otherKinds.length === 0 ? qualified : new RegExp(kindPattern[entry.kind], "g");
+                // With another kind by this name, a string says nothing about which one it means: it stays as written.
+                const ambiguous = otherKinds.length > 0;
+                const inString = (text: string, at: number): boolean => ambiguous && maskPhp(text)[at] !== "\\";
                 const qualifiedOp = (count: number): Op => ({
                     kind: "regex",
                     find: rewritten,
-                    replace: () => `\\${newFqn}`,
+                    replace: (match, ...args) =>
+                        inString(String(args.at(-1)), Number(args.at(-2))) ? match : `\\${newFqn}`,
                     expect: count,
                     label: `imports=fix: \\${oldFqn} → \\${newFqn}`,
                 });
@@ -848,9 +882,11 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                 // A `use \Old\Ns\Class;` line is not counted: its own op re-points it, and runs first.
                 for (const file of touchedPhp) {
                     const code = finalCode(file);
-                    const written = [...code.matchAll(rewritten)].length;
+                    const found = [...code.matchAll(rewritten)];
+                    const written = found.filter((match) => !inString(code, match.index ?? 0)).length;
                     if (written > 0) {
-                        planFor(file).ops.push(qualifiedOp(written));
+                        // The op matches the strings too and hands them back, so its count includes them.
+                        planFor(file).ops.push(qualifiedOp(found.length));
                     }
 
                     const left = [...code.matchAll(qualified)].length - written;
@@ -870,7 +906,7 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                         : entry.kind === "function"
                           ? callsIn(remainingMasked, declaration.name)
                           : constUsed(remainingBlank, declaration.name);
-                if (stillUsed && !sourceAliases.has(declaration.name.toLowerCase())) {
+                if (stillUsed && !sourceBindings.has(bindingKey(entry))) {
                     source.added.push(entry);
                 }
 
@@ -920,9 +956,7 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                         file !== targetAbs &&
                         !follows &&
                         same(plan.namespace ?? "", sourceNs) &&
-                        !plan.uses.some((s) =>
-                            s.entries.some((e) => e.alias.toLowerCase() === declaration.name.toLowerCase())
-                        ) &&
+                        !plan.uses.some((s) => s.entries.some((e) => bindingKey(e) === bindingKey(entry))) &&
                         (entry.kind === "class"
                             ? aliasUsed(classReferences(plan.masked, plan.text), declaration.name)
                             : entry.kind === "function"
