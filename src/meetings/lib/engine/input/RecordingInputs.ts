@@ -58,23 +58,6 @@ export function voiceBounds(
     return people ? { maxVoices: people + 1 } : undefined;
 }
 
-/** The source's declared channel order, when one-sided microphone tags and no call tag measure it. Such an order
- * supports an anonymous listening lead only: the caller marks the audio unverified. */
-export function declaredOrder(
-    calibration: Pick<ChannelCalibration, "segments" | "micMedian"> | undefined,
-    declared: Exclude<ChannelLayout, "unknown"> | undefined
-): Exclude<ChannelLayout, "unknown"> | undefined {
-    const left = calibration?.micMedian;
-    return declared &&
-        calibration &&
-        calibration.segments.mic >= 20 &&
-        !calibration.segments.system &&
-        left !== undefined &&
-        (declared === "left-mic" ? left >= 0.9 : left <= 0.1)
-        ? declared
-        : undefined;
-}
-
 /** Machine-only measurements. No paths, transcript text, voices or sample vectors in the report. */
 export interface RecordingReport {
     layout?: ChannelLayout;
@@ -220,7 +203,10 @@ export class RecordingInputs {
                 join(opened.store.folder(opened.record.id), "evidence", "energy.bin"),
                 evidence.audioPath
             );
-        return energy && evidence ? calibrateRange(energy, evidence.segments, { fromSec, toSec }) : undefined;
+        const { sourceLayout } = (await opened.linked()).source;
+        return energy && evidence
+            ? calibrateRange(energy, evidence.segments, { fromSec, toSec }, { sourceLayout })
+            : undefined;
     }
 
     private countLine(reason: string, lines = 1) {
@@ -254,14 +240,9 @@ export class RecordingInputs {
             return;
         }
         const calibration = (await opened.energy()).calibration;
-        let layout = calibration?.layout ?? inputs.record.evidence?.channels?.layout;
+        const layout = calibration?.layout ?? inputs.record.evidence?.channels?.layout;
         const verified = layout !== undefined && layout !== "unknown";
         this.report.layout = layout;
-        const declared = (await opened.linked()).source.sourceLayout;
-        if (!verified) {
-            // The source order can support an anonymous listening lead only.
-            layout = declaredOrder(calibration, declared) ?? layout;
-        }
         const lineKeys = voiceLineKeys(inputs.meeting);
         const measured = new Map(inputs.measuredLines.map((row) => [row.index, row]));
         const pieces = audio.pieces ?? [{ ...audio, offsetMs: 0, layout }];
@@ -273,7 +254,7 @@ export class RecordingInputs {
             let pieceVerified = audio.pieces ? true : verified;
             if ((!pieceLayout || pieceLayout === "unknown") && audio.pieces) {
                 // A joined piece without its own order passes the whole recording's check on its own stretch.
-                pieceLayout = declaredOrder(await this.stretchCalibration(piece.offsetMs / 1000, until), declared);
+                pieceLayout = (await this.stretchCalibration(piece.offsetMs / 1000, until))?.layout;
                 pieceVerified = false;
             }
             if (!pieceLayout || pieceLayout === "unknown") {

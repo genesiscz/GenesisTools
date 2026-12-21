@@ -557,12 +557,6 @@ export class OpenedMeeting {
         }
     }
 
-    /** The record seats people in the room and nobody remote: the meeting has no call side. */
-    private get roomOnly(): boolean {
-        const seats = this.current.seats;
-        return !!seats?.room.length && !seats.remote.length;
-    }
-
     /** The microphone's energy share per time range, with the calibration it was read with. Writes nothing. */
     energy(): Promise<MicEnergy> {
         const unmerged = this.unmergedSound();
@@ -580,7 +574,6 @@ export class OpenedMeeting {
             return energyMicShareFor(this.store, this.current, evidence, {
                 minSeparation: global.speakerLabels.channels.minSeparation,
                 sourceLayout: source.sourceLayout,
-                roomOnly: this.roomOnly,
             });
         });
         return this.energyOnce;
@@ -610,7 +603,6 @@ export class OpenedMeeting {
             {
                 minSeparation: global.speakerLabels.channels.minSeparation,
                 sourceLayout: source.sourceLayout,
-                roomOnly: this.roomOnly,
             },
             measured
         );

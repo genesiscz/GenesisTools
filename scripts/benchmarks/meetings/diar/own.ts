@@ -22,7 +22,7 @@ import { out } from "@genesiscz/utils/logger";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { channelLines } from "../../../../src/meetings/lib/channel-operation";
-import { declaredOrder, decodeTrack, voiceBounds } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
+import { decodeTrack, voiceBounds } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
 import { channels } from "../../../../src/meetings/lib/engine/signal/ChannelEvidence";
 import { channelForSeat } from "../../../../src/meetings/lib/engine/signal/channel";
 import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
@@ -146,20 +146,13 @@ export async function roomTruth(input: {
 
     await opened.prepareChannels(channels.create("measured"));
     const energy = await opened.energy();
-    const measured = energy.calibration?.layout;
-    // A recording with microphone tags only has no call side to measure against: the engine takes the source's
-    // declared channel order there (`declaredOrder`), and every line is a room line.
-    const declared =
-        measured && measured !== "unknown"
-            ? undefined
-            : declaredOrder(energy.calibration, (await opened.linked()).source.sourceLayout);
-    const layout = declared ?? measured;
+    const layout = energy.calibration?.layout;
     const rawPieces = audio.pieces ?? [{ ...audio, offsetMs: 0, layout }];
     const pieces: Piece[] = [];
     for (const [index, piece] of rawPieces.entries()) {
-        const order = piece.layout && piece.layout !== "unknown" ? piece.layout : declared;
+        const order = piece.layout && piece.layout !== "unknown" ? piece.layout : layout;
         const channel = order ? channelForSeat({ seat: "mic", layout: order }) : undefined;
-        // A piece without a calibrated or declared layout has no physical side: its lines count as unmeasured.
+        // A piece without a layout has no physical side: its lines count as unmeasured.
         pieces.push({
             path: piece.path,
             sha256: piece.sha256,
@@ -178,7 +171,7 @@ export async function roomTruth(input: {
     for (const [index, decided] of [...truth.entries()].sort((a, b) => a[0] - b[0])) {
         const entry = meeting.transcript[index];
         const span = lines.span(index);
-        const share = shares.get(index) ?? (declared ? 1 : null);
+        const share = shares.get(index) ?? null;
         if (!entry || !span || share == null) {
             sides.unmeasured += 1;
             continue;

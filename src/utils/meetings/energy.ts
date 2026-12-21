@@ -249,18 +249,38 @@ export interface ChannelCalibrationOptions {
     reportSourceShare?: boolean;
     /** Loud 100 ms windows each channel needs before the source layout counts as verified. Meetings keep the default; a live test passes fewer. */
     minSourceWindows?: number;
-    /**
-     * Nobody sits remote in this meeting (the record's seats name a room and no remote person). A recording whose
-     * tags are all the microphone's has no call side to measure against, so the source's declared order counts when
-     * the tagged speech lies on its microphone channel.
-     */
-    roomOnly?: boolean;
 }
 
-/** The share of the declared microphone channel that the tagged speech of a room-only meeting must hold. */
-const ROOM_ONLY_MIC_SHARE = 0.9;
+/** How much of a side's tagged speech must lie on its declared channel, when only one side has enough tags. */
+const DECLARED_SIDE_SHARE = 0.9;
 
-/** Tags establish the order in either direction. Without usable tags, separated audio can verify a source's order. */
+interface ReadableSide {
+    name: "microphone" | "call";
+    left: number;
+    onDeclared: boolean;
+}
+
+/** The sides with enough tagged passages to read, and whether each lies on the channel that the source declares. */
+function readableSides(
+    sourceLayout: Exclude<ChannelLayout, "unknown">,
+    counted: ChannelCalibration["segments"],
+    medians: { mic?: number; system?: number }
+): ReadableSide[] {
+    return (["mic", "system"] as const).flatMap((side) => {
+        const left = medians[side];
+        if (counted[side] < CALIBRATION_MIN_SEGMENTS || left === undefined) {
+            return [];
+        }
+
+        const share = (side === "mic") === (sourceLayout === "left-mic") ? left : 1 - left;
+        return [{ name: side === "mic" ? "microphone" : "call", left, onDeclared: share >= DECLARED_SIDE_SHARE }];
+    });
+}
+
+/**
+ * Tags of both sides establish the order in either direction. With fewer tags, separated audio or one readable side
+ * can verify the order that the source declares, never another one.
+ */
 export function calibrateChannels(
     energy: ChannelEnergy,
     segments: TaggedSpan[],
@@ -269,7 +289,6 @@ export function calibrateChannels(
         sourceLayout,
         reportSourceShare,
         minSourceWindows,
-        roomOnly,
     }: ChannelCalibrationOptions = {}
 ): ChannelCalibration {
     const shares = uncontestedShares(energy, segments);
@@ -283,6 +302,10 @@ export function calibrateChannels(
 
     if (counted.mic < CALIBRATION_MIN_SEGMENTS || counted.system < CALIBRATION_MIN_SEGMENTS) {
         let sourceMicShare: number | undefined;
+        const sides = sourceLayout
+            ? readableSides(sourceLayout, counted, { mic: micMedian, system: systemMedian })
+            : [];
+        const said = sides.map(({ name, left }) => `${name}, median left share ${left.toFixed(3)}`).join("; ");
         if (sourceLayout) {
             const { share: left, count: leftCount } = loudWindowShare(energy.left, energy);
             const { share: right, count: rightCount } = loudWindowShare(energy.right, energy);
@@ -291,6 +314,7 @@ export function calibrateChannels(
                 sourceMicShare = sourceLayout === "left-mic" ? left : right === undefined ? undefined : 1 - right;
             }
             if (
+                sides.every((side) => side.onDeclared) &&
                 leftCount >= required &&
                 rightCount >= required &&
                 left !== undefined &&
@@ -308,21 +332,13 @@ export function calibrateChannels(
                 };
             }
         }
-        if (
-            roomOnly &&
-            sourceLayout &&
-            counted.mic >= CALIBRATION_MIN_SEGMENTS &&
-            // Any call tag, also one too short to vote, says that a call side exists.
-            !segments.some((segment) => segment.channel === "system") &&
-            micMedian !== undefined &&
-            (sourceLayout === "left-mic" ? micMedian >= ROOM_ONLY_MIC_SHARE : micMedian <= 1 - ROOM_ONLY_MIC_SHARE)
-        ) {
+        if (sourceLayout && sides.length && sides.every((side) => side.onDeclared)) {
             return {
                 layout: sourceLayout,
                 ...(sourceMicShare !== undefined ? { sourceMicShare } : {}),
                 ...medians,
                 segments: counted,
-                reason: `room-only meeting: no call tag, and the declared microphone channel holds the tagged speech (median left share ${micMedian.toFixed(3)})`,
+                reason: `declared channel order: the one side with enough tags lies on its declared channel (${said})`,
             };
         }
 
@@ -331,7 +347,9 @@ export function calibrateChannels(
             ...(sourceMicShare !== undefined ? { sourceMicShare } : {}),
             ...medians,
             segments: counted,
-            reason: `too few tagged segments (${counted.mic} mic, ${counted.system} call; ${CALIBRATION_MIN_SEGMENTS} of each needed)`,
+            reason: sides.length
+                ? `the one side with enough tags does not lie on its declared channel (${said})`
+                : `too few tagged segments (${counted.mic} mic, ${counted.system} call; ${CALIBRATION_MIN_SEGMENTS} of each needed)`,
         };
     }
 

@@ -1486,6 +1486,10 @@ describe("calibrateChannels", () => {
             micMedian: 0.99,
             segments: { mic: 30, system: 0 },
         });
+        // A joined piece like that takes the order its source declares.
+        const declared = { sourceLayout: "left-mic" } as const;
+        expect(calibrateRange(energyOf("left"), segments, { fromSec: 0, toSec: 60 }, declared).layout).toBe("left-mic");
+        expect(calibrateRange(energyOf("right"), segments, { fromSec: 0, toSec: 60 }, declared).layout).toBe("unknown");
         expect(calibrateRange(energyOf("left"), segments, { fromSec: 0, toSec: Infinity }).layout).toBe("left-mic");
         expect(calibrateRange(energyOf("left"), segments, { fromSec: 60, toSec: 120 }).segments).toEqual({
             mic: 0,
@@ -1573,23 +1577,59 @@ describe("calibrateChannels", () => {
         expect(calibrateChannels(energy, []).layout).toBe("unknown");
     });
 
-    test("a room-only meeting with microphone tags only takes the declared order when its speech lies on that channel", () => {
-        const tagged = Array.from({ length: 24 }, (_, i) => ({ startSec: 8 * i, endSec: 8 * i + 5, channel: "mic" }));
-        const left = Float32Array.from({ length: 24 * 80 }, (_, i) => (i % 80 < 50 ? 1000 : 1));
-        const energy = { left, right: left.map(() => 1) };
-        const room = { sourceLayout: "left-mic", roomOnly: true } as const;
+    /** `mic` microphone and `call` call passages of 5 s, each side loud on the channel its own share names. */
+    function passages({
+        mic,
+        call,
+        micLeft = 1,
+        callLeft = 0,
+    }: Record<"mic" | "call", number> & Partial<Record<"micLeft" | "callLeft", number>>) {
+        const sides = [...Array<string>(mic).fill("mic"), ...Array<string>(call).fill("system")];
+        const tags = sides.map((channel, i) => ({ startSec: 8 * i, endSec: 8 * i + 5, channel }));
+        const share = (i: number) => (sides[Math.floor(i / 80)] === "mic" ? micLeft : callLeft);
+        const left = Float32Array.from({ length: sides.length * 80 }, (_, i) => (i % 80 < 50 ? 1000 * share(i) : 1));
+        const right = left.map((_, i) => (i % 80 < 50 ? 1000 * (1 - share(i)) : 1));
+        return [{ left, right }, tags] as const;
+    }
 
-        const calibrated = calibrateChannels(energy, tagged, room);
-        expect(calibrated).toMatchObject({ layout: "left-mic", segments: { mic: 24, system: 0 } });
-        expect(calibrated.reason).toContain("room-only meeting");
-        // Somebody sits remote, or the seats are not known: the one-sided tags prove nothing.
-        expect(calibrateChannels(energy, tagged, { sourceLayout: "left-mic" }).layout).toBe("unknown");
-        // The tagged speech lies on the other channel than the declared microphone.
-        expect(calibrateChannels(energy, tagged, { ...room, sourceLayout: "right-mic" }).layout).toBe("unknown");
-        // A call tag, or too few microphone tags, keep the ordinary rule.
-        const call = { startSec: 6, endSec: 7, channel: "system" };
-        expect(calibrateChannels(energy, [...tagged, call], room).layout).toBe("unknown");
-        expect(calibrateChannels(energy, tagged.slice(0, 19), room).layout).toBe("unknown");
+    test("one readable side on its declared channel keeps the declared order, and says why", () => {
+        const left = { sourceLayout: "left-mic" } as const;
+        const right = { sourceLayout: "right-mic" } as const;
+        const micOnly = calibrateChannels(...passages({ mic: 40, call: 0 }), left);
+        expect(micOnly).toMatchObject({ layout: "left-mic", segments: { mic: 40, system: 0 } });
+        expect(micOnly.reason).toContain("declared channel order");
+        expect(calibrateChannels(...passages({ mic: 40, call: 2 }), left).layout).toBe("left-mic");
+        expect(calibrateChannels(...passages({ mic: 0, call: 40 }), left).layout).toBe("left-mic");
+        expect(calibrateChannels(...passages({ mic: 0, call: 40, callLeft: 1 }), right).layout).toBe("right-mic");
+        expect(calibrateChannels(...passages({ mic: 40, call: 2, micLeft: 0, callLeft: 1 }), right).layout).toBe(
+            "right-mic"
+        );
+    });
+
+    test("one side that is on the wrong channel, between the channels or too short leaves the order unknown", () => {
+        const left = { sourceLayout: "left-mic" } as const;
+        for (const side of [
+            { mic: 40, call: 2, micLeft: 0, callLeft: 1 },
+            { mic: 0, call: 40, callLeft: 1 },
+            { mic: 40, call: 0, micLeft: 0.8 },
+            { mic: 0, call: 40, callLeft: 0.2 },
+            { mic: 19, call: 0 },
+        ]) {
+            expect(calibrateChannels(...passages(side), left).layout).toBe("unknown");
+        }
+
+        expect(calibrateChannels(...passages({ mic: 40, call: 0 })).layout).toBe("unknown");
+        // Loud windows alone verify the order, and they cannot see that a readable side is on the other channel.
+        const [energy, tags] = passages({ mic: 60, call: 60, micLeft: 0, callLeft: 1 });
+        expect(calibrateChannels(energy, [], left).layout).toBe("left-mic");
+        expect(calibrateChannels(energy, tags.slice(0, 60), left)).toMatchObject({
+            layout: "unknown",
+            reason: expect.stringContaining("does not lie on its declared channel"),
+        });
+        // Two readable sides decide by themselves, whatever the source declares.
+        expect(calibrateChannels(...passages({ mic: 20, call: 20, micLeft: 0, callLeft: 1 }), left).layout).toBe(
+            "right-mic"
+        );
     });
 
     test("a mono recording, or too few tagged segments, leaves the layout unknown and the share out", () => {
