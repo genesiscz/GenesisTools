@@ -152,3 +152,22 @@ is the same meeting after the automatic finish.
   eight meetings with 75 such samples of one person in the library gave the same numbers as without them: right 43,
   wrong 10, guesses right 95 and wrong 23, questions 104 (`finish.ts run` then `score`, labels `blind-plain` and
   `blind-enrolled`, on the Mac at `dd80368081`).
+
+## Note, 2026-12-22 00:56: one rule for the declared order replaces decision 6
+
+A recording made in a room, or one where only the call spoke enough, has tags of one side only. Decision 6 read such a
+recording only when the seats said that nobody was remote, and `declaredOrder` read it a second time, only from the
+microphone and only without one call tag. So four recordings of ten minutes or more were never listened to: two
+with many call tags and at most two microphone tags, one with two call tags beside 819 microphone tags, and one with
+too few tags.
+
+`calibrateChannels` now has one rule, and the seats play no part in it. A side with 20 or more tagged passages must
+hold 90 % of its sound on the channel that the source declares. When at least one side can be read and no readable
+side disagrees, the declared order holds, with a reason that starts "declared channel order:". A readable side that
+disagrees also stops the check of the loud windows, which cannot see that the channels are swapped. Two readable
+sides decide by themselves, as before. `roomOnly` and `declaredOrder` are gone. A joined piece without an order of its
+own goes through the same rule on its own stretch, and still counts as unverified.
+
+On the saved energy of 69 distinct sounds (`order.ts` in the local folder `experiments/2026-12-22-p11/`, on the Mac):
+the 47 known orders are the same, the recordings of ten minutes or more without a measured sound go from 4 to 1, and
+the one left has 12 tags. Each of the eight recordings that gain an order stays unknown when its channels are swapped.
