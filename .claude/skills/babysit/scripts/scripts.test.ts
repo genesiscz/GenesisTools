@@ -12,9 +12,9 @@ import { pendingAsideDirs, type RmRequest, saveRmRequest } from "@genesiscz/util
 import { chainSegments, listPending, type RunEntry, ritualCommand, watchApprovals } from "./approve-codex";
 import { auditPr } from "./audit-reviews";
 import { type ConflictPick, resolutionProblems, resolveConflictText } from "./conflicts";
-import { threadRefs } from "./fetch-threads";
+import { reviewInput } from "./fetch-threads";
 import { formatStack } from "./fill-brief-stack";
-import { earlierVerdicts, PRE_PUSH_GUARDS, postingExitCode } from "./integrate";
+import { PRE_PUSH_GUARDS, postStep } from "./integrate";
 import { mergeGate, recordLandingPush } from "./land";
 import { appendEvent, readEvents, renderMarkdown } from "./ledger";
 import { trainOrder, trainRow } from "./merge-train";
@@ -543,13 +543,6 @@ describe("read-only chains", () => {
         expect(chainSegments("rg 'a;b|c' src && pwd")).toEqual(["rg 'a;b|c' src", "pwd"]);
         expect(chainSegments("echo 'x > y'")).toEqual(["echo 'x > y'"]);
         expect(chainSegments("cat a 2>&1")).toBeNull();
-    });
-});
-
-describe("fetch-threads", () => {
-    test("reads each thread ref once, in numeric order", () => {
-        expect(threadRefs("t10 a\nt2 b\nt1 c\nsee t2 again; not5 or at3x")).toEqual(["t1", "t2", "t10"]);
-        expect(threadRefs("Stats: 0 threads")).toEqual([]);
     });
 });
 
@@ -1601,12 +1594,6 @@ describe("round 1 regression guards", () => {
         } finally {
             spawn.mockRestore();
         }
-    });
-
-    test("posting failure remains a failure even when other replies succeed", () => {
-        expect(postingExitCode(1, [{ code: 0 }])).toBe(1);
-        expect(postingExitCode(0, [{ code: 1 }, { code: 0 }])).toBe(1);
-        expect(postingExitCode(0, [{ code: 0 }])).toBe(0);
     });
 
     test("plants require executed failures and completed passing runs", () => {
@@ -2774,85 +2761,6 @@ describe("round 7 review regressions", () => {
         expect(general).toContain("round 3 · fixture, fixture-model");
         expect(general.split("## Run-wide events\n\n")[1]).toBe(perPr.split("## PR #1\n\n")[1]);
     });
-
-    test("integration uses the latest numeric prior round and explicit suffix order", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-earlier-"));
-        const write = (round: string, verdict: string) =>
-            fs.writeFileSync(
-                join(dir, "1-r" + round + "-replies.json"),
-                SafeJSON.stringify({ items: [{ threadId: "thread", verdict }] })
-            );
-        write("9", "rejected");
-        write("10", "fixed");
-        expect(earlierVerdicts({ vault: dir, pr: "1", round: "11" }).get("thread")).toBe("fixed");
-        write("10a", "rejected");
-        write("10b", "fixed");
-        expect(earlierVerdicts({ vault: dir, pr: "1", round: "10a" }).get("thread")).toBe("fixed");
-        expect(earlierVerdicts({ vault: dir, pr: "1", round: "10b" }).get("thread")).toBe("rejected");
-        expect(earlierVerdicts({ vault: dir, pr: "1", round: "11" }).get("thread")).toBe("fixed");
-        write("10", "rejected");
-        write("9", "fixed");
-        fs.unlinkSync(join(dir, "1-r10a-replies.json"));
-        fs.unlinkSync(join(dir, "1-r10b-replies.json"));
-        expect(earlierVerdicts({ vault: dir, pr: "1", round: "11" }).get("thread")).toBe("rejected");
-        expect(earlierVerdicts({ vault: dir, pr: "2", round: "11" }).size).toBe(0);
-    });
-});
-
-describe("round 7 additional review regressions", () => {
-    test("review prefetch uses bounded shared tool reads and propagates listing and expansion failures", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-prefetch-"));
-        const wt = join(dir, "worktree");
-        fs.mkdirSync(wt);
-        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
-        const preload = join(dir, "preload.ts");
-        const cli = join(import.meta.dir, "../../../../src/utils/cli/index.ts");
-        for (const failure of ["none", "listing", "expand"]) {
-            fs.writeFileSync(
-                preload,
-                [
-                    "import {mock} from 'bun:test'; import * as cli from " +
-                        SafeJSON.stringify(cli) +
-                        "; const original = {...cli};",
-                    "mock.module(" + SafeJSON.stringify(cli) + ",()=>({...original,execTool:async(args,opts)=>{",
-                    "if (args[0] !== 'github' || args[1] !== 'review' || !(opts.timeout > 0) || opts.cwd !== " +
-                        SafeJSON.stringify(dir) +
-                        ") throw new Error('wrong shared tool execution');",
-                    "const expand = args[2] === 'expand'; const fail = " +
-                        SafeJSON.stringify(failure) +
-                        " === (expand ? 'expand' : 'listing');",
-                    "return {success:!fail,exitCode:fail?9:0,stderr:fail?'fixture read failed':'',stdout:expand?'Thread ID: fixture-thread':'t1 fixture thread'}; }}));",
-                    "Bun.spawnSync = (args) => { if (args[0] !== 'git' && args[0] !== 'gh') throw new Error('bare tools execution'); return {exitCode:0,stdout:Buffer.from(args[0] === 'gh' ? '[]' : ''),stderr:Buffer.alloc(0)}; };",
-                ].join("\n")
-            );
-            const result = Bun.spawnSync(
-                [
-                    process.execPath,
-                    "--preload",
-                    preload,
-                    join(import.meta.dir, "fetch-threads.ts"),
-                    "--run",
-                    dir,
-                    "--wt",
-                    wt,
-                    "--pr",
-                    "1",
-                    "--round",
-                    "7",
-                ],
-                { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-            );
-            if (failure === "none") {
-                expect(result.exitCode, result.stderr.toString()).toBe(0);
-                const saved = fs.readFileSync(join(wt, ".claude/work/babysit/1-r7-threads.md"), "utf8");
-                expect(saved).toContain("t1 fixture thread");
-                expect(saved).toContain("Thread ID: fixture-thread");
-            } else {
-                expect(result.exitCode).not.toBe(0);
-                expect(result.stderr.toString()).toContain("fixture read failed");
-            }
-        }
-    });
 });
 
 describe("round 8 review regressions", () => {
@@ -3448,78 +3356,6 @@ describe("round 17 review regressions", () => {
             }
         }
     });
-
-    test("integration Biome accepts ignored-only JSON changes and still refuses real lint errors", () => {
-        for (const mode of ["ignored", "lint-error"]) {
-            const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-integrate-unmatched-")));
-            const wt = join(dir, "worker");
-            fs.mkdirSync(wt);
-            const git = (...args: string[]) => {
-                const result = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", ...args], {
-                    cwd: wt,
-                    stdout: "pipe",
-                    stderr: "pipe",
-                    env: env.getProcessEnv(),
-                });
-                expect(result.exitCode, result.stderr.toString()).toBe(0);
-                return result.stdout.toString().trim();
-            };
-            git("init", "-q");
-            git("config", "user.name", "Fixture");
-            git("config", "user.email", "fixture@example.com");
-            fs.copyFileSync(join(import.meta.dir, "../../../../biome.json"), join(wt, "biome.json"));
-            fs.mkdirSync(join(wt, ".claude-plugin"));
-            fs.mkdirSync(join(wt, "src"));
-            fs.writeFileSync(join(wt, ".claude-plugin/plugin.json"), '{"version":"1.0.0"}\n');
-            fs.writeFileSync(join(wt, "src/fixture.ts"), 'export const fixture = "valid";\n');
-            git("add", "--", "biome.json", ".claude-plugin/plugin.json", "src/fixture.ts");
-            git("commit", "-qm", "base");
-            git("update-ref", "refs/remotes/origin/pr-head", git("rev-parse", "HEAD"));
-            const changed = mode === "ignored" ? ".claude-plugin/plugin.json" : "src/fixture.ts";
-            fs.writeFileSync(
-                join(wt, changed),
-                mode === "ignored" ? '{"version":"1.0.1"}\n' : "export const fixture = JSON.stringify({});\n"
-            );
-            git("add", "--", changed);
-            git("commit", "-qm", "fixture round");
-            fs.symlinkSync(join(import.meta.dir, "../../../../node_modules"), join(wt, "node_modules"));
-            fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "genesiscz/GenesisTools", main: wt }));
-            const preload = join(dir, "preload.ts");
-            fs.writeFileSync(
-                preload,
-                [
-                    "const spawn=Bun.spawnSync;const result=(code,out='')=>({exitCode:code,stdout:Buffer.from(out),stderr:Buffer.alloc(0)});",
-                    "Bun.spawnSync=(args,opts)=>{if(args[0] === 'gh') {if(args[1] !== 'pr' || args[2] !== 'view') throw new Error('no GitHub writes');return result(0,'{\"headRefName\":\"pr-head\",\"baseRefName\":\"main\"}');}",
-                    "if(args[0] === 'git') {if(args.includes('fetch')) return result(0);if(args.includes('push')) throw new Error('no pushes');return spawn(args,opts);}",
-                    "if(args[0].endsWith('/biome') || (args[0] === 'bunx' && args[1] === 'biome')) return spawn(args,opts);",
-                    "return result(0,args.includes('scripts/git/check-commits.ts')?'0 with a subject to fix':'');};",
-                ].join("\n")
-            );
-            const result = Bun.spawnSync(
-                [
-                    process.execPath,
-                    "--preload",
-                    preload,
-                    join(import.meta.dir, "integrate.ts"),
-                    "--run",
-                    dir,
-                    "--wt",
-                    wt,
-                    "--pr",
-                    "1",
-                    "--dry",
-                ],
-                { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 10000 }
-            );
-            expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(
-                mode === "ignored" ? 0 : 1
-            );
-            expect(result.stdout.toString()).toContain(mode === "ignored" ? "dry: push skipped" : "biome failed");
-            if (mode === "lint-error") {
-                expect(result.stdout.toString()).toContain("noRestrictedGlobals");
-            }
-        }
-    });
 });
 
 describe("round 16 review regressions", () => {
@@ -3700,131 +3536,6 @@ describe("round 15 review regressions", () => {
         expect(valid.exitCode, valid.stderr.toString()).toBe(0);
         expect(fs.existsSync(scanned)).toBe(true);
     });
-
-    test("integration gates read the captured commit even when the worker advances", () => {
-        for (const mode of ["lint:dashboard", "typecheck", "correct"]) {
-            const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-integrate-snapshot-")));
-            const realWt = join(dir, "worker");
-            const wt = join(dir, "worker-alias");
-            fs.mkdirSync(realWt);
-            fs.symlinkSync(realWt, wt);
-            const git = (...args: string[]) => {
-                const result = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", ...args], {
-                    cwd: wt,
-                    stdout: "pipe",
-                    stderr: "pipe",
-                    env: env.getProcessEnv(),
-                });
-                expect(result.exitCode, result.stderr.toString()).toBe(0);
-                return result.stdout.toString().trim();
-            };
-            git("init", "-q");
-            git("config", "user.name", "Fixture");
-            git("config", "user.email", "fixture@example.com");
-            fs.writeFileSync(join(wt, "evidence.txt"), "base");
-            fs.mkdirSync(join(wt, "src/utils"), { recursive: true });
-            fs.writeFileSync(join(wt, "src/utils/fixture.ts"), "export const fixture = 1;\n");
-            git("add", "--", "evidence.txt", "src/utils/fixture.ts");
-            git("commit", "-qm", "base");
-            const base = git("rev-parse", "HEAD");
-            git("update-ref", "refs/remotes/origin/pr-head", base);
-            fs.writeFileSync(join(wt, "evidence.txt"), mode);
-            fs.writeFileSync(join(wt, "src/café.ts"), "export const accented = 1;\n");
-            git("config", "core.quotePath", "true");
-            git("add", "--", "evidence.txt", "src/café.ts");
-            git("commit", "-qm", "judged");
-            const judged = git("rev-parse", "HEAD");
-            const modules = join(wt, "node_modules");
-            fs.mkdirSync(join(modules, "@fixture"), { recursive: true });
-            fs.symlinkSync("../../src/utils", join(modules, "@fixture/utils"));
-            const installed = join(dir, "installed");
-            fs.mkdirSync(installed);
-            fs.writeFileSync(join(installed, "fixture.txt"), "trusted dependency");
-            fs.symlinkSync(installed, join(modules, "fixture-dependency"));
-            // A `.bin` link whose package is gone must not stop the gate snapshot (it did: ENOENT from realpath).
-            fs.mkdirSync(join(modules, ".bin"));
-            fs.symlinkSync("../gone/bin/gone.mjs", join(modules, ".bin/gone"));
-            fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "genesiscz/GenesisTools", main: wt }));
-            const preload = join(dir, "preload.ts");
-            const gateCwd = join(dir, "gate-cwd.txt");
-            fs.writeFileSync(
-                preload,
-                [
-                    "import * as fs from 'node:fs';const spawn=Bun.spawnSync;const wt=" + SafeJSON.stringify(wt) + ";",
-                    "const result=(code,out='')=>({exitCode:code,stdout:Buffer.from(out),stderr:Buffer.alloc(0)});",
-                    "Bun.spawnSync=(args,opts)=>{if(args[0] === 'gh') {if(args[1] !== 'pr' || args[2] !== 'view') throw new Error('no GitHub writes');return result(0,'{\"headRefName\":\"pr-head\",\"baseRefName\":\"main\"}');}",
-                    "if(args[0] === 'git' && args.includes('--diff-filter=d')) {fs.writeFileSync(wt+'/evidence.txt','fixed later');fs.writeFileSync(wt+'/src/utils/fixture.ts','export const fixture = 2;\\n');for(const cmd of [['add','--','evidence.txt'],['commit','-qm','next round']]) {const p=spawn(['git','-c','core.hooksPath=/dev/null',...cmd],{cwd:wt,stdout:'pipe',stderr:'pipe'});if(p.exitCode) throw new Error('fixture commit failed');}fs.writeFileSync(" +
-                        SafeJSON.stringify(gateCwd) +
-                        ",JSON.stringify({cwd:opts.cwd,evidence:fs.readFileSync(opts.cwd+'/evidence.txt','utf8'),utils:fs.realpathSync(opts.cwd+'/node_modules/@fixture/utils'),utilsText:fs.readFileSync(opts.cwd+'/node_modules/@fixture/utils/fixture.ts','utf8'),dependency:fs.realpathSync(opts.cwd+'/node_modules/fixture-dependency')}));}",
-                    "if(args[0] === 'git') {if(args.includes('fetch')) return result(0);if(args.includes('push')) throw new Error('no pushes');return spawn(args,opts);}",
-                    "if(args.includes('check') && args.includes('--no-errors-on-unmatched')) {fs.writeFileSync(" +
-                        SafeJSON.stringify(gateCwd + ".biome") +
-                        ",JSON.stringify(args));return result(0);}",
-                    "if(args[1] === 'run' && ['lint:dashboard','typecheck'].includes(args[2])) {fs.appendFileSync(" +
-                        SafeJSON.stringify(gateCwd + ".gates") +
-                        ",JSON.stringify({gate:args[2],cwd:opts.cwd,evidence:fs.readFileSync(opts.cwd+'/evidence.txt','utf8')})+'\\n');return result(args[2] === " +
-                        SafeJSON.stringify(mode) +
-                        "?1:0,'fixture replacement gate');}",
-                    "return result(0,args.includes('scripts/git/check-commits.ts')?'0 with a subject to fix':'');};",
-                ].join("\n")
-            );
-            const result = Bun.spawnSync(
-                [
-                    process.execPath,
-                    "--preload",
-                    preload,
-                    join(import.meta.dir, "integrate.ts"),
-                    "--run",
-                    dir,
-                    "--wt",
-                    wt,
-                    "--pr",
-                    "1",
-                    "--dry",
-                ],
-                { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 10000 }
-            );
-            expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(
-                mode === "correct" ? 0 : 1
-            );
-            if (mode !== "correct") {
-                expect(result.stdout.toString()).toContain(`${mode} failed`);
-            } else {
-                expect(result.stdout.toString()).toContain("dry: push skipped");
-            }
-            // Read while the gate ran: the snapshot is removed when integrate exits.
-            const seen = SafeJSON.parse(fs.readFileSync(gateCwd, "utf8"), { strict: true }) as {
-                cwd: string;
-                evidence: string;
-                utils: string;
-                utilsText: string;
-                dependency: string;
-            };
-            expect(seen.cwd).not.toBe(wt);
-            expect(seen.evidence).toBe(mode);
-            expect(fs.existsSync(gateCwd + ".biome")).toBe(true);
-            expect(SafeJSON.parse(fs.readFileSync(gateCwd + ".biome", "utf8"), { strict: true })).toContain(
-                "src/café.ts"
-            );
-            const gates = fs
-                .readFileSync(gateCwd + ".gates", "utf8")
-                .trim()
-                .split("\n")
-                .map((line) => SafeJSON.parse(line, { strict: true }));
-            expect(gates).toEqual(
-                (mode === "lint:dashboard" ? ["lint:dashboard"] : ["lint:dashboard", "typecheck"]).map((gate) => ({
-                    gate,
-                    cwd: seen.cwd,
-                    evidence: mode,
-                }))
-            );
-            expect(seen.utils).toBe(join(seen.cwd, "src/utils"));
-            expect(seen.utilsText).toBe("export const fixture = 1;\n");
-            expect(seen.dependency).toBe(installed);
-            expect(fs.existsSync(seen.cwd)).toBe(false);
-            expect(git("rev-parse", "HEAD")).not.toBe(judged);
-        }
-    });
 });
 
 describe("round 14 review regressions", () => {
@@ -3945,53 +3656,6 @@ describe("round 12 review regressions", () => {
 });
 
 describe("round 11 review regressions", () => {
-    test("thread prefetch keeps the run-card repository for listing, expansion, bodies and comments", () => {
-        const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-prefetch-repo-")));
-        const wt = join(dir, "worktree");
-        fs.mkdirSync(wt);
-        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/selected", main: dir }));
-        const preload = join(dir, "preload.ts");
-        const cli = join(import.meta.dir, "../../../../src/utils/cli/index.ts");
-        fs.writeFileSync(
-            preload,
-            [
-                "import {mock} from 'bun:test'; import * as cli from " +
-                    SafeJSON.stringify(cli) +
-                    "; const original={...cli};let sessionRepo='';",
-                "mock.module(" + SafeJSON.stringify(cli) + ",()=>({...original,execTool:async(args)=>{",
-                "if(args[0] !== 'github' || args[1] !== 'review') throw new Error('unexpected tool');",
-                "if(args[2] === 'expand') return {success:true,exitCode:0,stderr:'',stdout:'Thread ID: '+(sessionRepo === 'fixture/selected'?'selected-thread':'unrelated-thread')};",
-                "sessionRepo=args.includes('--repo')?args[args.indexOf('--repo')+1]:'fixture/default';",
-                "return {success:true,exitCode:0,stderr:'',stdout:'t1 '+sessionRepo};}}));",
-                "Bun.spawnSync=(args)=>{if(args[0] === 'git') return {exitCode:0,stdout:Buffer.alloc(0),stderr:Buffer.alloc(0)};",
-                "if(args[0] === 'gh' && args[2] === 'user') return {exitCode:0,stdout:Buffer.from('fixture-lead'),stderr:Buffer.alloc(0)};",
-                "if(args[0] !== 'gh' || !args[2].startsWith('repos/fixture/selected/')) throw new Error('wrong API repository');return {exitCode:0,stdout:Buffer.from('[]'),stderr:Buffer.alloc(0)};};",
-            ].join("\n")
-        );
-        const result = Bun.spawnSync(
-            [
-                process.execPath,
-                "--preload",
-                preload,
-                join(import.meta.dir, "fetch-threads.ts"),
-                "--run",
-                dir,
-                "--wt",
-                wt,
-                "--pr",
-                "1",
-                "--round",
-                "11",
-            ],
-            { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-        );
-        expect(result.exitCode, result.stderr.toString()).toBe(0);
-        const saved = fs.readFileSync(join(wt, ".claude/work/babysit/1-r11-threads.md"), "utf8");
-        expect(saved).toContain("t1 fixture/selected");
-        expect(saved).toContain("Thread ID: selected-thread");
-        expect(saved).not.toContain("unrelated-thread");
-    });
-
     test("setup preserves clean detached worker commits, permits published heads and refuses unverifiable ancestry", () => {
         for (const mode of ["unpublished", "equal", "behind", "unverifiable", "restacked"]) {
             const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-setup-history-")));
@@ -4641,71 +4305,6 @@ describe("round 24 verification boundaries", () => {
 });
 
 describe("round 25 review input and execution bounds", () => {
-    test("prefetch retains human and bot findings with authors, excluding only own summaries and named noise", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-comment-input-"));
-        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
-        const comments = [
-            ["fixture-human", "human finding retained"],
-            ["review-service", "bot finding retained"],
-            ["fixture-lead", "# Review fixes\nour summary omitted"],
-            ["another-human", "# Review fixes\nother summary retained"],
-            ["fixture-lead", "our ordinary finding retained"],
-            [
-                "coderabbitai[bot]",
-                "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\nrate notice omitted",
-            ],
-            [
-                "coderabbitai[bot]",
-                "<!-- This is an auto-generated reply by CodeRabbit -->\n<details><summary>✅ Action performed</summary>\naction notice omitted</details>",
-            ],
-            ["coderabbitai[bot]", "coderabbit finding retained"],
-        ].map(([login, body]) => ({ user: { login }, body, created_at: "2026-01-01T00:00:00Z" }));
-        const preload = join(dir, "preload.ts");
-        fs.writeFileSync(
-            preload,
-            [
-                "import {mock} from 'bun:test';mock.module(" +
-                    SafeJSON.stringify(join(import.meta.dir, "../../../../src/utils/cli/index.ts")) +
-                    ",()=>({execTool:async()=>({success:true,exitCode:0,stdout:'Stats: 0 threads',stderr:''})}));",
-                "Bun.spawnSync=(args)=>{const out=args.includes('user')?'fixture-lead':args.some(a=>a.includes('/comments?'))?" +
-                    SafeJSON.stringify(SafeJSON.stringify([comments])) +
-                    ":'[]';return {exitCode:0,stdout:Buffer.from(out),stderr:Buffer.alloc(0)};};",
-            ].join("\n")
-        );
-        const result = Bun.spawnSync(
-            [
-                process.execPath,
-                "--preload",
-                preload,
-                join(import.meta.dir, "fetch-threads.ts"),
-                "--run",
-                dir,
-                "--wt",
-                dir,
-                "--pr",
-                "1",
-                "--round",
-                "1",
-            ],
-            { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-        );
-        expect(result.exitCode, result.stderr.toString()).toBe(0);
-        const body = fs.readFileSync(join(dir, ".claude/work/babysit/1-r1-pr-comments.md"), "utf8");
-        for (const [author, text] of [
-            ["fixture-human", "human finding retained"],
-            ["review-service", "bot finding retained"],
-            ["another-human", "other summary retained"],
-            ["fixture-lead", "our ordinary finding retained"],
-            ["coderabbitai[bot]", "coderabbit finding retained"],
-        ]) {
-            expect(body).toContain("### comment by " + author + " at ");
-            expect(body).toContain(text);
-        }
-        for (const text of ["our summary omitted", "rate notice omitted", "action notice omitted"]) {
-            expect(body).not.toContain(text);
-        }
-    });
-
     test("a run deadline kills and reaps the real child before a second waiter acquires the slot", () => {
         const dir = fs.mkdtempSync(join(tmpdir(), "babysit-slot-runtime-"));
         const preload = join(dir, "preload.ts"),
@@ -4760,129 +4359,6 @@ describe("round 25 review input and execution bounds", () => {
 });
 
 describe("round 26 posting and answering-turn fences", () => {
-    test("integration publishes only with explicit authorization, and no-post always wins", () => {
-        for (const fixture of [
-            { post: true, flags: [], allowed: true },
-            { post: false, flags: [], allowed: false },
-            { post: "ask", flags: [], allowed: false },
-            { post: undefined, flags: [], allowed: false },
-            { post: true, flags: ["--no-post"], allowed: false },
-            { post: false, flags: ["--post"], allowed: true },
-            { post: undefined, flags: ["--post"], allowed: true },
-            { post: true, flags: ["--post", "--no-post"], allowed: false },
-        ]) {
-            const dir = fs.mkdtempSync(join(tmpdir(), "babysit-post-permission-"));
-            fs.writeFileSync(
-                join(dir, "run.json"),
-                SafeJSON.stringify({
-                    repo: "fixture/repo",
-                    main: dir,
-                    post: fixture.post,
-                    reviewLoopScripts: join(dir, "scripts"),
-                })
-            );
-            fs.writeFileSync(
-                join(dir, "replies.json"),
-                SafeJSON.stringify({ pr: 1, round: 1, model: "fixture", intro: "fixture", items: [] })
-            );
-            const preload = join(dir, "preload.ts"),
-                callsFile = join(dir, "calls.json");
-            fs.writeFileSync(
-                preload,
-                [
-                    "import * as fs from 'node:fs';const mutations=[];process.on('exit',()=>fs.writeFileSync(" +
-                        SafeJSON.stringify(callsFile) +
-                        ",JSON.stringify(mutations)));const ok=(out='')=>({exitCode:0,stdout:Buffer.from(out),stderr:Buffer.alloc(0)});",
-                    "Bun.spawnSync=(args)=>{if(args[0] === 'git'){if(args.includes('push'))throw new Error('no pushes');return ok(args.includes('rev-parse')?'fixture-head':'');}if(args[0] === 'gh'){if(args[1] === 'pr' && args[2] === 'view')return ok(JSON.stringify({headRefName:'fixture',baseRefName:'main'}));mutations.push(args);return ok();}if(args.some(a=>a.endsWith('round-summary.ts'))){fs.writeFileSync(args[args.indexOf('--out')+1],'fixture summary');return ok();}if(args.some(a=>a.endsWith('post-replies.ts'))){mutations.push(args);return ok();}throw new Error('unexpected command');};",
-                ].join("\n")
-            );
-            const result = Bun.spawnSync(
-                [
-                    process.execPath,
-                    "--preload",
-                    preload,
-                    join(import.meta.dir, "integrate.ts"),
-                    "--run",
-                    dir,
-                    "--wt",
-                    dir,
-                    "--pr",
-                    "1",
-                    "--round",
-                    "1",
-                    "--replies",
-                    join(dir, "replies.json"),
-                    ...fixture.flags,
-                ],
-                { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-            );
-            expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
-            const calls = SafeJSON.parse(fs.readFileSync(callsFile, "utf8"), { strict: true }) as string[][];
-            expect(calls.length > 0, SafeJSON.stringify(fixture)).toBe(fixture.allowed);
-            expect(fs.existsSync(join(dir, "vault/1-r1-replies.json"))).toBe(true);
-            expect(fs.existsSync(join(dir, "vault/1-r1-summary.md"))).toBe(true);
-            if (!fixture.allowed) {
-                expect(result.stdout.toString()).toContain("held");
-            }
-        }
-    });
-
-    test("a dry integration previews outside the vault and never writes or posts there", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-integrate-dry-"));
-        fs.writeFileSync(
-            join(dir, "run.json"),
-            SafeJSON.stringify({ repo: "fixture/repo", main: dir, post: true, reviewLoopScripts: join(dir, "scripts") })
-        );
-        fs.writeFileSync(
-            join(dir, "replies.json"),
-            SafeJSON.stringify({ pr: 1, round: 1, model: "fixture", intro: "fixture", items: [] })
-        );
-        const preload = join(dir, "preload.ts"),
-            callsFile = join(dir, "calls.json");
-        fs.writeFileSync(
-            preload,
-            [
-                "import * as fs from 'node:fs';const calls=[];process.on('exit',()=>fs.writeFileSync(" +
-                    SafeJSON.stringify(callsFile) +
-                    ",JSON.stringify(calls)));const ok=(out='')=>({exitCode:0,stdout:Buffer.from(out),stderr:Buffer.alloc(0)});",
-                "Bun.spawnSync=(args,opts)=>{if(args[0] === 'git'){if(args.includes('push'))throw new Error('no pushes');return ok(args.includes('rev-parse')?'fixture-head':'');}if(args[0] === 'gh'){if(args[1] === 'pr' && args[2] === 'view')return ok(JSON.stringify({headRefName:'fixture',baseRefName:'main'}));calls.push(args);return ok();}if(args.some(a=>a.endsWith('round-summary.ts'))){calls.push([...args,'cwd='+opts.cwd]);fs.writeFileSync(args[args.indexOf('--out')+1],'fixture summary');return ok();}if(args.some(a=>a.endsWith('post-replies.ts'))){calls.push(args);return ok();}throw new Error('unexpected command');};",
-            ].join("\n")
-        );
-        const result = Bun.spawnSync(
-            [
-                process.execPath,
-                "--preload",
-                preload,
-                join(import.meta.dir, "integrate.ts"),
-                "--run",
-                dir,
-                "--wt",
-                dir,
-                "--pr",
-                "1",
-                "--round",
-                "1",
-                "--replies",
-                join(dir, "replies.json"),
-                "--post",
-                "--dry",
-            ],
-            { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-        );
-        const output = result.stdout.toString() + result.stderr.toString();
-        expect(result.exitCode, output).toBe(0);
-        expect(fs.existsSync(join(dir, "vault"))).toBe(false);
-        expect(output).toContain("vault untouched");
-        const calls = SafeJSON.parse(fs.readFileSync(callsFile, "utf8"), { strict: true }) as string[][];
-        expect(calls.length).toBe(1);
-        const summary = calls[0];
-        expect(summary.some((arg) => arg.endsWith("round-summary.ts"))).toBe(true);
-        const preview = summary[summary.indexOf("--out") + 1];
-        expect(preview.startsWith(join(dir, "vault"))).toBe(false);
-        expect(fs.readFileSync(preview, "utf8")).toBe("fixture summary");
-        expect(fs.existsSync(join(dirname(preview), "1-r1-replies.json"))).toBe(true);
-    });
-
     test("a steer fence excludes the previous finished turn and accepts a reply finished before waiting", () => {
         for (const mode of ["previous", "fast"]) {
             const dir = fs.mkdtempSync(join(tmpdir(), "babysit-answer-fence-"));
@@ -5237,84 +4713,10 @@ describe("round 32 policy and landing routing", () => {
         }
         const skill = fs.readFileSync(join(import.meta.dir, "../SKILL.md"), "utf8");
         expect(skill).not.toContain("the reviewer bot reviewed\nthe CURRENT head");
-        expect(skill).toContain("Merge without waiting for the review of the last judged fix");
-        expect(skill).toContain("Judge against the same derived round policy");
-    });
-
-    test("integration posts deferred items only in the no-resolve batch", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-deferred-post-"));
-        fs.writeFileSync(
-            join(dir, "run.json"),
-            SafeJSON.stringify({ repo: "fixture/repo", main: dir, post: true, reviewLoopScripts: join(dir, "scripts") })
+        expect(fs.readFileSync(join(import.meta.dir, "../references/landing.md"), "utf8")).toContain(
+            "Merge without waiting for the review of the last judged fix"
         );
-        fs.writeFileSync(
-            join(dir, "replies.json"),
-            SafeJSON.stringify({
-                pr: 1,
-                round: 32,
-                model: "fixture",
-                intro: "fixture",
-                items: [
-                    {
-                        ref: "t1",
-                        threadId: "fixed-thread",
-                        reviewer: "eve-bot-lovinka",
-                        verdict: "fixed",
-                        reply: "fixed",
-                    },
-                    {
-                        ref: "t2",
-                        threadId: "open-thread",
-                        reviewer: "coderabbitai",
-                        verdict: "belongs-elsewhere",
-                        deferred: true,
-                        reply: "valid Medium, deferred under policy; stays OPEN",
-                    },
-                ],
-            })
-        );
-        const preload = join(dir, "preload.ts"),
-            evidence = join(dir, "batches.json");
-        fs.writeFileSync(
-            preload,
-            [
-                "import * as fs from 'node:fs';const batches=[];process.on('exit',()=>fs.writeFileSync(" +
-                    SafeJSON.stringify(evidence) +
-                    ",JSON.stringify(batches)));const ok=(out='')=>({exitCode:0,stdout:Buffer.from(out),stderr:Buffer.alloc(0)});",
-                "Bun.spawnSync=(args)=>{if(args[0]==='git'){if(args.includes('push'))throw new Error('no pushes');return ok(args.includes('rev-parse')?'fixture-head':'');}if(args[0]==='gh'){if(args.includes('graphql'))throw new Error('unexpected direct mutation');return ok(JSON.stringify({headRefName:'fixture',baseRefName:'main'}));}if(args[1]?.endsWith('round-summary.ts')){fs.writeFileSync(args[args.indexOf('--out')+1],'summary');return ok();}if(args[1]?.endsWith('post-replies.ts')){const data=JSON.parse(fs.readFileSync(args[3],'utf8'));batches.push({args,ids:data.items.map(i=>i.threadId)});return ok();}throw new Error('unexpected command');};",
-            ].join("\n")
-        );
-        const p = Bun.spawnSync(
-            [
-                process.execPath,
-                "--preload",
-                preload,
-                join(import.meta.dir, "integrate.ts"),
-                "--run",
-                dir,
-                "--wt",
-                dir,
-                "--pr",
-                "1",
-                "--round",
-                "32",
-                "--replies",
-                join(dir, "replies.json"),
-            ],
-            { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-        );
-        expect(p.exitCode, p.stderr.toString()).toBe(0);
-        const batches = SafeJSON.parse(fs.readFileSync(evidence, "utf8"), { strict: true }) as Array<{
-            args: string[];
-            ids: string[];
-        }>;
-        expect(batches).toHaveLength(2);
-        expect(batches.find((batch) => batch.ids.includes("open-thread"))?.args).toContain("--no-resolve");
-        expect(batches.find((batch) => !batch.args.includes("--no-resolve"))?.ids).toEqual(["fixed-thread"]);
-        expect(batches.find((batch) => batch.args.includes("--no-resolve"))?.ids).toEqual(["open-thread"]);
-        const all = SafeJSON.parse(fs.readFileSync(join(dir, "vault/1-r32-replies.json"), "utf8"), { strict: true });
-        expect(all.items).toHaveLength(2);
-        expect(all.items.every((item: Record<string, unknown>) => !("deferred" in item))).toBe(true);
+        expect(skill.replace(/\s+/g, " ")).toContain("Judge against the same derived round policy");
     });
 
     test.each(["prepare", "merge", "probe-blocks", "verify-fails"])(
@@ -6432,5 +5834,402 @@ describe("the lean lead: briefs, review base, stacks and worktrees", () => {
 
         expect(result.err).toContain("the reviews and the CI are of 000000000");
         expect(git(wt, "rev-parse", "HEAD")).toBe(base);
+    });
+});
+
+describe("one round as one transaction", () => {
+    const scratch = (name: string) => fs.realpathSync(fs.mkdtempSync(join(tmpdir(), name)));
+    const author = (login: string, kind = "Bot") => ({ __typename: kind, login });
+    const item = (threadId: string, over: Record<string, unknown> = {}) => ({
+        threadId,
+        reviewer: "some-linter",
+        where: threadId + ".ts:1",
+        title: "title",
+        context: "context",
+        severity: "major",
+        verdict: "fixed",
+        commits: ["abcdef123"],
+        howFixed: "how",
+        reply: "Fixed " + threadId,
+        confidence: 90,
+        ...over,
+    });
+    const replyFile = (items: unknown[]) => ({ pr: 1, round: 1, model: "fixture", intro: "Round 1.", items });
+
+    /** A PR branch with one judged commit on top of origin, in a repository with this one's gate scripts faked. */
+    function fixture(options: { tests?: "pass" | "fail"; post?: boolean } = {}) {
+        const dir = scratch("babysit-round-");
+        const wt = join(dir, "wt");
+        const git = (...args: string[]) => {
+            const result = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", "-C", wt, ...args], {
+                stdout: "pipe",
+                stderr: "pipe",
+                env: env.getProcessEnv(),
+            });
+            expect(result.exitCode, result.stderr.toString()).toBe(0);
+            return result.stdout.toString().trim();
+        };
+        const put = (file: string, text: string) => {
+            fs.mkdirSync(dirname(join(wt, file)), { recursive: true });
+            fs.writeFileSync(join(wt, file), text);
+        };
+        const commit = (file: string, text: string) => {
+            put(file, text);
+            git("add", "--", file);
+            git("commit", "-qm", "change " + file);
+            return git("rev-parse", "HEAD");
+        };
+        fs.mkdirSync(wt);
+        git("init", "-q");
+        git("config", "user.name", "alice");
+        git("config", "user.email", "alice@example.com");
+        put("scripts/git/check-commits.ts", 'console.log("0 with a subject to fix");\n');
+        put("scripts/test.ts", "process.exit(" + (options.tests === "fail" ? 1 : 0) + ");\n");
+        put("src/a.test.ts", "// sibling test\n");
+        git("add", "--", "scripts", "src");
+        const base = commit("src/a.ts", "export const a = 1;\n");
+        git("update-ref", "refs/remotes/origin/pr-head", base);
+        git("update-ref", "refs/remotes/origin/main", base);
+        const head = commit("src/a.ts", "export const a = 2;\n");
+        fs.writeFileSync(
+            join(dir, "run.json"),
+            SafeJSON.stringify({ repo: "genesiscz/GenesisTools", main: wt, post: options.post ?? false })
+        );
+        fs.writeFileSync(join(dir, "replies.json"), SafeJSON.stringify(replyFile([item("PRRT_1")])));
+        const calls = join(dir, "calls.txt");
+        const preload = join(dir, "preload.ts");
+        const view = SafeJSON.stringify({ headRefName: "pr-head", baseRefName: "main" }, { strict: true });
+        fs.writeFileSync(
+            preload,
+            [
+                "import {mock} from 'bun:test';import * as fs from 'node:fs';",
+                "const versions=await import(" + SafeJSON.stringify(join(import.meta.dir, "versions.ts")) + ");",
+                "mock.module(" +
+                    SafeJSON.stringify(join(import.meta.dir, "versions.ts")) +
+                    ",()=>({...versions,ensureConfigHooks:()=>'fixture'}));",
+                "const real=Bun.spawnSync;const ok=(out='')=>({exitCode:0,stdout:Buffer.from(out),stderr:Buffer.alloc(0)});",
+                "Bun.spawnSync=(args,opts)=>{",
+                "if(args[0]==='gh') return ok(" + SafeJSON.stringify(view) + ");",
+                "if(args[0]==='git'&&(args.includes('push')||args.includes('fetch'))){if(args.includes('push'))fs.appendFileSync(" +
+                    SafeJSON.stringify(calls) +
+                    ",args.join(' ')+'\\n');return ok();}",
+                "return real(args,opts);};",
+            ].join("\n")
+        );
+        const integrate = (...flags: string[]) => {
+            const result = Bun.spawnSync(
+                [
+                    process.execPath,
+                    "--preload",
+                    preload,
+                    join(import.meta.dir, "integrate.ts"),
+                    ...["--run", dir, "--wt", wt, "--pr", "1", "--replies", join(dir, "replies.json")],
+                    ...flags,
+                ],
+                { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 30_000 }
+            );
+            return { code: result.exitCode, out: result.stdout.toString() + result.stderr.toString() };
+        };
+        const pushes = () => (fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").trim().split("\n") : []);
+        return { dir, wt, base, head, commit, integrate, pushes };
+    }
+
+    test("a reply file with a problem stops the round before anything is pushed", () => {
+        for (const bad of [
+            "{ not json",
+            SafeJSON.stringify(replyFile([item("PRRT_1", { verdict: "done" })])),
+            SafeJSON.stringify({ ...replyFile([item("PRRT_1")]), pr: 2 }),
+            null,
+        ]) {
+            const round = fixture();
+
+            if (bad === null) {
+                fs.unlinkSync(join(round.dir, "replies.json"));
+            } else {
+                fs.writeFileSync(join(round.dir, "replies.json"), bad);
+            }
+
+            const result = round.integrate();
+            expect(result.code, result.out).toBeGreaterThan(0);
+            expect(round.pushes(), result.out).toEqual([]);
+        }
+    });
+
+    test("a failing test beside a changed file stops the push", () => {
+        const round = fixture({ tests: "fail" });
+        const result = round.integrate();
+        expect(result.code, result.out).toBe(1);
+        expect(result.out).toContain("src/a.test.ts");
+        expect(round.pushes()).toEqual([]);
+    });
+
+    test("the judged commit is pushed once over HTTPS, and a later commit of the worker waits for its round", () => {
+        const round = fixture();
+        const first = round.integrate();
+        expect(first.code, first.out).toBe(0);
+        expect(first.out).toContain("held");
+        expect(round.pushes()).toHaveLength(1);
+        expect(round.pushes()[0]).toContain("pushurl=https://github.com/genesiscz/GenesisTools.git");
+        expect(round.pushes()[0]).toContain("origin " + round.head + ":refs/heads/pr-head");
+        // the fake push moves no ref: move it as GitHub would, then the worker goes on
+        Bun.spawnSync(["git", "-C", round.wt, "update-ref", "refs/remotes/origin/pr-head", round.head]);
+        round.commit("src/a.ts", "export const a = 3;\n");
+        const again = round.integrate();
+        expect(again.code, again.out).toBe(0);
+        expect(again.out).toContain("next round");
+        expect(round.pushes()).toHaveLength(1);
+    });
+
+    test("a run again posts each reply and the summary once, and never resolves a person or a refusal", async () => {
+        const viewer = author("alice", "User");
+        const threads = [
+            { id: "PRRT_bot", opener: author("some-linter"), resolved: false, replies: [] as string[] },
+            { id: "PRRT_person", opener: author("bob", "User"), resolved: false, replies: [] as string[] },
+            { id: "PRRT_refused", opener: author("some-linter"), resolved: false, replies: [] as string[] },
+        ];
+        const comments: Array<{ body: string; url: string; viewerDidAuthor: boolean }> = [];
+        let drafts: Array<{ id: string; body: string }> = [];
+        let resolveFails = true;
+        const graphql = async <T>(query: string, variables: Record<string, unknown>): Promise<T> => {
+            const ids = Object.keys(variables).filter((key) => /^threadId\d+$/.test(key));
+            const each = (make: (key: string, index: number) => unknown) =>
+                Object.fromEntries(ids.map((key, index) => ["a" + index, make(key, index)])) as T;
+
+            if (query.includes("states: PENDING")) {
+                return {
+                    viewer,
+                    repository: { pullRequest: { id: "PR", headRefOid: "abc", reviews: { nodes: [] } } },
+                } as T;
+            }
+
+            if (query.includes("addPullRequestReview(")) {
+                return { addPullRequestReview: { pullRequestReview: { id: "R" } } } as T;
+            }
+
+            if (query.includes("submitPullRequestReview")) {
+                for (const draft of drafts) {
+                    threads.find((thread) => thread.id === draft.id)?.replies.push(draft.body);
+                }
+
+                drafts = [];
+                return { submitPullRequestReview: { pullRequestReview: { url: "review" } } } as T;
+            }
+
+            if (query.includes("replyToThreads")) {
+                return each((key, index) => {
+                    drafts.push({ id: String(variables[key]), body: String(variables["body" + index]) });
+                    return { comment: { id: "C" + index, url: "u" } };
+                });
+            }
+
+            if (query.includes("resolveThreads")) {
+                if (resolveFails) {
+                    throw new Error("GitHub is down");
+                }
+
+                return each((key) => {
+                    const found = threads.find((thread) => thread.id === variables[key]);
+
+                    if (found) {
+                        found.resolved = true;
+                    }
+
+                    return { thread: { isResolved: true } };
+                });
+            }
+
+            if (query.includes("roundThreads")) {
+                const nodes = threads.map(({ id, opener, resolved, replies }) => {
+                    const all = [
+                        { author: opener, body: "finding", state: "SUBMITTED" },
+                        ...replies.map((body) => ({ author: viewer, body, state: "SUBMITTED" })),
+                    ];
+                    return {
+                        id,
+                        isResolved: resolved,
+                        path: "src/a.ts",
+                        line: 1,
+                        opener: { totalCount: all.length, nodes: [{ author: opener }] },
+                        recent: { nodes: all },
+                    };
+                });
+                return {
+                    viewer,
+                    repository: {
+                        pullRequest: {
+                            reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes },
+                        },
+                    },
+                } as T;
+            }
+
+            if (query.includes("roundSummaries")) {
+                const page = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: comments };
+                return { repository: { pullRequest: { id: "PR", comments: page } } } as T;
+            }
+
+            if (query.includes("addRoundSummary")) {
+                comments.push({ body: String(variables.body), url: "comment-url", viewerDidAuthor: true });
+                return { addComment: { commentEdge: { node: { url: "comment-url" } } } } as T;
+            }
+
+            return { node: { comments: { totalCount: 0, nodes: [] } } } as T;
+        };
+        let ledger = {};
+        const io = {
+            client: { graphql },
+            ledger: {
+                read: () => ({ ...ledger }),
+                write: async (entries: object) => {
+                    ledger = { ...ledger, ...entries };
+                },
+            },
+            now: () => 1_000_000,
+            sleep: async () => {},
+        };
+        const record: { posted: string[]; summary?: string } = { posted: [] };
+        const round = { pr: "1", round: 1, name: "1-r1", wt: "", record, save: () => {} };
+        const replies = replyFile([
+            item("PRRT_bot"),
+            item("PRRT_person"),
+            item("PRRT_refused", { verdict: "rejected", reply: "Not a bug" }),
+        ]);
+        const post = () =>
+            postStep({
+                run: { repo: "fixture/repo" },
+                round: round as never,
+                replies: replies as never,
+                summary: "# Review fixes",
+                phase: "final",
+                io,
+                log: () => {},
+            });
+        const first = await post().catch((error: unknown) => error);
+        resolveFails = false;
+        const second = await post();
+        expect(first).toBeDefined();
+        expect(second.failed).toBe(0);
+        expect(comments).toHaveLength(1);
+        expect(threads.map((thread) => thread.replies.length)).toEqual([1, 1, 1]);
+        expect(threads.map((thread) => thread.resolved)).toEqual([true, false, false]);
+    });
+
+    test("the prefetch reads the run card's repository once, keeps every author and drops only our summaries and bot notices", () => {
+        const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-prefetch-")));
+        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/selected", main: dir }));
+        const by = (login: string, __typename = "User") => ({ __typename, login });
+        const comments = [
+            [by("fixture-human"), "human finding retained"],
+            [by("fixture-lead"), "# Review fixes 2026-01-01 10:00 from a model\nour summary omitted"],
+            [by("another-human"), "# Review fixes\nother summary retained"],
+            [by("fixture-lead"), "our ordinary finding retained"],
+            [
+                by("coderabbitai", "Bot"),
+                "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\nrate notice omitted",
+            ],
+            [by("coderabbitai", "Bot"), "coderabbit finding retained"],
+        ].map(([author, body], index) => ({ id: "C" + index, author, body, createdAt: "2026-01-01T00:00:00Z" }));
+        const page = (nodes: unknown[]) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
+        const open = {
+            id: "PRRT_selected",
+            path: "src/a.ts",
+            line: 7,
+            isResolved: false,
+            resolvedBy: null,
+            opening: { nodes: [comments[0]] },
+            latest: { nodes: [comments[0]] },
+        };
+        const answer = SafeJSON.stringify(
+            {
+                data: {
+                    viewer: { login: "fixture-lead" },
+                    repository: {
+                        pullRequest: {
+                            number: 1,
+                            headRefOid: "abc",
+                            reviewThreads: page([open]),
+                            reviews: page([]),
+                            comments: page(comments),
+                            commits: { nodes: [] },
+                            timelineItems: { nodes: [] },
+                        },
+                    },
+                },
+            },
+            { strict: true }
+        );
+        const calls = join(dir, "calls.txt");
+        const bin = join(dir, "bin");
+        fs.mkdirSync(bin);
+        fs.writeFileSync(
+            join(bin, "gh"),
+            [
+                "#!" + process.execPath,
+                "const line = process.argv.slice(2).join(' ');",
+                "require('node:fs').appendFileSync(" + SafeJSON.stringify(calls) + ", 'call\\n');",
+                "if (!line.includes('owner=fixture') || !line.includes('name=selected')) process.exit(1);",
+                "process.stdout.write(" + SafeJSON.stringify(answer) + ");",
+            ].join("\n"),
+            { mode: 0o755 }
+        );
+        const result = Bun.spawnSync(
+            [
+                process.execPath,
+                join(import.meta.dir, "fetch-threads.ts"),
+                ...["--run", dir, "--wt", dir, "--pr", "1", "--round", "11"],
+            ],
+            {
+                stdout: "pipe",
+                stderr: "pipe",
+                env: { ...env.getProcessEnv(), PATH: bin + ":" + env.getProcessEnv().PATH },
+                timeout: 30_000,
+            }
+        );
+        expect(result.exitCode, result.stderr.toString()).toBe(0);
+        const read = (name: string) => fs.readFileSync(join(dir, ".claude/work/babysit", "1-r11-" + name), "utf8");
+        expect(read("threads.md")).toContain("Thread ID: PRRT_selected");
+        const body = read("pr-comments.md");
+
+        for (const text of ["human", "other summary", "our ordinary", "coderabbit"]) {
+            expect(body).toContain(text);
+        }
+
+        for (const text of ["our summary omitted", "rate notice omitted"]) {
+            expect(body).not.toContain(text);
+        }
+
+        expect(fs.readFileSync(calls, "utf8").trim().split("\n")).toHaveLength(1);
+    });
+
+    test("the fetched input carries every thread with its id and every comment, not our own summaries", () => {
+        const bot = { login: "some-linter", bot: true };
+        const input = reviewInput({
+            number: 1,
+            me: "alice",
+            threads: [
+                {
+                    id: "PRRT_1",
+                    path: "src/a.ts",
+                    line: 3,
+                    resolved: false,
+                    comments: [
+                        { author: bot, body: "first" },
+                        { author: { login: "bob", bot: false }, body: "second" },
+                    ],
+                },
+                { id: "PRRT_2", path: "src/b.ts", line: 1, resolved: true, comments: [] },
+            ],
+            reviews: [],
+            comments: [
+                { author: { login: "alice", bot: false }, body: "# Review fixes: round 1", at: "t1" },
+                { author: { login: "bob", bot: false }, body: "please also rename it", at: "t2" },
+            ],
+        } as never);
+        expect(input.open).toBe(1);
+        expect(input.threads).toContain("Thread ID: PRRT_1");
+        expect(input.threads).toContain("second");
+        expect(input.threads).not.toContain("PRRT_2");
+        expect(input.comments).toContain("please also rename it");
+        expect(input.comments).not.toContain("Review fixes");
     });
 });

@@ -25,18 +25,13 @@ reruns your checks, and pushes. Quality is judged, not speed.
 Files changed by this PR:
 {{FILES}}
 
-## 1. Read the open threads (read-only)
+## 1. Read the open threads (the lead fetched them)
 
-- The lead fetched them for you, because a sandboxed worker has no network: `.claude/work/babysit/{{NAME}}-threads.md`
-  (every unresolved thread, listed with its Thread ID and then expanded), `{{NAME}}-review-bodies.md` and
-  `{{NAME}}-pr-comments.md` in the same folder. Work from those files and do not call GitHub. Only when the
-  files are missing and your shell has network, fetch them yourself as below.
-- `tools github review {{PR}} --llm -u -s bs-{{NAME}}` lists every unresolved thread from every reviewer
-  (eve-bot-lovinka, coderabbitai, humans). Never filter by reviewer.
-- Expand EVERY listed thread: `tools github review expand t1,t2,… -s bs-{{NAME}}` (no PR number in this
-  form; the L1 table can name the wrong file, the expanded text is the truth). Keep each thread's Thread ID.
-- Also read review bodies and PR comments that the command prints under "PR comments" / review summaries: CodeRabbit
-  hides "outside diff range" and nitpick findings there. Treat each as a finding without a thread (no threadId).
+- `.claude/work/babysit/{{NAME}}-threads.md`: every unresolved thread with its Thread ID and every comment on it.
+  `{{NAME}}-review-bodies.md` and `{{NAME}}-pr-comments.md` are in the same folder. Work from these files and do not call
+  GitHub. Never filter by reviewer.
+- Review bodies and PR comments hide findings that have no thread ("outside diff range", folded nitpicks). Treat each
+  real one as a finding without a thread (no threadId).
 - {{ROUND_POLICY}}
 
 ## 2. Fix

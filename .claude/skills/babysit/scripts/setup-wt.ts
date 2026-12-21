@@ -5,7 +5,7 @@
  * install stamp written (else `scripts/test.ts` runs a full `bun install`); native files linked to the main checkout's
  * already-assessed copies (link-native.ts); nested app node_modules linked to the main checkout's.
  *
- *   bun setup-wt.ts --run <dir> --pr 499 [--branch <head branch>]
+ *   bun setup-wt.ts --run <dir> --pr 499 [--part a] [--branch <head branch>]
  *
  * An existing worktree moves to the fetched PR head only when clean and its HEAD is reachable from that head, or
  * every commit it holds is in that head by patch (a restack).
@@ -35,7 +35,8 @@ const branch =
             { strict: true }
         ) as { headRefName: string }
     ).headRefName;
-const wt = worktreeFor(run, pr);
+const part = flag("--part") ?? "";
+const wt = worktreeFor(run, `${pr}${part}`);
 const logs = join(run.dir, "logs");
 mkdirSync(logs, { recursive: true });
 const log: string[] = [];
@@ -140,4 +141,6 @@ for (const nested of manifests.stdout.split("\0").filter(Boolean).map(dirname)) 
 
 writeFileSync(join(logs, `setup-${pr}.log`), log.join("\n"));
 const head = launch(["git", "rev-parse", "--short", "HEAD"], { cwd: wt, timeoutMs: QUICK_DEADLINE_MS }).stdout.trim();
-console.log(`ready bs-${pr} at ${head} (${branch}); native files linked ${native.linked}, differ ${native.differ}`);
+console.log(
+    `ready bs-${pr}${part} at ${head} (${branch}); native files linked ${native.linked}, differ ${native.differ}`
+);
