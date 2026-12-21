@@ -160,6 +160,7 @@ describe("pre-push hook reads the pushed commit", () => {
         mkdirSync(join(root, "scripts/ci"), { recursive: true });
         mkdirSync(join(root, "scripts/git"), { recursive: true });
         symlinkSync(join(ROOT, "scripts/ci/pushed-tip.ts"), join(root, "scripts/ci/pushed-tip.ts"));
+        symlinkSync(join(ROOT, "scripts/ci/push-receipt.ts"), join(root, "scripts/ci/push-receipt.ts"));
         put(
             "package.json",
             '{ "private": true, "scripts": { "lint:dashboard": "true", "typecheck": "bun scripts/ci/typecheck.ts" } }\n'
@@ -252,5 +253,40 @@ describe("pre-push hook reads the pushed commit", () => {
         // The hook never moved the checkout: same HEAD, and only the untracked file differs.
         expect(git("rev-parse", "HEAD")).toBe(typesFixed);
         expect(git("status", "--porcelain")).toBe("?? scratch.ts");
+    }, 60_000);
+
+    test("a retry of a passed push runs only the probe, and any change to what decides the result runs every stage", () => {
+        const { root, git, put, base } = hookRepo();
+        const markers = join(realpathSync(mkdtempSync(join(tmpdir(), "push-markers-"))), "markers.txt");
+        writeFileSync(markers, "host\tacme\\.example\n");
+        const again = (sha: string, rangeBase = base) =>
+            push(root, sha, rangeBase, { PLACEHOLDER_MARKERS_FILE: markers });
+        const reused = "already passed every stage";
+
+        put("src/app.txt", "BROKEN\n");
+        const broken = commitAll(git, "breaks a guard");
+        expect(again(broken).code).toBe(1);
+        // A failed run writes none: the retry runs the guards again and fails again.
+        expect(again(broken).output).toContain("✖ logging-guard failed");
+
+        put("src/app.txt", "ok\n");
+        const good = commitAll(git, "fixes it");
+        const first = again(good);
+        expect(first.output).not.toContain(reused);
+        expect(first.code).toBe(0);
+
+        const retry = again(good);
+        expect(retry.output).toContain(reused);
+        expect(retry.output).toContain("▶ placeholder-check");
+        expect(retry.output).not.toContain("▶ bun run typecheck");
+        expect(retry.code).toBe(0);
+
+        // Another range base, another needle list and another checking script are other pushes.
+        expect(again(good, broken).output).not.toContain(reused);
+        writeFileSync(markers, "host\tother\\.example\n");
+        expect(again(good).output).not.toContain(reused);
+        expect(again(good).output).toContain(reused);
+        put("scripts/ci/logging-guard.sh", "exit 0\n");
+        expect(again(good).output).not.toContain(reused);
     }, 60_000);
 });
