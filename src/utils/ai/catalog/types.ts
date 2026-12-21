@@ -13,7 +13,7 @@ import type { Capability } from "../providers/capabilities";
 export type CatalogSource = "static" | "live" | "litellm" | "openrouter";
 
 /** Anthropic-only grouping the `claude --model` launcher renders by. */
-export type ModelFamily = "opus" | "sonnet" | "haiku" | "fable";
+export type ModelFamily = "opus" | "sonnet" | "haiku" | "fable" | "mythos";
 
 /**
  * USD per 1M tokens.

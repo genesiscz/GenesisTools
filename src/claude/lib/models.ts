@@ -20,7 +20,7 @@ export interface ClaudeModel {
     aliases?: string[];
 }
 
-const FAMILY_ORDER: ClaudeModelFamily[] = ["fable", "opus", "sonnet", "haiku"];
+const FAMILY_ORDER: ClaudeModelFamily[] = ["fable", "opus", "sonnet", "haiku", "mythos"];
 
 export const CLAUDE_MODELS: ClaudeModel[] = FAMILY_ORDER.flatMap((family) =>
     byProvider("anthropic")
@@ -117,7 +117,7 @@ export function resolveModelSpec(spec: string): ModelResolution {
     return { kind: "none" };
 }
 
-const FAMILY_IN_ID = /^claude-(fable|opus|sonnet|haiku)-/;
+const FAMILY_IN_ID = /^claude-(fable|opus|sonnet|haiku|mythos)-/;
 
 /** Family of a resolved model id (used to pick the binding weekly bucket). */
 export function modelFamilyOf(modelId: string): ClaudeModelFamily | undefined {

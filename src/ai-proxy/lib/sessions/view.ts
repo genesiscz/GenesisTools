@@ -50,7 +50,7 @@ export function agentOfModel(model: string): ProxyAgent {
         return "codex";
     }
 
-    return id.includes("claude") || ["opus", "sonnet", "haiku", "fable"].some((alias) => id.includes(alias))
+    return id.includes("claude") || ["opus", "sonnet", "haiku", "fable", "mythos"].some((alias) => id.includes(alias))
         ? "claude"
         : "other";
 }

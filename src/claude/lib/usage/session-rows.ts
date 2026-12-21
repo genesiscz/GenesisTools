@@ -140,6 +140,10 @@ function simplifyModel(model: string): string {
         return "fable";
     }
 
+    if (model.includes("mythos")) {
+        return "mythos";
+    }
+
     if (model.includes("opus")) {
         return "opus";
     }
