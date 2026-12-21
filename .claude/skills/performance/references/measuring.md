@@ -5,8 +5,8 @@ Contents: 1. what to measure · 2. the harness · 3. a benchmark pair · 4. A/B 
 
 ## 1. What to measure
 
-- **CPU time** of the process: `process.cpuUsage()` deltas inside a child, or `proc.resourceUsage().cpuTime`
-  (user + system, µs) of a spawned child. CPU barely moves with the load average; wall time moves a lot.
+- **CPU time** of the process: `process.cpuUsage()` deltas inside a child, or `Number(proc.resourceUsage().cpuTime.total)`
+  (user + system, µs) of a spawned child. The raw value is a BigInt, and arithmetic with a number throws. CPU barely moves with the load average; wall time moves a lot.
 - **Cold and warm** in the same fresh process: the first pass is what a CLI call pays (JIT warm-up, empty
   in-memory caches), the second what a resident server pays. Report both.
 - **Wall time** as context, especially for things a user waits on.
@@ -17,7 +17,7 @@ Contents: 1. what to measure · 2. the harness · 3. a benchmark pair · 4. A/B 
 
 ## Memory
 
-- Measure current physical footprint with `physFootprintBytes()` in `src/utils/process/footprint.ts`. Peak `maxRSS` reported 1.3 to 1.7 GB when footprint was 550 to 650 MB (44904bfbd3). Log footprint, RSS, peak and heap separately every 10 minutes, and check that footprint falls after a cache drop while the peak remains.
+- Measure current physical footprint with `physFootprintBytes()` in `src/utils/process/footprint.ts`. Peak `maxRSS` reported 1.3 to 1.7 GB when footprint was 550 to 650 MB (950d78c91a). Log footprint, RSS, peak and heap separately every 10 minutes, and check that footprint falls after a cache drop while the peak remains.
 
 ## 2. The harness
 
@@ -26,7 +26,8 @@ Contents: 1. what to measure · 2. the harness · 3. a benchmark pair · 4. A/B 
   `monitorLoopStalls`.
 - `scripts/benchmarks/fs/shared.ts`: `parseBenchArgs` (`--baseline`, `--compare`, `--runs`, `--warmup`),
   `finishBench`, `median`, `summarize`.
-- Baselines live in `scripts/benchmarks/baselines/<name>.json` and are committed.
+- Baselines live in `scripts/benchmarks/baselines/<name>.json` and are committed. A bench with `--record-run "<the change>"`
+  appends its run to the baseline's history (`widget/`, `agent-sessions/prefix-mark.ts`; `baselines/README.md`).
 - `docs/benchmarks-cpu.md` describes the CPU harness; `docs/benchmarks-du.md` has its own rules for `tools du`.
 
 ## 3. A benchmark pair (the pattern used everywhere on 2026-10-12)
@@ -90,7 +91,7 @@ the bare `ai usage sessions --json --fresh` (all 2,404 transcripts) was not, and
 
 State: the metric (CPU ms), the statistic (median of N), the order, the load average, the input size, the check,
 both values, and the commit. Example: "cold row build 1,180 → 423 ms of CPU, median of 9 fresh processes per arm,
-BAABBA blocks of 4, load 37, 630 rows in both arms, 747458e06 → 2082e48f9." Then the cause in one sentence.
+BAABBA blocks of 4, load 37, 630 rows in both arms, <sha before> → <sha after>." Then the cause in one sentence.
 - A change that lets some runs skip the work moves the median and not the tail: report p50 with p90 and max, and
   say what a run does when it skips (2026-10-29: a bucketed layout "halved" a drag's p50 while p90 stood still and
   the UI jumped).
@@ -113,6 +114,6 @@ BAABBA blocks of 4, load 37, 630 rows in both arms, 747458e06 → 2082e48f9." Th
 The call-site benchmark (`scripts/benchmarks/process/call-sites-bench.ts`) first measured ten sites unfairly. Their
 "before" was a stand-in that ran the spawn alone, while the "after" called the real function, which also imported
 the site's module (about 20 ms, the same before and after). The fix: the cold run starts with the site's module
-already loaded, and the baseline was recorded again at the old commit with that child (a6e2c3a7b). The total "before"
+already loaded, and the baseline was recorded again at the old commit with that child. The total "before"
 fell from 4,693 to 3,446 ms of CPU, so the first comparison had charged the migration for module loads. When one
 arm is a stand-in, give it every import the real arm pays, or preload them in both.

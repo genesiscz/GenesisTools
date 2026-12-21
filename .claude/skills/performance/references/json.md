@@ -11,7 +11,7 @@ CPU ms, cold / warm, medians of 5 fresh processes, load 21 to 32, 2026-10-12.
 
 - `JSON.parse` on ready strings: 112 / 110.
 - Decode bytes to strings, then `JSON.parse` (what a file reader really does): 148 / 144.
-- `SafeJSON.parse` with no options (native first since fd9561cb3): 115 / 111.
+- `SafeJSON.parse` with no options (native first since 510c83d301): 115 / 111.
 - comment-json alone (the old `SafeJSON.parse` default): 1,261 / 1,026. About 10 times `JSON.parse`.
 - `Bun.JSONL.parse` on the joined text: 110 / 109. It uses JSC's parser; Bun 1.4 only.
 - simdjson through `bun:ffi`, full parse, NO JS objects built: 35 / 33.
@@ -65,7 +65,7 @@ usage (`src/claude/lib/usage/session-rows.ts`, `parseTailLines`) is such a reade
   (claude-mem, claudish). Risk: it depends on the serializer's exact byte form (no spaces). Locally 13,766
   transcripts use the compact form and 1 uses a spaced form, so a prefilter must fall back to a full parse, never
   skip silently. Measure it before trusting it.
-- A retained slice can keep a whole decoded chunk alive. Scan line ends and markers in bytes, then decode only kept lines. Peak RSS on a 329 MB session fell from 630 MB to 450 MB (44904bfbd3). Share the filter with the full parser and test identical output with Unicode and partial lines.
+- A retained slice can keep a whole decoded chunk alive. Scan line ends and markers in bytes, then decode only kept lines. Peak RSS on a 329 MB session fell from 630 MB to 450 MB (950d78c91a). Share the filter with the full parser and test identical output with Unicode and partial lines.
 - **A reviver does not filter cheaply**: Node issue 60247 reports a 10 to 50% slowdown with a reviver.
 
 ## 6. Other findings from the research
@@ -73,7 +73,7 @@ usage (`src/claude/lib/usage/session-rows.ts`, `parseTailLines`) is such a reade
 - **`bun:jsc` `serialize()` / `deserialize()`** restored the same objects 1.1 to 2.6 times faster than `JSON.parse`
   (15 to 27 ms against 39 ms on one sample). Bun to Bun only, versioned, files 1.0 to 1.4 times the JSON size. A
   candidate for caches GenesisTools writes and reads itself. Measured on our three cache files (2026-10-12):
-  1.17 to 1.5 times faster to read, under 0.3 ms saved per read; below the 2x bar Martin set, so they stay JSON.
+  1.17 to 1.5 times faster to read, under 0.3 ms saved per read; below the 2x that a format change must give, so they stay JSON.
 - **Parallel parsing in Workers** cut the wall time of 2,441 uncached transcript tails from 846 to 260 ms (8 workers)
   but cost 1.9 to 2.9 times more CPU. CPU is the metric here; cache the parse instead.
 - **`Bun.JSONL.parse(bytes)`** converts the whole buffer to a string when one byte is not ASCII: about 2 times slower

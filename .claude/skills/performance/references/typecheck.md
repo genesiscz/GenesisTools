@@ -13,7 +13,7 @@ It checks in a separate `node` process (V8, the heap `tsc` and reviewers use) wi
   `--heap 3072` passes or fails as out of memory, like a 3 GiB reviewer.
 - `tools ts program files --top 30` (`--by instantiations|types|symbols|ms`, `--folders`): what each file's check
   created. The first file that touches a library type pays for it: read a ranking, not ownership.
-- `tools ts program own <file>`: one file's own work (everything else checked first). THE before and after
+- `tools ts program own <file>`: one file's own work (its imports are checked first). THE before and after
   instrument for an edit.
 - `tools ts program closure` (`--why <package>`): what a tsconfig of one folder would hold; declaration packages by
   size with their direct importers; packages present from more than one installed copy (from an audit of a large

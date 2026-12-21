@@ -22,7 +22,7 @@ answer is not "none", the cache is wrong, however rare the case.
 
 ## 3. `FileIdentityCache` (`src/utils/fs/identity-cache.ts`)
 
-- Folder identity can cache names alone, not file contents or metadata. For the settled-folder guard and tests, see `filesystem.md` (b8bb24683e).
+- Folder identity can cache names alone, not file contents or metadata. For the settled-folder guard and tests, see `filesystem.md` (84020755ac).
 
 ```ts
 const cache = new FileIdentityCache<Header>({
@@ -64,18 +64,27 @@ Before, those fields were as old as the cached rows, up to 90 s.
 
 - `~/.genesis-tools/ai/usage-sessions.json` holds one query and its rows; it is served for 90 s
   (`SESSION_ROWS_MAX_AGE_MS`), and the daemon refreshes it every minute while someone asked within the hour.
+- The one deliberate exception to section 1: the hub server answers from a file up to 10 minutes old
+  (`SESSION_ROWS_SERVE_STALE_MS`) while one rebuild on a worker refreshes it (6354386436). A late daemon had made the
+  hub's minute refresh wait 13 to 86 s for a rebuild inside the request. Do not copy it to another cache without the
+  owner's yes.
 - The daemon tick (`src/ai/commands/usage/poll-daemon.ts`) does two jobs: account usage over HTTP (must stay: the
   providers keep no history of the % windows) and, as a passenger, the session rows rebuild.
 - The rebuild re-reads everything every tick and re-parses only changed files. It does not skip.
 
 ## 6. The hub server
 
-`tools hub serve` (TypeScript, unix socket `~/.genesis-tools/hub/server/hub.sock`, `src/hub/server/`) answers 13
-doors from warm memory. Every caller works without it. Started by the GenesisTools.app hub window, and by the
-daemon's tick when a health probe finds nothing listening (`ensureHubServer`, at most once per 5 minutes; a busy
+`tools hub serve` (TypeScript, unix socket `~/.genesis-tools/hub/server/hub.sock`, `src/hub/server/`) answers the
+doors of `doors/index.ts` from warm memory. Every caller works without it. Started by the GenesisTools.app hub
+window, and by the daemon's tick when a health probe finds nothing listening (`ensureHubServer`, at most once per 5 minutes; a busy
 server is left alone). It exits after 10 minutes without a connection or when its source changes.
 
-- Above 512 MB, drop rebuildable caches and check again before restarting. Cold restarts repeated four times in two hours, while a cache drop reduced footprint from 276 MB to 176 MB after 15 seconds (44904bfbd3). Test both recovery below the cap and draining when the next check remains above it.
+- Above its cap (`DEFAULT_MAX_MB` in `command.ts`, 1,536 MB), the server drops rebuildable caches and checks again
+  before it restarts: cold restarts repeated four times in two hours, while a cache drop cut the footprint from 276 to
+  176 MB (950d78c91a). Test both recovery below the cap and draining when the next check stays above it.
+- **Work that holds the event loop goes to a worker.** A door whose first ask of a large session blocks is wrapped in
+  `offEventLoop`, and the rows rebuild runs on a resident worker: the longest wait of the other doors fell from 432 to 740
+  ms to 11 to 31 ms. Measure a door with `scripts/benchmarks/hub/big-session.ts` (`stallMs`).
 
 ## 7. Incremental scans of append-only files
 
@@ -83,8 +92,9 @@ A cache that counts what was appended since the last read (the Codex agents' too
 `src/hub/lib/agents/codex-agents.ts`) assumes the file only grows. "The file is at least as large as before" is not
 proof of that: a file replaced by a larger one passes. Keep the inode beside the size and offset, and start over when
 it differs (the old code kept the old file's count for a replaced rollout; fixed with a test that fails on it). An
-in-place rewrite that keeps the inode and grows is still not caught; if that can happen, also keep a few bytes
-before the offset and compare them.
+in-place rewrite that keeps the inode and grows is still not caught; if that can happen, also compare the prefix
+that was read. The transcript scans hash it with xxHash3 over 4 KB blocks: 0.09 ms of CPU per MB, against 0.41 with
+SHA-256 (7b79314715).
 
 ## 7a. Change events must cover every writer (2026-10-25)
 
@@ -93,7 +103,7 @@ A model refreshed by change events is only as fresh as its event source. Genesis
 "Last update" showed a note 5 h old while files changed minutes ago. It now also watches the working tree (`.git`
 excluded, throttled to 3 s). Ask of every event-driven model: "which writer does not produce this event?"
 
-- Reload on the first event after quiet, then merge roots and reload at most once per stated gap. One busy watcher caused 394 reloads and 2,173 git runs in an hour (9d1b56152d). A view may lag by that gap; test continuous writes and the first event after quiet.
+- Reload on the first event after quiet, then merge roots and reload at most once per stated gap. One busy watcher caused 394 reloads and 2,173 git runs in an hour (e5123a600a). A view may lag by that gap; test continuous writes and the first event after quiet.
 
 ## 8. Rejected
 
