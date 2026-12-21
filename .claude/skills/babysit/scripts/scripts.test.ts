@@ -5955,6 +5955,17 @@ describe("one round as one transaction", () => {
         }
     });
 
+    test("a reply file that marks a deferral with the old flag is still accepted", () => {
+        const round = fixture();
+        const old = item("PRRT_1", { verdict: "belongs-elsewhere", deferred: true, reply: "waits for round 4" });
+        fs.writeFileSync(join(round.dir, "replies.json"), SafeJSON.stringify(replyFile([old])));
+        const result = round.integrate();
+        expect(result.code, result.out).toBe(0);
+        const saved = fs.readFileSync(join(round.dir, "vault/1-r1-replies.json"), "utf8");
+        expect(saved).toContain('"verdict": "deferred"');
+        expect(saved).toContain('"reason": "waits for round 4"');
+    });
+
     test("a failing test beside a changed file stops the push", () => {
         const round = fixture({ tests: "fail" });
         const result = round.integrate();
