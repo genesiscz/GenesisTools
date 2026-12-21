@@ -1319,3 +1319,23 @@ describe("the frame index and the OCR worker (two phases)", () => {
         expect(retry.reads).toContain("f2-d1.jpg");
     });
 });
+
+describe("a meeting's recording while the frame pass settles", () => {
+    it("lists a capture once when the index names its WebP and the original is still there", () => {
+        const dir = mkdtempSync(join(tmpdir(), "gt-test-meeting-settling-"));
+        mkdirSync(join(dir, "frames"));
+        writeFileSync(join(dir, "frames", "10-00-01-500-d2.jpg"), "x");
+        writeFileSync(join(dir, "frames", "10-00-01-500-d2.webp"), "x");
+        writeFileSync(
+            join(dir, "frames.jsonl"),
+            `${SafeJSON.stringify({ file: "frames/10-00-01-500-d2.webp", at: "2026-03-02T09:00:01.500Z", displayId: 2, changePercent: 100, reason: "first" })}\n`
+        );
+
+        try {
+            const manifest = writeMeetingRecordingManifest(dir, record);
+            expect(manifest?.frames.map((frame) => frame.file)).toEqual(["frames/10-00-01-500-d2.webp"]);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});

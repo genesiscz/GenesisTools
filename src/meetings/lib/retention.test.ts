@@ -13,16 +13,26 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
+import { ui } from "@genesiscz/utils/cli/ui";
 import { env } from "@genesiscz/utils/env";
+import * as clones from "@genesiscz/utils/fs/clone";
+import * as webp from "@genesiscz/utils/image/webp";
 import { cwebpArgs, type WebpRunner } from "@genesiscz/utils/image/webp";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { out } from "@genesiscz/utils/logger";
+import type { PowerState } from "@genesiscz/utils/macos/power";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
-import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { protectsMeetingSourceAudio } from "@genesiscz/utils/meetings/source-audio-paths";
+import * as pidfile from "@genesiscz/utils/process/pidfile";
+import { backgroundPrefix } from "@genesiscz/utils/process/priority";
 import * as removal from "@genesiscz/utils/rm";
 import { matchPreset } from "@genesiscz/utils/rm/presets";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { Command } from "commander";
+import { registerFramesCommand } from "../commands/frames";
+import * as frameCompress from "./frame-compress";
 import {
     compressFrames,
     compressMeetingFrames,
@@ -313,17 +323,20 @@ function fakeJpeg(fill: string): Buffer {
     return Buffer.concat([header, Buffer.from(fill)]);
 }
 
-/** A WebP container of `size` bytes that says it is `width` x `height` (a VP8X header, then filler). */
+/** A WebP container of `size` bytes that says it is `width` x `height` (a VP8X header, then a VP8 chunk of filler). */
 function fakeWebp(width: number, height: number, size: number): Buffer {
-    const header = Buffer.alloc(30);
+    const total = Math.max(40, size + (size % 2));
+    const header = Buffer.alloc(38);
     header.write("RIFF", 0, "ascii");
-    header.writeUInt32LE(22, 4);
+    header.writeUInt32LE(total - 8, 4);
     header.write("WEBP", 8, "ascii");
     header.write("VP8X", 12, "ascii");
     header.writeUInt32LE(10, 16);
     header.writeUIntLE(width - 1, 24, 3);
     header.writeUIntLE(height - 1, 27, 3);
-    return Buffer.concat([header, Buffer.alloc(Math.max(0, size - 30))]);
+    header.write("VP8 ", 30, "ascii");
+    header.writeUInt32LE(total - 38, 34);
+    return Buffer.concat([header, Buffer.alloc(total - 38)]);
 }
 
 /** A meeting whose frames each have a row in frames.jsonl and recording.json, and an OCR row for the names in `ocr`. */
@@ -577,7 +590,8 @@ describe("frame compression", () => {
             "-",
         ]);
         expect(frameCwebpOptions({ ...defaults, sharpYuv: true }, true)).toMatchObject({ sharpYuv: true, method: 1 });
-        expect(frameCwebpOptions(defaults, true).prefix?.length).toBeGreaterThan(0);
+        // The background wrapper is macOS only, so elsewhere the prefix is empty.
+        expect(frameCwebpOptions(defaults, true).prefix).toEqual(backgroundPrefix());
     });
 
     test("the originals of a batch are gone before the next batch is encoded", async () => {
@@ -649,6 +663,119 @@ describe("frame compression", () => {
         expect(readFileSync(join(folder, "ocr.jsonl"), "utf8")).toContain('{"file":"frames/a-d1.webp"');
     });
 
+    test("a pass that stopped between two row files is finished by the next one", async () => {
+        const store = fresh();
+        const id = "2026-09-01_10-00-half-renamed";
+        const folder = meetingWithFrames(store, id, ["a-d1.jpg"]);
+        writeFileSync(join(folder, "frames", "a-d1.webp"), fakeWebp(64, 48, 500));
+        const index = join(folder, "frames.jsonl");
+        writeFileSync(index, readFileSync(index, "utf8").replace("a-d1.jpg", "a-d1.webp"));
+
+        const result = await compressMeetingFrames({ store, meetingId: id, settings, run, ignoreAge: true });
+
+        expect(result).toMatchObject({ frames: 1, finished: 1, failed: [] });
+        expect(result.skip).toBeUndefined();
+        expect(readFileSync(join(folder, "ocr.jsonl"), "utf8")).toContain('{"file":"frames/a-d1.webp"');
+    });
+
+    test("a volume that cannot clone counts a full copy as its own bytes, never as a shared clone", async () => {
+        const store = fresh();
+        meetingWithFrames(store, "2026-09-01_10-00-original", ["a-d1.jpg"]);
+        meetingWithFrames(store, "2026-09-02_10-00-copy", ["a-d1.jpg"]);
+        meetingWithFrames(
+            store,
+            "2026-09-03_10-00-small-change",
+            ["b-d1.jpg", "c-d1.jpg"],
+            ["b-d1.jpg", "c-d1.jpg"],
+            [
+                ["first", 100],
+                ["change", 1],
+            ]
+        );
+        const original = clones.cloneOrCopy;
+        const spy = spyOn(clones, "cloneOrCopy").mockImplementation((options) =>
+            original({ ...options, mayClone: false })
+        );
+
+        try {
+            const result = await compressFrames({ store, settings: { ...settings, siblingPercent: 5 }, run });
+
+            expect(result.meetings[1]).toMatchObject({ frames: 1, cloned: 0, copied: 1 });
+            expect(result.meetings[2]).toMatchObject({ frames: 2, dropped: 1, bytesAfter: 1600 });
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    test("the OCR claim is released when the frames folder goes away right after it", async () => {
+        const store = fresh();
+        const id = "2026-09-01_10-00-gone";
+        const folder = meetingWithFrames(store, id, ["a-d1.jpg"]);
+        const original = pidfile.claimPidFile;
+        const spy = spyOn(pidfile, "claimPidFile").mockImplementation(async (path, options) => {
+            const claim = await original(path, options);
+            renameSync(join(folder, "frames"), join(folder, "frames-away"));
+            return claim;
+        });
+
+        try {
+            await expect(
+                compressMeetingFrames({ store, meetingId: id, settings, run, ignoreAge: true })
+            ).rejects.toThrow("ENOENT");
+        } finally {
+            spy.mockRestore();
+        }
+
+        expect(existsSync(join(folder, "ocr.pid"))).toBe(false);
+    });
+
+    test("the command refuses --all with --due, fails in JSON too, and says why a named meeting waits", async () => {
+        const counts = { frames: 0, encoded: 0, cloned: 0, copied: 0, finished: 0, dropped: 0, over: 0 };
+        const sizes = { bytesBefore: 0, bytesAfter: 0, rows: 0 };
+        const id = "2026-09-01_10-00-named";
+        const resolve = spyOn(MeetingStore.prototype, "resolve").mockReturnValue({ id } as MeetingRecord);
+        const installed = spyOn(webp, "cwebpInstalled").mockReturnValue(true);
+        const pass = spyOn(frameCompress, "compressFrames");
+        const printed = spyOn(out, "result").mockImplementation(() => {});
+        const info = spyOn(ui, "info").mockImplementation(() => {});
+        const compress = async (...args: string[]) => {
+            process.exitCode = 0;
+            const program = new Command().exitOverride();
+            registerFramesCommand(program);
+            await program.parseAsync(["frames", "compress", ...args], { from: "user" });
+            return process.exitCode;
+        };
+
+        try {
+            pass.mockResolvedValue({ dryRun: false, meetings: [], plans: [] });
+            expect(await compress("--all", "--due")).toBe(1);
+            expect(pass).not.toHaveBeenCalled();
+
+            const failed = [{ file: "a-d1.jpg", error: "cwebp failed" }];
+            pass.mockResolvedValue({
+                dryRun: false,
+                meetings: [{ meetingId: id, ...counts, ...sizes, failed }],
+                plans: [],
+            });
+            expect(await compress(id, "--json")).toBe(1);
+            expect(printed).toHaveBeenCalledTimes(1);
+
+            pass.mockResolvedValue({
+                dryRun: true,
+                meetings: [],
+                plans: [{ meetingId: id, frames: 0, bytes: 0, skip: "no-frames" }],
+            });
+            await compress(id, "--dry-run");
+            expect(info.mock.calls.map((call) => String(call[0])).join("\n")).toContain("waits (no-frames)");
+        } finally {
+            for (const spy of [resolve, installed, pass, printed, info]) {
+                spy.mockRestore();
+            }
+
+            process.exitCode = 0;
+        }
+    });
+
     test("the watcher starts one background pass for a ready meeting, on wall power and with cwebp only", async () => {
         const store = fresh();
         const id = "2026-09-01_10-00-ready";
@@ -660,19 +787,21 @@ describe("frame compression", () => {
         }
 
         let started = 0;
-        const look = (overrides: { installed?: () => boolean; onBattery?: () => Promise<boolean> }) => {
+        const look = (overrides: { installed?: () => boolean; readPower?: () => Promise<PowerState | null> }) => {
             resetDueFrameCheck();
             return startDueFrameCompression(store, {
                 start: () => {
                     started++;
                 },
                 installed: () => true,
-                onBattery: async () => false,
+                readPower: async () => ({ source: "ac", batteryPercent: 90 }),
                 ...overrides,
             });
         };
 
-        expect(await look({ onBattery: async () => true })).toEqual([]);
+        expect(await look({ readPower: async () => ({ source: "battery", batteryPercent: 90 }) })).toEqual([]);
+        // A power read that failed says nothing about wall power, so the pass waits.
+        expect(await look({ readPower: async () => null })).toEqual([]);
         expect(await look({ installed: () => false })).toEqual([]);
         expect(started).toBe(0);
         expect(await look({})).toEqual([id]);

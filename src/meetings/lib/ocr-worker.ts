@@ -33,6 +33,7 @@ import {
     FrameIndexTail,
     failedOcrRowsDue,
     frameIndexPath,
+    frameKey,
     indexRowOf,
     ocrBacklog,
     ocrPath,
@@ -665,7 +666,7 @@ class OcrWorker {
     /** The lines the recorder appended to the index since the last look that no row and no queued frame has. */
     private newEntries(tail: FrameIndexTail, queue: FrameIndexRow[]): FrameIndexRow[] {
         const queued = new Set(queue.map((entry) => entry.file));
-        return tail.readNew().filter((entry) => !this.done.has(entry.file) && !queued.has(entry.file));
+        return tail.readNew().filter((entry) => !this.done.has(frameKey(entry.file)) && !queued.has(entry.file));
     }
 
     /** Appends a frame's row (the first frame of the run gets its text check) and counts it. */
@@ -681,7 +682,7 @@ class OcrWorker {
         }
 
         appendFileSync(this.ocrFile, `${SafeJSON.stringify(row)}\n`, { mode: CAPTURE_FILE_MODE });
-        this.done.add(entry.file);
+        this.done.add(frameKey(entry.file));
         this.result.read += 1;
 
         if (row.failed !== undefined) {
@@ -824,7 +825,7 @@ class OcrWorker {
         for (const { row, file } of readOcrLines(this.ocrFile)) {
             // A frame with a line in ocr.jsonl is done whatever the rest of its line holds: never a second row for it.
             if (file !== undefined) {
-                this.done.add(file);
+                this.done.add(frameKey(file));
             }
 
             if (!row) {
@@ -852,7 +853,7 @@ class OcrWorker {
 
         // Every whole row the readers count is done too. A line a crash cut short is no row: its frame is read again.
         for (const file of ocrRowFiles(this.ocrFile)) {
-            this.done.add(file);
+            this.done.add(frameKey(file));
         }
 
         log.info({ meeting: this.options.meetingId, done: this.done.size }, "OCR resumes after the written rows");

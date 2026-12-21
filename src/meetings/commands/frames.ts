@@ -36,6 +36,10 @@ function resultLine(result: FrameCompressResult): string {
         parts.push(`${result.cloned} shared with a copy`);
     }
 
+    if (result.copied > 0) {
+        parts.push(`${result.copied} copied from an identical frame`);
+    }
+
     if (result.dropped > 0) {
         parts.push(`${result.dropped} took the picture of an earlier frame of a small change`);
     }
@@ -64,6 +68,11 @@ async function compress(refs: string[], opts: CompressOptions): Promise<void> {
         fail(
             `Name the meetings, or pass --due (the meetings that are ready) or --all: ${TOOL} frames compress --due --dry-run`
         );
+        return;
+    }
+
+    if (opts.all && opts.due) {
+        fail("--all takes every meeting whatever its age and --due only the old enough ones: pass one of them.");
         return;
     }
 
@@ -105,6 +114,10 @@ async function compress(refs: string[], opts: CompressOptions): Promise<void> {
             })
         );
 
+        if (result.meetings.some((one) => one.failed.length > 0)) {
+            process.exitCode = 1;
+        }
+
         if (opts.json) {
             out.result(SafeJSON.stringify(result, null, 2));
             return;
@@ -118,7 +131,8 @@ async function compress(refs: string[], opts: CompressOptions): Promise<void> {
         if (result.dryRun) {
             const ready = result.plans.filter((plan) => !plan.skip);
 
-            for (const plan of result.plans.filter((one) => one.frames > 0)) {
+            // A meeting the reader named says why it waits, also with no frames.
+            for (const plan of result.plans.filter((one) => one.frames > 0 || meetings.length > 0)) {
                 ui.info(planLine(plan));
             }
 
@@ -129,7 +143,7 @@ async function compress(refs: string[], opts: CompressOptions): Promise<void> {
         }
 
         const done = result.meetings.filter((one) => !one.skip);
-        const waiting = result.meetings.filter((one) => one.skip && one.skip !== "no-frames");
+        const waiting = result.meetings.filter((one) => one.skip && (one.skip !== "no-frames" || meetings.length > 0));
         ui.ok(
             `${done.reduce((sum, one) => sum + one.frames, 0)} frames of ${done.length} meetings are WebP: ${formatBytes(done.reduce((sum, one) => sum + one.bytesBefore, 0))} to ${formatBytes(done.reduce((sum, one) => sum + one.bytesAfter, 0))}`
         );
@@ -140,7 +154,6 @@ async function compress(refs: string[], opts: CompressOptions): Promise<void> {
 
         if (result.meetings.some((one) => one.failed.length > 0)) {
             ui.warn("Some frames were not encoded and stay as they are; the log names each one.");
-            process.exitCode = 1;
         }
     } catch (err) {
         log.error({ err }, "the frame pass failed");
@@ -154,7 +167,7 @@ export function registerFramesCommand(program: Command): void {
         .command("compress")
         .argument("[meetings...]", "meeting ids, unique prefixes, last, or wisprflow:<id>")
         .description(
-            "Encode the JPEG frames of meetings whose OCR is done as WebP under capture.frameCompression.maxKb, at their own size in pixels, and remove the originals (the watcher does this by itself)"
+            "Encode the JPEG frames of meetings whose OCR is done as WebP aiming at capture.frameCompression.maxKb, at their own size in pixels, and remove the originals (the watcher does this by itself)"
         )
         .option("--due", "every meeting that is ready and whose capture is capture.frameCompression.afterMinutes old")
         .option("--all", "every meeting that is ready, whatever its age")

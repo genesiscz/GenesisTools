@@ -98,8 +98,17 @@ describe("isWebpOfSize", () => {
         webp.writeUIntLE(2879, 24, 3);
         webp.writeUIntLE(1860, 27, 3);
 
-        expect(isWebpOfSize(webp, { width: 2880, height: 1861 })).toBe(true);
-        expect(isWebpOfSize(webp, { width: 2560, height: 1861 })).toBe(false);
+        // A header alone holds no picture: the frame pass would remove the capture it stands for.
+        expect(isWebpOfSize(webp, { width: 2880, height: 1861 })).toBe(false);
+
+        const picture = Buffer.alloc(18);
+        picture.write("VP8 ", 0, "ascii");
+        picture.writeUInt32LE(10, 4);
+        const whole = Buffer.concat([webp, picture]);
+        whole.writeUInt32LE(whole.length - 8, 4);
+
+        expect(isWebpOfSize(whole, { width: 2880, height: 1861 })).toBe(true);
+        expect(isWebpOfSize(whole, { width: 2560, height: 1861 })).toBe(false);
         expect(isWebpOfSize(webp.subarray(0, 24), { width: 2880, height: 1861 })).toBe(false);
         expect(isWebpOfSize(bytes(0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0), { width: 1, height: 1 })).toBe(
             false
