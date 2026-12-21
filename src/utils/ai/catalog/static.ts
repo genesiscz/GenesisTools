@@ -289,6 +289,44 @@ const ANTHROPIC_ENTRIES: CatalogEntry[] = [
         pricing: { inputPer1M: 10, outputPer1M: 50, cachedCreatePer1M: 12.5, cachedReadPer1M: 1 },
         flags: { native1m: true, cli: { label: "Fable 5 (1M native)" } },
     }),
+    // Mythos is served only to approved organisations; any other account gets an API error for these ids. Each version
+    // has the prices of the Fable of the same number (platform.claude.com/docs/en/about-claude/pricing, 2026-12-21).
+    anthropic({
+        id: "claude-mythos-5-2",
+        family: "mythos",
+        displayName: "Claude Mythos 5.2",
+        contextWindow: 1_000_000,
+        thinking: "reasoning",
+        pricing: {
+            inputPer1M: 8,
+            outputPer1M: 40,
+            cachedCreatePer1M: 10,
+            cachedReadPer1M: 0.2,
+            rules: [
+                { serviceTier: "fast", inputPer1M: 16, outputPer1M: 80, cachedCreatePer1M: 20, cachedReadPer1M: 0.4 },
+            ],
+        },
+        aliases: ["mythos"],
+        flags: { native1m: true, cli: { label: "Mythos 5.2 (approved accounts only)" } },
+    }),
+    anthropic({
+        id: "claude-mythos-5-1",
+        family: "mythos",
+        displayName: "Claude Mythos 5.1",
+        contextWindow: 1_000_000,
+        thinking: "reasoning",
+        pricing: { inputPer1M: 10, outputPer1M: 50, cachedCreatePer1M: 12.5, cachedReadPer1M: 0.25 },
+        flags: { native1m: true, cli: { label: "Mythos 5.1 (approved accounts only)" } },
+    }),
+    anthropic({
+        id: "claude-mythos-5",
+        family: "mythos",
+        displayName: "Claude Mythos 5",
+        contextWindow: 1_000_000,
+        thinking: "reasoning",
+        pricing: { inputPer1M: 10, outputPer1M: 50, cachedCreatePer1M: 12.5, cachedReadPer1M: 1 },
+        flags: { native1m: true, cli: { label: "Mythos 5 (approved accounts only)" } },
+    }),
     anthropic({
         id: "claude-opus-4-8",
         family: "opus",

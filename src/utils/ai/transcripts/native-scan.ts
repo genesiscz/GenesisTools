@@ -9,7 +9,7 @@ import { isZstdPath, readZstdFramesSync, zstdContentBytes } from "@genesiscz/uti
 
 /** `claude-opus-5-5` → `opus`: the family word the session list and the transcript use. */
 export function shortModel(model: string): string {
-    for (const family of ["fable", "opus", "sonnet", "haiku"]) {
+    for (const family of ["fable", "mythos", "opus", "sonnet", "haiku"]) {
         if (model.includes(family)) {
             return family;
         }

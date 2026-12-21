@@ -54,7 +54,7 @@ export function inferAnthropicContextWindow(id: string): number {
         return known.contextWindow;
     }
 
-    return /sonnet-5|fable-5|opus-5|haiku-5|opus-4-[678]|sonnet-4-6/.test(id) ? 1_000_000 : 200_000;
+    return /sonnet-5|fable-5|mythos-5|opus-5|haiku-5|opus-4-[678]|sonnet-4-6/.test(id) ? 1_000_000 : 200_000;
 }
 
 /** Registry first; an unknown id thinks unless it is a pre-5 Haiku, the last line without thinking. */

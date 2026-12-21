@@ -105,6 +105,15 @@ describe("pricing ladder", () => {
         });
     });
 
+    test("every Mythos version has the prices of the Fable of the same number", async () => {
+        for (const version of ["5", "5-1", "5-2"]) {
+            const mythos = await pricingFor("anthropic", `claude-mythos-${version}`);
+
+            expect(mythos).toBeDefined();
+            expect(mythos).toEqual(await pricingFor("anthropic", `claude-fable-${version}`));
+        }
+    });
+
     test("Fable 5.2 fast mode bills 2x, and Gemini launch prices end on their dates", async () => {
         const fable = await pricingFor("anthropic", "claude-fable-5-2");
         const argon = await pricingFor("google", "gemini-4-argon");
