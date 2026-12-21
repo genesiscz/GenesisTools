@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { declaredReviewClass } from "@app/github/lib/review-threads";
 /**
  * What still needs a look on a PR, open or merged: every reviewer and what it did, each thread that waits for us, a
  * thread somebody else resolved without an answer, a reviewer's last word after our answer, a finding a review keeps
@@ -14,7 +15,7 @@
  * loop's design: the round summary carries the answer. An open thread with our answer as its last word is a deferral
  * or a refusal, unless it declares a severity that blocks a merge.
  */
-import { declaredReviewClass } from "@app/github/lib/review-threads";
+import { mapPool } from "@genesiscz/utils/async";
 import {
     blockingLabel,
     ciOf,
@@ -168,19 +169,29 @@ if (import.meta.main) {
     const { repo } = loadRun();
     const gh = ghUntil(Date.now() + 300_000);
     const options = { bodies: has("--bodies"), acknowledged: new Set(flagValues("--ack")) };
-    const recent = await readRecentReviewers({ repo, gh });
+    const recent = readRecentReviewers({ repo, gh });
+    recent.catch(() => {});
+    // The reads run beside each other; the report keeps the order of the arguments.
+    const audits = await mapPool({
+        items: prs,
+        jobs: 6,
+        task: async (number) => {
+            try {
+                const [pr, seen] = await Promise.all([readPr({ repo, pr: number, gh }), recent]);
+                return auditPr(pr, reviewersOf(pr, seen), options);
+            } catch (error) {
+                return {
+                    problems: 1,
+                    lines: [`#${number} ERR ${error instanceof Error ? error.message : String(error)}`],
+                };
+            }
+        },
+    });
     let problems = 0;
 
-    for (const number of prs) {
-        try {
-            const pr = await readPr({ repo, pr: number, gh });
-            const audit = auditPr(pr, reviewersOf(pr, recent), options);
-            problems += audit.problems;
-            console.log(audit.lines.join("\n"));
-        } catch (error) {
-            problems++;
-            console.log(`#${number} ERR ${error instanceof Error ? error.message : String(error)}`);
-        }
+    for (const audit of audits) {
+        problems += audit.problems;
+        console.log(audit.lines.join("\n"));
     }
 
     process.exit(problems > 0 ? 1 : 0);

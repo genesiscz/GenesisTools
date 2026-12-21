@@ -8,6 +8,7 @@
  * --wait reads every 2 minutes until each PR is ready for its next round: every reviewer that is expected reviewed the
  * head or refused it. Then it prints the lines and exits 0; at the deadline it prints the last lines and exits 3.
  */
+import { mapPool } from "@genesiscz/utils/async";
 import {
     activityKey,
     ciOf,
@@ -64,27 +65,23 @@ export async function readRounds({ repo, prs, gh }: { repo: string; prs: string[
         line: `#${pr} ERR ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`,
         ready: false,
     });
-    let recent: Map<string, string>;
+    // One promise, awaited by every PR: the reads run beside each other and the recent-reviewer read happens once.
+    const recent = readRecentReviewers({ repo, gh });
+    recent.catch(() => {});
 
-    try {
-        recent = await readRecentReviewers({ repo, gh });
-    } catch (error) {
-        return prs.map((pr) => failed(pr, error));
-    }
-
-    const rounds: Round[] = [];
-
-    for (const pr of prs) {
-        try {
-            const state = await readPr({ repo, pr, gh });
-            const reviewers = reviewersOf(state, recent);
-            rounds.push({ pr, line: roundLine(state, reviewers), ready: settled(reviewers) });
-        } catch (error) {
-            rounds.push(failed(pr, error));
-        }
-    }
-
-    return rounds;
+    return mapPool({
+        items: prs,
+        jobs: 6,
+        task: async (pr): Promise<Round> => {
+            try {
+                const [state, seen] = await Promise.all([readPr({ repo, pr, gh }), recent]);
+                const reviewers = reviewersOf(state, seen);
+                return { pr, line: roundLine(state, reviewers), ready: settled(reviewers) };
+            } catch (error) {
+                return failed(pr, error);
+            }
+        },
+    });
 }
 
 if (import.meta.main) {
