@@ -121,6 +121,16 @@ function loadReplies(options: { source: string; shaMap: Array<[string, string]>;
             delete item.model;
         }
 
+        // A reply file written before the "deferred" verdict marked a deferral with a flag.
+        if ("deferred" in item) {
+            if (item.deferred === true) {
+                item.verdict = "deferred";
+                item.reason ??= item.reply;
+            }
+
+            delete item.deferred;
+        }
+
         // A finding from the lead's own or an independent review has no GitHub thread, and a `t1` ref on it reads as
         // a thread of a review session that has none. The summary still names it.
         if (item.reviewer === "lead" && !item.threadId) {
