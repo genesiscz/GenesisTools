@@ -91,6 +91,15 @@ def main() -> int:
         print("ccl_chromium_reader is not installed in this Python", file=sys.stderr)
         return 2
 
+    # Teams stores some strings with a lone UTF-16 surrogate; the strict decode aborted the whole dump.
+    from ccl_chromium_reader.serialization_formats import ccl_v8_value_deserializer as v8_deserializer
+
+    def read_two_byte_string(self) -> str:
+        length = self._read_le_varint()[0]
+        return self._read_raw(length).decode("utf-16-le", errors="replace")
+
+    v8_deserializer.Deserializer._read_two_byte_string = read_two_byte_string
+
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o700)
