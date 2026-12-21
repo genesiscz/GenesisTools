@@ -88,7 +88,8 @@ describe("handled call failures", () => {
         ].join("\n");
         const child = Bun.spawnSync([process.execPath, "-e", script], {
             cwd: process.cwd(),
-            env: process.env,
+            // The test runner works in UTC: a child in the time zone of the Mac names another day after midnight.
+            env: { ...process.env, TZ: Intl.DateTimeFormat().resolvedOptions().timeZone },
             stderr: "pipe",
             stdout: "pipe",
         });
