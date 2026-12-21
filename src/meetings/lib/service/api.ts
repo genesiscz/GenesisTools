@@ -51,6 +51,9 @@ import {
     unpairedSchema,
 } from "../library-schema";
 import { matchDraftSchema } from "../match-preview";
+import { modelCallSchema, modelCallsSchema } from "../models/call-log";
+import { modelSettingsReportSchema } from "../models/report-schema";
+import { MODEL_SETTING_KEYS } from "../models/setting-keys";
 import {
     MOMENT_ERROR_CODES,
     MOMENT_STATE_CODES,
@@ -1574,6 +1577,48 @@ const meetingMode = defineMethod({
     effect: "reversible",
 });
 
+const modelsSettings = defineMethod({
+    name: "models.settings",
+    params: z.object({ meeting: meetingRef.optional(), project: projectName.optional() }).strict(),
+    result: modelSettingsReportSchema,
+    resultName:
+        "{ project?, settings: { key, title, description, value?, from, unknown?, saved, fallback?, choices? }[] }",
+    doc: "Which witness reads the words, and how meetings may ask a model, as `models show --json` prints it: each setting's words, the value that runs, the level it came from, what each level saves and the values to pick from. A meeting shows its project's; neither shows the global level.",
+    effect: "read",
+});
+const modelsSet = defineMethod({
+    name: "models.set",
+    params: z
+        .object({
+            key: z.enum(MODEL_SETTING_KEYS),
+            value: z.string().min(1).optional(),
+            clear: z.literal(true).optional(),
+            project: projectName.optional(),
+        })
+        .strict(),
+    result: modelSettingsReportSchema,
+    resultName: "{ project?, settings }",
+    doc: "Save one setting on a project, or on the global level without one; clear removes it, so the next level applies. An account takes a name or an id. An API account is refused until models.access is all.",
+    effect: "reversible",
+});
+const modelsCalls = defineMethod({
+    name: "models.calls",
+    params: z.object({ meeting: meetingRef }).strict(),
+    result: modelCallsSchema,
+    resultName: "{ meeting, calls, unreadable }",
+    doc: "The model calls of one meeting, newest first, without their texts: when, where it ran, account id, model, tokens, cost and outcome.",
+    effect: "read",
+});
+const modelsCall = defineMethod({
+    name: "models.call",
+    params: z.object({ meeting: meetingRef, id: z.string().min(1) }).strict(),
+    result: modelCallSchema,
+    resultName: "{ …facts, texts?: { system, prompt, answer? } }",
+    doc: "One model call with its whole system text, prompt and raw answer. id is the call's id, a unique start of it, or last.",
+    effect: "read",
+});
+const MODELS_METHODS = [modelsSettings, modelsSet, modelsCalls, modelsCall] as const;
+
 /** Time to wait for a finish reply or service heartbeat. */
 export const MEETINGS_FINISH_TIMEOUT_MS = 60_000;
 
@@ -2151,6 +2196,7 @@ export const meetingsApi = defineApi({
         dictionaryAdd,
         dictionaryRemove,
         dictionaryTest,
+        ...MODELS_METHODS,
         ...VOICES_METHODS,
     ],
     notes: [

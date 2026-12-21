@@ -99,6 +99,10 @@
             "dictionary.add",
             "dictionary.remove",
             "dictionary.test",
+            "models.settings",
+            "models.set",
+            "models.calls",
+            "models.call",
             "voices.list",
             "voices.preview",
             "voices.apply",
@@ -129,7 +133,7 @@
             "people.changed",
             "voices.job"
           ],
-          "version": "ee0564c194f4"
+          "version": "9d82dadb1eaa"
         }
       }
     },
@@ -1499,6 +1503,10 @@
             "dictionary.add",
             "dictionary.remove",
             "dictionary.test",
+            "models.settings",
+            "models.set",
+            "models.calls",
+            "models.call",
             "voices.list",
             "voices.preview",
             "voices.apply",
@@ -1529,7 +1537,7 @@
             "people.changed",
             "voices.job"
           ],
-          "version": "ee0564c194f4"
+          "version": "9d82dadb1eaa"
         }
       }
     },
@@ -5675,12 +5683,572 @@
       }
     },
     {
+      "method": "models.settings",
+      "direction": "client→service",
+      "note": "A settings page's rows: the value that runs, the level it came from and the values to pick from.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 98,
+        "method": "models.settings",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 98,
+        "result": {
+          "project": "Atlas",
+          "settings": [
+            {
+              "key": "words.witness",
+              "title": "Names from the words",
+              "description": "What reads the transcript to name voices, beside the sound.",
+              "fallback": "rules",
+              "value": "rules",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "off",
+                  "title": "Off",
+                  "description": "Names come from the sound and your answers only."
+                },
+                {
+                  "id": "rules",
+                  "title": "Rules",
+                  "description": "Local rules read who is called by name and who answers. No model, nothing leaves this Mac."
+                },
+                {
+                  "id": "model",
+                  "title": "Rules, then a model",
+                  "description": "The rules run first, and a model reads the transcript only for the voices they leave open."
+                }
+              ]
+            },
+            {
+              "key": "models.access",
+              "title": "Accounts a model may use",
+              "description": "Which of your AI accounts meetings may spend.",
+              "fallback": "subscriptions",
+              "value": "subscriptions",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "off",
+                  "title": "Off",
+                  "description": "No model call, on any account."
+                },
+                {
+                  "id": "subscriptions",
+                  "title": "Subscriptions only",
+                  "description": "Only accounts you pay a flat plan for. An API key is never used."
+                },
+                {
+                  "id": "all",
+                  "title": "Subscriptions and API accounts",
+                  "description": "Also an API account, but only the one you name as the account. Each call can cost money."
+                }
+              ]
+            },
+            {
+              "key": "models.account",
+              "title": "Account",
+              "description": "Automatic takes the subscription with the most room left.",
+              "fallback": "auto",
+              "value": "auto",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "auto",
+                  "title": "Automatic",
+                  "description": "The subscription with the most room left; never an API account."
+                }
+              ]
+            },
+            {
+              "key": "models.name",
+              "title": "Model",
+              "description": "A model id, such as claude-sonnet-5-6. Unset, the account's default model answers.",
+              "from": "default",
+              "saved": {}
+            },
+            {
+              "key": "models.runs",
+              "title": "Where the model call runs",
+              "description": "On this Mac with your account, or on a server.",
+              "fallback": "here",
+              "value": "here",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "here",
+                  "title": "On this Mac",
+                  "description": "The call goes from this Mac to the provider, on your account."
+                },
+                {
+                  "id": "server",
+                  "title": "On a server",
+                  "description": "A server gets only the text of the task and answers with voice ids and names. None exists yet."
+                }
+              ]
+            },
+            {
+              "key": "models.log",
+              "title": "Log of model calls",
+              "description": "What the file of each call keeps. The file goes away with the meeting.",
+              "fallback": "full",
+              "value": "full",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "full",
+                  "title": "Everything",
+                  "description": "Each call keeps its whole question and answer in the meeting's folder, for you only."
+                },
+                {
+                  "id": "off",
+                  "title": "Facts only",
+                  "description": "Each call keeps when, which account, tokens and result, but no text."
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "models.set",
+      "direction": "client→service",
+      "note": "One key saved on a project; the others still come from the global level or the default.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 99,
+        "method": "models.set",
+        "params": {
+          "key": "models.log",
+          "value": "off",
+          "project": "Atlas"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 99,
+        "result": {
+          "project": "Atlas",
+          "settings": [
+            {
+              "key": "words.witness",
+              "title": "Names from the words",
+              "description": "What reads the transcript to name voices, beside the sound.",
+              "fallback": "rules",
+              "value": "rules",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "off",
+                  "title": "Off",
+                  "description": "Names come from the sound and your answers only."
+                },
+                {
+                  "id": "rules",
+                  "title": "Rules",
+                  "description": "Local rules read who is called by name and who answers. No model, nothing leaves this Mac."
+                },
+                {
+                  "id": "model",
+                  "title": "Rules, then a model",
+                  "description": "The rules run first, and a model reads the transcript only for the voices they leave open."
+                }
+              ]
+            },
+            {
+              "key": "models.access",
+              "title": "Accounts a model may use",
+              "description": "Which of your AI accounts meetings may spend.",
+              "fallback": "subscriptions",
+              "value": "subscriptions",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "off",
+                  "title": "Off",
+                  "description": "No model call, on any account."
+                },
+                {
+                  "id": "subscriptions",
+                  "title": "Subscriptions only",
+                  "description": "Only accounts you pay a flat plan for. An API key is never used."
+                },
+                {
+                  "id": "all",
+                  "title": "Subscriptions and API accounts",
+                  "description": "Also an API account, but only the one you name as the account. Each call can cost money."
+                }
+              ]
+            },
+            {
+              "key": "models.account",
+              "title": "Account",
+              "description": "Automatic takes the subscription with the most room left.",
+              "fallback": "auto",
+              "value": "auto",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "auto",
+                  "title": "Automatic",
+                  "description": "The subscription with the most room left; never an API account."
+                }
+              ]
+            },
+            {
+              "key": "models.name",
+              "title": "Model",
+              "description": "A model id, such as claude-sonnet-5-6. Unset, the account's default model answers.",
+              "from": "default",
+              "saved": {}
+            },
+            {
+              "key": "models.runs",
+              "title": "Where the model call runs",
+              "description": "On this Mac with your account, or on a server.",
+              "fallback": "here",
+              "value": "here",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "here",
+                  "title": "On this Mac",
+                  "description": "The call goes from this Mac to the provider, on your account."
+                },
+                {
+                  "id": "server",
+                  "title": "On a server",
+                  "description": "A server gets only the text of the task and answers with voice ids and names. None exists yet."
+                }
+              ]
+            },
+            {
+              "key": "models.log",
+              "title": "Log of model calls",
+              "description": "What the file of each call keeps. The file goes away with the meeting.",
+              "fallback": "full",
+              "value": "off",
+              "from": "project",
+              "saved": {
+                "project": "off"
+              },
+              "choices": [
+                {
+                  "id": "full",
+                  "title": "Everything",
+                  "description": "Each call keeps its whole question and answer in the meeting's folder, for you only."
+                },
+                {
+                  "id": "off",
+                  "title": "Facts only",
+                  "description": "Each call keeps when, which account, tokens and result, but no text."
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "models.set",
+      "direction": "client→service",
+      "note": "Back to the next level.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 100,
+        "method": "models.set",
+        "params": {
+          "key": "models.log",
+          "clear": true,
+          "project": "Atlas"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 100,
+        "result": {
+          "project": "Atlas",
+          "settings": [
+            {
+              "key": "words.witness",
+              "title": "Names from the words",
+              "description": "What reads the transcript to name voices, beside the sound.",
+              "fallback": "rules",
+              "value": "rules",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "off",
+                  "title": "Off",
+                  "description": "Names come from the sound and your answers only."
+                },
+                {
+                  "id": "rules",
+                  "title": "Rules",
+                  "description": "Local rules read who is called by name and who answers. No model, nothing leaves this Mac."
+                },
+                {
+                  "id": "model",
+                  "title": "Rules, then a model",
+                  "description": "The rules run first, and a model reads the transcript only for the voices they leave open."
+                }
+              ]
+            },
+            {
+              "key": "models.access",
+              "title": "Accounts a model may use",
+              "description": "Which of your AI accounts meetings may spend.",
+              "fallback": "subscriptions",
+              "value": "subscriptions",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "off",
+                  "title": "Off",
+                  "description": "No model call, on any account."
+                },
+                {
+                  "id": "subscriptions",
+                  "title": "Subscriptions only",
+                  "description": "Only accounts you pay a flat plan for. An API key is never used."
+                },
+                {
+                  "id": "all",
+                  "title": "Subscriptions and API accounts",
+                  "description": "Also an API account, but only the one you name as the account. Each call can cost money."
+                }
+              ]
+            },
+            {
+              "key": "models.account",
+              "title": "Account",
+              "description": "Automatic takes the subscription with the most room left.",
+              "fallback": "auto",
+              "value": "auto",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "auto",
+                  "title": "Automatic",
+                  "description": "The subscription with the most room left; never an API account."
+                }
+              ]
+            },
+            {
+              "key": "models.name",
+              "title": "Model",
+              "description": "A model id, such as claude-sonnet-5-6. Unset, the account's default model answers.",
+              "from": "default",
+              "saved": {}
+            },
+            {
+              "key": "models.runs",
+              "title": "Where the model call runs",
+              "description": "On this Mac with your account, or on a server.",
+              "fallback": "here",
+              "value": "here",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "here",
+                  "title": "On this Mac",
+                  "description": "The call goes from this Mac to the provider, on your account."
+                },
+                {
+                  "id": "server",
+                  "title": "On a server",
+                  "description": "A server gets only the text of the task and answers with voice ids and names. None exists yet."
+                }
+              ]
+            },
+            {
+              "key": "models.log",
+              "title": "Log of model calls",
+              "description": "What the file of each call keeps. The file goes away with the meeting.",
+              "fallback": "full",
+              "value": "full",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "full",
+                  "title": "Everything",
+                  "description": "Each call keeps its whole question and answer in the meeting's folder, for you only."
+                },
+                {
+                  "id": "off",
+                  "title": "Facts only",
+                  "description": "Each call keeps when, which account, tokens and result, but no text."
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "models.set",
+      "direction": "client→service",
+      "note": "A value nobody knows is refused.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 101,
+        "method": "models.set",
+        "params": {
+          "key": "models.access",
+          "value": "everything"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 101,
+        "error": {
+          "code": 1100,
+          "message": "Unknown value \"everything\" for models.access. The values: off, subscriptions, all.",
+          "data": {
+            "code": "failed"
+          },
+          "stack": "<stack>",
+          "issue": {
+            "tool": "meetings"
+          }
+        }
+      }
+    },
+    {
+      "method": "models.calls",
+      "direction": "client→service",
+      "note": "The model calls of a meeting, without their texts.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 102,
+        "method": "models.calls",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 102,
+        "result": {
+          "meeting": "2026-11-03-1000-design-review",
+          "calls": [
+            {
+              "id": "20261102T140000-a1b2c3",
+              "at": "2026-11-02T14:00:00.000Z",
+              "task": "name-voices",
+              "meeting": "2026-11-03-1000-design-review",
+              "project": "Atlas",
+              "runs": "here",
+              "access": "subscriptions",
+              "log": "full",
+              "account": {
+                "id": "work",
+                "provider": "anthropic-sub",
+                "billing": "subscription"
+              },
+              "model": "claude-sonnet-5-6",
+              "sent": true,
+              "voices": 2,
+              "people": 2,
+              "tokens": {
+                "input": 900,
+                "output": 60,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "ms": 4200,
+              "outcome": {
+                "state": "ok",
+                "named": 1,
+                "dropped": 0
+              }
+            }
+          ],
+          "unreadable": []
+        }
+      }
+    },
+    {
+      "method": "models.call",
+      "direction": "client→service",
+      "note": "One call with its texts; a call whose log was off has none.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 103,
+        "method": "models.call",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review",
+          "id": "last"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 103,
+        "result": {
+          "id": "20261102T140000-a1b2c3",
+          "at": "2026-11-02T14:00:00.000Z",
+          "task": "name-voices",
+          "meeting": "2026-11-03-1000-design-review",
+          "project": "Atlas",
+          "runs": "here",
+          "access": "subscriptions",
+          "log": "full",
+          "account": {
+            "id": "work",
+            "provider": "anthropic-sub",
+            "billing": "subscription"
+          },
+          "model": "claude-sonnet-5-6",
+          "sent": true,
+          "voices": 2,
+          "people": 2,
+          "tokens": {
+            "input": 900,
+            "output": 60,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "ms": 4200,
+          "outcome": {
+            "state": "ok",
+            "named": 1,
+            "dropped": 0
+          },
+          "texts": {
+            "system": "Name the voices.",
+            "prompt": "v1: Thanks, Alice.",
+            "answer": "{\"names\":[]}"
+          }
+        }
+      }
+    },
+    {
       "method": "config.edit",
       "direction": "client→service",
       "note": "The page's Save rules: a project's source folders and title words in one write; expect names the value read.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 98,
+        "id": 104,
         "method": "config.edit",
         "params": {
           "edits": [
@@ -5702,7 +6270,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 98,
+        "id": 104,
         "result": [
           {
             "path": [
@@ -5737,7 +6305,7 @@
       "note": "Each recent meeting against the saved rules (now) and the draft being edited.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 99,
+        "id": 105,
         "method": "projects.preview",
         "params": {
           "draft": {
@@ -5752,7 +6320,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 99,
+        "id": 105,
         "result": [
           {
             "id": "2026-11-03-1400-retro",
@@ -5784,7 +6352,7 @@
       "note": "An entry in the project's dictionary.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 100,
+        "id": 106,
         "method": "dictionary.add",
         "params": {
           "entry": {
@@ -5797,7 +6365,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 100,
+        "id": 106,
         "result": {
           "entry": {
             "type": "fix",
@@ -5815,7 +6383,7 @@
       "note": "An Undo's add of an entry made again since: dictionary-exists, and it is left as it is.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 101,
+        "id": 107,
         "method": "dictionary.add",
         "params": {
           "entry": {
@@ -5829,7 +6397,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 101,
+        "id": 107,
         "error": {
           "code": 1100,
           "message": "Atlass is in the project Atlas dictionary already; it was left as it is",
@@ -5849,7 +6417,7 @@
       "note": "The global entries, then the project's, each with its level.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 102,
+        "id": 108,
         "method": "dictionary.show",
         "params": {
           "project": "Atlas"
@@ -5857,7 +6425,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 102,
+        "id": 108,
         "result": {
           "project": "Atlas",
           "abbrExpansion": "every",
@@ -5877,7 +6445,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 103,
+        "id": 109,
         "method": "dictionary.test",
         "params": {
           "phrase": "The Atlass page",
@@ -5886,7 +6454,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 103,
+        "id": 109,
         "result": {
           "phrase": "The Atlass page",
           "text": "The Atlas page",
@@ -5914,7 +6482,7 @@
       "note": "removed: false when it was not there.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 104,
+        "id": 110,
         "method": "dictionary.remove",
         "params": {
           "value": "Atlass",
@@ -5923,7 +6491,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 104,
+        "id": 110,
         "result": {
           "value": "Atlass",
           "level": "project Atlas",
@@ -5937,7 +6505,7 @@
       "note": "The pairings one calendar entry made; left: the person is no longer paired with the project.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 105,
+        "id": 111,
         "method": "projects.unpair",
         "params": {
           "entry": "cal-2041"
@@ -5945,7 +6513,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 105,
+        "id": 111,
         "result": {
           "removed": [
             {
@@ -5964,7 +6532,7 @@
       "note": "One person from one project: nothing when they were not paired.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 106,
+        "id": 112,
         "method": "projects.unpair",
         "params": {
           "project": "Atlas",
@@ -5976,7 +6544,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 106,
+        "id": 112,
         "result": {
           "removed": []
         }
@@ -5988,13 +6556,13 @@
       "note": "The values the rule fields offer: each source's folders, the Calendar app's calendars, words and labels in use.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 107,
+        "id": 113,
         "method": "projects.suggestions",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 107,
+        "id": 113,
         "result": {
           "folders": {
             "wisprflow": {
@@ -6028,7 +6596,7 @@
       "note": "The people of the project's meetings not paired with it yet.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 108,
+        "id": 114,
         "method": "projects.meetingPeople",
         "params": {
           "project": "Atlas"
@@ -6036,7 +6604,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 108,
+        "id": 114,
         "result": [
           {
             "name": "Alex Example",
@@ -6056,7 +6624,7 @@
       "note": "Pair one of them; a person not on a calendar entry is paired by hand, with the meeting in the note.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 109,
+        "id": 115,
         "method": "projects.pairFromMeetings",
         "params": {
           "project": "Atlas",
@@ -6069,7 +6637,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 109,
+        "id": 115,
         "result": {
           "project": "Atlas",
           "paired": [
@@ -6091,7 +6659,7 @@
       "note": "Its settings, pairings and meetings.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 110,
+        "id": 116,
         "method": "projects.rename",
         "params": {
           "from": "Atlas",
@@ -6100,7 +6668,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 110,
+        "id": 116,
         "result": {
           "from": "Atlas",
           "to": "Harbor",
@@ -6116,7 +6684,7 @@
       "note": "Refused while a meeting has it; unassign leaves the meeting without a project.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 111,
+        "id": 117,
         "method": "projects.remove",
         "params": {
           "name": "Harbor"
@@ -6124,7 +6692,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 111,
+        "id": 117,
         "error": {
           "code": 1100,
           "message": "1 meeting has the project Harbor: 2026-11-03-1000-design-review. Rename it instead, or remove it with --unassign to leave them without a project.",
@@ -6144,7 +6712,7 @@
       "note": "The backup keeps the removed settings.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 112,
+        "id": 118,
         "method": "projects.remove",
         "params": {
           "name": "Harbor",
@@ -6153,7 +6721,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 112,
+        "id": 118,
         "result": {
           "name": "Harbor",
           "unassigned": [
@@ -6491,6 +7059,10 @@
             "dictionary.add",
             "dictionary.remove",
             "dictionary.test",
+            "models.settings",
+            "models.set",
+            "models.calls",
+            "models.call",
             "voices.list",
             "voices.preview",
             "voices.apply",
@@ -6521,7 +7093,7 @@
             "people.changed",
             "voices.job"
           ],
-          "version": "ee0564c194f4"
+          "version": "9d82dadb1eaa"
         }
       }
     },
@@ -6619,7 +7191,7 @@
       "note": "Keep audio outside the temporary clip cache and publish its Context entry.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 113,
+        "id": 119,
         "method": "moment.save",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6633,7 +7205,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 113,
+        "id": 119,
         "result": {
           "entry": {
             "id": "c1",
@@ -6672,7 +7244,7 @@
       "note": "Each line's features per channel; a silent channel has no pitch.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 114,
+        "id": 120,
         "method": "meeting.voice",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -6680,7 +7252,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 114,
+        "id": 120,
         "result": [
           {
             "index": 0,
@@ -6729,7 +7301,7 @@
       "note": "Voices asked: each line also carries its cluster, with a speaker only when a confirmed line anchors it.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 115,
+        "id": 121,
         "method": "meeting.voice",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6738,7 +7310,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 115,
+        "id": 121,
         "result": [
           {
             "index": 0,
@@ -6795,7 +7367,7 @@
       "note": "No calibrated channels: unknown, with the reason and no metric.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 116,
+        "id": 122,
         "method": "acoustic.inspect",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6805,7 +7377,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 116,
+        "id": 122,
         "result": {
           "quality": "unknown",
           "reason": "channel layout is unknown"
@@ -6818,7 +7390,7 @@
       "note": "A sample under 1.5 seconds is an unknown voice, not a refusal.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 117,
+        "id": 123,
         "method": "voice.score",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6829,7 +7401,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 117,
+        "id": 123,
         "result": {
           "model": "unavailable",
           "quality": "unknown",
@@ -6844,7 +7416,7 @@
       "note": "The record with the person and the stay.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 118,
+        "id": 124,
         "method": "meeting.people.edit",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6856,7 +7428,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 118,
+        "id": 124,
         "result": {
           "version": 1,
           "id": "2026-11-03-1000-design-review",
@@ -7049,7 +7621,7 @@
       "note": "The record without the person.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 119,
+        "id": 125,
         "method": "meeting.people.edit",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7059,7 +7631,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 119,
+        "id": 125,
         "result": {
           "version": 1,
           "id": "2026-11-03-1000-design-review",
@@ -7219,7 +7791,7 @@
       "note": "The Undo of the removal: the block, its pairings and the meeting it left without a project come back.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 120,
+        "id": 126,
         "method": "projects.restore",
         "params": {
           "backup": "<home>/backups/meetings/2026-11-03-1000-project-Harbor-19.json"
@@ -7227,7 +7799,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 120,
+        "id": 126,
         "result": {
           "name": "Harbor",
           "meetings": [
@@ -7245,13 +7817,13 @@
       "note": "Every rule's sentence by its id, as a review row words an item's rules.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 121,
+        "id": 127,
         "method": "rules.names",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 121,
+        "id": 127,
         "result": {
           "names": {
             "platform-prehistory": "The name appears before the call first shows that person.",
@@ -7292,7 +7864,7 @@
       "note": "The source meetings near the record's start, nearest first; this one is linked to the record already.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 122,
+        "id": 128,
         "method": "meeting.sources.near",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -7300,7 +7872,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 122,
+        "id": 128,
         "result": {
           "meetings": [
             {
@@ -7325,7 +7897,7 @@
       "note": "A source meeting another record holds: refused, so two records never share one source meeting.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 123,
+        "id": 129,
         "method": "meeting.link",
         "params": {
           "meeting": "2026-11-03-1400-retro",
@@ -7334,7 +7906,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 123,
+        "id": 129,
         "error": {
           "code": 1100,
           "message": "wisprflow:wf-2041 is linked to 2026-11-03-1000-design-review already. Merge the two records instead: tools meetings merge 2026-11-03-1400-retro --into 2026-11-03-1000-design-review",
@@ -7353,7 +7925,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 124,
+        "id": 130,
         "method": "voice.backfill",
         "params": {
           "project": "Unassigned-fixture",
@@ -7362,7 +7934,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 124,
+        "id": 130,
         "result": {
           "dryRun": true,
           "rows": [],
@@ -7376,7 +7948,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 125,
+        "id": 131,
         "method": "meeting.seats.suggest",
         "params": {
           "meeting": "2026-11-03-1400-retro"
@@ -7384,7 +7956,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 125,
+        "id": 131,
         "result": {
           "meeting": "2026-11-03-1400-retro",
           "current": {
@@ -7463,7 +8035,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 126,
+        "id": 132,
         "method": "meeting.thresholds.preview",
         "params": {
           "meeting": "nope",
@@ -7472,7 +8044,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 126,
+        "id": 132,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -7491,7 +8063,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 127,
+        "id": 133,
         "method": "voices.move",
         "params": {
           "id": "vs_missing",
@@ -7502,7 +8074,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 127,
+        "id": 133,
         "result": {
           "status": "stale",
           "reason": "Stale voice sample selection."
@@ -7514,7 +8086,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 128,
+        "id": 134,
         "method": "voices.reject",
         "params": {
           "id": "vs_missing",
@@ -7523,7 +8095,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 128,
+        "id": 134,
         "result": {
           "status": "stale",
           "reason": "Stale voice sample selection."
@@ -7535,7 +8107,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 129,
+        "id": 135,
         "method": "voices.undo",
         "params": {
           "token": "missing"
@@ -7543,7 +8115,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 129,
+        "id": 135,
         "result": {
           "status": "refused",
           "reason": "Unknown voice correction token."
@@ -7556,7 +8128,7 @@
       "note": "dryRun: read only; a library with no repeated line lists none.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 130,
+        "id": 136,
         "method": "voices.dedupe",
         "params": {
           "dryRun": true
@@ -7564,7 +8136,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 130,
+        "id": 136,
         "result": {
           "dryRun": true,
           "rows": [],
@@ -7578,7 +8150,7 @@
       "note": "preview: read only. A target the people list knows becomes a people merge (undo people.unmerge); a new name re-keys the samples (undo voices.undo).",
       "request": {
         "jsonrpc": "2.0",
-        "id": 131,
+        "id": 137,
         "method": "voices.rename",
         "params": {
           "from": {
@@ -7592,7 +8164,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 131,
+        "id": 137,
         "result": {
           "status": "preview",
           "mechanism": "merge",
@@ -7613,7 +8185,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 132,
+        "id": 138,
         "method": "voices.quality",
         "params": {
           "project": "Atlas"
@@ -7621,7 +8193,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 132,
+        "id": 138,
         "result": {
           "learnt": []
         }
@@ -7632,7 +8204,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 134,
+        "id": 140,
         "method": "voices.jobs",
         "params": {
           "project": "Empty-fixture"
@@ -7640,7 +8212,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 134,
+        "id": 140,
         "result": []
       }
     },
@@ -7649,7 +8221,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 135,
+        "id": 141,
         "method": "voices.jobs.cancel",
         "params": {
           "id": "missing"
@@ -7657,7 +8229,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 135,
+        "id": 141,
         "result": null
       }
     },
@@ -7688,7 +8260,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 136,
+        "id": 142,
         "method": "people.devices.decide",
         "params": {
           "action": "map",
@@ -7698,7 +8270,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 136,
+        "id": 142,
         "result": {
           "changed": true,
           "device": {
@@ -7714,13 +8286,13 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 137,
+        "id": 143,
         "method": "people.devices.list",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 137,
+        "id": 143,
         "result": {
           "devices": [
             {
@@ -7737,7 +8309,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 138,
+        "id": 144,
         "method": "meeting.finish",
         "params": {
           "ref": "nope",
@@ -7746,7 +8318,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 138,
+        "id": 144,
         "result": {
           "ref": "nope",
           "intent": "finish-fixture",
@@ -7765,7 +8337,7 @@
       "note": "A presence suggestion has no voice withdrawal.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 139,
+        "id": 145,
         "method": "voices.corrections",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -7773,7 +8345,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 139,
+        "id": 145,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "key": "40b970e6557560de6111c3b0036b6401568a59e4551ff4f876dcb1fbdafa5b37",
@@ -7789,7 +8361,7 @@
       "note": "An expired comparison cannot withdraw another suggestion.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 140,
+        "id": 146,
         "method": "voices.withdraw",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7799,7 +8371,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 140,
+        "id": 146,
         "error": {
           "code": 1100,
           "message": "Stale or unknown correction. Compare this meeting again.",

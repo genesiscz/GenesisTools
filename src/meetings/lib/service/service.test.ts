@@ -55,6 +55,7 @@ import { finishMeeting, finishParamsSchema, finishResultSchema } from "../finish
 import { ocrPath } from "../frame-index";
 import { lookMeeting } from "../look";
 import { screenTextChanges } from "../look-screen";
+import { writeModelCall } from "../models/call-log";
 import { OpenedMeeting } from "../opened-meeting";
 import { confirmVoiceSample } from "../person-door";
 import { projectRequired } from "../project";
@@ -4115,6 +4116,46 @@ async function captureExamples(): Promise<Example[]> {
     await ask(window, "meeting.mode", { meeting: REVIEW.id, mode: "three-pass" }, "Saved on the meeting, it wins.");
     await ask(window, "meeting.mode", { meeting: REVIEW.id, clear: true }, "Same as project again.");
     await ask(window, "projects.mode", { project: "Atlas", clear: true }, "Each command runs its default again.");
+    await ask(
+        window,
+        "models.settings",
+        { meeting: REVIEW.id },
+        "A settings page's rows: the value that runs, the level it came from and the values to pick from."
+    );
+    await ask(
+        window,
+        "models.set",
+        { key: "models.log", value: "off", project: "Atlas" },
+        "One key saved on a project; the others still come from the global level or the default."
+    );
+    await ask(window, "models.set", { key: "models.log", clear: true, project: "Atlas" }, "Back to the next level.");
+    await ask(window, "models.set", { key: "models.access", value: "everything" }, "A value nobody knows is refused.");
+    writeModelCall(store, {
+        id: "20261102T140000-a1b2c3",
+        at: "2026-11-02T14:00:00.000Z",
+        task: "name-voices",
+        meeting: REVIEW.id,
+        project: "Atlas",
+        runs: "here",
+        access: "subscriptions",
+        log: "full",
+        account: { id: "work", provider: "anthropic-sub", billing: "subscription" },
+        model: "claude-sonnet-5-6",
+        sent: true,
+        voices: 2,
+        people: 2,
+        tokens: { input: 900, output: 60, cacheRead: 0, cacheWrite: 0 },
+        ms: 4200,
+        outcome: { state: "ok", named: 1, dropped: 0 },
+        texts: { system: "Name the voices.", prompt: "v1: Thanks, Alice.", answer: '{"names":[]}' },
+    });
+    await ask(window, "models.calls", { meeting: REVIEW.id }, "The model calls of a meeting, without their texts.");
+    await ask(
+        window,
+        "models.call",
+        { meeting: REVIEW.id, id: "last" },
+        "One call with its texts; a call whose log was off has none."
+    );
     await ask(
         window,
         "config.edit",

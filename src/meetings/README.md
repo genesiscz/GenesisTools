@@ -100,6 +100,9 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `polish build <file.polished.ts> [--check] [--dry-run] [--force] [--json]` | The polished meeting file: writes `<name>.polished.md` from the authored `export default defineMeetingsPolished({ … })` in the `.ts` and the live records of its parts (each part's corrected transcript with suggestions applied, speaker and term diffs with confidence and evidence, lines per person by band, open questions as `Q<n>`). `[[<token>:MM:SS]]` in authored text plays that part's record. Its fixed phrases come from `languages.<code>.render.polished` of the meeting's language (the file's `language`, default `global.language`); the file's own `phrases` win. The markdown is stamped: a build refuses to overwrite a hand edit (`--force` overwrites), `--check` reports clean, stale, hand-edited or missing and exits 1 unless clean. Never writes the `.ts` or a record. A file outside this repository imports `@genesiscz/utils/meetings/polished` after `tools link install`. REPL: `meetings.polish.build(file, force?)`, `meetings.polish.check(file)` |
 | `polish init --from <draft.json\|polished.md> [--out <file.ts>] [--record <id...>] [--all-links] [--json]` | Writes a NEW `.polished.ts`, once. From a draft polished JSON every draft field becomes a config field or is kept under `extras` and reported. From a polished markdown that has no `.ts` (written by hand), the front matter and the authored sections (intro, glossary, references, summary, any other `##` section) become config fields, its play links `[[<token>:MM:SS]]` tokens, and each section the build writes from the records (participants, transcript, diffs, unresolved, open questions) keeps the markdown's text in `overrides.sections` (`null` for one it does not have), so the first build writes the same body; delete an override to let the records write that section. `--record` names the parts when the front matter (`meeting_records`, `meeting_record`, `record`) and the play links name none. A play link of an older meeting id or another time form (`6:07`) stays as written, so the first build changes no link; `--all-links` makes it a token too when its meeting resolves to a part's record at its label's second, and the first build then rewrites it to the record id. The first build of an unstamped markdown needs `--force`; it drops the front matter keys the config took over (`adopted.frontmatterKeys`, such as `meeting_record`) and writes its own (`meeting_records`). Refuses an existing file. REPL: `meetings.polish.init(from, out?, records?, allLinks?)` |
 | `export <meeting> [--to <folder>] [--dry-run] [--if-edited beside\|refuse\|replace] [--json]` | The polished transcript (md, play links, dictionary, confirmed items) as `<folder>/<meeting id>.md`; the folder is `projects.<p>.export.folder` unless `--to` names one; the same meeting again replaces its file. When the note holds edits that the last export did not write, `--if-edited` decides (default `global.export.ifEdited`, `beside`): `beside` writes the new note as `<meeting id>.export-<local time>.md` next to it, `refuse` writes nothing and exits 1 with `[export-edited]`, `replace` overwrites the edits |
+| `models show [meeting] [--project <name>] [--json]` | Which witness reads the words, and how meetings may ask a language model, each value with the level it came from. See [Asking a language model](#asking-a-language-model) |
+| `models set <key> [value] [--project <name>] [--clear] [--json]` | Save one of those settings for every project, or for one; `--clear` removes it |
+| `models calls <meeting> [--json]`, `models call <meeting> <id> [--json]` | The model calls of a meeting, newest first; one call with its whole question and answer |
 | `window [meeting] [--place needs\|all\|<project>] [--tab transcript\|screen\|items\|speakers\|context] [--no-focus] [--no-build]` | Open the Meetings window of GenesisTools.app (the `meetings` app part); Settings → Meetings holds its pages. When the installed app lacks the Meetings part, the command builds it first; `--no-build` fails instead and says how to build it |
 | `config show [path] [--json]` (alias `config get`), `config set <path> <json>`, `config unset <path>`, `config edit '[{"path": …, "value": …, "expect": …}, {"path": …, "unset": true}]'` | Read and write one setting; the path is dotted (`global.capture.activeFps`) or a JSON array of keys (`["projects","a.b","labels"]`); a write that would make the config invalid writes nothing. A path that names no setting (`global.capture.activFps`) is refused by `show` and `set` with the closest setting; `unset` still removes such a key. `config edit` makes several changes in one write: all of them, or none when one is refused |
 
@@ -204,6 +207,34 @@ specific stale suggestion with `const { entry } = await meetings.voices.withdraw
 Keep the returned token to undo that withdrawal with
 `await (await meetings.open(meeting)).items.reopen({ token: entry.token })` or
 `tools meetings reopen "$meeting" --token "$token" --json`.
+
+### Asking a language model
+
+The meetings engine can ask a language model who each voice is, from the words alone. Every such call goes through one
+door with the settings below. Each key can be saved for every project and again on one project, which wins.
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `words.witness` | `off`, `rules` (local rules, nothing leaves this Mac), `model` | `rules` |
+| `models.access` | `off`, `subscriptions` (only flat-plan accounts), `all` (also an API account you name) | `subscriptions` |
+| `models.account` | `auto`, or the name of an account | `auto` |
+| `models.name` | a model id | the account's default model |
+| `models.runs` | `here`, `server` (no server can be connected yet, so a call is refused) | `here` |
+| `models.log` | `full`, `off` (only the facts, not the texts) | `full` |
+
+```sh
+tools meetings models show --project work
+tools meetings models set access off --project work
+tools meetings models calls last
+tools meetings models call last last
+```
+
+With `subscriptions`, an API key is never used, also when every subscription is at its limit: the call is then refused
+with the reason. With `all`, an API account is used only when `models.account` names it, and each call can cost money.
+
+Each call is one file in the meeting's `model-calls/` folder, which only you can read. It is written before the text is
+sent, and also for a call that is refused, fails or is cancelled. It is deleted with the meeting. The files hold no
+credential. The design is in [the decision](../../docs/adr/0086-meetings-model-door.md).
 
 ### Comparing local implementations
 

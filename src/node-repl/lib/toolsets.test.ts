@@ -11,6 +11,8 @@ import { registerEvidenceCommand } from "@app/meetings/commands/evidence";
 import * as channelOperation from "@app/meetings/lib/channel-operation";
 import { DecisionJournal } from "@app/meetings/lib/decision-journal";
 import type { MeetingModeReport, ProjectModeReport } from "@app/meetings/lib/engine/modes/resolve";
+import type { ModelSettingsReport } from "@app/meetings/lib/models/report-schema";
+import { MODEL_SETTING_KEYS } from "@app/meetings/lib/models/setting-keys";
 import { OpenedMeeting } from "@app/meetings/lib/opened-meeting";
 import { PLAYERS } from "@app/meetings/lib/players";
 import * as rawEvidenceModule from "@app/meetings/lib/raw-evidence";
@@ -299,6 +301,12 @@ type VoiceDoors = {
 
 /** The meetings toolset's global, as the meetings tests call it. */
 interface MeetingsHandle {
+    models: {
+        settings(input?: unknown): Promise<ModelSettingsReport>;
+        set(input: unknown): Promise<ModelSettingsReport>;
+        calls(input: unknown): Promise<unknown>;
+        call(input: unknown): Promise<unknown>;
+    };
     finish(input: { ref: string; intent: string; signal?: AbortSignal }): Promise<MeetingsResult<"meeting.finish">>;
     dictionary: { test(input: unknown): Promise<unknown> };
     confirmRelayed(input: unknown): Promise<unknown>;
@@ -3382,6 +3390,44 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.projects.mode")).toContain("meetings projects mode");
         expect(describeMethod([api], "meetings.Meeting.mode")).toContain("meetings mode");
+    });
+
+    test("meetings: models.settings, set, calls and call run the CLI's own core and name their twins", async () => {
+        const meetings = await loadMeetings();
+        const settingOf = (report: { settings: { key: string; value?: string; from: string }[] }, key: string) => {
+            const row = report.settings.find((one) => one.key === key);
+            return row && { value: row.value, from: row.from };
+        };
+        const start = await meetings.models.settings();
+        expect(start.settings.map((row) => row.key)).toEqual([...MODEL_SETTING_KEYS]);
+        expect(settingOf(start, "models.access")).toEqual({ value: "subscriptions", from: "default" });
+
+        await expect(meetings.models.set({ key: "models.access", value: "everything" })).rejects.toThrow("everything");
+        await meetings.projects.labels({ project: "repl-models", add: ["Kickoff"] });
+        await meetings.models.set({ key: "models.log", value: "off", project: "repl-models" });
+        const store = new MeetingStore();
+        const record = await store.create(
+            { title: "Models", start: "2026-11-02T15:00:00.000Z", createdBy: "new", project: "repl-models" },
+            { command: "new", change: "test" }
+        );
+        expect(settingOf(await meetings.models.settings({ meeting: record.id }), "models.log")).toEqual({
+            value: "off",
+            from: "project",
+        });
+        expect(settingOf(await meetings.models.settings(), "models.log")?.from).toBe("default");
+
+        expect(await meetings.models.calls({ meeting: record.id })).toEqual({
+            meeting: record.id,
+            calls: [],
+            unreadable: [],
+        });
+        await expect(meetings.models.call({ meeting: record.id, id: "last" })).rejects.toThrow();
+
+        const api = new MeetingsToolset().api;
+        expect(describeMethod([api], "meetings.models.settings")).toContain("meetings models show");
+        expect(describeMethod([api], "meetings.models.set")).toContain("meetings models set");
+        expect(describeMethod([api], "meetings.models.calls")).toContain("meetings models calls");
+        expect(describeMethod([api], "meetings.models.call")).toContain("meetings models call");
     });
 
     // R2-MC11: kind was any string, so a misspelt kind answered no rows, which reads as "the meeting has none".

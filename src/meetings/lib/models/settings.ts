@@ -21,7 +21,10 @@ import {
     WORDS_WITNESSES,
     type WordsWitnessName,
 } from "@genesiscz/utils/meetings/config";
+import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { applyConfigEdits } from "../config-edit";
+import type { ModelSettingRow, ModelSettingsReport } from "./report-schema";
+import { MODEL_SETTING_KEYS, type ModelSettingKey } from "./setting-keys";
 
 const { log } = logger.scoped("meetings-models");
 
@@ -105,53 +108,46 @@ interface ChoiceWords {
     readonly description: string;
 }
 
+interface SettingChoice extends ChoiceWords {
+    readonly id: string;
+}
+
 interface SettingWords extends ChoiceWords {
-    readonly key: string;
     /** What runs when neither the project nor the global level saves one; absent: the account decides. */
     readonly fallback?: string;
 }
 
-/** Every setting of the two groups, in the order a settings page shows them. */
-const SETTINGS = [
-    {
-        key: "words.witness",
+const SETTINGS: Record<ModelSettingKey, SettingWords> = {
+    "words.witness": {
         title: "Names from the words",
         description: "What reads the transcript to name voices, beside the sound.",
         fallback: "rules",
     },
-    {
-        key: "models.access",
+    "models.access": {
         title: "Accounts a model may use",
         description: "Which of your AI accounts meetings may spend.",
         fallback: DEFAULT_MODEL_ACCESS,
     },
-    {
-        key: "models.account",
+    "models.account": {
         title: "Account",
         description: "Automatic takes the subscription with the most room left.",
         fallback: "auto",
     },
-    {
-        key: "models.name",
+    "models.name": {
         title: "Model",
         description: "A model id, such as claude-sonnet-5-6. Unset, the account's default model answers.",
     },
-    {
-        key: "models.runs",
+    "models.runs": {
         title: "Where the model call runs",
         description: "On this Mac with your account, or on a server.",
         fallback: "here",
     },
-    {
-        key: "models.log",
+    "models.log": {
         title: "Log of model calls",
         description: "What the file of each call keeps. The file goes away with the meeting.",
         fallback: "full",
     },
-] as const satisfies readonly SettingWords[];
-
-export type ModelSettingKey = (typeof SETTINGS)[number]["key"];
-export const MODEL_SETTING_KEYS = SETTINGS.map((setting) => setting.key) as [ModelSettingKey, ...ModelSettingKey[]];
+};
 
 function savedAt(level: ConfigGroups["global"] | ConfigGroups["projects"][string] | undefined, key: ModelSettingKey) {
     switch (key) {
@@ -250,28 +246,6 @@ export function changeCommand(
     );
 }
 
-export interface ModelSettingChoice extends ChoiceWords {
-    readonly id: string;
-}
-
-export interface ModelSettingRow extends ChoiceWords {
-    readonly key: ModelSettingKey;
-    /** What runs now; absent for a model nobody named. */
-    readonly value?: string;
-    readonly from: SettingSource;
-    readonly unknown?: string;
-    /** What each level saves; absent when nothing is. */
-    readonly saved: { readonly project?: string; readonly global?: string };
-    readonly fallback?: string;
-    /** The values to pick from; absent for free text. */
-    readonly choices?: readonly ModelSettingChoice[];
-}
-
-export interface ModelSettingsReport {
-    readonly project?: string;
-    readonly settings: readonly ModelSettingRow[];
-}
-
 function refuseUnknownProject(config: ConfigGroups, project: string | undefined): void {
     if (project !== undefined && !config.projects[project]) {
         throw new Error(`No project ${project}. The known ones: ${Object.keys(config.projects).join(", ") || "none"}`);
@@ -279,7 +253,7 @@ function refuseUnknownProject(config: ConfigGroups, project: string | undefined)
 }
 
 /** Names, providers and billing only: no credential is read for a list. */
-async function accountChoices(): Promise<ModelSettingChoice[]> {
+async function accountChoices(): Promise<SettingChoice[]> {
     const accounts = (await AiConfigStore.readOnly()).accounts({ enabled: true });
     return [
         {
@@ -298,7 +272,7 @@ async function accountChoices(): Promise<ModelSettingChoice[]> {
     ];
 }
 
-async function choicesOf(key: ModelSettingKey): Promise<ModelSettingChoice[] | undefined> {
+async function choicesOf(key: ModelSettingKey): Promise<SettingChoice[] | undefined> {
     if (key === "models.name") {
         return undefined;
     }
@@ -333,13 +307,13 @@ export async function modelSettings(options: {
         "models.log": models.log,
     };
     const settings = await Promise.all(
-        SETTINGS.map(async (setting: SettingWords & { key: ModelSettingKey }): Promise<ModelSettingRow> => {
-            const { key } = setting;
+        MODEL_SETTING_KEYS.map(async (key): Promise<ModelSettingRow> => {
             const own = project ? savedAt(config.projects[project], key) : undefined;
             const shared = savedAt(config.global, key);
             const choices = await choicesOf(key);
             return {
-                ...setting,
+                key,
+                ...SETTINGS[key],
                 ...resolved[key],
                 saved: { ...(own ? { project: own } : {}), ...(shared ? { global: shared } : {}) },
                 ...(choices ? { choices } : {}),
@@ -347,6 +321,18 @@ export async function modelSettings(options: {
         })
     );
     return { ...(project ? { project } : {}), settings };
+}
+
+/** The project whose settings a meeting runs with; naming both a meeting and a project is refused. */
+export function settingsProject(options: {
+    record?: Pick<MeetingRecord, "project">;
+    project?: string;
+}): string | undefined {
+    if (options.record && options.project) {
+        throw new Error("Name a meeting or a project, not both: a meeting runs its project's settings.");
+    }
+
+    return options.record ? options.record.project : options.project;
 }
 
 /** A key as a person types it: whole (`models.access`) or its last word (`access`). */

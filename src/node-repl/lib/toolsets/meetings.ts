@@ -12,6 +12,8 @@ import { packMeeting, readLineTable } from "@app/meetings/lib/line-table";
 import { lookMeeting } from "@app/meetings/lib/look";
 import { matchPreview } from "@app/meetings/lib/match-preview";
 import { projectLabels, setMeetingFields } from "@app/meetings/lib/meeting-fields";
+import { listModelCalls, readModelCall } from "@app/meetings/lib/models/call-log";
+import { modelSettings, setModelSetting, settingsProject } from "@app/meetings/lib/models/settings";
 import { captureBlockersRead, quitCaptureBlockersNow } from "@app/meetings/lib/never-capture";
 import { OpenedMeeting } from "@app/meetings/lib/opened-meeting";
 import { outputSchemaText } from "@app/meetings/lib/output-types";
@@ -66,6 +68,10 @@ import {
     type measure,
     meetingModeMethod,
     meetingsToolsetApi,
+    modelsCall,
+    modelsCalls,
+    modelsSet,
+    modelsSettings,
     overview,
     pack,
     play,
@@ -472,6 +478,25 @@ export class MeetingsToolset extends ReplToolset {
                             dryRun: parsed.dryRun ?? false,
                             ...(parsed.jobs !== undefined ? { jobs: parsed.jobs } : {}),
                         });
+                    },
+                },
+                // The CLI's own core: tools meetings models show, set, calls and call.
+                models: {
+                    settings: async (input: z.input<typeof modelsSettings.params> = {}) => {
+                        const { meeting, project } = modelsSettings.params.parse(input);
+                        const own = settingsProject({
+                            ...(meeting ? { record: recordOf(store, meeting) } : {}),
+                            project,
+                        });
+                        return modelSettings({ config: new MeetingsConfigStore(), ...(own ? { project: own } : {}) });
+                    },
+                    set: async (input: z.input<typeof modelsSet.params>) =>
+                        setModelSetting({ config: new MeetingsConfigStore(), ...modelsSet.params.parse(input) }),
+                    calls: async (input: z.input<typeof modelsCalls.params>) =>
+                        listModelCalls(store, recordOf(store, modelsCalls.params.parse(input).meeting).id),
+                    call: async (input: z.input<typeof modelsCall.params>) => {
+                        const { meeting, id } = modelsCall.params.parse(input);
+                        return readModelCall(store, recordOf(store, meeting).id, id);
                     },
                 },
                 projects: {

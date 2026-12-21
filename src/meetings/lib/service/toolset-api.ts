@@ -3,6 +3,7 @@ import { unsetSpeakerFields } from "@app/meetings/lib/decision-actions";
 import { FINDING_KINDS, findingSchema } from "@app/meetings/lib/findings";
 import { lineDecisionSchema } from "@app/meetings/lib/from-decisions";
 import { matchDraftSchema } from "@app/meetings/lib/match-preview";
+import { MODEL_SETTING_KEYS } from "@app/meetings/lib/models/setting-keys";
 import { MEETING_OUTPUT_NAMES, SCHEMA_FORMATS } from "@app/meetings/lib/output-types";
 import { SUGGEST_RULES } from "@app/meetings/lib/suggest";
 import { WORD_CHECKS } from "@app/meetings/lib/word-check";
@@ -498,6 +499,48 @@ export const projectsMode = defineMethod({
     resultName: "{ project, mode?, commands: { suggest, finish }, choices, defaults }",
     effect: "reversible",
     doc: `A project's engine mode: every step (suggest, finish, the voice refresh, enrolment) of its meetings runs it unless the meeting saves its own. With only project it reads; mode saves; clear removes it, so each command runs its default again (suggest legacy, finish automatic). The answer lists every mode as choices (id, title, description) and the defaults. An unknown project is refused. CLI twin: ${toolCommand("meetings projects mode")} <project> [${MEETINGS_MODES.join("|")}] [--clear].`,
+});
+
+const modelSettingKey = z.enum(MODEL_SETTING_KEYS);
+export const modelsSettings = defineMethod({
+    name: "models.settings",
+    params: z.object({ meeting: z.string().min(1).optional(), project: z.string().min(1).optional() }).strict(),
+    result: z.unknown(),
+    resultName:
+        "{ project?, settings: { key, title, description, value?, from, unknown?, saved, fallback?, choices? }[] }",
+    effect: "read",
+    doc: `Which witness reads the words (words.witness), and how meetings may ask a model (models.access, account, name, runs, log): each value with the level it came from (project, global or default), what each level saves and the values to pick from. A meeting shows its project's; with no argument, the global level. CLI twin: ${toolCommand("meetings models show")} [meeting] [--project <name>] --json.`,
+});
+export const modelsSet = defineMethod({
+    name: "models.set",
+    params: z
+        .object({
+            key: modelSettingKey,
+            value: z.string().min(1).optional(),
+            clear: z.literal(true).optional(),
+            project: z.string().min(1).optional(),
+        })
+        .strict(),
+    result: z.unknown(),
+    resultName: "{ project?, settings }",
+    effect: "reversible",
+    doc: `Save one setting on a project, or on the global level without one; clear removes it. models.access all lets an API account be used, which can cost money: change it only when the user asks. CLI twin: ${toolCommand("meetings models set")} <key> [value] [--project <name>] [--clear].`,
+});
+export const modelsCalls = defineMethod({
+    name: "models.calls",
+    params: z.object({ meeting: z.string().min(1) }).strict(),
+    result: z.unknown(),
+    resultName: "{ meeting, calls, unreadable }",
+    effect: "read",
+    doc: `The model calls of a meeting, newest first, without their texts: at, runs, account, model, tokens, costUsd, sent and outcome. CLI twin: ${toolCommand("meetings models calls")} <meeting> --json.`,
+});
+export const modelsCall = defineMethod({
+    name: "models.call",
+    params: z.object({ meeting: z.string().min(1), id: z.string().min(1) }).strict(),
+    result: z.unknown(),
+    resultName: "{ …facts, texts?: { system, prompt, answer? } }",
+    effect: "read",
+    doc: `One model call with its whole system text, prompt and raw answer; id is the call's id, a unique start of it, or last. CLI twin: ${toolCommand("meetings models call")} <meeting> <id> --json.`,
 });
 
 export const person = z.object({ name: z.string().min(1), email: z.string().min(1).optional() });
@@ -1197,6 +1240,10 @@ export const meetingsToolsetApi = defineApi({
         overview,
         projectsLabels,
         projectsMode,
+        modelsSettings,
+        modelsSet,
+        modelsCalls,
+        modelsCall,
         projectsPair,
         projectsUnpair,
         projectsPeople,

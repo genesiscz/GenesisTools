@@ -22,6 +22,7 @@ import { shellWord } from "@genesiscz/utils/shell/quote";
 import { type LineEvidence, lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { cutClip, cutTone, probeAudio } from "../audio";
 import { meetingListRow, selectMeetings } from "../list-rows";
+import { listModelCalls, readModelCall } from "../models/call-log";
 import { OpenedMeeting } from "../opened-meeting";
 import { projectRequired } from "../project";
 import type { SuggestionReads } from "../project-suggestions";
@@ -252,6 +253,7 @@ const reads = () => import("./reads-handlers");
 const comments = () => import("./comment-handlers");
 const people = () => import("./people-handlers");
 const library = () => import("./library-handlers");
+const models = () => import("../models/settings");
 
 function changedPeople<T>(value: T, context: MeetingsCallContext): T {
     context.emit?.("people.changed", {});
@@ -803,6 +805,24 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         "projects.mode": async (params) => {
             const { projectMode } = await import("../engine/modes/resolve");
             return projectMode({ config: deps.configStore?.() ?? new MeetingsConfigStore(), ...params });
+        },
+        "models.settings": async ({ meeting, project }) => {
+            const { modelSettings, settingsProject } = await models();
+            const own = settingsProject({ ...(meeting ? { record: recordOf(storeOf(), meeting) } : {}), project });
+            return modelSettings({
+                config: deps.configStore?.() ?? new MeetingsConfigStore(),
+                ...(own ? { project: own } : {}),
+            });
+        },
+        "models.set": async (params) =>
+            (await models()).setModelSetting({ config: deps.configStore?.() ?? new MeetingsConfigStore(), ...params }),
+        "models.calls": async ({ meeting }) => {
+            const store = storeOf();
+            return listModelCalls(store, recordOf(store, meeting).id);
+        },
+        "models.call": async ({ meeting, id }) => {
+            const store = storeOf();
+            return readModelCall(store, recordOf(store, meeting).id, id);
         },
         "projects.unpair": async (params) => (await library()).unpairProjects(params, deps),
         "projects.preview": async (params) => (await library()).previewProjects(params, storeOf(), deps),
