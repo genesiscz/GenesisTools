@@ -12,6 +12,7 @@ import type { OcrRow } from "@genesiscz/utils/screen-recorder/frame-output";
 import { readRecordingManifest } from "@genesiscz/utils/screen-recorder/library";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { parseRereadSince } from "../commands/ocr";
+import { CallTimeline } from "./call-timeline";
 import { loadMeetingContext } from "./engine/context/observations";
 import { appendFrameIndex, ocrBacklog, ocrPendingNote, readFrameIndex } from "./frame-index";
 import {
@@ -29,7 +30,7 @@ import { meetingMovieZeroMs, writeMeetingRecordingManifest } from "./recording-m
 import { recordingSummary } from "./screen";
 import * as screenBoxes from "./screen-boxes";
 import { meetingScreen, readScreenRows } from "./screen-boxes";
-import { contextSpellingEvidence } from "./screen-leads";
+import { contextScreenIdentifiers, contextSpellingEvidence } from "./screen-leads";
 
 const folder = mkdtempSync(join(tmpdir(), "gt-test-meeting-manifest-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
@@ -73,6 +74,10 @@ describe("saved screen evidence", () => {
             throw new Error("stop after the zero is chosen");
         });
 
+        const timeline = spyOn(CallTimeline, "forRecord").mockResolvedValue({
+            zeroMs: 12_000,
+        } as unknown as CallTimeline);
+
         try {
             await loadMeetingContext({
                 store,
@@ -82,10 +87,10 @@ describe("saved screen evidence", () => {
                 >[0]["meeting"],
                 config: meetingsConfigSchema.parse({}),
                 mode: "stored-ocr",
-                transcriptZeroMs: 12_000,
             });
             expect(read.mock.calls.map(([options]) => options.zeroMs)).toEqual([12_000]);
         } finally {
+            timeline.mockRestore();
             read.mockRestore();
         }
     });
@@ -97,6 +102,21 @@ describe("saved screen evidence", () => {
 
         expect(contextSpellingEvidence(seen, "QueueRetry.v2")).toBeDefined();
         expect(contextSpellingEvidence(seen, "QueueRetry")).toBeUndefined();
+    });
+
+    it.each([
+        ["Open VoiceSampler.ts now", ["VoiceSampler"]],
+        ["await queueRetry.enqueueAll()", ["queueRetry", "enqueueAll"]],
+    ])("reads the identifiers of a file name and of a member call: %s", (text, names) => {
+        const observation = { text, confidence: 0.95, atSec: 4 } as unknown as Parameters<
+            typeof contextScreenIdentifiers
+        >[0];
+
+        expect(contextScreenIdentifiers(observation)).toEqual(names);
+
+        for (const name of names) {
+            expect(contextSpellingEvidence([observation], name)).toBeDefined();
+        }
     });
 });
 

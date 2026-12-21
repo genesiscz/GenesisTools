@@ -476,8 +476,10 @@ export async function embeddedLineSource(options: {
         return undefined;
     }
     const file = ready.source.audioPath;
-    const sourceSha = hashes.get(file) ?? (await sha256FileAsync(file));
-    hashes.set(file, sourceSha);
+    // A replaced recording is another file, also under the same path.
+    const key = `${file}\0${ready.source.size}\0${ready.source.mtimeMs}`;
+    const sourceSha = hashes.get(key) ?? (await sha256FileAsync(file));
+    hashes.set(key, sourceSha);
     return sourceForVoicePrint(
         {
             meeting: root,
@@ -587,9 +589,15 @@ export function voiceLabeler(options: {
             };
             const certain = new Map([...(context.certain ?? [])].map(([index, name]) => [index, canonical(name)]));
             const hashes = new Map<string, string>();
+            // A line that may not teach keeps its name: exclusion must not offer it to another person.
+            const named = new Set<number>();
             for (const line of lines) {
                 const name = certain.get(line.index);
                 if (line.canUseAsSeed === false) {
+                    if (name) {
+                        named.add(line.index);
+                    }
+
                     certain.delete(line.index);
                     continue;
                 }
@@ -646,7 +654,7 @@ export function voiceLabeler(options: {
                 }
             }
             const scored = receipt ? new Map(lines.map((line) => [line.index, line])) : undefined;
-            return nameByVoice({ ...inputs, certain }).map((label) => {
+            return nameByVoice({ ...inputs, certain, named }).map((label) => {
                 const support = supports.get(label.index);
                 const result = vetoes.get(label.index) ?? (support ? { ...label, voiceSupport: support } : label);
                 const line = scored?.get(result.index);

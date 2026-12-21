@@ -568,6 +568,20 @@ describe("material question selection", () => {
         expect(questions[1]).toMatchObject({ decides: ["i2"], clip: { fromSec: 30, toSec: 38 } });
     });
 
+    test.each([
+        ['Who speaks under "Speaker" from 00:10 to 00:38?', 'Who speaks under "Speaker" from 00:30 to 00:38?'],
+        ['Who speaks under "A", "B" from 00:10 to 00:38 (2 ranges)?', 'Who speaks under "A", "B" from 00:30 to 00:38?'],
+        ['Is "kju" at 00:10 really "queue"?', 'Is "kju" at 00:30 really "queue"?'],
+        ['What is "kju" at 00:10?', 'What is "kju" at 00:30?'],
+    ])("a narrowed question names the time of the target that is still open: %s", (question, expected) => {
+        const { questions } = selectReviewQuestions(
+            [ask(["i1"], 10, 10, 0), { ...ask(["i1", "i2"], 10, 4, 0.5), question }],
+            items
+        );
+
+        expect(questions[1]?.question).toBe(expected);
+    });
+
     test("a word question is asked when the voice budget is spent", () => {
         const { questions } = selectReviewQuestions([ask(["i1"], 10, 1, 0.5, "words")], items, { budget: 0 });
 

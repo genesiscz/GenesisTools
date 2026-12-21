@@ -1,6 +1,7 @@
 import { sha256Json } from "@genesiscz/utils/hash";
 import type { MeetingItem } from "@genesiscz/utils/meetings/record";
 import { importanceOf } from "@genesiscz/utils/transcribe/importance";
+import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { labelsOf, numberOf } from "../../question-select";
 import {
     consequentialQuestion,
@@ -19,6 +20,19 @@ export type ReviewDeferralReason = (typeof REVIEW_DEFERRAL_REASONS)[number];
 export interface ReviewDeferral {
     reason: ReviewDeferralReason;
     targetIds: string[];
+}
+
+/** The engine's question sentences hold their time, so a moved question is written again. Other text stays. */
+function retimed({ question, fromSec, toSec, decides }: NewQuestion & { decides: string[] }): string {
+    const speaker = /^(Who speaks under .+) from \S+ to \S+?(?: \(\d+ ranges\))?\?$/u.exec(question);
+    if (speaker) {
+        const ranges = decides.length > 1 ? ` (${decides.length} ranges)` : "";
+        return `${speaker[1]} from ${formatClock(fromSec)} to ${formatClock(toSec)}${ranges}?`;
+    }
+
+    return question.replace(/^((?:Is|What is) ".+") at \S+?( really ".+")?\?$/u, (_, start, really = "") => {
+        return `${start} at ${formatClock(fromSec)}${really}?`;
+    });
 }
 
 interface ReviewQueueEntry {
@@ -244,6 +258,7 @@ export function selectReviewQuestions(
             delete evidence.context;
             question.fromSec = Math.min(...ranges.map((r) => r.fromSec));
             question.toSec = Math.max(...ranges.map((r) => r.toSec));
+            question.question = retimed({ ...question, decides: targetIds });
             if (fresh) {
                 evidence.representative = { fromSec: fresh.fromSec, toSec: Math.min(fresh.toSec, fresh.fromSec + 8) };
             }

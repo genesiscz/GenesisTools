@@ -1048,8 +1048,9 @@ export async function addVoiceSample(
             continue;
         }
         const file = voice.source.audioPath;
-        const sourceSha = hashes.get(file) ?? (await sha256FileAsync(file));
-        hashes.set(file, sourceSha);
+        const key = `${file}\0${voice.source.size}\0${voice.source.mtimeMs}`;
+        const sourceSha = hashes.get(key) ?? (await sha256FileAsync(file));
+        hashes.set(key, sourceSha);
         const print = {
             meeting: record.id,
             sourceSha,

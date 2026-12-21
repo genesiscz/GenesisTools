@@ -1019,6 +1019,15 @@ test("a live claim the current record no longer holds cannot dispute another one
     expect(
         authorityAt({ journal, asOf, liveItems: new Map([["planning", current]]) }).map((claim) => claim.item)
     ).toEqual(["i1"]);
+
+    const refreshed = { ...journal[1]!.changes[0]!.after!, evidence: { score: 0.4 } };
+    expect(
+        authorityAt({
+            journal,
+            asOf,
+            liveItems: new Map([["planning", new Map([...current, ["i2", refreshed]])]]),
+        }).map((claim) => claim.item)
+    ).toEqual(["i1", "i2"]);
 });
 
 test("a supplied trial gives a voice pass only the samples of its own model space", () => {

@@ -373,10 +373,11 @@ async function printsOf(options: {
             }
             options.files.set(path, identity);
         }
-        let sourceSha = hashes.get(channel.source.audioPath);
+        const hashKey = `${path}\0${channel.source.size}\0${channel.source.mtimeMs}`;
+        let sourceSha = hashes.get(hashKey);
         if (!sourceSha) {
-            sourceSha = await sha256FileAsync(channel.source.audioPath);
-            hashes.set(channel.source.audioPath, sourceSha);
+            sourceSha = await sha256FileAsync(path);
+            hashes.set(hashKey, sourceSha);
         }
 
         const after: VoicePrint = {

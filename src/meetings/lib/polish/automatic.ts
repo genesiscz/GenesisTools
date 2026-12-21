@@ -229,7 +229,12 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     const suggestion = SUGGESTION.test(text);
     const nearCommitment = decision || action || importanceOf(text).decision;
     // The first sentence is the one the anchored patterns matched. Its end and its date are the commitment's.
-    const statement = statements(text)[0]!;
+    // An abbreviation also splits ("Acme Inc. by"): a new sentence starts with a capital letter.
+    const parts = statements(text);
+    const end = parts.findIndex(
+        (part, i) => !part.endsWith(".") || i === parts.length - 1 || /^["„“(]?\p{Lu}/u.test(parts[i + 1]!)
+    );
+    const statement = parts.slice(0, end + 1).join(" ");
     const evidence = { quote, citation };
     if (
         NO_DECISION.test(text) ||

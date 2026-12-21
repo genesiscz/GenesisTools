@@ -72,11 +72,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
 
     const digest = pcmDigest(samples);
     // A segment past the last sample would make the parent refuse every turn of the clip.
-    const segments = boundNativeTail(
-        segmentSchema.parse(diarizer.process(samples)),
-        samples.length,
-        segmentationDigest
-    );
+    const segments = boundNativeTail(segmentSchema.parse(diarizer.process(samples)), samples.length);
 
     // Private parent/worker protocol. Never forward diagnostics, paths or PCM.
     const wire = SafeJSON.stringify({ segments, version, segmentationDigest, embeddingDigest, pcmDigest: digest });

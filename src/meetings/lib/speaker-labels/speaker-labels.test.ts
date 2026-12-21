@@ -31,7 +31,7 @@ import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check
 import { groupTurns, transcriptMarkdown, transcriptTextLines } from "@genesiscz/utils/transcribe/render";
 import * as terms from "@genesiscz/utils/transcribe/terms";
 import { alignTurns } from "../engine/diarization/alignment";
-import { boundNativeTail, frameModelDigest } from "../engine/diarization/native-protocol";
+import { boundNativeTail } from "../engine/diarization/native-protocol";
 import { detectTurns } from "../engine/diarization/registry";
 import { nativeSegments, sherpaTurns } from "../engine/diarization/SherpaDiarizer";
 import { capturedTurns, projectTurnClusters, scoreTurns, type TurnProjection } from "../engine/diarization/turns";
@@ -58,7 +58,7 @@ import * as labelers from "./index";
 import { mergeLineLabels, proposeSpeakerLabels, strangerSettled } from "./index";
 import { seatLabeler } from "./seat";
 import type { LabelContext, LineLabel, SpeakerLabelerId } from "./types";
-import { voiceWorkerSettings, voiceWorkerStart } from "./voice";
+import { embeddedLineSource, voiceWorkerSettings, voiceWorkerStart } from "./voice";
 
 const START = "2026-11-01T10:00:00.000Z";
 const spies: Array<{ mockRestore(): void }> = [];
@@ -2521,13 +2521,36 @@ describe("provisional occupancy and independent voice evidence", () => {
         });
     });
 
-    test("a turn ending past the clip is cut back only on the known frame grid", () => {
-        // The last analysis frame starts inside the clip and has its centre past the last sample.
-        const length = 32_000;
-        const raw = [{ start: 1.5, end: (118 * 270 + 991 / 2) / 16_000, speaker: 0 }];
-        expect(boundNativeTail(raw, length, frameModelDigest)).toEqual([{ start: 1.5, end: 2, speaker: 0 }]);
-        expect(() => boundNativeTail(raw, length, "another-model")).toThrow("exceeds");
-        expect(() => boundNativeTail([{ start: 1.5, end: 2.5, speaker: 0 }], length, frameModelDigest)).toThrow();
+    test("a short clip keeps its turns when a segment ends past the last sample", () => {
+        // 24768 samples is 1.548 s. sherpa pads a short clip, so ends and starts can lie frames past it.
+        const length = 24_768;
+        const raw = [
+            { start: 0.1, end: 0.9, speaker: 0 },
+            { start: 1, end: 2.5, speaker: 1 },
+            { start: 1.6, end: 2.5, speaker: 2 },
+        ];
+        expect(boundNativeTail(raw, length)).toEqual([
+            { start: 0.1, end: 0.9, speaker: 0 },
+            { start: 1, end: 1.548, speaker: 1 },
+        ]);
+    });
+
+    test("a recording replaced under the same path is hashed again within one pass", async () => {
+        const file = join(mkdtempSync(join(tmpdir(), "line-source-")), "take.wav");
+        const hashes = new Map<string, string>();
+        const addressed = async (content: string) => {
+            writeFileSync(file, content);
+            const source = { audioPath: file, size: content.length, mtimeMs: 1 };
+            const line = {
+                index: 0,
+                seat: "mic" as const,
+                track: "source-mic",
+                channels: [{ quality: "ready" as const, fromSec: 0, toSec: 2, source }],
+            } as unknown as Parameters<typeof embeddedLineSource>[0]["line"];
+            return (await embeddedLineSource({ line, root: "planning", hashes }))?.recordingKey;
+        };
+
+        expect(await addressed("first take")).not.toBe(await addressed("the second take"));
     });
 
     test("unsampled rivals, lookalikes and changed model spaces remain explicit and block propagation", () => {

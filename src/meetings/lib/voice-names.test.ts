@@ -493,6 +493,22 @@ test("a stranger on a seat of one vetoes its owner, and never supplies a differe
     expect(rows.length).toBeGreaterThan(1);
     expect(rows.every((row) => !row.person && row.reason === "not-the-seat-person")).toBe(true);
 });
+test("a named line that may not teach stays out of the exclusion label", async () => {
+    const { opened, record } = await sampledMeeting("named-exclusion");
+    addVoicePrint(record.project!, alice.person, basePrint, "fixture-model");
+    const lines = [5, 10, 15, 20].map((at, i) => ({
+        ...timedLine(i, at, [0, 1], "mic"),
+        canUseAsSeed: i !== 0,
+    }));
+    const labels = await voiceLabeler({ opened, settings, readLines: async () => lines }).propose({
+        project: record.project,
+        attended: [alice, bob],
+        lines: lines.map((l) => ({ index: l.index, fromSec: l.fromSec!, toSec: l.toSec!, seat: l.seat })),
+        certain: new Map([[0, alice.person]]),
+    });
+    expect(labels.map((row) => row.person)).toEqual([undefined, bob.person, bob.person, bob.person]);
+});
+
 test("sound selection uses a measured recorder clock or falls back to the seat's source channel", async () => {
     const sound = meetingSound({
         folder: "/fixture",
