@@ -1,3 +1,9 @@
+import {
+    checkModelAccess,
+    type ModelAccess,
+    ModelAccessError,
+    resolveAllowedTarget,
+} from "@genesiscz/utils/ai/core/model-access";
 import type { ResolvedTarget } from "@genesiscz/utils/ai/core/types";
 import type { EvaluationOptions, Evaluator } from "@genesiscz/utils/ai/evaluation/service";
 import { DEFAULT_CONTROL_MODELS, loadJevSettings } from "@genesiscz/utils/ai/evaluation/settings";
@@ -50,28 +56,31 @@ export async function createControlEvaluator(options: EvaluationOptions): Promis
     };
 }
 
-function checkSubscription(target: ResolvedTarget, mode: Awaited<ReturnType<typeof requireControlModels>>) {
-    if (mode !== "all" && (target.plugin.kind !== "subscription" || target.account.billing.mode !== "subscription")) {
-        throw blocked(`The resolved ${target.plugin.id} account is not a subscription.`);
+/** The shared policy's refusal in the words of `tools control`. With access `all`, the resolver's own error stands. */
+function controlRefusal(error: unknown, mode: ModelAccess): unknown {
+    if (!(error instanceof ModelAccessError)) {
+        return error;
+    }
+
+    // Even a fresh installation with no account configured must tell the user
+    // that adding an API key alone won't enable it for computer use.
+    return mode === "all" ? (error.cause ?? error) : blocked(error.message);
+}
+
+function checkSubscription(target: ResolvedTarget, mode: ModelAccess) {
+    try {
+        checkModelAccess(target, mode);
+    } catch (error) {
+        throw controlRefusal(error, mode);
     }
 }
 
 /** Resolve aliases, explicit accounts, proxies and bare names before touching credentials. */
 export async function controlChatAccount(model: string) {
     const mode = await requireControlModels();
-    const { AiConfigStore } = await import("@genesiscz/utils/ai/config/AiConfigStore");
-    const { resolveModelTarget, ModelResolutionError } = await import("@genesiscz/utils/ai/core/resolve");
-    const store = await AiConfigStore.readOnly();
-    const target = await resolveModelTarget(model, { app: "control", store }).catch((error: unknown) => {
-        if (mode === "subscriptions" && error instanceof ModelResolutionError) {
-            // Even a fresh installation with no account configured must tell the user
-            // that adding an API key alone won't enable it for computer use.
-            throw blocked(error.message);
-        }
-        throw error;
+    return resolveAllowedTarget({ access: mode, app: "control", model }).catch((error: unknown) => {
+        throw controlRefusal(error, mode);
     });
-    checkSubscription(target, mode);
-    return target;
 }
 
 /** Bind exactly the account we checked. A second resolution could choose a different default. */

@@ -11,10 +11,10 @@ import { applySystemPromptPrefix } from "@genesiscz/utils/claude/subscription-bi
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { LanguageModel, LanguageModelUsage, ModelMessage, ToolSet } from "ai";
-import { generateObject, generateText, stepCountIs, streamObject, streamText } from "ai";
+import { generateObject, generateText, NoObjectGeneratedError, stepCountIs, streamObject, streamText } from "ai";
 import type { z } from "zod";
 import { buildProviderOptions } from "../prompt-caching";
-import { recordUsage } from "../usage";
+import { recordUsage, type UsageEvent } from "../usage";
 import type { ModelRef } from "./model-ref";
 import { resolveModel } from "./resolve";
 import type { ResolvedBinding, ResolveOptions } from "./types";
@@ -100,6 +100,8 @@ export interface CallLLMStructuredOptions<S extends z.ZodType = z.ZodType> {
     temperature?: number;
     /** The SDK's own retries; 0 lets a caller with another account to try fail at once. */
     maxRetries?: number;
+    /** Cancels the request itself, as `CallLLMOptions.abortSignal` does. */
+    abortSignal?: AbortSignal;
     /**
      * When set, the call streams via `streamObject` and invokes this with each
      * best-effort partial object. Falls back silently to `generateObject` when
@@ -113,6 +115,8 @@ export interface CallLLMStructuredResult<T> {
     /** `JSON.stringify(object, null, 2)` — convenient for activity-feed prompt logs. */
     content: string;
     usage?: LanguageModelUsage;
+    /** What the usage row booked for this call: the provider's charge or the catalog's list price. Absent: unknown. */
+    costUsd?: number;
 }
 
 /**
@@ -254,7 +258,7 @@ export async function coreChat(options: CoreChatOptions): Promise<CoreChatResult
         const result = await generateText(args);
         const costUsd = upstreamCostUsd(result.providerMetadata);
 
-        logUsage({ target, usage: result.usage, ...(costUsd === undefined ? {} : { costUsd }) });
+        void logUsage({ target, usage: result.usage, ...(costUsd === undefined ? {} : { costUsd }) });
 
         return {
             content: result.text,
@@ -307,7 +311,7 @@ export async function coreChat(options: CoreChatOptions): Promise<CoreChatResult
     const response = await result.response;
     const costUsd = upstreamCostUsd(await result.providerMetadata);
 
-    logUsage({ target, usage, ...(costUsd === undefined ? {} : { costUsd }) });
+    void logUsage({ target, usage, ...(costUsd === undefined ? {} : { costUsd }) });
     log.debug({ model: target.label, chars: content.length }, "stream drained");
 
     return { content, usage, responseMessages: response.messages as ModelMessage[] };
@@ -337,10 +341,11 @@ function upstreamCostUsd(providerMetadata: SharedV4ProviderMetadata | undefined)
 /**
  * Log the call's token usage and record it to the shared usage layer.
  *
- * `recordUsage` is fired rather than awaited: it never rejects (the guarantee is
- * enforced inside it, not assumed here) and awaiting it would put a filesystem
+ * A chat call fires it rather than awaits it: it never rejects (the guarantee is
+ * enforced inside `recordUsage`, not assumed here) and awaiting it would put a filesystem
  * write between the provider's last token and the caller's return. A usage row
- * is accounting; the answer is the product.
+ * is accounting; the answer is the product. A structured call awaits the row, because it
+ * returns the booked cost.
  */
 function logUsage({
     target,
@@ -350,14 +355,14 @@ function logUsage({
     target: CallTarget;
     usage: LanguageModelUsage | undefined;
     costUsd?: number;
-}): void {
+}): Promise<UsageEvent> | undefined {
     // The SDK always hands back a usage OBJECT; a provider that reported nothing
     // shows up as undefined token counts inside it. Both spellings mean the same
     // thing, and recording a 0/0 row for them would assert this call cost $0
     // rather than that its cost is unknown.
     if (!usage || (usage.inputTokens === undefined && usage.outputTokens === undefined)) {
         log.warn({ model: target.label }, "provider returned no usage; cost for this call cannot be attributed");
-        return;
+        return undefined;
     }
 
     log.debug({ model: target.label, usage }, "call usage");
@@ -365,7 +370,7 @@ function logUsage({
     const cacheRead = usageCacheReadTokens(usage);
     const cacheWrite = usageCacheWriteTokens(usage);
 
-    void recordUsage({
+    return recordUsage({
         app: target.app ?? "ai-core",
         accountId: target.accountId ?? "unknown",
         provider: target.provider ?? target.providerType ?? "unknown",
@@ -559,26 +564,40 @@ async function runStructured<S extends z.ZodType>(
         ...(maxTokens ? { maxOutputTokens: maxTokens } : {}),
         ...(temperature !== undefined ? { temperature } : {}),
         ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
+        ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
     };
 
-    if (onPartial) {
-        const streamed = await tryStreamObject({ model: target.model, callArgs, onPartial });
+    try {
+        const streamed = onPartial ? await tryStreamObject({ model: target.model, callArgs, onPartial }) : null;
 
         if (streamed) {
-            return streamed;
+            return { ...streamed, ...bookedCost(await logUsage({ target, usage: streamed.usage })) };
         }
+
+        const result = await generateObject({
+            model: target.model,
+            ...callArgs,
+        });
+        const booked = await logUsage({ target, usage: result.usage });
+
+        return {
+            object: result.object as z.output<S>,
+            content: SafeJSON.stringify(result.object, null, 2),
+            usage: result.usage,
+            ...bookedCost(booked),
+        };
+    } catch (error) {
+        // The provider answered, and the answer did not fit the schema: those tokens were spent too.
+        if (NoObjectGeneratedError.isInstance(error)) {
+            await logUsage({ target, usage: error.usage });
+        }
+
+        throw error;
     }
+}
 
-    const result = await generateObject({
-        model: target.model,
-        ...callArgs,
-    });
-
-    return {
-        object: result.object as z.output<S>,
-        content: SafeJSON.stringify(result.object, null, 2),
-        usage: result.usage,
-    };
+function bookedCost(event: UsageEvent | undefined): { costUsd?: number } {
+    return event?.costUsd === undefined ? {} : { costUsd: event.costUsd };
 }
 
 interface TryStreamObjectOpts<S extends z.ZodType> {
@@ -590,6 +609,7 @@ interface TryStreamObjectOpts<S extends z.ZodType> {
         providerOptions: ReturnType<typeof buildProviderOptions>;
         maxOutputTokens?: number;
         temperature?: number;
+        abortSignal?: AbortSignal;
     };
     onPartial: (partial: unknown) => void;
 }
