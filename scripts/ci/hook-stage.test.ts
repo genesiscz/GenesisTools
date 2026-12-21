@@ -5,7 +5,16 @@ import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
 import { GATE_FAMILIES, gateInfo, type PowerInputs, parsePolicy } from "@genesiscz/utils/power";
 import { descendantPids } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
-import { HOOK_SEQUENCES, heldVerdicts, hookGates, hookSignals, planHook, signalTree, stageGate } from "./hook-stage";
+import {
+    forwardSignals,
+    HOOK_SEQUENCES,
+    heldVerdicts,
+    hookGates,
+    hookSignals,
+    planHook,
+    signalTree,
+    stageGate,
+} from "./hook-stage";
 
 const ROOT = join(import.meta.dir, "../..");
 const NOW = 1_765_000_000_000;
@@ -66,6 +75,18 @@ describe("signalTree", () => {
         }
 
         expect(started.filter(isProcessAlive)).toEqual([]);
+    });
+});
+
+describe("forwardSignals", () => {
+    test("a finished stage keeps no signal handler", () => {
+        const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+        const counts = () => signals.map((signal) => process.listenerCount(signal));
+        const before = counts();
+        const stop = forwardSignals({ pid: process.pid, kill: () => {} });
+        expect(counts()).toEqual(before.map((count) => count + 1));
+        stop();
+        expect(counts()).toEqual(before);
     });
 });
 

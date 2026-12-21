@@ -311,6 +311,21 @@ export function signalTree(child: { pid: number; kill(signal: NodeJS.Signals): v
     child.kill(signal);
 }
 
+/** Passes the wrapper's termination signals on to the whole stage until the returned function is called. */
+export function forwardSignals(child: { pid: number; kill(signal: NodeJS.Signals): void }): () => void {
+    const handlers = (["SIGTERM", "SIGINT", "SIGHUP"] as const).map((signal) => {
+        const handler = () => signalTree(child, signal);
+        process.on(signal, handler);
+        return { signal, handler };
+    });
+
+    return () => {
+        for (const { signal, handler } of handlers) {
+            process.off(signal, handler);
+        }
+    };
+}
+
 /** Runs one child with the decision env, samples its tree when asked, and kills its whole tree at the deadline. */
 async function spawnStage(input: {
     argv: string[];
@@ -325,9 +340,7 @@ async function spawnStage(input: {
         env: { ...env.getProcessEnv(), ...input.childEnv },
     });
     // The hook's watchdog kills this wrapper; pass the signal on to the whole stage, so its compiler stops too.
-    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
-        process.on(signal, () => signalTree(child, signal));
-    }
+    const stopForwarding = forwardSignals(child);
 
     let timedOut = false;
     const deadline = setTimeout(() => {
@@ -357,9 +370,16 @@ async function spawnStage(input: {
     }
 
     const timer = input.sample ? setInterval(sample, SAMPLE_MS) : undefined;
-    const exitCode = await child.exited;
-    clearInterval(timer);
-    clearTimeout(deadline);
+    let exitCode: number;
+    try {
+        exitCode = await child.exited;
+    } finally {
+        // A finished stage keeps no handler: its pid can be reused, and a later signal must not reach that process.
+        stopForwarding();
+        clearInterval(timer);
+        clearTimeout(deadline);
+    }
+
     if (timedOut) {
         out.printlnErr(
             `✖ ${input.argv.join(" ")} did not finish within ${STAGE_DEADLINE_MS / 60_000} minutes and was killed`
