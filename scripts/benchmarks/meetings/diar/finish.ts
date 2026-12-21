@@ -82,6 +82,8 @@ const MIN_LEDGER_LINES = 6;
 /** Files of a meeting folder a finish reads. Journals, clips and earlier voice caches stay behind. */
 const MEETING_FILES = ["source-audio", "source-copy", "frames.jsonl", "ocr.jsonl", "ocr-settings.json", "audio.jsonl"];
 const EVIDENCE_FILES = ["energy.bin", "echo.json", "levels.jsonl", "sound-clock.json"];
+/** Media of the other meetings. The library proves a sample against their records and journals, never their audio. */
+const OTHER_MEDIA = new Set(["frames", "audio", "source-audio", "clips"]);
 const RUNTIME_PACKAGES = ["onnxruntime-common", "onnxruntime-node"];
 
 const [command, ...rest] = process.argv.slice(2);
@@ -243,10 +245,11 @@ function ledgerMeetings(truth: TruthLedger): string[] {
         .sort();
 }
 
-function cloneInto(from: string, to: string): void {
-    const result = Bun.spawnSync(["cp", "-cRp", from, to], { stderr: "pipe" });
+function cloneInto(from: string | readonly string[], to: string): void {
+    const sources = typeof from === "string" ? [from] : from;
+    const result = Bun.spawnSync(["cp", "-cRp", ...sources, to], { stderr: "pipe" });
     if (result.exitCode !== 0) {
-        throw new Error(`cp -cRp ${from}: ${result.stderr.toString().trim()}`);
+        throw new Error(`cp -cRp ${sources[0]}: ${result.stderr.toString().trim()}`);
     }
 }
 
@@ -326,14 +329,28 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
         cloneInto(join(sourceRoot, "..", "packages", "store", "node_modules", pkg), join(runtime, pkg));
     }
 
-    // The rest of the store as it is: the verified library proves a sample against the journal of the meeting it
-    // came from. The scored meeting and the library are written below.
-    const others = readdirSync(sourceRoot)
-        .filter((name) => !name.startsWith(".") && name !== meeting && name !== "voice-library")
-        .map((name) => join(sourceRoot, name));
-    const copied = Bun.spawnSync(["cp", "-cRp", ...others, `${root}/`], { stderr: "pipe" });
-    if (copied.exitCode !== 0) {
-        throw new Error(`cp -cRp of the store: ${copied.stderr.toString().trim()}`);
+    // The rest of the store without its media: the verified library proves a sample against the journal of the
+    // meeting it came from. The scored meeting and the library are written below.
+    for (const other of readdirSync(sourceRoot, { withFileTypes: true })) {
+        if (other.name.startsWith(".") || other.name === meeting || other.name === "voice-library") {
+            continue;
+        }
+
+        const from = join(sourceRoot, other.name);
+        const to = join(root, other.name);
+        if (!other.isDirectory()) {
+            cloneInto(from, to);
+            continue;
+        }
+
+        mkdirSync(to, { mode: 0o700 });
+        const kept = readdirSync(from).filter((name) => !OTHER_MEDIA.has(name));
+        if (kept.length) {
+            cloneInto(
+                kept.map((name) => join(from, name)),
+                `${to}/`
+            );
+        }
     }
 
     for (const file of asIs ? [] : MEETING_FILES) {
