@@ -148,6 +148,7 @@ import {
     trashRootChangeBlocker,
     userTempDir,
     vmDataReason,
+    wantedDiskReserveMB,
 } from "./index";
 
 const AGENT: RmCaller = { agent: "claude-code", sessionId: "sess-1111", isInAgent: true };
@@ -3957,6 +3958,15 @@ describe("the disk reserve for a full disk", () => {
         expect(keepDiskReserve({ megabytes: 1, path, free: roomy }).action).toBe("kept");
         expect(keepDiskReserve({ megabytes: 0, path, free: roomy })).toEqual({ action: "removed", bytes: MB });
         expect(existsSync(path)).toBe(false);
+    });
+
+    test("a sandbox home keeps none, so a scratch home of an agent takes no space for it", async () => {
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: dir("disk-reserve-home") }, () => {
+            expect(wantedDiskReserveMB(128)).toBe(0);
+        });
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: undefined }, () => {
+            expect(wantedDiskReserveMB(128)).toBe(128);
+        });
     });
 
     test("a run on a nearly full disk deletes it before it writes, and a run with room keeps it", () => {

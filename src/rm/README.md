@@ -404,7 +404,8 @@ GenesisTools.app cannot ask) cannot change once it shows, so it lists only the s
 The daily pass keeps a reserve of `diskReserveMB` (default 128, `disk-reserve-mb`, 0 is off) in
 `~/.genesis-tools/rm/disk-reserve.bin` while the disk has 2 GB to spare beside it. A `tools rm` run that finds under
 64 MB free deletes the reserve before it writes anything, so its locks, records and ledger lines still fit, and says
-so on stderr. On a full disk on 2026-11-05, `approve` failed with ENOSPC at its first lock file.
+so on stderr. On a full disk on 2026-11-05, `approve` failed with ENOSPC at its first lock file. A sandbox home
+(`GENESIS_TOOLS_HOME`) keeps no reserve: the one of the real home lies on the same disk and serves both.
 
 ### The audit log
 
