@@ -206,6 +206,28 @@ test("locate says the scratch search stopped at its folder bound, never that no 
     }
 });
 
+test("locate finds a store right under a narrowed scratch root and one level below it", async () => {
+    const { locateMeeting } = await import("./shared");
+    const base = new Storage("meetings-location-shallow-fixture").getBaseDir();
+    const ordinary = genesisToolsDirIn(join(base, "user"), "meetings");
+    mkdirSync(ordinary, { recursive: true });
+
+    for (const [name, home] of [
+        ["at-root", ""],
+        ["one-below", "home"],
+    ]) {
+        const root = join(base, name);
+        const meetings = genesisToolsDirIn(join(root, home), "meetings");
+        const ref = `2026-11-02_17-00-${name}`;
+        mkdirSync(join(meetings, ref), { recursive: true });
+        writeFileSync(join(meetings, ref, "meeting.json"), "{}");
+
+        expect(locateMeeting({ ref, root: ordinary, ordinary, scratchRoots: [root] })).toMatchObject({
+            store: meetings,
+        });
+    }
+});
+
 test("a later recording's old id after a join points a command and the service at the joined record", async () => {
     const store = new MeetingStore();
     const later = "2026-11-01_10-11-later-fixture";

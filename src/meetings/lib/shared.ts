@@ -66,7 +66,8 @@ const skipScratchChildren = new Set([
 /**
  * The scratch scan behind `meetings locate` is bounded: a session home sits a few folders deep, and the walk stops
  * after this many folders and reports that it stopped (`ScratchStop`), never that no store holds the id, because the
- * folders past the bound were not read. The bound counts folders, never time: a clock bound read a busy Mac's stall as
+ * folders past the bound were not read. The depth bound is not reported: a `.genesis-tools` folder more than
+ * `maxDepth` levels below a scratch root is out of the scan's reach. The bound counts folders, never time: a clock bound read a busy Mac's stall as
  * "no store holds it" for a store that was there.
  */
 export const SCRATCH_SCAN = { maxDepth: 8, maxFolders: 5000 } as const;
@@ -89,7 +90,8 @@ function scratchStoreWith(ref: string, roots: string[]): string | ScratchStop | 
         }
         // A session home may be nested, e.g. project/session/round/home. Skip checkouts, generated
         // trees and the contents of each store. Read only the requested record's path.
-        for (const folder of globIterateSync("*/*/**/.genesis-tools", {
+        // From the root itself down, so a root narrowed to one session finds the store right under it.
+        for (const folder of globIterateSync("**/.genesis-tools", {
             cwd,
             absolute: true,
             follow: false,
