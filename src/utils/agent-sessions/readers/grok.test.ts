@@ -730,6 +730,18 @@ test("user-query extraction pulls the tagged query and skips harness info blobs"
     expect(
         extractGrokUserQueriesFromRecord({
             type: "user",
+            content: [
+                {
+                    type: "text",
+                    text: "<user_query>\nUpdate on pull request #42 (https://github.com/example/shop/pull/42), which T3 Code is watching for you:\n- a new comment\n</user_query>",
+                },
+            ],
+        })
+    ).toEqual([]);
+
+    expect(
+        extractGrokUserQueriesFromRecord({
+            type: "user",
             content: [{ type: "text", text: "<user_info>\nOS Version: macos\n</user_info>" }],
         })
     ).toEqual([]);
