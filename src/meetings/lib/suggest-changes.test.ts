@@ -2005,3 +2005,277 @@ test("the selected term adapter needs a declared and observed acronym and treats
         expect(render()).toContain("VQT");
     }
 });
+
+describe("several voices at a microphone that no seat describes", () => {
+    const now = "2026-05-04T09:00:00Z";
+    const [owner, guest] = ["Dana Example", "Eli Example"];
+    const spoken = ["mine", "theirs", undefined] as const;
+
+    /** Sixty microphone lines, in turn: the owner's voice, another person's voice, no clear voice. */
+    function scene(patch: Partial<SuggestInputs> & { voices?: readonly (string | undefined)[] } = {}) {
+        const { voices = spoken, ...inputs } = patch;
+        const voiceAt = (index: number) => voices[index % voices.length];
+        const measuredLines: LineEvidence[] = Array.from({ length: 60 }, (_, index) => ({
+            index,
+            startSec: index * 5,
+            endSec: index * 5 + 4,
+            text: "The next step is the review.",
+            label: index % 2 ? "Speaker 1" : owner,
+            micShare: 1,
+            winner: "self",
+            energyMic: 0.99,
+            energyMicRaw: 0.99,
+            echoOfCall: 0,
+            speaking: {},
+        }));
+        const record = meetingRecordSchema.parse({
+            id: "desk",
+            title: "At the desk",
+            start: now,
+            createdAt: now,
+            createdBy: "new",
+            participants: [{ name: owner, self: true }, { name: guest }],
+        });
+        const data: SuggestInputs = {
+            record,
+            now,
+            measuredLines,
+            sourceWords: [],
+            dictionary: { abbrExpansion: "every", entries: [] },
+            meeting: {
+                sourceMeetingId: "desk",
+                title: "At the desk",
+                start: now,
+                participants: [],
+                transcript: measuredLines.map(({ label, startSec, endSec, text }) => ({
+                    speaker: label,
+                    startSec,
+                    endSec,
+                    text,
+                })),
+                speakers: [],
+                folders: [],
+            },
+            evidence: { selfName: owner, segments: [], speaking: [], files: [] },
+            rules: ["speakers", "evidence"],
+            // The question about the voice stands outside the budget of the ordinary ones.
+            questionBudget: 0,
+            hearings: measuredLines.map(({ index, startSec, endSec }) => ({
+                index,
+                fromSec: startSec,
+                toSec: endSec,
+                side: "mic",
+                verified: false,
+                kind: voiceAt(index) ? "single" : "uncertain",
+                ...(voiceAt(index) ? { group: voiceAt(index) } : {}),
+                samples: 48000,
+                seconds: 80,
+                share: 0.5,
+                digest: "a".repeat(64),
+            })),
+            microphoneGroups: [
+                { group: "mine", seconds: 80, owner: 0.84 },
+                { group: "theirs", seconds: 80, owner: 0.2 },
+            ],
+            ...inputs,
+        };
+        return { data, voiceAt };
+    }
+
+    async function run(data: SuggestInputs) {
+        const { MeetingEngine } = await import("./engine/MeetingEngine");
+        const { correctTranscript } = await import("./transcript-corrections");
+        const { meetingsConfigSchema } = await import("@genesiscz/utils/meetings/config");
+        const record = structuredClone(data.record);
+        applySuggestionChanges(record, MeetingEngine.named("automatic").plan(data));
+        const { entries } = correctTranscript({
+            record,
+            transcript: data.meeting.transcript,
+            config: meetingsConfigSchema.parse({}),
+            format: "json",
+            withSuggested: true,
+        });
+        const open = record.items.flatMap((item) =>
+            item.kind === "question" && item.status === "suggested" ? [item] : []
+        );
+        return { record, entries, open };
+    }
+
+    /** Answer as a person does: the decision stands on every line the question names. */
+    async function answered(record: MeetingRecord, id: string, answer: string) {
+        const { answerQuestion } = await import("./question-answers");
+        const { MeetingRule } = await import("@genesiscz/utils/meetings/rules");
+        const after = structuredClone(record);
+        answerQuestion(after, id, { answer, now });
+        for (const item of after.items) {
+            if (item.status === "confirmed") {
+                item.rules = [...item.rules, MeetingRule.User];
+            }
+        }
+
+        return after;
+    }
+
+    test("only the voice nearest to the owner's samples keeps the owner, and one question asks about the other", async () => {
+        const { data, voiceAt } = scene();
+        const { record, entries, open } = await run(data);
+        for (const [index, line] of entries.entries()) {
+            const voice = voiceAt(index);
+            if (voice === "mine") {
+                expect(line.suggestedSpeaker ?? line.speaker).toBe(owner);
+                expect(line.confidence ?? 1).toBeGreaterThan(0.9);
+            } else if (voice === "theirs") {
+                expect(line).toMatchObject({
+                    speaker: expect.stringContaining("another person at the microphone"),
+                    band: "open",
+                });
+                expect(line.suggestedSpeaker).toBeUndefined();
+            } else {
+                expect(line).toMatchObject({ band: "guess", confidence: 0.5, suggestedSpeaker: owner });
+            }
+        }
+
+        expect(open).toHaveLength(1);
+        expect(open[0]).toMatchObject({ about: "speaker", choices: [guest, owner] });
+        const lines = open[0]!.decides.map((id) => record.items.find((item) => item.id === id));
+        expect(lines.map((item) => item?.kind === "speaker-range" && item.fromSec / 5)).toEqual(
+            expect.arrayContaining([1, 4, 7, 58])
+        );
+        expect(lines).toHaveLength(20);
+
+        const again = await run({ ...data, record });
+        expect(again.record.items).toEqual(record.items);
+    });
+
+    test("a microphone line that nobody measured is as unclear as a line without a voice", async () => {
+        const { data } = scene();
+        const { entries } = await run({ ...data, hearings: data.hearings!.filter((row) => row.index !== 9) });
+        expect(entries[9]).toMatchObject({ confidence: 0.5, suggestedSpeaker: owner });
+        expect(entries[12]!.confidence ?? 1).toBeGreaterThan(0.9);
+    });
+
+    test("one answer names every line of the voice, and nothing is asked again", async () => {
+        const { data, voiceAt } = scene();
+        const first = await run(data);
+        const { entries, open } = await run({
+            ...data,
+            record: await answered(first.record, first.open[0]!.id, guest),
+        });
+        expect(open).toEqual([]);
+        expect(entries.filter((_, index) => voiceAt(index) === "theirs").every((line) => line.speaker === guest)).toBe(
+            true
+        );
+        expect(entries[0]!.speaker).toBe(owner);
+        expect(entries[3]!.suggestedSpeaker).toBe(owner);
+    });
+
+    test("without a saved voice of the owner no line has the owner's name before the answer", async () => {
+        const { data, voiceAt } = scene({
+            microphoneGroups: [
+                { group: "mine", seconds: 90 },
+                { group: "theirs", seconds: 80 },
+            ],
+        });
+        const first = await run(data);
+        expect(first.entries.some((line) => line.speaker.includes(owner) || line.suggestedSpeaker)).toBe(false);
+        expect(first.open).toHaveLength(1);
+        expect(first.open[0]!.decides).toHaveLength(20);
+
+        const mine = await run({ ...data, record: await answered(first.record, first.open[0]!.id, owner) });
+        expect(mine.entries[0]).toMatchObject({ speaker: owner });
+        expect(mine.entries[1]!.speaker).toContain("another person at the microphone");
+        expect(mine.entries[2]).toMatchObject({ confidence: 0.5, suggestedSpeaker: owner });
+        expect(mine.open).toHaveLength(1);
+        const both = await run({ ...data, record: await answered(mine.record, mine.open[0]!.id, guest) });
+        expect(both.open).toEqual([]);
+        expect(both.entries.filter((_, index) => voiceAt(index)).map((line) => line.speaker)).toEqual(
+            Array.from({ length: 40 }, (_, index) => (index % 2 ? guest : owner))
+        );
+    });
+
+    test("one person at the microphone, a short second voice, or a declared seat changes nothing", async () => {
+        const plan = async (data: SuggestInputs) => (await run(data)).record.items;
+        const alone = scene({ voices: ["mine", "mine", undefined] }).data;
+        expect(await plan(alone)).toEqual(await plan({ ...alone, microphoneGroups: undefined }));
+
+        const brief = scene().data;
+        const visit = {
+            ...brief,
+            hearings: brief.hearings!.map((row) =>
+                row.group === "theirs" && row.index > 20 ? { ...row, group: "mine" } : row
+            ),
+        };
+        expect(await plan(visit)).toEqual(await plan({ ...visit, microphoneGroups: undefined }));
+
+        const seated = scene().data;
+        seated.record.seats = { room: [owner], remote: [] };
+        expect(await plan(seated)).toEqual(await plan({ ...seated, microphoneGroups: undefined }));
+    });
+
+    test("each piece of a joined recording has its own voices, so one person in two pieces is one person", async () => {
+        const { data } = scene();
+        const pieces = data.microphoneGroups!.map((row) => ({ ...row, recording: row.group }));
+        const plain = await run({ ...data, microphoneGroups: undefined });
+        expect((await run({ ...data, microphoneGroups: pieces })).record.items).toEqual(plain.record.items);
+    });
+
+    test("a voice is compared with the owner's samples of every project, and only with one of the same encoder", async () => {
+        const { microphoneGroups } = await import("./engine/evidence/SharedMicrophone");
+        const { readVoiceLibrary } = await import("@genesiscz/utils/meetings/voice-library");
+        const empty = readVoiceLibrary();
+        const sample = (name: string, project: string, embedding: number[]) => ({
+            id: `vs_${project}-${name}` as const,
+            owner: { name },
+            project,
+            origin: "answer" as const,
+            acquiredBy: "live" as const,
+            source: { rootMeeting: project, lineKey: name, recordingKey: project },
+            meeting: project,
+            sourceSha: project,
+            seat: "mic" as const,
+            track: "source-mic" as const,
+            fromSec: 0,
+            toSec: 3,
+            embedding,
+            confirmedAt: now,
+        });
+        const view = {
+            ...empty,
+            library: {
+                ...empty.library,
+                model: "encoder",
+                samples: [
+                    sample(owner, "garden", [2, 0, 0]),
+                    sample(owner, "studio", [0, 5, 0]),
+                    sample(guest, "garden", [0, 0, 1]),
+                ],
+            },
+        };
+        const row = { seat: "mic" as const, track: "source-mic" as const, seconds: 40, recording: "piece" };
+        const groups = [
+            { ...row, group: "a", model: "encoder", vector: [3, 3, 0] },
+            { ...row, group: "b", model: "another", vector: [3, 3, 0] },
+            { ...row, group: "c", model: "encoder", vector: [1, 0, 0], seat: "call" as const },
+        ];
+        const input = { record: scene().data.record, groups, selfName: owner };
+        const [near, other, ...rest] = microphoneGroups({ ...input, view });
+        expect(near).toMatchObject({ group: "a", recording: "piece", seconds: 40 });
+        expect(near!.owner).toBeCloseTo(1, 5);
+        expect(other).toEqual({ group: "b", recording: "piece", seconds: 40 });
+        expect(rest).toEqual([]);
+        expect(microphoneGroups(input).every((group) => group.owner === undefined)).toBe(true);
+    });
+
+    test("a run with the rule takes back the owner that an earlier run wrote on another voice", async () => {
+        const { data, voiceAt } = scene();
+        const before = await run({ ...data, microphoneGroups: undefined });
+        expect(before.entries.filter((line) => (line.suggestedSpeaker ?? line.speaker) === owner)).toHaveLength(60);
+        const { entries } = await run({ ...data, record: before.record });
+        for (const [index, line] of entries.entries()) {
+            const share = (line.suggestedSpeaker ?? line.speaker) === owner ? (line.confidence ?? 1) : 0;
+            const most = { mine: 1, theirs: 0 }[voiceAt(index) ?? ""] ?? 0.5;
+            expect(share).toBeLessThanOrEqual(most);
+            expect(share > 0).toBe(most > 0);
+        }
+    });
+});

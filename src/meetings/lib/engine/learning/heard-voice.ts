@@ -95,7 +95,7 @@ function storedVoice(item: MeetingItem): HeardVoice | undefined {
 }
 
 /** The person a person's decision gives a range, with the act that did it. */
-function voteOf(item: MeetingItem): Vote | undefined {
+export function voteOf(item: MeetingItem): Vote | undefined {
     if (item.kind !== "speaker-range" || item.status !== "confirmed" || !item.speaker || item.voices) {
         return undefined;
     }

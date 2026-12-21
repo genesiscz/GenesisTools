@@ -29,6 +29,7 @@ import { contextEntryText } from "./context-file";
 import { previewShare } from "./energy";
 import { loadMeetingContext, type MeetingContextResult } from "./engine/context/observations";
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
+import { microphoneGroups, microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
 import { RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
 import { voiceGuessSource } from "./engine/learning/guess-sources";
@@ -645,6 +646,16 @@ async function readSuggestInputs(
         inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
         inputs.hearings = recording.report.hearings;
         inputs.channelAlternatives = recording.alternatives;
+        const selfName = record.participants.find((person) => person.self)?.name ?? inputs.evidence?.selfName;
+        inputs.microphoneGroups =
+            selfName === undefined
+                ? undefined
+                : microphoneGroups({
+                      record,
+                      groups: recording.voiceGroups().voices.values(),
+                      selfName,
+                      view: options.learning ? profiles?.view : enabled ? readVoiceLibrary() : undefined,
+                  });
         recording.report.profiles = {
             policy: enabled ? (profiles?.support.policy ?? "no-project") : "disabled",
             eligible: profiles?.view.library.samples.length ?? 0,
@@ -975,12 +986,15 @@ async function previewWithInputs(
                 throw new Error("Voice comparison unavailable for the selected inputs");
             }
         }
-        const occupancy = recording && microphoneQuestion(options.record, recording.hearings);
+        const changes = configuredPlan(inputs, config, features, engine);
+        // The question about the voice at the microphone stands in the record: the general advice adds nothing to it.
+        const asked = changes.fresh.some((item) => item.kind === "question" && microphoneVoiceOf(item));
+        const occupancy = !asked && recording && microphoneQuestion(options.record, recording.hearings);
         if (occupancy) {
             warnings.push(occupancy);
         }
         return {
-            changes: configuredPlan(inputs, config, features, engine),
+            changes,
             ...(recording ? { recording } : {}),
             warnings,
             ...suggestDeviceOffers(opened, options.rules, config),

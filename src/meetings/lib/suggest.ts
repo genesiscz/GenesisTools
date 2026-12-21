@@ -30,6 +30,7 @@ import { OccupancyDraft } from "./engine/evidence/OccupancyDraft";
 import { ProposalReconciler } from "./engine/evidence/ProposalReconciler";
 import { supportForRecord } from "./engine/evidence/RecordingSupport";
 import { assignments } from "./engine/evidence/registry";
+import { type MicrophoneGroup, microphoneVoiceOf, SharedMicrophone } from "./engine/evidence/SharedMicrophone";
 import type { FusionSettings } from "./engine/evidence/SpeakerAgreement";
 import type { Hearing } from "./engine/input/RecordingObservations";
 import { actionMentions } from "./engine/review/ActionMentions";
@@ -46,6 +47,7 @@ import {
     DEFAULT_WORD_MIN_OCCURRENCES,
     doubtsNamedPerson,
     groupSpeakerQuestions,
+    microphoneVoiceQuestion,
     openQuestions,
     questionFor,
     refreshSpeakerQuestions,
@@ -326,6 +328,8 @@ export interface SuggestInputs {
     /** Measurements shared with the sampled questions of the same run, on the source labels. */
     measuredLines?: LineEvidence[];
     hearings?: readonly Hearing[];
+    /** The voices of the microphone against the owner's samples. Without them a microphone line is the owner's. */
+    microphoneGroups?: readonly MicrophoneGroup[];
     /** Optional candidates only. Never feed an alternate channel to a learning or occupancy rule. */
     channelAlternatives?: ReadonlyMap<number, Hearing>;
     speakerCues?: readonly import("./engine/context/ScreenActivity").ScreenSpeakerCue[];
@@ -576,6 +580,17 @@ function buildSuggestions(
         };
     }
     const speakers = new LineSpeakers({
+        microphone:
+            options.hearings && options.microphoneGroups && selfNameForDeparture
+                ? SharedMicrophone.of({
+                      record,
+                      hearings: options.hearings,
+                      groups: options.microphoneGroups,
+                      transcript: sourceLines,
+                      selfName: selfNameForDeparture,
+                      merges: options.peopleMerges,
+                  })
+                : undefined,
         hearings: assignment.activity ? options.hearings : undefined,
         devices: options.devices,
         merges: options.peopleMerges,
@@ -845,7 +860,9 @@ function buildSuggestions(
     // A line with a confirmed name is asked again only when the voice says that this person is not the speaker.
     const nameOf = confirmedNames(record.items);
     const unnamed = taken.filter(
-        (item) => item.kind !== "speaker-range" || doubtsNamedPerson(item) || nameOf(item) === undefined
+        (item) =>
+            !microphoneVoiceOf(item) &&
+            (item.kind !== "speaker-range" || doubtsNamedPerson(item) || nameOf(item) === undefined)
     );
     const voiceQuestions = groupSpeakerQuestions(unnamed, askedItems, context);
     const candidates = unnamed
@@ -882,6 +899,7 @@ function buildSuggestions(
     const signatureQuestions = taken
         .filter(
             (item) =>
+                !microphoneVoiceOf(item) &&
                 item.evidence?.reviewOnly !== true &&
                 item.evidence?.strangerStretch === undefined &&
                 item.evidence?.exclusionStretch === undefined
@@ -915,6 +933,10 @@ function buildSuggestions(
                 : [],
         ask: (question, focus) => proposals.ask(question, focus),
     });
+    const atMicrophone = microphoneVoiceQuestion(taken, context);
+    if (atMicrophone) {
+        proposals.ask(atMicrophone);
+    }
     proposals.finish();
     if (!policy.material && options.quality && options.rules.includes("evidence")) {
         addQualityQuestions({

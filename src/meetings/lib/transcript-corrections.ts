@@ -31,6 +31,7 @@ import { formatClock, type TranscriptFormat } from "@genesiscz/utils/transcribe/
 import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { guardedSpeakerReview } from "./engine/evidence/attribution";
+import { microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
 import { relatedReadings } from "./engine/review/RecurringReview";
 import { repeatedLabelScores } from "./engine/review/RepeatedLabelReview";
 import { openQuestions } from "./questions";
@@ -600,6 +601,23 @@ export function correctTranscript(options: {
                         guess: false,
                         questioned: true,
                         unclear: { label: dispute.label, readings: [] },
+                    },
+                ];
+            }
+            const stranger = options.withSuggested && proposal && microphoneVoiceOf(proposal);
+            if (stranger && stranger.voice !== "unclear" && !assigned && proposal.status === "suggested") {
+                const why =
+                    stranger.voice === "other"
+                        ? "another person at the microphone"
+                        : "one of several at the microphone";
+                return [
+                    {
+                        ...entry,
+                        speaker: `[${unclearLabel}: ${why}]`,
+                        band: "open",
+                        guess: false,
+                        questioned: true,
+                        unclear: { label: proposal.label, readings: [] },
                     },
                 ];
             }

@@ -191,7 +191,28 @@ export class ProposalReconciler {
         options: { recheck: boolean; applyAbove?: number; fusion?: Partial<FusionSettings> }
     ) {
         const partition = (item: NewItem) => eligibleRanges(item, context, policy);
-        const judge = (item: NewItem) => policy.judge(item, context);
+        const ceilingOf = (item: NewItem) =>
+            item.kind === "speaker-range" ? context.speakers.ownerCeiling(item) : undefined;
+        const judge = (item: NewItem) => {
+            const judged = policy.judge(item, context);
+            const ceiling = ceilingOf(judged);
+            if (ceiling === undefined || judged.kind !== "speaker-range" || (judged.confidence ?? 0) < ceiling) {
+                return judged;
+            }
+
+            const scores = speakerScoresOf(judged);
+            return {
+                ...judged,
+                confidence: ceiling,
+                evidence: {
+                    ...judged.evidence,
+                    microphoneVoice: { voice: "unclear" },
+                    ...(scores.length && judged.speaker
+                        ? { candidateScores: anchorScores(scores, judged.speaker, ceiling) }
+                        : {}),
+                },
+            };
+        };
         const applyAbove = options.applyAbove ?? DEFAULT_APPLY_ABOVE;
         for (const prior of this.existing) {
             if (options.recheck && prior.kind === "speaker-range" && prior.status === "suggested" && automated(prior)) {
@@ -207,6 +228,9 @@ export class ProposalReconciler {
                     }
                     if (part.evidence) {
                         prior.evidence = part.evidence;
+                    }
+                    if (ceilingOf(prior) !== undefined) {
+                        prior.confidence = part.confidence;
                     }
                 }
             }

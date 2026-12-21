@@ -8,6 +8,7 @@ import { speakerScoresOf } from "../../speaker-scores";
 import type { Hearing } from "../input/RecordingObservations";
 import { type AttributionMode, guardSpeakerAttribution } from "./attribution";
 import type { RecordingSupport } from "./RecordingSupport";
+import { microphoneVoiceOf, voiceId } from "./SharedMicrophone";
 
 import { LegacyAgreement } from "./SpeakerAgreement";
 
@@ -112,6 +113,13 @@ export function eligibleRanges(item: NewItem, context: AttributionContext, polic
         const first = part[0]!;
         const last = part.at(-1)!;
         const eligible = speakers.eligibility.get(first.index)!;
+        // The voices of the microphone changed since the run that wrote this: an answer, a seat or a new grouping.
+        const stranger = microphoneVoiceOf(item);
+        const now = stranger && speakers.microphoneLine(first.index);
+        if (stranger && (now?.voice !== stranger.voice || (now.group && voiceId(now.group)) !== stranger.group)) {
+            return [];
+        }
+
         const allows = (name: string) =>
             !speakers.isRoomDevice(name) && eligible.choices.some((other) => sameName(name, other));
         const candidates = item.candidates?.filter(allows);

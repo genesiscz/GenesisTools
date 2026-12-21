@@ -16,6 +16,7 @@ import { citesPoint, keyWords, type SummaryPoint } from "@genesiscz/utils/transc
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import type { MutedCallLines } from "./call-mutes";
+import { microphoneVoiceOf, voiceId } from "./engine/evidence/SharedMicrophone";
 import { actionMentions } from "./engine/review/ActionMentions";
 import { needsCommitmentReview } from "./polish/commitments";
 import type { LineSpeakers } from "./speaker-evidence";
@@ -500,6 +501,16 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
         ) {
             continue;
         }
+        const voice = microphoneVoiceOf(question);
+        if (voice) {
+            if (!speakers.microphone?.unnamed.some(({ group }) => voiceId(group) === voice.group)) {
+                question.status = "rejected";
+                question.evidence = { ...question.evidence, retired: "speaker-eligibility" };
+            }
+
+            continue;
+        }
+
         const ranges = question.decides.flatMap((id) => {
             const target = byId.get(id);
             return target?.kind === "speaker-range" ? [target] : [];
@@ -566,6 +577,66 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
  *   like an identifier, or seen twice with a capital that no sentence start explains (a name).
  * The question carries its impact and signature in `evidence`; `selectQuestions` clusters and ranks them.
  */
+/**
+ * The one question about the voices of a microphone that no seat describes (`SharedMicrophone`): one voice at a time,
+ * the one with the most speech first, and never twice about the same voice. Its answer names every line of the voice.
+ */
+export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionContext): NewQuestion | undefined {
+    const asked = items.filter(
+        (item) =>
+            item.kind === "question" && microphoneVoiceOf(item) && item.evidence?.retired !== "speaker-eligibility"
+    );
+    if (asked.some((question) => question.status === "suggested")) {
+        return undefined;
+    }
+
+    const nameOf = confirmedNames(items);
+    for (const voice of context.speakers?.microphone?.unnamed ?? []) {
+        const group = voiceId(voice.group);
+        const ranges = items.filter(
+            (item): item is RangeItem =>
+                item.kind === "speaker-range" &&
+                item.status === "suggested" &&
+                microphoneVoiceOf(item)?.group === group &&
+                nameOf(item) === undefined
+        );
+        if (!ranges.length || asked.some((question) => microphoneVoiceOf(question)?.group === group)) {
+            continue;
+        }
+
+        const heard = voice.lines.reduce((a, b) => (b.toSec - b.fromSec > a.toSec - a.fromSec ? b : a));
+        const clip = { fromSec: heard.fromSec, toSec: heard.toSec };
+        const people = speakerChoices(context.candidates ?? [], undefined, [], context.speakers);
+        const isOwner = (name: string) => context.speakers?.isOwner(name) ?? false;
+        const { length } = voice.lines;
+        return {
+            kind: "question",
+            status: "suggested",
+            about: "speaker",
+            group: "rules",
+            fromSec: Math.min(...ranges.map((range) => range.fromSec)),
+            toSec: Math.max(
+                ...ranges.map(({ evidence, toSec }) => (typeof evidence?.endSec === "number" ? evidence.endSec : toSec))
+            ),
+            question: voice.ownerKnown
+                ? `Another person speaks at your microphone, on ${length} lines. Who is it?`
+                : `Several people speak at your microphone. Who is this one, on ${length} lines?`,
+            // The owner stays a choice: the grouping can hear one person as two voices.
+            choices: [...people.filter((name) => !isOwner(name)), ...people.filter(isOwner)],
+            decides: ranges.map((range) => range.id),
+            clip,
+            confidence: ranges[0]!.confidence,
+            rules: ranges[0]!.rules,
+            evidence: {
+                microphoneVoice: { voice: voice.ownerKnown ? "other" : "unknown", group },
+                review: { rank: 2, consequential: true, representative: clip },
+            },
+        };
+    }
+
+    return undefined;
+}
+
 export function questionFor(item: MeetingItem, context: QuestionContext): NewQuestion | undefined {
     // A range that findings from other evidence agree with (`evidence.agreeing`) is asked by their joint confidence.
     const confidence = item.kind === "speaker-range" ? fusedConfidence(item) : item.confidence;

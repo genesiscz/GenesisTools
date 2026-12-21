@@ -971,13 +971,17 @@ export function predictionScope(): VoiceScopeSettings["sampleScope"] {
 }
 
 export function predictionPrints(input: {
-    project: string;
+    /** Without a project only the scope `all` has samples to give. */
+    project?: string;
     scope?: VoiceScopeSettings["sampleScope"];
     target?: TargetSource;
     owners?: readonly VoiceOwner[];
     view?: VoiceLibrarySnapshot;
 }): PredictionPrints {
-    projectNameSchema.parse(input.project);
+    if (input.project !== undefined) {
+        projectNameSchema.parse(input.project);
+    }
+
     const view = input.view ?? readVoiceLibrary();
     const { library, conflicts } = view;
     const directory = groupedOwners(view);
