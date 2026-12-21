@@ -18,6 +18,7 @@ export function teamsHtmlToMarkdown(html: unknown, attachments: Attachment[] = [
 
     let prepared = stripReplyQuotes(raw);
     prepared = prepared.replace(/&nbsp;/gi, " ").replace(/\u00a0/g, " ");
+    prepared = markMentions(prepared);
     prepared = paragraphsAsLines(prepared);
     prepared = hoistOrphanNestedLists(prepared);
     prepared = rewriteImages(prepared, attachments);
@@ -70,6 +71,17 @@ function stripReplyQuotes(html: string): string {
     return out + html.slice(cursor);
 }
 
+const MENTION = /<span\b[^>]*itemtype=["']http:\/\/schema\.skype\.com\/Mention["'][^>]*>([^<]*)<\/span>/gi;
+
+/** Teams draws a mention as a coloured name; in markdown it is a bold "@name", so it does not read as plain text. */
+function markMentions(html: string): string {
+    return html.replace(MENTION, (_match, name: string) => {
+        const trimmed = name.trim();
+
+        return trimmed ? `<strong>@${trimmed}</strong>` : "";
+    });
+}
+
 const LINE_BREAK = "<br data-teams-line>";
 
 /**
@@ -78,6 +90,7 @@ const LINE_BREAK = "<br data-teams-line>";
  */
 function paragraphsAsLines(html: string): string {
     return html
+        .replace(/<br\s*\/?>\s*?\n?/gi, LINE_BREAK)
         .replace(/<\/p>\s*<p\b[^>]*>/gi, LINE_BREAK)
         .replace(/(?:<br data-teams-line>\s*){2,}/gi, "</p><p>")
         .replace(/(<p\b[^>]*>|<br data-teams-line>)( {2,})/gi, (_match, open: string, indent: string) => {
