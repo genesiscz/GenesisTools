@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { suggestCommand } from "@genesiscz/utils/cli";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import type { Command } from "commander";
@@ -80,7 +80,7 @@ export function registerProfileCommands(parent: Command): void {
         .option("--json", "The report as JSON")
         .addHelpText(
             "after",
-            `\nExamples:\n  ${suggestCommand("tools ts profile", { add: ["ai", "--runs", "3", "--threads", "--", "usage", "sessions", "--json", "--fresh"] })}\n  ${suggestCommand("tools ts profile", { add: ["src/ts/index.ts", "--focus", "collect", "--", "skeleton", "src/utils"] })}`
+            `\nExamples:\n  ${toolCommand("ts profile", "ai", "--runs", "3", "--threads", "--", "usage", "sessions", "--json", "--fresh")}\n  ${toolCommand("ts profile", "src/ts/index.ts", "--focus", "collect", "--", "skeleton", "src/utils")}`
         )
         .action(async (entry: string, args: string[], options: ProfileCommandOptions, command: Command) => {
             await runUsage(command, async () => {

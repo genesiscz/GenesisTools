@@ -301,6 +301,7 @@ function requireBuildFlags(opts: BuildOpts): void {
         fail(
             "--build-cmd needs --repo, --commit and --output",
             suggestCommand(CMD, {
+                subcommand: ["sourcemaps"],
                 add: ["--repo", ".", "--commit", "<sha>", "--build-cmd", "'<cmd>'", "--output", "<dir>"],
             })
         );
@@ -893,7 +894,7 @@ Only env OBJECTS are recoverable: a value a define replaced one by one has lost 
                 if (!built) {
                     fail(
                         "nothing to build",
-                        suggestCommand(CMD, { add: ["build", "--repo", ".", "--commit", "HEAD"] })
+                        suggestCommand(CMD, { subcommand: ["sourcemaps"], add: ["--repo", ".", "--commit", "HEAD"] })
                     );
                 }
 
