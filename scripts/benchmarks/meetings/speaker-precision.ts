@@ -9,6 +9,10 @@
  * With --pass, the speakers pass runs on the blinded record first, with the meeting's own voice samples left out of
  * the library, so the pass cannot read its answer back.
  *
+ * This truth is record truth: one answer can name many lines, and about one of its lines in three is another person's.
+ * `truth.*` counts all of it and `oneLine.*` the answers that named one line. Neither is a gate: ear truth is
+ * (`diar/finish.ts score`).
+ *
  * It only runs on a scratch home: GENESIS_TOOLS_HOME must be set and must not be the user's home.
  *
  *   GENESIS_TOOLS_HOME=<scratch> bun scripts/benchmarks/meetings/speaker-precision.ts --out <file.json> \
@@ -464,9 +468,16 @@ async function measure(options: {
                     ? `${shown}-${same(name!, decided.speaker) ? "correct" : "wrong"}`
                     : shown;
             add(`truth.${outcome}`);
+            if (decided.answerLines === 1) {
+                add(`oneLine.${outcome}`);
+            }
+
             add(`via.${decided.via}`);
         } else if (decided) {
             add("truth.gone");
+            if (decided.answerLines === 1) {
+                add("oneLine.gone");
+            }
         }
 
         if (!decided && name !== undefined && ruledOut.some((person) => same(person, name!))) {
@@ -576,6 +587,7 @@ for (const result of results) {
 const withTruth = results.filter((result) => result.truthLines > 0);
 const report = {
     home,
+    truth: "record" as const,
     pass: args.pass,
     set: args.set ?? [],
     meetings: results.length,

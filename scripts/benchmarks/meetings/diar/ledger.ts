@@ -18,6 +18,10 @@
  * Names pass through the merges of the store's people book, so an alias and its person are one name. An answer of
  * "several people" or "someone else" stays a row (person `several` or `someone-else`); "cannot tell" is dropped.
  * Two sources that name one line differently become a conflict that holds every row; the ledger never picks.
+ *
+ * `listening` and `page` rows are ear truth: a person heard that very line. A `record` row keeps the answer that named
+ * it and how many lines that answer named, because one answer often names a whole voice, and some of its lines are
+ * another person's. A scorer reports the two apart (`truthOf`, `TRUTH_PARTS`), and ear truth is the gate.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -33,7 +37,7 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { sourceRefOf } from "../../../../src/meetings/lib/sources";
 import { collectTruth } from "../truth";
 import { lineOfClip } from "./lines";
-import type { LineTruth, TruthConflict, TruthLedger, TruthSource } from "./types";
+import type { LineTruth, PersonTruth, TruthConflict, TruthLedger, TruthSource } from "./types";
 
 /** An answer whose line starts further than this from the answer's start is about another line. */
 const ANSWER_MATCH_SEC = 2;
@@ -98,25 +102,50 @@ export function assembleLedger(rows: readonly LineTruth[], builtAt: string): Omi
     return { version: 1, builtAt, lines, conflicts };
 }
 
-/** Ledger lines of one meeting: one person per line, conflicts and non-persons left out. */
-export function truthOf(truth: TruthLedger, meeting: string): Map<number, string> {
+/**
+ * Ledger lines of one meeting: one person per line and how a person named it, conflicts and non-persons left out. A
+ * line that both a listening page and the record name is ear truth.
+ */
+export function truthOf(truth: TruthLedger, meeting: string): Map<number, PersonTruth> {
     const conflicts = new Set(truth.conflicts.filter((c) => c.meeting === meeting).map((c) => c.line));
-    const lines = new Map<number, string>();
+    const lines = new Map<number, PersonTruth>();
     for (const row of truth.lines) {
         if (
             row.meeting !== meeting ||
             conflicts.has(row.line) ||
             row.person === SEVERAL ||
             row.person === SOMEONE_ELSE ||
-            lines.has(row.line)
+            (lines.has(row.line) && row.source === "record") ||
+            lines.get(row.line)?.kind === "ear"
         ) {
             continue;
         }
 
-        lines.set(row.line, row.person);
+        lines.set(row.line, kindOf(row));
     }
 
     return lines;
+}
+
+function kindOf(row: LineTruth): PersonTruth {
+    const kind = row.source === "record" ? "record" : "ear";
+    return { person: row.person, kind, strong: kind === "ear" || row.answerLines === 1 };
+}
+
+/**
+ * The parts a scorer reports, never summed: ear truth decides (the gate), record truth stands beside it, and
+ * `one-line` is the part of the record truth whose answer named that line alone.
+ */
+export const TRUTH_PARTS = ["ear", "record", "one-line"] as const;
+export type TruthPart = (typeof TRUTH_PARTS)[number];
+
+export function inPart(truth: PersonTruth, part: TruthPart): boolean {
+    return part === "one-line" ? truth.kind === "record" && truth.strong : truth.kind === part;
+}
+
+/** Person per line of one part of the truth. */
+export function truthPart(truth: ReadonlyMap<number, PersonTruth>, part: TruthPart): Map<number, string> {
+    return new Map([...truth].flatMap(([line, row]) => (inPart(row, part) ? [[line, row.person] as const] : [])));
 }
 
 export function canonicalNames(storeRoot: string): (name: string) => string {
@@ -166,6 +195,8 @@ function recordRows(opened: Opened, canonical: (name: string) => string): LineTr
             origin,
             ...(decided.at ? { decidedAt: decided.at } : {}),
             side: seat === "mic" ? "room" : seat === "call" ? "call" : "unknown",
+            answer: decided.answer,
+            answerLines: decided.answerLines,
         });
     }
     return rows;

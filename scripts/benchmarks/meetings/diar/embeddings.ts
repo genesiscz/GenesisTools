@@ -5,6 +5,10 @@
  *
  *   bun scripts/benchmarks/meetings/diar/embeddings.ts --model <onnx> [--model <onnx> ...] --out <report.json>
  *       [--min-sec 1.5] [--threads 1] [--meeting <id>] [--bench <dir>] [--pieces <hypothesis>] [--rounds 200]
+ *       [--truth ear|record|one-line]
+ *
+ * One run scores one part of the truth. The default is ear truth, which decides; a pair never mixes an ear line with
+ * a record line.
  *
  * `--pieces <hypothesis>` embeds, instead of the whole line, every stretch of the line that a turn of that own-corpus
  * hypothesis covers (`run.ts diarize --corpus own --label <hypothesis>`), each of `--min-sec` or more: the speech the
@@ -28,7 +32,8 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { decodeTrack } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
 import { hypothesisDir, setBenchRoot } from "./corpus";
-import { ownCorpus, ownLinesOf } from "./own";
+import { TRUTH_PARTS } from "./ledger";
+import { ownCorpus, ownLinesByTruth } from "./own";
 import { parseRttm } from "./rttm";
 import { aucOf, cosineTable, eerOf, type PersonVector, pairScores, type Separation, separationOf } from "./separation";
 
@@ -45,6 +50,7 @@ const { values: args } = parseArgs({
         bench: { type: "string" },
         pieces: { type: "string" },
         rounds: { type: "string", default: "200" },
+        truth: { type: "string", default: "ear" },
     },
 });
 
@@ -120,6 +126,11 @@ if (!files.length || !args.out) {
     throw new Error("Usage: embeddings.ts --model <onnx> [--model <onnx> ...] --out <report.json>");
 }
 
+const truthPart = TRUTH_PARTS.find((part) => part === args.truth);
+if (!truthPart) {
+    throw new Error(`--truth must be one of: ${TRUTH_PARTS.join(", ")}`);
+}
+
 const minSec = Number(args["min-sec"]);
 const threads = Number(args.threads);
 const rounds = Number(args.rounds);
@@ -150,7 +161,7 @@ for (const item of items) {
         "mic",
         0
     );
-    const lines = ownLinesOf(item.id).lines.filter((line) => line.toSec - line.fromSec >= minSec);
+    const lines = ownLinesByTruth(item.id)[truthPart].filter((line) => line.toSec - line.fromSec >= minSec);
     const pieces = args.pieces ? piecesOf(item.id, args.pieces, lines) : undefined;
     const clips = lines.flatMap((line) =>
         (pieces?.get(line.line) ?? [line]).map((span) => ({
@@ -240,6 +251,7 @@ for (const item of items) {
 const report = {
     commit: commit(),
     ranAt: new Date().toISOString(),
+    truth: truthPart,
     minSec,
     threads,
     pieces: args.pieces ?? null,

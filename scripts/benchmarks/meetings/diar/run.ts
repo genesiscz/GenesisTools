@@ -27,8 +27,9 @@ import { detectTurns, diarizers } from "../../../../src/meetings/lib/engine/diar
 import { decodeTrack } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
 import { benchRoot, corpusOf, hypothesisDir, setBenchRoot } from "./corpus";
 import { scoreDer } from "./der";
+import { TRUTH_PARTS } from "./ledger";
 import { scoreLines } from "./lines";
-import { ownCorpus, ownLinesOf, wavSeconds } from "./own";
+import { ownCorpus, ownLinesByTruth, wavSeconds } from "./own";
 import { formatRttm, parseRttm } from "./rttm";
 import type { BenchReport, BenchRow, CorpusSplit, DerOptions, Hypothesis, LineScore, SpeakerTurn } from "./types";
 
@@ -355,7 +356,12 @@ async function lines(): Promise<void> {
         }
 
         const turns = existsSync(rttm) ? (parseRttm(readFileSync(rttm, "utf8")).get(item.id) ?? []) : [];
-        rows.push(scoreLines({ meeting: item.id, diarizer: tool, lines: ownLinesOf(item.id).lines, turns }));
+        const lines = ownLinesByTruth(item.id);
+        for (const truth of TRUTH_PARTS) {
+            if (lines[truth].length) {
+                rows.push(scoreLines({ meeting: item.id, truth, diarizer: tool, lines: lines[truth], turns }));
+            }
+        }
     }
 
     writeJson(required("out"), {
@@ -363,13 +369,13 @@ async function lines(): Promise<void> {
         commit: run.commit ?? "unknown",
         scorer: commit(),
         ranAt: new Date().toISOString(),
-        rule: "a line belongs to the hypothesis speaker covering more than half of it; pairs of room truth lines",
+        rule: "a line belongs to the hypothesis speaker covering more than half of it; pairs of room truth lines of one part of the truth (ear decides)",
         failedOrMissing: missing,
         rows,
     });
     for (const row of rows) {
         out.log.info(
-            `${row.meeting}: ${row.lines} lines, ${row.people} people, ${row.groups} groups, pair F1 ${row.pairF1.toFixed(3)} (P ${row.pairPrecision.toFixed(3)}, R ${row.pairRecall.toFixed(3)}), uncovered ${row.uncovered}`
+            `${row.meeting}, ${row.truth}: ${row.lines} lines, ${row.people} people, ${row.groups} groups, pair F1 ${row.pairF1.toFixed(3)} (P ${row.pairPrecision.toFixed(3)}, R ${row.pairRecall.toFixed(3)}), uncovered ${row.uncovered}`
         );
     }
 }

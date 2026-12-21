@@ -112,6 +112,23 @@ export interface LineTruth {
     readonly origin: string;
     readonly decidedAt?: string;
     readonly side?: "room" | "call" | "unknown";
+    /** A `record` row: the one act of a person that named the line (`TruthLine.answer`). Absent in older ledgers. */
+    readonly answer?: string;
+    /** A `record` row: how many lines that act named. */
+    readonly answerLines?: number;
+}
+
+/**
+ * How a person came to name a line. `ear`: they heard this line on a listening page. `record`: a decision of the
+ * meeting record, where one answer can name many lines, so the person did not hear each of them.
+ */
+export type TruthKind = "ear" | "record";
+
+/** The person of one truth line. `strong`: heard by ear, or a record answer that named this line alone. */
+export interface PersonTruth {
+    readonly person: string;
+    readonly kind: TruthKind;
+    readonly strong: boolean;
 }
 
 export interface TruthConflict {
@@ -132,6 +149,8 @@ export interface TruthLedger {
 /** Grouping quality on the truth lines of one meeting side. Pairs are pairs of truth lines. */
 export interface LineScore {
     readonly meeting: string;
+    /** The part of the truth the lines belong to (`TRUTH_PARTS` of `ledger.ts`). */
+    readonly truth: string;
     readonly diarizer: string;
     readonly lines: number;
     readonly people: number;

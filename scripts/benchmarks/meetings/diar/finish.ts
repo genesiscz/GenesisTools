@@ -5,7 +5,7 @@
  *       --arm <diarizer> --bench <BENCH> [--meeting <id,id>] [--library cold|as-is] [--label <name>] [--jobs 1]
  *       [--ledger <ledger.json>] [--record blind|as-is] [--sample <sampler>]
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts score --bench <BENCH>
- *       --labels <a,b> [--ledger <ledger.json>] [--out <report.json>]
+ *       --labels <a,b> [--ledger <ledger.json>] [--gate] [--out <report.json>]
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts rehearsal --bench <BENCH>
  *       --labels <label> [--ledger <ledger.json>] [--out <report.json>]
  *
@@ -27,7 +27,10 @@
  * `score` counts per meeting, for the ledger's lines (persons `several` and `someone-else` and conflicting lines left
  * out): named right, named wrong, no name, and the guesses (shown as a guess, never as a name) right and wrong. A line
  * keeps the provider's label when the engine names nothing; that label counts as a name only when it is a person of
- * the record's roster or of the ledger.
+ * the record's roster or of the ledger. Ear truth (a line a person heard on a listening page) and record truth (a
+ * decision of the meeting record, where one answer can name many lines) are two blocks, never one sum, and the record's
+ * answers that name one line are a third. The first label is the baseline: each other label passes the gate when it adds
+ * no wrong name and loses no right one on ear truth. With `--gate` a refused label exits 1.
  *
  * `rehearsal` reads an `--record as-is` label and prints per meeting and in total, before -> after: the open questions
  * (all, about a speaker, and after the finish by rule set), the transcript lines by disposition, the ledger's truth,
@@ -59,7 +62,7 @@ import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
 import { localCompletionSource } from "../../../../src/meetings/lib/sources";
 import { observeCall } from "../../../../src/meetings/lib/testing/behavior-driver";
 import { benchPath, benchRoot, setBenchRoot } from "./corpus";
-import { canonicalNames, SEVERAL, SOMEONE_ELSE, truthOf } from "./ledger";
+import { canonicalNames, SEVERAL, SOMEONE_ELSE, TRUTH_PARTS, type TruthPart, truthOf, truthPart } from "./ledger";
 import { requireScratchHome } from "./own";
 import {
     type AskedQuestion,
@@ -68,6 +71,7 @@ import {
     askedOf,
     changedLines,
     countBy,
+    earGate,
     invalidity,
     type LineResult,
     piecesOf,
@@ -102,6 +106,7 @@ const { values: args } = parseArgs({
         out: { type: "string" },
         ledger: { type: "string" },
         sample: { type: "string" },
+        gate: { type: "boolean", default: false },
     },
 });
 
@@ -675,11 +680,47 @@ function scoreMeeting(input: {
     return tally;
 }
 
-type MeetingScore = Tally & {
+/** One tally per part of the truth. The parts are never summed: ear truth and record truth are two numbers. */
+type ByTruth<T> = Record<TruthPart, T>;
+
+function byTruth<T>(make: (part: TruthPart) => T): ByTruth<T> {
+    return { ear: make("ear"), record: make("record"), "one-line": make("one-line") };
+}
+
+const PART_TEXT: ByTruth<string> = {
+    ear: "ear truth",
+    record: "record truth",
+    "one-line": "record truth, answers that name one line",
+};
+
+/** How the replay's lines read against each part of the meeting's truth. */
+function scoreByTruth(input: {
+    lines: readonly LineResult[];
+    truth: ReturnType<typeof truthOf>;
+    participants: readonly string[];
+    canonical: (name: string) => string;
+}): ByTruth<Tally> {
+    const { truth, participants, ...rest } = input;
+    const roster = [...participants, ...new Set([...truth.values()].map((row) => row.person))];
+    return byTruth((part) => scoreMeeting({ ...rest, truth: truthPart(truth, part), roster }));
+}
+
+function tallyText(tally: Omit<Tally, "questions">): string {
+    return (
+        `${tally.lines} lines, right ${tally.right}, wrong ${tally.wrong}, no name ${tally.none} ` +
+        `(guesses right ${tally.guessRight}, wrong ${tally.guessWrong}); named in any way: right ` +
+        `${tally.right + tally.guessRight}, wrong ${tally.wrong + tally.guessWrong}, ` +
+        `blank ${tally.none - tally.guessRight - tally.guessWrong}`
+    );
+}
+
+interface MeetingScore {
+    truth: ByTruth<Tally>;
+    questions: number;
     status: string;
     questionsBy?: Readonly<Record<string, number>>;
     evidence: ReturnType<typeof evidenceOf>;
-};
+}
 
 /** The voice evidence a replay had: library samples by exclusion reason, the sampler's seconds and lines by reason. */
 function evidenceOf(run: MeetingRun) {
@@ -702,43 +743,61 @@ function score(): void {
     const source = sourceStore();
     const canonical = canonicalNames(source.root);
     const truth = ledger();
-    const report: Record<string, { meetings: Record<string, MeetingScore>; total: Tally }> = {};
+    const report: Record<string, { meetings: Record<string, MeetingScore>; total: ByTruth<Tally>; questions: number }> =
+        {};
     for (const label of required("labels").split(",")) {
         const dir = benchPath("finish", label);
-        const total = emptyTally();
+        const total = byTruth(emptyTally);
+        let questions = 0;
         const meetings: Record<string, MeetingScore> = {};
         for (const file of readdirSync(dir)
             .filter((name) => name.endsWith(".json") && name !== "run.json")
             .sort()) {
             const run = readJson<MeetingRun>(join(dir, file));
-            const lines = truthOf(truth, run.meeting);
-            const record = source.read(run.meeting);
-            const roster = [...(record?.participants.map((p) => p.name) ?? []), ...new Set(lines.values())];
-            const tally = {
-                ...scoreMeeting({ lines: run.lines, truth: lines, roster, canonical }),
-                questions: run.questions?.total ?? 0,
-            };
+            const tallies = scoreByTruth({
+                lines: run.lines,
+                truth: truthOf(truth, run.meeting),
+                participants: source.read(run.meeting)?.participants.map((p) => p.name) ?? [],
+                canonical,
+            });
             const evidence = evidenceOf(run);
             meetings[run.meeting] = {
-                ...tally,
+                truth: tallies,
+                questions: run.questions?.total ?? 0,
                 status: run.failed ?? run.status,
                 questionsBy: run.questions?.by,
                 evidence,
             };
-            add(total, tally);
+            questions += run.questions?.total ?? 0;
             out.log.info(
-                `${label} ${run.meeting}: ${tally.lines} lines, right ${tally.right}, wrong ${tally.wrong}, ` +
-                    `no name ${tally.none} (guesses right ${tally.guessRight}, wrong ${tally.guessWrong}), ` +
-                    `questions ${run.questions ? tally.questions : "not recorded"}, ${run.failed ?? run.status}`
+                `${label} ${run.meeting}: questions ${run.questions ? run.questions.total : "not recorded"}, ` +
+                    `${run.failed ?? run.status}`
             );
+            for (const part of TRUTH_PARTS) {
+                add(total[part], tallies[part]);
+                out.log.info(`  ${PART_TEXT[part]}: ${tallyText(tallies[part])}`);
+            }
+
             out.log.info(`  evidence ${SafeJSON.stringify(evidence)}`);
         }
 
-        report[label] = { meetings, total };
+        report[label] = { meetings, total, questions };
+        out.log.info(`${label} total: questions ${questions}`);
+        for (const part of TRUTH_PARTS) {
+            out.log.info(`  ${PART_TEXT[part]}: ${tallyText(total[part])}`);
+        }
+    }
+
+    // The first label is the baseline of the others. Record truth never fails a change: it is printed above.
+    const [baseline, ...others] = Object.entries(report);
+    for (const [label, { total }] of others) {
+        const refused = earGate({ before: baseline![1].total.ear, after: total.ear });
         out.log.info(
-            `${label} total: ${total.lines} lines, right ${total.right}, wrong ${total.wrong}, no name ${total.none} ` +
-                `(guesses right ${total.guessRight}, wrong ${total.guessWrong}), questions ${total.questions}`
+            `gate on ear truth, ${label} against ${baseline![0]}: ${refused.length ? refused.join("; ") : "holds"}`
         );
+        if (refused.length && args.gate) {
+            process.exitCode = 1;
+        }
     }
 
     if (args.out) {
@@ -748,7 +807,7 @@ function score(): void {
 
 type Truth = Omit<Tally, "questions">;
 
-function truthPart({ questions: _questions, ...rest }: Tally): Truth {
+function withoutQuestions({ questions: _questions, ...rest }: Tally): Truth {
     return rest;
 }
 
@@ -756,7 +815,7 @@ interface Side {
     questions: number;
     speakerQuestions: number;
     dispositions: Record<string, number>;
-    truth: Truth;
+    truth: ByTruth<Truth>;
 }
 
 interface MeetingRehearsal {
@@ -778,32 +837,37 @@ interface MeetingRehearsal {
     };
 }
 
-function sideOf(input: { questions?: QuestionSummary; lines: readonly LineResult[]; truth: Tally }): Side {
+function sideOf(input: { questions?: QuestionSummary; lines: readonly LineResult[]; truth: ByTruth<Tally> }): Side {
     const asked = input.questions?.asked ?? [];
     return {
         questions: input.questions?.total ?? 0,
         speakerQuestions: asked.filter((question) => question.about === "speaker").length,
         dispositions: countBy(input.lines, (line) => line.disposition),
-        truth: truthPart(input.truth),
+        truth: byTruth((part) => withoutQuestions(input.truth[part])),
     };
 }
 
-function addCounts(into: Record<string, number>, from: Readonly<Record<string, number>>): void {
-    for (const [key, value] of Object.entries(from)) {
-        into[key] = (into[key] ?? 0) + value;
+function addCounts<K extends string>(into: Record<K, number>, from: Readonly<Record<K, number>>): void {
+    for (const key of Object.keys(from) as K[]) {
+        into[key] = (into[key] ?? 0) + from[key];
     }
 }
 
 function emptySide(): Side {
-    return { questions: 0, speakerQuestions: 0, dispositions: {}, truth: truthPart(emptyTally()) };
+    return {
+        questions: 0,
+        speakerQuestions: 0,
+        dispositions: {},
+        truth: byTruth(() => withoutQuestions(emptyTally())),
+    };
 }
 
 function addSide(into: Side, from: Side): void {
     into.questions += from.questions;
     into.speakerQuestions += from.speakerQuestions;
     addCounts(into.dispositions, from.dispositions);
-    for (const key of Object.keys(into.truth) as Array<keyof Truth>) {
-        into.truth[key] += from.truth[key];
+    for (const part of TRUTH_PARTS) {
+        addCounts(into.truth[part], from.truth[part]);
     }
 }
 
@@ -831,7 +895,10 @@ function printSides(input: {
     );
     out.log.info(`  open after the finish by rules: ${counts(input.afterByRules)}`);
     out.log.info(`  lines by disposition: ${delta(before?.dispositions, after.dispositions)}`);
-    out.log.info(`  truth: ${delta(before?.truth, after.truth)}`);
+    for (const part of TRUTH_PARTS) {
+        out.log.info(`  ${PART_TEXT[part]}: ${delta(before?.truth[part], after.truth[part])}`);
+    }
+
     out.log.info(`  changed person-confirmed lines: ${input.changed}`);
 }
 
@@ -858,9 +925,9 @@ function rehearsal(): void {
         .sort()) {
         const run = readJson<MeetingRun>(join(dir, file));
         const lines = truthOf(truth, run.meeting);
-        const record = source.read(run.meeting);
-        const roster = [...(record?.participants.map((p) => p.name) ?? []), ...new Set(lines.values())];
-        const tally = (rows: readonly LineResult[]) => scoreMeeting({ lines: rows, truth: lines, roster, canonical });
+        const participants = source.read(run.meeting)?.participants.map((p) => p.name) ?? [];
+        const tally = (rows: readonly LineResult[]) =>
+            scoreByTruth({ lines: rows, truth: lines, participants, canonical });
         const analysis = analysisMisses(run.reasonTexts ?? []);
         const invalid = invalidity({ failed: run.failed, analysis, observedBefore: run.before !== undefined });
         const before = run.before

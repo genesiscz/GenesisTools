@@ -1,6 +1,7 @@
 /**
  * Room pairs: can a voice embedding per line tell apart people who share one room microphone better than the
- * global diarizer? Scored on every pair of room lines a person decided (the truth of `truth.ts`).
+ * global diarizer? Scored on every pair of room lines a person decided (the truth of `truth.ts`). That is record
+ * truth: about one line in three of an answer that named many lines is another person's, so this score is no gate.
  *
  * A line is a room line when the calibrated physical channels put it on the microphone side: the raw measured
  * microphone share is at least the by-channel room cutoff (0.85) and echo removal does not change its side. The

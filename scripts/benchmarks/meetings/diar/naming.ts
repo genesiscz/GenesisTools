@@ -15,7 +15,7 @@
  * (the true turns, the upper bound) or a folder of BENCH/hypotheses. Scored on reference speech time.
  *
  * Own: the room microphone of the owner's meetings, the saved voice library (read only) and the truth ledger. Scored
- * on the ledger's room lines. Nothing is written outside BENCH/naming, and no sample is saved from any result.
+ * on the ledger's room lines, ear truth and record truth apart (ear truth decides). Nothing is written outside BENCH/naming, and no sample is saved from any result.
  *
  * Tuning uses the development series and the test series IS1009 and ES2004. Reports use TS3003 and EN2002.
  */
@@ -41,9 +41,9 @@ import {
 } from "../../../../src/meetings/lib/engine/identity/GroupNaming";
 import type { LineLabel } from "../../../../src/meetings/lib/speaker-labels/types";
 import { nameByVoice, type VoiceLine } from "../../../../src/meetings/lib/voice-names";
-import { SEVERAL, SOMEONE_ELSE } from "./ledger";
+import { inPart, SEVERAL, SOMEONE_ELSE, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
 import { parseRttm } from "./rttm";
-import type { SpeakerTurn, TruthLedger } from "./types";
+import type { PersonTruth, SpeakerTurn, TruthLedger } from "./types";
 
 const RATE = 16000;
 /** Turns of one group closer than this are one line, as a transcript writes them. */
@@ -856,6 +856,7 @@ function scoreAmi(): void {
 interface OwnLine {
     readonly line: number;
     readonly person: string;
+    readonly truth: PersonTruth;
     readonly span: Span;
 }
 
@@ -865,12 +866,13 @@ function ownRoomLines(meeting: string, ledger: TruthLedger): OwnLine[] {
     const measured = existsSync(listed)
         ? new Set(readJson<{ lines: Array<{ line: number }> }>(listed).lines.map((line) => line.line))
         : new Set<number>();
+    const truth = truthOf(ledger, meeting);
     const seen = new Set<number>();
     return ledger.lines.flatMap((row) => {
+        const known = truth.get(row.line);
         if (
             row.meeting !== meeting ||
-            row.person === SEVERAL ||
-            row.person === SOMEONE_ELSE ||
+            !known ||
             seen.has(row.line) ||
             !(row.side === "room" || measured.has(row.line))
         ) {
@@ -878,8 +880,27 @@ function ownRoomLines(meeting: string, ledger: TruthLedger): OwnLine[] {
         }
 
         seen.add(row.line);
-        return [{ line: row.line, person: row.person, span: { start: row.fromSec, end: row.toSec } }];
+        return [{ line: row.line, person: known.person, truth: known, span: { start: row.fromSec, end: row.toSec } }];
     });
+}
+
+type ByTruth = Record<TruthPart, Tally>;
+
+function tallyByTruth(lines: readonly OwnLine[], shown: readonly Shown[]): ByTruth {
+    const of = (part: TruthPart) => {
+        const kept = lines.flatMap((line, i) => (inPart(line.truth, part) ? [i] : []));
+        return lineTally(
+            kept.map((i) => lines[i]!),
+            kept.map((i) => shown[i]!)
+        );
+    };
+    return { ear: of("ear"), record: of("record"), "one-line": of("one-line") };
+}
+
+function printByTruth(title: string, tally: ByTruth): void {
+    for (const part of TRUTH_PARTS) {
+        out.println(`  ${title} [${part}]: ${tallyText(tally[part], "lines")}`);
+    }
 }
 
 function lineTally(lines: readonly OwnLine[], shown: readonly Shown[]): Tally {
@@ -915,8 +936,15 @@ function scoreOwn(): void {
     const without = new Set(args.without ? readJson<Array<{ id: string }>>(args.without).map((row) => row.id) : []);
     const public_ = args.cohort === "library+ami" ? amiCohort() : [];
     const meetings = readdirSync(join(bench, "own")).filter((id) => existsSync(join(bench, "own", id, "mic.wav")));
-    const totals = new Map<string, Tally>();
-    const add = (key: string, tally: Tally) => totals.set(key, addTally(totals.get(key) ?? emptyTally(), tally));
+    const totals = new Map<string, ByTruth>();
+    const add = (key: string, tally: ByTruth) => {
+        const held = totals.get(key) ?? { ear: emptyTally(), record: emptyTally(), "one-line": emptyTally() };
+        for (const part of TRUTH_PARTS) {
+            addTally(held[part], tally[part]);
+        }
+
+        totals.set(key, held);
+    };
     out.println(
         `Own room lines, library ${args.library}, prints ${args.prints}, cohort ${args.cohort}; ` +
             `library model ${library.model.slice(0, 20)}, ${library.samples.length} samples`
@@ -994,17 +1022,17 @@ function scoreOwn(): void {
             meeting,
             sources: sourcesOf,
         });
-        const today = lineTally(room, alone);
+        const today = tallyByTruth(room, alone);
         add("today", today);
-        const todayApplied = lineTally(room, asApplied(alone));
+        const todayApplied = tallyByTruth(room, asApplied(alone));
         add("today, review-only names as guesses", todayApplied);
         const sampled = candidates.filter((candidate) => candidate.prints.length).length;
         out.println(
             `meeting ${number}: ${room.length} room lines of ${new Set(room.map((line) => line.person)).size} people, ` +
                 `${people.length} people in the ledger, ${sampled} with usable prints, cohort ${cohort.length}`
         );
-        out.println(`  each line alone (today): ${tallyText(today, "lines")}`);
-        out.println(`  today, review-only names as guesses: ${tallyText(todayApplied, "lines")}`);
+        printByTruth("each line alone (today)", today);
+        printByTruth("today, review-only names as guesses", todayApplied);
         for (const source of sources) {
             const turns = turnsOf("own", source, meeting);
             if (!turns) {
@@ -1026,7 +1054,7 @@ function scoreOwn(): void {
                 return { ...line, group: best?.[0] ?? "" };
             });
             const named = nameByGroups({ lines: placed, groups: grouped.groups, candidates, cohort }, rule);
-            const tally = lineTally(room, named.shown);
+            const tally = tallyByTruth(room, named.shown);
             add(source, tally);
             const byEngine = nameByEngine({
                 meeting,
@@ -1037,19 +1065,20 @@ function scoreOwn(): void {
                 people,
                 cohort,
             });
-            const engine = lineTally(room, byEngine);
+            const engine = tallyByTruth(room, byEngine);
             add(`${source}, engine`, engine);
             const outcomes = { named: 0, guess: 0, unknown: 0 };
             for (const name of named.names) {
                 outcomes[name.outcome]++;
             }
+            printByTruth(`${source}, whole groups`, tally);
             out.println(
-                `  ${source}, whole groups: ${tallyText(tally, "lines")}; ${grouped.groups.length} groups ` +
-                    `(named ${outcomes.named}, guessed ${outcomes.guess}, unknown ${outcomes.unknown})`
+                `    ${grouped.groups.length} groups (named ${outcomes.named}, guessed ${outcomes.guess}, ` +
+                    `unknown ${outcomes.unknown})`
             );
-            out.println(
-                `  ${source}, engine (nameByVoice with group naming, same-track names, any-seat guesses): ` +
-                    tallyText(engine, "lines")
+            printByTruth(
+                `${source}, engine (nameByVoice with group naming, same-track names, any-seat guesses)`,
+                engine
             );
             if (args.detail) {
                 // People appear as numbers, so the output can be pasted into a note.
@@ -1064,7 +1093,8 @@ function scoreOwn(): void {
 
                     const truth = new Map<string, number>();
                     for (const line of inside) {
-                        truth.set(alias(line.person), (truth.get(alias(line.person)) ?? 0) + 1);
+                        const key = `${line.truth.kind} ${alias(line.person)}`;
+                        truth.set(key, (truth.get(key) ?? 0) + 1);
                     }
                     const voice = grouped.groups.find((group) => group.group === name.group)!;
                     // Each person alone against the group, so the line shows every score and not only the match.
@@ -1100,7 +1130,7 @@ function scoreOwn(): void {
     out.println("All meetings:");
     for (const [key, tally] of totals) {
         const label = key === "today" ? "each line alone (today)" : key.includes(",") ? key : `${key}, whole groups`;
-        out.println(`  ${label}: ${tallyText(tally, "lines")}`);
+        printByTruth(label, tally);
     }
 
     if (args.out) {

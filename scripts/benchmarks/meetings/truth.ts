@@ -14,6 +14,10 @@ export interface TruthLine {
     item?: string;
     rank: number;
     at: string;
+    /** One act of a person: the decision's token, else the time of the decision. One answer can name many lines. */
+    answer: string;
+    /** How many lines that act named, also the lines another decision named again later. */
+    answerLines: number;
 }
 
 export function isRange(item: MeetingItem): item is Range {
@@ -22,7 +26,7 @@ export function isRange(item: MeetingItem): item is Range {
 
 /** The truth of a meeting: per source line the person a person decided, and the people a person ruled out. */
 export function collectTruth(options: {
-    record: MeetingRecord;
+    record: Pick<MeetingRecord, "items" | "speakers">;
     lines: TranscriptLines;
     relayed: ReadonlySet<string>;
 }): {
@@ -32,7 +36,7 @@ export function collectTruth(options: {
     conflicts: number;
 } {
     const { record, lines, relayed } = options;
-    const found: TruthLine[] = [];
+    const found: Array<Omit<TruthLine, "answerLines">> = [];
     const not = new Map<number, string[]>();
     const items = new Set<string>();
 
@@ -72,6 +76,7 @@ export function collectTruth(options: {
                 item: item.id,
                 rank: item.status === "confirmed" && person ? 2 : 1,
                 at: item.decidedAt ?? item.suggestedAt ?? "",
+                answer: item.decision?.token ?? item.decidedAt ?? item.suggestedAt ?? item.id,
             });
         }
     }
@@ -81,8 +86,22 @@ export function collectTruth(options: {
             .startingBetween(assignment.fromSec - LINE_AT_TOLERANCE_SEC, assignment.toSec + LINE_AT_TOLERANCE_SEC)
             .filter(({ entry }) => entry.speaker === assignment.label);
         for (const { index } of matched) {
-            found.push({ index, speaker: assignment.person, via: "assignment", rank: 3, at: assignment.at });
+            found.push({
+                index,
+                speaker: assignment.person,
+                via: "assignment",
+                rank: 3,
+                at: assignment.at,
+                answer: assignment.at,
+            });
         }
+    }
+
+    const named = new Map<string, Set<number>>();
+    for (const line of found) {
+        const own = named.get(line.answer) ?? new Set<number>();
+        own.add(line.index);
+        named.set(line.answer, own);
     }
 
     const truth = new Map<number, TruthLine>();
@@ -92,7 +111,7 @@ export function collectTruth(options: {
         if (earlier && !sameName(earlier.speaker, line.speaker)) {
             conflicts += 1;
         }
-        truth.set(line.index, line);
+        truth.set(line.index, { ...line, answerLines: named.get(line.answer)!.size });
     }
 
     for (const [index, names] of not) {

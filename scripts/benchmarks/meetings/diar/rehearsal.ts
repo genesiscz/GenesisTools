@@ -171,3 +171,25 @@ export function alignToSource(input: {
         return before >= 0 ? before : undefined;
     });
 }
+
+/** The names a run shows on the lines of one truth: applied names and guesses. */
+export interface NamedCounts {
+    readonly right: number;
+    readonly wrong: number;
+    readonly guessRight: number;
+    readonly guessWrong: number;
+}
+
+/**
+ * Why a change is refused, on ear truth alone: it adds a wrong applied name or a wrong name of any kind, or it loses a
+ * right one. Empty when the gate holds. Record truth has no gate: about one of its lines in three is another person's.
+ */
+export function earGate({ before, after }: { before: NamedCounts; after: NamedCounts }): string[] {
+    const shown = (one: NamedCounts) => ({ right: one.right + one.guessRight, wrong: one.wrong + one.guessWrong });
+    const [was, is] = [shown(before), shown(after)];
+    return [
+        ...(after.wrong > before.wrong ? [`wrong applied names ${before.wrong} -> ${after.wrong}`] : []),
+        ...(is.wrong > was.wrong ? [`wrong names ${was.wrong} -> ${is.wrong}`] : []),
+        ...(is.right < was.right ? [`right names ${was.right} -> ${is.right}`] : []),
+    ];
+}

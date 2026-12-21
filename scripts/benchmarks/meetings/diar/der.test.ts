@@ -1,10 +1,15 @@
 import { describe, expect, it } from "bun:test";
+import { meetingItemSchema } from "@genesiscz/utils/meetings/record";
+import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { collectTruth } from "../truth";
 import { maxAssignment, scoreDer } from "./der";
+import { truthOf, truthPart } from "./ledger";
 import { lineOfClip, scoreLines } from "./lines";
 import {
     alignToSource,
     analysisMisses,
     changedLines,
+    earGate,
     invalidity,
     type LineResult,
     personConfirmed,
@@ -12,10 +17,10 @@ import {
 } from "./rehearsal";
 import { formatRttm, parseRttm } from "./rttm";
 import { aucOf, eerOf, pairScores, separationOf } from "./separation";
-import type { DerOptions, SpeakerTurn } from "./types";
+import type { DerOptions, LineTruth, PersonTruth, SpeakerTurn } from "./types";
 import {
     dumpHearings,
-    groupOwners,
+    groupOwner,
     type HeardLine,
     type HearingDump,
     measureWindows,
@@ -144,7 +149,7 @@ describe("scoreLines", () => {
             { person: "P2", fromSec: 30, toSec: 34 },
         ];
         const turns = [turn("a", 0, 15), turn("b", 20, 24), turn("a", 33, 34)];
-        const score = scoreLines({ meeting: "m", diarizer: "d", lines, turns });
+        const score = scoreLines({ meeting: "m", truth: "ear", diarizer: "d", lines, turns });
 
         expect(score.uncovered).toBe(1);
         expect(score.groups).toBe(2);
@@ -182,7 +187,88 @@ describe("rttm", () => {
     });
 });
 
+describe("truth by origin", () => {
+    const row = (line: number, source: LineTruth["source"], extra: Partial<LineTruth> = {}): LineTruth => ({
+        meeting: "m",
+        line,
+        fromSec: line,
+        toSec: line + 1,
+        person: "Alice Example",
+        source,
+        origin: "test",
+        side: "room",
+        ...extra,
+    });
+    const truth = truthOf(
+        {
+            version: 1,
+            builtAt: "",
+            conflicts: [],
+            duplicates: [],
+            lines: [
+                row(0, "record", { answerLines: 6 }),
+                row(0, "page"),
+                row(1, "record", { answerLines: 6 }),
+                row(2, "record", { answerLines: 1 }),
+                row(3, "record"),
+                row(4, "listening"),
+                row(5, "page", { person: "several" }),
+            ],
+        },
+        "m"
+    );
+
+    it("calls a line that a person heard ear truth, also when the record names it too", () => {
+        expect([...truthPart(truth, "ear").keys()]).toEqual([0, 4]);
+        expect([...truthPart(truth, "record").keys()]).toEqual([1, 2, 3]);
+    });
+
+    it("calls a record line strong only when its answer named that line alone", () => {
+        expect([...truthPart(truth, "one-line").keys()]).toEqual([2]);
+        expect(truth.get(3)?.strong).toBe(false);
+    });
+
+    it("keeps how many lines the answer named, also those a later answer named again", () => {
+        const entries = [0, 10, 20].map((startSec) => ({ speaker: "Speaker 1", text: "words", startSec }));
+        const item = (id: string, fromSec: number, speaker: string, token: string) =>
+            meetingItemSchema.parse({
+                id,
+                kind: "speaker-range",
+                status: "confirmed",
+                label: "Speaker 1",
+                fromSec,
+                toSec: fromSec,
+                speaker,
+                rules: [],
+                suggestedAt: "2026-01-01T00:00:00.000Z",
+                decidedAt: `2026-01-02T00:00:0${token}.000Z`,
+                decision: { token, previous: { status: "suggested" }, actor: { kind: "window" } },
+            });
+        const record = {
+            items: [
+                item("i1", 0, "Alice Example", "1"),
+                item("i2", 10, "Alice Example", "1"),
+                item("i3", 10, "Bob Example", "2"),
+            ],
+            speakers: { labels: {} },
+        };
+        const lines = new TranscriptLines(entries);
+        const found = collectTruth({ record, lines, relayed: new Set() }).truth;
+        expect(found.get(0)).toMatchObject({ speaker: "Alice Example", answer: "1", answerLines: 2 });
+        expect(found.get(1)).toMatchObject({ speaker: "Bob Example", answer: "2", answerLines: 1 });
+    });
+});
+
 describe("rehearsal rules", () => {
+    it("refuses a change on ear truth alone: a new wrong name, or a right name that is gone", () => {
+        const before = { right: 80, wrong: 2, guessRight: 22, guessWrong: 6 };
+        expect(earGate({ before, after: { ...before, guessRight: 40 } })).toEqual([]);
+        expect(earGate({ before, after: { ...before, right: 82, guessRight: 20 } })).toEqual([]);
+        expect(earGate({ before, after: { ...before, wrong: 3, guessWrong: 5 } })).toHaveLength(1);
+        expect(earGate({ before, after: { ...before, guessWrong: 7 } })).toHaveLength(1);
+        expect(earGate({ before, after: { ...before, guessRight: 21 } })).toHaveLength(1);
+    });
+
     const line = (index: number, shown: string | null, disposition: LineResult["disposition"]): LineResult => ({
         line: index,
         from: index,
@@ -275,39 +361,43 @@ describe("sample windows", () => {
             heard(6, [clean(0, 32_000, "g1")], { kind: "echo" }),
         ],
     };
-    const truth = new Map([
-        [0, "Alice"],
-        [1, "Alice"],
-        [2, "Bob"],
-        [3, "Bob"],
-        [5, "Alice"],
+    const ear = (person: string): PersonTruth => ({ person, kind: "ear", strong: true });
+    const truth = new Map<number, PersonTruth>([
+        [0, ear("Alice")],
+        [1, ear("Alice")],
+        [2, ear("Bob")],
+        [3, { person: "Bob", kind: "record", strong: true }],
+        [4, ear("Carol")],
+        [5, { person: "Bob", kind: "record", strong: false }],
     ]);
 
-    it("gives each voice group the truth person with most of its exclusive seconds", () => {
-        const owners = groupOwners(dump, truth);
-        expect([...owners.keys()].sort()).toEqual(["g1", "g2"]);
-        expect(owners.get("g1")).toEqual({ person: "Alice", share: 104_000 / 136_000 });
-        expect(owners.get("g2")).toEqual({ person: "Bob", share: 34_000 / 38_000 });
+    it("gives a voice group the ear-named person with most of its exclusive seconds, without the judged line", () => {
+        const ownerOf = groupOwner(dump, truth);
+        expect(ownerOf("g1")).toEqual({ person: "Alice", share: 1 });
+        expect(ownerOf("g2")).toEqual({ person: "Bob", share: 32_000 / 36_000 });
+        expect(ownerOf("g2", 2)).toEqual({ person: "Alice", share: 1 });
+        expect(ownerOf("g3", 4)).toBeUndefined();
     });
 
-    it("counts the lines each rule accepts, and the accepted truth lines whose voice is another person's", () => {
+    it("counts the lines each rule accepts, and judges ear truth and record truth apart", () => {
         const [present, stretch] = windowRules(["exclusive-turn", "dominant-stretch"], false);
+        const none = { accepted: 0, right: 0, wrong: 0, unjudged: 0 };
         expect(measureWindows({ dump, truth, ...present!, replayed: true })).toEqual({
             sampler: "exclusive-turn",
             meeting: "2026-01-02_03-04",
             lines: 7,
             accepted: 2,
-            truth: 5,
-            truthAccepted: 1,
-            wrong: 0,
+            truth: { ear: { accepted: 2, right: 1, wrong: 0, unjudged: 1 }, record: none, "one-line": none },
             mixed: 0,
-            unowned: 0,
             replay: 2,
         });
         expect(measureWindows({ dump, truth, ...stretch!, replayed: false })).toMatchObject({
             accepted: 5,
-            truthAccepted: 4,
-            wrong: 1,
+            truth: {
+                ear: { accepted: 4, right: 2, wrong: 1, unjudged: 1 },
+                record: { accepted: 1, right: 0, wrong: 1, unjudged: 0 },
+                "one-line": { accepted: 1, right: 0, wrong: 1, unjudged: 0 },
+            },
             mixed: 0,
         });
         expect(windowRules([], true).map((rule) => rule.name)).toContain("dominant-stretch 70 % 1.0 s");

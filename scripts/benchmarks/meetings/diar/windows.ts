@@ -9,12 +9,11 @@
  * and whether the replay gave the line a clean window. This script runs each sampler's `offer` on those intervals, so
  * every rule meets the same detection, and counts per meeting:
  * - accepted: the lines that get a clean window (an offer and no other refusal);
- * - truth, truth accepted: the lines of the truth ledger heard on a track, and those of them that are accepted;
- * - wrong: accepted truth lines whose window group belongs to another person. A voice group belongs to the truth
- *   person who speaks most of its exclusive seconds on the meeting's truth lines;
- * - mixed: the wrong ones in a group whose person holds under two thirds of its truth seconds (a group of two people);
- * - unowned: accepted truth lines whose window group speaks alone on no truth line (shown apart, never wrong). It
- *   stays 0 while every offered window is clean speech of its group on the line itself;
+ * - per part of the truth (ear, record, one-line; see `ledger.ts`), as `accepted/right/wrong/unjudged`: the accepted
+ *   lines of that part, and whose voice their window is. A voice group belongs to the person who speaks most of its
+ *   exclusive seconds on the *other* ear-named lines, so a line never judges itself and record truth never owns a
+ *   group. A window of a group with no other ear-named line is unjudged. The gate is the ear column;
+ * - mixed: the wrong ones of every part in a group whose person holds under two thirds of its ear-named seconds;
  * - replay: the clean windows the replay itself gave, on the row of the sampler it ran. The two counts must agree.
  * `--sweep` adds the variants of `dominant-stretch` (share 70, 80 and 90 %, shortest stretch 1.0, 1.5 and 2.0 s).
  * The output names no person and no meeting title: a meeting is its date and time.
@@ -39,8 +38,8 @@ import type {
 } from "../../../../src/meetings/lib/engine/sampling/VoiceSampler";
 import type { Seat } from "../../../../src/meetings/lib/sound";
 import { benchPath, setBenchRoot } from "./corpus";
-import { truthOf } from "./ledger";
-import type { TruthLedger } from "./types";
+import { inPart, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
+import type { PersonTruth, TruthLedger } from "./types";
 
 /** `decodeTrack` decodes every recorded track at 16 kHz, so every interval of a dump counts samples at this rate. */
 const DUMP_RATE = 16_000;
@@ -92,12 +91,17 @@ export interface WindowRow {
     readonly meeting: string;
     readonly lines: number;
     readonly accepted: number;
-    readonly truth: number;
-    readonly truthAccepted: number;
-    readonly wrong: number;
+    readonly truth: Readonly<Record<TruthPart, WindowTally>>;
     readonly mixed: number;
-    readonly unowned: number;
     readonly replay?: number;
+}
+
+/** The accepted lines of one part of the truth, and whose voice their windows are. */
+export interface WindowTally {
+    readonly accepted: number;
+    readonly right: number;
+    readonly wrong: number;
+    readonly unjudged: number;
 }
 
 /** The recording report's lines in a form a later rule can be run on. Voice groups become short ids per meeting. */
@@ -166,18 +170,12 @@ export function offeredGroup(line: HeardLine, sampler: VoiceSampler, rate: numbe
     return "window" in offer ? offer.window.group : undefined;
 }
 
-/**
- * Each voice group's truth person, the one who speaks most of the group's exclusive seconds on the truth lines, and
- * that person's share of those seconds. A share far under 1 is a group that holds two people.
- */
-export function groupOwners(
-    dump: HearingDump,
-    truth: ReadonlyMap<number, string>
-): Map<string, { person: string; share: number }> {
-    const seconds = new Map<string, Map<string, number>>();
+/** The exclusive seconds of each voice group on each ear-named line, as samples. */
+function earSeconds(dump: HearingDump, truth: ReadonlyMap<number, PersonTruth>) {
+    const seconds = new Map<string, Array<{ line: number; person: string; samples: number }>>();
     for (const line of dump.lines) {
-        const person = truth.get(line.line);
-        if (!person) {
+        const row = truth.get(line.line);
+        if (row?.kind !== "ear") {
             continue;
         }
 
@@ -187,70 +185,79 @@ export function groupOwners(
             }
 
             const group = piece.groups[0]!;
-            const people = seconds.get(group) ?? new Map<string, number>();
-            people.set(person, (people.get(person) ?? 0) + piece.toSample - piece.fromSample);
-            seconds.set(group, people);
+            const own = seconds.get(group) ?? [];
+            own.push({ line: line.line, person: row.person, samples: piece.toSample - piece.fromSample });
+            seconds.set(group, own);
         }
     }
 
-    return new Map(
-        [...seconds].map(([group, people]) => {
-            const [person, most] = [...people].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))[0]!;
-            const all = [...people.values()].reduce((sum, value) => sum + value, 0);
-            return [group, { person, share: most / all }];
-        })
-    );
+    return seconds;
+}
+
+/**
+ * The person of a voice group: who speaks most of its exclusive seconds on the ear-named lines, without the line that
+ * is judged, and that person's share of those seconds. A share far under 1 is a group that holds two people.
+ */
+export function groupOwner(
+    dump: HearingDump,
+    truth: ReadonlyMap<number, PersonTruth>
+): (group: string, judged?: number) => { person: string; share: number } | undefined {
+    const seconds = earSeconds(dump, truth);
+    return (group, judged) => {
+        const people = new Map<string, number>();
+        for (const { line, person, samples } of seconds.get(group) ?? []) {
+            if (line !== judged) {
+                people.set(person, (people.get(person) ?? 0) + samples);
+            }
+        }
+
+        const [top] = [...people].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
+        const all = [...people.values()].reduce((sum, value) => sum + value, 0);
+        return top && { person: top[0], share: top[1] / all };
+    };
 }
 
 export function measureWindows(input: {
     dump: HearingDump;
-    truth: ReadonlyMap<number, string>;
+    truth: ReadonlyMap<number, PersonTruth>;
     sampler: VoiceSampler;
     name: string;
     /** The replay ran this sampler with its default rule, so its own count belongs on this row. */
     replayed: boolean;
 }): WindowRow {
     const { dump, truth, sampler } = input;
-    const owners = groupOwners(dump, truth);
+    const ownerOf = groupOwner(dump, truth);
+    const judged: Array<{ row: PersonTruth; verdict: "right" | "wrong" | "unjudged"; mixed: boolean }> = [];
     let accepted = 0;
-    let truthLines = 0;
-    let truthAccepted = 0;
-    let wrong = 0;
-    let mixed = 0;
-    let unowned = 0;
     for (const line of dump.lines) {
         const group = offeredGroup(line, sampler, dump.rate);
-        const person = truth.get(line.line);
-        truthLines += person ? 1 : 0;
         if (!group) {
             continue;
         }
 
         accepted += 1;
-        if (!person) {
+        const row = truth.get(line.line);
+        if (!row) {
             continue;
         }
 
-        truthAccepted += 1;
-        const owner = owners.get(group);
-        if (!owner) {
-            unowned += 1;
-        } else if (owner.person !== person) {
-            wrong += 1;
-            mixed += owner.share < MIXED_SHARE ? 1 : 0;
-        }
+        const owner = ownerOf(group, line.line);
+        const verdict = !owner ? "unjudged" : owner.person === row.person ? "right" : "wrong";
+        judged.push({ row, verdict, mixed: verdict === "wrong" && owner!.share < MIXED_SHARE });
     }
 
+    const tally = (part: TruthPart): WindowTally => {
+        const own = judged.filter(({ row }) => inPart(row, part));
+        const count = (verdict: "right" | "wrong" | "unjudged") => own.filter((one) => one.verdict === verdict).length;
+        return { accepted: own.length, right: count("right"), wrong: count("wrong"), unjudged: count("unjudged") };
+    };
     return {
         sampler: input.name,
         meeting: dump.meeting.slice(0, 16),
         lines: dump.lines.length,
         accepted,
-        truth: truthLines,
-        truthAccepted,
-        wrong,
-        mixed,
-        unowned,
+        truth: { ear: tally("ear"), record: tally("record"), "one-line": tally("one-line") },
+        mixed: judged.filter((one) => one.mixed).length,
         ...(input.replayed ? { replay: dump.lines.filter((line) => line.cleanWindow).length } : {}),
     };
 }
@@ -278,21 +285,27 @@ export function windowRules(ids: readonly SamplerId[], sweep: boolean): { name: 
 }
 
 function sum(rows: readonly WindowRow[], sampler: string): WindowRow {
-    const total = (key: "lines" | "accepted" | "truth" | "truthAccepted" | "wrong" | "mixed" | "unowned") =>
-        rows.reduce((n, row) => n + row[key], 0);
+    const total = (of: (row: WindowRow) => number) => rows.reduce((n, row) => n + of(row), 0);
+    const tally = (part: TruthPart): WindowTally => ({
+        accepted: total((row) => row.truth[part].accepted),
+        right: total((row) => row.truth[part].right),
+        wrong: total((row) => row.truth[part].wrong),
+        unjudged: total((row) => row.truth[part].unjudged),
+    });
     const replays = rows.filter((row) => row.replay !== undefined);
     return {
         sampler,
         meeting: "sum",
-        lines: total("lines"),
-        accepted: total("accepted"),
-        truth: total("truth"),
-        truthAccepted: total("truthAccepted"),
-        wrong: total("wrong"),
-        mixed: total("mixed"),
-        unowned: total("unowned"),
+        lines: total((row) => row.lines),
+        accepted: total((row) => row.accepted),
+        truth: { ear: tally("ear"), record: tally("record"), "one-line": tally("one-line") },
+        mixed: total((row) => row.mixed),
         ...(replays.length ? { replay: replays.reduce((n, row) => n + row.replay!, 0) } : {}),
     };
+}
+
+function tallyCell({ accepted, right, wrong, unjudged }: WindowTally): string {
+    return `${accepted}/${right}/${wrong}/${unjudged}`;
 }
 
 function main() {
@@ -353,7 +366,7 @@ function main() {
         }
 
         report[label] = rows;
-        out.println(`${label} (${dumps.length} meetings)`);
+        out.println(`${label} (${dumps.length} meetings); truth columns are accepted/right/wrong/unjudged`);
         out.println(
             formatTable(
                 rows.map((row) => [
@@ -361,25 +374,11 @@ function main() {
                     row.meeting,
                     String(row.lines),
                     String(row.accepted),
-                    String(row.truth),
-                    String(row.truthAccepted),
-                    String(row.wrong),
+                    ...TRUTH_PARTS.map((part) => tallyCell(row.truth[part])),
                     String(row.mixed),
-                    String(row.unowned),
                     row.replay === undefined ? "" : String(row.replay),
                 ]),
-                [
-                    "sampler",
-                    "meeting",
-                    "lines",
-                    "accepted",
-                    "truth",
-                    "truth accepted",
-                    "wrong",
-                    "mixed",
-                    "unowned",
-                    "replay",
-                ],
+                ["sampler", "meeting", "lines", "accepted", ...TRUTH_PARTS, "mixed", "replay"],
                 { maxColWidth: 40 }
             )
         );

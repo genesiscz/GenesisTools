@@ -31,7 +31,7 @@ import { sourceRefOf } from "../../../../src/meetings/lib/sources";
 import { mergeMatcher } from "../../../../src/meetings/lib/speaker-scores";
 import { collectTruth } from "../truth";
 import { benchPath, freeBytes } from "./corpus";
-import { SEVERAL, SOMEONE_ELSE } from "./ledger";
+import { inPart, SEVERAL, SOMEONE_ELSE, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
 import type { Corpus, CorpusItem, TruthLedger } from "./types";
 
 const RATE = 16000;
@@ -402,6 +402,24 @@ async function writeWav(file: string, samples: Float32Array): Promise<void> {
     }
 
     renameSync(part, file);
+}
+
+/**
+ * The room lines of one part of the truth. The ledger says how each line was named, so a `lines.json` written before
+ * the parts existed is split too. A line the ledger does not hold came from the record.
+ */
+export function ownLinesByTruth(id: string): Record<TruthPart, OwnLines["lines"]> {
+    const file = benchPath("truth", "ledger.json");
+    const ledger = existsSync(file) ? (SafeJSON.parse(readFileSync(file, "utf8")) as TruthLedger) : undefined;
+    const truth = ledger ? truthOf(ledger, id) : undefined;
+    const { lines } = ownLinesOf(id);
+    const of = (part: TruthPart) =>
+        lines.filter((line) => {
+            const row = truth?.get(line.line);
+            return row ? inPart(row, part) : part === "record";
+        });
+    const [ear, record, oneLine] = TRUTH_PARTS;
+    return { [ear]: of(ear), [record]: of(record), [oneLine]: of(oneLine) } as Record<TruthPart, OwnLines["lines"]>;
 }
 
 export function ownLinesOf(id: string): OwnLines {

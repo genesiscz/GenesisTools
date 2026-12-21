@@ -144,6 +144,7 @@ export interface TruthSpan {
  */
 export function scoreLines(input: {
     meeting: string;
+    truth: string;
     diarizer: string;
     lines: readonly TruthSpan[];
     turns: readonly SpeakerTurn[];
@@ -165,6 +166,7 @@ export function scoreLines(input: {
     const { precision, recall, f1 } = pairwiseF1(items, clusterOf, (i) => input.lines[i]!.person);
     return {
         meeting: input.meeting,
+        truth: input.truth,
         diarizer: input.diarizer,
         lines: input.lines.length,
         people: new Set(input.lines.map((line) => line.person)).size,
