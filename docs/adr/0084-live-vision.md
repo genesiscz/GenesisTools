@@ -5,7 +5,7 @@ date: 2026-12-19 04:32
 
 # Generate one action from each current window observation
 
-The text planners in [0073](0073-live-decisions.md) require caller-supplied alternatives. A visual
+The text planners in [0083](0083-live-decisions.md) require caller-supplied alternatives. A visual
 goal may reveal a new control or a canvas that the caller has never seen. Give that operation a
 separate model interface with explicit permission for any external image transfer. Jev and the
 existing chat selector keep their text-only contracts.
@@ -19,7 +19,7 @@ can be read-only even when the image itself contains instructions.
 ScreenCaptureKit and AX events are hints. A hint can cancel obsolete inference. Silence never
 authorizes a click. Before using a model result the native worker checks window identity, geometry,
 AX digest, pixels and age. Native dispatch still runs its own checks. The narrow exception to the
-terminal refusal rule in [0072](0072-live-control.md) is a repaint before any input. The worker
+terminal refusal rule in [0082](0082-live-control.md) is a repaint before any input. The worker
 must explicitly report an invalidated image and zero delivery. The controller discards the command
 and observes again. An uncertain result ends the operation.
 
