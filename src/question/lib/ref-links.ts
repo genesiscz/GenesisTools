@@ -65,11 +65,36 @@ const URL_LIKE = /^[a-z][a-z0-9+.-]*:\/\//i;
 /** `file.ts:12`, `file.ts:12:4` or `file.md#L12` (`#L12-L30` keeps its first line). */
 const PATH_LINE = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/;
 
+/** How long the hub's project names stay as read: a new checkout is found by name at most this much later. */
+const PROJECT_NAMES_MAX_AGE_MS = 60_000;
+
+/** `read`'s answer, read again only when the kept one is `maxAgeMs` old. */
+export function keptFor<T>({
+    maxAgeMs,
+    read,
+    now = () => performance.now(),
+}: {
+    maxAgeMs: number;
+    read: () => T;
+    now?: () => number;
+}): () => T {
+    let kept: { at: number; value: T } | undefined;
+    return () => {
+        const at = now();
+
+        if (!kept || at - kept.at >= maxAgeMs) {
+            kept = { at, value: read() };
+        }
+
+        return kept.value;
+    };
+}
+
 /**
  * The folder names, lower case, of the main checkouts under the hub's repo roots (the browser extension's config, which
  * `tools hub pr projects` scans too). None when the config cannot be read: a word beside a sha then names no project.
  */
-function hubProjectNames(): ReadonlySet<string> {
+function readHubProjectNames(): ReadonlySet<string> {
     try {
         const mains = configuredCheckouts(loadConfigSync()).filter((checkout) => checkout.isMain);
         return new Set(mains.map((checkout) => basename(checkout.root).toLowerCase()));
@@ -78,6 +103,12 @@ function hubProjectNames(): ReadonlySet<string> {
         return new Set();
     }
 }
+
+/**
+ * Kept for a minute: one read opens the git files of every checkout (about 200), and the widget asks once per card of
+ * every snapshot (353,253 scans and 2.6 GB of day log on 2026-12-20).
+ */
+const hubProjectNames = keptFor({ maxAgeMs: PROJECT_NAMES_MAX_AGE_MS, read: readHubProjectNames });
 
 /**
  * A commit opens the hub: in the project the ref names ("GenesisClaude 8ff577fc61", "app@8ff577f"), else in the

@@ -139,7 +139,6 @@ export function checkoutsOfCommonDir(commonDir: string): LocalCheckout[] {
     const project = remoteUrl ? projectRefFromUrl(remoteUrl) : null;
 
     if (!remoteUrl || !project) {
-        log.debug({ commonDir }, "checkout without a usable remote");
         return [];
     }
 
@@ -243,8 +242,11 @@ export function discoverCheckouts({ roots, maxDepth = 3 }: DiscoverOptions): Loc
         }
     }
 
-    const checkouts = [...commonDirs].flatMap(checkoutsOfCommonDir);
-    log.debug({ roots, repos: commonDirs.size, checkouts: checkouts.length }, "discovered checkouts");
+    const perRepo = [...commonDirs].map(checkoutsOfCommonDir);
+    const checkouts = perRepo.flat();
+    // One line per scan: a line per repo without a usable remote was 1.8 GB of the day log on 2026-12-20.
+    const withoutRemote = perRepo.filter((found) => found.length === 0).length;
+    log.debug({ roots, repos: commonDirs.size, checkouts: checkouts.length, withoutRemote }, "discovered checkouts");
     return checkouts;
 }
 
