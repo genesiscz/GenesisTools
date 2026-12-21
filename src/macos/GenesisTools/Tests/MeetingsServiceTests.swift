@@ -765,9 +765,7 @@ final class MeetingsServiceTests: XCTestCase {
         for method in Self.wavebMethods {
             XCTAssertTrue(hello.methods.contains(method), "the service answers \(method): \(hello.methods)")
         }
-        // `job.changed` arrives with the engine's queue in the service; the subscription names only what a service offers.
-        XCTAssertEqual(Set(hello.events).union([MeetingsAPI.jobChanged]), Set(MeetingsAPI.windowEvents),
-                       "the window subscribes to every event the service sends")
+        XCTAssertEqual(Set(hello.events), Set(MeetingsAPI.windowEvents), "the window subscribes to every event the service sends")
         XCTAssertEqual(Set(MeetingsAPI.eventDecoders.keys), Set(MeetingsAPI.windowEvents))
     }
 
