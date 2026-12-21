@@ -51,6 +51,9 @@ Loaded by Claude Code when you read, write or edit a file under `.github/`, `scr
   `.githooks`, `scripts`, the biome, TypeScript and package files, the lockfile, the needle list's hash and the Bun and
   tsc-rs versions. It is written only when every stage passed and none was held. A new input that decides a stage's
   result goes into `DECIDING_PATHS` or `receiptKey`.
+- **Heavy checks of one repository share one slot** (`scripts/ci/local-check-slot.ts`): typecheck, the roster
+  generator and a full or large lint. A `--no-rosters --changed` lint of at most 300 files runs beside them (about
+  0.5 GB); it waited 680 s in the slot on 2026-12-22.
 - **The pre-push lint-rules stage lints the pushed commit** (`--tip "$local_sha"`): the range ends at it, a changed file whose disk copy differs from it is read from the commit (a scratch copy with the same relative paths), the harness guard reads it too, and an unpushed edit of a rule file refuses the push. Before 2026-12-09 it read the disk, so a fix left uncommitted let a push that broke two Swift rules pass. Since 2026-12-10 the other file stages read the pushed commit too (next item).
 - **The pre-push file stages check the pushed commit when the checkout differs from it** (`scripts/ci/pushed-tip.ts`).
   - The hook first tests the checkout: `git diff --quiet <sha>` and the untracked code files, about 0.1 s. A clean checkout runs every stage in place, as before.

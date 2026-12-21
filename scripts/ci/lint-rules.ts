@@ -3194,7 +3194,13 @@ async function findInCommit(commit: string, files: string[]): Promise<Finding[]>
     }
 }
 
-async function main(): Promise<number> {
+/**
+ * The most changed files a run without the roster rules lints beside other heavy checks. Such a run holds about
+ * 0.5 GB; a full audit holds 2.8 GB and waits its turn in the shared slot.
+ */
+const SLOTLESS_MAX_FILES = 300;
+
+async function main(files: string[]): Promise<number> {
     // Phase timings are printed because the only way this stayed fast was
     // measuring it. Local numbers do not predict the CI runner: the first
     // serial version was 3.1s here and about 26s there.
@@ -3202,7 +3208,6 @@ async function main(): Promise<number> {
     // the native @ast-grep module, before any of our work starts.
     const boot = Math.round(performance.now());
     const started = Date.now();
-    const files = await targetFiles();
     // `--tip <commit>` (the pre-push hook): lint the pushed commit, not the disk. A file whose disk copy differs from it
     // is read from the commit, so a fix left uncommitted no longer passes a push that breaks a rule (2026-12-09).
     const tip = flagValue("--tip");
@@ -3279,5 +3284,8 @@ async function main(): Promise<number> {
 }
 
 if (import.meta.main) {
-    process.exitCode = await withLocalCheckSlot(main);
+    const files = await targetFiles();
+    // A push lints a handful of files in seconds, and waited up to 11 minutes behind another worktree's typecheck.
+    const small = !includeRosters && flagValue("--changed") !== undefined && files.length <= SLOTLESS_MAX_FILES;
+    process.exitCode = small ? await main(files) : await withLocalCheckSlot(() => main(files));
 }
