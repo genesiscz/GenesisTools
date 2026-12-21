@@ -25,7 +25,7 @@ import { listRunsForTask } from "./log-reader";
 import { latestSlotAtOrBefore, missedRunOf, PRIORITY_RANK, planAfterRun, planDueRun, priorityOf } from "./missed-run";
 import { pruneTaskRunLogs } from "./retention";
 import { runTask } from "./runner";
-import type { DaemonTask, RunContext, TaskState } from "./types";
+import type { DaemonTask, RunContext, RunReason, TaskState } from "./types";
 import { isFullWake, WAKE_CHECK_TIMEOUT_MS } from "./wake";
 
 const { log } = logger.scoped("daemon");
@@ -417,20 +417,21 @@ export async function readTickPower(input: {
 
 /**
  * Defers a held run by POWER_RECHECK_MS and says the hold (stderr, day log, `gate.held`). Retries are untouched, and the
- * run stays the pending one of its slot (`powerHeld`), so the recheck never treats the delay as a missed run.
+ * run stays the pending one of its slot (`powerHeld`, `slotAt`, its planned `reason`), so the recheck never treats the
+ * delay as a missed run, a held catch-up still waits for a full wake, and an interval keeps its cadence.
  */
 function holdRun(input: {
     task: DaemonTask;
     state: TaskState;
     verdict: HeldVerdict;
+    reason: RunReason;
     now: Date;
     onHold: (verdict: HeldVerdict, caller: GateCaller) => void;
 }): void {
     const { task, state, verdict, now } = input;
-    // A daily task keeps its slot, so the run after it is planned from the regular time.
-    if (parseInterval(task.every).isTimeOfDay) {
-        state.slotAt = state.slotAt ?? state.nextRunAt;
-    }
+    // The run after it is planned from the regular time, not from the recheck.
+    state.slotAt = state.slotAt ?? state.nextRunAt;
+    state.reason = input.reason === "scheduled" ? undefined : input.reason;
 
     state.nextRunAt = new Date(now.getTime() + POWER_RECHECK_MS);
     state.powerHeld = true;
@@ -449,6 +450,12 @@ function holdRun(input: {
         },
         "[daemon] run deferred by the power rules"
     );
+}
+
+/** The last time on an interval's cadence, counted from `slot`, that is not after `now`. */
+function lastSlot(slot: Date, intervalMs: number, now: Date): Date {
+    const passed = Math.floor((now.getTime() - slot.getTime()) / intervalMs);
+    return new Date(slot.getTime() + passed * intervalMs);
 }
 
 /** An enabled `on-wake` task is due now, so this tick has to know whether the Mac is fully awake. */
@@ -505,6 +512,7 @@ export function dispatchDueTasks(options: {
             state.slotAt = state.slotAt ?? state.nextRunAt;
             state.nextRunAt = plan.until;
             state.reason = plan.reason;
+            state.powerHeld = undefined;
             state.retryQueue = plan.retryQueue ?? state.retryQueue;
             log.info(
                 { task: task.name, until: plan.until.toISOString(), slot: state.slotAt.toISOString(), why: plan.why },
@@ -518,6 +526,7 @@ export function dispatchDueTasks(options: {
             state.nextRunAt = plan.next;
             state.slotAt = plan.next;
             state.reason = undefined;
+            state.powerHeld = undefined;
             state.retryQueue = undefined;
             continue;
         }
@@ -525,12 +534,13 @@ export function dispatchDueTasks(options: {
         const verdict = power === null ? null : decideTask({ task, power, now });
 
         if (verdict !== null && !verdict.run) {
-            holdRun({ task, state, verdict, now, onHold });
+            holdRun({ task, state, verdict, reason: plan.reason, now, onHold });
             continue;
         }
 
         activeRuns.add(task.name);
         state.running = true;
+        const heldSlot = state.powerHeld ? state.slotAt : undefined;
         state.powerHeld = undefined;
         const scheduledAt = state.nextRunAt;
         const context: RunContext = {
@@ -566,8 +576,10 @@ export function dispatchDueTasks(options: {
                             s.slotAt = after.slotAt;
                             s.retryQueue = after.retryQueue;
                         } else {
-                            const next = computeNextRunAt(parsed, scheduledAt);
+                            const from = heldSlot ? lastSlot(heldSlot, parsed.intervalMs, now) : scheduledAt;
+                            const next = computeNextRunAt(parsed, from);
                             s.nextRunAt = next < new Date() ? new Date() : next;
+                            s.slotAt = undefined;
                         }
                     } catch (err) {
                         s.nextRunAt = new Date(Date.now() + 60_000);

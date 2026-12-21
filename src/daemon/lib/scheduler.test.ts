@@ -1041,6 +1041,80 @@ describe("power rules", () => {
         expect(state.powerHeld).toBeUndefined();
     });
 
+    test("an interval task held by the rules keeps its cadence", async () => {
+        const { POWER_RECHECK_MS } = await import("./scheduler");
+        const hourly: DaemonTask = { ...task, every: "every 1 hour" };
+        const due = new Date("2031-12-05T10:00:00Z");
+        const state: TaskState = { nextRunAt: due, attemptCount: 0, running: false };
+        const taskStates = new Map<string, TaskState>([["purge", state]]);
+        const activeRuns = new Set<string>();
+        runTaskMock.mockClear();
+        const tick = (now: Date, percent: number) =>
+            dispatchDueTasks({
+                tasks: [hourly],
+                taskStates,
+                activeRuns,
+                logsBaseDir,
+                now,
+                notify: noopNotify,
+                runTask: runTaskMock,
+                power: {
+                    inputs: minimum50,
+                    overrides: open,
+                    snapshot: battery({ source: "battery", percent, at: now.getTime() }),
+                },
+                onHold: () => {},
+            });
+
+        tick(due, 20);
+        tick(new Date(due.getTime() + POWER_RECHECK_MS), 80);
+        await drainActiveRuns(activeRuns);
+
+        expect(runTaskMock).toHaveBeenCalledTimes(1);
+        expect(state.nextRunAt.toISOString()).toBe("2031-12-05T11:00:00.000Z");
+        expect(state.slotAt).toBeUndefined();
+    });
+
+    test("a held catch-up still waits for a full wake and runs at low priority", async () => {
+        const { POWER_RECHECK_MS } = await import("./scheduler");
+        const daily: DaemonTask = { ...task, every: "every day at 03:00", missedRun: { mode: "on-wake" } };
+        const slot = new Date(2031, 11, 5, 3, 0, 0);
+        const state: TaskState = { nextRunAt: slot, slotAt: slot, attemptCount: 0, running: false };
+        const taskStates = new Map<string, TaskState>([["purge", state]]);
+        const activeRuns = new Set<string>();
+        runTaskMock.mockClear();
+        const tick = (now: Date, percent: number, fullWake: boolean) =>
+            dispatchDueTasks({
+                tasks: [daily],
+                taskStates,
+                activeRuns,
+                logsBaseDir,
+                now,
+                fullWake,
+                notify: noopNotify,
+                runTask: runTaskMock,
+                power: {
+                    inputs: minimum50,
+                    overrides: open,
+                    snapshot: battery({ source: "battery", percent, at: now.getTime() }),
+                },
+                onHold: () => {},
+            });
+        const woke = new Date(2031, 11, 5, 8, 30, 0);
+
+        tick(woke, 20, true);
+        tick(new Date(woke.getTime() + POWER_RECHECK_MS), 80, false);
+        expect(runTaskMock).not.toHaveBeenCalled();
+        expect(state.reason).toBe("catch-up");
+
+        tick(state.nextRunAt, 80, true);
+        await drainActiveRuns(activeRuns);
+
+        const calls = runTaskMock.mock.calls as unknown[][];
+        expect(calls).toHaveLength(1);
+        expect(calls[0]?.[3]).toMatchObject({ reason: "catch-up", priority: "low" });
+    });
+
     test("an unmigrated task.power still holds as the rule it will become, and a gate rule wins over it", async () => {
         const { decide } = await import("@genesiscz/utils/power");
         const { readTickPower } = await import("./scheduler");
