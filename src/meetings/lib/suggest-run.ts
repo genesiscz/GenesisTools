@@ -661,6 +661,7 @@ async function readSuggestInputs(
                     config,
                     groups: grouped.groups,
                     sound,
+                    measured: inputs.measuredLines ?? [],
                     calls: inputs.localSpeech ?? [],
                     selfName: evidence?.selfName,
                     signal: options.signal,

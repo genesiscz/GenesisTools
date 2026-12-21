@@ -28,9 +28,10 @@ export interface GroupName {
      * Why a guess names `person` without a match against prints of the group's own seat and track: `elimination` is
      * the only attendee without prints, given the only substantial group that no printed person took; `any-seat`
      * matched only with the person's prints from another seat (the engine path sets it); `answered` comes from lines
-     * of this meeting that a person named (`GroupAnchors`). Absent: that match.
+     * of this meeting that a person named (`GroupAnchors`); `call` is the person the call showed speaking on most of
+     * its lines (`CallGroupNames`). Absent: that match.
      */
-    readonly basis?: "elimination" | "any-seat" | "answered";
+    readonly basis?: "elimination" | "any-seat" | "answered" | "call";
 }
 
 /** How the owner reads a group's confidence: only the top band held on the public test, so the rest is one band. */

@@ -7,12 +7,12 @@ import { logger } from "@genesiscz/utils/logger";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { z } from "zod";
 import { DecisionJournal } from "../../decision-journal";
 import { readSourceCopy } from "../../source-copy";
 import { sourceRefOf } from "../../sources";
-import { meetingVoiceSeeds } from "../../speaker-labels/voice-seeds";
 import { profileFeatures, type WordProfile, wordProfile } from "./profile";
 
 const { log } = logger.scoped("meetings-suggest");
@@ -47,7 +47,20 @@ function readCache(path: string): Record<string, MeetingCounts> {
     }
 }
 
-/** The lines a person named in one meeting, counted for each person. A guess or a rule's name never counts. */
+/** Items a threshold confirmed all at once: guesses nobody looked at one by one, so they teach nothing. */
+function confirmedByThreshold(store: MeetingStore, record: MeetingRecord): ReadonlySet<string> {
+    return new Set(
+        new DecisionJournal({ store })
+            .read(record.id)
+            .flatMap((entry) =>
+                !entry.revertedBy && entry.action.kind === "confirm" && entry.action.minConfidence !== undefined
+                    ? entry.decided
+                    : []
+            )
+    );
+}
+
+/** The confirmed lines of one meeting, counted for each person. A guess never counts, and neither does a line cut between people. */
 function countMeeting(store: MeetingStore, record: MeetingRecord): MeetingCounts["people"] {
     const ref = sourceRefOf(record);
     const meeting = ref && readSourceCopy(store.folder(record.id), "meeting", ref)?.value;
@@ -55,25 +68,40 @@ function countMeeting(store: MeetingStore, record: MeetingRecord): MeetingCounts
         return [];
     }
 
-    const lines = meeting.transcript.flatMap((entry, index) =>
-        entry.startSec === undefined
-            ? []
-            : [{ index, fromSec: entry.startSec, toSec: entry.endSec ?? entry.startSec, seat: "call" as const }]
-    );
-    const { answered } = meetingVoiceSeeds({
-        opened: { record, store },
-        context: { lines, attended: [], project: record.project },
-        meeting,
-        evidence: undefined,
-        energy: undefined,
-        seats: [],
-        applyAbove: 1,
-    });
+    const byThreshold = confirmedByThreshold(store, record);
+    const lines = new TranscriptLines(meeting.transcript);
+    const names = new Map<number, string | undefined>();
+    const name = (row: { label: string; fromSec: number; toSec: number; line?: unknown }, person?: string) => {
+        for (const { index, entry } of lines.startingBetween(row.fromSec, row.toSec)) {
+            if (entry.speaker !== row.label || (typeof row.line === "number" && row.line !== index)) {
+                continue;
+            }
+
+            const other = names.get(index);
+            const same = !names.has(index) || (other !== undefined && person !== undefined && sameName(other, person));
+            names.set(index, same ? person : undefined);
+        }
+    };
+    for (const row of record.speakers.assignments ?? []) {
+        name(row, row.person);
+    }
+
+    for (const item of record.items) {
+        if (item.kind === "speaker-range" && item.status === "confirmed" && !byThreshold.has(item.id)) {
+            const whole = !item.segments?.length && !item.voices?.length;
+            name({ ...item, line: item.evidence?.transcriptLine }, whole ? item.speaker : undefined);
+        }
+    }
+
     const people: Array<{ name: string; lines: number; counts: Map<string, number> }> = [];
-    for (const [index, name] of answered ?? []) {
-        let person = people.find((one) => sameName(one.name, name));
+    for (const [index, who] of names) {
+        if (who === undefined) {
+            continue;
+        }
+
+        let person = people.find((one) => sameName(one.name, who));
         if (!person) {
-            person = { name, lines: 0, counts: new Map() };
+            person = { name: who, lines: 0, counts: new Map() };
             people.push(person);
         }
 
@@ -105,7 +133,7 @@ function sameTime(a: MeetingRecord, b: MeetingRecord): boolean {
 }
 
 /**
- * How each person talks, from the lines a person confirmed in the other meetings of the store. The counts of each
+ * How each person talks, from the confirmed lines of the other meetings of the store. The counts of each
  * meeting are kept with the revision of their sources, so a decision or an undo there counts again, and a removed
  * meeting leaves the cache.
  */

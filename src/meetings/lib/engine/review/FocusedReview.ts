@@ -19,7 +19,7 @@ export class FocusedReview extends ConsequentialReview {
         const report = super.schedule({
             ...request,
             ask(question, point) {
-                if (incidental(question, items, recording.heard)) {
+                if (besideVoices(question, request.context) || incidental(question, items, recording.heard)) {
                     for (const id of question.decides) {
                         optional.add(id);
                     }
@@ -38,6 +38,18 @@ export class FocusedReview extends ConsequentialReview {
         }
         return report;
     }
+}
+
+/**
+ * Each voice of the meeting has its own question or an agreed name, so what is left is a line without a voice: a word
+ * or two, or several people at once. It asks only when a decision or a task depends on it.
+ */
+function besideVoices(question: NewQuestion, context: ReviewRequest["context"]): boolean {
+    return (
+        context.voiceNames !== undefined &&
+        question.about === "speaker" &&
+        reviewEvidenceOf(question)?.consequential === false
+    );
 }
 
 function incidental(

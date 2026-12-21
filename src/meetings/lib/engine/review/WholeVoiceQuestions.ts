@@ -34,7 +34,11 @@ const needsAnswer = (voice: NamedVoice) =>
 /** What each witness says, in words a person reads once. */
 function textOf(voice: NamedVoice, lines: number): string {
     const { sound, words, shownAs } = voice.finding;
-    const heard = sound ? `The voice sounds like ${sound.person}.` : "The voice sounds like nobody we know.";
+    const heard = !sound
+        ? "The voice sounds like nobody we know."
+        : sound.basis === "call"
+          ? `The call showed ${sound.person} speaking.`
+          : `The voice sounds like ${sound.person}.`;
     // A name that only the owner's microphone gives is not something the words say.
     const pointed = words?.reasons.some((reason) => reason.rule !== "owner-microphone") ? words.person : undefined;
     const said = pointed ? `The words point to ${pointed}.` : "The words do not say who it is.";

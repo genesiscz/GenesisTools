@@ -1,16 +1,26 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
-import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
+import { Storage } from "@genesiscz/utils/storage/storage";
+import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { saveSourceCopy } from "../../source-copy";
+import { sourceRefOf } from "../../sources";
 import { applySuggestionChanges, type SuggestInputs } from "../../suggest";
 import { correctTranscript } from "../../transcript-corrections";
 import type { VoiceGroups } from "../../voice-names";
+import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import type { GroupName } from "../identity/GroupNaming";
 import { MeetingEngine } from "../MeetingEngine";
 import { AGREED_MOST, joinWitnesses } from "./agreement";
 import { voiceFindingOf } from "./finding";
+import { wordProfiles } from "./ProfileCache";
 import { possiblePeople } from "./people";
 import { PROFILE_MIN_LINES, profileFeatures, wordProfile } from "./profile";
+import { voiceReportSchema, voiceReports } from "./report";
 import type { WordsName, WordsPerson, WordsRule, WordsWitness } from "./types";
 import { type NameVoicesInput, nameVoices, type VoiceNames, voiceLabels } from "./VoiceNames";
 
@@ -73,6 +83,41 @@ describe("joinWitnesses", () => {
             agreement: "voice-only",
             confidence: 0.8,
         });
+    });
+});
+
+describe("the call's display", () => {
+    const groups = talk([...Array(8).fill(["C1", "Ano."]), ...Array(6).fill(["R1", "Ne."])]).groups;
+    const line = (index: number, speaking: Record<string, number>, rest: Partial<LineEvidence> = {}): LineEvidence => ({
+        index,
+        startSec: index * 10,
+        endSec: index * 10 + 8,
+        label: "Speaker",
+        text: "Ano.",
+        speaking,
+        ...rest,
+    });
+    const named = (lines: LineEvidence[]) =>
+        nameGroupsByCall({ groups, lines, selfName: OWNER, personName: (who) => who });
+
+    test("names a call voice from the person shown on most of its lines, never a microphone voice", () => {
+        const shown = (count: number, person: string, from = 0) =>
+            Array.from({ length: count }, (_, at) => line(from + at, { [person]: 3, [OWNER]: 5 }));
+        expect(named([...shown(6, ALICE), ...shown(6, ALICE, 8)])).toMatchObject([
+            { group: "C1", person: ALICE, basis: "call", outcome: "guess" },
+        ]);
+        expect(named(shown(4, ALICE))).toEqual([]);
+        expect(named([...shown(5, ALICE), ...shown(3, TOMAS, 5)])).toEqual([]);
+        expect(named(shown(6, ALICE).map((one) => ({ ...one, speakingUnknown: true })))).toEqual([]);
+    });
+
+    test("fills a voice without a match and never replaces a match or an answer", () => {
+        const call = [sound("a", ALICE, { basis: "call", confidence: 0.85 })];
+        expect(withCallNames([sound("a", undefined)], call)).toEqual(call);
+        expect(withCallNames([sound("a", TOMAS, { basis: "elimination" })], call)).toEqual(call);
+        expect(withCallNames([sound("a", TOMAS)], call)).toEqual([sound("a", TOMAS)]);
+        expect(withCallNames([sound("a", ALICE)], call)[0]!.confidence).toBe(0.85);
+        expect(withCallNames([], call)).toEqual(call);
     });
 });
 
@@ -249,6 +294,68 @@ describe("nameVoices", () => {
     });
 });
 
+describe("the word profile", () => {
+    const text = "já jsem to tak nějak udělal";
+    const transcript = Array.from({ length: PROFILE_MIN_LINES + 5 }, (_, at) => ({
+        speaker: "Speaker",
+        startSec: at * 10,
+        endSec: at * 10 + 8,
+        text,
+    }));
+    const ranges = (person: string, status: string) =>
+        transcript.map((entry, at) => ({
+            id: `i${at + 1}`,
+            kind: "speaker-range",
+            status,
+            label: "Speaker",
+            fromSec: entry.startSec,
+            toSec: entry.endSec,
+            speaker: person,
+            rules: [],
+            suggestedAt: START,
+        }));
+    const save = (store: MeetingStore, id: string, start: string, items: unknown[]) => {
+        const record = meetingRecordSchema.parse({
+            id,
+            title: "Planning",
+            start,
+            end: new Date(Date.parse(start) + 3_600_000).toISOString(),
+            createdAt: start,
+            createdBy: "new",
+            items,
+            sources: { test: { meetingId: id } },
+        });
+        mkdirSync(store.folder(id), { recursive: true });
+        writeFileSync(join(store.folder(id), "meeting.json"), SafeJSON.stringify(record, { strict: true }));
+        const ref = sourceRefOf(record)!;
+        saveSourceCopy(store.folder(id), "meeting", ref, {
+            title: "Planning",
+            sourceMeetingId: id,
+            start,
+            participants: [],
+            speakers: [],
+            folders: [],
+            transcript,
+        });
+        return record;
+    };
+
+    test("counts confirmed lines of other meetings, never guesses, the meeting itself or another recording of it", () => {
+        const store = new MeetingStore(new Storage(`meetings-word-profiles-${process.pid}`));
+        save(store, "2026-03-01_09-00-other", "2026-03-01T09:00:00Z", ranges(ALICE, "confirmed"));
+        save(store, "2026-03-01_12-00-guesses", "2026-03-01T12:00:00Z", ranges(TOMAS, "suggested"));
+        save(store, "2026-03-02_09-10-copy", "2026-03-02T09:10:00Z", ranges(OWNER, "confirmed"));
+        const record = save(store, "2026-03-02_09-00-planning", START, ranges("Vašek Ukázka", "confirmed"));
+        const path = join(store.root, "profiles.json");
+        const of = wordProfiles({ store, record, path });
+        expect(of(ALICE)?.lines).toBe(transcript.length);
+        expect([TOMAS, OWNER, "Vašek Ukázka"].map((who) => of(who))).toEqual([undefined, undefined, undefined]);
+        // A changed record counts again; a rejected line teaches nothing any more.
+        save(store, "2026-03-01_09-00-other", "2026-03-01T09:00:00Z", ranges(ALICE, "rejected"));
+        expect(wordProfiles({ store, record, path })(ALICE)).toBeUndefined();
+    });
+});
+
 test("a word profile needs enough confirmed lines, and keeps small words only", () => {
     expect(profileFeatures("já jsem Nabídku")).toEqual(["já", "jsem", "já jsem", "jsem _"]);
     const counts = new Map([["já", 3]]);
@@ -334,6 +441,16 @@ describe("suggestions from whole voices", () => {
         expect(ranges.length).toBe(PLANNING.groups.lines.size);
         expect(ranges.every((item) => item.status === "suggested" && item.evidence?.reviewOnly === true)).toBe(true);
         expect(ranges.every((item) => voiceFindingOf(item.evidence) !== undefined)).toBe(true);
+        // The same reasons, once for each voice, for the CLI, the service and the REPL.
+        const report = voiceReportSchema.array().parse(voiceReports({ items }));
+        expect(report.map(({ voice, state, lines: count }) => [voice, state, count])).toEqual([
+            ["R1", "agreed", 4],
+            ["C3", "neither", 4],
+            ["C1", "agreed", 3],
+            ["C2", "conflict", 2],
+        ]);
+        expect(report[3]).toMatchObject({ firstLine: 3, question: about.id, sound: { person: TOMAS } });
+        expect(report[2]!.words!.reasons).toContainEqual({ rule: "answers-a-call", lines: [0, 4, 8] });
     });
 
     test("a second run asks nothing twice, and closes a question the witnesses now agree on", async () => {
