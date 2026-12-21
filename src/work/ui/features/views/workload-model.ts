@@ -5,7 +5,7 @@
  * day into "No dates". A parent's own estimate counts only while nothing below it has one, so no hour counts twice.
  */
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
-import { addDays, dayRange, isDay, isWeekend, weekOf } from "./days";
+import { addDays, daysBetween, isDay, isWeekend, weekOf } from "./days";
 
 /** The week counts the workload page offers. It lives here so the route reads it without loading the page (W3-49). */
 export const WORKLOAD_WEEKS = [4, 8, 12] as const;
@@ -38,6 +38,31 @@ export function weekColumns(from: string, count: number): string[] {
     return Array.from({ length: count }, (_, index) => addDays(monday, index * 7));
 }
 
+function earlier(a: string, b: string): string {
+    return a < b ? a : b;
+}
+
+function later(a: string, b: string): string {
+    return a > b ? a : b;
+}
+
+/** Every day from a to b, both included. */
+function daysIn(from: string, to: string): number {
+    return daysBetween(from, to) + 1;
+}
+
+/** Monday to Friday from a to b, both included: whole weeks by arithmetic, the rest day by day. */
+function weekdaysIn(from: string, to: string): number {
+    const days = daysIn(from, to);
+    let count = Math.floor(days / 7) * 5;
+
+    for (let at = 0; at < days % 7; at++) {
+        count += isWeekend(addDays(from, at)) ? 0 : 1;
+    }
+
+    return count;
+}
+
 /** The hours of one item per column. */
 export function spreadHours(node: OutlineNode, weeks: readonly string[]): Map<string, number> {
     const out = new Map<string, number>();
@@ -64,14 +89,31 @@ export function spreadHours(node: OutlineNode, weeks: readonly string[]): Map<st
     }
 
     if (start !== undefined && due !== undefined && start <= due) {
-        const all = dayRange(start, due);
-        const working = all.filter((day) => !isWeekend(day));
-        const days = working.length > 0 ? working : all;
+        // The span is counted per column, not day by day: a plan of years costs what a plan of a week does.
+        const working = weekdaysIn(start, due);
+        const count = working > 0 ? weekdaysIn : daysIn;
+        const total = count(start, due);
+        const share = (column: string, from: string, to: string) => {
+            const days = from <= to ? count(from, to) : 0;
 
-        for (const day of days) {
-            add(columnOf(day), hours / days.length);
+            if (days > 0) {
+                add(column, (hours * days) / total);
+            }
+        };
+
+        if (first === undefined || last === undefined) {
+            share(NO_DATES, start, due);
+            return out;
         }
 
+        const end = addDays(last, 7);
+        share(OVERDUE, start, earlier(due, addDays(first, -1)));
+
+        for (const week of weeks) {
+            share(week, later(start, week), earlier(due, addDays(week, 6)));
+        }
+
+        share(LATER, later(start, end), due);
         return out;
     }
 
@@ -84,17 +126,20 @@ export function personOf(node: OutlineNode, by: LoadBy): string {
     return (by === "worker" ? node.worker : node.for) ?? "";
 }
 
-/** The refs with an estimated item somewhere below them in the read. */
+/**
+ * The refs with an estimated item of work still to do somewhere below them in the read. A closed item's estimate counts
+ * in no row, so it must not take its parent's hours away.
+ */
 export function estimatedAbove(nodes: readonly OutlineNode[]): Set<string> {
-    const above = new Map(nodes.map((node) => [node.ref, node.above]));
     const out = new Set<string>();
 
     for (const node of nodes) {
-        if ((node.estimate ?? 0) <= 0) {
+        if (!PLANNED.has(node.state) || (node.estimate ?? 0) <= 0) {
             continue;
         }
 
-        for (let up = node.above; up !== null && up !== undefined && !out.has(up); up = above.get(up) ?? null) {
+        // Every place of the item counts (its epic and its handoff), and a place's key is its path from the root.
+        for (const up of node.key.split(">").slice(0, -1)) {
             out.add(up);
         }
     }

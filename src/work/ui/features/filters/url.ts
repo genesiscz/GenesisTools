@@ -5,9 +5,15 @@
  */
 import { SafeJSON } from "@genesiscz/utils/json";
 
+/** Text that the reader would take for a boolean or for JSON. */
+function readsAsSomethingElse(text: string): boolean {
+    return text === "true" || text === "false" || /^[[{"]/.test(text);
+}
+
 function plain(value: unknown): string {
     if (typeof value === "string") {
-        return value;
+        // Quoted, the text comes back as the same text.
+        return readsAsSomethingElse(value) ? (SafeJSON.stringify(value) ?? value) : value;
     }
 
     if (typeof value === "number" || typeof value === "boolean") {
@@ -40,7 +46,7 @@ function readValue(raw: string): unknown {
         return raw === "true";
     }
 
-    // The JSON form the router wrote before: an array, an object or a quoted string.
+    // The JSON form the router wrote before (an array, an object or a quoted string), and a quoted text of today.
     if (/^[[{"]/.test(raw)) {
         try {
             return SafeJSON.parse(raw, { strict: true });

@@ -275,7 +275,7 @@ function WipLimits({ choices, onChange, columns }: Pick<BoardBarProps, "choices"
                             placeholder="No limit"
                             onBlur={(event) => setLimit(column.id, event.target.value)}
                             onKeyDown={(event) => {
-                                if (event.key === "Enter") {
+                                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                                     setLimit(column.id, event.currentTarget.value);
                                 }
                             }}

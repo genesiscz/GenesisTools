@@ -38,7 +38,9 @@ import {
     markSpan,
     type RowWindow,
     rowWindow,
+    type ScaleWindow,
     scaleMarks,
+    scaleWindow,
     snapSpan,
     spanLabel,
     type TimelineRow,
@@ -78,6 +80,9 @@ export function clampLeft(width: number): number {
 function prefersReducedMotion(): boolean {
     return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
+
+/** The days the scale covers before the view is measured. */
+const UNMEASURED_DAYS = 200;
 
 /** Edge fades show where the plan goes on past the view; Arc's scroller reads these attributes. */
 function markFades(box: HTMLElement): void {
@@ -165,7 +170,12 @@ export function TimelineChart({
     const todayOffset = today - origin;
     // The plan is drawn at least as wide as the view, so a short plan zoomed out still has a scale to its right edge.
     const shownDays = Math.max(days, Math.ceil((frameWidth - left) / scale));
-    const marks = useMemo(() => scaleMarks(origin, shownDays, zoom), [origin, shownDays, zoom]);
+    // The scale is made for the days around the view only; before the first scroll, around today.
+    const [view, setView] = useState<ScaleWindow>(() => scaleWindow(todayOffset, UNMEASURED_DAYS));
+    const marks = useMemo(
+        () => scaleMarks(origin, shownDays, zoom, { from: view.from, to: view.to }),
+        [origin, shownDays, zoom, view.from, view.to]
+    );
     const [focusKey, setFocusKey] = useState<string>();
     // The dates of a bar while it is dragged, or of a bar being drawn, read out in the corner (W2-45).
     const [live, setLive] = useState<string>();
@@ -187,6 +197,11 @@ export function TimelineChart({
         const next = rowWindow(box.scrollTop, box.clientHeight - HEADER, height, count.current);
         setWin((was) => (was.first === next.first && was.last === next.last ? was : next));
         setRowPx((was) => (Math.abs(was - height) < 0.01 ? was : height));
+    };
+
+    const placeScale = (box: HTMLElement, perDay: number): void => {
+        const next = scaleWindow(box.scrollLeft / perDay, box.clientWidth / perDay);
+        setView((was) => (was.from === next.from && was.to === next.to ? was : next));
     };
 
     // A bar label keeps to the left edge of the view when its bar starts before it (W1-49).
@@ -248,6 +263,7 @@ export function TimelineChart({
                 ? todayScroll(box, scale, todayOffset, left)
                 : (middle.current - origin) * scale - (box.clientWidth - left) / 2;
         remember(box, scale, origin);
+        placeScale(box, scale);
         markFades(box);
         markView(box);
     }, [scale, origin, todayOffset]);
@@ -269,6 +285,8 @@ export function TimelineChart({
                 box.scrollLeft = todayScroll(box, now.scale, now.todayOffset, now.left);
                 remember(box, now.scale, now.origin);
             }
+
+            placeScale(box, now.scale);
 
             markFades(box);
             markView(box);
@@ -391,6 +409,7 @@ export function TimelineChart({
             style={{ "--m-left": `${left}px`, "--m-head": `${HEADER}px` } as CSSProperties}
             onScroll={(event) => {
                 remember(event.currentTarget, scale, origin);
+                placeScale(event.currentTarget, scale);
                 markFades(event.currentTarget);
                 markView(event.currentTarget);
                 placeRows(event.currentTarget);
@@ -975,6 +994,8 @@ function Bar({
     const derived = mark.kind === "bar" && mark.derived === true;
     const session = useRef<DragSession | null>(null);
     const [drag, setDrag] = useState<{ mode: DragMode; span: DaySpan } | null>(null);
+    // A drag ends with a click too; that one opens nothing.
+    const dragged = useRef(false);
     const shown = drag?.span ?? span;
     const landing = snapSpan(shown);
     const label = spanLabel(origin, landing, both);
@@ -989,6 +1010,7 @@ function Bar({
         }
 
         event.currentTarget.setPointerCapture(event.pointerId);
+        dragged.current = false;
         session.current = {
             pointer: event.pointerId,
             mode: marker ? "move" : modeAt(event.target),
@@ -1042,14 +1064,12 @@ function Bar({
         setDrag(null);
         onLive(undefined);
 
+        // A press that did not travel is a click, and the click opens the item.
         if (!live.moved) {
-            if (!openInNewTab(event, node.ref)) {
-                onOpen(node.ref);
-            }
-
             return;
         }
 
+        dragged.current = true;
         const next = snapSpan(live.span);
 
         if (next.start !== span.start || next.len !== span.len) {
@@ -1062,6 +1082,19 @@ function Bar({
             session.current = null;
             setDrag(null);
             onLive(undefined);
+        }
+    };
+
+    // Every way to activate a button ends in a click: the pointer, Enter, Space and assistive technology.
+    const open = (event: MouseEvent<HTMLButtonElement>): void => {
+        // `detail` is 0 for a click no pointer made, which never belongs to a drag.
+        if (dragged.current && event.detail !== 0) {
+            dragged.current = false;
+            return;
+        }
+
+        if (!openInNewTab(event, node.ref)) {
+            onOpen(node.ref);
         }
     };
 
@@ -1082,12 +1115,6 @@ function Bar({
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             onStep(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
-            return;
-        }
-
-        if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            onOpen(node.ref);
         }
     };
 
@@ -1103,6 +1130,7 @@ function Bar({
         onPointerUp: end,
         onPointerCancel: cancel,
         onKeyDown,
+        onClick: open,
         onFocus: () => onFocusBar(node.key),
     };
     const flags = {
@@ -1170,17 +1198,7 @@ function Bar({
                 className={cn(gantt.bar, styles.mark)}
                 style={{ left: dayX(shown.start), width: dayX(shown.len), top, ...tone }}
                 {...flags}
-                {...(derived
-                    ? {
-                          onClick: (event: MouseEvent<HTMLButtonElement>) => {
-                              if (!openInNewTab(event, node.ref)) {
-                                  onOpen(node.ref);
-                              }
-                          },
-                          onKeyDown,
-                          onFocus: handlers.onFocus,
-                      }
-                    : handlers)}
+                {...(derived ? { onClick: open, onKeyDown, onFocus: handlers.onFocus } : handlers)}
             >
                 <span className={gantt.track}>
                     <span className={gantt.fill} style={{ width: percent(row.done) }} />

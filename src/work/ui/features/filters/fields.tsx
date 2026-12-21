@@ -7,7 +7,7 @@ import {
     creatorLabel,
     facetBase,
     facetCounts,
-    foundItems,
+    parentRows,
     severityLabel,
     titleOptions,
     toggleIn,
@@ -18,7 +18,7 @@ import { useFacets, useItem, useOutline, workQuery } from "@app/work/ui/lib/hook
 import { SEVERITY_FILTERS, type WorkSearch } from "@app/work/ui/lib/search";
 import { severityFace, stateFace, toneClass, typeFace, type VocabFace } from "@app/work/ui/lib/vocab";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
-import { ITEM_STATES, ITEM_TYPES, OPEN_STATES } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_STATES, ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useMemo } from "react";
 
@@ -74,9 +74,8 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
     const facets = useFacets(project, search.under);
     const base = useOutline(project, facetBase(search));
     const under = useItem(search.under);
-    const epics = useQuery(
-        workQuery("list", { project, type: ["epic"], state: [...OPEN_STATES], fields: ["ref", "title"], limit: 500 })
-    );
+    // The parents come from the whole tree, not from the rows shown: a picked parent narrows those to its own subtree.
+    const tree = useQuery(workQuery("outline", { project, closed: true, depth: 32, limit: 20000 }));
     const nodes = base.data?.nodes;
     // Counted from the same rows the list shows, so an option's number is the number of rows its pick shows.
     const counts = useMemo(() => (nodes === undefined ? undefined : facetCounts(nodes, search)), [nodes, search]);
@@ -108,7 +107,7 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
             .map((entry) => ({ value: entry.worker, count: entry.count as number | undefined })),
     ];
     const forWhom = [...new Set((nodes ?? []).flatMap((node) => (node.for === undefined ? [] : [node.for])))].sort();
-    const parents = titleOptions(foundItems(epics.data ?? []));
+    const parents = titleOptions(parentRows(tree.data?.nodes ?? []));
 
     const specs: FilterFieldSpec[] = [
         {

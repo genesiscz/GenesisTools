@@ -11,14 +11,22 @@ import { ViewShareMenu } from "@app/work/ui/features/share/CopyMenus";
 import { WorkCallError, type WorkInput } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { type CreatePrefill, openCreate } from "@app/work/ui/lib/create";
-import { type StateVerb, useOutline, useStateVerb, useWorkWrite, type WorkOk, writeWork } from "@app/work/ui/lib/hooks";
-import { moveInOutline, patchOutline } from "@app/work/ui/lib/outline";
+import {
+    type StateVerb,
+    useOutline,
+    useStateVerb,
+    useWorkWrite,
+    type WorkOk,
+    workQuery,
+    writeWork,
+} from "@app/work/ui/lib/hooks";
+import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import type { BoardLane, WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { ITEM_TYPES, type ItemType, SEVERITIES, type Severity } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
-import { useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconButton } from "@ui/vitrinka/atoms/button";
 import {
     Kanban,
@@ -201,7 +209,8 @@ function bandPrefill(lanes: BoardLane, band: BoardBand, base: CreatePrefill): Cr
         case "severity":
             return isSeverity(band.id) ? { ...base, severity: band.id } : base;
         case "project":
-            return { ...base, project: band.id, parent: undefined };
+            // The item the board is opened under stays the parent in its own project; another project has no such item.
+            return { ...base, project: band.id, parent: band.id === base.project ? base.parent : undefined };
         case "tag":
             return { ...base, tags: [band.id] };
         case "worker":
@@ -262,10 +271,14 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
     // The same board with the closed items, so Done and Dropped say how many the closed filter hides (W2-11). When
     // the address already shows them, both reads are one query.
     const closedHidden = group === "state" && search.closed !== true;
-    const withClosed = useOutline(
-        project,
-        useMemo(() => ({ ...search, closed: true }), [search])
-    );
+    // Read only while a lane head needs it; the other groups and a board that shows closed items never draw it.
+    const closedSearch = useMemo(() => ({ ...search, closed: true }), [search]);
+    const withClosed = useQuery({
+        ...workQuery("outline", outlineParams(project, closedSearch), { project }),
+        select: (data) => refineOutline(data, closedSearch),
+        placeholderData: keepPreviousData,
+        enabled: closedHidden,
+    });
     const hiddenClosed = useMemo((): ReadonlyMap<string, number> => {
         if (!closedHidden || withClosed.data === undefined) {
             return new Map();

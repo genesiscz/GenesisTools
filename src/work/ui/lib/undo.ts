@@ -47,6 +47,8 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
     let undone: UndoEntry[] = [];
     let busy = false;
     let version = 0;
+    /** Counts the new writes, so an undo or redo that was waiting knows whether one came meanwhile. */
+    let pushes = 0;
     const listeners = new Set<() => void>();
 
     const changed = (): void => {
@@ -57,8 +59,15 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
         }
     };
 
+    /** The done list with `entry` put back under the `newer` writes that came while it was away. */
+    const below = (entry: UndoEntry, newer: number): UndoEntry[] => {
+        const at = Math.max(0, done.length - newer);
+        return [...done.slice(0, at), entry, ...done.slice(at)].slice(-limit);
+    };
+
     const stack: UndoStack = {
         push(entry) {
+            pushes += 1;
             done = [...done, entry].slice(-limit);
             undone = [];
             changed();
@@ -74,16 +83,22 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
             busy = true;
             done = done.slice(0, -1);
             changed();
+            const at = pushes;
 
             try {
                 await entry.undo();
             } catch (error) {
-                done = [...done, entry];
+                done = below(entry, pushes - at);
                 notify.failed(entry, "undo", error);
                 return undefined;
             } finally {
                 busy = false;
                 changed();
+            }
+
+            // A write that came meanwhile ended the redo history, and its note is the one on screen.
+            if (pushes !== at) {
+                return entry;
             }
 
             if (entry.redo !== undefined) {
@@ -104,11 +119,15 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
             busy = true;
             undone = undone.slice(0, -1);
             changed();
+            const at = pushes;
 
             try {
                 await entry.redo();
             } catch (error) {
-                undone = [...undone, entry];
+                if (pushes === at) {
+                    undone = [...undone, entry];
+                }
+
                 notify.failed(entry, "redo", error);
                 return undefined;
             } finally {
@@ -116,9 +135,13 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
                 changed();
             }
 
-            done = [...done, entry].slice(-limit);
+            done = below(entry, pushes - at);
             changed();
-            notify.redone(entry, () => void stack.undo());
+
+            if (pushes === at) {
+                notify.redone(entry, () => void stack.undo());
+            }
+
             return entry;
         },
         peekUndo: () => done.at(-1),

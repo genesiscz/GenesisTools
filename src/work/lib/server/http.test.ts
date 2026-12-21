@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { withTimeout } from "@genesiscz/utils/async";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { Item } from "@genesiscz/utils/work/model/item";
@@ -98,33 +99,105 @@ describe("the web door", () => {
         expect(response?.headers.get("content-type")).toBe("text/event-stream");
         const reader = response?.body?.getReader();
         const decoder = new TextDecoder();
-        const next = async (): Promise<string> => decoder.decode((await reader?.read())?.value);
+        const next = async (wanted: string): Promise<string> => {
+            const read = reader?.read() ?? Promise.reject(new Error("the events response has no body"));
+            const chunk = await withTimeout(read, 3000, new Error(`no ${wanted} event within 3 seconds`));
+            return decoder.decode(chunk.value);
+        };
 
-        expect(await next()).toStartWith("event: hello\ndata: {");
-        const made = await data<{ items: Item[] }>(
-            await post("add", { title: "heard by the tab", type: "task" }, { call: { request: "web-req-1" } })
-        );
-        feed.check();
-        const event = await next();
-        expect(event).toStartWith("event: changed\n");
-        expect(SafeJSON.parse(event.split("data: ")[1], { strict: true })).toMatchObject({
-            items: [made.items[0].id],
-            requests: ["web-req-1"],
-        });
-        abort.abort();
+        try {
+            expect(await next("hello")).toStartWith("event: hello\ndata: {");
+            const made = await data<{ items: Item[] }>(
+                await post("add", { title: "heard by the tab", type: "task" }, { call: { request: "web-req-1" } })
+            );
+            feed.check();
+            const event = await next("changed");
+            expect(event).toStartWith("event: changed\n");
+            expect(SafeJSON.parse(event.split("data: ")[1], { strict: true })).toMatchObject({
+                items: [made.items[0].id],
+                requests: ["web-req-1"],
+            });
+        } finally {
+            abort.abort();
+        }
     });
 
     test("the timer alone reports a write of another connection: the feed watches no folder", async () => {
         const polled = createWorkFeed({ pollMs: 100 });
-        const heard = new Promise<WorkChange>((resolve) => {
-            const stop = polled.subscribe((change) => {
-                stop();
-                resolve(change);
+        let stop: (() => void) | undefined;
+
+        try {
+            const heard = new Promise<WorkChange>((resolve) => {
+                stop = polled.subscribe(resolve);
             });
-        });
-        const made = await data<{ items: Item[] }>(await post("add", { title: "heard by the timer", type: "task" }));
-        const change = await Promise.race([heard, Bun.sleep(3000).then(() => null)]);
-        expect(change?.items).toContain(made.items[0].id);
+            const made = await data<{ items: Item[] }>(
+                await post("add", { title: "heard by the timer", type: "task" })
+            );
+            const change = await Promise.race([heard, Bun.sleep(3000).then(() => null)]);
+            expect(change?.items).toContain(made.items[0].id);
+        } finally {
+            stop?.();
+        }
+    });
+
+    test("a body over the limit is refused while it streams, and the rest is never read", async () => {
+        const chunk = new Uint8Array(256 * 1024).fill(32);
+
+        for (const route of ["call/list", "attach/w_abc"]) {
+            let pulled = 0;
+            let cancelled = false;
+            const body = new ReadableStream<Uint8Array>({
+                pull(controller) {
+                    pulled += 1;
+
+                    if (pulled > 200) {
+                        controller.close();
+                    } else {
+                        controller.enqueue(chunk);
+                    }
+                },
+                cancel() {
+                    cancelled = true;
+                },
+            });
+            const response = await handler(
+                new Request(`${ORIGIN}/api/work/${route}`, {
+                    method: "POST",
+                    headers: { origin: ORIGIN, "x-work-surface": "web" },
+                    body,
+                })
+            );
+
+            expect(response?.status).toBe(413);
+            expect(cancelled).toBe(true);
+            expect(pulled).toBeLessThan(100);
+        }
+
+        const declared = await handler(
+            new Request(`${ORIGIN}/api/work/call/list`, {
+                method: "POST",
+                headers: { origin: ORIGIN, "content-length": "2000000" },
+                body: "{}",
+            })
+        );
+        expect(declared?.status).toBe(413);
+    });
+});
+
+describe("a malformed address part", () => {
+    test("a stored file or an attach under it is refused, not thrown", async () => {
+        const served = await handler(new Request(`${ORIGIN}/api/work/attachment/w_abc/100%`));
+        expect(served?.status).toBe(404);
+
+        const attached = await handler(
+            new Request(`${ORIGIN}/api/work/attach/100%?name=a.txt`, {
+                method: "POST",
+                headers: { origin: ORIGIN, "x-work-surface": "web" },
+                body: "text",
+            })
+        );
+        expect(attached?.status).toBe(200);
+        expect(await attached?.json()).toMatchObject({ ok: false });
     });
 });
 
@@ -187,6 +260,37 @@ describe("attachments through the web door (ADR 0059)", () => {
         expect(existsSync(file?.target ?? "")).toBe(false);
         const gone = await handler(new Request(`${ORIGIN}/api/work/attachment/${id}/${name}`));
         expect(gone?.status).toBe(404);
+    });
+
+    test("an uploaded page or drawing is a download, never a page of this dashboard; a picture stays inline", async () => {
+        const made = await data<{ items: Item[] }>(await post("add", { title: "with active files", type: "bug" }));
+        const id = made.items[0].id;
+
+        for (const [name, active] of [
+            ["page.html", true],
+            ["drawing.svg", true],
+            ["shot.png", false],
+        ] as const) {
+            const uploaded = await handler(
+                new Request(`${ORIGIN}/api/work/attach/${id}?name=${name}`, {
+                    method: "POST",
+                    headers: { origin: ORIGIN, "x-work-surface": "web" },
+                    body: new Blob([new Uint8Array([60, 33, 62])]),
+                })
+            );
+            expect(uploaded?.status).toBe(200);
+            const shown = await data<{ pointers: { target: string }[] }>(
+                await post("show", { ref: id }, { origin: null, surface: false })
+            );
+            const kept = shown.pointers.map((pointer) => pointer.target.split("/").at(-1) ?? "");
+            const file = kept.find((entry) => entry.endsWith(name)) ?? "";
+            const served = await handler(new Request(`${ORIGIN}/api/work/attachment/${id}/${file}`));
+
+            expect(served?.status).toBe(200);
+            expect(served?.headers.get("x-content-type-options")).toBe("nosniff");
+            expect(served?.headers.get("content-disposition")).toBe(active ? "attachment" : null);
+            expect(served?.headers.get("content-security-policy")).toBe(active ? "sandbox" : null);
+        }
     });
 
     test("a copy that another item still points at stays when one pointer goes (w_tgovp3em)", async () => {

@@ -1311,11 +1311,11 @@ export const workHandlers: WorkHandlers = {
                 { dryRun: true, diagnostics: [infoDiagnostic("PREVIEW", message)] }
             );
 
-        if (p.resolve === undefined && (p.take !== undefined || p.facts !== undefined)) {
+        if (p.resolve === undefined && (p.take !== undefined || p.facts !== undefined || p.connector !== undefined)) {
             return failReply("sync", [
                 errorDiagnostic(
                     "RESOLVE_REQUIRED",
-                    "--take and --facts only apply with --resolve <ref|all>.",
+                    "--take, --facts and --connector only apply with --resolve <ref|all>.",
                     "resolve"
                 ),
             ]);
@@ -1397,7 +1397,12 @@ export const workHandlers: WorkHandlers = {
                 return preview(`Would keep ${p.take === "ours" ? "this side" : "the outside"} for ${found.item.id}.`);
             }
 
-            const refused = await pushRefusal(sync.deps, { item: found.item.id, ask: await callerAsk(session) });
+            const named = p.connector !== undefined ? { connector: p.connector } : {};
+            const refused = await pushRefusal(sync.deps, {
+                item: found.item.id,
+                ask: await callerAsk(session),
+                ...named,
+            });
 
             if (refused !== null) {
                 return failReply("sync", [errorDiagnostic("PUSH_REFUSED", refused, "resolve")]);
@@ -1407,6 +1412,7 @@ export const workHandlers: WorkHandlers = {
                 const options = {
                     item: found.item.id,
                     take: p.take,
+                    ...named,
                     ...(p.facts !== undefined ? { facts: p.facts } : {}),
                 };
                 return okReply("sync", noteStandingDrift(sync.deps.db, await resolveDrift(sync.deps, options)));

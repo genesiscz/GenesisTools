@@ -1,6 +1,10 @@
 import { callWork, unwrapWork } from "@app/work/ui/lib/api";
+import { mapPool } from "@genesiscz/utils/async";
 
 export type TagMode = "add" | "remove";
+
+/** A large selection asks the door for this many items at a time. */
+const TAG_READS = 6;
 
 /** The tags a person typed, comma-separated, each one once. */
 export function typedTags(typed: string): string[] {
@@ -27,12 +31,14 @@ export function retag(tags: readonly string[], change: readonly string[], mode: 
 export async function tagsOfRefs(refs: readonly string[], project: string): Promise<Map<string, string[]>> {
     const found = new Map<string, string[]>();
 
-    await Promise.all(
-        refs.map(async (ref) => {
+    await mapPool({
+        items: [...refs],
+        jobs: TAG_READS,
+        task: async (ref) => {
             const shown = unwrapWork("show", await callWork("show", { ref }, { project }));
             found.set(ref, shown.item.tags);
-        })
-    );
+        },
+    });
 
     return found;
 }

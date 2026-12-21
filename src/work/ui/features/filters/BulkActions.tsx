@@ -8,6 +8,7 @@ import {
     bulkApplies,
     callsByProject,
     type FieldEdit,
+    partialWords,
     planEdits,
     STATE_BULK_VERBS,
     type StateBulkVerb,
@@ -196,7 +197,7 @@ export function BulkActions({ project }: { project: string }) {
      */
     const runBatch = async (
         calls: readonly BulkCall[],
-        keep: BulkWork["keep"]
+        { keep, say }: Pick<BulkWork, "keep" | "say">
     ): Promise<{ done: BulkCall[]; error?: unknown }> => {
         const done: BulkCall[] = [];
 
@@ -211,6 +212,11 @@ export function BulkActions({ project }: { project: string }) {
                 done.push(...group);
             } catch (error) {
                 done.push(...group.slice(0, error instanceof WorkCallError ? batchDone(error.diagnostics) : 0));
+
+                if (calls.length > 1) {
+                    say(partialWords(calls, done.length));
+                }
+
                 return { done, error };
             }
         }
@@ -265,7 +271,7 @@ export function BulkActions({ project }: { project: string }) {
                     params:
                         verb === "claim" ? { ref } : verb === "finish" ? { ref, proof: words } : { ref, why: words },
                 }));
-                const { done, error } = await runBatch(calls, keep);
+                const { done, error } = await runBatch(calls, { keep, say });
                 const inverse = done.flatMap((call) => {
                     const back = stateInverse(verb, String(call.params.ref));
                     return back === undefined ? [] : [{ project: call.project, ...back }];
@@ -299,7 +305,7 @@ export function BulkActions({ project }: { project: string }) {
                 method: "edit",
                 params: step.params,
             }));
-            const { done, error } = await runBatch(calls, keep);
+            const { done, error } = await runBatch(calls, { keep, say });
             // Each item gets its own old value back.
             const inverse = done.map((call) => ({ ...call, params: steps[calls.indexOf(call)]?.inverse ?? {} }));
 
@@ -340,7 +346,7 @@ export function BulkActions({ project }: { project: string }) {
                 return;
             }
 
-            const { done, error } = await runBatch(calls, keep);
+            const { done, error } = await runBatch(calls, { keep, say });
             const back = done.flatMap((call) => inverse[calls.indexOf(call)] ?? []);
 
             undoBatch(`Tags on ${items(done.length)}`, back, done);
@@ -366,7 +372,7 @@ export function BulkActions({ project }: { project: string }) {
                 return;
             }
 
-            const { done, error } = await runBatch(calls, keep);
+            const { done, error } = await runBatch(calls, { keep, say });
             const inverse = done.map((call) => ({ ...call, method: "unlink" }));
 
             undoBatch(`Link ${LINK_WORDS[kind]} ${to}: ${items(done.length)}`, inverse, done);

@@ -1,7 +1,8 @@
 /**
  * The comment field (M1-23, M3-21): the rich editor in a short form, Cmd Enter sends, "#" finds an item and puts its
- * ref in, "@" names a person. Up in an empty field edits your last comment. A pasted screenshot is refused with a note,
- * because the store has no place for a file (decision 3); a link or a path pastes as text.
+ * ref in, "@" names a person. Up in an empty field edits your last comment. This field takes text only: a pasted
+ * screenshot is refused with a note (a file goes to the item's Attachments, comments/Attachments.tsx, which copies it
+ * into the store); a link or a path pastes as text.
  */
 
 import { InlineError } from "@app/work/ui/features/detail/parts";
@@ -127,6 +128,8 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
     const value = useRef(initial ?? "");
     const [empty, setEmpty] = useState((initial ?? "").trim().length === 0);
     const [plain, setPlain] = useState(initial ?? "");
+    const plainNow = useRef(plain);
+    plainNow.current = plain;
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<unknown>(null);
     const [note, setNote] = useState<string | null>(null);
@@ -145,11 +148,13 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
         ...workQuery("list", q === "" ? { project, limit: ITEMS_SHOWN } : { q, limit: ITEMS_SHOWN }),
         enabled: itemQuery !== null,
     });
+    // The read is for an older word until the pause is over; its rows must not be picked for the new one.
+    const fresh = q === itemQuery;
     const options: Option[] =
         menu === null
             ? []
             : menu.trigger === "#"
-              ? listOptions(found.data)
+              ? listOptions(fresh ? found.data : undefined)
               : peopleMatching(people, menu.query).map((name) => ({
                     value: name,
                     label: `@${name}`,
@@ -239,7 +244,10 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
             await onSubmit(text);
             setNote(null);
 
-            if (initial === undefined) {
+            // Words typed (or a reply started) while the comment was on its way stay in the field.
+            const unchanged = (rich ? value.current : plainNow.current).trim() === text;
+
+            if (initial === undefined && unchanged) {
                 editor.current?.clear();
                 value.current = "";
                 setPlain("");
@@ -253,6 +261,11 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
     };
 
     const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>): void => {
+        // A key an input method takes for its candidates belongs to it.
+        if (event.nativeEvent.isComposing) {
+            return;
+        }
+
         const mod = event.metaKey || event.ctrlKey;
         const take = (): void => {
             event.preventDefault();

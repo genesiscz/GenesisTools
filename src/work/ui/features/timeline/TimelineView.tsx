@@ -18,12 +18,13 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
 import { Switch } from "@genesiscz/utils/ui/components/switch";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
-import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/arc/button/button";
 import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import { CircleHelp, SlidersHorizontal } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { z } from "zod/mini";
+import { linkReadParams, linksOf } from "../views/link-reads";
 import { clampLeft, DEFAULT_LEFT, TimelineChart, type TimelineChartHandle } from "./TimelineChart";
 import styles from "./timeline.module.css";
 import {
@@ -54,9 +55,6 @@ const ZOOM_LABEL: Record<TimelineZoom, string> = { day: "Day", week: "Week", mon
 const ROW_MODES = ["tree", "worker"] as const;
 type RowMode = (typeof ROW_MODES)[number];
 const ROW_LABEL: Record<RowMode, string> = { tree: "Tree", worker: "By worker" };
-
-/** How many items with open blockers the arrows read the links of; each is one `show`. */
-const MAX_LINK_READS = 80;
 
 /**
  * This browser's own timeline choices: the width of the title column and the arrows. They are a look on one screen,
@@ -187,27 +185,24 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
         [outline.data, pending]
     );
 
-    // The arrows need the refs of the blockers; the outline counts them, and one read per blocked item names them.
+    // The arrows need the refs of the blockers; the outline counts them, and one batched read names them all.
     const blocked = useMemo(
         () =>
-            prefs.dependencies
-                ? [...new Set(all.filter((node) => node.blockedBy > 0).map((node) => node.ref))].slice(
-                      0,
-                      MAX_LINK_READS
-                  )
-                : [],
+            prefs.dependencies ? [...new Set(all.filter((node) => node.blockedBy > 0).map((node) => node.ref))] : [],
         [all, prefs.dependencies]
     );
-    const reads = useQueries({ queries: blocked.map((ref) => ({ ...workQuery("show", { ref }), staleTime: 30_000 })) });
-    const readStamp = reads.map((read) => read.dataUpdatedAt).join(",");
+    const linkRead = useQuery({
+        ...workQuery("batch", linkReadParams(blocked)),
+        enabled: blocked.length > 0,
+        staleTime: 30_000,
+        placeholderData: keepPreviousData,
+    });
     const links = useMemo<DependencyLink[]>(
         () =>
-            reads.flatMap((read) =>
-                (read.data?.refs.in ?? [])
-                    .filter((ref) => ref.kind === "blocks")
-                    .map((ref) => ({ from: ref.from, to: ref.to }))
-            ),
-        [readStamp]
+            linksOf(linkRead.data ?? [])
+                .filter((ref) => ref.kind === "blocks")
+                .map((ref) => ({ from: ref.from, to: ref.to })),
+        [linkRead.data]
     );
 
     const nodes = useMemo(() => {
@@ -423,7 +418,7 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
                     without dates
                     {late > 0 ? `, ${late} overdue` : ""}
                     {problems > 0 ? `, ${plural(problems, "schedule problem", "schedule problems")}` : ""}
-                    {blocked.length >= MAX_LINK_READS ? `, arrows for the first ${MAX_LINK_READS} blocked items` : ""}
+                    {linkRead.isError ? ", the dependency arrows could not be read" : ""}
                     {outline.data.truncated ? ", the outline is cut short" : ""}
                 </span>
                 {pending.size > 0 && <span className="work-count">Saving</span>}

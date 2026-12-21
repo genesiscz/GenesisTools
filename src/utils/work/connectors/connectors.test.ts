@@ -874,6 +874,28 @@ describe("the connector methods", () => {
         expect(selectPairings(db, { connector: "fake" })).toEqual([]);
     });
 
+    test("a resolve that names a connector settles that pairing, not the first one that differs", async () => {
+        const id = await spot("s1", "bug", "ours");
+        await runSyncOnce(deps());
+        const pairing = selectPairings(db, { item: id })[0];
+        for (const connector of ["fake", "missing"]) {
+            applyChange(db, {
+                v: 1,
+                ts: new Date().toISOString(),
+                item: id,
+                actor: actor("s1"),
+                kind: "paired",
+                payload: { pairing: { ...pairing, connector, state: "drift" } },
+                origin: { via: "connector", id: connector },
+            });
+        }
+
+        const reply = await callWork("sync", { resolve: id, take: "theirs", connector: "missing" }, session(true));
+
+        expect(reply.ok).toBe(false);
+        expect(reply.diagnostics[0]?.message).toContain("missing");
+    });
+
     test("bulk resolution attempts every pairing and reports every thrown connector error", async () => {
         const id = await spot("s1", "bug", "ours");
         await runSyncOnce(deps());

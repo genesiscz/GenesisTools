@@ -12,6 +12,7 @@ import {
     viewSearchString,
     viewsFor,
     type WebView,
+    withParentScope,
 } from "@app/work/ui/features/filters/filters";
 import { useWebViews } from "@app/work/ui/features/filters/views-store";
 import type { WorkSearch } from "@app/work/ui/lib/search";
@@ -93,7 +94,7 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
     const filtered = hasFilter(search);
     const current = currentViewName(saved, search, today);
     // A view that names a parent item belongs to that item's project.
-    const scope = onlyHere || search.under !== undefined ? project : "all";
+    const scope = project !== "" && (onlyHere || search.under !== undefined) ? project : "all";
 
     const apply = (view: Partial<WorkSearch>, saved?: WebView): void => {
         onSearchChange(viewPatch(view));
@@ -119,7 +120,7 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
             columns: visible,
             sort: settings.sort,
         };
-        void update((list) => upsertView(list, view));
+        void update((list) => upsertView(list, withParentScope(view, project)));
         setName("");
         setReplacing(undefined);
     };
@@ -253,12 +254,18 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
                                                     .filter((c) => c.visible)
                                                     .map((c) => c.id);
                                                 void update((list) =>
-                                                    upsertView(list, {
-                                                        ...view,
-                                                        search: viewSearchString(search),
-                                                        columns: visible,
-                                                        sort: settings.sort,
-                                                    })
+                                                    upsertView(
+                                                        list,
+                                                        withParentScope(
+                                                            {
+                                                                ...view,
+                                                                search: viewSearchString(search),
+                                                                columns: visible,
+                                                                sort: settings.sort,
+                                                            },
+                                                            project
+                                                        )
+                                                    )
                                                 );
                                             }}
                                         >

@@ -176,6 +176,8 @@ const settingsShape = {
         }),
         { order: [], hidden: [], counts: true }
     ),
+    /** Whether a plain letter (with or without Shift) is a shortcut anywhere on the page (WCAG 2.1.4). */
+    letterKeys: z.catch(z.boolean(), true),
     /** The browser tab (M2-29): which count its title starts with, and whether a filter change adds a history entry. */
     tab: z.catch(
         z.object({
@@ -227,6 +229,7 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     hiddenTags: "Tags of every project that this project hides from its tag pickers.",
     sidebar: "The order of the projects in the sidebar, the hidden ones, and their open counts.",
     tab: "The count at the start of the tab title, and whether a filter change adds a Back step.",
+    letterKeys: "Shortcuts of one letter or sign, such as C for a new item. Off leaves those with Cmd or Ctrl.",
 };
 
 export function parseSettings(raw: unknown): WebSettings {
@@ -292,7 +295,13 @@ export function patchDoc(
     project?: string
 ): WebSettingsDoc {
     if (scope === "project" && project !== undefined) {
-        return { ...doc, projects: { ...doc.projects, [project]: { ...doc.projects[project], ...patch } } };
+        // A key patched to undefined is no override any more; a project with none leaves the document.
+        const overrides = Object.fromEntries(
+            Object.entries({ ...doc.projects[project], ...patch }).filter(([, value]) => value !== undefined)
+        );
+        const { [project]: _, ...others } = doc.projects;
+        const projects = Object.keys(overrides).length === 0 ? others : { ...others, [project]: overrides };
+        return { ...doc, projects };
     }
 
     return { ...doc, global: parseSettings({ ...doc.global, ...patch }) };
@@ -316,7 +325,8 @@ export interface WorkSettingsStore {
     subscribe(listener: () => void): () => void;
     /** Reads the server once; later calls return the same promise. */
     start(): Promise<void>;
-    update(patch: Partial<WebSettings>, scope: SettingsScope, project?: string): Promise<void>;
+    /** False when the server did not take the change; this browser keeps it either way. */
+    update(patch: Partial<WebSettings>, scope: SettingsScope, project?: string): Promise<boolean>;
     /** Takes a document another tab of this browser wrote (W3-8). Nothing is written back. */
     adopt(doc: WebSettingsDoc): void;
 }
@@ -346,6 +356,12 @@ function readLocal(storage: SettingsStorage): WebSettingsDoc {
     return parseSettingsDoc(undefined);
 }
 
+interface SettingsChange {
+    patch: Partial<WebSettings>;
+    scope: SettingsScope;
+    project?: string;
+}
+
 export function createWorkSettingsStore(options: {
     call: CallLoose;
     storage: SettingsStorage;
@@ -355,8 +371,15 @@ export function createWorkSettingsStore(options: {
     /** The server's revision of "web.settings"; undefined while the server has none. */
     let rev: number | undefined;
     let started: Promise<void> | undefined;
-    let writes: Promise<void> = Promise.resolve();
+    let writes: Promise<unknown> = Promise.resolve();
+    /** The last read of the server failed, so nothing can be written to it. */
+    let unread = false;
+    /** The changes whose write has not ended: they go on top of every document that replaces ours meanwhile. */
+    let pending: SettingsChange[] = [];
     const listeners = new Set<() => void>();
+
+    const replay = (base: WebSettingsDoc): WebSettingsDoc =>
+        pending.reduce((doc, change) => patchDoc(doc, change.patch, change.scope, change.project), base);
 
     const set = (next: WorkSettingsState): void => {
         state = next;
@@ -393,21 +416,17 @@ export function createWorkSettingsStore(options: {
         return found ? { doc: parseSettingsDoc(found.value), rev: found.rev } : {};
     };
 
-    const writeServer = async (
-        doc: WebSettingsDoc,
-        patch: Partial<WebSettings>,
-        scope: SettingsScope,
-        project?: string
-    ) => {
+    const writeServer = async (doc: WebSettingsDoc) => {
+        // Revision 0 says the key was read as absent, so a second tab's first write is a conflict, not an overwrite.
         const send = (value: WebSettingsDoc) =>
-            options.call("uiSet", { key: WEB_SETTINGS_KEY, value, ...(rev === undefined ? {} : { ifRev: rev }) });
+            options.call("uiSet", { key: WEB_SETTINGS_KEY, value, ifRev: rev ?? 0 });
         let reply = await send(doc);
 
         if (isRevConflict(reply)) {
-            // Another tab wrote first: put this change on top of what the server holds now, once.
+            // Another tab wrote first: put the unsaved changes on top of what the server holds now, once.
             const fresh = await readServer();
             rev = fresh?.rev;
-            const merged = patchDoc(fresh?.doc ?? doc, patch, scope, project);
+            const merged = replay(fresh?.doc ?? doc);
             set({ ...state, doc: merged });
             keepLocal(merged);
             reply = await send(merged);
@@ -425,40 +444,68 @@ export function createWorkSettingsStore(options: {
         start() {
             started ??= readServer().then(
                 (server) => {
+                    unread = false;
+
                     if (server === undefined) {
                         return;
                     }
 
                     rev = server.rev;
                     // An empty server keeps this browser's values; the first write copies them up.
-                    set({ doc: server.doc ?? state.doc, source: "server" });
+                    // A change made while the read ran goes on top of the server's values.
+                    const doc = server.doc === undefined ? state.doc : replay(server.doc);
+                    set({ doc, source: "server" });
 
                     if (server.doc !== undefined) {
-                        keepLocal(server.doc);
+                        keepLocal(doc);
                     }
                 },
                 (error: unknown) => {
+                    // The next call reads again.
+                    unread = true;
+                    started = undefined;
                     console.debug("[work] the server settings could not be read; local ones stay", error);
                 }
             );
             return started;
         },
         adopt(doc) {
-            set({ ...state, doc });
+            const next = replay(doc);
+
+            if (SafeJSON.stringify(next) === SafeJSON.stringify(state.doc)) {
+                return;
+            }
+
+            set({ ...state, doc: next });
         },
         update(patch, scope, project) {
+            const change: SettingsChange = { patch, scope, project };
+            pending.push(change);
             const doc = patchDoc(state.doc, patch, scope, project);
             set({ ...state, doc });
             keepLocal(doc);
 
             // One write at a time, in order, so each one carries the revision the one before it made.
-            writes = writes
+            const written = writes
                 .then(() => store.start())
-                .then(() => (state.source === "server" ? writeServer(state.doc, patch, scope, project) : undefined))
+                .then(async () => {
+                    if (state.source !== "server") {
+                        // A server with no settings methods keeps nothing: this browser is the place then.
+                        return !unread;
+                    }
+
+                    await writeServer(state.doc);
+                    return true;
+                })
                 .catch((error: unknown) => {
                     console.debug("[work] the settings were kept in this browser only", error);
+                    return false;
+                })
+                .finally(() => {
+                    pending = pending.filter((entry) => entry !== change);
                 });
-            return writes;
+            writes = written;
+            return written;
         },
     };
 
@@ -484,34 +531,52 @@ function applyDocument(doc: WebSettingsDoc, project?: string): void {
     document.documentElement.dataset.density = settings.density;
 }
 
+/** What a storage event of the tab says: the key another tab wrote, and its new text. */
+export interface StoredChange {
+    key: string | null;
+    newValue: string | null;
+}
+
+/**
+ * Another tab saved its settings: this one shows them at once. Its next write finds the newer revision on the server
+ * and puts its change on top of it. Another key, a removed key and unreadable text change nothing.
+ */
+export function adoptStoredChange(store: Pick<WorkSettingsStore, "adopt">, change: StoredChange): void {
+    if (change.key !== LOCAL_DOC_KEY || change.newValue === null) {
+        return;
+    }
+
+    try {
+        store.adopt(parseSettingsDoc(SafeJSON.parse(change.newValue, { strict: true })));
+    } catch (error) {
+        console.debug("[work] settings from another tab could not be read", error);
+    }
+}
+
 let shared: WorkSettingsStore | undefined;
 
-/** The tab's one settings store. */
+/**
+ * The tab's one settings store. Its storage listener is added with the store, once: every component that reads a
+ * setting asks for the store on each render, and a listener per ask made one saved setting redraw the page once per
+ * listener.
+ */
 export function workSettingsStore(): WorkSettingsStore {
-    shared ??= createWorkSettingsStore({
+    if (shared !== undefined) {
+        return shared;
+    }
+
+    const store = createWorkSettingsStore({
         call: (method, params) => callWorkLoose(method, params),
         storage: browserStorage,
         onChange: (doc) => applyDocument(doc),
     });
+    shared = store;
 
-    // Another tab saved its settings: this one shows them at once. Its next write finds the newer revision on the
-    // server and puts its change on top of it.
     if (typeof window !== "undefined") {
-        const store = shared;
-        window.addEventListener("storage", (event) => {
-            if (event.key !== LOCAL_DOC_KEY || event.newValue === null) {
-                return;
-            }
-
-            try {
-                store.adopt(parseSettingsDoc(SafeJSON.parse(event.newValue, { strict: true })));
-            } catch (error) {
-                console.debug("[work] settings from another tab could not be read", error);
-            }
-        });
+        window.addEventListener("storage", (event) => adoptStoredChange(store, event));
     }
 
-    return shared;
+    return store;
 }
 
 export type SettingsWriter = (patch: Partial<WebSettings>, scope?: SettingsScope) => void;

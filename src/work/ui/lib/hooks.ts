@@ -86,6 +86,7 @@ export async function writeWork<M extends WorkMethodName>(
     const call: WorkCallOptions = { ...write.call, request: write.call?.request ?? newRequestId() };
     const outlines = workKeys.of("outline");
     let before: [QueryKey, OutlineResult | undefined][] = [];
+    let written: (OutlineResult | undefined)[] = [];
 
     if (write.optimistic !== undefined) {
         const optimistic = write.optimistic;
@@ -94,13 +95,18 @@ export async function writeWork<M extends WorkMethodName>(
         client.setQueriesData<OutlineResult>({ queryKey: outlines }, (old) =>
             old === undefined ? old : optimistic(old)
         );
+        written = before.map(([key]) => client.getQueryData<OutlineResult>(key));
     }
 
     try {
         return taken(method, await callWork(method, write.params, call));
     } catch (error) {
-        for (const [key, data] of before) {
-            client.setQueryData(key, data);
+        // Only a cache that still holds what this write put there goes back: a later write or a fresher read is not
+        // this write's to undo. The invalidation below reads the store again either way.
+        for (const [index, [key, data]] of before.entries()) {
+            if (client.getQueryData(key) === written[index]) {
+                client.setQueryData(key, data);
+            }
         }
 
         throw error;
@@ -310,8 +316,25 @@ export async function planUndo(
     if (method === "finish" || method === "confirm" || method === "drop") {
         const word = { finish: "Finished", confirm: "Confirmed", drop: "Dropped" }[method];
         // The store has no way back to the old state: a reopen is the inverse it has, so the item comes back reopened.
+        // Each reopen commits on its own, so a retry of a half-done undo names only the items that are left.
+        let left = refs;
         const undo = async () => {
-            await Promise.all(refs.map((one) => write("reopen", { ref: one, why: UNDO_WHY, deliver: "never" })()));
+            const asked = left;
+            const results = await Promise.allSettled(
+                asked.map((one) => write("reopen", { ref: one, why: UNDO_WHY, deliver: "never" })())
+            );
+            const failed = results.findIndex((result) => result.status === "rejected");
+            left = asked.filter((_, index) => results[index]?.status === "rejected");
+
+            if (left.length === 0) {
+                left = refs;
+            }
+
+            const first = results[failed];
+
+            if (first?.status === "rejected") {
+                throw first.reason;
+            }
         };
         return () => ({ label: countLabel(word, refs, title), undo, redo });
     }

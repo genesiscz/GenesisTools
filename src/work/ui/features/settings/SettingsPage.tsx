@@ -137,13 +137,23 @@ function useSettingsDoc(): { doc: WebSettingsDoc; source: "local" | "server" } {
     return { doc: state.doc, source: state.source };
 }
 
-/** Writes a whole document: the global settings, then each project's overrides. */
+/**
+ * Writes a whole document: the global settings, then each project's overrides, exactly as the document has them.
+ * Throws when the server did not take a part of it.
+ */
 async function writeDoc(doc: WebSettingsDoc): Promise<void> {
     const store = workSettingsStore();
-    await store.update(doc.global, "global");
+    const held = store.get().doc.projects;
+    let saved = await store.update(doc.global, "global");
 
-    for (const [project, overrides] of Object.entries(doc.projects)) {
-        await store.update(overrides, "project", project);
+    for (const project of new Set([...Object.keys(held), ...Object.keys(doc.projects)])) {
+        // An override the document does not have goes, as an undo of an import needs.
+        const gone = Object.fromEntries(Object.keys(held[project] ?? {}).map((key) => [key, undefined]));
+        saved = (await store.update({ ...gone, ...doc.projects[project] }, "project", project)) && saved;
+    }
+
+    if (!saved) {
+        throw new Error("The server did not take the settings; this browser keeps them.");
     }
 }
 
@@ -178,18 +188,30 @@ export function SettingsPage() {
     };
 
     const importDoc = async (file: File): Promise<void> => {
+        let next: WebSettingsDoc;
+
         try {
             const raw: unknown = SafeJSON.parse(await file.text());
             const value = typeof raw === "object" && raw !== null && "value" in raw ? raw.value : raw;
-            const next = parseSettingsDoc(value);
-            const before = doc;
-            await writeDoc(next);
-            pushUndo({ label: `Settings read from ${file.name}`, undo: () => writeDoc(before) });
-            setImportNote(`Read from ${file.name}.`);
+            next = parseSettingsDoc(value);
         } catch (error) {
             console.debug("[work] the settings file could not be read", error);
             setImportNote(`${file.name} is not a settings file this dashboard wrote.`);
+            return;
         }
+
+        const before = doc;
+
+        try {
+            await writeDoc(next);
+            setImportNote(`Read from ${file.name}.`);
+        } catch (error) {
+            console.debug("[work] the settings of the file could not be saved", error);
+            setImportNote(`The settings of ${file.name} could not be saved. Read the file again to retry.`);
+        }
+
+        // Also after a refused write: this browser shows the file's values, and they can be taken back.
+        pushUndo({ label: `Settings read from ${file.name}`, undo: () => writeDoc(before) });
     };
 
     return (
@@ -366,6 +388,8 @@ function SettingsGroups() {
                             step={100}
                             disabled={!settings.peek.hover}
                             className="h-7 w-20 rounded-md border border-input bg-background px-1.5 text-xs"
+                            // An import, a reset or an undo draws the field again with the saved value.
+                            key={settings.peek.delayMs}
                             defaultValue={settings.peek.delayMs}
                             onBlur={(event) => {
                                 const delayMs = Math.round(Number(event.currentTarget.value));
@@ -381,6 +405,17 @@ function SettingsGroups() {
                             onCheckedChange={(hover) => updateSettings({ peek: { ...settings.peek, hover } })}
                         />
                     </span>
+                </Setting>
+                <Setting
+                    name="letterKeys"
+                    label="One-letter shortcuts"
+                    detail="Shortcuts of one letter or sign, such as C for a new item. Off leaves those with Cmd or Ctrl."
+                >
+                    <Switch
+                        aria-label="One-letter shortcuts"
+                        checked={settings.letterKeys}
+                        onCheckedChange={(letterKeys) => updateSettings({ letterKeys })}
+                    />
                 </Setting>
                 <Setting
                     name="treeOpenLevels"

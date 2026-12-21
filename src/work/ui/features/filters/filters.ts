@@ -9,7 +9,7 @@ import { parseWorkSearch, SEVERITY_FILTERS, type SeverityFilter, type WorkSearch
 import type { SavedView } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { ITEM_STATES, ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_STATES, ITEM_TYPES, OPEN_STATES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { z } from "zod/mini";
 
@@ -258,7 +258,8 @@ export interface BuiltinView {
 
 export const BUILTIN_VIEWS: readonly BuiltinView[] = [
     { id: "my-active", name: "My active", search: () => ({ state: ["active"], worker: ["me"] }) },
-    { id: "waits-for-me", name: "Waits for me", search: () => ({ state: ["fixed"] }) },
+    // The id stays for saved tab lists. A fixed item waits for any owner's confirm, whoever looks.
+    { id: "waits-for-me", name: "To confirm", search: () => ({ state: ["fixed"] }) },
     { id: "spotted", name: "Spotted", search: () => ({ state: ["spotted"] }) },
     {
         id: "open-epics",
@@ -627,10 +628,15 @@ function passesFacets(node: OutlineNode, search: WorkSearch, skip: FacetField | 
 
 /**
  * Whether a node shows under a view's search, for the count on a quick view tab; undefined when only the store can
- * say (the worker "me", a text query).
+ * say (the worker "me", a text query, who created an item, the parent it is under).
  */
 export function nodeMatchesView(node: OutlineNode, search: Partial<WorkSearch>): boolean | undefined {
-    if (search.q !== undefined || search.worker?.includes("me") === true) {
+    if (
+        search.q !== undefined ||
+        search.createdBy !== undefined ||
+        search.under !== undefined ||
+        search.worker?.includes("me") === true
+    ) {
         return undefined;
     }
 
@@ -642,6 +648,7 @@ export function nodeMatchesView(node: OutlineNode, search: Partial<WorkSearch>):
     const worker = search.worker;
     return (
         passesFacets(node, { ...search }, undefined) &&
+        (search.for === undefined || node.for === search.for) &&
         (worker === undefined ||
             worker.some((value) => (value === "none" ? node.worker === undefined : node.worker === value))) &&
         (search.dueFrom === undefined || (due !== undefined && due >= search.dueFrom)) &&
@@ -689,7 +696,12 @@ export function facetCounts(nodes: readonly OutlineNode[], search: WorkSearch): 
         }
 
         if (passesFacets(node, search, "tag")) {
-            for (const tag of new Set(node.tags)) {
+            // In match-all a further tag narrows the rows that already hold the picked ones.
+            const held = tagsOf(node);
+            const narrows =
+                search.tagMode !== "all" || (search.tag ?? []).every((tag) => held.includes(tag.toLowerCase()));
+
+            for (const tag of narrows ? new Set(node.tags) : []) {
                 const entry = tagCount.get(tag.toLowerCase()) ?? { count: 0, spellings: new Map<string, number>() };
                 entry.count++;
                 entry.spellings.set(tag, (entry.spellings.get(tag) ?? 0) + 1);
@@ -752,4 +764,34 @@ export function keysByGroup(): { group: WorkKeySpec["group"]; rows: KeyRow[] }[]
 /** The presses of a shortcut: "g t" is two, "mod+k" one. */
 export function keySteps(keys: string): string[] {
     return keys.split(" ").filter((step) => step.length > 0);
+}
+
+/** The rows the Parent filter offers: every item with something below it, closed ones too, and each open epic. */
+export function parentRows(nodes: readonly OutlineNode[]): { ref: string; title: string }[] {
+    const rows = new Map<string, string>();
+
+    for (const node of nodes) {
+        if (
+            node.via !== "member" &&
+            (node.children > 0 || (node.type === "epic" && OPEN_STATES.some((state) => state === node.state)))
+        ) {
+            rows.set(node.ref, node.title);
+        }
+    }
+
+    return [...rows].map(([ref, title]) => ({ ref, title }));
+}
+
+/**
+ * A view that names a parent item belongs to that item's project. A view for every project takes the project the
+ * page shows; with none to take, the parent leaves the search.
+ */
+export function withParentScope(view: WebView, project: string | undefined): WebView {
+    const { under, ...rest } = parseViewSearch(view.search);
+
+    if (under === undefined || view.scope !== "all") {
+        return view;
+    }
+
+    return project ? { ...view, scope: project } : { ...view, search: viewSearchString(rest) };
 }

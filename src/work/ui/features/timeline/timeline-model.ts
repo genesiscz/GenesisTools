@@ -24,10 +24,11 @@ export function dayOf(iso: string | undefined): number | undefined {
         return undefined;
     }
 
-    const time = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    // Date.UTC reads a year below 100 as 19xx; setUTCFullYear keeps it.
+    const time = new Date(0).setUTCFullYear(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
 
-    // Date.UTC rolls 2026-02-31 over into March; such a string names no day.
-    if (new Date(time).getUTCDate() !== Number(match[3])) {
+    // 2026-02-31 and 2026-13-15 roll over into another month; such a string names no day.
+    if (new Date(time).toISOString().slice(0, 10) !== iso) {
         return undefined;
     }
 
@@ -163,7 +164,8 @@ export function buildRows(
     collapsed: ReadonlySet<string>,
     options: RowOptions = {}
 ): TimelineRow[] {
-    const base = nodes.length === 0 ? 0 : Math.min(...nodes.map((node) => node.depth));
+    // A loop, not a spread: an outline can be longer than the engine's argument limit.
+    const base = nodes.reduce((least, node) => Math.min(least, node.depth), nodes[0]?.depth ?? 0);
     const marks = nodes.map((node) => markOf(node));
     const spans: (DayRange | undefined)[] = nodes.map(() => undefined);
     const open: number[] = [];
@@ -328,7 +330,13 @@ export function groupByWorker(nodes: readonly OutlineNode[]): OutlineNode[] {
         }
 
         const who = node.worker ?? NOBODY;
-        groups.set(who, [...(groups.get(who) ?? []), node]);
+        const group = groups.get(who);
+
+        if (group === undefined) {
+            groups.set(who, [node]);
+        } else {
+            group.push(node);
+        }
     }
 
     const names = [...groups.keys()].sort((a, b) => {
@@ -491,9 +499,34 @@ export interface ScaleMarks {
     weekends: number[];
 }
 
-/** The two tiers of the time scale and the grid lines under it, as Arc's gantt draws them for each zoom. Offsets count from the origin. */
-export function scaleMarks(origin: number, days: number, zoom: TimelineZoom): ScaleMarks {
-    const calendar = Array.from({ length: days }, (_, offset) => {
+/** The days around the view that the scale draws, as offsets from the origin; `to` is not included. */
+export interface ScaleWindow {
+    from: number;
+    to: number;
+}
+
+const SCALE_CHUNK = 64;
+
+/**
+ * The window of the scale for a view that shows `visible` days from `first`: one chunk more on each side, in whole
+ * chunks, so a small scroll keeps the same window.
+ */
+export function scaleWindow(first: number, visible: number): ScaleWindow {
+    const from = (Math.floor(first / SCALE_CHUNK) - 1) * SCALE_CHUNK;
+    const to = (Math.ceil((first + visible) / SCALE_CHUNK) + 1) * SCALE_CHUNK;
+    return { from: Math.max(0, from), to };
+}
+
+/**
+ * The two tiers of the time scale and the grid lines under it, as Arc's gantt draws them for each zoom. Offsets count
+ * from the origin. With a window, only its days are made, so a plan of centuries costs what its view costs.
+ */
+export function scaleMarks(origin: number, days: number, zoom: TimelineZoom, view?: ScaleWindow): ScaleMarks {
+    // A month before the window, so the heading of the month the view starts in is there.
+    const start = Math.max(0, Math.min((view?.from ?? 0) - 31, days));
+    const end = Math.min(days, view?.to ?? days);
+    const calendar = Array.from({ length: Math.max(0, end - start) }, (_, at) => {
+        const offset = start + at;
         const date = new Date((origin + offset) * DAY_MS);
         return {
             offset,
@@ -504,16 +537,16 @@ export function scaleMarks(origin: number, days: number, zoom: TimelineZoom): Sc
             time: date.getTime(),
         };
     });
-    const monthStarts = calendar.filter((entry) => entry.date === 1 || entry.offset === 0);
+    const monthStarts = calendar.filter((entry) => entry.date === 1 || entry.offset === start);
     const top =
         zoom === "month"
             ? monthStarts
-                  .filter((entry) => entry.offset === 0 || entry.month % 3 === 0)
+                  .filter((entry) => entry.offset === start || entry.month % 3 === 0)
                   .map((entry) => ({ day: entry.offset, text: `Q${Math.floor(entry.month / 3) + 1} ${entry.year}` }))
             : monthStarts.map((entry) => ({
                   // A week tick is a Monday, so a month name sits over its first Monday, where its first strong line is.
                   day: zoom === "week" && entry.offset !== 0 ? entry.offset + ((8 - entry.weekday) % 7) : entry.offset,
-                  text: `${monthLong.format(entry.time)}${entry.month === 0 || entry.offset === 0 ? ` ${entry.year}` : ""}`,
+                  text: `${monthLong.format(entry.time)}${entry.month === 0 || entry.offset === start ? ` ${entry.year}` : ""}`,
               }));
     // A label that would run into the next one gives way, such as a partial month at the left edge.
     const room = 84 / ZOOM_SCALE[zoom];

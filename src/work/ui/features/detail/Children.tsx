@@ -60,10 +60,12 @@ export function Children({ data, onOpenItem }: { data: ShowResult; onOpenItem: (
     useEffect(() => setMoved(null), [signature]);
 
     const order = moved ?? stored;
-    const rows = order.flatMap((ref) => data.children.filter((child) => child.ref === ref));
+    // Drag-over redraws this on every move, so the children are looked up, not searched.
+    const byRef = new Map(data.children.map((child) => [child.ref, child]));
+    const rows = order.flatMap((ref) => byRef.get(ref) ?? []);
     const progress = progressOf(data.rollup);
     // The store lists an epic's children as its members too; only the members that are no child are new here.
-    const members = (data.members ?? []).filter((member) => !stored.includes(member.ref));
+    const members = (data.members ?? []).filter((member) => !byRef.has(member.ref));
 
     const place = (ref: string, target: string, side: "before" | "after"): void => {
         const step = childMove(order, ref, target, side);
@@ -307,16 +309,18 @@ function AddChild({ parent, parentType, project }: { parent: string; parentType:
                     return;
                 }
 
+                const sent = title.trim();
                 add.mutate(
                     {
                         params: {
-                            title: title.trim(),
+                            title: sent,
                             type: ITEM_TYPES.find((entry) => entry === type) ?? "task",
                             parent,
                         },
                         call: { project },
                     },
-                    { onSuccess: () => setTitle("") }
+                    // The next title typed while this one was on its way stays.
+                    { onSuccess: () => setTitle((now) => (now.trim() === sent ? "" : now)) }
                 );
             }}
         >

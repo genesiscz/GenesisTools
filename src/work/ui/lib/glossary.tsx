@@ -2,6 +2,7 @@
  * The app's own words, said once (W3-10): one source for the tooltips on the words where they appear and for the
  * glossary on the Settings page.
  */
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@ui/components/tooltip";
 import type { ReactNode } from "react";
 
 export const GLOSSARY = {
@@ -50,12 +51,19 @@ export function Term({ word, children }: { word: GlossaryKey; children?: ReactNo
     const entry = GLOSSARY[word];
 
     return (
-        <span
-            className="cursor-help underline decoration-dotted decoration-muted-foreground/60 underline-offset-2"
-            title={entry.means}
-            data-term={word}
-        >
-            {children ?? entry.word}
-        </span>
+        <TooltipProvider>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <span
+                        className="cursor-help underline decoration-dotted decoration-muted-foreground/60 underline-offset-2"
+                        tabIndex={0}
+                        data-term={word}
+                    >
+                        {children ?? entry.word}
+                    </span>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-xs">{entry.means}</TooltipContent>
+            </Tooltip>
+        </TooltipProvider>
     );
 }

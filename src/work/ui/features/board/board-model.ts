@@ -232,12 +232,22 @@ export function buildBoard(outline: OutlineResult, options: BoardOptions): Board
         cards.push({ node, path: chain.map((parent) => parent.title).reverse(), band });
     }
 
-    const present = new Set(cards.map((card) => columnOf(card.node, options.group)));
-    const columns = columnIds(options.group, present).map((id) => ({
+    const byColumn = new Map<string, BoardCard[]>();
+
+    for (const card of cards) {
+        const id = columnOf(card.node, options.group);
+        const bucket = byColumn.get(id);
+
+        if (bucket === undefined) {
+            byColumn.set(id, [card]);
+        } else {
+            bucket.push(card);
+        }
+    }
+
+    const columns = columnIds(options.group, new Set(byColumn.keys())).map((id) => ({
         id,
-        cards: cards
-            .filter((card) => columnOf(card.node, options.group) === id)
-            .sort((a, b) => compareRank(a.node, b.node)),
+        cards: (byColumn.get(id) ?? []).sort((a, b) => compareRank(a.node, b.node)),
     }));
 
     return {
@@ -350,13 +360,20 @@ export function withRank(outline: OutlineResult, ref: string, rank: string): Out
 
 /**
  * A write the store took without changing anything: a dry run that would be a no-op, or a reply whose receipt
- * lists no change. The board treats it as a refusal.
+ * lists no change. The board treats it as a refusal. A write to the old handoff store (a member's release) lists no
+ * journal change and still changed something.
  */
 export function changedNothing(reply: { data: unknown; receipt?: { changes: readonly number[] } }): boolean {
     const data = reply.data;
 
     if (typeof data === "object" && data !== null && "noop" in data && data.noop === true) {
         return true;
+    }
+
+    const legacy = typeof data === "object" && data !== null && "legacy" in data ? data.legacy : undefined;
+
+    if (Array.isArray(legacy) && legacy.length > 0) {
+        return false;
     }
 
     return reply.receipt !== undefined && reply.receipt.changes.length === 0;

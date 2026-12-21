@@ -45,6 +45,13 @@ export interface WorkloadSearch {
 }
 
 export const DEFAULT_CAPACITY = 40;
+const MIN_CAPACITY = 1;
+const MAX_CAPACITY = 168;
+/** A week over or near its capacity says so in a mark and in words, not by its colour alone. */
+const TONE_MARK: Partial<Record<LoadTone, { mark: string; words: string }>> = {
+    warn: { mark: "!", words: "near capacity" },
+    danger: { mark: "!!", words: "over capacity" },
+};
 const BY_LABEL: Record<LoadBy, string> = { worker: "Worker", for: "For whom" };
 const TONE_CLASS: Record<LoadTone, string> = {
     quiet: "text-muted-foreground",
@@ -153,19 +160,23 @@ export function WorkloadPage({
                 <label className="flex items-center gap-1.5 text-xs">
                     Hours a week
                     <input
+                        // A new value from the address (Back, a link) draws a new field.
+                        key={capacity}
                         type="number"
-                        min={1}
-                        max={168}
+                        min={MIN_CAPACITY}
+                        max={MAX_CAPACITY}
                         className="h-7 w-16 rounded-md border border-input bg-background px-1.5 text-xs"
                         defaultValue={capacity}
                         onBlur={(event) => {
                             const value = Number(event.currentTarget.value);
-                            onSearchChange({
-                                capacity:
-                                    Number.isFinite(value) && value > 0 && value !== DEFAULT_CAPACITY
-                                        ? value
-                                        : undefined,
-                            });
+
+                            // Hours outside the field's own bounds are not saved; the field goes back.
+                            if (!(value >= MIN_CAPACITY && value <= MAX_CAPACITY)) {
+                                event.currentTarget.value = String(capacity);
+                                return;
+                            }
+
+                            onSearchChange({ capacity: value === DEFAULT_CAPACITY ? undefined : value });
                         }}
                     />
                 </label>
@@ -187,7 +198,8 @@ export function WorkloadPage({
                             <caption className="pb-2 text-left text-xs text-muted-foreground">
                                 Estimated hours of open items. An item with a start and a due day spreads them over the
                                 working days between; a parent's own estimate counts only when nothing below it has one.
-                                Over {capacity} h is red, from {Math.round(capacity * 0.8)} h warm.
+                                Over {capacity} h is red and marked !!, from {Math.round(capacity * 0.8)} h warm and
+                                marked !.
                             </caption>
                             <thead>
                                 <tr className="border-b border-[var(--work-hairline)] text-xs text-muted-foreground">
@@ -265,6 +277,7 @@ function LoadCell({
     onOpen: (ref: string) => void;
 }) {
     const hours = cellHours(shares);
+    const status = TONE_MARK[tone];
 
     if (hours <= 0) {
         return <span className="block px-1.5 py-0.5 text-muted-foreground">·</span>;
@@ -275,13 +288,19 @@ function LoadCell({
             <PopoverTrigger asChild>
                 <button
                     type="button"
-                    aria-label={`${label}: ${hoursLabel(hours)} from ${shares.length === 1 ? "1 item" : `${shares.length} items`}`}
+                    aria-label={`${label}: ${hoursLabel(hours)} from ${shares.length === 1 ? "1 item" : `${shares.length} items`}${status === undefined ? "" : `, ${status.words}`}`}
                     className={cn(
                         "w-full rounded px-1.5 py-0.5 text-right tabular-nums hover:underline",
                         TONE_CLASS[tone]
                     )}
                     data-load={tone}
+                    title={status?.words}
                 >
+                    {status !== undefined && (
+                        <span aria-hidden="true" className="mr-1 font-semibold">
+                            {status.mark}
+                        </span>
+                    )}
                     {hoursLabel(hours)}
                 </button>
             </PopoverTrigger>

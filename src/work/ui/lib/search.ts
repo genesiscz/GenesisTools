@@ -103,6 +103,16 @@ export const workSearchSchema = z.object({
 
 export type WorkSearch = z.output<typeof workSearchSchema>;
 
+/** A path segment of the address decoded; a malformed one stays as it was typed. */
+export function decodedSegment(segment: string): string {
+    try {
+        return decodeURIComponent(segment);
+    } catch (error) {
+        console.debug("[work] an address segment that does not decode", error);
+        return segment;
+    }
+}
+
 export function parseWorkSearch(raw: Record<string, unknown>): WorkSearch {
     return workSearchSchema.parse(raw);
 }
@@ -112,8 +122,9 @@ export function patchWorkSearch(search: WorkSearch, patch: Partial<WorkSearch>):
     const next: Record<string, unknown> = { ...search, ...patch };
 
     for (const [key, value] of Object.entries(next)) {
-        // `closed: false` stays in the address: it hides closed items where the setting shows them.
-        const off = value === false && key !== "closed";
+        // `closed: false` stays in the address: it hides closed items where the setting shows them. `blocked: false`
+        // is a filter of its own: only the items nothing blocks.
+        const off = value === false && key !== "closed" && key !== "blocked";
 
         if (value === undefined || off || (Array.isArray(value) && value.length === 0)) {
             delete next[key];

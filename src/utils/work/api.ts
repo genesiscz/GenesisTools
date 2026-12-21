@@ -616,6 +616,12 @@ export const workMethods = {
                 .enum(["ours", "theirs"])
                 .optional()
                 .describe("ours writes this side outside; theirs copies the outside here"),
+            connector: z
+                .string()
+                .optional()
+                .describe(
+                    "the pairing --resolve settles, for an item paired with several; default: the one that differs"
+                ),
             facts: z
                 .array(z.enum(SYNCED_FACTS))
                 .optional()

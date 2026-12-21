@@ -6,6 +6,12 @@
  * Accepted limit: a local process that forges the Origin header can write through this door as the owner. The same
  * process can already write the database file.
  */
+import { decodedSegment } from "@app/work/ui/lib/search";
+import {
+    RequestBodyTimeoutError,
+    RequestBodyTooLargeError,
+    readBoundedWebBody,
+} from "@genesiscz/utils/http/bounded-body";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { type WorkMethodName, workMethods } from "@genesiscz/utils/work/api";
@@ -27,8 +33,10 @@ export const WORK_API_PREFIX = "/api/work";
 export const WORK_SURFACE_HEADER = "x-work-surface";
 export const WORK_SURFACE = "web";
 
-const MAX_BODY_CHARS = 1_000_000;
+const MAX_BODY_BYTES = 1_000_000;
 const PING_MS = 25_000;
+/** Stored files a browser shows without running anything of theirs; every other one is saved, never rendered here. */
+const INLINE_TYPES = /^(image\/(png|jpeg|gif|webp|avif|bmp)|video\/|audio\/|application\/pdf|text\/plain)/;
 
 const bodySchema = z.object({
     params: z.record(z.string(), z.unknown()).optional(),
@@ -60,6 +68,42 @@ function json(status: number, body: unknown): Response {
 
 function refuse(status: number, error: string, message: string): Response {
     return json(status, { error, message });
+}
+
+/** The body while it stays under `maxBytes`: the read stops, and the stream is cancelled, at the first byte over it. */
+async function boundedBody(request: Request, maxBytes: number, over: string): Promise<Uint8Array | Response> {
+    try {
+        return await readBoundedWebBody(request, maxBytes);
+    } catch (error) {
+        if (error instanceof RequestBodyTooLargeError) {
+            return refuse(413, "too-large", over);
+        }
+
+        if (error instanceof RequestBodyTimeoutError) {
+            return refuse(408, "timeout", "The body did not arrive in time.");
+        }
+
+        throw error;
+    }
+}
+
+/**
+ * An uploaded HTML or SVG file would run its script with the owner's origin when a tab renders it. Such a file is a
+ * download, and a sandbox policy covers a browser that renders it anyway.
+ */
+function storedFile(path: string): Response {
+    const file = Bun.file(path);
+    const headers: Record<string, string> = {
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+    };
+
+    if (!INLINE_TYPES.test(file.type)) {
+        headers["Content-Disposition"] = "attachment";
+        headers["Content-Security-Policy"] = "sandbox";
+    }
+
+    return new Response(file, { headers });
 }
 
 function isMethod(name: string): name is WorkMethodName {
@@ -124,18 +168,18 @@ const shownItem = z.object({ item: z.object({ id: z.string(), project: z.string(
  * and points the item at the copy (kind "file"), as the owner at the surface web. A refused pointer takes the copy back.
  */
 async function attachFile(request: Request, ref: string, name: string, call: WorkDoor["call"]): Promise<Response> {
-    if (Number(request.headers.get("content-length") ?? "0") > ATTACHMENT_MAX_BYTES) {
-        return refuse(413, "too-large", "A file over 20 MB is not kept; attach its path instead.");
-    }
+    const bytes = await boundedBody(
+        request,
+        ATTACHMENT_MAX_BYTES,
+        "A file over 20 MB is not kept; attach its path instead."
+    );
 
-    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (bytes instanceof Response) {
+        return bytes;
+    }
 
     if (bytes.byteLength === 0) {
         return refuse(400, "body", "The file is empty.");
-    }
-
-    if (bytes.byteLength > ATTACHMENT_MAX_BYTES) {
-        return refuse(413, "too-large", "A file over 20 MB is not kept; attach its path instead.");
     }
 
     const shown = await call("show", { ref }, {});
@@ -211,10 +255,8 @@ export function createWorkHttpHandler(options: WorkHttpOptions): (request: Reque
                 return refuse(405, "method", "A stored file answers GET.");
             }
 
-            const path = attachmentPath(kept[1], decodeURIComponent(kept[2]));
-            return path === null
-                ? refuse(404, "not-found", "No such stored file.")
-                : new Response(Bun.file(path), { headers: { "Cache-Control": "private, max-age=3600" } });
+            const path = attachmentPath(kept[1], decodedSegment(kept[2]));
+            return path === null ? refuse(404, "not-found", "No such stored file.") : storedFile(path);
         }
 
         const attachTo = /^\/attach\/([^/]+)$/.exec(route)?.[1];
@@ -232,12 +274,7 @@ export function createWorkHttpHandler(options: WorkHttpOptions): (request: Reque
                 );
             }
 
-            return attachFile(
-                request,
-                decodeURIComponent(attachTo),
-                url.searchParams.get("name") ?? "attachment",
-                call
-            );
+            return attachFile(request, decodedSegment(attachTo), url.searchParams.get("name") ?? "attachment", call);
         }
 
         const method = /^\/call\/([A-Za-z]+)$/.exec(route)?.[1];
@@ -264,12 +301,13 @@ export function createWorkHttpHandler(options: WorkHttpOptions): (request: Reque
             );
         }
 
-        const text = await request.text();
+        const read = await boundedBody(request, MAX_BODY_BYTES, "The body is over the limit.");
 
-        if (text.length > MAX_BODY_CHARS) {
-            return refuse(413, "too-large", "The body is over the limit.");
+        if (read instanceof Response) {
+            return read;
         }
 
+        const text = new TextDecoder().decode(read);
         let raw: unknown;
 
         try {

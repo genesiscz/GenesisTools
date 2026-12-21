@@ -13,6 +13,7 @@ import {
     NOBODY,
     rowWindow,
     scaleMarks,
+    scaleWindow,
     scheduleConflicts,
     snapSpan,
     spanDates,
@@ -283,4 +284,19 @@ test("the row window is the rows in the frame and an overscan on each side", () 
     expect(rowWindow(0, 320, 32, 0)).toEqual({ first: 0, last: -1 });
     // Before the row height is measured, a first batch is drawn.
     expect(rowWindow(0, 0, 0, 500)).toEqual({ first: 0, last: 59 });
+});
+
+describe("round fixes of the timeline model", () => {
+    test("a month out of range names no day, and a year below 100 keeps its century", () => {
+        expect(dayOf("2026-13-15")).toBeUndefined();
+        expect(isoOf(dayOf("0099-03-01") ?? 0)).toBe("0099-03-01");
+    });
+
+    test("the scale of a plan of centuries is made for the view only", () => {
+        const marks = scaleMarks(day("2026-11-23"), 3_000_000, "day", scaleWindow(130, 20));
+
+        expect(marks.fine.length).toBeLessThan(400);
+        expect(marks.fine.some((entry) => entry.day === 130)).toBe(true);
+        expect(marks.coarse[0].day).toBeLessThan(130);
+    });
 });

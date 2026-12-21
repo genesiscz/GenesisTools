@@ -24123,23 +24123,26 @@ public struct WorkSyncParams: Codable, Sendable {
     public var `all`: Bool?
     public var `resolve`: String?
     public var `take`: WorkSyncParamsTake?
+    public var `connector`: String?
     public var `facts`: [WorkSyncParamsFactsItem]?
     public var `call`: WorkSyncParamsCall?
-    public init(`release`: String? = nil, `all`: Bool? = nil, `resolve`: String? = nil, `take`: WorkSyncParamsTake? = nil, `facts`: [WorkSyncParamsFactsItem]? = nil, `call`: WorkSyncParamsCall? = nil) {
+    public init(`release`: String? = nil, `all`: Bool? = nil, `resolve`: String? = nil, `take`: WorkSyncParamsTake? = nil, `connector`: String? = nil, `facts`: [WorkSyncParamsFactsItem]? = nil, `call`: WorkSyncParamsCall? = nil) {
         self.`release` = `release`
         self.`all` = `all`
         self.`resolve` = `resolve`
         self.`take` = `take`
+        self.`connector` = `connector`
         self.`facts` = `facts`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `release`; case `all`; case `resolve`; case `take`; case `facts`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `release`; case `all`; case `resolve`; case `take`; case `connector`; case `facts`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`release` = try box.decodeIfPresent(String.self, forKey: .`release`)
         self.`all` = try box.decodeIfPresent(Bool.self, forKey: .`all`)
         self.`resolve` = try box.decodeIfPresent(String.self, forKey: .`resolve`)
         self.`take` = try box.decodeIfPresent(WorkSyncParamsTake.self, forKey: .`take`)
+        self.`connector` = try box.decodeIfPresent(String.self, forKey: .`connector`)
         self.`facts` = try box.decodeIfPresent([WorkSyncParamsFactsItem].self, forKey: .`facts`)
         self.`call` = try box.decodeIfPresent(WorkSyncParamsCall.self, forKey: .`call`)
     }
@@ -24149,6 +24152,7 @@ public struct WorkSyncParams: Codable, Sendable {
         try box.encodeIfPresent(`all`, forKey: .`all`)
         try box.encodeIfPresent(`resolve`, forKey: .`resolve`)
         try box.encodeIfPresent(`take`, forKey: .`take`)
+        try box.encodeIfPresent(`connector`, forKey: .`connector`)
         try box.encodeIfPresent(`facts`, forKey: .`facts`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
     }

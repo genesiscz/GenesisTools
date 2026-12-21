@@ -7,7 +7,8 @@ const DAY_MS = 86_400_000;
 
 function utc(day: string): number {
     const [year, month, date] = day.split("-").map(Number);
-    return Date.UTC(year ?? 1970, (month ?? 1) - 1, date ?? 1);
+    // Date.UTC reads a year below 100 as 19xx; setUTCFullYear keeps it.
+    return new Date(0).setUTCFullYear(year ?? 1970, (month ?? 1) - 1, date ?? 1);
 }
 
 function keyOf(ms: number): string {
@@ -55,7 +56,7 @@ export function monthOf(day: string): string {
 export function addMonths(month: string, count: number): string {
     const [year, number] = month.split("-").map(Number);
     const index = (year ?? 1970) * 12 + (number ?? 1) - 1 + count;
-    return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
+    return `${String(Math.floor(index / 12)).padStart(4, "0")}-${String((index % 12) + 1).padStart(2, "0")}`;
 }
 
 /** Every day from a to b, both included. */

@@ -236,11 +236,15 @@ function loadGraph(db: Database): Graph {
     return { items, byProject, below, above };
 }
 
-/** The ids below an id on every level, each once. A loop of references ends where it closes. */
+/**
+ * The ids below an id on every level, each once, a child before the ids under it. It walks without recursion, so a
+ * chain of any depth fits, and a loop of references ends where it closes. Only the asked ids are kept: a set for every
+ * link of a long chain would grow with the square of its length.
+ */
 function descendantsIn(graph: Graph): (id: string) => Set<string> {
     const known = new Map<string, Set<string>>();
-    const open = new Set<string>();
-    const of = (id: string): Set<string> => {
+
+    return (id) => {
         const done = known.get(id);
 
         if (done !== undefined) {
@@ -248,28 +252,42 @@ function descendantsIn(graph: Graph): (id: string) => Set<string> {
         }
 
         const all = new Set<string>();
+        const walked = new Set<string>([id]);
+        const stack: string[] = [];
+        const push = (above: string) => {
+            const edges = graph.below.get(above) ?? [];
 
-        if (open.has(id)) {
-            return all;
-        }
+            for (let index = edges.length - 1; index >= 0; index--) {
+                stack.push(edges[index].below);
+            }
+        };
+        push(id);
 
-        open.add(id);
+        for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+            all.add(next);
 
-        for (const edge of graph.below.get(id) ?? []) {
-            all.add(edge.below);
+            if (walked.has(next)) {
+                continue;
+            }
 
-            for (const deeper of of(edge.below)) {
+            walked.add(next);
+            const held = known.get(next);
+
+            if (held === undefined) {
+                push(next);
+                continue;
+            }
+
+            for (const deeper of held) {
                 all.add(deeper);
+                walked.add(deeper);
             }
         }
 
-        open.delete(id);
         all.delete(id);
         known.set(id, all);
         return all;
     };
-
-    return of;
 }
 
 function rollupIn(graph: Graph, ids: Iterable<string>): Rollup {

@@ -65,26 +65,3 @@ export function noticesOf(rows: readonly ChangeRow[], scope: ReadonlySet<string>
 
     return out;
 }
-
-/** The items a watch covers: the watched ones, and every item below a watched one (`above` names each one's parent). */
-export function watchScope(watched: readonly string[], above: ReadonlyMap<string, string | null>): Set<string> {
-    const roots = new Set(watched);
-    const scope = new Set(watched);
-
-    for (const ref of above.keys()) {
-        let up = above.get(ref) ?? null;
-        const path = new Set<string>();
-
-        while (up !== null && !path.has(up)) {
-            if (roots.has(up)) {
-                scope.add(ref);
-                break;
-            }
-
-            path.add(up);
-            up = above.get(up) ?? null;
-        }
-    }
-
-    return scope;
-}

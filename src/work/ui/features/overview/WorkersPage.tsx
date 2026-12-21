@@ -1,4 +1,5 @@
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { changedNothing } from "@app/work/ui/features/board/board-model";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
@@ -17,6 +18,19 @@ import { workerAnchor } from "./WorkerLink";
 
 const OUTLINE_LIMIT = 20000;
 const JOURNAL_LIMIT = 500;
+
+/** What a release of `asked` claims did, when the store gave back `released` of them. */
+function releaseNote(released: number, asked: number): string {
+    if (released === 0) {
+        return "The store released nothing.";
+    }
+
+    if (released < asked) {
+        return `Released ${released} of ${asked} items; the store changed nothing on the others.`;
+    }
+
+    return `Released ${released} ${released === 1 ? "item" : "items"}; they are open again.`;
+}
 
 /** Who holds what, since when, and which sessions are gone (M3-11). */
 export function WorkersPage() {
@@ -130,11 +144,20 @@ function WorkerBlock({
         setDone(null);
 
         try {
+            let released = 0;
+
             for (const claim of claims) {
-                await release.mutateAsync({ params: { ref: claim.ref }, call: { project: claim.project } });
+                const reply = await release.mutateAsync({
+                    params: { ref: claim.ref },
+                    call: { project: claim.project },
+                });
+
+                if (!changedNothing(reply)) {
+                    released++;
+                }
             }
 
-            setDone(`Released ${claims.length} ${claims.length === 1 ? "item" : "items"}; they are open again.`);
+            setDone(releaseNote(released, claims.length));
         } catch (error) {
             setFailure(failureText(error));
         }
@@ -242,7 +265,12 @@ function ReopenWithNote({ claim }: { claim: ClaimLine }) {
         setFailure(null);
 
         try {
-            await release.mutateAsync({ params: { ref: claim.ref }, call: { project: claim.project } });
+            const reply = await release.mutateAsync({ params: { ref: claim.ref }, call: { project: claim.project } });
+
+            if (changedNothing(reply)) {
+                setFailure(releaseNote(0, 1));
+                return;
+            }
 
             if (note.trim().length > 0) {
                 await comment.mutateAsync({

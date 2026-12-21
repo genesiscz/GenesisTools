@@ -3,11 +3,12 @@
  * blocks what as arrows, "related" as a dotted line. Each box opens its item (and peeks on hover like any ref).
  */
 import { workQuery } from "@app/work/ui/lib/hooks";
-import { useQueries } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { type GraphEdge, type GraphNode, layoutLinkGraph } from "./link-graph";
-import { CHAIN_KINDS, type ChainKind } from "./search-model";
+import { linkReadParams, linksOf } from "./link-reads";
+import { CHAIN_KINDS, type ChainKind, isChainKind } from "./search-model";
 
 const BOX_W = 168;
 const BOX_H = 30;
@@ -46,30 +47,33 @@ function edgePath(a: GraphNode, b: GraphNode): string {
 
 export function LinkGraph({ members, titles }: { members: readonly string[]; titles: ReadonlyMap<string, string> }) {
     const shown = members.slice(0, MAX_MEMBERS);
-    const reads = useQueries({
-        queries: shown.map((ref) => workQuery("show", { ref, section: "refs" })),
-    });
-    const pending = reads.some((read) => read.isPending);
-    const key = reads.map((read) => read.dataUpdatedAt).join(" ");
+    const read = useQuery({ ...workQuery("batch", linkReadParams(shown)), enabled: shown.length > 0 });
 
-    // key stands for the reads, which are new arrays on every render.
+    // The joined refs stand for `shown`, which is a new array on every render.
     const layout = useMemo(() => {
         const edges: GraphEdge[] = [];
 
-        for (const read of reads) {
-            const refs = read.data?.refs;
-
-            for (const ref of [...(refs?.out ?? []), ...(refs?.in ?? [])]) {
-                if ((CHAIN_KINDS as readonly string[]).includes(ref.kind)) {
-                    edges.push({ from: ref.from, kind: ref.kind as ChainKind, to: ref.to });
-                }
+        for (const ref of linksOf(read.data ?? [])) {
+            if (isChainKind(ref.kind)) {
+                edges.push({ from: ref.from, kind: ref.kind, to: ref.to });
             }
         }
 
         return layoutLinkGraph(shown, edges);
-    }, [key, shown.join(" ")]);
+    }, [read.data, shown.join(" ")]);
 
-    if (pending) {
+    if (read.isError) {
+        return (
+            <p role="alert" className="text-xs work-tone-danger" data-link-graph="failed">
+                The links of this epic could not be read: {read.error.message}{" "}
+                <button type="button" className="work-link" onClick={() => void read.refetch()}>
+                    Retry
+                </button>
+            </p>
+        );
+    }
+
+    if (read.isPending && shown.length > 0) {
         return <p className="text-xs text-muted-foreground">Reading the links</p>;
     }
 
@@ -187,6 +191,12 @@ export function LinkGraph({ members, titles }: { members: readonly string[]; tit
                     </span>
                 ))}
                 <span>Arrows point at the item a link names. A dashed box is outside this epic.</span>
+                {members.length > MAX_MEMBERS && (
+                    <span data-link-graph-cut="">
+                        The graph reads the links of the first {MAX_MEMBERS} of {members.length} items; the list of
+                        children has all of them.
+                    </span>
+                )}
             </figcaption>
         </figure>
     );

@@ -203,6 +203,41 @@ describe("outline", () => {
     });
 });
 
+describe("the ids below an id", () => {
+    test("a chain of any depth is counted", () => {
+        const length = 100_000;
+        // Written straight into the tables: a store write per link would take minutes at this length.
+        const series = "WITH RECURSIVE series(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM series WHERE n < ? - 1)";
+        db.run(
+            `${series} INSERT INTO items (id, type, state, project, rev, title, created_by, created_ts, updated_ts)
+             SELECT 'n' || n, 'task', 'open', 'App', 1, 'x', '{}', '', '' FROM series`,
+            [length]
+        );
+        db.run(
+            `${series} INSERT INTO refs (from_id, kind, to_id, by, ts)
+             SELECT 'n' || n, 'parent', 'n' || (n - 1), '{}', '' FROM series WHERE n > 0`,
+            [length]
+        );
+
+        expect(rollupOf(db, [asItemId("n0")]).get("n0")?.total).toBe(length - 1);
+    });
+
+    test("a loop ends, and an item below two parents counts once", () => {
+        make("a");
+        make("b", { parent: "a" });
+        make("c", { parent: "b" });
+        make("d", { parent: "a" });
+        change("d", "linked", { kind: "member", to: "c", slot: "t1" });
+        change("a", "linked", { kind: "parent", to: "c" });
+        const counts = rollupOf(db, [asItemId("a"), asItemId("b"), asItemId("c")]);
+        expect([...counts].map(([id, rollup]) => [id, rollup.total])).toEqual([
+            ["a", 3],
+            ["b", 3],
+            ["c", 3],
+        ]);
+    });
+});
+
 describe("reads across projects (UX round P3)", () => {
     function across(): void {
         make("e", { type: "epic" });

@@ -16,7 +16,12 @@ export interface WorkCommand {
     group?: string;
 }
 
-let registered: readonly WorkCommand[] = [];
+interface Registration {
+    token: symbol;
+    command: WorkCommand;
+}
+
+let registered: readonly Registration[] = [];
 let visible: readonly WorkCommand[] = [];
 const listeners = new Set<() => void>();
 
@@ -32,7 +37,7 @@ function latestPerId(list: readonly WorkCommand[]): WorkCommand[] {
 }
 
 function changed(): void {
-    visible = latestPerId(registered);
+    visible = latestPerId(registered.map((entry) => entry.command));
 
     for (const listener of listeners) {
         listener();
@@ -41,12 +46,13 @@ function changed(): void {
 
 /** Adds the commands; the function it returns takes exactly these registrations away again. */
 export function registerCommands(commands: WorkCommand[]): () => void {
-    const added = [...commands];
-    registered = [...registered, ...added];
+    // The token is the registration: two callers may hand in one command object.
+    const token = Symbol("registration");
+    registered = [...registered, ...commands.map((command) => ({ token, command }))];
     changed();
 
     return () => {
-        registered = registered.filter((command) => !added.includes(command));
+        registered = registered.filter((entry) => entry.token !== token);
         changed();
     };
 }

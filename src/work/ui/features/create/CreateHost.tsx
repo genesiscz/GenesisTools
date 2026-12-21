@@ -7,6 +7,7 @@
 import { PowerHost } from "@app/work/ui/features/power";
 import { registerCommands } from "@app/work/ui/lib/commands";
 import { type CreatePrefill, openCreate, useCreateRequest } from "@app/work/ui/lib/create";
+import { letterKeysOn } from "@app/work/ui/lib/keys";
 import { typesText } from "@app/work/ui/lib/layers";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { Button } from "@ui/vitrinka/atoms/button";
@@ -64,7 +65,7 @@ export function CreateHost({ project, item, itemTitle }: CreateHostProps) {
                 return;
             }
 
-            if (typesText(event.target) || dialogOpen()) {
+            if (!letterKeysOn() || typesText(event.target) || dialogOpen()) {
                 return;
             }
 

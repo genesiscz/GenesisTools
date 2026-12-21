@@ -69,13 +69,24 @@ function daysApart(from: string, to: string): number {
     return Number.isFinite(ms) ? Math.round((ms / 86_400_000) * 10) / 10 : daysBetween(DAY_OF(from), DAY_OF(to));
 }
 
+function append(buckets: Map<string, number[]>, key: string, value: number): void {
+    const bucket = buckets.get(key);
+
+    if (bucket === undefined) {
+        buckets.set(key, [value]);
+    } else {
+        bucket.push(value);
+    }
+}
+
 interface Finish {
     item: string;
     ts: string;
 }
 
 /**
- * A finish is the first arrival at fixed or done: an owner's confirm of a fixed item is not a second finish.
+ * A finish is the first arrival at fixed or done: an owner's confirm of a fixed item is not a second finish, and an
+ * item that is reopened and finished again keeps its first one.
  * A claim is a `claimed` change or a move to active.
  */
 export function flowWeeks(
@@ -86,6 +97,7 @@ export function flowWeeks(
     const created = new Map<string, string>();
     const claimed = new Map<string, string>();
     const finishes: Finish[] = [];
+    const finishedItems = new Set<string>();
     const out = new Map<string, FlowWeek>(
         weeks.map((week) => [week, { week, created: 0, spotted: 0, finished: 0, dropped: 0 }])
     );
@@ -116,7 +128,8 @@ export function flowWeeks(
             claimed.set(row.item, row.ts);
         }
 
-        if ((to === "fixed" || to === "done") && from !== "fixed") {
+        if ((to === "fixed" || to === "done") && from !== "fixed" && !finishedItems.has(row.item)) {
+            finishedItems.add(row.item);
             finishes.push({ item: row.item, ts: row.ts });
         }
 
@@ -150,13 +163,13 @@ export function flowWeeks(
 
         if (claim !== undefined && claim <= finish.ts) {
             const days = daysApart(claim, finish.ts);
-            cycles.set(week.week, [...(cycles.get(week.week) ?? []), days]);
+            append(cycles, week.week, days);
             allCycles.push(days);
         }
 
         if (made !== undefined) {
             const days = daysApart(made, finish.ts);
-            leads.set(week.week, [...(leads.get(week.week) ?? []), days]);
+            append(leads, week.week, days);
             allLeads.push(days);
         }
     }

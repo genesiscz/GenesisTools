@@ -62,14 +62,19 @@ export function createUiDocStore<T>(options: UiDocOptions<T>): UiDocStore<T> {
     };
 
     let state: UiDocState<T> = { value: readLocal(), source: "local" };
+    /** What the server holds (without one: this browser), before the changes still to be written. */
+    let confirmed: T = state.value;
+    let pending: ((value: T) => T)[] = [];
     let rev: number | undefined;
+    /** True once the server answered what it holds, or that it has no UI state at all. */
+    let loaded = false;
     let started: Promise<void> | undefined;
     let writes: Promise<void> = Promise.resolve();
-    /** True once the first read answered; a change made before it is applied again on what the server held. */
-    let ready = false;
     const listeners = new Set<() => void>();
 
-    const set = (value: T, source: UiDocState<T>["source"] = state.source) => {
+    /** Shows the confirmed document with the changes still to be written on top, and keeps it in this browser. */
+    const show = (source: UiDocState<T>["source"] = state.source) => {
+        const value = pending.reduce((doc, change) => change(doc), confirmed);
         state = { value, source };
 
         try {
@@ -101,20 +106,62 @@ export function createUiDocStore<T>(options: UiDocOptions<T>): UiDocStore<T> {
         return found ? { value: options.parse(found.value), rev: found.rev } : null;
     };
 
-    const send = (value: T) =>
-        options.call("uiSet", { key: options.key, value, ...(rev === undefined ? {} : { ifRev: rev }) });
+    // Revision 0 says the key was read as absent, so a second tab's first write is a conflict, not an overwrite.
+    const send = (value: T) => options.call("uiSet", { key: options.key, value, ifRev: rev ?? 0 });
 
+    /** One change on the server; on a lost race, the same change on top of what the server holds now. */
     const write = async (change: (value: T) => T) => {
-        let reply = await send(state.value);
+        let next = change(confirmed);
+        let reply = await send(next);
 
         if (isConflict(reply)) {
             const fresh = await readServer();
             rev = fresh?.rev;
-            set(change(fresh?.value ?? state.value));
-            reply = await send(state.value);
+            confirmed = fresh?.value ?? confirmed;
+            next = change(confirmed);
+            reply = await send(next);
         }
 
         rev = uiSetReply.parse(unwrapWork("uiSet", reply)).rev;
+        confirmed = next;
+    };
+
+    const load = async () => {
+        const server = await readServer();
+
+        if (server === undefined) {
+            loaded = true;
+            return;
+        }
+
+        if (server !== null) {
+            rev = server.rev;
+            confirmed = server.value;
+        } else {
+            // Nothing on the server yet: this browser's copy goes up once, without the changes still to be written.
+            await write((value) => value);
+        }
+
+        loaded = true;
+        show("server");
+    };
+
+    /** Writes the waiting changes in their order. One that fails stays, with those after it, for the next try. */
+    const flush = async () => {
+        await store.start();
+
+        while (loaded && pending.length > 0) {
+            const change = pending[0];
+
+            if (state.source === "server") {
+                await write(change);
+            } else {
+                confirmed = change(confirmed);
+            }
+
+            pending = pending.slice(1);
+            show();
+        }
     };
 
     const store: UiDocStore<T> = {
@@ -124,48 +171,19 @@ export function createUiDocStore<T>(options: UiDocOptions<T>): UiDocStore<T> {
             return () => listeners.delete(listener);
         },
         start() {
-            started ??= readServer()
-                .then(
-                    async (server) => {
-                        if (server === undefined) {
-                            return;
-                        }
-
-                        if (server !== null) {
-                            rev = server.rev;
-                            set(server.value, "server");
-                            return;
-                        }
-
-                        // Nothing on the server yet: this browser's copy goes up once.
-                        set(state.value, "server");
-                        await write((value) => value);
-                    },
-                    (error: unknown) => {
-                        console.debug(`[work] ${options.key} could not be read from the server`, error);
-                    }
-                )
-                .finally(() => {
-                    ready = true;
-                });
+            started ??= load().catch((error: unknown) => {
+                console.debug(`[work] ${options.key} could not be read from the server`, error);
+                // The next change tries again: a server that was down for a moment does not end the sync.
+                started = undefined;
+            });
             return started;
         },
         update(change) {
-            const early = !ready;
-            set(change(state.value));
-            writes = writes
-                .then(() => store.start())
-                .then(() => {
-                    // The first read replaced this browser's copy with the server's: the change goes on top of it.
-                    if (early) {
-                        set(change(state.value));
-                    }
-
-                    return state.source === "server" ? write(change) : undefined;
-                })
-                .catch((error: unknown) => {
-                    console.debug(`[work] ${options.key} was kept in this browser only`, error);
-                });
+            pending = [...pending, change];
+            show();
+            writes = writes.then(flush).catch((error: unknown) => {
+                console.debug(`[work] ${options.key} is kept in this browser until the server takes it`, error);
+            });
             return writes;
         },
     };

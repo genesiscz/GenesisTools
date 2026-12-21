@@ -118,6 +118,11 @@ function TitleEditor({ title, onDone }: { title: string; onDone: (title: string 
             onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
                 event.stopPropagation();
 
+                // Enter and Escape that an input method takes to pick or drop a candidate are not the editor's.
+                if (event.nativeEvent.isComposing) {
+                    return;
+                }
+
                 if (event.key === "Enter") {
                     event.preventDefault();
                     finish(event.currentTarget.value);

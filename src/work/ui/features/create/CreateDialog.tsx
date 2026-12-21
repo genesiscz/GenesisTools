@@ -283,7 +283,9 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
     const all = [...check.diagnostics, ...soft, ...failure];
     const onField = (field: string): Diagnostic[] => all.filter((diagnostic) => diagnostic.field === field);
     const general = all.filter((diagnostic) => diagnostic.field === undefined || !SHOWN_FIELDS.has(diagnostic.field));
-    const blocked = !titled || draft.project === "" || !check.ok || busy || parentMissing;
+    // A ">title" parent that is still being looked up blocks too: without it the item would land at the top level.
+    const parentUnresolved = parentQuery !== undefined && parentRef === undefined;
+    const blocked = !titled || draft.project === "" || !check.ok || busy || parentUnresolved;
 
     // The title takes the focus when the place is known; on a page with no project the project field does.
     const startProject = useRef(draft.project);
@@ -328,12 +330,27 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
             const reply = await add.mutateAsync({ params: { title, type: merged.type, ...params }, call: { project } });
             const ref = createdRef(reply.data);
 
-            if (ref !== undefined && draft.after !== undefined) {
-                await move.mutateAsync({ params: { ref, after: draft.after }, call: { project }, undo: false });
+            // The item exists from here on. A later step that fails is reported and the draft still closes, so a second
+            // press cannot add the same item again.
+            const notDone: string[] = [];
+            const after = async (words: string, step: () => Promise<unknown>): Promise<void> => {
+                try {
+                    await step();
+                } catch (error) {
+                    console.debug(`[work] created, but ${words}`, error);
+                    notDone.push(`${words}: ${error instanceof Error ? error.message : String(error)}`);
+                }
+            };
+            const place = draft.after;
+
+            if (ref !== undefined && place !== undefined) {
+                await after("not moved to its place", () =>
+                    move.mutateAsync({ params: { ref, after: place }, call: { project }, undo: false })
+                );
             }
 
             if (ref !== undefined && draft.state === "active") {
-                await claim.mutateAsync({ params: { ref }, undo: false });
+                await after("not claimed", () => claim.mutateAsync({ params: { ref }, undo: false }));
             }
 
             writeLast(rememberCreate(readLast(), { ...draft, type: merged.type, tags: merged.tags }, parentRef));
@@ -344,6 +361,10 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                 action: ref === undefined ? undefined : { label: "Open", onClick: () => openItem(ref, project) },
                 cancel: ref === undefined ? undefined : { label: "Undo", onClick: () => void workUndo.undo() },
             });
+
+            if (notDone.length > 0) {
+                toast.warning(`"${title}" was created, but ${notDone.join("; ")}`);
+            }
 
             if (keepOpen) {
                 // The place and the kind stay; the words go, so the next item starts from the same spot.
@@ -499,6 +520,10 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                                     }
                                 }}
                                 onKeyDown={(event) => {
+                                    if (event.nativeEvent.isComposing) {
+                                        return;
+                                    }
+
                                     if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
                                         event.preventDefault();
                                         void create(another || event.shiftKey);

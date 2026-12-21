@@ -17,7 +17,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Checkbox } from "@ui/arc/checkbox/checkbox";
 import { Input } from "@ui/arc/input/input";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PinButton } from "./PinButton";
 import { ProjectSelect, useOpenItem, WithDetail } from "./parts";
 import { chainLinks, chainWords, highlightParts, queryWords, resultsByProject, snippetOf } from "./search-model";
@@ -47,17 +47,29 @@ export function SearchPage({
     const words = queryWords(rest);
     const asked = (search.q ?? "").trim().length > 0;
 
+    /** The query this page last put in the address; another one came from a link, Back or Forward. */
+    const sent = useRef(search.q);
+
     // The address follows the field after a short pause, so each letter is not a read.
     useEffect(() => {
         const timer = window.setTimeout(() => {
             const next = typed.trim() === "" ? undefined : typed;
 
             if (next !== search.q) {
+                sent.current = next;
                 onSearchChange({ q: next });
             }
         }, TYPE_PAUSE_MS);
         return () => window.clearTimeout(timer);
     }, [typed, search.q, onSearchChange]);
+
+    // A query from elsewhere fills the field, so the pause above does not put the old one back.
+    useEffect(() => {
+        if (search.q !== sent.current) {
+            sent.current = search.q;
+            setTyped(search.q ?? "");
+        }
+    }, [search.q]);
 
     const filters: WorkSearch = { ...patch, q: rest === "" ? undefined : rest, closed: search.closed };
     const params = search.project === undefined ? allOutlineParams(filters) : outlineParams(search.project, filters);
@@ -86,8 +98,9 @@ export function SearchPage({
                         autoFocus
                         onChange={(event) => setTyped(event.currentTarget.value)}
                         onKeyDown={(event) => {
-                            if (event.key === "Enter") {
-                                onSearchChange({ q: typed.trim() === "" ? undefined : typed });
+                            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                                sent.current = typed.trim() === "" ? undefined : typed;
+                                onSearchChange({ q: sent.current });
                             }
                         }}
                     />

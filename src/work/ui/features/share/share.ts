@@ -3,6 +3,7 @@
  * a markdown list, a standup text, refs, CSV and JSON of the rows on screen. Every function is pure, so the menus and
  * their tests read one set of rules.
  */
+import { decodedSegment } from "@app/work/ui/lib/search";
 import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
@@ -34,13 +35,15 @@ export function viewLink(href: string): string {
 }
 
 /**
- * The address of an item: the page it is open on, with its project and view kept (W3-5). A page that is not a
- * project view (the overview, the settings) gives the item's project page.
+ * The address of an item: the page it is open on, with its view kept (W3-5) when that page shows the item's project.
+ * Any other page (the overview, the settings, another project) gives the item's project page.
  */
 export function itemLink(href: string, ref: string, project?: string): string {
     const url = new URL(href);
     url.hash = "";
-    const onView = url.pathname === "/all" || url.pathname.startsWith("/p/");
+    const shownProject = url.pathname.startsWith("/p/") ? decodedSegment(url.pathname.split("/")[2] ?? "") : null;
+    const onView =
+        url.pathname === "/all" || (shownProject !== null && (project === undefined || project === shownProject));
 
     if (!onView) {
         url.search = "";
@@ -112,7 +115,9 @@ function localDay(date: Date): string {
  */
 export function standupText(nodes: readonly ShareNode[], now: Date = new Date()): string {
     const rows = exportedRows(nodes);
-    const since = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() === 1 ? 3 : 1));
+    // Back to the last working day: Monday and Sunday reach to Friday.
+    const back = now.getDay() === 1 ? 3 : now.getDay() === 0 ? 2 : 1;
+    const since = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
     const open = (node: ShareNode) => node.state !== "done" && node.state !== "dropped";
     const sections: [string, ShareNode[]][] = [
         [

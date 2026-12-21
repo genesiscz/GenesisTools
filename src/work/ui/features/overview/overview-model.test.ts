@@ -21,6 +21,7 @@ import {
     type TriageRow,
     triageCounts,
     triageSections,
+    withoutTaken,
 } from "./overview-model";
 import { moveProject, orderProjects, projectCounts, titleCount } from "./sidebar-projects";
 import { workerAnchor } from "./WorkerLink";
@@ -416,5 +417,31 @@ describe("the workers page", () => {
         expect(workerLastSeen(changes, "Owner · cli")).toBeUndefined();
         expect(workerLastSeen(changes, "grok 0000aaaa")).toBeUndefined();
         expect(workerAnchor("Owner · web")).toBe("worker-owner-web");
+    });
+});
+
+describe("epic nesting across other items", () => {
+    test("an epic under a feature of an epic is indented under that epic", () => {
+        const one = (ref: string, above: string | null, type: string, match: boolean) =>
+            ({ ref, above, type, match, title: ref, rollup: { total: 0, open: 0, states: {} } }) as OutlineNode;
+        const lines = epicLines({
+            nodes: [one("a", null, "epic", true), one("f", "a", "feature", false), one("b", "f", "epic", true)],
+            truncated: false,
+        });
+
+        expect(lines.map((line) => [line.ref, line.depth])).toEqual([
+            ["a", 0],
+            ["b", 1],
+        ]);
+    });
+});
+
+describe("the rows a triage write took", () => {
+    const rows = [{ ref: "A" }, { ref: "B" }];
+    const taken = { readAt: 1, refs: new Set(["A"]) };
+
+    test("are hidden on the read the write was made on, and a newer read shows what it lists", () => {
+        expect(withoutTaken(rows, taken, 1).map((row) => row.ref)).toEqual(["B"]);
+        expect(withoutTaken(rows, taken, 2).map((row) => row.ref)).toEqual(["A", "B"]);
     });
 });

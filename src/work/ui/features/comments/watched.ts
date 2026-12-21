@@ -1,15 +1,14 @@
 /**
  * What the owner watches (M3-23): the watched items, the items below a watched epic or feature, and their titles.
- * One `watching` read, one `show` per watched item and one `outline` per watched item that has children.
+ * One `watching` read and one outline of every project.
  */
 import { workQuery } from "@app/work/ui/lib/hooks";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import type { OutlineNode } from "@genesiscz/utils/work/tree";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { watchScope } from "./notices";
 
-/** Watched items read one by one; a longer watch list keeps the first ones. */
-export const WATCHED_READ = 40;
-const BELOW_LIMIT = 2000;
+/** The most items one outline read gives; a store past it is cut, and the scope says so. */
+const SCOPE_LIMIT = 20_000;
 
 export interface WatchedTitle {
     title: string;
@@ -21,71 +20,79 @@ export interface WatchScope {
     refs: string[];
     /** The watched items and every item below one. */
     scope: Set<string>;
-    /** Each item's parent in the read subtrees. */
+    /** One parent of each item: the first one that leads to a watched item, else the first one read. */
     above: Map<string, string | null>;
     titles: Map<string, WatchedTitle>;
     ready: boolean;
+    /** True when the outline was cut, so items below a watched one may be missing. */
+    partial: boolean;
     error: unknown;
+}
+
+type ScopeNode = Pick<OutlineNode, "ref" | "key" | "above" | "title" | "project" | "state">;
+
+/**
+ * What an outline says about the watched items: the parent and the title of every item, and what lies below them.
+ * An item is listed once per place (under its epic, and under its handoff), so every place counts: its `key` is the
+ * path from the root.
+ */
+export function scopeOfNodes(
+    refs: readonly string[],
+    nodes: readonly ScopeNode[]
+): Pick<WatchScope, "scope" | "above" | "titles"> {
+    const watched = new Set(refs);
+    const scope = new Set(refs);
+    const above = new Map<string, string | null>();
+    const titles = new Map<string, WatchedTitle>();
+    /** The items whose kept parent leads to a watched item. */
+    const reached = new Set<string>();
+
+    for (const node of nodes) {
+        const below = node.key
+            .split(">")
+            .slice(0, -1)
+            .some((ref) => watched.has(ref));
+
+        if (below) {
+            scope.add(node.ref);
+        }
+
+        if (!above.has(node.ref) || (below && !reached.has(node.ref))) {
+            above.set(node.ref, node.above);
+        }
+
+        if (below) {
+            reached.add(node.ref);
+        }
+
+        titles.set(node.ref, { title: node.title, project: node.project, state: node.state });
+    }
+
+    return { scope, above, titles };
 }
 
 export function useWatchScope(enabled = true): WatchScope {
     const watching = useQuery({ ...workQuery("watching", {}), enabled });
     const refs = watching.data?.items ?? [];
-    const shows = useQueries({
-        queries: refs.slice(0, WATCHED_READ).map((ref) => ({ ...workQuery("show", { ref }), retry: false, enabled })),
+    // One read of every project's outline covers every watched item and everything below it, however long the list is.
+    const tree = useQuery({
+        ...workQuery("outline", { all: true, closed: true, depth: 32, limit: SCOPE_LIMIT }),
+        retry: false,
+        enabled: enabled && refs.length > 0,
     });
-    const containers = shows.flatMap((read) =>
-        read.data !== undefined && read.data.children.length > 0
-            ? [{ ref: read.data.item.id, project: read.data.item.project }]
-            : []
-    );
-    const below = useQueries({
-        queries: containers.map((container) => ({
-            ...workQuery(
-                "outline",
-                { project: container.project, root: container.ref, depth: 32, closed: true, limit: BELOW_LIMIT },
-                { project: container.project }
-            ),
-            retry: false,
-            enabled,
-        })),
-    });
-    const showKey = shows.map((read) => read.dataUpdatedAt).join(",");
-    const belowKey = below.map((read) => read.dataUpdatedAt).join(",");
     const refKey = refs.join(",");
 
-    // The keys stand for the query results, which are new arrays on every render.
-    return useMemo(() => {
-        const above = new Map<string, string | null>();
-        const titles = new Map<string, WatchedTitle>();
-
-        for (const read of shows) {
-            const item = read.data?.item;
-
-            if (item !== undefined) {
-                titles.set(item.id, { title: item.title, project: item.project, state: item.state });
-            }
-        }
-
-        for (const read of below) {
-            for (const node of read.data?.nodes ?? []) {
-                above.set(node.ref, node.above);
-
-                if (!titles.has(node.ref)) {
-                    titles.set(node.ref, { title: node.title, project: node.project, state: node.state });
-                }
-            }
-        }
-
-        return {
+    // refKey stands for `refs`, which is a new array on every render.
+    return useMemo(
+        () => ({
             refs,
-            scope: watchScope(refs, above),
-            above,
-            titles,
-            ready: watching.data !== undefined && shows.every((read) => !read.isPending),
-            error: watching.error ?? null,
-        };
-    }, [refKey, showKey, belowKey, watching.data, watching.error]);
+            ...scopeOfNodes(refs, tree.data?.nodes ?? []),
+            ready: watching.data !== undefined && (refs.length === 0 || !tree.isPending),
+            partial: tree.data?.truncated === true,
+            error: watching.error ?? tree.error ?? null,
+        }),
+        [refKey, tree.data, tree.isPending, tree.error, watching.data, watching.error]
+    );
 }
 
 /** The watched item a change of `item` belongs to: the item itself, or the nearest watched one above it. */

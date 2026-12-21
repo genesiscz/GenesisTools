@@ -13,8 +13,8 @@ describe("gantt timeline review fixes", () => {
     });
 
     it("offers the owners of the plan on screen and keeps a picked one", () => {
-        const tasks = [{ ...task("a", "2026-03-02", "2026-03-06"), assignee: "noah" as const }];
-        expect(ownerIds(tasks, ["emma"])).toEqual(["noah", "emma"]);
+        const tasks = [{ ...task("a", "2026-03-02", "2026-03-06"), assignee: "ava-mitchell" as const }];
+        expect(ownerIds(tasks, ["emma-collins"])).toEqual(["ava-mitchell", "emma-collins"]);
     });
 
     it("keeps the due date when the start handle is dragged past it", () => {

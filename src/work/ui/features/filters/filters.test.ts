@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { partialWords } from "@app/work/ui/features/filters/bulk";
 import {
     BUILTIN_VIEWS,
     chipRemoval,
@@ -14,6 +15,7 @@ import {
     keysByGroup,
     matchesQuery,
     nodeMatchesView,
+    parentRows,
     parseQueryOperators,
     parseViewSearch,
     parseViewsDoc,
@@ -30,10 +32,11 @@ import {
     vocabOptions,
     type WebView,
     withOperators,
+    withParentScope,
 } from "@app/work/ui/features/filters/filters";
 import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
 import { createViewsStore } from "@app/work/ui/features/filters/views-store";
-import { WORK_KEYS } from "@app/work/ui/lib/keys";
+import { isCharacterPress, WORK_KEYS } from "@app/work/ui/lib/keys";
 import { parseWorkSearch, patchWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
@@ -235,6 +238,38 @@ describe("saved views", () => {
     });
 });
 
+describe("the first write of a key read as absent", () => {
+    test("another tab's first write in between is a conflict, so both views stay", async () => {
+        const server: { value?: unknown; rev: number } = { rev: 0 };
+        const reply = { v: 1 as const, verb: "ui", next: [] };
+        const store = createViewsStore({
+            call: async (method, params) => {
+                if (method === "uiGet") {
+                    const found = server.value === undefined ? null : { value: server.value, rev: server.rev };
+                    return { ...reply, ok: true, diagnostics: [], data: { values: { "web.views": found } } };
+                }
+
+                if (params.ifRev !== undefined && params.ifRev !== server.rev) {
+                    const diagnostics = [{ code: "REV_CONFLICT", severity: "error" as const, message: "changed" }];
+                    return { ...reply, ok: false, diagnostics };
+                }
+
+                server.value = params.value;
+                server.rev++;
+                return { ...reply, ok: true, diagnostics: [], data: { rev: server.rev } };
+            },
+            storage: { read: () => null, write: () => undefined },
+            legacy: () => [],
+        });
+
+        await store.start();
+        server.value = { v: 1, views: [{ id: "v_other", name: "Other tab", scope: "all", search: "?q=y" }] };
+        server.rev = 1;
+        await store.update((views) => upsertView(views, { id: "v_new", name: "New", scope: "all", search: "?q=x" }));
+        expect(parseViewsDoc(server.value).views.map((view) => view.name)).toEqual(["Other tab", "New"]);
+    });
+});
+
 describe("menus and the palette", () => {
     test("vocabulary options keep the store's order, skip empty values unless selected, and carry counts", () => {
         const options = vocabOptions(["spotted", "open", "active"], { open: 3, spotted: 0 }, (value) => value, [
@@ -411,5 +446,83 @@ describe("facet counts", () => {
         expect(nodeMatchesView(nodes[0], { worker: ["me"] })).toBeUndefined();
         expect(nodeMatchesView(node("f", { due: "2026-12-10" }), dueRange("this-week", WEDNESDAY))).toBe(true);
         expect(nodeMatchesView(node("g", {}), dueRange("this-week", WEDNESDAY))).toBe(false);
+    });
+});
+
+describe("a text filter in a URL", () => {
+    test("text that looks like a boolean or like JSON comes back as the same text", () => {
+        for (const q of ["true", "false", '["draft"]', "{x}", '"quoted"', "plain words"]) {
+            expect(parseWorkUrl(stringifyWorkUrl({ q }))).toEqual({ q });
+        }
+
+        expect(parseWorkUrl(stringifyWorkUrl({ closed: true }))).toEqual({ closed: true });
+    });
+});
+
+describe("counts under the parent, creator, recipient and match-all filters", () => {
+    const one = (ref: string, extra: Partial<OutlineNode> = {}) =>
+        ({
+            ref,
+            type: "task",
+            state: "open",
+            match: true,
+            tags: [],
+            blockedBy: 0,
+            ready: false,
+            ...extra,
+        }) as OutlineNode;
+
+    test("a saved view says it cannot count what the outline does not hold", () => {
+        expect(nodeMatchesView(one("a"), { under: "w_p" })).toBeUndefined();
+        expect(nodeMatchesView(one("a"), { createdBy: ["owner"] })).toBeUndefined();
+        expect(nodeMatchesView(one("a", { for: "alice" }), { for: "bob" })).toBe(false);
+        expect(nodeMatchesView(one("a", { for: "bob" }), { for: "bob" })).toBe(true);
+    });
+
+    test("in match-all a tag count holds only the rows that carry the picked tags", () => {
+        const nodes = [one("a", { tags: ["backend", "urgent"] }), one("b", { tags: ["urgent"] })];
+        const counts = facetCounts(nodes, { tag: ["backend"], tagMode: "all" } as Parameters<typeof facetCounts>[1]);
+
+        expect(counts.tags.find((entry) => entry.tag === "urgent")?.count).toBe(1);
+    });
+});
+
+describe("what a stopped bulk action says", () => {
+    test("names what went through, what was refused and what was never tried", () => {
+        const calls = ["DEMO-1", "DEMO-2", "DEMO-3"].map((ref) => ({
+            project: "demo",
+            method: "claim" as const,
+            params: { ref },
+        }));
+
+        expect(partialWords(calls, 1)).toBe("Done: DEMO-1. Refused: DEMO-2. Not tried: DEMO-3.");
+    });
+});
+
+describe("the parent filter and a view that names a parent", () => {
+    const node = (ref: string, type: string, state: string, children: number) =>
+        ({ ref, title: ref, type, state, children, via: "root" }) as never;
+
+    test("offers every item with something below it, whatever its type or state", () => {
+        const rows = parentRows([
+            node("A", "task", "done", 2),
+            node("B", "task", "open", 0),
+            node("C", "epic", "open", 0),
+        ]);
+
+        expect(rows.map((row) => row.ref)).toEqual(["A", "C"]);
+    });
+
+    test("a view for every project takes the page's project, or loses the parent", () => {
+        const view = { id: "v1", name: "n", scope: "all", search: viewSearchString({ under: "DEMO-1" }) };
+
+        expect(withParentScope(view, "demo").scope).toBe("demo");
+        expect(withParentScope(view, undefined).search).toBe(viewSearchString({}));
+    });
+});
+
+describe("a press that types a character", () => {
+    test("is one letter with or without Shift, never a chord", () => {
+        expect(["c", "shift+c", "mod+k", "escape"].map(isCharacterPress)).toEqual([true, true, false, false]);
     });
 });

@@ -13291,6 +13291,7 @@
       "all": true,
       "resolve": "fixture",
       "take": "ours",
+      "connector": "fixture",
       "facts": [],
       "call": {
         "request": "fixture",
@@ -13327,6 +13328,7 @@
       "all": true,
       "resolve": "fixture",
       "take": "ours",
+      "connector": "fixture",
       "facts": [
         "title"
       ],
@@ -13394,6 +13396,7 @@
       "all": true,
       "resolve": "fixture",
       "take": "ours",
+      "connector": "fixture",
       "facts": [],
       "call": {
         "request": "fixture",
@@ -13437,6 +13440,7 @@
       "all": true,
       "resolve": "fixture",
       "take": "ours",
+      "connector": "fixture",
       "facts": [],
       "call": {
         "request": "fixture",
@@ -13459,6 +13463,7 @@
       "all": true,
       "resolve": "fixture",
       "take": "ours",
+      "connector": "fixture",
       "facts": [],
       "call": {
         "request": "fixture",
@@ -13491,6 +13496,7 @@
       "all": true,
       "resolve": "fixture",
       "take": "ours",
+      "connector": "fixture",
       "facts": [],
       "call": {
         "request": "fixture",

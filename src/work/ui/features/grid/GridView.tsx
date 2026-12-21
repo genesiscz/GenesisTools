@@ -866,7 +866,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         edit.mutate(
             {
                 params: { ref: item.node.ref, title: words },
-                call: { project },
+                call: { project: item.node.project },
                 optimistic: (current) => patchOutline(current, [item.node.ref], { title: words }),
             },
             { onError: (error) => setWriteError(error) }

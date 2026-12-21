@@ -71,6 +71,11 @@ export function WatchedBlock() {
                 </span>
             </div>
             {watch.error !== null && <ErrorNote error={watch.error} />}
+            {watch.partial && (
+                <p className="text-xs text-muted-foreground">
+                    The store is too large for one read, so some items below a watched one are missing here.
+                </p>
+            )}
             {changes.isError && <ErrorNote error={changes.error} />}
             {watch.refs.length === 0 ? (
                 <p className="px-[var(--work-pad-x)] text-[0.8125rem] text-muted-foreground">

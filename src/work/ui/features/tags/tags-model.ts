@@ -90,15 +90,38 @@ export function taggedItems(
     return out;
 }
 
-/** The edit calls that give each item its old tags back, one group per project (the web door writes per project). */
+/**
+ * The tags of an item after an undo: the spellings the write touched (`affected`) are as before it, and every other tag
+ * is as it is now, so a tag someone else added or removed since stays added or removed.
+ */
+function restoredTags(before: readonly string[], now: readonly string[], affected: ReadonlySet<string>): string[] {
+    const current = new Map(now.map((tag) => [tagKey(tag), tag]));
+    const known = new Set(before.map(tagKey));
+    const kept = before.flatMap((tag) => {
+        const key = tagKey(tag);
+        const still = affected.has(key) ? tag : current.get(key);
+        return still === undefined ? [] : [still];
+    });
+
+    return [...kept, ...now.filter((tag) => !known.has(tagKey(tag)) && !affected.has(tagKey(tag)))];
+}
+
+/**
+ * The edit calls that take a tag write back, one group per project (the web door writes per project). `now` holds each
+ * item's tags as read at the undo; `names` are the tags the write was about.
+ */
 export function restoreCalls(
-    before: readonly TaggedItem[]
+    before: readonly TaggedItem[],
+    now: ReadonlyMap<string, readonly string[]>,
+    names: readonly string[]
 ): [string, { method: "edit"; params: { ref: string; tags: string[] } }[]][] {
+    const affected = new Set(names.map(tagKey));
     const groups = new Map<string, { method: "edit"; params: { ref: string; tags: string[] } }[]>();
 
     for (const item of before) {
         const group = groups.get(item.project) ?? [];
-        group.push({ method: "edit", params: { ref: item.ref, tags: item.tags } });
+        const tags = restoredTags(item.tags, now.get(item.ref) ?? item.tags, affected);
+        group.push({ method: "edit", params: { ref: item.ref, tags } });
         groups.set(item.project, group);
     }
 

@@ -157,10 +157,15 @@ export function ticksOf(items: readonly GridItem[], selected: ReadonlySet<string
 
 /** The item's ref and the refs of every row under it, as loaded. */
 export function refsBelow(item: GridItem): string[] {
-    const refs = [item.node.ref];
+    const refs: string[] = [];
+    const stack = [item];
 
-    for (const child of item.subRows) {
-        refs.push(...refsBelow(child));
+    for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+        refs.push(next.node.ref);
+
+        for (let index = next.subRows.length - 1; index >= 0; index--) {
+            stack.push(next.subRows[index]);
+        }
     }
 
     return refs;
