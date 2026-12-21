@@ -370,6 +370,18 @@ tools github review resolve t1,t2,t3 -s pr137-session
 tools github review sessions
 ```
 
+### A whole review round from one reply file
+
+For many findings, write one JSON reply file and let `tools github round` do the posting. It never answers a thread
+twice with the same answer, so running it again is safe. `check` prints the file shape.
+
+```bash
+tools github round check replies.json                              # exit 2 lists every problem
+tools github round summary replies.json --range main..HEAD --post  # one summary comment per round
+tools github round post replies.json --phase round                 # or --phase final when no round follows
+tools github round audit 137                                       # exit 1 while an open thread has no reply
+```
+
 The `-s` flag specifies the session ID. Always use it to avoid cross-session confusion.
 When using the `gt:github-pr` skill, it automatically generates and uses session IDs.
 

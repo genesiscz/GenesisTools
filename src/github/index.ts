@@ -11,6 +11,7 @@ import { createNotificationsCommand, notificationsCommand } from "@app/github/co
 import { createPRCommand, prCommand } from "@app/github/commands/pr";
 import { createReleasesCommand } from "@app/github/commands/releases";
 import { createReviewCommand, reviewCommand } from "@app/github/commands/review";
+import { createRoundCommand } from "@app/github/commands/round";
 import { createSearchCommand, searchCommand } from "@app/github/commands/search";
 import { closeDatabase, getCacheStats } from "@app/github/lib/cache";
 import { enhanceHelp, runTool } from "@genesiscz/utils/cli";
@@ -44,6 +45,7 @@ program.addCommand(createSearchCommand());
 program.addCommand(createCodeSearchCommand());
 program.addCommand(createGetCommand());
 program.addCommand(createReviewCommand());
+program.addCommand(createRoundCommand());
 program.addCommand(createNotificationsCommand());
 program.addCommand(createActivityCommand());
 program.addCommand(createReleasesCommand());

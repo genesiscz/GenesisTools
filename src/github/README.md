@@ -36,6 +36,7 @@ Only github.com is supported: the URL parser matches `github.com` and nothing el
 - Write: `issue post`, `media upload`.
 - Review threads: `review`, with the subcommands `expand`, `respond`, `respond-batch`, `resolve`, `comment`,
   `sessions` and `summary`.
+- Review rounds: `round check`, `round summary`, `round post`, `round audit`.
 - Search: `search`, `code`.
 - Inbox: `notifications` (alias `notif`), `activity`.
 - Releases: `releases`.
@@ -287,6 +288,38 @@ tools github review sessions                         # every saved session, newe
   to rerun the batch and to check the pending review on GitHub. It exits 1 when any reply failed.
 - `respond` posts one reply per thread (each is a review of its own on GitHub's conversation tab). Use
   `respond-batch` to list many replies as one entry.
+- `respond-batch` checks all threads in one request and sends the replies with one aliased mutation. A batch of
+  threads is resolved the same way, up to 20 per request. A thread that fails does not stop the others.
+
+### `round`: one review round from a reply file
+
+A round is one JSON file: the verdict and the reply for every finding. Four verbs use it. `check` prints the
+expected shape when the file is wrong.
+
+```bash
+tools github round check replies.json                              # exit 2 lists every problem with its JSON path
+tools github round summary replies.json --range main..HEAD --post  # the "Review fixes" comment, once per round
+tools github round post replies.json --phase round                 # mid loop: urgent replies, silent resolves
+tools github round post replies.json --phase final                 # no more rounds: every reply, then resolve
+tools github round audit 42 43                                     # exit 1 while an open thread has no reply of ours
+```
+
+- **No thread gets the same answer twice.** GitHub is read before every post. A thread where you already wrote the
+  same text, or named the same commits, is reported as already answered, whichever script wrote it. For an item
+  without commits, a reply of yours as the last word counts too, unless the item changes the verdict.
+- **Resolving.** A thread a person opened, a `rejected` or `no-change` finding and a deferral are never resolved.
+  A bot thread is resolved only when your reply is the last comment, or when its answer is in the summary only (below)
+  and nobody wrote under the finding.
+- **Who is answered when** depends on the bot that opened the thread. CodeRabbit gets a reply for a refusal, a
+  critical, major, high or security finding, or when it asked; its other threads are resolved and the summary carries
+  the answer, so post the summary first. Other bots are answered in the final phase. A person is answered at once.
+- `post` flags: `--no-resolve`, `--only <refs or ids>`, `--dry-run`, `--resolve-after-s <n>` (final phase, default
+  60), `-s <session>` for an item that names its thread by `t<N>` only. Every verb takes `--json`; `summary`,
+  `post` and `audit` take `--repo`.
+- A file under `~/.genesis-tools/github/rounds/` remembers which verdict each thread was told. It only saves reads:
+  deleting it cannot cause a second reply. The summary comment carries a hidden marker per round and `--part`.
+- Exit codes: `check` 2 for a bad file; `post` 1 when a thread failed (run it again); `audit` 1 for an unanswered
+  thread and 2 when it could not read.
 
 #### `review comment`: a draft or a published comment
 
