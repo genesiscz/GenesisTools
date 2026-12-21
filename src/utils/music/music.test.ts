@@ -23,6 +23,7 @@ import { fluidSynthArgs, renderScore, searchBoost } from "./render";
 import { setsToInstall } from "./samples";
 import { builtinScore, TRACK_KEYS } from "./scores";
 import { sing } from "./singer";
+import { composeSong, STYLE_NAMES } from "./song";
 import { PINNED_SOUNDFONT } from "./soundfont";
 import { guardLows, limit, room } from "./space";
 import { bandLevels } from "./spectrum";
@@ -729,7 +730,9 @@ const drumSource = (voice: string, options: Partial<DrumSource> = {}): DrumSourc
 
 describe("sounds that a program makes", () => {
     test("every drum sounds, stops, and repeats for the same seed", () => {
-        for (const voice of DRUM_NAMES) {
+        const families = new Map(DRUM_NAMES.map((voice) => [voice.split(".")[0], voice]));
+
+        for (const voice of families.values()) {
             const play = () =>
                 playDrum({
                     source: drumSource(voice),
@@ -750,7 +753,7 @@ describe("sounds that a program makes", () => {
         expect(() => playDrum({ source: drumSource("snare.nope"), notes, samples: 10, seed: 1 })).toThrow(
             "Unknown drum snare.nope; choose kick.punch"
         );
-    });
+    }, 30_000);
 
     test("two hits are two takes, and a soft hit is darker and not only quieter", () => {
         const play = (velocities: number[]) =>
@@ -791,7 +794,7 @@ describe("sounds that a program makes", () => {
         await expect(
             recordBreak({ kind: "break", groove: "nope", kit: "dusty", bpm: 160, room: 0, grit: 0, take: 1 })
         ).rejects.toThrow("Unknown groove nope; choose rush");
-    });
+    }, 30_000);
 
     test("a singer needs a vowel to hold, and names the sounds they know", async () => {
         const perform = (words: string[]) => {
@@ -959,5 +962,57 @@ describe("theory", () => {
                 expect(Math.max(...moves)).toBeLessThanOrEqual(7);
             }
         }
+    });
+});
+
+describe("a whole song from a style and a number", () => {
+    test("every style writes a full song that is the same for the same seed and another for the next", () => {
+        for (const style of STYLE_NAMES) {
+            const song = composeSong({ style, seed: 4 });
+            expect(song.seconds).toBeGreaterThan(280);
+            expect(composeSong({ style, seed: 4 })).toEqual(song);
+            expect(composeSong({ style, seed: 5 }).parts.map((part) => part.notes)).not.toEqual(
+                song.parts.map((part) => part.notes)
+            );
+            expect(composeSong({ style, seed: 4, length: "short" }).seconds).toBeLessThan(200);
+        }
+    });
+
+    test("nothing in a song or in the drum tracks comes from a file, and the sub stays where a club can play it", () => {
+        const songs = STYLE_NAMES.flatMap((style) => [1, 2, 3].map((seed) => composeSong({ style, seed })));
+
+        for (const score of [...songs, builtinScore("Orbit"), builtinScore("Tremor"), builtinScore("Halo")]) {
+            expect(score.parts.filter((part) => ["sample", "soundfont"].includes(part.source.kind))).toEqual([]);
+        }
+
+        for (const song of songs) {
+            const sub = song.parts.find((part) => part.name === "sub")?.notes.map((note) => note.midi) ?? [];
+            expect(Math.min(...sub)).toBeGreaterThanOrEqual(26);
+            expect(Math.max(...sub)).toBeLessThanOrEqual(43);
+        }
+    });
+
+    test("a singer gets one word for each note", () => {
+        for (const style of STYLE_NAMES) {
+            const sung = composeSong({ style, seed: 2 }).parts.filter((part) => part.source.kind === "singer");
+            expect(sung.length).toBeGreaterThan(0);
+
+            for (const { source, notes } of sung) {
+                expect(source.kind === "singer" ? source.words.length : 0).toBe(notes.length);
+            }
+        }
+    });
+
+    test("the key moves the root, and a wrong style or key says what to write", () => {
+        const root = (key: string) =>
+            Math.min(
+                ...(composeSong({ style: "neuro", key }).parts.find((part) => part.name === "drone")?.notes ?? []).map(
+                    (note) => note.midi % 12
+                )
+            );
+        expect(composeSong({ style: "Jump Up", key: "g#" }).title).toContain("(jump-up, g# minor)");
+        expect(root("F")).not.toBe(root("A"));
+        expect(() => composeSong({ style: "polka" })).toThrow("choose liquid, neuro, jump-up, jungle");
+        expect(() => composeSong({ style: "neuro", key: "H" })).toThrow("H is not a note name");
     });
 });

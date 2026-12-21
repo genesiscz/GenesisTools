@@ -424,7 +424,7 @@ const setup: Record<PartName, PartSetup> = {
             { kind: "transient", attack: 3, sustain: -3 },
             { kind: "eq", bands: [{ type: "highshelf", frequency: 6000, gain: 6 }] },
         ],
-        trim: { lufs: -14.5 },
+        trim: { lufs: -17.5 },
         bus: "drums",
         lanes: [
             {
@@ -544,6 +544,6 @@ export function orbitScore(): Score {
             lowpass: 11000,
             level: -3,
         },
-        master: { lufs: -8, peak: -1, limiter: true, clip: 4 },
+        master: { lufs: -8, peak: -1, limiter: true, clip: 2.5 },
     });
 }
