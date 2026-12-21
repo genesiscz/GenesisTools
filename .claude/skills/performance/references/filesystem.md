@@ -1,7 +1,7 @@
 # Files: walking, reading, stat'ing
 
 Contents: 1. the cost model · 2. walking · 3. reading the start or end of a file · 4. stat · 5. APFS and FSEvents ·
-6. rejected ideas.
+5b. threads and `git status` · 6. rejected ideas.
 
 All numbers: this Mac, 2026-10-12, CPU ms, medians of 5 or more fresh processes, load 20 to 40.
 Benchmarks: `scripts/benchmarks/fs/walk-primitives.ts`, `scripts/benchmarks/fs/read-primitives.ts`.
@@ -76,7 +76,7 @@ readLastLines(path, { method: "ffi" });                  // libSystem open/lseek
 ## 5. APFS and FSEvents
 
 - Appending to a file does NOT change its folder's mtime. A folder mtime check finds new files, not grown ones.
-- Cache folder names only while the folder inode, mtime and ctime match, and relist folders changed less than 2 seconds ago to guard coarse clocks. A scan of 481 folders fell from 16 to 19 ms to 2.3 to 3.2 ms (b8bb24683e). Test add, remove, rename and in-place content changes.
+- Cache folder names only while the folder inode, mtime and ctime match, and relist folders changed less than 2 seconds ago to guard coarse clocks. A scan of 481 folders fell from 16 to 19 ms to 2.3 to 3.2 ms (84020755ac). Test add, remove, rename and in-place content changes.
 - `@parcel/watcher` `getEventsSince(dir, snapshot)` replays FSEvents history in about 1 ms of CPU. It is the cheap
   way to learn which files to re-stat; it is not a substitute for one full walk when the history is gone.
 - Bun 1.3.13: every `fs.watch` created after the first `FSWatcher.close()` in a process goes deaf. Use the
@@ -91,20 +91,16 @@ readLastLines(path, { method: "ffi" });                  // libSystem open/lseek
 - `git status` stats the index on up to 20 threads (`core.preloadIndex`, on above 1,000 entries). On this Mac at a
   load average of about 30 the threads contend in the kernel: 151 to 163 ms of CPU per status on a 9,278-file
   checkout, against 49 ms with `git -c core.preloadIndex=false status` (same output, wall 45 → 50 ms). The agent hooks
-  run their status that way (`src/agents/lib/hooks/git.ts`, `statusOf`): a Bash tool call went from about 420 to
-  220 ms of CPU. A `-c` flag applies to that one process and writes no config.
+  run their status that way (`hookStatusArgs` in `src/utils/git/hook-status.ts`): a Bash tool call went from about 420
+  to 220 ms of CPU. A `-c` flag applies to that one process and writes no config.
 - The general lesson: more threads can lower the wall time and raise the CPU. When CPU is the metric, measure the
   single-threaded form too. The same held for parsing in Workers (`json.md`) and for `Promise.all` over async reads
   (372 ms of CPU against 220 ms for synchronous reads of the same 2,441 tails, though 180 against 206 ms of wall).
-- **git's file system monitor beats both.** `core.fsmonitor=true` with `core.untrackedCache=true`, five real
-  repositories (3,065 to 12,213 tracked files), medians of 9: 22 to 279 ms of CPU per status with the default threads,
-  6 to 15 ms with the monitor, same output. Each worktree gets one daemon (about 8 MB, close to no CPU while idle: the
-  busiest, in an actively edited checkout, used 40 ms in 3 minutes). Managed by `tools git fsmonitor`
-  (`status`, `record`, `enable`, `disable`; `src/git/lib/fsmonitor.ts`), which records every watched worktree so
-  turning it off cleans all of them.
-  The cost (2026-10-13, git 2.55): a daemon can segfault while it shuts down, which happens whenever its worktree is
-  moved or deleted, so every throwaway worktree is a chance of a crash report and a macOS crash dialog. Stopping
-  the daemon first did not prevent it (1 of 3 crashed). See `src/git/README.md`, section `fsmonitor`.
+- **git's file system monitor is cheaper, and it is not used here.** `core.fsmonitor=true` with `core.untrackedCache=true`
+  on five real repositories: 22 to 279 ms of CPU per status without it, 6 to 15 ms with it, same output. But its daemon
+  can segfault while it shuts down, which happens whenever its worktree is moved or deleted, and stopping it first did
+  not prevent that (git 2.55). `tools git fsmonitor status` showed no enabled worktree on 2026-12-21, and the agent
+  hooks must not use it (`.claude/rules/hook-status-modes.md`).
 
 ## 6. Rejected after measuring
 

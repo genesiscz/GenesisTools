@@ -3,6 +3,8 @@
 ## The ledger: `.claude/docs/performance.md`
 
 A local, untracked file in the MAIN checkout (`<main>/.claude/docs/performance.md`), also from a linked worktree.
+Its first sections are for a merge that touches the hub, GenesisKit, the hooks or the transcript doors: a pre-merge
+checklist, the budgets, and "Measure again" with one command per area.
 Append a dated section per change (`### YYYY-MM-DD HH:MM — <topic>`, time from `date '+%Y-%m-%d %H:%M'`). Never
 rewrite an earlier entry; add a correction below it. Each win names:
 

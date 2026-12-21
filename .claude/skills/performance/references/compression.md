@@ -13,8 +13,8 @@ Measured 2026-10-13 on this Mac (Apple Silicon, load average 10 to 48 during the
 - **Async zstd runs on the thread pool.** Eight 8 MiB frames at level 9: 70 ms one after another, 10 to 15 ms with
   `Bun.zstdCompress` / `zlib.zstdCompress` in parallel. Independent frames are free parallelism.
 - **Levels on a 1 GB day log** (one thread, 96 MB sampled): level 1 x18.0 at 778 MB/s, level 3 x20.0 at 646 MB/s,
-  level 6 x21.5 at 257 MB/s, level 9 x22.2 at 251 MB/s, level 12 x22.4 at 153 MB/s. Level 3 is the text default:
-  10% larger than level 9 at 2.6 times the speed. Decompression speed barely depends on the level.
+  level 6 x21.5 at 257 MB/s, level 9 x22.2 at 251 MB/s, level 12 x22.4 at 153 MB/s. Decompression
+  speed barely depends on the level.
 - **`Uint8Array.from(typedArray)` iterates element by element.** In the frame writer it cost 2.0 s of CPU per
   116 MB; `new Uint8Array(typedArray)` (a memcpy) made it 0.18 s. Never use `.from` to copy a buffer.
 - **`FileSink.write` in a loop does not apply backpressure.** Feeding rg's stdin that way held 519 MB RSS for a
@@ -22,8 +22,9 @@ Measured 2026-10-13 on this Mac (Apple Silicon, load average 10 to 48 during the
   Frames decompressing ahead: 1 ahead 83 MB, 3 ahead 171 MB on a 1 GB file, no wall gain once rg is the consumer.
 - **The frame walker beats Bun's native zstd stream on 1.4.x**: 2.1 to 3.0 times faster for a whole read and 7 to 27
   times for a tail, with byte-identical output (2ff160f251). Measure again on a new Bun before you drop it.
-- **Binary and database presets use level 3**: 2.4 and 2.7 points less saving than before, at 2.7 and 2.6 times the
-  speed (2d1745ce68).
+- **The text, tree, binary and database presets use level 9** since 2026-11-01 (09aaebda77,
+  `src/utils/compress/presets.ts`): levels 19 and 22 cost 20 to 100 times the CPU for a few percent. The rule for
+  choosing a level is in `.claude/rules/compress.md`.
 - **APFS clones make `du` lie.** Three `cp -c` backup runs showed 2.76 GB in `du` and 1.08 GB unique
   (`tools du clonesize`); removing one run freed about 1 MB, because a newer run shared its blocks. Pack clone
   families together, and measure with `clonesize`, not `du`.
