@@ -74,6 +74,7 @@ import { type Finding, findingItems } from "./findings";
 import { appendLines, parseJsonLine } from "./ndjson-lines";
 import { projectRequired } from "./project";
 import {
+    AnswerWithoutLineError,
     answerQuestion,
     dictionaryQuestion,
     learnedEntry,
@@ -996,18 +997,32 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
             }
 
             const propagationSource = structuredClone(question);
-            const corrections = answerQuestion(record, question.id, {
-                answer: action.answer,
-                knownSpeaker: action.knownAnswer !== undefined,
-                transcript: context.prepared.transcript,
-                people: context.prepared.people,
-                ...(context.prepared.name ? { name: context.prepared.name } : {}),
-                segments: action.segments,
-                ...(action.splitAtWords ? { splitAtWords: action.splitAtWords } : {}),
-                ...(action.comment ? { comment: action.comment } : {}),
-                now,
-                except,
-            });
+            let corrections: Correction[];
+            try {
+                corrections = answerQuestion(record, question.id, {
+                    answer: action.answer,
+                    knownSpeaker: action.knownAnswer !== undefined,
+                    transcript: context.prepared.transcript,
+                    people: context.prepared.people,
+                    ...(context.prepared.name ? { name: context.prepared.name } : {}),
+                    segments: action.segments,
+                    ...(action.splitAtWords ? { splitAtWords: action.splitAtWords } : {}),
+                    ...(action.comment ? { comment: action.comment } : {}),
+                    now,
+                    except,
+                });
+            } catch (error) {
+                // A replacement has undone the earlier answer in this draft: only a throw keeps that answer.
+                if (!(error instanceof AnswerWithoutLineError) || action.replaces) {
+                    throw error;
+                }
+
+                return {
+                    history: { command: "listen", change: "" },
+                    skipped: [...skipped, { id: question.id, reason: error.message, needs: "listen" }],
+                    stamps: true,
+                };
+            }
             const review = question.about === "speaker" ? reviewEvidenceOf(question) : undefined;
             const correctedInput =
                 review?.inputChoices !== undefined && !review.inputChoices.includes(question.answer ?? action.answer);

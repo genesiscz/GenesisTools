@@ -255,6 +255,16 @@ test("a live subscriber receives one journal rejection after subscribing and sto
 
 const person = { kind: "listen" } as const;
 
+/** The fixture's journal with its meeting's transcript, as the service makes it. */
+function withTranscript(fx: Awaited<ReturnType<typeof voiceAnswerFixture>>): DecisionJournal {
+    return new DecisionJournal({
+        store: fx.store,
+        listenBelow: 0.6,
+        now: () => new Date(now),
+        split: { transcript: async () => (await fx.opened.meeting()).transcript },
+    });
+}
+
 function waitForVoiceJob<T>(promise: Promise<T>, event: string): Promise<T> {
     return withTimeout(promise, 2_500, new Error(`Timed out waiting for ${event}`));
 }
@@ -1076,7 +1086,10 @@ describe("speaker answers and their project voice prints", () => {
         const fx = await voiceAnswerFixture(undefined, [
             inJoinedSource("i4"),
             inJoinedSource("i5", { transcriptLine: 1 }),
+            speakerRange("i6", 0),
+            { ...inJoinedSource("i7"), decides: ["i6"] },
         ]);
+        const journal = withTranscript(fx);
         const { MeetingVoiceJobs } = await import("./service/voice-jobs");
         const jobs = new MeetingVoiceJobs({ store: fx.store, notify: () => {} });
         try {
@@ -1091,12 +1104,15 @@ describe("speaker answers and their project voice prints", () => {
                 endSec: 5,
             }));
             const answer = (id: string) =>
-                fx.journal.apply({
+                journal.apply({
                     meeting,
                     actor: person,
                     action: { kind: "answer", question: id, answer: "Bob Example", lookAlikes: "leave" },
                 });
-            const vague = await answer("i4");
+            expect((await answer("i4")).skipped).toMatchObject([
+                { id: "i4", reason: expect.stringContaining("2 lines start at 00:00"), needs: "listen" },
+            ]);
+            const vague = await answer("i7");
             expect(await jobs.discover(fx.store.read(meeting)!, "answer-samples", vague.entry!.token)).toMatchObject([
                 { added: 0, skipped: { "two lines start at the decision's second": 1 } },
             ]);
@@ -1117,7 +1133,7 @@ describe("speaker answers and their project voice prints", () => {
                 toSec: 5,
                 source: { rootMeeting: meeting, lineKey: address },
             });
-            const reopened = new DecisionJournal({ store: new MeetingStore(fx.store.storage) });
+            const reopened = withTranscript(fx);
             expect(reopened.read(meeting, { item: "i5" })).toMatchObject([
                 { token, voices: [{ id: sample!.id, token, item: "i5", source: { lineKey: address } }] },
             ]);
@@ -2019,11 +2035,12 @@ describe("speaker answers and their project voice prints", () => {
                 record.seats = undefined;
             });
             fx.opened.record.seats = undefined;
+            const answers = withTranscript(fx);
             for (const [question, answer] of [
                 ["i2", "Alice Example"],
                 ["i4", "Bob Example"],
             ] as const) {
-                await fx.journal.apply({
+                await answers.apply({
                     meeting,
                     actor: person,
                     action: { kind: "answer", question, answer, lookAlikes: "leave" },
@@ -6450,5 +6467,103 @@ describe("w_ze1rnjjm: a question whose lines got a confirmed name since it was a
         expect(run(false, { reviewOnly: true })).toEqual([["i2"]]);
         expect(run(true, { reviewOnly: true })).toEqual([]);
         expect(run(true, doubt)).toEqual([["i2"]]);
+    });
+});
+
+describe("w_3cqkmbbf: an answer to a speaker question without a line names what the person heard", () => {
+    const lines: TranscriptEntry[] = [
+        { speaker: "Voice", startSec: 0, text: "A long opening line." },
+        { speaker: "Voice", startSec: 20, text: "First." },
+        { speaker: "Other", startSec: 24, text: "Second." },
+        { speaker: "Voice", startSec: 30, text: "After the stretch." },
+    ];
+    const setup = async (extra: Record<string, unknown>, transcript: TranscriptEntry[] = lines) => {
+        const fx = await fixture([
+            question("i1", { about: "speaker", heard: undefined, choices: ["Alice Example", "Bob Example"], ...extra }),
+        ]);
+        const journal = new DecisionJournal({
+            store: fx.store,
+            now: () => new Date(now),
+            split: {
+                transcript: async () => transcript,
+            },
+        });
+        const answer = (text = "Bob Example") =>
+            journal.apply({
+                meeting: fx.meeting.id,
+                actor: { kind: "cli" },
+                action: { kind: "answer", question: "i1", answer: text },
+            });
+        const named = () =>
+            fx.store
+                .read(fx.meeting.id)!
+                .items.flatMap((item) =>
+                    item.kind === "speaker-range" ? [[item.label, item.fromSec, item.speaker, item.status]] : []
+                );
+        return { ...fx, journal, answer, named };
+    };
+
+    test("the lines that start in its stretch get the name, and Undo removes them", async () => {
+        const fx = await setup({ fromSec: 20, toSec: 30 });
+        const { entry } = await fx.answer();
+        // The line at 30 s begins where the stretch ends, so nobody heard it.
+        expect(fx.named()).toEqual([
+            ["Voice", 20, "Bob Example", "confirmed"],
+            ["Other", 24, "Bob Example", "confirmed"],
+        ]);
+        await fx.journal.revert({ meeting: fx.meeting.id, token: entry!.token, actor: { kind: "cli" } });
+        expect(fx.named()).toEqual([]);
+        expect(fx.item("i1")).toMatchObject({ status: "suggested", decides: [] });
+    });
+
+    test("a stretch inside a line names the running line, and one that begins just after a line starts keeps it", async () => {
+        const inside = await setup({ fromSec: 8, toSec: 12 });
+        await inside.answer();
+        expect(inside.named()).toEqual([["Voice", 0, "Bob Example", "confirmed"]]);
+        const near = await setup({ fromSec: 20.4, toSec: 26 });
+        await near.answer();
+        expect(near.named().map(([, fromSec]) => fromSec)).toEqual([20, 24]);
+    });
+
+    test("spot-check and long-stretch questions still name only the line running at their start", async () => {
+        for (const group of ["spot-check", "long-stretch"]) {
+            const fx = await setup({ group, fromSec: 20, toSec: 30 });
+            await fx.answer();
+            expect(fx.named()).toEqual([["Voice", 20, "Bob Example", "confirmed"]]);
+        }
+    });
+
+    test("without a transcript, a line there, or one line at that moment the answer is refused and the question stays open", async () => {
+        const cases = [
+            { fx: await setup({ fromSec: 90, toSec: 95 }), says: "no transcript line is spoken from 01:30 to 01:35" },
+            { fx: await setup({ fromSec: 20, toSec: 30 }, []), says: "no transcript line is spoken" },
+            {
+                fx: await setup({ fromSec: 20, toSec: 20 }, [...lines, { ...lines[1]!, speaker: "Other" }]),
+                says: "2 lines start at 00:20",
+            },
+        ];
+
+        for (const { fx, says } of cases) {
+            const { entry, skipped } = await fx.answer();
+            expect(entry).toBeUndefined();
+            expect(skipped).toEqual([{ id: "i1", reason: expect.stringContaining(says), needs: "listen" }]);
+            expect(fx.item("i1")).toMatchObject({ status: "suggested", decides: [] });
+            expect(fx.named()).toEqual([]);
+        }
+
+        const plain = await fixture([question("i1", { about: "speaker", heard: undefined })]);
+        const { skipped } = await plain.journal.apply({
+            meeting: plain.meeting.id,
+            actor: { kind: "cli" },
+            action: { kind: "answer", question: "i1", answer: "ADA" },
+        });
+        expect(skipped[0]?.reason).toContain("no readable transcript");
+    });
+
+    test("none of these names nobody, so it needs no line", async () => {
+        const fx = await setup({ fromSec: 90, toSec: 95 });
+        await fx.answer("none of these");
+        expect(fx.item("i1")).toMatchObject({ status: "confirmed" });
+        expect(fx.named()).toEqual([]);
     });
 });

@@ -806,7 +806,9 @@ the person: the terminal (clack and audio, in `commands/listen.ts`) or `GivenAns
 
 A question is `Q<n>` to people: the n-th question of the record, as listen's header and the polished file number it.
 `items` shows the number in its `Q` column, and `confirm`, `reject` and `listen --item` take `Q12`. `items add` warns
-about a question whose text repeats another open question, one that decides no item, and one with no priority. It also
+about a question whose text repeats another open question, one that decides no item, and one with no priority. The answer
+to a speaker question that decides no item names the lines that start in its range, or the line running at its start when
+none does. When no line is there, the answer is refused and the question stays open. It also
 warns about a term fix (`at` and `proposed`) whose screen spells it otherwise: of the frames within 60 s, an OCR line
 that sounds like the heard words or the fix (85 of 100 or more) while no line near it shows the fix, give or take case,
 accents, separators, a longer word around it and a Czech ending (`i3: the screen at 01:10 shows "ContentRows" (…), not

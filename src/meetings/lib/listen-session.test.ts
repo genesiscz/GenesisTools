@@ -1116,7 +1116,12 @@ describe("listen session", () => {
 
     test("a direct speaker answer follows the same words in the copy, but a different line or a conflicting local answer asks", async () => {
         const fx = await fixture([question("i1", { fromSec: 10, toSec: 10 })]);
-        const journal = new DecisionJournal({ store: fx.store, now: () => new Date(now), ledger: () => {} });
+        const journal = new DecisionJournal({
+            store: fx.store,
+            now: () => new Date(now),
+            ledger: () => {},
+            split: { transcript: async () => transcript },
+        });
         await journal.apply({
             meeting: fx.meeting.id,
             actor: { kind: "listen" },
@@ -1217,7 +1222,8 @@ describe("listen session", () => {
     test("a comment that leaves its question open moves the round on to the next question", async () => {
         const fx = await fixture([question("i1"), question("i2", { fromSec: 30, toSec: 40 })]);
         const adapter = new ScriptedAdapter([{ answer: "", comment: "Check the slides" }, { answer: "Bob Example" }]);
-        expect(await fx.session(adapter).run()).toBe("done");
+        const lines = [...transcript, { speaker: "B", startSec: 30, text: "třetí" }];
+        expect(await fx.session(adapter, { transcript: async () => lines }).run()).toBe("done");
         const asked = adapter.asked.map((one) => one.question.id);
         expect(asked).toHaveLength(2);
         expect(new Set(asked).size).toBe(2);
@@ -1225,6 +1231,22 @@ describe("listen session", () => {
         expect(fx.item(asked[1]!)).toMatchObject({ status: "confirmed", answer: "Bob Example" });
         expect(adapter.notes.at(-1)).toMatchObject({ kind: "ended", decided: 1, skipped: 0, open: 1 });
         expect(readAnswerEvents(fx.logPath).at(-1)).toMatchObject({ event: "round-end", asked: 2, open: 1 });
+    });
+
+    test("a refused answer is said, stays open and is not asked again in the round", async () => {
+        const fx = await fixture([question("i1", { fromSec: 90, toSec: 95, priority: 2 }), question("i2")]);
+        const adapter = new ScriptedAdapter([{ answer: "Alice Example" }, { answer: "Bob Example" }]);
+        expect(await fx.session(adapter).run()).toBe("done");
+        expect(adapter.asked.map((one) => one.question.id)).toEqual(["i1", "i2"]);
+        expect(adapter.notes).toContainEqual(
+            expect.objectContaining({
+                kind: "refused",
+                label: "Q1",
+                reason: expect.stringContaining("no transcript line"),
+            })
+        );
+        expect(fx.item("i1")).toMatchObject({ status: "suggested" });
+        expect(fx.item("i2")).toMatchObject({ status: "confirmed", answer: "Bob Example" });
     });
 
     test("ledger failure does not replace the adapter error", async () => {
@@ -1524,7 +1546,8 @@ describe("listen session", () => {
             return "back";
         };
         const adapter = new ScriptedAdapter([{ answer: "ADO" }, conflict, { answer: "Alice Example" }, "stop"]);
-        expect(await fx.session(adapter, { budget: 2 }).run()).toBe("budget");
+        const lines = [...transcript, { speaker: "A", startSec: 60, text: "třetí" }];
+        expect(await fx.session(adapter, { budget: 2, transcript: async () => lines }).run()).toBe("budget");
         expect(adapter.asked.map((asked) => asked.question.id)).toEqual(["i2", "i3", "i3"]);
         expect(adapter.asked.at(-1)?.position).toBe(2);
         expect(fx.item("i4")?.status).toBe("suggested");
@@ -1533,7 +1556,7 @@ describe("listen session", () => {
     test("a refused split Undo keeps the remaining part's numbering", async () => {
         const fx = await fixture([question("i1")]);
         const conflict = async (): Promise<ListenOutcome> => {
-            await new DecisionJournal({ store: fx.store }).apply({
+            await new DecisionJournal({ store: fx.store, split: { transcript: async () => transcript } }).apply({
                 meeting: fx.meeting.id,
                 action: { kind: "answer", question: "i2", answer: "Alice Example" },
                 actor: { kind: "cli" },
@@ -1853,8 +1876,8 @@ test("ad-hoc questions persist, selected rounds answer and undo through the norm
     const fx = await fixture([term("i1", 10), question("i2")]);
     const journal = new DecisionJournal({ store: fx.store, listenBelow: 0.6, ledger: () => {} });
     const findings = listenQuestionFindings([
-        { from: "0:10", to: "0:20", kind: "question", question: "Who owns the export?", choices: ["Alice", "Bob"] },
-        { from: 20, to: 25, kind: "question", question: "Who sends it?", choices: ["Alice", "Bob"] },
+        { from: "0:10", to: "0:20", kind: "question", question: "Who offers the export?", choices: ["Alice", "Bob"] },
+        { from: 20, to: 25, kind: "question", question: "Who agrees?", choices: ["Alice", "Bob"] },
     ]);
     const added = await journal.apply({
         meeting: fx.meeting.id,
@@ -1885,9 +1908,15 @@ test("ad-hoc questions persist, selected rounds answer and undo through the norm
     const reopened = new MeetingStore(fx.store.storage).read(fx.meeting.id)!;
     expect(reopened.items.find((item) => item.id === "i1")?.status).toBe("suggested");
     expect(reopened.items.find((item) => item.id === "i2")?.status).toBe("suggested");
-    expect(reopened.items.find((item) => item.id === selected[0])).toMatchObject({ answer: "Bob", decides: [] });
-    expect(reopened.items).toHaveLength(4);
-    expect(reopened.items.some((item) => item.kind === "speaker-range")).toBe(false);
+    // w_3cqkmbbf: each answer names the lines of its stretch, and Undo took the first answer's lines away.
+    expect(reopened.items.find((item) => item.id === selected[0])).toMatchObject({ answer: "Bob" });
+    expect(
+        reopened.items.flatMap((item) => (item.kind === "speaker-range" ? [[item.fromSec, item.speaker]] : []))
+    ).toEqual([
+        [10, "Bob"],
+        [12, "Bob"],
+        [20, "Alice"],
+    ]);
     expect(fx.events()).toContain("answered");
     expect(fx.events()).toContain("reopened");
     expect(() =>

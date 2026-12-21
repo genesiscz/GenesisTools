@@ -769,6 +769,11 @@ class TerminalAdapter implements ListenAdapter {
             return;
         }
 
+        if (note.kind === "refused") {
+            ui.warn(`${note.label}: the answer was not saved, and the question stays open: ${note.reason}.`);
+            return;
+        }
+
         if (note.kind === "undone") {
             ui.dim(`  back to ${note.label}: its answer is undone`);
             return;

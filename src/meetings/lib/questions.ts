@@ -1210,7 +1210,11 @@ export function questionWarnings(record: MeetingRecord, added: MeetingItem[]): s
         }
 
         if (question.decides.length === 0) {
-            warnings.push(`${label} decides no item: its answer changes nothing in the transcript (--decides <ids>).`);
+            warnings.push(
+                question.about === "speaker"
+                    ? `${label} decides no item: its answer names every line that starts from ${formatClock(question.fromSec)} to ${formatClock(question.toSec)} (--decides <ids> names other lines; --about text asks about something else than who speaks).`
+                    : `${label} decides no item: its answer changes nothing in the transcript (--decides <ids>).`
+            );
         }
 
         if (question.priority === undefined) {

@@ -3424,7 +3424,7 @@ describe("questions (R2.3)", () => {
 });
 
 describe("several voices", () => {
-    test("answering sub-line voices preserves the unresolved range in the rendered transcript", () => {
+    test("the voices of one line keep it unresolved until they are answered, then meet on the line", async () => {
         const draft = meetingRecordSchema.parse({
             ...record,
             items: [
@@ -3462,20 +3462,46 @@ describe("several voices", () => {
             micShare: (from) => (from < 8 ? 0 : 1),
         });
         expect(parts).toHaveLength(2);
-        for (const part of parts) {
-            answerQuestion(draft, part.id, { answer: "Voice A", now: meeting.start });
-        }
         expect(draft.items[0]?.status).toBe("suggested");
-        const corrections = correctionsOf(draft, meetingsConfigSchema.parse({}), {
-            withSuggested: true,
-            format: "txt",
-        });
+        const corrected = () =>
+            correctionsOf(draft, meetingsConfigSchema.parse({}), { withSuggested: true, format: "txt" });
+        const corrections = corrected();
         expect(corrections.unclear?.passages).toContainEqual(
             expect.objectContaining({ speaker: "Speaker 1", fromSec: 0 })
         );
         const rendered = applyCorrections(transcript, corrections);
         expect(rendered.unclear).toBe(1);
         expect(rendered.entries[0]?.speaker).toContain("Speaker 1");
+
+        // w_3cqkmbbf: each part names its own words of the line, never the other part's.
+        const answer = (index: number, name: string) =>
+            answerQuestion(draft, parts[index]!.id, { answer: name, transcript, now: meeting.start });
+        const named = () => draft.items.filter((item) => item.kind === "speaker-range" && item.status === "confirmed");
+        answer(0, "Voice A");
+        expect(named()).toMatchObject([{ speaker: "Voice A", fromSec: 0, toSec: 0 }]);
+        answer(1, "Voice B");
+        expect(named()).toMatchObject([
+            {
+                speaker: "Voice A + Voice B",
+                voices: ["Voice A", "Voice B"],
+                segments: [
+                    { fromWord: 0, speaker: "Voice A" },
+                    { fromWord: 5, speaker: "Voice B" },
+                ],
+            },
+        ]);
+        const { correctTranscript } = await import("./lib/transcript-corrections");
+        const both = correctTranscript({
+            record: draft,
+            transcript,
+            config: meetingsConfigSchema.parse({}),
+            format: "txt",
+        });
+        expect(both.entries.map((entry) => [entry.speaker, entry.text])).toEqual([
+            ["Voice A", "one two three four five"],
+            ["Voice B", "six seven eight nine ten"],
+        ]);
+        expect(() => answer(1, "Voice A, then Voice B")).toThrow("answer it with one person");
     });
 
     const now = "2026-11-02T15:00:00.000Z";
