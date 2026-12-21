@@ -18,6 +18,7 @@ import { z } from "zod";
 import type { MutedCallLines } from "./call-mutes";
 import { microphoneVoiceOf, voiceId } from "./engine/evidence/SharedMicrophone";
 import { actionMentions } from "./engine/review/ActionMentions";
+import type { VoiceNames } from "./engine/words/VoiceNames";
 import { needsCommitmentReview } from "./polish/commitments";
 import type { LineSpeakers } from "./speaker-evidence";
 import { needsSpeakerReview, speakerScoresOf } from "./speaker-scores";
@@ -77,6 +78,8 @@ export interface QuestionContext {
     transcript: TranscriptEntry[];
     /** The summary's action items and decisions. */
     points: SummaryPoint[];
+    /** The voices both witnesses named: a whole voice asks at most one question, and its lines ask none. */
+    voiceNames?: VoiceNames;
 }
 
 const linesCache = new WeakMap<readonly TranscriptEntry[], TranscriptLines>();
@@ -380,7 +383,8 @@ export function groupSpeakerQuestions(
         if (
             (typeof stretch !== "number" && ev?.reviewOnly !== true) ||
             ev?.voiceTurns !== undefined ||
-            ev?.mainVoice !== undefined
+            ev?.mainVoice !== undefined ||
+            ev?.witnesses !== undefined
         ) {
             continue;
         }
@@ -496,6 +500,7 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             question.about !== "speaker" ||
             question.status !== "suggested" ||
             question.decision ||
+            question.evidence?.witnesses !== undefined ||
             question.rules.includes(MeetingRule.Agent) ||
             question.rules.includes(MeetingRule.User)
         ) {
@@ -1179,6 +1184,15 @@ function exactClock(seconds: number): string {
 }
 
 /** The one place that composes what a person sees of a question; the terminal and `items` only paint it. */
+/** The items a view lists. A question about a whole voice decides hundreds of lines and plays one: it lists that one. */
+function reviewedItems(record: MeetingRecord, question: QuestionItem): MeetingItem[] {
+    const items = itemsNamed(record, question.decides);
+    const { clip } = question;
+    return question.evidence?.witnesses !== undefined && clip
+        ? items.filter((item) => item.kind === "speaker-range" && item.fromSec === clip.fromSec)
+        : items;
+}
+
 export function questionView(
     record: MeetingRecord,
     question: QuestionItem,
@@ -1232,7 +1246,7 @@ export function questionView(
             ? {
                   review: {
                       ...review,
-                      targets: itemsNamed(record, question.decides).flatMap((item) => {
+                      targets: reviewedItems(record, question).flatMap((item) => {
                           const range = reviewTargetBounds(item, question);
                           return range
                               ? [

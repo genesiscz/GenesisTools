@@ -34,6 +34,7 @@ import { guardedSpeakerReview } from "./engine/evidence/attribution";
 import { microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
 import { relatedReadings } from "./engine/review/RecurringReview";
 import { repeatedLabelScores } from "./engine/review/RepeatedLabelReview";
+import { voiceFindingOf } from "./engine/words/finding";
 import { openQuestions } from "./questions";
 import { needsSpeakerReview } from "./speaker-scores";
 import { diagnoseTermAddress } from "./term-address";
@@ -115,13 +116,16 @@ function unclearPassages(
         if (!held && (!opts.applied || (item.speaker && !unaskedLow(item)))) {
             return [];
         }
-        const guess =
+        const shownAs = item.speaker ? undefined : voiceFindingOf(item.evidence)?.shownAs;
+        const guess: UnclearPassage["guess"] =
             opts.guesses && item.speaker
                 ? {
                       name: opts.name(item.speaker),
                       confidence: item.confidence,
                   }
-                : undefined;
+                : opts.guesses && shownAs
+                  ? { name: shownAs }
+                  : undefined;
         return [
             ...(readings.get(item.id) ?? []).map((passage) => ({ ...passage, speaker: item.label })),
             {
@@ -174,6 +178,9 @@ function unclearPassages(
                               ...rangeAddress(item),
                               readings: people(question.choices),
                               asked: true,
+                              ...(opts.guesses && !item.speaker && voiceFindingOf(item.evidence)?.shownAs
+                                  ? { guess: { name: voiceFindingOf(item.evidence)!.shownAs! } }
+                                  : {}),
                               ...(opts.guesses && item.speaker
                                   ? {
                                         guess: {

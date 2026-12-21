@@ -36,6 +36,9 @@ import type { Hearing } from "./engine/input/RecordingObservations";
 import { actionMentions } from "./engine/review/ActionMentions";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
+import { ownedByVoice, refreshVoiceQuestions, wholeVoiceQuestions } from "./engine/review/WholeVoiceQuestions";
+import { namedPastSeats } from "./engine/words/finding";
+import type { VoiceNames } from "./engine/words/VoiceNames";
 import { indicatorLabels } from "./indicator-facts";
 import { addQualityQuestions, longStretches, qualityLines, uncertainSharedCallRanges } from "./listen-quality";
 import { type LocalSpeech, localSpeechLines } from "./local-speech";
@@ -332,6 +335,8 @@ export interface SuggestInputs {
     microphoneGroups?: readonly MicrophoneGroup[];
     /** Optional candidates only. Never feed an alternate channel to a learning or occupancy rule. */
     channelAlternatives?: ReadonlyMap<number, Hearing>;
+    /** Each voice of the recording named by its sound and by the words. One question decides a whole voice. */
+    voiceNames?: VoiceNames;
     speakerCues?: readonly import("./engine/context/ScreenActivity").ScreenSpeakerCue[];
     /** The microphone channel's share of the audio energy over a time range (R2.1), when the audio is at hand. */
     energyMicShare?: (fromSec: number, toSec: number) => number | undefined;
@@ -772,7 +777,12 @@ function buildSuggestions(
                 agreement: assignment.agreement,
                 labels: options.labels.filter((label) => {
                     const choices = speakers.eligibility.get(label.index)?.choices;
-                    return !choices || !label.person || choices.some((name) => sameName(name, label.person!));
+                    return (
+                        !choices ||
+                        !label.person ||
+                        namedPastSeats(label.witnesses) ||
+                        choices.some((name) => sameName(name, label.person!))
+                    );
                 }),
                 found,
                 record,
@@ -821,6 +831,7 @@ function buildSuggestions(
         stretchTargets,
         materialReview: policy.material,
         actionMentions: policy.material ? actionMentions(options.meeting.transcript, options.points ?? []) : undefined,
+        voiceNames: options.voiceNames,
         ...(policy.material && attribution.heard?.size
             ? { recording: { record, heard: attribution.heard, speakerCues: options.speakerCues } }
             : {}),
@@ -842,6 +853,7 @@ function buildSuggestions(
     };
     if (options.rules.some((rule) => rule !== "terms")) {
         refreshSpeakerQuestions(record.items, context);
+        refreshVoiceQuestions(record.items, context);
     }
     // A previous presentation hint must not survive a missing recording or a different review policy.
     if (options.rules.includes("evidence")) {
@@ -869,6 +881,7 @@ function buildSuggestions(
         .filter(
             (item) =>
                 !askedItems.has(item.id) &&
+                !ownedByVoice(item, context) &&
                 item.evidence?.reviewOnly !== true &&
                 item.evidence?.strangerStretch === undefined &&
                 item.evidence?.exclusionStretch === undefined
@@ -919,7 +932,9 @@ function buildSuggestions(
     // One budget for speakers and terms together, for the meeting and not per run: a question still open counts, so a
     // second suggest asks nothing new until some are answered (MC4: a second run added 11, 23 open of a cap of 12).
     const open = openQuestions(record).filter((question) => (question.group ?? "rules") === "rules").length;
-    const budget = Math.max(0, (options.questionBudget ?? Number.POSITIVE_INFINITY) - open);
+    // A question about a whole voice decides the most lines, so it takes its place in the budget first.
+    const wholeVoices = wholeVoiceQuestions(taken, context).filter((question) => proposals.ask(question));
+    const budget = Math.max(0, (options.questionBudget ?? Number.POSITIVE_INFINITY) - open - wholeVoices.length);
     const review = policy.schedule({
         voiceQuestions,
         candidates,

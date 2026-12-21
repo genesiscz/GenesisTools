@@ -6,6 +6,7 @@ import type { LineSpeakers } from "../../speaker-evidence";
 import type { LineLabel } from "../../speaker-labels/types";
 import { speakerScoresOf } from "../../speaker-scores";
 import type { Hearing } from "../input/RecordingObservations";
+import { namedPastSeats, voiceFindingOf } from "../words/finding";
 import { type AttributionMode, guardSpeakerAttribution } from "./attribution";
 import type { RecordingSupport } from "./RecordingSupport";
 import { microphoneVoiceOf, voiceId } from "./SharedMicrophone";
@@ -125,8 +126,9 @@ export function eligibleRanges(item: NewItem, context: AttributionContext, polic
             return [];
         }
 
+        const pastSeats = namedPastSeats(voiceFindingOf(item.evidence));
         const allows = (name: string) =>
-            !speakers.isRoomDevice(name) && eligible.choices.some((other) => sameName(name, other));
+            !speakers.isRoomDevice(name) && (pastSeats || eligible.choices.some((other) => sameName(name, other)));
         const candidates = item.candidates?.filter(allows);
         const scores = speakerScoresOf(item);
         const evidence = {

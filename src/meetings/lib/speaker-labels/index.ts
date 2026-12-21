@@ -9,6 +9,7 @@ import { profiler } from "@genesiscz/utils/profile";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { AttributionMode } from "../engine/evidence/attribution";
+import type { GroupName } from "../engine/identity/GroupNaming";
 import type { LearningSupport } from "../engine/learning/profile-view";
 import type { OpenedMeeting } from "../opened-meeting";
 import { seatSupportsName } from "../speaker-eligibility";
@@ -421,6 +422,8 @@ export async function preparePreviewLabels(options: {
     groups?: VoiceGroups;
     /** Group naming: the second library tier, whose prints may support a guess only. */
     guessLibrary?: () => VoiceLibrarySnapshot;
+    /** Group naming: receives the sound's name of every voice group. */
+    onGroupNames?: (names: readonly GroupName[]) => void;
 }) {
     const { opened, settings, presence, signal, measuredEnergy } = options;
     type VoiceSettings = typeof settings.voice;
@@ -479,6 +482,7 @@ export async function preparePreviewLabels(options: {
             voiceLibrary,
             groups: options.groups,
             guessLibrary: options.guessLibrary?.(),
+            onGroupNames: options.onGroupNames,
         }).propose(inputs);
         return mergeLineLabels(
             new Map([

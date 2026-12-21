@@ -113,6 +113,8 @@ interface NamingInputs {
     neverShownSpeaking?: readonly string[];
     /** `group` naming: the lines heard as several voices, cut at their turns when every turn's group has a name. */
     turnLines?: readonly TurnLine[];
+    /** Group naming: receives the sound's name of every voice group, before any line or label uses it. */
+    onGroupNames?: (names: readonly GroupName[]) => void;
 }
 
 interface WindowPrint {
@@ -518,6 +520,11 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
             }
             return { ...wide, outcome: "guess", basis: wide.basis ?? "any-seat" };
         });
+        options.onGroupNames?.(
+            names.map((name) =>
+                name.basis === "elimination" && !options.exclusion ? { ...name, outcome: "unknown" } : name
+            )
+        );
         const byGroup = new Map(names.map((name) => [name.group, name]));
         for (const name of names) {
             // A name by elimination is a guess only where its exclusion setting allows one; a turn takes no such name.

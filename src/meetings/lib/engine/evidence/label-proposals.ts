@@ -50,6 +50,41 @@ function labelFinding(label: LineLabel, voiceMargin: number): Record<string, num
         : undefined;
 }
 
+/** The range of a line whose voice nobody could name. It offers the people other findings hold for the line. */
+function unnamedVoice(
+    label: LineLabel,
+    entry: { speaker: string },
+    at: number,
+    endSec: number | undefined,
+    found: readonly NewItem[]
+): NewItem {
+    const candidates = [
+        ...new Set(found.flatMap((item) => (item.kind === "speaker-range" ? (item.candidates ?? []) : []))),
+    ];
+    return {
+        kind: "speaker-range",
+        status: "suggested",
+        label: entry.speaker,
+        fromSec: at,
+        toSec: at,
+        ...(candidates.length > 0 ? { candidates } : {}),
+        rules: [speakerLabelRule(label.labeler)],
+        evidence: {
+            labeler: label.labeler,
+            reason: label.reason,
+            seat: label.seat,
+            transcriptLine: label.index,
+            endSec,
+            band: label.band,
+            voiceGroup: label.voiceGroup,
+            ...(label.mainVoice === undefined ? {} : { mainVoice: label.mainVoice }),
+            witnesses: label.witnesses,
+            reviewOnly: true,
+            listen: true,
+        },
+    };
+}
+
 /** When a stored item was suggested; a finding of this run has no time yet and sorts first. */
 function madeAt(item: NewItem): string {
     return "suggestedAt" in item && typeof item.suggestedAt === "string" ? item.suggestedAt : "";
@@ -180,6 +215,17 @@ export function labeledItems(options: {
             continue;
         }
 
+        // Nobody names the voice: its lines show a number, so the reader can follow who speaks. Any other finding for
+        // the line, and a source label that names somebody, says more.
+        if (label.witnesses?.shownAs !== undefined && !label.person) {
+            const found = (foundByLabel.get(entry.speaker) ?? []).filter((one) => covers(one, entry.speaker, at));
+            if (!sourceNames(entry.speaker, at) && !found.some((one) => one.kind === "speaker-range" && one.speaker)) {
+                proposed.set(label.index, unnamedVoice(label, entry, at, spans.end(label.index), found));
+            }
+
+            continue;
+        }
+
         if (!label.person) {
             continue;
         }
@@ -260,6 +306,7 @@ export function labeledItems(options: {
                 ...(label.voiceGroup === undefined ? {} : { voiceGroup: label.voiceGroup }),
                 ...(label.mainVoice === undefined ? {} : { mainVoice: label.mainVoice }),
                 ...(label.groupBasis ? { groupBasis: label.groupBasis } : {}),
+                ...(label.witnesses ? { witnesses: label.witnesses } : {}),
                 ...(label.voiceSupport ? { voiceSupport: label.voiceSupport } : {}),
                 ...(label.learning && label.labeler === "voice" ? { learning: label.learning } : {}),
                 ...(seatAgreement ? { agreeing: seatAgreement } : {}),

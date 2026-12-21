@@ -40,6 +40,7 @@ import { backgroundPrefix } from "@genesiscz/utils/process/priority";
 import { profiler } from "@genesiscz/utils/profile";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { embedVoiceWindows, VoiceWindowEncoder, WindowEmbedding } from "../engine/embedding/encode";
+import type { GroupName } from "../engine/identity/GroupNaming";
 import type { LearningSupport } from "../engine/learning/profile-view";
 import type { VoiceSampler, VoiceSamplingInput, VoiceWindowSelection } from "../engine/sampling/VoiceSampler";
 import { type PieceClockMap, transcriptToSamples } from "../engine/signal/clock";
@@ -538,6 +539,8 @@ export function voiceLabeler(options: {
     groups?: VoiceGroups;
     /** Group naming: the second library tier. Its prints may support a guess, never a name by itself. */
     guessLibrary?: VoiceLibrarySnapshot;
+    /** Group naming: receives the sound's name of every voice group. */
+    onGroupNames?: (names: readonly GroupName[]) => void;
 }): SpeakerLabeler {
     return {
         id: "voice",
@@ -663,6 +666,7 @@ export function voiceLabeler(options: {
                           naming: "group" as const,
                           groups: options.groups?.voices,
                           turnLines,
+                          onGroupNames: options.onGroupNames,
                           ...(guess ? { guess: { store: guess.store, sources: guess.sources } } : {}),
                       }
                     : {}),

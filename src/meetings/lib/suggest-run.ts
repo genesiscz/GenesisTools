@@ -30,6 +30,7 @@ import { previewShare } from "./energy";
 import { loadMeetingContext, type MeetingContextResult } from "./engine/context/observations";
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
 import { microphoneGroups, microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
+import type { GroupName } from "./engine/identity/GroupNaming";
 import { RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
 import { voiceGuessSource } from "./engine/learning/guess-sources";
@@ -38,9 +39,12 @@ import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
 import type { ModeName } from "./engine/modes";
 import type { MeetingsMode } from "./engine/modes/catalog";
 import { describeMode, type ResolvedMode, resolveMode } from "./engine/modes/resolve";
+import { nameMeetingVoices } from "./engine/words/MeetingVoices";
+import { voiceLabels } from "./engine/words/VoiceNames";
 import type { EngineStep } from "./engine-jobs/job";
 import { indicatorGapLine, indicatorGapSummary, indicatorGaps } from "./indicator-facts";
 import { localSpeechDuring } from "./local-speech";
+import { resolveWords } from "./models/settings";
 import { OpenedMeeting } from "./opened-meeting";
 import { type MeetingReviewDoor, requestMeetingQuestionReview } from "./person-door";
 import { roomDeviceOffers } from "./room-devices";
@@ -624,6 +628,7 @@ async function readSuggestInputs(
             options.engine.labelNaming === "group"
                 ? { groups: recording.voiceGroups(), guessLibrary: read?.guess?.voiceLibrary }
                 : {};
+        const sound: GroupName[] = [];
         const settings = profiles
             ? {
                   ...config.global.speakerLabels,
@@ -642,8 +647,29 @@ async function readSuggestInputs(
             assignmentMode: options.engine.assignment.labelMode,
             readVoiceLines: await recording.labelReader(),
             ...grouped,
+            onGroupNames: (names) => sound.push(...names),
         });
         inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
+        const words = resolveWords({ config, ...(record.project ? { project: record.project } : {}) }).witness.value;
+        if (grouped.groups && enabled && words !== "off") {
+            const named = await prof.measureAsync("speakers.words-witness", () =>
+                nameMeetingVoices({
+                    // A preview changes nothing and spends nothing, so it never asks a model.
+                    witness: preview ? "rules" : words,
+                    opened,
+                    meeting,
+                    config,
+                    groups: grouped.groups,
+                    sound,
+                    calls: inputs.localSpeech ?? [],
+                    selfName: evidence?.selfName,
+                    signal: options.signal,
+                })
+            );
+            inputs.voiceNames = named.names;
+            inputs.labels = voiceLabels(inputs.labels, named.names, grouped.groups);
+            warnings.push(...named.notes);
+        }
         inputs.hearings = recording.report.hearings;
         inputs.channelAlternatives = recording.alternatives;
         const selfName = record.participants.find((person) => person.self)?.name ?? inputs.evidence?.selfName;
