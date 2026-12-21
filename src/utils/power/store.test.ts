@@ -142,6 +142,18 @@ describe("store", () => {
         }
     });
 
+    test("a stored preset with a reserved name is reported and not loaded", () => {
+        const { policy, problems } = parsePolicy({
+            presets: {
+                keep: { holdWhen: [{ on: "battery" }] },
+                inherit: { holdWhen: [{ on: "battery" }] },
+                good: { holdWhen: [{ on: "battery" }] },
+            },
+        });
+        expect(Object.keys(policy.presets)).toEqual(["good"]);
+        expect(problems.map((problem) => problem.path)).toEqual(["power.presets.keep", "power.presets.inherit"]);
+    });
+
     test("remove-preset is refused while used, unless replaceWith; seed-gates never overwrites", () => {
         const raw = applyOpsToRaw({}, [
             { op: "put-preset", name: "a", preset: { holdWhen: [{ batteryBelow: 50 }] } },

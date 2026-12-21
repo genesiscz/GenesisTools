@@ -343,7 +343,7 @@ export function registerBatteryCommand(program: Command): void {
             const { methods } = await openPower();
             const view = await methods.pause({ scope: scope ?? "all", forMs, by: CLI_BY, reason: opts.reason });
             const until = forMs === null ? "until resumed" : `until ${clock(Date.now() + forMs)}`;
-            out.log.success(`Rules paused (${scope ?? "all"}) ${until}: those gates run.`);
+            out.log.success(`Rules paused (${scope ?? "all"}) ${until}: those gates run. ${savedStatus(view)}`);
             log.debug({ pauses: pauseLines(view.pauses) }, "power: pause state");
         });
 
@@ -361,11 +361,11 @@ export function registerBatteryCommand(program: Command): void {
                 const { methods } = await openPower();
                 const view = await methods.resume({ scope: scope ?? "every", by: CLI_BY });
                 const left = pauseLines(view.pauses);
-                out.log.success(
+                const ended =
                     left.length === 0
                         ? "The rules apply again."
-                        : `Pause of ${scope} ended; still paused: ${pc.yellow(left.join("; "))}`
-                );
+                        : `Pause of ${scope} ended; still paused: ${pc.yellow(left.join("; "))}`;
+                out.log.success(`${ended} ${savedStatus(view)}`);
             });
     }
 

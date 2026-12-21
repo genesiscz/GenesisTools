@@ -1,7 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
 import { createPowerStore } from "@genesiscz/utils/power";
+import { createPowerMethods } from "@genesiscz/utils/power/api";
+import { setBackend } from "@genesiscz/utils/prompts/p";
+import { makeTestBackend } from "@genesiscz/utils/prompts/p/__tests__/test-backend";
+import { getBackend } from "@genesiscz/utils/prompts/p/backend";
+import { Storage } from "@genesiscz/utils/storage";
+import { Command } from "commander";
 import { parseDurationFlag, presetOp, ruleSetOp } from "./args";
+import * as context from "./context";
 import {
     daemonEvery,
     formatMinutes,
@@ -12,6 +19,7 @@ import {
     presetText,
     statusLine,
 } from "./format";
+import { registerBatteryCommand } from "./index";
 import { runMonitor } from "./monitor";
 
 const onBattery: PowerSnapshot = {
@@ -178,5 +186,39 @@ describe("tools macos battery monitor", () => {
 
         expect(result).toEqual({ ticks: 0, events: 0 });
         expect(Date.now() - started).toBeLessThan(2_000);
+    });
+});
+
+describe("tools macos battery pause and resume", () => {
+    test("each confirmation says when the power status could not be read after the write", async () => {
+        const store = createPowerStore({ storage: new Storage(`battery-pause-${process.pid}`) });
+        const methods = createPowerMethods({
+            store,
+            readSignals: () => Promise.reject(new Error("pmset timed out")),
+            daemonTasks: () => [],
+            now: Date.now,
+        });
+        const open = spyOn(context, "openPower").mockResolvedValue({ store, methods });
+        const written: string[] = [];
+        const backend = makeTestBackend();
+        backend.log.success = (text) => {
+            written.push(text);
+        };
+        const original = getBackend();
+        setBackend(backend);
+
+        try {
+            for (const verb of ["pause", "start", "resume"]) {
+                const program = new Command();
+                registerBatteryCommand(program);
+                await program.parseAsync(["battery", verb], { from: "user" });
+            }
+        } finally {
+            open.mockRestore();
+            setBackend(original);
+        }
+
+        const said = written.filter((text) => text.includes("Current power status unavailable (pmset timed out)"));
+        expect(said).toHaveLength(3);
     });
 });
