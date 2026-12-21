@@ -101,6 +101,11 @@ export function renderMarkdown(thread: ThreadExport): string {
 
             if (attachment.localPath && isImageAttachment(attachment)) {
                 lines.push(`![${attachment.name}](${href})`);
+            } else if (isImageAttachment(attachment)) {
+                // The remote address needs a Teams sign-in, so a link to it opens nothing.
+                lines.push(
+                    `_🖼️ ${attachment.name}: the image is not in the Teams cache of this Mac. Open the message in Teams, then export again._`
+                );
             } else {
                 lines.push(`[${attachment.name}](${href})`);
             }

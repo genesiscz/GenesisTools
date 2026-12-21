@@ -279,3 +279,17 @@ describe("sizeMarkdownImages leaves code alone", () => {
         expect(out).toContain('<img src="real.png"');
     });
 });
+
+describe("an image that is not on disk", () => {
+    test("is named as missing instead of linked to an address that needs a sign-in", () => {
+        const md = renderMarkdown(
+            threadWith({
+                text: "",
+                html: `<p><img src="${AMS}" itemtype="http://schema.skype.com/AMSImage" itemid="${OBJECT_ID}" alt="obrázek" /></p><p>see</p>`,
+                attachments: [{ name: "obrázek", mimeHint: "png", url: AMS, itemId: OBJECT_ID, localPath: null }],
+            })
+        );
+        expect(md).toContain("_🖼️ obrázek: the image is not in the Teams cache of this Mac.");
+        expect(md).not.toContain(AMS);
+    });
+});
