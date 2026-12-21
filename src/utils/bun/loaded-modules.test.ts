@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { proveLoadedCode, recheckLoadedCode } from "./code-proof";
 import { onLoadedCodeChange } from "./loaded-modules";
 
 test("a code change restarts only once the loaded modules read the same at two checks in a row", async () => {
@@ -54,4 +58,42 @@ test("code that did not change since the start never restarts, and stop ends the
 
     expect(changed).toBe(false);
     expect(reads).toBe(afterStop);
+});
+
+test("a code proof holds while every loaded module keeps its bytes, and none is given for code it cannot vouch for", () => {
+    const dir = mkdtempSync(join(tmpdir(), "code-proof-"));
+    const [entry, helper] = ["entry.ts", "helper.ts"].map((name) => join(dir, name));
+
+    try {
+        writeFileSync(entry, "entry one");
+        writeFileSync(helper, "helper one");
+        const paths = [entry, helper];
+        const startedAt = Date.now() + 60_000;
+        const proof = proveLoadedCode({ mustHold: ["/helper.ts"], startedAt, paths });
+
+        if (!proof) {
+            throw new Error("no proof for modules older than the process");
+        }
+
+        expect(recheckLoadedCode(proof)).toBe(proof);
+
+        // The same bytes written again (a checkout there and back) are the same code.
+        writeFileSync(helper, "helper one");
+        const moved = recheckLoadedCode(proof);
+        expect(moved).not.toBeNull();
+        expect(moved).not.toBe(proof);
+
+        writeFileSync(helper, "helper two");
+        expect(recheckLoadedCode(proof)).toBeNull();
+        expect(recheckLoadedCode({ ...proof, bun: "0.0.0" })).toBeNull();
+        rmSync(entry);
+        expect(recheckLoadedCode(proof)).toBeNull();
+
+        // Edited after the process started: the file on disk is not the code that ran.
+        expect(proveLoadedCode({ mustHold: [], startedAt: 0, paths: [helper] })).toBeNull();
+        // The runtime does not list the module in question.
+        expect(proveLoadedCode({ mustHold: ["/builder.ts"], startedAt, paths: [helper] })).toBeNull();
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import type { Dirent } from "node:fs";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { type Dirent, readdirSync } from "node:fs";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { posix, relative, resolve, sep } from "node:path";
+import { setImmediate as nextTick } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
     noteHeadings,
@@ -283,9 +284,11 @@ function vaultRelative(path: string): string | null {
     return normalized;
 }
 
+const OBSIDIAN_APP_CONFIG = ".obsidian/app.json";
+
 async function readAttachmentFolder(vaultRoot: string): Promise<string | null> {
     try {
-        const config: unknown = SafeJSON.parse(await readFile(resolve(vaultRoot, ".obsidian/app.json"), "utf8"));
+        const config: unknown = SafeJSON.parse(await readFile(resolve(vaultRoot, OBSIDIAN_APP_CONFIG), "utf8"));
 
         if (typeof config === "object" && config !== null && "attachmentFolderPath" in config) {
             return typeof config.attachmentFolderPath === "string" ? config.attachmentFolderPath : null;
@@ -315,14 +318,29 @@ function attachmentDir(setting: string | null, noteDir: string): string | null {
     return setting;
 }
 
-async function listVaultFiles(vaultRoot: string): Promise<string[]> {
-    const files: string[] = [];
+/** Every file of the vault a reference can name, by its file name, in the order of the walk. */
+export type VaultFiles = ReadonlyMap<string, readonly string[]>;
+
+/** Folders read between two yields to the event loop, so the dashboard keeps answering during a walk. */
+const FOLDERS_PER_YIELD = 256;
+
+/**
+ * One walk of the vault. The reads are synchronous: an async `readdir` per folder costs several times the CPU
+ * (`share sync` spent a third of its time there).
+ */
+export async function listVaultFiles(vaultRoot: string): Promise<VaultFiles> {
+    const files = new Map<string, string[]>();
+    let folders = 0;
 
     async function walk(rel: string): Promise<void> {
         let items: Dirent[];
 
+        if (++folders % FOLDERS_PER_YIELD === 0) {
+            await nextTick();
+        }
+
         try {
-            items = await readdir(resolve(vaultRoot, rel), { withFileTypes: true });
+            items = readdirSync(resolve(vaultRoot, rel), { withFileTypes: true });
         } catch (err) {
             // An unreadable folder (EACCES, a folder removed mid-walk) only hides its files; the page renders.
             log.debug({ err, rel }, "share assets: skipping an unreadable vault folder");
@@ -339,7 +357,13 @@ async function listVaultFiles(vaultRoot: string): Promise<string[]> {
             if (item.isDirectory()) {
                 await walk(child);
             } else if (item.isFile() && assetTypeFor(item.name)) {
-                files.push(child);
+                const same = files.get(item.name);
+
+                if (same) {
+                    same.push(child);
+                } else {
+                    files.set(item.name, [child]);
+                }
             }
         }
     }
@@ -349,16 +373,11 @@ async function listVaultFiles(vaultRoot: string): Promise<string[]> {
     return files;
 }
 
-function pickVaultWideMatch(files: string[], target: string, noteDir: string): string | null {
+export function pickVaultWideMatch(files: VaultFiles, target: string, noteDir: string): string | null {
     const suffix = target.replace(/^(\.\.?\/)+/, "");
-    const base = posix.basename(suffix);
-    const matches = files.filter((file) => {
-        if (posix.basename(file) !== base) {
-            return false;
-        }
-
-        return !suffix.includes("/") || file === suffix || file.endsWith(`/${suffix}`);
-    });
+    const matches = (files.get(posix.basename(suffix)) ?? []).filter(
+        (file) => !suffix.includes("/") || file === suffix || file.endsWith(`/${suffix}`)
+    );
 
     if (matches.length === 0) {
         return null;
@@ -373,17 +392,37 @@ function isInside(root: string, full: string): boolean {
     return full === root || full.startsWith(`${root}${sep}`);
 }
 
+/** One lookup of a name through the whole vault: what was asked, from which folder, and the file it chose. */
+export interface VaultSearch {
+    target: string;
+    fromDir: string;
+    match: string | null;
+}
+
+/**
+ * Hears every question an index build asks the vault, so a caller can prove later that each answer is still the same.
+ * `file` is told a path BEFORE it is read, also when nothing is there: a file that appears at an earlier place of the
+ * lookup order changes the answer.
+ */
+export interface VaultReadLog {
+    file(vaultPath: string): void;
+    search(search: VaultSearch): void;
+}
+
 /** Load one candidate, or null when it is missing, too big, not a file, or its real path leaves the vault. */
 async function loadCandidate(
     vaultRoot: string,
     vaultReal: string,
-    rel: string
+    rel: string,
+    reads?: VaultReadLog
 ): Promise<{ absPath: string; bytes: Buffer } | null> {
     const lexical = resolve(vaultRoot, rel);
 
     if (!isInside(resolve(vaultRoot), lexical)) {
         return null;
     }
+
+    reads?.file(rel);
 
     try {
         const absPath = await realpath(lexical);
@@ -402,7 +441,11 @@ async function loadCandidate(
 
         return { absPath, bytes: await readFile(absPath) };
     } catch (err) {
-        log.debug({ rel, err }, "share asset candidate is not readable");
+        // A place of the lookup order with no file is the normal answer; a reference nothing answers is logged once
+        // by the index build.
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+            log.debug({ rel, err }, "share asset candidate is not readable");
+        }
 
         return null;
     }
@@ -421,8 +464,11 @@ export async function buildShareAssetIndex(options: {
     vaultRoot: string;
     notePath: string;
     source: string;
+    /** The vault's files, when several notes share one walk; a build of its own walks when a lookup needs it. */
+    vaultFiles?: () => Promise<VaultFiles>;
+    reads?: VaultReadLog;
 }): Promise<ShareAssetIndex> {
-    const { vaultRoot, notePath, source } = options;
+    const { vaultRoot, notePath, source, reads } = options;
     const vaultReal = await realpath(resolve(vaultRoot));
     const noteDir = posix.dirname(notePath) === "." ? "" : posix.dirname(notePath);
     // The note was just read, so it resolves; the lexical path is only a fallback for a file removed since.
@@ -435,8 +481,15 @@ export async function buildShareAssetIndex(options: {
         return index;
     }
 
+    reads?.file(OBSIDIAN_APP_CONFIG);
     const attachSetting = await readAttachmentFolder(vaultRoot);
-    let vaultFiles: string[] | null = null;
+    let walked: Promise<VaultFiles> | undefined;
+    const vaultFiles =
+        options.vaultFiles ??
+        (() => {
+            walked ??= listVaultFiles(vaultRoot);
+            return walked;
+        });
 
     /** The asset `target` names, looked up as Obsidian does from a note in `fromDir`; `only` limits the kinds. */
     const resolveTarget = async (target: string, fromDir: string, only?: AssetKind): Promise<ShareAsset | null> => {
@@ -464,7 +517,7 @@ export async function buildShareAssetIndex(options: {
         let found: { rel: string; absPath: string; bytes: Buffer } | null = null;
 
         for (const rel of new Set(candidates)) {
-            const loaded = await loadCandidate(vaultRoot, vaultReal, rel);
+            const loaded = await loadCandidate(vaultRoot, vaultReal, rel, reads);
 
             if (loaded) {
                 found = { rel, ...loaded };
@@ -473,9 +526,9 @@ export async function buildShareAssetIndex(options: {
         }
 
         if (!found && !parsed.exact) {
-            vaultFiles ??= await listVaultFiles(vaultRoot);
-            const match = pickVaultWideMatch(vaultFiles, cleaned, fromDir);
-            const loaded = match ? await loadCandidate(vaultRoot, vaultReal, match) : null;
+            const match = pickVaultWideMatch(await vaultFiles(), cleaned, fromDir);
+            reads?.search({ target: cleaned, fromDir, match });
+            const loaded = match ? await loadCandidate(vaultRoot, vaultReal, match, reads) : null;
 
             if (match && loaded) {
                 found = { rel: match, ...loaded };
@@ -515,7 +568,7 @@ export async function buildShareAssetIndex(options: {
     );
 
     for (const [key, linked] of linkedNotes) {
-        const loaded = await loadCandidate(vaultRoot, vaultReal, linked.vaultPath);
+        const loaded = await loadCandidate(vaultRoot, vaultReal, linked.vaultPath, reads);
 
         if (!loaded || hashAsset(loaded.bytes) !== linked.hash) {
             continue;

@@ -2,6 +2,7 @@ import { cp, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { getConfig, type PublishedNote, saveConfig, withConfigMutation } from "@app/dev-dashboard/config";
 import { findPublishedBySlug, publishNote, unpublishNote } from "@app/dev-dashboard/lib/obsidian/publish";
+import { type BuildReceipts, type NoteVersion, openBuildReceipts } from "@app/dev-dashboard/lib/share/build-receipts";
 import { mdKind } from "@app/dev-dashboard/lib/share/kind";
 import { importLegacyShare } from "@app/dev-dashboard/lib/share/legacy-share";
 import { shareSnapshotFingerprint, writeShareSnapshot } from "@app/dev-dashboard/lib/share/snapshot";
@@ -21,23 +22,25 @@ const { log } = logger.scoped("share-targets");
 const md = publisher(mdKind);
 
 /** A note's snapshot, built in a folder of its own before any send, with the fingerprint its state is decided by. */
-interface BuiltNote {
+interface BuiltNote extends NoteVersion {
     dir: string;
-    sourceModifiedAt?: string;
-    fingerprint: string;
 }
 
 /**
  * Builds the snapshot a send would upload. Its fingerprint, not the note file's time, says whether the note changed:
- * a changed picture or transcluded note changes the snapshot while the note file keeps its time.
+ * a changed picture or transcluded note changes the snapshot while the note file keeps its time. With `receipts` the
+ * build leaves a receipt, so the next pass can tell without a build that nothing it read changed.
  */
-async function buildNote(note: PublishedNote): Promise<BuiltNote> {
-    const source = vaultShareSource();
+async function buildNote(note: PublishedNote, receipts?: BuildReceipts): Promise<BuiltNote> {
+    const recording = receipts?.recordBuild(note);
+    const source = recording?.source ?? vaultShareSource();
     const sourceModifiedAt = (await source.freshness(note)).editedAt;
     const dir = makeTempDir("share-note-");
     try {
         await writeShareSnapshot({ source, note, dir, sourceModifiedAt });
-        return { dir, sourceModifiedAt, fingerprint: await shareSnapshotFingerprint(dir) };
+        const version = { sourceModifiedAt, fingerprint: await shareSnapshotFingerprint(dir) };
+        recording?.keep(version);
+        return { dir, ...version };
     } catch (error) {
         await rm(dir, { recursive: true, force: true });
         throw error;
@@ -48,7 +51,7 @@ async function buildNote(note: PublishedNote): Promise<BuiltNote> {
  * True when a target needs this build: it never got the note, or it holds another version. A sync record with a
  * fingerprint is compared by it; an older record without one is compared by the note file's time.
  */
-function needsSend(built: BuiltNote, sync: SyncRecord | undefined): boolean {
+function needsSend(built: NoteVersion, sync: SyncRecord | undefined): boolean {
     if (!sync) {
         return true;
     }
@@ -192,6 +195,11 @@ export async function syncShares(options: {
         fallback = picked ? [picked] : [];
     }
 
+    const receipts =
+        options.changedOnly && obsidianVault
+            ? openBuildReceipts({ vaultRoot: obsidianVault, published: publishedNotes })
+            : undefined;
+    let builds = 0;
     const results: NoteSyncResult[] = [];
     for (const note of notes) {
         const previous = previousTargets(note);
@@ -204,19 +212,23 @@ export async function syncShares(options: {
         let outcomes: TargetOutcome[];
         let built: BuiltNote | undefined;
         try {
-            if (options.changedOnly) {
-                built = await buildNote(note);
+            if (receipts) {
                 const syncs = byId.get(note.slug)?.syncs ?? {};
-                const fresh = built;
-                targetNames = resolveTargets({
+                const wanted = resolveTargets({
                     targets: config.targets,
                     defaultTarget: config.defaults.target,
                     names: targetNames,
-                })
-                    .filter((target) =>
-                        needsSend(fresh, Object.hasOwn(syncs, target.name) ? syncs[target.name] : undefined)
-                    )
-                    .map((target) => target.name);
+                }).map((target) => target.name);
+                const behind = (version: NoteVersion) =>
+                    wanted.filter((name) => needsSend(version, Object.hasOwn(syncs, name) ? syncs[name] : undefined));
+                const known = await receipts.unchanged(note);
+                if (known && !behind(known).length) {
+                    continue;
+                }
+
+                built = await buildNote(note, receipts);
+                builds++;
+                targetNames = behind(built);
                 if (!targetNames.length) {
                     log.debug({ slug: note.slug, fingerprint: built.fingerprint }, "share sync --changed: up to date");
                     continue;
@@ -242,6 +254,11 @@ export async function syncShares(options: {
         };
         results.push(result);
         options.onResult?.(result);
+    }
+
+    if (receipts) {
+        receipts.save();
+        log.debug({ notes: notes.length, builds, sent: results.length }, "share sync --changed: pass done");
     }
 
     return results;

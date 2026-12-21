@@ -1,15 +1,28 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    statSync,
+    unlinkSync,
+    utimesSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getDevDashboardStorage, resetDevDashboardStorage } from "@app/dev-dashboard/lib/storage";
 import { env } from "@genesiscz/utils/env";
 import { listPublications, savePublication, updateShareConfig } from "@genesiscz/utils/genesis-tools/publish/store";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { makeTestBackend } from "@genesiscz/utils/prompts/p/__tests__/test-backend";
 import { getBackend, setBackend } from "@genesiscz/utils/prompts/p/backend";
 import type { PublishTarget } from "@genesiscz/utils/publish/targets";
 import { stripAnsi } from "@genesiscz/utils/string";
+import { buildReceiptsPath } from "../lib/share/build-receipts";
+import * as snapshot from "../lib/share/snapshot";
 import { syncShares } from "../lib/share/targets";
 import { resolveShareTargetFlags, runShare, runShareSync } from "./share";
 
@@ -108,6 +121,68 @@ test("a changed picture makes the note updated, and share sync --changed sends i
     ]);
     const [publication] = (await listPublications("md")).filter(({ id }) => id === "Alpha");
     expect(publication?.syncs.desk?.sourceFingerprint).toMatch(/^[0-9a-f]{64}$/);
+});
+
+test("a pass over notes whose inputs did not change builds no snapshot, and every input that changes one builds and sends it", async () => {
+    await updateShareConfig((config) => ({ ...config, defaults: { target: "desk" } }));
+    const vault = join(dir, "vault");
+    const put = (path: string, text: string) => {
+        mkdirSync(join(vault, path, ".."), { recursive: true });
+        writeFileSync(join(vault, path), text);
+    };
+    put(".obsidian/app.json", '{"attachmentFolderPath":"media"}');
+    put("deep/er/found.png", "found by its name");
+    put("media/attached.png", "in the attachment folder");
+    put("other/attached.png", "in another folder");
+    put("notes/Linked.md", "![[inner.png]]\n");
+    put("notes/inner.png", "the linked note's picture");
+    put("Alpha.md", "# Alpha\n\n![[found.png]] ![[attached.png]] ![[later.png]] [[notes/Linked]]\n");
+    const build = spyOn(snapshot, "writeShareSnapshot");
+    const pass = async () => {
+        build.mockClear();
+        const results = await syncShares({ all: true, slugs: [], targetNames: [], changedOnly: true });
+
+        return { built: build.mock.calls.length, sent: results.map(({ note }) => note.slug) };
+    };
+    const quiet = { built: 0, sent: [] };
+
+    try {
+        expect(await pass()).toEqual({ built: 2, sent: ["Alpha", "Beta"] });
+        expect(await pass()).toEqual(quiet);
+
+        const changes: Array<[string, () => void]> = [
+            ["the note's text", () => put("Alpha.md", `${readFileSync(join(vault, "Alpha.md"), "utf8")}More.\n`)],
+            ["a picture", () => put("deep/er/found.png", "another picture")],
+            ["a linked note's own picture", () => put("notes/inner.png", "another inner picture")],
+            ["a file that now answers a name nothing answered", () => put("far/later.png", "it exists now")],
+            ["a file with the same name at a shorter path", () => put("d/found.png", "a nearer picture")],
+            ["a file at an earlier place of the lookup order", () => put("found.png", "beside the note")],
+            ["Obsidian's attachment folder", () => put(".obsidian/app.json", '{"attachmentFolderPath":"other"}')],
+            ["a picture that is gone", () => unlinkSync(join(vault, "far/later.png"))],
+        ];
+
+        for (const [what, change] of changes) {
+            change();
+            expect([what, await pass()]).toEqual([what, { built: 1, sent: ["Alpha"] }]);
+            expect([what, await pass()]).toEqual([what, quiet]);
+        }
+
+        // Written again with the same bytes: it is read again, and it is the same version.
+        renameSync(join(vault, "Beta.md"), join(vault, "Beta.old"));
+        writeFileSync(join(vault, "Beta.md"), "# Beta\n");
+        expect(await pass()).toEqual({ built: 1, sent: [] });
+        expect(await pass()).toEqual(quiet);
+
+        // Another release of the code that builds the snapshot may give another version for the same files.
+        const saved = SafeJSON.parse(readFileSync(buildReceiptsPath(), "utf8"), { strict: true });
+        const redact = Object.keys(saved.code.files).find((path) => path.endsWith("/transclude/redact.ts"));
+        saved.code.files[redact ?? ""] = { identity: "before the edit", sha256: "before the edit" };
+        writeFileSync(buildReceiptsPath(), SafeJSON.stringify(saved, { strict: true }));
+        expect(await pass()).toEqual({ built: 2, sent: [] });
+        expect(await pass()).toEqual(quiet);
+    } finally {
+        build.mockRestore();
+    }
 });
 
 test("non-interactive sync without a default suggests one command with both targets", async () => {
