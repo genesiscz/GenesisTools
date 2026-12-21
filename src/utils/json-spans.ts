@@ -208,6 +208,14 @@ export interface JsonReplacement extends JsonSpan {
     value: Buffer;
 }
 
+/** The length `withJsonValues` would return, without building it: a caller that caps the result checks first. */
+export function jsonLengthWith(bytes: Buffer, replacements: readonly JsonReplacement[]): number {
+    return replacements.reduce(
+        (length, replacement) => length + replacement.value.length - (replacement.end - replacement.start),
+        bytes.length
+    );
+}
+
 /** `bytes` with each span replaced by its value. The spans must not overlap. */
 export function withJsonValues(bytes: Buffer, replacements: readonly JsonReplacement[]): Buffer {
     const sorted = [...replacements].sort((a, b) => a.start - b.start);
@@ -262,7 +270,22 @@ export function jsonStringPrefix({
         cut -= 1;
     }
 
+    // A character outside the BMP may be written as two escapes, "\ud83d\ude00": never keep its first half alone.
+    if (isHighSurrogateEscape(bytes, cut - 6, span.start)) {
+        cut -= 6;
+    }
+
     return Buffer.concat([bytes.subarray(span.start, cut), ELLIPSIS_QUOTE]);
+}
+
+/** Whether the six bytes at `at` are an escape `\uD800` to `\uDBFF` that starts outside another escape. */
+function isHighSurrogateEscape(bytes: Buffer, at: number, floor: number): boolean {
+    if (at <= floor || bytes[at] !== BACKSLASH || bytes[at + 1] !== 117 || !outsideEscape(bytes, at, floor)) {
+        return false;
+    }
+
+    const code = Number.parseInt(bytes.toString("latin1", at + 2, at + 6), 16);
+    return code >= 0xd800 && code <= 0xdbff;
 }
 
 /** Whether the byte at `at` starts outside an escape: an even run of backslashes stands before it. */

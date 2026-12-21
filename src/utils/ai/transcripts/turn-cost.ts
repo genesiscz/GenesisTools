@@ -119,50 +119,18 @@ interface Call extends PricedCallInput {
     section: number;
 }
 
-/**
- * Every model call, assigned to its section. With a native scan, calls come from the file (one per
- * `message.id`, thinking-only calls included) and a call belongs to the section whose first line
- * comes at or before it; otherwise each assistant turn's envelope usage is one call.
- */
-function callsOf(sections: readonly Section[], options: TurnCostOptions): Call[] {
-    const native = options.native;
-    const starts = native ? sections.map((section) => native.ordinals.get(section.turnId)) : [];
-
-    if (native && starts.length > 0 && starts.every((start) => start !== undefined)) {
-        const known = starts as number[];
-        let section = 0;
-        // Sections and calls are both in file order: the last start at or before a call owns it.
-        return native.calls.map((call) => {
-            while (section + 1 < known.length && (known[section + 1] ?? Number.POSITIVE_INFINITY) <= call.ordinal) {
-                section += 1;
-            }
-
-            return { ...call, section };
-        });
-    }
-
-    const calls: Call[] = [];
-
-    for (const [section, entry] of sections.entries()) {
-        for (const turn of entry.turns) {
-            if (turn.role === "user" || !turn.usage) {
-                continue;
-            }
-
-            calls.push({
-                section,
-                model: options.defaultModel ?? null,
-                at: turn.at,
-                input: turn.usage.inputTokens ?? 0,
-                output: turn.usage.outputTokens ?? 0,
-                cacheRead: turn.usage.cacheReadTokens ?? 0,
-                cacheWrite: 0,
-                reasoning: turn.usage.reasoningTokens ?? 0,
-            });
-        }
-    }
-
-    return calls;
+/** One section without its turns: what the per-prompt row needs, folded as the turns arrive. */
+interface SectionSummary {
+    number: number;
+    index: number;
+    turnId: string;
+    label: string;
+    /** The section's first turn's time (null when that turn has none). */
+    firstAt: string | null;
+    /** The last time any of its turns recorded. */
+    lastAt: string | null;
+    toolCount: number;
+    errorCount: number;
 }
 
 function addCall(totals: TokenTotals, call: Call, cost: number | null): void {
@@ -185,77 +153,169 @@ function billableTokens(turn: TokenTotals): number {
     return turn.inputTokens + turn.cacheWriteTokens + turn.outputTokens;
 }
 
+/**
+ * `buildTurnCosts` one turn at a time, holding only one summary per prompt and the envelope calls, never the turns:
+ * the insights of a multi-GB session feed it page by page. With a native scan, calls come from the file (one per
+ * `message.id`, thinking-only calls included) and a call belongs to the section whose first line comes at or before
+ * it; otherwise each assistant turn's envelope usage is one call.
+ */
+export class TurnCostFold {
+    private readonly sections: SectionSummary[] = [];
+    private readonly envelopeCalls: Call[] = [];
+    private position = 0;
+
+    constructor(private readonly options: Omit<TurnCostOptions, "turns">) {}
+
+    add(turn: TranscriptTurn): void {
+        const index = this.position;
+        this.position += 1;
+        let current = this.sections.at(-1);
+
+        // A delivered peer message, task result or Esc marker stays inside the prompt it arrived during.
+        if (turn.role === "user" && !isHarnessDeliveryText(turn.text)) {
+            current = this.open({ number: index + 1, index, turn, label: promptLabel(turn.text) });
+        } else if (!current) {
+            current = this.open({ number: 0, index, turn, label: "Before the first prompt" });
+        }
+
+        if (turn.at) {
+            current.lastAt = turn.at;
+        }
+
+        current.toolCount += turn.tools.length;
+        current.errorCount += turn.tools.filter(isFailedTool).length;
+
+        if (turn.role !== "user" && turn.usage) {
+            this.envelopeCalls.push({
+                section: this.sections.length - 1,
+                model: this.options.defaultModel ?? null,
+                at: turn.at,
+                input: turn.usage.inputTokens ?? 0,
+                output: turn.usage.outputTokens ?? 0,
+                cacheRead: turn.usage.cacheReadTokens ?? 0,
+                cacheWrite: 0,
+                reasoning: turn.usage.reasoningTokens ?? 0,
+            });
+        }
+    }
+
+    result(): TurnCostResult {
+        const sections = this.sections;
+        const perSection = sections.map(() => ({ totals: emptyTotals(), models: new Set<string>(), context: 0 }));
+        const totals = emptyTotals();
+        let priced = true;
+
+        for (const call of this.calls()) {
+            const cost = usesTokens(call) ? this.options.price(call) : 0;
+
+            if (cost === null) {
+                priced = false;
+            }
+
+            const slot = perSection[call.section];
+
+            if (!slot) {
+                continue;
+            }
+
+            addCall(slot.totals, call, cost);
+            addCall(totals, call, cost);
+
+            // A call that records only output or reasoning has no prompt size; the last measured one stays.
+            const context = call.input + call.cacheRead + call.cacheWrite;
+            if (context > 0) {
+                slot.context = context;
+            }
+
+            if (call.model) {
+                slot.models.add(shortModel(call.model));
+            }
+        }
+
+        const turns: TurnCost[] = sections.map((section, i) => {
+            const first = millis(section.firstAt);
+            const last = millis(section.lastAt);
+            const slot = perSection[i] ?? { totals: emptyTotals(), models: new Set<string>(), context: 0 };
+            return {
+                ...slot.totals,
+                number: section.number,
+                index: section.index,
+                turnId: section.turnId,
+                label: section.label,
+                at: section.firstAt,
+                durationMs: first !== null && last !== null && last > first ? last - first : null,
+                models: [...slot.models],
+                toolCount: section.toolCount,
+                errorCount: section.errorCount,
+                contextTokens: slot.context,
+                rank: null,
+            };
+        });
+
+        const measure = (turn: TurnCost): number => (priced ? (turn.costUsd ?? 0) : billableTokens(turn));
+        const ranked = turns
+            .map((turn, position) => ({ position, value: measure(turn) }))
+            .filter((entry) => entry.value > 0)
+            .sort((a, b) => b.value - a.value || a.position - b.position)
+            .slice(0, EXPENSIVE_TURNS);
+
+        for (const [rank, entry] of ranked.entries()) {
+            const turn = turns[entry.position];
+
+            if (turn) {
+                turn.rank = rank + 1;
+            }
+        }
+
+        return { turns, totals, priced };
+    }
+
+    private open(input: { number: number; index: number; turn: TranscriptTurn; label: string }): SectionSummary {
+        const section: SectionSummary = {
+            number: input.number,
+            index: input.index,
+            turnId: input.turn.id,
+            label: input.label,
+            firstAt: input.turn.at ?? null,
+            lastAt: null,
+            toolCount: 0,
+            errorCount: 0,
+        };
+        this.sections.push(section);
+        return section;
+    }
+
+    /** Every model call with its section: the native scan's when it knows every section's first line. */
+    private calls(): Call[] {
+        const native = this.options.native;
+        const starts = native ? this.sections.map((section) => native.ordinals.get(section.turnId)) : [];
+
+        if (native && starts.length > 0 && starts.every((start) => start !== undefined)) {
+            const known = starts as number[];
+            let section = 0;
+            // Sections and calls are both in file order: the last start at or before a call owns it.
+            return native.calls.map((call) => {
+                while (section + 1 < known.length && (known[section + 1] ?? Number.POSITIVE_INFINITY) <= call.ordinal) {
+                    section += 1;
+                }
+
+                return { ...call, section };
+            });
+        }
+
+        return this.envelopeCalls;
+    }
+}
+
 /** Per-prompt tokens and cost, with the `EXPENSIVE_TURNS` most expensive ranked 1.. */
 export function buildTurnCosts(options: TurnCostOptions): TurnCostResult {
-    const sections = sectionsOf(options.turns);
-    const perSection = sections.map(() => ({ totals: emptyTotals(), models: new Set<string>(), context: 0 }));
-    const totals = emptyTotals();
-    let priced = true;
+    const fold = new TurnCostFold(options);
 
-    for (const call of callsOf(sections, options)) {
-        const cost = usesTokens(call) ? options.price(call) : 0;
-
-        if (cost === null) {
-            priced = false;
-        }
-
-        const slot = perSection[call.section];
-
-        if (!slot) {
-            continue;
-        }
-
-        addCall(slot.totals, call, cost);
-        addCall(totals, call, cost);
-
-        // A call that records only output or reasoning has no prompt size; the last measured one stays.
-        const context = call.input + call.cacheRead + call.cacheWrite;
-        if (context > 0) {
-            slot.context = context;
-        }
-
-        if (call.model) {
-            slot.models.add(shortModel(call.model));
-        }
+    for (const turn of options.turns) {
+        fold.add(turn);
     }
 
-    const turns: TurnCost[] = sections.map((section, i) => {
-        const tools = section.turns.flatMap((turn) => turn.tools);
-        const first = millis(section.turns[0]?.at);
-        const last = millis(section.turns.findLast((turn) => turn.at)?.at);
-        const slot = perSection[i] ?? { totals: emptyTotals(), models: new Set<string>(), context: 0 };
-        return {
-            ...slot.totals,
-            number: section.number,
-            index: section.index,
-            turnId: section.turnId,
-            label: section.label,
-            at: section.turns[0]?.at ?? null,
-            durationMs: first !== null && last !== null && last > first ? last - first : null,
-            models: [...slot.models],
-            toolCount: tools.length,
-            errorCount: tools.filter(isFailedTool).length,
-            contextTokens: slot.context,
-            rank: null,
-        };
-    });
-
-    const measure = (turn: TurnCost): number => (priced ? (turn.costUsd ?? 0) : billableTokens(turn));
-    const ranked = turns
-        .map((turn, position) => ({ position, value: measure(turn) }))
-        .filter((entry) => entry.value > 0)
-        .sort((a, b) => b.value - a.value || a.position - b.position)
-        .slice(0, EXPENSIVE_TURNS);
-
-    for (const [rank, entry] of ranked.entries()) {
-        const turn = turns[entry.position];
-
-        if (turn) {
-            turn.rank = rank + 1;
-        }
-    }
-
-    return { turns, totals, priced };
+    return fold.result();
 }
 
 export interface ToolStatsOptions {
@@ -293,26 +353,65 @@ function durationOf(options: {
     return null;
 }
 
-/** Per tool name: calls, failures, total and slowest duration. Most used first. */
-export function buildToolStats(options: ToolStatsOptions): ToolStat[] {
-    const stats = new Map<string, ToolStat & { anyEstimate: boolean }>();
-    const turns = options.turns;
-    // The next timestamped entry after each turn, filled from the end in one pass.
-    const nextAts: (string | null)[] = new Array(turns.length).fill(null);
+/** A turn with tools, waiting for the time of the next timestamped turn (its tools' upper-bound duration). */
+interface WaitingTurn {
+    position: number;
+    /** `turn.index` when the turn carries its session-wide index, else its position in the feed. */
+    index: number;
+    at: string | null;
+    tools: TranscriptTurn["tools"];
+}
 
-    for (let i = turns.length - 2; i >= 0; i -= 1) {
-        nextAts[i] = turns[i + 1]?.at ?? nextAts[i + 1] ?? null;
-    }
+type ToolStatSlot = ToolStat & { anyEstimate: boolean };
 
-    for (const [index, turn] of turns.entries()) {
-        if (turn.tools.length === 0) {
-            continue;
+/**
+ * `buildToolStats` one turn at a time. A turn's tools are measured once the next timestamped turn arrives, so only the
+ * turns since the last timestamp are held, never the whole transcript.
+ */
+export class ToolStatsFold {
+    private readonly stats = new Map<string, ToolStatSlot>();
+    private waiting: WaitingTurn[] = [];
+    private position = 0;
+
+    constructor(private readonly native?: NativeScan | null) {}
+
+    add(turn: TranscriptTurn): void {
+        const position = this.position;
+        this.position += 1;
+
+        if (turn.at !== null && turn.at !== undefined) {
+            for (const waiting of this.waiting) {
+                this.measure(waiting, turn.at, false);
+            }
+
+            this.waiting = [];
         }
 
-        const nextAt = nextAts[index] ?? null;
+        if (turn.tools.length > 0) {
+            this.waiting.push({ position, index: turn.index ?? position, at: turn.at, tools: turn.tools });
+        }
+    }
 
+    result(): ToolStat[] {
+        const last = this.position - 1;
+
+        for (const waiting of this.waiting) {
+            this.measure(waiting, null, waiting.position === last);
+        }
+
+        this.waiting = [];
+        return [...this.stats.values()]
+            .map(({ anyEstimate, ...stat }) => ({
+                ...stat,
+                failureRate: stat.count > 0 ? stat.failures / stat.count : 0,
+                timing: anyEstimate ? ("upper-bound" as const) : ("exact" as const),
+            }))
+            .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    }
+
+    private measure(turn: WaitingTurn, nextAt: string | null, isLast: boolean): void {
         for (const tool of turn.tools) {
-            const stat = stats.get(tool.name) ?? {
+            const stat = this.stats.get(tool.name) ?? {
                 name: tool.name,
                 count: 0,
                 failures: 0,
@@ -330,10 +429,10 @@ export function buildToolStats(options: ToolStatsOptions): ToolStat[] {
                 stat.failures += 1;
             }
 
-            const pending = tool.result === null && index === turns.length - 1;
+            const pending = tool.result === null && isLast;
             const measured = pending
                 ? null
-                : durationOf({ toolId: tool.id, turnAt: turn.at, nextAt, native: options.native });
+                : durationOf({ toolId: tool.id, turnAt: turn.at, nextAt, native: this.native });
 
             if (measured) {
                 stat.totalMs += measured.ms;
@@ -342,19 +441,22 @@ export function buildToolStats(options: ToolStatsOptions): ToolStat[] {
                 if (stat.slowestMs === null || measured.ms > stat.slowestMs) {
                     stat.slowestMs = measured.ms;
                     stat.slowestToolId = tool.id;
-                    stat.slowestTurnIndex = turn.index ?? index;
+                    stat.slowestTurnIndex = turn.index;
                 }
             }
 
-            stats.set(tool.name, stat);
+            this.stats.set(tool.name, stat);
         }
     }
+}
 
-    return [...stats.values()]
-        .map(({ anyEstimate, ...stat }) => ({
-            ...stat,
-            failureRate: stat.count > 0 ? stat.failures / stat.count : 0,
-            timing: anyEstimate ? ("upper-bound" as const) : ("exact" as const),
-        }))
-        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+/** Per tool name: calls, failures, total and slowest duration. Most used first. */
+export function buildToolStats(options: ToolStatsOptions): ToolStat[] {
+    const fold = new ToolStatsFold(options.native);
+
+    for (const turn of options.turns) {
+        fold.add(turn);
+    }
+
+    return fold.result();
 }

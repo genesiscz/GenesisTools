@@ -827,7 +827,7 @@ export function createClaudeHistoryOperations(): ClaudeHistoryOperations {
         currentModel: claudeCurrentModel,
         lastPrompt: claudeLastPrompt,
         readToolCalls: claudeToolCalls,
-        scanInsights: (text) => ({ native: scanClaudeNative(text), defaultModel: null }),
+        scanInsights: (lines) => ({ native: scanClaudeNative(lines), defaultModel: null }),
         rowAnchors: claudeRowAnchors,
     };
 }

@@ -96,6 +96,21 @@ export interface TurnIndex {
     lineScanned?: number;
 }
 
+/** Where each index `turnIndexFor` returned is saved, so a reader that finds it wrong can discard it. */
+const savedAt = new WeakMap<TurnIndex, string>();
+
+/**
+ * Drops an index whose offsets no longer give its turns. Its stamp and hashes still match the file, so
+ * `turnIndexFor` would return it again on every call; without it the next call builds from byte 0.
+ */
+function discardMismatched(index: TurnIndex): void {
+    const file = savedAt.get(index);
+    if (file) {
+        logger.info({ path: index.path }, "turn index: disagrees with its lines, discarded");
+        rmSync(file, { force: true });
+    }
+}
+
 /** The assistant message id of a raw line, when it has one. */
 function assistantMessageId(message: ConversationMessage): string | undefined {
     if (message.type !== "assistant") {
@@ -115,6 +130,8 @@ export interface TurnIndexOptions {
     budget?: IndexBuildBudget;
     /** Bytes one build step reads; `BUILD_PAGE_BYTES` when absent. */
     pageBytes?: number;
+    /** Told why the build failed, which the null of `turnIndexOfTranscript` cannot tell from an unfinished one. */
+    onError?: (error: unknown) => void;
 }
 
 /** A cap on one call's index build: wall time and bytes read. */
@@ -437,6 +454,7 @@ export function turnIndexFor(path: string, options: TurnIndexOptions = {}): Turn
     const reason = rebuildReason({ index, path, stamp, headHash });
     const sameStamp = was?.size === size && was.mtimeMs === stamp.mtimeMs && was.ino === stamp.ino;
     if (index && reason === null && sameStamp && !index.building) {
+        savedAt.set(index, file);
         return index;
     }
 
@@ -495,6 +513,7 @@ export function turnIndexFor(path: string, options: TurnIndexOptions = {}): Turn
         return null;
     }
 
+    savedAt.set(built, file);
     return built;
 }
 
@@ -532,6 +551,7 @@ export function indexedTurnAt(path: string, index: TurnIndex, position: number):
         const turns = turnsInRange(path, offsets[first], end < total ? offsets[end] : index.indexedBytes);
         if (turns.length !== end - first) {
             logger.debug({ path, position, expected: end - first, got: turns.length }, "turn index mismatch");
+            discardMismatched(index);
             return null;
         }
 
@@ -619,6 +639,7 @@ export function turnIndexOfTranscript(resolved: ResolvedTranscript, options: Tur
         return turnIndexFor(resolved.filePath, options);
     } catch (error) {
         logger.debug({ error, path: resolved.filePath }, "transcript turn index unavailable");
+        options.onError?.(error);
         return null;
     }
 }
@@ -666,6 +687,7 @@ function indexedPageTurns(input: {
     const tail = claudeMessagesToTurns(messages);
     if (tail.length !== stopAt - first) {
         logger.debug({ path, expected: stopAt - first, got: tail.length }, "turn index mismatch");
+        discardMismatched(index);
         return null;
     }
 
@@ -674,6 +696,8 @@ function indexedPageTurns(input: {
 
 /** A build with no cap: an explicit read of a whole session (insights, a period of it), still one page in memory. */
 export const UNCAPPED_BUILD: IndexBuildBudget = { ms: Number.POSITIVE_INFINITY, bytes: Number.POSITIVE_INFINITY };
+
+export class TurnIndexMismatchError extends Error {}
 
 /**
  * Every turn of a session through its finished index, `pageTurns` at a time, so a fold over a multi-GB session holds
@@ -694,7 +718,9 @@ export function indexedTurnPages(
         for (let offset = 0; offset < index.turnOffsets.length; offset += pageTurns) {
             const page = indexedPageTurns({ path: resolved.filePath, index, offset, limit: pageTurns });
             if (!page) {
-                throw new Error(`The turn index of ${resolved.filePath} disagrees with its lines at turn ${offset}`);
+                throw new TurnIndexMismatchError(
+                    `The turn index of ${resolved.filePath} disagrees with its lines at turn ${offset}`
+                );
             }
 
             yield page;
