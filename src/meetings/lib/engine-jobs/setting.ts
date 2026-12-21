@@ -5,10 +5,17 @@ import {
     ENGINE_ON_BATTERY,
     type MeetingsConfig,
     type MeetingsConfigStore,
-    UnknownProjectError,
 } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { applyConfigEdits } from "../config-edit";
+import {
+    choiceRows,
+    chooseSetting,
+    type Resolved,
+    refuseUnknownProject,
+    type SettingWords,
+    shownLevels,
+} from "../settings/levels";
 import {
     ENGINE_SETTING_KEYS,
     type EngineSettingKey,
@@ -21,19 +28,9 @@ const { log } = logger.scoped("meetings-engine-jobs");
 type AfterRecording = (typeof ENGINE_AFTER_RECORDING)[number];
 type OnBattery = (typeof ENGINE_ON_BATTERY)[number];
 
-/** Where a value came from: the meeting's project, the global setting, or the default of the code. */
-export type EngineRunSource = "project" | "global" | "default";
-
-export interface EngineRunChoice<T> {
-    readonly value: T;
-    readonly from: EngineRunSource;
-    /** A saved value this version does not know; `value` runs in its place. */
-    readonly unknown?: string;
-}
-
 export interface ResolvedEngineRun {
-    readonly afterRecording: EngineRunChoice<AfterRecording>;
-    readonly onBattery: EngineRunChoice<OnBattery>;
+    readonly afterRecording: Resolved<AfterRecording>;
+    readonly onBattery: Resolved<OnBattery>;
 }
 
 interface EngineConfig {
@@ -42,28 +39,6 @@ interface EngineConfig {
 }
 
 export const ENGINE_RUN_DEFAULTS = { afterRecording: "guess", onBattery: "wait" } as const;
-
-/** One key: the project's value, else the global one, else the default. An unknown value runs as the careful choice. */
-function choose<T extends string>(
-    saved: { project?: string; global?: string },
-    options: { values: readonly T[]; fallback: T; whenUnknown: T }
-): EngineRunChoice<T> {
-    const from = saved.project !== undefined ? "project" : "global";
-    const given = saved.project ?? saved.global;
-
-    if (given === undefined) {
-        return { value: options.fallback, from: "default" };
-    }
-
-    const known = options.values.find((value) => value === given);
-
-    if (known !== undefined) {
-        return { value: known, from };
-    }
-
-    log.warn({ given, from, whenUnknown: options.whenUnknown }, "a saved engine setting is unknown to this version");
-    return { value: options.whenUnknown, from, unknown: given };
-}
 
 /**
  * The one rule for the engine's run after a recording, used by the end of a recording, the service and every command:
@@ -77,22 +52,19 @@ export function resolveEngineRun(input: {
     const project = record.project ? config.projects[record.project]?.engine : undefined;
     const global = config.global.engine;
     const resolved = {
-        afterRecording: choose(
+        afterRecording: chooseSetting(
+            "engine.afterRecording",
             { project: project?.afterRecording, global: global.afterRecording },
             { values: ENGINE_AFTER_RECORDING, fallback: ENGINE_RUN_DEFAULTS.afterRecording, whenUnknown: "off" }
         ),
-        onBattery: choose(
+        onBattery: chooseSetting(
+            "engine.onBattery",
             { project: project?.onBattery, global: global.onBattery },
             { values: ENGINE_ON_BATTERY, fallback: ENGINE_RUN_DEFAULTS.onBattery, whenUnknown: "wait" }
         ),
     };
     log.debug({ project: record.project, resolved }, "engine run after a recording resolved");
     return resolved;
-}
-
-interface Words {
-    readonly title: string;
-    readonly description: string;
 }
 
 /** What each choice means to a person; every door shows these words, and Swift holds none of them. */
@@ -107,7 +79,7 @@ const SETTINGS = {
                 description: "It writes suggestions for speakers and misheard terms. It applies none of them.",
             },
             off: { title: "Do nothing", description: "The engine works on a meeting only when you ask for it." },
-        } satisfies Record<AfterRecording, Words>,
+        } satisfies Record<AfterRecording, SettingWords>,
     },
     "engine.onBattery": {
         title: "On battery",
@@ -116,11 +88,11 @@ const SETTINGS = {
         choices: {
             wait: { title: "Wait for power", description: "The work starts when the Mac is on the power adapter." },
             run: { title: "Work on battery too", description: "The work starts at once and uses the battery." },
-        } satisfies Record<OnBattery, Words>,
+        } satisfies Record<OnBattery, SettingWords>,
     },
 } as const satisfies Record<
     EngineSettingKey,
-    Words & { name: keyof ResolvedEngineRun; choices: Record<string, Words> }
+    SettingWords & { name: keyof ResolvedEngineRun; choices: Record<string, SettingWords> }
 >;
 
 /**
@@ -145,28 +117,20 @@ export async function engineSettings(options: {
     const resolved = resolveEngineRun({ record: { project }, config });
     const settings = ENGINE_SETTING_KEYS.map((key): EngineSettingRow => {
         const { name, choices, title, description } = SETTINGS[key];
-        const own = project ? config.projects[project]?.engine?.[name] : undefined;
-        const shared = config.global.engine[name];
         return {
             key,
             title,
             description,
             ...resolved[name],
-            saved: { ...(own ? { project: own } : {}), ...(shared ? { global: shared } : {}) },
+            saved: shownLevels({
+                project: project ? config.projects[project]?.engine?.[name] : undefined,
+                global: config.global.engine[name],
+            }),
             fallback: ENGINE_RUN_DEFAULTS[name],
-            choices: Object.entries<Words>(choices).map(([id, words]) => ({ id, ...words })),
+            choices: choiceRows(choices),
         };
     });
     return { ...(project ? { project } : {}), settings };
-}
-
-function refuseUnknownProject(config: EngineConfig, project: string | undefined): void {
-    if (project !== undefined && !Object.hasOwn(config.projects, project)) {
-        throw new UnknownProjectError(
-            project,
-            `No project ${project}. The known ones: ${Object.keys(config.projects).join(", ") || "none"}`
-        );
-    }
 }
 
 /** A key as a person types it: whole (`engine.onBattery`) or its last word (`onBattery`). */

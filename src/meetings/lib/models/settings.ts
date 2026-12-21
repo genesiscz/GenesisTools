@@ -23,19 +23,21 @@ import {
 } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { applyConfigEdits } from "../config-edit";
+import {
+    choiceRows,
+    chooseSetting,
+    type Resolved,
+    refuseUnknownProject,
+    type SavedLevels,
+    type SettingSource,
+    type SettingWords,
+    savedSetting,
+    shownLevels,
+} from "../settings/levels";
 import type { ModelSettingRow, ModelSettingsReport } from "./report-schema";
 import { MODEL_SETTING_KEYS, type ModelSettingKey } from "./setting-keys";
 
 const { log } = logger.scoped("meetings-models");
-
-export type SettingSource = "project" | "global" | "default";
-
-/** A setting's value with where it came from. `unknown` is a saved value this version does not know. */
-export interface Resolved<T> {
-    readonly value: T;
-    readonly from: SettingSource;
-    readonly unknown?: string;
-}
 
 export interface ResolvedWords {
     readonly witness: Resolved<WordsWitnessName>;
@@ -71,7 +73,7 @@ const CHOICE_WORDS = {
             title: "Rules, then a model",
             description: "The rules run first, and a model reads the transcript only for the voices they leave open.",
         },
-    } satisfies Record<WordsWitnessName, ChoiceWords>,
+    } satisfies Record<WordsWitnessName, SettingWords>,
     "models.access": {
         off: { title: "Off", description: "No model call, on any account." },
         subscriptions: {
@@ -82,7 +84,7 @@ const CHOICE_WORDS = {
             title: "Subscriptions and API accounts",
             description: "Also an API account, but only the one you name as the account. Each call can cost money.",
         },
-    } satisfies Record<ModelAccess, ChoiceWords>,
+    } satisfies Record<ModelAccess, SettingWords>,
     "models.runs": {
         here: { title: "On this Mac", description: "The call goes from this Mac to the provider, on your account." },
         server: {
@@ -90,7 +92,7 @@ const CHOICE_WORDS = {
             description:
                 "A server gets only the text of the task and answers with voice ids and names. None exists yet.",
         },
-    } satisfies Record<ModelRuns, ChoiceWords>,
+    } satisfies Record<ModelRuns, SettingWords>,
     "models.log": {
         full: {
             title: "Everything",
@@ -100,24 +102,15 @@ const CHOICE_WORDS = {
             title: "Facts only",
             description: "Each call keeps when, which account, tokens and result, but no text.",
         },
-    } satisfies Record<ModelLog, ChoiceWords>,
+    } satisfies Record<ModelLog, SettingWords>,
 };
 
-interface ChoiceWords {
-    readonly title: string;
-    readonly description: string;
-}
-
-interface SettingChoice extends ChoiceWords {
-    readonly id: string;
-}
-
-interface SettingWords extends ChoiceWords {
+interface ModelSettingWords extends SettingWords {
     /** What runs when neither the project nor the global level saves one; absent: the account decides. */
     readonly fallback?: string;
 }
 
-const SETTINGS: Record<ModelSettingKey, SettingWords> = {
+const SETTINGS: Record<ModelSettingKey, ModelSettingWords> = {
     "words.witness": {
         title: "Names from the words",
         description: "What reads the transcript to name voices, beside the sound.",
@@ -170,43 +163,17 @@ function savedAt(level: ConfigGroups["global"] | ConfigGroups["projects"][string
     }
 }
 
-function savedValue({ config, project }: ResolveInput, key: ModelSettingKey): Resolved<string | undefined> {
-    const own = project ? savedAt(config.projects[project], key) : undefined;
-
-    if (own !== undefined) {
-        return { value: own, from: "project" };
-    }
-
-    const shared = savedAt(config.global, key);
-    return shared === undefined ? { value: undefined, from: "default" } : { value: shared, from: "global" };
-}
-
-/**
- * One closed choice: the project's value, else the global one, else the default. A value this version does not know
- * runs as `whenUnknown`, which is the careful side of the choice, and is reported.
- */
-function choice<T extends string>(
-    saved: Resolved<string | undefined>,
-    options: { values: readonly T[]; fallback: T; whenUnknown: T }
-): Resolved<T> {
-    if (saved.value === undefined) {
-        return { value: options.fallback, from: "default" };
-    }
-
-    const known = options.values.find((value) => value === saved.value);
-
-    if (known !== undefined) {
-        return { value: known, from: saved.from };
-    }
-
-    log.warn({ saved, whenUnknown: options.whenUnknown }, "a saved meetings model setting is unknown to this version");
-    return { value: options.whenUnknown, from: saved.from, unknown: saved.value };
+function levelsOf({ config, project }: ResolveInput, key: ModelSettingKey): SavedLevels {
+    return {
+        project: project ? savedAt(config.projects[project], key) : undefined,
+        global: savedAt(config.global, key),
+    };
 }
 
 /** Which witness names voices from the words, for one project or for a meeting without one. */
 export function resolveWords(input: ResolveInput): ResolvedWords {
     return {
-        witness: choice(savedValue(input, "words.witness"), {
+        witness: chooseSetting("words.witness", levelsOf(input, "words.witness"), {
             values: WORDS_WITNESSES,
             fallback: "rules",
             whenUnknown: "rules",
@@ -217,17 +184,25 @@ export function resolveWords(input: ResolveInput): ResolvedWords {
 
 /** How a model may be asked, for one project or for a meeting without one. Each key resolves alone. */
 export function resolveModels(input: ResolveInput): ResolvedModels {
-    const account = savedValue(input, "models.account");
+    const account = savedSetting(levelsOf(input, "models.account"));
     return {
-        access: choice(savedValue(input, "models.access"), {
+        access: chooseSetting("models.access", levelsOf(input, "models.access"), {
             values: MODEL_ACCESS,
             fallback: DEFAULT_MODEL_ACCESS,
             whenUnknown: "off",
         }),
         account: { value: account.value ?? "auto", from: account.from },
-        name: savedValue(input, "models.name"),
-        runs: choice(savedValue(input, "models.runs"), { values: MODEL_RUNS, fallback: "here", whenUnknown: "server" }),
-        log: choice(savedValue(input, "models.log"), { values: MODEL_LOGS, fallback: "full", whenUnknown: "full" }),
+        name: savedSetting(levelsOf(input, "models.name")),
+        runs: chooseSetting("models.runs", levelsOf(input, "models.runs"), {
+            values: MODEL_RUNS,
+            fallback: "here",
+            whenUnknown: "server",
+        }),
+        log: chooseSetting("models.log", levelsOf(input, "models.log"), {
+            values: MODEL_LOGS,
+            fallback: "full",
+            whenUnknown: "full",
+        }),
         ...(input.project ? { project: input.project } : {}),
     };
 }
@@ -246,14 +221,8 @@ export function changeCommand(
     );
 }
 
-function refuseUnknownProject(config: ConfigGroups, project: string | undefined): void {
-    if (project !== undefined && !config.projects[project]) {
-        throw new Error(`No project ${project}. The known ones: ${Object.keys(config.projects).join(", ") || "none"}`);
-    }
-}
-
 /** Names, providers and billing only: no credential is read for a list. */
-async function accountChoices(): Promise<SettingChoice[]> {
+async function accountChoices(): Promise<ModelSettingRow["choices"]> {
     const accounts = (await AiConfigStore.readOnly()).accounts({ enabled: true });
     return [
         {
@@ -272,7 +241,7 @@ async function accountChoices(): Promise<SettingChoice[]> {
     ];
 }
 
-async function choicesOf(key: ModelSettingKey): Promise<SettingChoice[] | undefined> {
+async function choicesOf(key: ModelSettingKey): Promise<ModelSettingRow["choices"]> {
     if (key === "models.name") {
         return undefined;
     }
@@ -281,7 +250,7 @@ async function choicesOf(key: ModelSettingKey): Promise<SettingChoice[] | undefi
         return accountChoices();
     }
 
-    return Object.entries<ChoiceWords>(CHOICE_WORDS[key]).map(([id, words]) => ({ id, ...words }));
+    return choiceRows(CHOICE_WORDS[key]);
 }
 
 /**
@@ -308,14 +277,12 @@ export async function modelSettings(options: {
     };
     const settings = await Promise.all(
         MODEL_SETTING_KEYS.map(async (key): Promise<ModelSettingRow> => {
-            const own = project ? savedAt(config.projects[project], key) : undefined;
-            const shared = savedAt(config.global, key);
             const choices = await choicesOf(key);
             return {
                 key,
                 ...SETTINGS[key],
                 ...resolved[key],
-                saved: { ...(own ? { project: own } : {}), ...(shared ? { global: shared } : {}) },
+                saved: shownLevels(levelsOf(input, key)),
                 ...(choices ? { choices } : {}),
             };
         })

@@ -11,9 +11,10 @@ import { waitForJob } from "../lib/engine-jobs/gate";
 import { describeJob, type EngineJob, type EngineJobLine, followCommand, isActive } from "../lib/engine-jobs/job";
 import { launchEngineService } from "../lib/engine-jobs/request";
 import { parseEngineSettingKey } from "../lib/engine-jobs/setting";
-import type { EngineSettingRow, EngineSettingsReport } from "../lib/engine-jobs/settings-schema";
+import type { EngineSettingsReport } from "../lib/engine-jobs/settings-schema";
 import { EngineJobStore } from "../lib/engine-jobs/store";
 import { withMeetingsClient } from "../lib/service/client";
+import { settingOrigin } from "../lib/settings/levels";
 import { errorText, fail, unknownMeetingText } from "../lib/shared";
 
 interface JsonFlag {
@@ -239,12 +240,6 @@ async function cancel(ref: string, opts: JsonFlag): Promise<void> {
     }
 }
 
-function originText(row: EngineSettingRow, project: string | undefined): string {
-    const where = { project: `saved on project ${project}`, global: "saved for every project", default: "the default" };
-    const unknown = row.unknown ? `; the saved "${row.unknown}" is unknown to this version` : "";
-    return `${where[row.from]}${unknown}`;
-}
-
 function printSettings(report: EngineSettingsReport, opts: JsonFlag): void {
     if (opts.json) {
         out.result(json(report));
@@ -254,7 +249,7 @@ function printSettings(report: EngineSettingsReport, opts: JsonFlag): void {
     for (const row of report.settings) {
         const picked = row.choices?.find((choice) => choice.id === row.value);
         const others = row.choices?.filter((choice) => choice.id !== row.value).map((choice) => choice.id) ?? [];
-        out.println(`${row.key}: ${row.value} (${originText(row, report.project)}; also: ${others.join(", ")})`);
+        out.println(`${row.key}: ${row.value} (${settingOrigin(row, report.project)}; also: ${others.join(", ")})`);
         out.println(`  ${row.title}: ${picked?.title}. ${picked?.description}`);
     }
 }

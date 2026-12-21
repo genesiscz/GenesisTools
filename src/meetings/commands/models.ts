@@ -6,9 +6,10 @@ import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { Command } from "commander";
 import { listModelCalls, type ModelCallFacts, readModelCall } from "../lib/models/call-log";
-import type { ModelSettingRow, ModelSettingsReport } from "../lib/models/report-schema";
+import type { ModelSettingsReport } from "../lib/models/report-schema";
 import { MODEL_SETTING_KEYS } from "../lib/models/setting-keys";
 import { modelSettings, parseModelSettingKey, setModelSetting, settingsProject } from "../lib/models/settings";
+import { settingOrigin } from "../lib/settings/levels";
 import { fail, unknownMeetingText } from "../lib/shared";
 
 interface JsonOption {
@@ -31,12 +32,6 @@ function recordOf(store: MeetingStore, ref: string): MeetingRecord {
     return record;
 }
 
-function origin(row: ModelSettingRow, project: string | undefined): string {
-    const where = { project: `saved on project ${project}`, global: "saved for every project", default: "the default" };
-    const unknown = row.unknown ? `; the saved "${row.unknown}" is unknown to this version` : "";
-    return `${where[row.from]}${unknown}`;
-}
-
 function printSettings(report: ModelSettingsReport, opts: JsonOption): void {
     if (opts.json) {
         out.result(SafeJSON.stringify(report, null, 2));
@@ -45,7 +40,11 @@ function printSettings(report: ModelSettingsReport, opts: JsonOption): void {
 
     for (const row of report.settings) {
         const picked = row.choices?.find((choice) => choice.id === row.value);
-        ui.kv(row.key, `${row.value ?? "the account's default model"}, ${origin(row, report.project)}`, KEY_WIDTH);
+        ui.kv(
+            row.key,
+            `${row.value ?? "the account's default model"}, ${settingOrigin(row, report.project)}`,
+            KEY_WIDTH
+        );
         ui.dim(`  ${row.title}. ${picked?.description ?? row.description}`);
     }
 }
