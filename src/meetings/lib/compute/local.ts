@@ -10,7 +10,7 @@ import {
     type Failure,
     fail,
     type Job,
-    limits,
+    kindLimits,
     type Profile,
     type Result,
     type Scope,
@@ -39,7 +39,7 @@ class LocalCompute implements Compute {
             return fail("unavailable");
         }
         const start = this.now();
-        const deadlineMs = Math.min(scope.deadlineMs, start + limits.lifetime);
+        const deadlineMs = Math.min(scope.deadlineMs, start + kindLimits[submission.spec.kind].lifetime);
         const remaining = deadlineMs - start;
         if (!Number.isFinite(scope.deadlineMs) || !Number.isFinite(remaining) || remaining <= 0) {
             return fail("timeout");

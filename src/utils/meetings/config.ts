@@ -75,10 +75,40 @@ export const MEETINGS_MODES = ["legacy", "guarded", "automatic", "three-pass"] a
 export type MeetingsModeName = (typeof MEETINGS_MODES)[number];
 export const meetingsModeSchema = z.enum(MEETINGS_MODES);
 
+/** Which witness names voices from the words that were said: none, local rules, or the rules and then a model. */
+export const WORDS_WITNESSES = ["off", "rules", "model"] as const;
+export type WordsWitnessName = (typeof WORDS_WITNESSES)[number];
+/** Where a model call of meetings runs: in this process on the owner's accounts, or on a server. */
+export const MODEL_RUNS = ["here", "server"] as const;
+export type ModelRuns = (typeof MODEL_RUNS)[number];
+/** What the file of a model call keeps: every text, or only the facts around them. */
+export const MODEL_LOGS = ["full", "off"] as const;
+export type ModelLog = (typeof MODEL_LOGS)[number];
+
+/**
+ * Saved as text and read by the resolvers (`src/meetings/lib/models/settings.ts`), which know each value, its default
+ * and what an unknown one means. An enum here would refuse the whole config over a value a newer build wrote.
+ */
+const savedChoice = z.string().trim().min(1).optional();
+/** `global.words` and `projects.<name>.words`: which witness runs. */
+const wordsSchema = z.object({ witness: savedChoice });
+/** `global.models` and `projects.<name>.models`: what any model call of meetings needs. A project overrides each key alone. */
+const modelsSchema = z.object({
+    access: savedChoice,
+    /** `auto`, or the id of an account in the AI config. */
+    account: savedChoice,
+    /** A model id; unset, the account's own default. */
+    name: savedChoice,
+    runs: savedChoice,
+    log: savedChoice,
+});
+
 const projectSchema = z.object({
     dictionary: dictionaryLevelSchema.optional(),
     /** The engine mode of this project's meetings. A meeting's own `mode` wins; unset, each command keeps its default. */
     mode: meetingsModeSchema.optional(),
+    words: wordsSchema.optional(),
+    models: modelsSchema.optional(),
     match: projectMatchSchema.optional(),
     /** Labels a meeting of this project can carry, to group meetings finer than a project (shop: "Checkout 2.0"). */
     labels: strings,
@@ -932,6 +962,8 @@ const storedConfigSchema = z
                     })
                     .prefault({}),
                 speakerLabels: speakerLabelsSchema.prefault({}),
+                words: wordsSchema.optional(),
+                models: modelsSchema.optional(),
                 assign: assignSchema.prefault({}),
                 people: z
                     .object({
