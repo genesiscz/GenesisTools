@@ -264,14 +264,20 @@ async function readImage(
         size = info.size;
         mtime = info.mtimeMs;
     } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        const gone = error instanceof Error && "code" in error && error.code === "ENOENT";
+        // Every snapshot after the retry window meets the same missing file again: it is news once.
+        if (!gone || !missingUntil.has(path)) {
+            logger.debug({ error, path }, "widget card image: path does not exist");
+        }
+
+        if (gone) {
             missingUntil.delete(path);
             if (missingUntil.size >= IMAGE_CACHE_LIMIT) {
                 missingUntil.delete(missingUntil.keys().next().value as string);
             }
             missingUntil.set(path, Date.now() + MISSING_RETRY_MS);
         }
-        logger.debug({ error, path }, "widget card image: path does not exist");
+
         return null;
     }
 

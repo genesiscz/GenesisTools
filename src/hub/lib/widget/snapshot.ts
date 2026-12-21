@@ -69,6 +69,8 @@ import { readWidgetState } from "./storage";
 import { parseWidgetSessionKey, shownOutgoing, type WidgetTarget, widgetSessionKey } from "./types";
 
 const prof = profiler.scope("widget");
+/** A step of a snapshot shorter than this is not logged: at one snapshot a second they were 40% of the widget's lines. */
+const STEP_LOG_MS = 1;
 
 /** How long a quiet session's items keep counting in the badges: the hub's Inbox uses the same rule. */
 export { INBOX_STALE_MS };
@@ -965,7 +967,7 @@ export async function widgetSnapshot({
         errors.push(`Agent list: ${rosterStatus.error}. Showing the last completed list.`);
     }
     async function read<T>(name: string, fn: () => T | Promise<T>, fallback: T, timed = true): Promise<T> {
-        const stop = timed ? prof.start(name) : undefined;
+        const stop = timed ? prof.start(name, undefined, STEP_LOG_MS) : undefined;
         try {
             const value = fn();
             return value instanceof Promise ? await value : value;
@@ -1364,7 +1366,7 @@ export async function widgetSnapshot({
     const dialogBySession = new Map<string, OpenQuestion[]>();
     if (sources.dialogs) {
         // One timer for the loop, not one per session: 1,450 lines per snapshot were most of the profiling log.
-        const stopDialogs = prof.start("dialogs");
+        const stopDialogs = prof.start("dialogs", undefined, STEP_LOG_MS);
         const recorded = new Map<DialogProvider, Set<string> | undefined>();
         for (const session of sessions.values()) {
             const provider = session.target.provider;

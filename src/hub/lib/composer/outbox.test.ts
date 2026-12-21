@@ -40,6 +40,7 @@ import { env } from "@genesiscz/utils/env";
 import { SQLITE_LOCK_FILE_IGNORE_GLOBS } from "@genesiscz/utils/fs/watcher";
 import { encodeRgbaToPng } from "@genesiscz/utils/image/raster";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import * as nativeInbox from "@genesiscz/utils/macos/native-inbox";
 import * as commands from "@genesiscz/utils/process/bounded-command";
 import * as fileLock from "@genesiscz/utils/storage/file-lock";
@@ -6550,6 +6551,26 @@ describe("inbox card images and agent messages", () => {
         expect((await liftCardImages([`![again](${embedded})`], { existing: [existing] })).attachments).toEqual([
             existing,
         ]);
+    });
+
+    test("a missing picture is logged once, not by every snapshot after its retry window", async () => {
+        const directory = await root();
+        const gone = join(directory, "gone.png");
+        const debug = spyOn(logger, "debug");
+        const clock = spyOn(Date, "now");
+        const logged = () =>
+            debug.mock.calls.filter((call) => call[1] === "widget card image: path does not exist").length;
+
+        try {
+            clock.mockReturnValue(1_000_000);
+            await liftCardImages([`![gone](${gone})`]);
+            clock.mockReturnValue(1_060_000);
+            await liftCardImages([`![gone](${gone})`]);
+            expect(logged()).toBe(1);
+        } finally {
+            debug.mockRestore();
+            clock.mockRestore();
+        }
     });
 
     test("a snapshot reads a few new image files at most, and the next one lifts the rest from where it stopped", async () => {
