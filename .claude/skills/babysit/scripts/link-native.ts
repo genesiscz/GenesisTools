@@ -2,7 +2,7 @@
 /**
  * Point each native file (Mach-O executable, .node, .dylib) in a worktree's node_modules at the main checkout's
  * byte-identical twin with a symlink. On 2026-10-14 syspolicyd sat at 100% CPU and blocked the first exec or dlopen
- * of every NEW native file, so a fresh worktree's tsgo, biome and native add-ons hung at _dyld_start; the main
+ * of every NEW native file, so a fresh worktree's typecheck, biome and native add-ons hung at _dyld_start; the main
  * checkout's copies had been assessed before and ran at once. Harmless when syspolicyd is healthy.
  *
  *   bun link-native.ts --main <checkout> <worktree> [...]

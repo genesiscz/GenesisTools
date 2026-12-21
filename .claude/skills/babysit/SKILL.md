@@ -159,12 +159,10 @@ or approved PR.
 ## 6. Judge each worker commit (fable-judge, inline)
 
 🛑 Invoke `fable-judge` for every round before the push. Read the worker's summary, its reply file and the full diff
-together: `bun .claude/skills/babysit/scripts/judge-pack.ts --wt <worktree> --range origin/<branch>..HEAD --replies <reply json> --report <worker-final
-file> --out <file>`. The checklist is [references/judging.md](references/judging.md). In short: the diff is the truth;
+together: `bun .claude/skills/babysit/scripts/judge-pack.ts --wt <worktree> --range origin/<branch>..HEAD --replies <reply json> --report <worker-final file> --out <file>`. The checklist is [references/judging.md](references/judging.md). In short: the diff is the truth;
 rerun every claimed check; plant the old code back to prove each new test fails without the fix; check the module's
 contracts and callers; check scope, one commit, nothing staged that is not the worker's; check the reply texts against
-the final code. Verdict per PR: VERIFIED, VERIFIED WITH CAVEATS or REFUTED, with evidence. Judge against the same
-round policy the brief carried.
+the final code. Verdict per PR: VERIFIED, VERIFIED WITH CAVEATS or REFUTED, with evidence. Judge against the same derived round policy (`scripts/policy.ts`) that the brief carried.
 
 🛑 **Swift.** CI runs no Swift. A Swift change the worker could not run is not judged until its tests ran through
 `swift-slot.ts`; `swift-typecheck.ts` proves only that it compiles.

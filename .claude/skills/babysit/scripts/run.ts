@@ -3,11 +3,10 @@
  * The run dir comes from `--run <dir>` or `BABYSIT_RUN`. Only `vault` and `judge` have no sensible default.
  *
  *   { "vault": "<notes folder of this run>", "judge": "Claude Opus 5.5", "repo": "owner/name",
- *     "worktrees": "<dir>", "reviewLoopScripts": "<dir>", "prs": [...], ... }
+ *     "worktrees": "<dir>", "prs": [...], ... }
  */
 
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -25,7 +24,6 @@ export interface RunCard {
     judge: string;
     /** Parent folder of the per-PR worker worktrees (`bs-<N>`). */
     worktrees: string;
-    reviewLoopScripts: string;
     /** Publication requires true or an explicit --post; absent permission means ask. */
     post?: boolean | "ask";
     /**
@@ -174,9 +172,29 @@ export function runPaths(given: string): { runDir: string; cardPath: string } {
     return { runDir: path, cardPath: join(path, "run.json") };
 }
 
+/** The newest run folders under `root` (`<project>/<session>/<name>/run.json`), this session's first. */
+export function newestRunDirs(root = "/tmp/cc", session = env.get("CLAUDE_CODE_SESSION_ID")): string[] {
+    if (!existsSync(root)) {
+        return [];
+    }
+
+    return [...new Bun.Glob("*/*/*/run.json").scanSync({ cwd: root, onlyFiles: true })]
+        .map((card) => ({ dir: join(root, dirname(card)), mine: session ? card.split("/")[1] === session : false }))
+        .map((entry) => ({ ...entry, at: statSync(join(entry.dir, "run.json")).mtimeMs }))
+        .sort((a, b) => Number(b.mine) - Number(a.mine) || b.at - a.at)
+        .slice(0, 3)
+        .map((entry) => entry.dir);
+}
+
 export function loadRun(dir = flag("--run") ?? env.get("BABYSIT_RUN")): RunCard {
     if (!dir) {
-        console.error("no run dir: pass --run <dir> or set BABYSIT_RUN");
+        const newest = newestRunDirs();
+        console.error(
+            [
+                "no run dir: pass --run <dir> or set BABYSIT_RUN",
+                ...newest.map((runDir) => `  newest: --run ${runDir}`),
+            ].join("\n")
+        );
         process.exit(2);
     }
 
@@ -208,7 +226,6 @@ export function loadRun(dir = flag("--run") ?? env.get("BABYSIT_RUN")): RunCard 
         judge: text("judge") ?? "Claude",
         post: typeof card.post === "boolean" ? card.post : "ask",
         worktrees: text("worktrees") ?? join(runDir, "worktrees"),
-        reviewLoopScripts: text("reviewLoopScripts") ?? join(homedir(), ".claude/skills/review-loop/scripts"),
         verify: Array.isArray(card.verify) && card.verify.every(isVerifyEntry) ? card.verify : undefined,
     };
 }
@@ -227,8 +244,6 @@ export function worktreeFor(run: RunCard, target: string | number): string {
 
 /** What a round has done so far. Every step of integrate.ts reads it first, so a rerun continues and repeats nothing. */
 export interface RoundRecord {
-    /** The `tools github review` session whose refs the reply file uses. */
-    session: string;
     /** The remote head that the push replaces. */
     oldHead?: string;
     /** The commit before the round's own commits: `oldHead`, or the PR's base after a restack. */
@@ -252,7 +267,7 @@ export interface Round {
     save: () => void;
 }
 
-/** The round that `--pr <N> [--part <a>] [--round <R>] [--wt <dir>] [--session <name>]` names, with its record. */
+/** The round that `--pr <N> [--part <a>] [--round <R>] [--wt <dir>]` names, with its record. */
 export function roundOf(run: RunCard): Round {
     const pr = (flag("--pr") ?? "").replace("#", "");
     const part = flag("--part") ?? "";
@@ -274,7 +289,6 @@ export function roundOf(run: RunCard): Round {
         posted: [],
         ...(existsSync(marker) ? { summary: marker } : {}),
         ...stored,
-        session: flag("--session") ?? stored?.session ?? `bs-${name}`,
     };
     return {
         pr,
