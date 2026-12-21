@@ -3,7 +3,7 @@
  *
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts run --scratch <dir>
  *       --arm <diarizer> --bench <BENCH> [--meeting <id,id>] [--library cold|as-is] [--label <name>] [--jobs 1]
- *       [--ledger <ledger.json>] [--record blind|as-is] [--sample <sampler>]
+ *       [--ledger <ledger.json>] [--record blind|as-is] [--sample <sampler>] [--keep-replay]
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts score --bench <BENCH>
  *       --labels <a,b> [--ledger <ledger.json>] [--gate] [--out <report.json>]
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts rehearsal --bench <BENCH>
@@ -17,7 +17,8 @@
  * One child per meeting runs the real `runFinishIntent` with `substitute(modes.automatic, diarize: <arm>)` and writes
  * the shown name and disposition of every transcript line to BENCH/finish/<label>/<meeting>.json. `--sample` runs another
  * registered voice sampler in place of the mode's own. The child also writes the sampler's view of every heard line to
- * BENCH/finish/<label>/hearings/<meeting>.json, which `windows.ts` reads.
+ * BENCH/finish/<label>/hearings/<meeting>.json, which `windows.ts` reads. The replay copy is removed (`tools rm`) when
+ * its result is saved; a failed run keeps it and prints its path, and `--keep-replay` keeps every one.
  *
  * `--record as-is` (a rehearsal) keeps the scored meeting as it is today instead: the whole folder is cloned (items, human
  * answers, assignments, history, journal), its record and echo cache follow the audio into the replay store, and the
@@ -86,6 +87,7 @@ import {
     piecesOf,
     rulesKey,
 } from "./rehearsal";
+import { settleReplayCopy } from "./replay-copy";
 import type { TruthLedger } from "./types";
 import { dumpHearings } from "./windows";
 
@@ -116,6 +118,7 @@ const { values: args } = parseArgs({
         ledger: { type: "string" },
         sample: { type: "string" },
         gate: { type: "boolean", default: false },
+        "keep-replay": { type: "boolean", default: false },
     },
 });
 
@@ -502,6 +505,12 @@ async function run(): Promise<void> {
             }
 
             out.log.info(`${label} ${next.meeting}: exit ${code}`);
+            const settled = await settleReplayCopy({
+                replay,
+                saved: !readJson<MeetingRun>(file).failed,
+                keep: args["keep-replay"],
+            });
+            out.log.info(`${label} ${next.meeting}: ${settled.text}`);
         }
     };
     await Promise.all(Array.from({ length: Math.max(1, Number(args.jobs)) }, worker));

@@ -15,6 +15,7 @@ import {
     personConfirmed,
     rulesKey,
 } from "./rehearsal";
+import { settleReplayCopy } from "./replay-copy";
 import { formatRttm, parseRttm } from "./rttm";
 import { aucOf, eerOf, pairScores, separationOf } from "./separation";
 import type { DerOptions, LineTruth, PersonTruth, SpeakerTurn } from "./types";
@@ -279,6 +280,44 @@ describe("truth by origin", () => {
         const found = collectTruth({ record, lines, relayed: new Set() }).truth;
         expect(found.get(0)).toMatchObject({ speaker: "Alice Example", answer: "1", answerLines: 2 });
         expect(found.get(1)).toMatchObject({ speaker: "Bob Example", answer: "2", answerLines: 1 });
+    });
+});
+
+describe("the copy of a replay", () => {
+    const settle = async (input: { saved: boolean; keep: boolean; fails?: string }) => {
+        const asked: string[] = [];
+        const settled = await settleReplayCopy({
+            replay: "/private/tmp/example/meeting-replay-a-0",
+            saved: input.saved,
+            keep: input.keep,
+            remove: async (replay) => {
+                asked.push(replay);
+                if (input.fails) {
+                    throw new Error(input.fails);
+                }
+            },
+        });
+        return {
+            ...settled,
+            asked: asked.length,
+            path: settled.text.includes("/private/tmp/example/meeting-replay-a-0"),
+        };
+    };
+
+    it("goes when the result is saved", async () => {
+        expect(await settle({ saved: true, keep: false })).toMatchObject({ removed: true, asked: 1 });
+    });
+
+    it("stays, with its path printed, when the run failed or the caller keeps it", async () => {
+        const stays = { removed: false, asked: 0, path: true };
+        expect(await settle({ saved: false, keep: false })).toMatchObject(stays);
+        expect(await settle({ saved: true, keep: true })).toMatchObject(stays);
+    });
+
+    it("never fails the run when the clean-up fails", async () => {
+        const settled = await settle({ saved: true, keep: false, fails: "no space" });
+        expect(settled).toMatchObject({ removed: false, asked: 1, path: true });
+        expect(settled.text).toContain("no space");
     });
 });
 
