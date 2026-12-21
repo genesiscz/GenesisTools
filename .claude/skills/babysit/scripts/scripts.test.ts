@@ -21,20 +21,33 @@ import {
     ritualCommand,
     watchApprovals,
 } from "./approve-codex";
+import { auditPr } from "./audit-reviews";
 import { type ConflictPick, resolutionProblems, resolveConflictText } from "./conflicts";
 import { threadRefs } from "./fetch-threads";
 import { formatStack } from "./fill-brief-stack";
 import { earlierVerdicts, PRE_PUSH_GUARDS, postingExitCode } from "./integrate";
-import { recordLandingPush } from "./land";
+import { mergeGate, recordLandingPush } from "./land";
 import { appendEvent, readEvents, renderMarkdown } from "./ledger";
-import { type Pr, trainOrder, trainRows } from "./merge-train";
+import { trainOrder, trainRow } from "./merge-train";
 import { continueVersionPick } from "./pick-unified";
 import { summarize, testEvidence } from "./plant";
 import { hitsInAddedLines, probeAddedLines } from "./probe";
 import { resolveSameText } from "./resolve-same";
 import { classifyPatch } from "./restack-verify";
 import { reviewBrief, reviewSpawnCommand } from "./review-brief";
-import { DEADLINE_EXIT, launch, loadRun, runPaths } from "./run";
+import {
+    blockingLabel,
+    ciOf,
+    type Gh,
+    ghUntil,
+    mergeBlockers,
+    readPr,
+    readRecentReviewers,
+    reviewersOf,
+    settled,
+} from "./review-state";
+import { readRounds, roundLine } from "./round-ready";
+import { DEADLINE_EXIT, launch, loadRun, parsePrArgs, runPaths } from "./run";
 import { trySwiftSlot } from "./swift-slot";
 import { parseSwiftTargets, typecheckPackage } from "./swift-typecheck";
 import {
@@ -60,6 +73,7 @@ import {
     spawnGit,
     unpickedCommits,
 } from "./versions";
+import { changedLines } from "./watch-reviews";
 import { createTaskLookup, pump } from "./watch-workers";
 
 describe("safe restack helpers", () => {
@@ -3531,56 +3545,6 @@ describe("round 7 additional review regressions", () => {
             }
         }
     });
-
-    test("a review audit fails closed for every truncated connection, including an unseen unresolved thread", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-audit-pages-"));
-        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
-        const preload = join(dir, "preload.ts");
-        const comment = (login: string) => ({ author: { login }, createdAt: "2026-01-01T00:00:00Z", body: "fixture" });
-        const threads = Array.from({ length: 101 }, (_, i) => ({
-            id: "thread-" + i,
-            isResolved: i < 100,
-            resolvedBy: { login: "fixture-lead" },
-            path: "fixture.ts",
-            comments: {
-                nodes: i < 100 ? [comment("fixture-reviewer"), comment("fixture-lead")] : [comment("fixture-reviewer")],
-            },
-        }));
-        for (const mode of ["reviewThreads", "reviews", "comments", "complete", "unresolved"]) {
-            const pullRequest = {
-                title: "fixture",
-                state: "OPEN",
-                headRefOid: "000000000",
-                reviews: { nodes: [], pageInfo: { hasNextPage: mode === "reviews" } },
-                comments: { nodes: [], pageInfo: { hasNextPage: mode === "comments" } },
-                reviewThreads: {
-                    nodes: mode === "unresolved" ? threads : threads.slice(0, 100),
-                    pageInfo: { hasNextPage: mode === "reviewThreads" },
-                },
-                timelineItems: { nodes: [] },
-            };
-            const payload = SafeJSON.stringify({
-                data: { viewer: { login: "fixture-lead" }, repository: { pullRequest } },
-            });
-            fs.writeFileSync(
-                preload,
-                "Bun.spawnSync = (args) => { if (args[0] !== 'git' && args[0] !== 'gh') throw new Error('unexpected execution'); return {exitCode:0,stdout:Buffer.from(args[0] === 'gh' ? " +
-                    SafeJSON.stringify(payload) +
-                    " : ''),stderr:Buffer.alloc(0)}; };\n"
-            );
-            const result = Bun.spawnSync(
-                [process.execPath, "--preload", preload, join(import.meta.dir, "audit-reviews.ts"), "--run", dir, "1"],
-                { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-            );
-            expect(result.exitCode, result.stderr.toString()).toBe(mode === "complete" ? 0 : 1);
-            if (["reviews", "comments", "reviewThreads"].includes(mode)) {
-                expect(result.stdout.toString()).toContain("more than 100 " + mode);
-            }
-            if (mode === "unresolved") {
-                expect(result.stdout.toString()).toContain("open 1, unanswered 1");
-            }
-        }
-    });
 });
 
 describe("round 8 review regressions", () => {
@@ -3910,65 +3874,6 @@ describe("round 10 review regressions", () => {
             "unknown time"
         );
     });
-
-    test("the audit fails reviewer-resolved unanswered threads but exempts our own documented resolutions", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-silent-resolution-"));
-        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
-        const preload = join(dir, "preload.ts");
-        const comment = (login: string) => ({
-            author: { login },
-            createdAt: "2026-01-01T00:00:00Z",
-            body: "fixture finding",
-        });
-        for (const mode of ["silent", "ours", "answered"]) {
-            const thread = {
-                id: "fixture-thread",
-                isResolved: true,
-                resolvedBy: { login: mode === "ours" ? "fixture-lead" : "fixture-reviewer" },
-                path: "fixture.ts",
-                comments: {
-                    nodes:
-                        mode === "answered"
-                            ? [comment("fixture-reviewer"), comment("fixture-lead")]
-                            : [comment("fixture-reviewer")],
-                },
-            };
-            const pullRequest = {
-                title: "fixture",
-                state: "OPEN",
-                headRefOid: "000000000",
-                reviews: { nodes: [], pageInfo: { hasNextPage: false } },
-                comments: { nodes: [], pageInfo: { hasNextPage: false } },
-                reviewThreads: { nodes: [thread], pageInfo: { hasNextPage: false } },
-                timelineItems: { nodes: [] },
-            };
-            const payload = SafeJSON.stringify({
-                data: { viewer: { login: "fixture-lead" }, repository: { pullRequest } },
-            });
-            fs.writeFileSync(
-                preload,
-                "Bun.spawnSync=(args)=>{if(args[0] !== 'git' && args[0] !== 'gh') throw new Error('unexpected command');return {exitCode:0,stdout:Buffer.from(args[0] === 'gh'?" +
-                    SafeJSON.stringify(payload) +
-                    ":''),stderr:Buffer.alloc(0)};};\n"
-            );
-            for (const flags of [[], ["--bodies"]]) {
-                const result = Bun.spawnSync(
-                    [
-                        process.execPath,
-                        "--preload",
-                        preload,
-                        join(import.meta.dir, "audit-reviews.ts"),
-                        "--run",
-                        dir,
-                        "1",
-                        ...flags,
-                    ],
-                    { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-                );
-                expect(result.exitCode, result.stderr.toString()).toBe(mode === "silent" ? 1 : 0);
-            }
-        }
-    });
 });
 
 describe("round 18 review regressions", () => {
@@ -4062,63 +3967,6 @@ describe("round 18 review regressions", () => {
             });
         }
         expect(fs.readFileSync(source, "utf8")).toBe("fixed\n");
-    });
-
-    test("review watcher bounds each child by its remaining lifetime and reports expiry", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-review-watch-limit-"));
-        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
-        for (const mode of ["hung", "updates", "failure", "invalid"]) {
-            const preload = join(dir, "preload.ts");
-            const facts = join(dir, "facts.json");
-            fs.writeFileSync(
-                preload,
-                [
-                    "import {writeFileSync} from 'node:fs';const mode=" +
-                        SafeJSON.stringify(mode) +
-                        ";let now=0;const timeouts=[];Date.now=()=>now;",
-                    "Bun.sleep=async(ms)=>{now+=ms;if(now>1000) throw new Error('fixture missed deadline');};",
-                    "Bun.spawnSync=(args,opts)=>{if(args[0] === 'git') return {exitCode:0,stdout:Buffer.alloc(0),stderr:Buffer.alloc(0)};if(args[0] !== 'bun' || !args[1].endsWith('round-ready.ts')) throw new Error('unexpected command');timeouts.push(opts.timeout??null);if(mode === 'hung') now+=opts.timeout??301;return {exitCode:['failure','hung'].includes(mode)?1:0,stdout:Buffer.from(mode === 'updates'?'#1 '+(timeouts.length<3?'same':'new')+'\\n':''),stderr:Buffer.from('fixture query failed')};};",
-                    "process.on('exit',()=>writeFileSync(" +
-                        SafeJSON.stringify(facts) +
-                        ",JSON.stringify({timeouts,now})));",
-                ].join("\n")
-            );
-            const result = Bun.spawnSync(
-                [
-                    process.execPath,
-                    "--preload",
-                    preload,
-                    join(import.meta.dir, "watch-reviews.ts"),
-                    "--run",
-                    dir,
-                    "--for",
-                    mode === "invalid" ? "Infinity" : "0.005",
-                    "--every",
-                    "0.1",
-                    "1",
-                ],
-                { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-            );
-            expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(
-                mode === "invalid" ? 2 : 124
-            );
-            const seen = SafeJSON.parse(fs.readFileSync(facts, "utf8"), { strict: true }) as {
-                timeouts: number[];
-                now: number;
-            };
-            expect(seen.timeouts).toEqual(mode === "invalid" ? [] : mode === "hung" ? [300] : [300, 200, 100]);
-            if (mode !== "invalid") {
-                expect(result.stdout.toString()).toContain("expired");
-                expect(seen.now).toBe(300);
-            }
-            if (mode === "updates") {
-                expect(result.stdout.toString().match(/#1 same/g)).toHaveLength(1);
-                expect(result.stdout.toString()).toContain("#1 new");
-            }
-            if (mode === "failure") {
-                expect(result.stdout.toString()).toContain("round-ready failed");
-            }
-        }
     });
 
     test("a signalled Swift supervisor retains its slot while its child remains alive", async () => {
@@ -4797,75 +4645,6 @@ describe("round 14 review regressions", () => {
             expect(fs.readFileSync(join(worker, suffix))).toEqual(payload);
         }
     });
-
-    test("review snapshots see activity after 100 threads, comments and reviews", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-review-pages-"));
-        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
-        const preload = join(dir, "preload.ts");
-        const author = { login: "fixture-reviewer" };
-        const thread = (i: number) => ({
-            id: "thread-" + i,
-            isResolved: true,
-            comments: { nodes: [{ author }] },
-            latest: { nodes: [{ id: "reply-" + i, updatedAt: "2026-01-01T00:00:00Z" }] },
-        });
-        const comment = (i: number) => ({ id: "comment-" + i, author, updatedAt: "2026-01-01T00:00:00Z" });
-        const review = (i: number) => ({
-            id: "review-" + i,
-            author,
-            commit: { oid: "old-head" },
-            submittedAt: "2026-01-01T00:00:00Z",
-            updatedAt: "2026-01-01T00:00:00Z",
-            state: "COMMENTED",
-        });
-        const snapshots: string[] = [];
-        for (const mode of ["before", "thread", "comment", "review", "unreadable-page"]) {
-            const threads = Array.from({ length: 101 }, (_, i) => thread(i));
-            if (mode === "thread") {
-                threads[100].isResolved = false;
-            }
-            const comments = Array.from({ length: 101 }, (_, i) => comment(i));
-            if (mode === "comment") {
-                comments.push(comment(101));
-            }
-            const reviews = Array.from({ length: 101 }, (_, i) => review(i));
-            if (mode === "review") {
-                reviews.push(review(101));
-            }
-            const fixture = { threads, comments, reviews, mode };
-            fs.writeFileSync(
-                preload,
-                [
-                    "const fixture=" + SafeJSON.stringify(fixture) + ";",
-                    "Bun.spawnSync=(args)=>{if(args[0] === 'git') return {exitCode:0,stdout:Buffer.alloc(0),stderr:Buffer.alloc(0)};if(args[0] !== 'gh') throw new Error('unexpected command');",
-                    "const query=args.find(arg=>arg.startsWith('query=')).slice(6);const cursor=(name)=>args.find(arg=>arg.startsWith(name+'='))?.split('=').slice(1).join('=');",
-                    "const connection=(name,values)=>{const offset=Number(cursor(name+'Cursor')??0);if(offset && fixture.mode === 'unreadable-page') throw new Error('fixture pagination failure');let selected=values.slice(offset,offset+100);if(!query.includes('pageInfo')) selected=name === 'threads'?values.slice(0,100):values.slice(-100);return {nodes:selected,pageInfo:{hasNextPage:offset+100<values.length,endCursor:String(offset+100)}};};",
-                    "const pr={headRefOid:'fixture-head',reviewThreads:connection('threads',fixture.threads),comments:connection('comments',fixture.comments),reviews:connection('reviews',fixture.reviews),timelineItems:{nodes:[]}};",
-                    "return {exitCode:0,stdout:Buffer.from(JSON.stringify({data:{viewer:{login:'fixture-lead'},repository:{pullRequest:pr}}})),stderr:Buffer.alloc(0)};};",
-                ].join("\n")
-            );
-            const result = Bun.spawnSync(
-                [process.execPath, "--preload", preload, join(import.meta.dir, "round-ready.ts"), "--run", dir, "1"],
-                { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-            );
-            expect(result.exitCode, result.stderr.toString()).toBe(0);
-            const line = result.stdout.toString().trim();
-            if (mode === "unreadable-page") {
-                expect(line).toContain("ERR");
-                continue;
-            }
-            expect(line).not.toContain("ERR");
-            if (mode === "before") {
-                expect(line).toContain('comments {"fixture-reviewer":101}');
-            } else {
-                expect(line, mode).not.toBe(snapshots[0]);
-            }
-            if (mode === "thread") {
-                expect(line).toContain('open {"fixture-reviewer":1}');
-            }
-            snapshots.push(line);
-        }
-    });
 });
 
 describe("round 13 reader execution regressions", () => {
@@ -5056,64 +4835,6 @@ describe("round 12 review regressions", () => {
             expect(fs.existsSync(neighbor)).toBe(false);
             if (code !== "healthy") {
                 expect(applied.stdout.toString()).toContain('"unreadable":1');
-            }
-        }
-    });
-
-    test("audit blocks outside-diff review bodies until each exact review is acknowledged", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-body-audit-"));
-        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
-        const preload = join(dir, "preload.ts");
-        const reviews = ["fixture-review-a", "fixture-review-b"].map((id) => ({
-            id,
-            author: { login: "fixture-reviewer" },
-            createdAt: "2026-01-01T00:00:00Z",
-            state: "COMMENTED",
-            body: "Outside diff range comments: 1\nA fixture finding.",
-            commit: { oid: "fixture-head" },
-        }));
-        for (const late of [false, true]) {
-            const pullRequest = {
-                title: "fixture",
-                state: late ? "MERGED" : "OPEN",
-                mergedAt: late ? "2025-12-31T00:00:00Z" : null,
-                headRefOid: "fixture-head",
-                reviews: { nodes: reviews, pageInfo: { hasNextPage: false } },
-                comments: { nodes: [], pageInfo: { hasNextPage: false } },
-                reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
-                timelineItems: { nodes: [] },
-            };
-            const payload = SafeJSON.stringify({
-                data: { viewer: { login: "fixture-lead" }, repository: { pullRequest } },
-            });
-            fs.writeFileSync(
-                preload,
-                "Bun.spawnSync=(args)=>{if(args[0] !== 'git' && args[0] !== 'gh') throw new Error('unexpected command');return {exitCode:0,stdout:Buffer.from(args[0] === 'gh'?" +
-                    SafeJSON.stringify(payload) +
-                    ":''),stderr:Buffer.alloc(0)};};"
-            );
-            for (const ack of [[], ["wrong-review"], ["fixture-review-a"], ["fixture-review-a", "fixture-review-b"]]) {
-                const result = Bun.spawnSync(
-                    [
-                        process.execPath,
-                        "--preload",
-                        preload,
-                        join(import.meta.dir, "audit-reviews.ts"),
-                        "--run",
-                        dir,
-                        "1",
-                        ...ack.flatMap((id) => ["--ack-body", id]),
-                    ],
-                    { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-                );
-                expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(
-                    !late && ack.length === 2 ? 0 : 1
-                );
-                expect(result.stdout.toString()).toContain("fixture-review-a");
-                expect(result.stdout.toString()).toContain("fixture-review-b");
-                if (ack.length === 2) {
-                    expect(result.stdout.toString()).toContain("acknowledged");
-                }
             }
         }
     });
@@ -5324,108 +5045,6 @@ describe("round 19 review regressions", () => {
     });
 });
 
-describe("round 20 readiness deadline", () => {
-    test("a real child read is killed when the shared wait budget expires", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-ready-child-deadline-"));
-        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
-        const preload = join(dir, "preload.ts");
-        const evidence = join(dir, "child.json");
-        fs.writeFileSync(
-            preload,
-            [
-                "import * as fs from 'node:fs';const spawn=Bun.spawnSync;",
-                "Bun.spawnSync=(args,opts)=>{if(args[0] === 'git')return {exitCode:0,stdout:Buffer.alloc(0),stderr:Buffer.alloc(0)};if(args[0] !== 'gh')throw new Error('unexpected child');",
-                "const result=spawn([process.execPath,'-e','await Bun.sleep(1000)'],opts);fs.writeFileSync(" +
-                    SafeJSON.stringify(evidence) +
-                    ",JSON.stringify({timeout:opts.timeout,signal:result.signalCode}));return result;};",
-            ].join("\n")
-        );
-        const result = Bun.spawnSync(
-            [
-                process.execPath,
-                "--preload",
-                preload,
-                join(import.meta.dir, "round-ready.ts"),
-                "--run",
-                dir,
-                "1",
-                "--wait",
-                "0.005",
-            ],
-            { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-        );
-        expect(result.exitCode, result.stderr.toString()).toBe(3);
-        const child = SafeJSON.parse(fs.readFileSync(evidence, "utf8"), { strict: true }) as {
-            timeout: number;
-            signal: string;
-        };
-        expect(child.timeout).toBeGreaterThan(0);
-        expect(child.timeout).toBeLessThanOrEqual(300);
-        expect(child.signal).toBe("SIGKILL");
-        expect(result.stdout.toString()).toContain("not every head reviewed");
-    });
-
-    test("all PRs, pages and subprocesses share the finite wait deadline", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-ready-deadline-"));
-        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
-        const preload = join(dir, "preload.ts");
-        const evidence = join(dir, "evidence.json");
-        for (const mode of ["hung", "pages", "sleep", "late-ready", "ready", "-1", "Infinity", "NaN", "1e308"]) {
-            const invalid = ["-1", "Infinity", "NaN", "1e308"].includes(mode);
-            fs.writeFileSync(
-                preload,
-                [
-                    "import * as fs from 'node:fs';let now=0;const calls=[];Date.now=()=>now;Bun.sleep=async(ms)=>{now+=ms;};",
-                    "const mode=" +
-                        SafeJSON.stringify(mode) +
-                        ";process.on('exit',()=>fs.writeFileSync(" +
-                        SafeJSON.stringify(evidence) +
-                        ",JSON.stringify({now,calls})));",
-                    "Bun.spawnSync=(args,opts)=>{if(args[0] === 'git')return {exitCode:0,stdout:Buffer.alloc(0),stderr:Buffer.alloc(0)};if(args[0] !== 'gh')throw new Error('unexpected child');calls.push({timeout:opts.timeout,killSignal:opts.killSignal});",
-                    "const cost=mode === 'pages'?70:mode === 'hung'?1000:mode === 'late-ready'?120:0;now+=Math.min(cost,opts.timeout??cost);const timed=cost>(opts.timeout??Infinity);",
-                    "const connection=(nodes=[])=>({nodes,pageInfo:{hasNextPage:mode === 'pages',endCursor:String(calls.length)}});const reviews=['ready','late-ready'].includes(mode)?[{id:'r',author:{login:'eve-bot-lovinka'},commit:{oid:'fixture-head'},submittedAt:'2026-01-01T00:00:00Z',updatedAt:'2026-01-01T00:00:00Z',state:'APPROVED'}]:[];",
-                    "const pr={headRefOid:'fixture-head',reviewThreads:connection(),comments:connection(),reviews:connection(reviews),timelineItems:{nodes:[]}};return {exitCode:timed?124:0,stdout:Buffer.from(JSON.stringify({data:{viewer:{login:'fixture-lead'},repository:{pullRequest:pr}}})),stderr:Buffer.from(timed?'read timed out':'')};};",
-                ].join("\n")
-            );
-            const result = Bun.spawnSync(
-                [
-                    process.execPath,
-                    "--preload",
-                    preload,
-                    join(import.meta.dir, "round-ready.ts"),
-                    "--run",
-                    dir,
-                    "1",
-                    "2",
-                    "--wait",
-                    invalid ? mode : "0.002",
-                ],
-                { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv(), timeout: 5000 }
-            );
-            expect(result.exitCode, mode + result.stderr.toString()).toBe(invalid ? 2 : mode === "ready" ? 0 : 3);
-            const seen = SafeJSON.parse(fs.readFileSync(evidence, "utf8"), { strict: true }) as {
-                now: number;
-                calls: Array<{ timeout: number; killSignal: string }>;
-            };
-            if (invalid) {
-                expect(seen.calls, mode).toEqual([]);
-                expect(result.stderr.toString()).toContain("finite nonnegative");
-            } else if (mode === "ready") {
-                expect(seen.calls.map((call) => call.timeout)).toEqual([120, 120]);
-                expect(seen.now).toBe(0);
-            } else {
-                expect(seen.now, mode).toBe(120);
-                expect(
-                    seen.calls.map((call) => call.timeout),
-                    mode
-                ).toEqual(mode === "pages" ? [120, 50] : mode === "sleep" ? [120, 120] : [120]);
-                expect(seen.calls.every((call) => call.killSignal === "SIGKILL")).toBe(true);
-                expect(result.stdout.toString()).toContain("not every head reviewed");
-            }
-        }
-    });
-});
-
 describe("round 21 review regressions", () => {
     test("Swift targets compile after local dependencies and reject invalid graphs", () => {
         const dir = fs.mkdtempSync(join(tmpdir(), "babysit-swift-order-"));
@@ -5486,6 +5105,21 @@ describe("round 21 review regressions", () => {
     });
 });
 
+/** A preload line: GitHub shows the PR at `head` with green CI and nothing that blocks its merge. */
+const greenGate = (head: string) => {
+    const module = SafeJSON.stringify(join(import.meta.dir, "review-state.ts"));
+    const state = SafeJSON.stringify({
+        me: "alice",
+        head,
+        rollup: "SUCCESS",
+        threads: [],
+        reviews: [],
+        comments: [],
+        checks: [{ running: false, conclusion: "SUCCESS", title: "" }],
+    });
+    return `import {mock as gateMock} from 'bun:test';import * as gateState from ${module};const realState={...gateState};gateMock.module(${module},()=>({...realState,readPr:async()=>(${state}),readRecentReviewers:async()=>new Map()}));`;
+};
+
 describe("round 21 delivery and lifetime regressions", () => {
     test("landing bounds real GitHub children by the remaining wait budget", () => {
         const dir = fs.mkdtempSync(join(tmpdir(), "babysit-land-deadline-"));
@@ -5495,6 +5129,7 @@ describe("round 21 delivery and lifetime regressions", () => {
         fs.writeFileSync(
             preload,
             [
+                greenGate("fixture-head"),
                 "import * as fs from 'node:fs';const spawn=Bun.spawnSync;let armed=false,clockReads=0,now=0;const reads=[];",
                 "Date.now=()=>{if(armed){clockReads++;now=clockReads===1?0:Math.max(now,119900);}return now;};Bun.sleep=async(ms)=>{now+=ms;};process.on('exit',()=>fs.writeFileSync(" +
                     SafeJSON.stringify(evidence) +
@@ -5910,6 +5545,7 @@ describe("round 24 verification boundaries", () => {
             fs.writeFileSync(
                 preload,
                 [
+                    greenGate("fixture-head"),
                     "import {mock} from 'bun:test';import * as fs from 'node:fs';const views=[];let merge;process.on('exit',()=>fs.writeFileSync(" +
                         SafeJSON.stringify(evidence) +
                         ",JSON.stringify({views,merge})));",
@@ -6614,7 +6250,7 @@ describe("round 32 policy and landing routing", () => {
         }
         const skill = fs.readFileSync(join(import.meta.dir, "../SKILL.md"), "utf8");
         expect(skill).not.toContain("the reviewer bot reviewed\nthe CURRENT head");
-        expect(skill).toContain("Merge without waiting for eve");
+        expect(skill).toContain("Merge without waiting for the review of the last judged fix");
         expect(skill).toContain("Judge against the same derived round policy");
     });
 
@@ -6713,6 +6349,7 @@ describe("round 32 policy and landing routing", () => {
             fs.writeFileSync(
                 preload,
                 [
+                    greenGate(old),
                     "import {mock} from 'bun:test';import * as fs from 'node:fs';import * as versions from " +
                         SafeJSON.stringify(join(import.meta.dir, "versions.ts")) +
                         ";const original={...versions};const calls=[],probes=[],merges=[];process.on('exit',()=>fs.writeFileSync(" +
@@ -7159,136 +6796,392 @@ describe("brief stack", () => {
     });
 });
 
-describe("merge-train gate and order", () => {
-    const reviewers = new Set(["fixture-reviewer", "fixture-rabbit[bot]"]);
-    const pr = (
-        over: Partial<Pr> & {
-            threads?: string[];
-            threadAuthor?: string;
-            reviewer?: string;
-            reviewBody?: string;
-            morePages?: boolean;
+describe("one review state", () => {
+    const NOW = Date.parse("2026-12-21T12:00:00Z");
+    const at = (time: string) => (time.length > 5 ? time : `2026-12-21T${time}:00Z`);
+    const author = (login: string) => ({ __typename: login.endsWith("-bot") ? "Bot" : "User", login });
+    const page = <T>(nodes: T[], endCursor: string | null = null) => ({
+        nodes,
+        pageInfo: { hasNextPage: endCursor !== null, endCursor },
+    });
+    let ids = 0;
+    const say = (login: string, time: string, body = "text", id = `C${++ids}`) => ({
+        id,
+        author: author(login),
+        createdAt: at(time),
+        body,
+    });
+    const review = (login: string, time: string, state = "COMMENTED", more: { body?: string; head?: string } = {}) => ({
+        ...say(login, time, more.body ?? "review text", `R-${login}-${time}`),
+        state,
+        commit: { oid: more.head ?? "h2" },
+        comments: { nodes: more.body === "" ? [{ replyTo: { id: "C0" } }] : [] },
+    });
+    const thread = (comments: ReturnType<typeof say>[], resolvedBy?: string) => ({
+        id: `T${++ids}`,
+        path: "src/a.ts",
+        line: 7,
+        isResolved: resolvedBy !== undefined,
+        resolvedBy: resolvedBy ? { login: resolvedBy } : null,
+        opening: { nodes: comments.slice(0, 1) },
+        latest: { nodes: comments },
+    });
+    const check = (slug: string, conclusion: string | null, title = "") => ({
+        status: conclusion ? "COMPLETED" : "IN_PROGRESS",
+        conclusion,
+        title,
+        checkSuite: { app: { slug } },
+    });
+    const rawPr = (
+        over: {
+            threads?: ReturnType<typeof thread>[];
+            reviews?: ReturnType<typeof review>[];
+            comments?: ReturnType<typeof say>[];
+            checks?: ReturnType<typeof check>[];
+            rollup?: string | null;
+            forcedAt?: string;
+            fields?: Record<string, unknown>;
         } = {}
-    ): Pr => ({
-        number: 1,
-        title: "fixture",
-        isDraft: false,
-        baseRefName: "master",
-        headRefName: "feat/a",
-        headRefOid: "h1",
-        isCrossRepository: false,
-        mergeable: "MERGEABLE",
-        additions: 1,
-        deletions: 1,
-        reviews: {
-            nodes: [
-                {
-                    id: "review-1",
-                    author: { login: over.reviewer ?? "fixture-reviewer" },
-                    state: "APPROVED",
-                    commit: { oid: "h1" },
-                    body: over.reviewBody,
-                },
-            ],
-            pageInfo: { hasPreviousPage: false },
-        },
-        commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
-        reviewThreads: {
-            nodes: (over.threads ?? []).map((body) => ({
-                isResolved: false,
-                comments: { nodes: [{ author: { login: over.threadAuthor ?? "fixture-reviewer" }, body }] },
-            })),
-            pageInfo: { hasNextPage: over.morePages ?? false },
-        },
-        ...over,
-    });
-    const rows = (prs: Pr[], acknowledgedBodies?: Set<string>) =>
-        trainRows(prs, { trunk: "master", reviewers, acknowledgedBodies });
+    ) => {
+        const contexts = page(over.checks ?? [check("github-actions", "SUCCESS")]);
+        const statusCheckRollup = over.rollup === null ? null : { state: over.rollup ?? "SUCCESS", contexts };
+        return {
+            number: 7,
+            title: "fixture",
+            state: "OPEN",
+            isDraft: false,
+            mergedAt: null,
+            baseRefName: "master",
+            headRefName: "feat/a",
+            headRefOid: "h2",
+            isCrossRepository: false,
+            mergeable: "MERGEABLE",
+            additions: 1,
+            deletions: 1,
+            reviewThreads: page(over.threads ?? []),
+            reviews: page(over.reviews ?? []),
+            comments: page(over.comments ?? []),
+            commits: { nodes: [{ commit: { statusCheckRollup } }] },
+            timelineItems: { nodes: over.forcedAt ? [{ createdAt: at(over.forcedAt) }] : [] },
+            ...over.fields,
+        };
+    };
+    const reply = (raw: ReturnType<typeof rawPr>) =>
+        SafeJSON.stringify({ data: { viewer: { login: "alice" }, repository: { pullRequest: raw } } });
+    /** Answers the repository read with `recent` and the PR reads with `pages`, in order. */
+    const fakeGh = (pages: ReturnType<typeof rawPr>[], recent: Record<string, string> = {}): Gh => {
+        const nodes = Object.entries(recent).map(([login, submittedAt]) => ({
+            author: author(login),
+            state: "COMMENTED",
+            body: "review text",
+            submittedAt,
+        }));
+        const repository = { pullRequests: { nodes: [{ reviews: { nodes } }] } };
+        const left = [...pages];
+        return async (args) =>
+            args.some((arg) => arg.includes("pullRequests("))
+                ? SafeJSON.stringify({ data: { repository } })
+                : reply(left.length > 1 ? (left.shift() ?? left[0]) : left[0]);
+    };
+    const read = async (over: Over, recent: Record<string, string> = {}) => {
+        const gh = fakeGh([rawPr(over)], recent);
+        const pr = await readPr({ repo: "fixture/repo", pr: 7, gh });
+        return { pr, reviewers: reviewersOf(pr, await readRecentReviewers({ repo: "fixture/repo", gh }), NOW) };
+    };
+    const blockers = async (over: Over, acknowledged?: Set<string>) => {
+        const { pr, reviewers } = await read(over);
+        return mergeBlockers(pr, reviewers, acknowledged);
+    };
+    const RECENT = "2026-12-20T10:00:00Z";
+    const MAJOR = "_⚠️ Potential issue_ | _🟠 Major_\n\n**The lock is never released.**";
+    const MEDIUM = "🧹 Quality | 🟡 Medium · confidence 80/100\n\nThis has a high cost for nobody.";
 
-    test("a PR whose threads continue on a page the query did not read is incomplete, never ready", () => {
-        expect(rows([pr()])[0]?.ready).toBe(true);
-        const [row] = rows([pr({ morePages: true })]);
-        expect(row?.complete).toBe(false);
-        expect(row?.ready).toBe(false);
+    test("every page is read; a moved head, a missing cursor and an error reply are errors, never a short state", async () => {
+        const first = rawPr({ threads: [thread([say("rabbit-bot", "10:00")])] });
+        const last = rawPr({ threads: [thread([say("bob", "10:00", MAJOR)])] });
+        const more = (raw: ReturnType<typeof rawPr>, cursor: string | null) => ({
+            ...raw,
+            reviewThreads: { ...raw.reviewThreads, pageInfo: { hasNextPage: true, endCursor: cursor } },
+        });
+        const all = await readPr({ repo: "fixture/repo", pr: 7, gh: fakeGh([more(first, "c1"), last]) });
+        expect(all.threads.map(({ comments }) => comments[0]?.author.login)).toEqual(["rabbit-bot", "bob"]);
+
+        const moved = rawPr({ fields: { headRefOid: "h3" } });
+        const failing: Array<[() => Gh, string]> = [
+            [() => fakeGh([more(first, "c1"), moved]), "moved during the read"],
+            [() => fakeGh([more(first, null)]), "without a cursor"],
+            [() => async () => '{"data":{},"errors":[{"message":"rate limit"}]}', "rate limit"],
+        ];
+
+        for (const [gh, message] of failing) {
+            await expect(readPr({ repo: "fixture/repo", pr: 7, gh: gh() })).rejects.toThrow(message);
+            const [round] = await readRounds({ repo: "fixture/repo", prs: ["7"], gh: gh() });
+            expect(round).toMatchObject({ ready: false });
+            expect(round?.line).toStartWith("#7 ERR ");
+        }
     });
 
-    test("only the declared severity blocks: prose that says high does not, a CodeRabbit Major does", () => {
-        const prose = "🧹 Quality | 🟡 Medium · confidence 80/100\n\nThis has a high cost for nobody.";
-        expect(rows([pr({ threads: [prose] })])[0]?.blocking).toBe(0);
-        const major = "_⚠️ Potential issue_ | _🟠 Major_\n\n**The lock is never released.**";
-        expect(rows([pr({ threads: [major] })])[0]?.blocking).toBe(1);
+    test("a hung GitHub read is killed at the shared deadline, and no read starts after it", async () => {
+        const deadline = Date.now() + 150;
+        const gh = ghUntil(deadline, [process.execPath, "-e", "await Bun.sleep(5000)"]);
+        await expect(gh([])).rejects.toThrow("passed its deadline");
+        await Bun.sleep(Math.max(0, deadline - Date.now()) + 1);
+        await expect(gh([])).rejects.toThrow("deadline expired");
     });
 
-    test("an undeclared comment never blocks, even when its words name a bug", () => {
-        const [row] = rows([pr({ threads: ["This bug is already fixed."] })]);
-        expect(row?.blocking).toBe(0);
-        expect(row?.ready).toBe(true);
+    type Over = Parameters<typeof rawPr>[0];
+    const botStates: Array<[string, Over, string, string, boolean]> = [
+        [
+            "a review of the head",
+            { reviews: [review("rabbit-bot", "11:00")] },
+            "reviewed",
+            "COMMENTED 2026-12-21 12:00",
+            true,
+        ],
+        [
+            "a clean review, which leaves only a check",
+            { checks: [check("rabbit-bot", "SUCCESS", "Finished")] },
+            "reviewed",
+            "clean",
+            true,
+        ],
+        [
+            "a refusal",
+            { checks: [check("rabbit-bot", "NEUTRAL", "Review rate limited")] },
+            "refused",
+            "not reviewed: rate limited",
+            true,
+        ],
+        [
+            "a skip",
+            { checks: [check("rabbit-bot", "SKIPPED", "Review skipped: 245 files")] },
+            "refused",
+            "not reviewed: skipped: 245 files",
+            true,
+        ],
+        ["a review at work", { checks: [check("rabbit-bot", null)] }, "running", "reviews the head now", false],
+        [
+            "only replies in threads",
+            { reviews: [review("rabbit-bot", "11:00", "COMMENTED", { body: "" })] },
+            "none",
+            "has not reviewed",
+            false,
+        ],
+        [
+            "a review of an older head",
+            { reviews: [review("rabbit-bot", "09:00", "APPROVED", { head: "h1" })] },
+            "none",
+            "APPROVED at an older head",
+            false,
+        ],
+        [
+            "a review GitHub moved onto a force-pushed head",
+            { reviews: [review("rabbit-bot", "09:00", "APPROVED")], forcedAt: "10:00" },
+            "none",
+            "APPROVED at an older head",
+            false,
+        ],
+    ];
+
+    test.each(botStates)("an expected bot with %s", async (_, over, head, text, ready) => {
+        const { reviewers } = await read(over, { "rabbit-bot": RECENT });
+        expect(reviewers).toHaveLength(1);
+        expect(reviewers[0]).toMatchObject({ expected: true, head });
+        expect(reviewers[0]?.text).toContain(text);
+        expect(settled(reviewers)).toBe(ready);
     });
 
-    test("a declared Major from an account outside the reviewer set is shown but does not block", () => {
-        const major = "_⚠️ Potential issue_ | _🟠 Major_\n\n**The lock is never released.**";
-        const [row] = rows([pr({ threads: [major], threadAuthor: "passer-by" })]);
-        expect(row?.severities).toEqual({ high: 1 });
-        expect(row?.blocking).toBe(0);
-        expect(row?.ready).toBe(true);
+    test("a bot that reviewed nothing for 7 days is silent and nothing waits for it; a person is never expected", async () => {
+        const { pr, reviewers } = await read(
+            { reviews: [review("bob", "11:00", "APPROVED", { head: "h1" })] },
+            { "eve-bot": "2026-12-09T10:00:00Z" }
+        );
+        expect(reviewers.map(({ login, expected }) => [login, expected])).toEqual([
+            ["bob", false],
+            ["eve-bot", false],
+        ]);
+        expect(roundLine(pr, reviewers)).toContain("eve-bot silent since 2026-12-09");
+        expect(settled(reviewers)).toBe(true);
+        expect(trainRow(pr, reviewers, { trunk: "master" }).ready).toBe(true);
     });
 
-    test("a Major finding a review keeps outside the diff blocks until that review is acknowledged", () => {
+    test.each([
+        [MAJOR, "high"],
+        ["🔒 Security | 🟡 Medium · confidence 90/100\n\ntext", "security"],
+        ["**issue (security):** the token is logged", "security"],
+        ["<strong>Critical</strong>\n\ntext", "critical"],
+        ["**<sub><sub>![P1 Badge](https://img.example/P1)</sub></sub>  The lock leaks**", "p1"],
+        ["**High:** the lock leaks", "high"],
+        [MEDIUM, null],
+        ["![P2 Badge](https://img.example/P2) Rename this", null],
+        ["High CPU use here, a critical bug and a security hole", null],
+        ["**nitpick (non-blocking):** a security word in prose", null],
+    ])("the label that blocks in %s is %s", (body, label) => {
+        expect(blockingLabel(body)).toBe(label);
+    });
+
+    test("a merge stops for people, declared severities and body findings, whoever wrote them", async () => {
+        const requested = review("bob", "09:00", "CHANGES_REQUESTED", { head: "h1" });
+        expect(await blockers({ reviews: [requested] })).toEqual(["changes requested by bob"]);
+        expect(await blockers({ reviews: [requested, review("bob", "10:00", "APPROVED")] })).toEqual([]);
+        expect(
+            await blockers({ reviews: [review("rabbit-bot", "09:00", "CHANGES_REQUESTED", { head: "h1" })] })
+        ).toEqual([]);
+        expect(await blockers({ reviews: [review("rabbit-bot", "09:00", "CHANGES_REQUESTED")] })).toHaveLength(1);
+
+        const answered = (body: string, login: string) => thread([say(login, "09:00", body), say("alice", "10:00")]);
+        expect(await blockers({ threads: [answered(MAJOR, "passer-bot")] })).toEqual([
+            "open high thread: passer-bot src/a.ts:7",
+        ]);
+        expect(await blockers({ threads: [answered(MEDIUM, "rabbit-bot"), answered("why?", "bob")] })).toEqual([]);
+        expect(await blockers({ threads: [thread([say("rabbit-bot", "09:00", MEDIUM)])] })).toEqual([]);
+        expect(await blockers({ threads: [thread([say("bob", "09:00", "why?")])] })).toEqual([
+            "a person waits for our answer: bob src/a.ts:7",
+        ]);
+
+        const question = say("bob", "09:00", "please wait with this", "C-bob");
+        expect(await blockers({ comments: [question, say("alice", "10:00", "Round 2 summary")] })).toHaveLength(1);
+        expect(await blockers({ comments: [question, say("alice", "10:00", "@bob done")] })).toEqual([]);
+        expect(await blockers({ comments: [question] }, new Set(["C-bob"]))).toEqual([]);
+    });
+
+    test("a Major finding a review keeps outside the diff blocks until that review is acknowledged", async () => {
         const newer = [
             "## Review comments",
             '<summary><img alt="Outside diff" src="x"> · 1</summary>',
-            "<ol>",
             "<li><div><strong>The case is created in the wrong project.</strong></div>",
             "<div><code>src/a.ts</code>, lines <code>661</code> · <strong>Data Integrity</strong> · <strong>Major</strong> · <strong>Quick win</strong></div>",
             "</li>",
-            "</ol>",
             "---",
             "Prompt to fix all issues",
         ].join("\n");
-        const [row] = rows([pr({ reviewBody: newer })]);
-        expect(row?.bodyFindings).toEqual(["review-1"]);
-        expect(row?.ready).toBe(false);
-        expect(rows([pr({ reviewBody: newer })], new Set(["review-1"]))[0]?.ready).toBe(true);
-
         const older =
-            "<summary>⚠️ Outside diff range comments (1)</summary>\n\n`12-20`: _⚠️ Potential issue_ | _🟡 Minor_\n\n**A small thing.**";
-        expect(rows([pr({ reviewBody: older })])[0]?.ready).toBe(true);
-        expect(rows([pr({ reviewBody: older.replace("🟡 Minor", "🟠 Major") })])[0]?.bodyFindings).toEqual([
-            "review-1",
-        ]);
+            "<summary>⚠️ Outside diff range comments (1)</summary>\n\n`12-20`: _⚠️ Potential issue_ | _🟠 Major_\n";
+
+        for (const body of [newer, older]) {
+            const reviews = [review("rabbit-bot", "09:00", "COMMENTED", { body })];
+            expect(await blockers({ reviews })).toHaveLength(1);
+            expect(await blockers({ reviews }, new Set(["R-rabbit-bot-09:00"]))).toEqual([]);
+        }
+
+        const minor = review("rabbit-bot", "09:00", "COMMENTED", { body: older.replace("🟠 Major", "🟡 Minor") });
+        expect(await blockers({ reviews: [minor] })).toEqual([]);
+        const { pr, reviewers } = await read({ reviews: [minor] });
+        expect(auditPr(pr, reviewers).problems).toBe(1);
+        expect(auditPr(pr, reviewers, { acknowledged: new Set([minor.id]) }).problems).toBe(0);
     });
 
-    test("an approval by an ordinary account whose name contains bot does not open the gate", () => {
-        expect(rows([pr({ reviewer: "robotfan" })])[0]?.ready).toBe(false);
+    test("the audit counts what waits for us and lists a deferral, whoever resolved the thread", async () => {
+        const [ours, theirs] = [say("alice", "10:00", "fixed"), say("rabbit-bot", "11:00", "this is still wrong")];
+        const opening = (login = "rabbit-bot") => say(login, "09:00", MEDIUM);
+        const cases: Array<[ReturnType<typeof thread>, number, string]> = [
+            [thread([opening()]), 1, "unanswered open thread by rabbit-bot"],
+            [thread([opening(), ours, theirs]), 1, "answered our answer on an open thread"],
+            [thread([opening(), ours, theirs], "alice"), 1, "the last word is from rabbit-bot"],
+            [thread([opening(), ours, theirs], "rabbit-bot[bot]"), 0, ""],
+            [thread([opening()], "rabbit-bot[bot]"), 1, "without an answer"],
+            [thread([opening()], "alice"), 0, ""],
+            [thread([opening("bob")], "alice"), 1, "thread by bob resolved by alice without an answer"],
+            [thread([opening(), ours]), 0, "open with our answer: rabbit-bot"],
+            [thread([say("rabbit-bot", "09:00", MAJOR), ours]), 1, "open high thread by rabbit-bot, answered by us"],
+        ];
+
+        for (const [entry, problems, text] of cases) {
+            const { pr, reviewers } = await read({ threads: [entry] });
+            const audit = auditPr(pr, reviewers);
+            expect(audit.problems, text).toBe(problems);
+            expect(audit.lines.join("\n")).toContain(text);
+        }
+
+        const merged = { state: "MERGED", mergedAt: at("08:00") };
+        const late = await read({ threads: [thread([opening(), ours], "alice")], fields: merged });
+        expect(auditPr(late.pr, late.reviewers).problems).toBe(0);
+        const missed = await read({ threads: [thread([opening()])], fields: merged });
+        expect(auditPr(missed.pr, missed.reviewers).lines.join("\n")).toContain(
+            "after the merge, unanswered open thread"
+        );
     });
 
-    test("a fork PR from the trunk and a base loop sort without throwing and are named as invalid stacks", () => {
-        const fork = pr({ number: 2, headRefName: "master", isCrossRepository: true });
-        const a = pr({ number: 3, headRefName: "x", baseRefName: "y" });
-        const b = pr({ number: 4, headRefName: "y", baseRefName: "x" });
-        const all = rows([fork, a, b]);
-        const { order, cyclic } = trainOrder(all, "master");
-        expect(order.map((row) => row.number)).toEqual([2]);
-        expect([...cyclic].sort()).toEqual([3, 4]);
+    test("an edited comment is no event, a new answer or a resolved thread is one", async () => {
+        const opening = say("rabbit-bot", "09:00", MEDIUM, "C-1");
+        const base = { ...thread([opening]), id: "T-1" };
+        const line = async (over: Over) => {
+            const { pr, reviewers } = await read(over);
+            return { pr: "7", line: roundLine(pr, reviewers), ready: true };
+        };
+        const seen = new Map<string, string>();
+        expect(changedLines(seen, [await line({ threads: [base] })])).toHaveLength(1);
+        const edited = { ...opening, body: `${MEDIUM}\nAddressed in commit 1234567` };
+        expect(changedLines(seen, [await line({ threads: [{ ...thread([edited]), id: "T-1" }] })])).toEqual([]);
+        const answered = { ...thread([opening, say("rabbit-bot", "10:00", "and here")]), id: "T-1" };
+        expect(changedLines(seen, [await line({ threads: [answered] })])).toHaveLength(1);
+        const resolved = { ...answered, isResolved: true };
+        expect(changedLines(seen, [await line({ threads: [resolved] })])).toHaveLength(1);
     });
 
-    test("a PR stacked on a base loop is left out and named with it", () => {
-        const a = pr({ number: 3, headRefName: "x", baseRefName: "y" });
-        const b = pr({ number: 4, headRefName: "y", baseRefName: "x" });
-        const child = pr({ number: 5, headRefName: "z", baseRefName: "x" });
-        const { order, cyclic } = trainOrder(rows([a, b, child]), "master");
-        expect(order).toEqual([]);
-        expect([...cyclic].sort()).toEqual([3, 4, 5]);
+    test("a merge needs green CI: a head on which only review bots ran has none, and only that has a way out", async () => {
+        const refusals = async (over: Over, ciSeen?: string) => {
+            const gh = fakeGh([rawPr(over)], { "rabbit-bot": RECENT });
+            return (await mergeGate({ repo: "fixture/repo", pr: 7, gh, ciSeen })).refusals.join("; ");
+        };
+        const botOnly = { checks: [check("rabbit-bot", "SUCCESS", "Finished")] };
+        expect(await refusals({})).toBe("");
+        expect(await refusals(botOnly)).toContain("CI of the head is NONE");
+        expect(await refusals({ rollup: null })).toContain("CI of the head is NONE");
+        expect(await refusals(botOnly, "the suite on Devbox")).toBe("");
+        expect(await refusals({ rollup: "FAILURE" }, "seen")).toContain("CI of the head is FAILURE");
+        expect(await refusals({ rollup: "PENDING" }, "seen")).toContain("CI of the head is PENDING");
+        expect(await refusals({ reviews: [review("bob", "09:00", "CHANGES_REQUESTED")] })).toBe(
+            "changes requested by bob"
+        );
+        const { pr, reviewers } = await read({ rollup: "ERROR" });
+        expect(ciOf(pr, reviewers)).toBe("FAILURE");
     });
 
-    test("a stacked PR joins the order only when its own gate and its parent's pass", () => {
-        const parent = pr({ number: 6, headRefName: "feat/p" });
-        const child = pr({ number: 7, headRefName: "feat/c", baseRefName: "feat/p" });
-        const red = { ...child, commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE" } } }] } };
-        const unapproved = { ...parent, reviews: { nodes: [], pageInfo: { hasPreviousPage: false } } };
-        const numbers = (prs: Pr[]) => trainOrder(rows(prs), "master").order.map((row) => row.number);
-        expect(numbers([parent, child])).toEqual([6, 7]);
-        expect(numbers([parent, red])).toEqual([6]);
-        expect(numbers([unapproved, child])).toEqual([]);
+    test("a check that got no PR number, or an argument it does not know, fails instead of passing on nothing", () => {
+        const spec = { usage: "usage: fixture", values: ["--wait"], switches: ["--bodies"] };
+        expect(parsePrArgs(["--run", "9", "#7", "--bodies", "8", "--wait", "3"], spec)).toEqual(["7", "8"]);
+        expect(() => parsePrArgs(["--bodies"], spec)).toThrow("no PR number");
+        expect(() => parsePrArgs(["--bots", "7"], spec)).toThrow("unknown argument --bots");
+        expect(() => parsePrArgs(["7", "--wait"], spec)).toThrow("--wait needs a value");
+    });
+
+    describe("the merge train", () => {
+        type Fields = { number: number; headRefName: string; baseRefName?: string; isCrossRepository?: boolean };
+        const row = async (fields: Fields, over: Over = {}, recent = {}) => {
+            const { pr, reviewers } = await read({ ...over, fields: { ...fields } }, recent);
+            return trainRow(pr, reviewers, { trunk: "master" });
+        };
+        const numbers = (rows: Awaited<ReturnType<typeof row>>[]) =>
+            trainOrder(rows, "master").order.map(({ number }) => number);
+
+        test("a PR waits for a bot at work and for its first review, never for the review of a newer head", async () => {
+            const fields = { number: 1, headRefName: "a" };
+            const recent = { "rabbit-bot": RECENT };
+            expect((await row(fields, {}, recent)).waits).toEqual(["rabbit-bot"]);
+            expect((await row(fields, { checks: [check("rabbit-bot", null)] }, recent)).waits).toEqual(["rabbit-bot"]);
+            const reviewed = { reviews: [review("rabbit-bot", "09:00", "COMMENTED", { head: "h1" })] };
+            expect((await row(fields, reviewed, recent)).ready).toBe(true);
+            const limited = { checks: [check("rabbit-bot", "NEUTRAL", "Review rate limited"), check("ci", "SUCCESS")] };
+            expect((await row(fields, limited, recent)).ready).toBe(true);
+        });
+
+        test("a fork PR from the trunk and a base loop sort without throwing and are named as invalid stacks", async () => {
+            const fork = await row({ number: 2, headRefName: "master", isCrossRepository: true });
+            const a = await row({ number: 3, headRefName: "x", baseRefName: "y" });
+            const b = await row({ number: 4, headRefName: "y", baseRefName: "x" });
+            const child = await row({ number: 5, headRefName: "z", baseRefName: "x" });
+            const { order, cyclic } = trainOrder([fork, a, b, child], "master");
+            expect(order.map(({ number }) => number)).toEqual([2]);
+            expect([...cyclic].sort()).toEqual([3, 4, 5]);
+        });
+
+        test("a stacked PR joins the order only when its own gate and its parent's pass", async () => {
+            const parent = { number: 6, headRefName: "feat/p" };
+            const child = { number: 7, headRefName: "feat/c", baseRefName: "feat/p" };
+            expect(numbers([await row(parent), await row(child)])).toEqual([6, 7]);
+            expect(numbers([await row(parent), await row(child, { rollup: "FAILURE" })])).toEqual([6]);
+            expect(numbers([await row(parent, { rollup: "FAILURE" }), await row(child)])).toEqual([]);
+        });
     });
 });

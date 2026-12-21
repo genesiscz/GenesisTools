@@ -1,264 +1,187 @@
 #!/usr/bin/env bun
 /**
- * Every reviewer's voice on a PR, not only eve's: all reviews by any bot or person, every review thread with its
- * author and whether anyone answered it, every PR comment that is not ours, and every finding a review keeps in its
- * body instead of a thread. It marks what came after the merge, what is still open, and what nobody answered, so a
- * merged PR's late review and a second bot's finding are never missed (2026-10-14: #505 got 3 eve findings after its
- * merge, and the round tooling watched eve and CodeRabbit only).
+ * What still needs a look on a PR, open or merged: every reviewer and what it did, each thread that waits for us, a
+ * thread somebody else resolved without an answer, a reviewer's last word after our answer, a finding a review keeps
+ * in its body, a request for changes, a person's PR comment without an answer, and whatever came after the merge.
+ * A view of review-state.ts, which holds the rules.
  *
- *   bun audit-reviews.ts --run <dir> 498 502 503 … [--bodies]
+ *   bun audit-reviews.ts --run <dir> [--bodies] [--ack <id>]... <N> [<N> ...]
  *
- * --bodies prints the text (first 1200 characters) under each flagged item, and lists every thread that the reviewer
- * resolved itself without a reply: CodeRabbit resolves its own threads when it believes a later commit fixed them,
- * fixed or not. A thread WE resolved without a reply is the review loop's design, not a gap: post-replies resolves a
- * fixed CodeRabbit thread silently because a reply spends CodeRabbit's hourly chat budget, and the round summary
- * comment carries the answer (2026-10-14: five such threads on #515 were answered by hand for nothing).
+ * --bodies prints the text (first 1200 characters) under each line. --ack takes the id a line ends with, after you
+ * read and settled it: the line stays, but it no longer counts. Exit 1 while a line counts or a PR was not read.
  *
- * --ack-body <review-id> (repeatable) acknowledges the body findings of that exact review after they have been
- * fixed and answered. The audit prints review IDs even without --bodies. Other bodies and late activity still block.
- * Exit 1 for open/unanswered threads, unacknowledged outside-diff bodies, or activity after a merge.
+ * Two kinds of thread are listed and do not count. A bot's thread that WE resolved without a reply is the review
+ * loop's design: the round summary carries the answer. An open thread with our answer as its last word is a deferral
+ * or a refusal, unless it declares a severity that blocks a merge.
  */
-import { env } from "@genesiscz/utils/env";
-import { SafeJSON } from "@genesiscz/utils/json";
-import { OUTSIDE_DIFF } from "./merge-train";
-import { has, loadRun } from "./run";
+import { declaredReviewClass } from "@app/github/lib/review-threads";
+import {
+    blockingLabel,
+    ciOf,
+    ghUntil,
+    local,
+    OUTSIDE_DIFF,
+    type Reviewer,
+    type ReviewSnapshot,
+    readPr,
+    readRecentReviewers,
+    reviewersOf,
+    unansweredComments,
+    waitsForUs,
+} from "./review-state";
+import { flagValues, has, loadRun, prArgs } from "./run";
 
-interface Comment {
-    author?: { login: string };
-    createdAt: string;
-    body: string;
-}
-
-interface Thread {
-    id: string;
-    isResolved: boolean;
-    resolvedBy?: { login: string } | null;
-    path: string;
-    line?: number;
-    comments: { nodes: Comment[] };
-}
-
-interface Review extends Comment {
-    id: string;
-    state: string;
-    commit?: { oid: string };
-}
-
-interface Pr {
-    title: string;
-    state: string;
-    mergedAt?: string;
-    headRefOid: string;
-    reviews: { nodes: Review[]; pageInfo: { hasNextPage: boolean } };
-    reviewThreads: { nodes: Thread[]; pageInfo: { hasNextPage: boolean } };
-    comments: { nodes: Comment[]; pageInfo: { hasNextPage: boolean } };
-    timelineItems: { nodes: Array<{ createdAt?: string }> };
-}
-
-const run = loadRun();
-const [owner, name] = run.repo.split("/");
-const prs = process.argv.slice(2).filter((a, i, all) => /^\d+$/.test(a) && !all[i - 1]?.startsWith("--"));
-const acknowledgedBodies = new Set<string>();
-for (const [i, arg] of process.argv.entries()) {
-    if (arg !== "--ack-body") {
-        continue;
-    }
-
-    const id = process.argv[i + 1];
-    if (!id || id.startsWith("--")) {
-        throw new Error("--ack-body requires an exact review ID from this audit");
-    }
-
-    acknowledgedBodies.add(id);
-}
-const page = "pageInfo{hasNextPage}";
-const query = `query($n:Int!){viewer{login} repository(owner:"${owner}",name:"${name}"){pullRequest(number:$n){
- title state mergedAt headRefOid
- reviews(first:100){${page} nodes{id author{login} state createdAt:submittedAt body commit{oid}}}
- reviewThreads(first:100){${page} nodes{id isResolved resolvedBy{login} path line comments(first:50){nodes{author{login} createdAt body}}}}
- comments(first:100){${page} nodes{author{login} createdAt body}}
- timelineItems(last:1,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){nodes{... on HeadRefForcePushedEvent{createdAt}}}}}}`;
-
-const local = (iso: string) =>
-    new Date(iso).toLocaleString("cs-CZ", {
-        timeZone: "Europe/Prague",
-        day: "numeric",
-        month: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-    });
 const firstLine = (body: string) =>
     body
         .replace(/<[^>]+>/g, " ")
         .split("\n")
         .map((line) => line.replace(/[*_`#>]/g, "").trim())
-        .find((line) => line.length > 3)
+        .find((line) => line.length > 3 && !declaredReviewClass(line))
         ?.slice(0, 110) ?? "";
-const bodies = has("--bodies");
-const body = (text: string) =>
-    bodies
-        ? `\n${text
-              .replace(/<details>[\s\S]*?<\/details>/g, "")
-              .replace(/<[^>]+>/g, "")
-              .trim()
-              .slice(0, 1200)
-              .replace(/^/gm, "      | ")}`
-        : "";
-let problems = 0;
+const quote = (text: string) =>
+    `\n${text
+        .replace(/<details>[\s\S]*?<\/details>/g, "")
+        .replace(/<[^>]+>/g, "")
+        .trim()
+        .slice(0, 1200)
+        .replace(/^/gm, "      | ")}`;
 
-for (const n of prs) {
-    const p = Bun.spawnSync(["gh", "api", "graphql", "-f", `query=${query}`, "-F", `n=${n}`], {
-        stdout: "pipe",
-        stderr: "pipe",
-        env: env.getProcessEnv(),
-    });
-
-    if (p.exitCode !== 0) {
-        console.log(`#${n} ERR ${p.stderr.toString().slice(0, 160)}`);
-        problems++;
-        continue;
-    }
-
-    const data = SafeJSON.parse(p.stdout.toString(), { strict: true }) as {
-        data: { viewer: { login: string }; repository: { pullRequest: Pr } };
+export function auditPr(
+    pr: ReviewSnapshot,
+    reviewers: readonly Reviewer[],
+    options: { bodies?: boolean; acknowledged?: ReadonlySet<string> } = {}
+): { lines: string[]; problems: number } {
+    const lines: string[] = [];
+    let problems = 0;
+    const flag = ({ id, text, body }: { id: string; text: string; body: string }) => {
+        const settled = options.acknowledged?.has(id);
+        problems += settled ? 0 : 1;
+        lines.push(
+            `  ${settled ? "= acknowledged:" : "⚠"} ${text}: ${firstLine(body)} [${id}]${options.bodies ? quote(body) : ""}`
+        );
     };
-    const me = data.data.viewer.login;
-    const pr = data.data.repository.pullRequest;
-    const merged = pr.mergedAt ? Date.parse(pr.mergedAt) : undefined;
-    const late = (iso: string) => merged !== undefined && Date.parse(iso) > merged;
-    const flags: string[] = [];
-    console.log(
-        `#${n} ${pr.state}${pr.mergedAt ? ` ${local(pr.mergedAt)}` : ""} head ${pr.headRefOid.slice(0, 9)} ${pr.title.slice(0, 70)}`
-    );
+    const late = (at: string) => pr.mergedAt !== undefined && at > pr.mergedAt;
+    const when = (at: string) => (late(at) ? "after the merge, " : "");
 
-    for (const kind of ["reviews", "reviewThreads", "comments"] as const) {
-        if (pr[kind].pageInfo.hasNextPage) {
-            problems++;
-            flags.push(`⚠ more than 100 ${kind}: this audit read only the first 100`);
+    for (const { login, objection } of reviewers) {
+        if (objection) {
+            flag({
+                id: objection.id,
+                text: `changes requested by ${login} ${local(objection.at)}`,
+                body: objection.body,
+            });
         }
     }
 
-    const byReviewer = new Map<string, Review[]>();
+    for (const review of pr.reviews) {
+        const { id, author, at, body, state, real } = review;
 
-    for (const review of pr.reviews.nodes) {
-        const who = review.author?.login ?? "?";
-
-        if (who !== me) {
-            byReviewer.set(who, [...(byReviewer.get(who) ?? []), review]);
+        if (!real || author.login === pr.me || reviewers.some(({ objection }) => objection?.id === id)) {
+            continue;
         }
-    }
 
-    const reviewers = [...byReviewer].map(([who, list]) => {
-        const last = list.at(-1);
-        // GitHub moves an earlier review onto the new head after a patch-identical force-push (round-ready.ts).
-        const forcedAt = pr.timelineItems.nodes.at(-1)?.createdAt ?? "";
-        const atHead = list.some((r) => r.commit?.oid === pr.headRefOid && r.createdAt > forcedAt);
-        return `${who} ${list.length}× last ${last?.state} ${last ? local(last.createdAt) : ""}${atHead ? " @head" : ""}`;
-    });
-    console.log(`  reviewers: ${reviewers.join(" · ") || "none"}`);
+        const outside = body.search(OUTSIDE_DIFF);
 
-    let outstandingBodies = 0;
-    for (const [who, list] of byReviewer) {
-        for (const review of list) {
-            // Findings a review keeps in its body: CodeRabbit's "outside the diff" and nitpick blocks, a bot's
-            // summary that names actionable items. They have no thread, so the round tooling never sees them.
-            const actionable = Number(/Actionable comments posted:\s*(\d+)/.exec(review.body)?.[1] ?? 0);
-            const outside = OUTSIDE_DIFF.test(review.body);
-
-            if (outside) {
-                const acknowledged = acknowledgedBodies.has(review.id);
-                if (!acknowledged) {
-                    outstandingBodies++;
-                }
-
-                flags.push(
-                    `⚠ ${who} review ${local(review.createdAt)} [${review.id}] has findings outside the diff (no thread; ${acknowledged ? "acknowledged" : "needs work"})${bodies ? `\n${review.body.slice(review.body.search(OUTSIDE_DIFF), review.body.search(OUTSIDE_DIFF) + 1500).replace(/^/gm, "      | ")}` : ""}`
-                );
-            }
-
-            if (late(review.createdAt) && (review.state !== "APPROVED" || actionable > 0 || outside)) {
-                flags.push(
-                    `⚠ after merge: ${who} ${review.state} ${local(review.createdAt)} ${firstLine(review.body)}${body(review.body)}`
-                );
-            }
+        if (outside >= 0) {
+            const text = `${when(at)}${author.login} keeps findings outside the diff in a review (no thread)`;
+            flag({ id, text, body: body.slice(outside) });
+        } else if (late(at) && state !== "APPROVED") {
+            flag({ id, text: `after the merge, ${author.login} ${state} ${local(at)}`, body });
         }
     }
 
     let open = 0;
-    let unanswered = 0;
-    let resolvedSilently = 0;
-    let resolvedByUs = 0;
+    let silent = 0;
 
-    for (const thread of pr.reviewThreads.nodes) {
-        const [first, ...rest] = thread.comments.nodes;
-        const who = first?.author?.login ?? "?";
-        const answered = rest.some((c) => c.author?.login !== who);
-        const where = `${thread.path}:${thread.line ?? "?"}${bodies ? ` [${thread.id}]` : ""}`;
+    for (const thread of pr.threads) {
+        const [opening] = thread.comments;
+        const last = thread.comments.at(-1);
 
-        if (!thread.isResolved) {
-            open++;
+        if (!opening || !last) {
+            continue;
         }
 
-        if (!answered) {
-            if (thread.isResolved && thread.resolvedBy?.login === me) {
-                resolvedByUs++;
-            } else if (thread.isResolved) {
-                resolvedSilently++;
+        const by = opening.author;
+        const where = `${thread.path}:${thread.line ?? "?"}`;
+        const answered = thread.comments.some((entry) => entry.author.login === pr.me);
+        const waits = waitsForUs(pr, thread);
+        const label = blockingLabel(opening.body);
+        const report = (text: string, body: string) =>
+            flag({ id: thread.id, text: `${when(last.at)}${text} ${where}`, body });
+        open += thread.resolved ? 0 : 1;
 
-                if (bodies) {
-                    flags.push(
-                        `❗ resolved without a reply, by ${who} ${where}: ${firstLine(first?.body ?? "")}${body(first?.body ?? "")}`
-                    );
-                }
-            } else {
-                unanswered++;
-                flags.push(
-                    `⚠ unanswered open thread by ${who} ${where}: ${firstLine(first?.body ?? "")}${body(first?.body ?? "")}`
-                );
-            }
-        }
-
-        if (first && late(first.createdAt)) {
-            flags.push(
-                `⚠ after merge: thread by ${who} ${local(first.createdAt)} ${where} ${answered ? "(answered)" : "(NO reply)"}`
+        if (!thread.resolved && waits) {
+            report(
+                answered
+                    ? `${last.author.login} answered our answer on an open thread`
+                    : `unanswered open thread by ${by.login}`,
+                last.body
             );
-        }
-
-        const lastWord = thread.comments.nodes.at(-1);
-
-        if (answered && lastWord && lastWord.author?.login !== me && lastWord.author?.login !== who) {
-            flags.push(`❗ ${where}: the last word is from ${lastWord.author?.login}, not from us or ${who}`);
+        } else if (!thread.resolved && label) {
+            report(`open ${label} thread by ${by.login}, answered by us`, opening.body);
+        } else if (!thread.resolved) {
+            lines.push(`  = open with our answer: ${by.login} ${where}: ${firstLine(opening.body)}`);
+        } else if (!answered && thread.resolvedBy === pr.me && by.bot) {
+            silent++;
+        } else if (!answered && by.login !== pr.me) {
+            report(`thread by ${by.login} resolved by ${thread.resolvedBy ?? "?"} without an answer`, opening.body);
+        } else if (waits && thread.resolvedBy !== last.author.login) {
+            report(`the last word is from ${last.author.login}, after our answer, on a resolved thread`, last.body);
         }
     }
 
-    console.log(
-        `  threads: ${pr.reviewThreads.nodes.length} (open ${open}, unanswered ${unanswered}, resolved by the reviewer without a reply ${resolvedSilently}, resolved by us with the answer in the round summary ${resolvedByUs})`
-    );
-
-    const others = pr.comments.nodes.filter((c) => c.author?.login !== me);
+    const unanswered = new Set(unansweredComments(pr).map(({ id }) => id));
     const counts = new Map<string, number>();
 
-    for (const comment of others) {
-        const who = comment.author?.login ?? "?";
-        counts.set(who, (counts.get(who) ?? 0) + 1);
+    for (const { id, author, at, body } of pr.comments) {
+        if (author.login === pr.me) {
+            continue;
+        }
 
-        if (late(comment.createdAt)) {
-            flags.push(`⚠ after merge: comment by ${who} ${local(comment.createdAt)} ${firstLine(comment.body)}`);
+        counts.set(author.login, (counts.get(author.login) ?? 0) + 1);
+
+        if (unanswered.has(id) || late(at)) {
+            const text = unanswered.has(id) ? "a person's comment without an answer by" : "comment by";
+            flag({ id, text: `${when(at)}${text} ${author.login}`, body });
         }
     }
 
-    console.log(`  comments by others: ${[...counts].map(([who, count]) => `${who} ${count}`).join(" · ") || "none"}`);
-
-    for (const line of flags) {
-        console.log(`  ${line}`);
-    }
-
-    problems +=
-        open +
-        unanswered +
-        resolvedSilently +
-        outstandingBodies +
-        flags.filter((line) => line.includes("after merge")).length;
+    const merged = pr.mergedAt ? ` ${local(pr.mergedAt)}` : "";
+    return {
+        problems,
+        lines: [
+            `#${pr.number} ${pr.state}${merged} head ${pr.head.slice(0, 9)} ci ${ciOf(pr, reviewers)} ${pr.title.slice(0, 70)}`,
+            `  reviewers: ${reviewers.map(({ login, text }) => `${login} ${text}`).join("; ") || "none"}`,
+            `  threads: ${pr.threads.length} (open ${open}, resolved by us with the answer in the round summary ${silent})`,
+            `  comments by others: ${[...counts].map(([who, count]) => `${who} ${count}`).join(", ") || "none"}`,
+            ...lines,
+        ],
+    };
 }
 
-process.exit(problems > 0 ? 1 : 0);
+if (import.meta.main) {
+    const prs = prArgs({
+        usage: "usage: audit-reviews.ts --run <dir> [--bodies] [--ack <id>]... <N> [<N> ...]",
+        values: ["--ack"],
+        switches: ["--bodies"],
+    });
+    const { repo } = loadRun();
+    const gh = ghUntil(Date.now() + 300_000);
+    const options = { bodies: has("--bodies"), acknowledged: new Set(flagValues("--ack")) };
+    const recent = await readRecentReviewers({ repo, gh });
+    let problems = 0;
+
+    for (const number of prs) {
+        try {
+            const pr = await readPr({ repo, pr: number, gh });
+            const audit = auditPr(pr, reviewersOf(pr, recent), options);
+            problems += audit.problems;
+            console.log(audit.lines.join("\n"));
+        } catch (error) {
+            problems++;
+            console.log(`#${number} ERR ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    process.exit(problems > 0 ? 1 : 0);
+}

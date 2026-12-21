@@ -44,6 +44,56 @@ export function has(name: string): boolean {
     return process.argv.includes(name);
 }
 
+/** What a command line may hold besides `--run <dir>` and PR numbers. */
+export interface PrArgSpec {
+    usage: string;
+    /** Flags that take a value. */
+    values?: readonly string[];
+    switches?: readonly string[];
+}
+
+/** The PR numbers of a command line, `7` or `#7`. No number, or an argument the script does not know, is an error. */
+export function parsePrArgs(argv: readonly string[], spec: PrArgSpec): string[] {
+    const prs: string[] = [];
+
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+
+        if (arg === "--run" || spec.values?.includes(arg)) {
+            i++;
+
+            if (argv[i] === undefined || argv[i].startsWith("--")) {
+                throw new Error(`${arg} needs a value`);
+            }
+        } else if (/^#?\d+$/.test(arg)) {
+            prs.push(arg.replace("#", ""));
+        } else if (!spec.switches?.includes(arg)) {
+            throw new Error(`unknown argument ${arg}`);
+        }
+    }
+
+    if (prs.length === 0) {
+        throw new Error("no PR number");
+    }
+
+    return prs;
+}
+
+/** `parsePrArgs` of this process; a wrong command line prints the usage and exits 2, so a check never passes on nothing. */
+export function prArgs(spec: PrArgSpec): string[] {
+    try {
+        return parsePrArgs(process.argv.slice(2), spec);
+    } catch (error) {
+        console.error(`✖ ${error instanceof Error ? error.message : String(error)}\n${spec.usage}`);
+        process.exit(2);
+    }
+}
+
+/** Every value of a flag that may repeat. */
+export function flagValues(name: string): string[] {
+    return process.argv.flatMap((arg, i, all) => (arg === name && all[i + 1] ? [all[i + 1]] : []));
+}
+
 /** Exit code a launch reports when its deadline stopped the command, as coreutils `timeout` does. */
 export const DEADLINE_EXIT = 124;
 

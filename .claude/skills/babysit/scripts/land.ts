@@ -7,7 +7,12 @@
  * in zsh read `:c` as a modifier and pushed without the lease (2026-10-14, #502).
  *
  *   bun land.ts --run <dir> --pr <N> [--wt <dir>] [--merge] [--no-push-hooks] [--max-commits <n>] [--head <sha>]
- *               [--squash] [--allow-unified-behind]
+ *               [--squash] [--allow-unified-behind] [--ack <id>]... [--ci-seen "<what ran>"]
+ *
+ * --merge refuses while the CI of the PR's head is not green or something blocks the merge (review-state.ts,
+ * `mergeBlockers`): a request for changes, an open thread that declares critical, high, major or security, a person
+ * who waits for an answer. --ack takes the id of a review or a PR comment that was read and settled. --ci-seen is the
+ * way out for a head on which no CI ran (a stacked PR): say what ran instead. Red or pending CI has no way out.
  *
  * --head: start from a prepared regroup (thematic commits made by hand, step 0 of the recipe) instead of the PR's
  * remote head. Its tree must equal the remote head's tree, and the push lease is still the remote head. Without it
@@ -23,7 +28,8 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { appendEvent } from "./ledger";
 import { probeAddedLines } from "./probe";
-import { flag, has, loadRun, worktreeFor } from "./run";
+import { ciOf, type Gh, ghUntil, mergeBlockers, readPr, readRecentReviewers, reviewersOf } from "./review-state";
+import { flag, flagValues, has, loadRun, worktreeFor } from "./run";
 import { behindReport, behindUnified, lacksChanges } from "./unified-behind";
 import { ensureConfigHooks, HOOKS_OFF, newExecutablesStall, prepGit } from "./versions";
 
@@ -45,6 +51,31 @@ export function recordLandingPush(options: {
         text: "Landing push to " + options.branch,
         meta: { branch: options.branch, from: options.oldHead, to: options.newHead, source: "land.ts" },
     });
+}
+
+/** Why this PR may not merge now, the head those answers are for, and what the reviewers did with it. */
+export async function mergeGate(options: {
+    repo: string;
+    pr: number;
+    gh: Gh;
+    acknowledged?: ReadonlySet<string>;
+    ciSeen?: string;
+}): Promise<{ head: string; refusals: string[]; reviewers: string }> {
+    const { repo, pr, gh, acknowledged, ciSeen } = options;
+    const [state, recent] = await Promise.all([readPr({ repo, pr, gh }), readRecentReviewers({ repo, gh })]);
+    const reviewers = reviewersOf(state, recent);
+    const ci = ciOf(state, reviewers);
+    const green = ci === "SUCCESS" || (ci === "NONE" && ciSeen);
+    return {
+        head: state.head,
+        refusals: [
+            ...(green
+                ? []
+                : [`the CI of the head is ${ci}${ci === "NONE" ? " (--ci-seen says what ran instead)" : ""}`]),
+            ...mergeBlockers(state, reviewers, acknowledged),
+        ],
+        reviewers: reviewers.map(({ login, text }) => `${login} ${text}`).join("; ") || "no reviewer",
+    };
 }
 
 async function main(): Promise<void> {
@@ -130,11 +161,38 @@ async function main(): Promise<void> {
         process.exit(1);
     }
 
+    const ciSeen = flag("--ci-seen");
+    const gate = has("--merge")
+        ? await mergeGate({
+              repo: run.repo,
+              pr,
+              gh: ghUntil(Date.now() + 60_000),
+              acknowledged: new Set(flagValues("--ack")),
+              ciSeen,
+          })
+        : undefined;
+
+    if (gate) {
+        console.log(`reviewers: ${gate.reviewers}`);
+    }
+
+    if (gate && gate.refusals.length > 0) {
+        console.error(`✖ #${pr} does not merge yet:\n${gate.refusals.map((line) => `  - ${line}`).join("\n")}`);
+        process.exit(1);
+    }
+
     must(git(["fetch", "-q", "origin", base, branch]), "fetch");
     const prepared = flag("--head");
     must(git(["checkout", "-q", "--detach", prepared ?? `origin/${branch}`]), "checkout");
     const oldHead = must(git(["rev-parse", `origin/${branch}`]), "rev-parse");
     const tree = must(git(["rev-parse", `origin/${branch}^{tree}`]), "tree");
+
+    if (gate && gate.head !== oldHead) {
+        console.error(
+            `✖ the reviews and the CI are of ${gate.head.slice(0, 9)}, but origin/${branch} is ${oldHead.slice(0, 9)}`
+        );
+        process.exit(1);
+    }
 
     if (prepared && must(git(["rev-parse", "HEAD^{tree}"]), "tree") !== tree) {
         console.error(`✖ --head ${prepared} has another tree than origin/${branch}; a regroup must keep the tree`);
@@ -314,7 +372,7 @@ async function main(): Promise<void> {
     appendEvent(run.dir, {
         kind: "note",
         pr,
-        text: `Merged into ${base} ${sha?.slice(0, 9) ?? "(sha not printed)"} by land.ts (${review.length} review commits squashed, tree identical).`,
+        text: `Merged into ${base} ${sha?.slice(0, 9) ?? "(sha not printed)"} by land.ts (${review.length} review commits squashed, tree identical).${ciSeen ? ` No CI on the head: ${ciSeen}.` : ""}`,
     });
     console.log(`✔ #${pr} merged into ${base} ${sha?.slice(0, 9) ?? ""}`);
 }
