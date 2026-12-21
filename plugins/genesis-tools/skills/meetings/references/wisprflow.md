@@ -32,7 +32,8 @@ polisher needs from it and where it falls short. Checked 2026-11-02 19:30.
 
 - Read-only: no speaker rename, no per-turn re-attribution, no dictionary write.
 - The Wispr summary's name suggestions can have the wrong grammatical case; check what the verb requires.
-- Join and leave times come from Teams (`tools ms-teams meetings attendance`), not from Wispr.
+- Join and leave times come from Teams (`tools ms-teams meetings attendance <title>`, or `--at <ISO start time>` when the title
+  names no chat), not from Wispr.
 - The raw meeting folder `~/Library/Application Support/Wispr Flow/meetings/<id>/` holds the evidence for speaker
   attribution (read-only, copy before you parse): `live.ndjson` (segments with `speaker.source` `mic`/`system` and
   millisecond times; `system` segments carry the Teams name of the active speaker), `speakers.observations.ndjson`

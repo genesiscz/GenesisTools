@@ -188,6 +188,50 @@ export function buildMeetingAttendance(opts: BuildAttendanceOptions): MeetingAtt
     return result.sort((a, b) => (b.meeting.endedAt ?? "~").localeCompare(a.meeting.endedAt ?? "~"));
 }
 
+/** A call's end message arrives when it ends: a call that starts in the window is looked for this much later too. */
+const LONGEST_CALL_MS = 24 * 3_600_000;
+
+/** When a call started; one still running has no end message, so your own join stands in for its start. */
+function callStartMs(record: MeetingAttendance): number {
+    return Date.parse(record.meeting.startedAt ?? record.observer.joinedAt ?? "");
+}
+
+/**
+ * The calls of every cached meeting chat that started within `withinMs` of `atMs` and had more than one person, the
+ * nearest first. For a recording whose title names no chat.
+ */
+export function meetingCallsNear(opts: {
+    cache: TeamsCache;
+    liveEvents: CallLogEvent[];
+    atMs: number;
+    withinMs: number;
+}): MeetingAttendance[] {
+    const { cache, liveEvents, atMs, withinMs } = opts;
+    const range = { fromMs: atMs - withinMs, toMs: atMs + withinMs + LONGEST_CALL_MS };
+    const live = liveEvents.flatMap((event) =>
+        event.kind === "thread-link" && event.at >= range.fromMs && event.at <= range.toMs ? [event.threadId] : []
+    );
+    const calls = new Map<string, MeetingAttendance>();
+
+    for (const id of new Set([...cache.meetingChatsWithCall(range), ...live])) {
+        const conversation = cache.getConversation(id);
+
+        if (conversation?.type !== "meeting") {
+            continue;
+        }
+
+        for (const record of buildMeetingAttendance({ cache, conversation, liveEvents })) {
+            const people = new Set(record.attendance.map((row) => row.id)).size;
+
+            if (Math.abs(callStartMs(record) - atMs) <= withinMs && people > 1) {
+                calls.set(record.meeting.callId, record);
+            }
+        }
+    }
+
+    return [...calls.values()].sort((a, b) => Math.abs(callStartMs(a) - atMs) - Math.abs(callStartMs(b) - atMs));
+}
+
 function attendanceForCall(args: {
     conversation: ConversationRow;
     callId: string;

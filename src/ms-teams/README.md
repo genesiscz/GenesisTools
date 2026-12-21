@@ -110,7 +110,8 @@ Root options: `-v, --verbose` (debug logging), `--readme` (print this file), `-V
 - `calls`: the call-history records from the Teams cache (start, type, state, direction, thread). `--json`.
 - `meetings` and `meetings list`: the stored meeting chats (up to 100). `--with <name>`, `--json`.
 - `meetings attendance [query...]`: who was in each call of one meeting chat, with join and leave times.
-  `--id <threadId>`, `--call <callId>` (one call only), `--json`. See [Meeting attendance](#meeting-attendance).
+  `--id <threadId>`, `--call <callId>` (one call only), `--json`. Without a title, `--at <ISO time>` finds the call that
+  started near that time (`--within <minutes>`, default 10). See [Meeting attendance](#meeting-attendance).
 - `mentions`: the activity feed (mentions and reactions) from the Teams cache. `--json`.
 - `transcripts [query...]`: the call-transcript and call-recording messages that the cache holds for one meeting or
   chat. `--id <threadId>`, `--json`.
@@ -232,6 +233,12 @@ you left). Calls are listed newest first.
 `leftAt`), and `attendance` rows (`name`, `email`, `id`, `self`, `joinedAt`, `leftAt` as ISO 8601 with the local
 offset, `joinedAtExact`, `leftAtExact`, `source`). `source` is `ms-teams:web-client-log` or
 `ms-teams:call-ended-message`. `tools meetings attendance --from teams` reads this output.
+
+`--at 2026-03-02T10:00:00Z` answers for a recording whose title names no chat. It reads the local store only and
+looks in every meeting chat for calls that started within `--within` minutes and had more than one person. One such
+call gives its record. Several give the candidates answer below, the nearest call first, with that call's start in
+`lastCallAt` and a `command` with `--id` and `--call`. None gives `status` `none`. `--at` with a title, `--id` or
+`--call` is refused.
 
 When a query needs a chat ID, `--json` returns `{ status, candidates }` with exit code 1. Each candidate has
 `id`, `title`, `lastCallAt` (UTC ISO timestamp or null), `participantCount` (cached chat members) and an exact
@@ -365,7 +372,8 @@ There is no config file and no account setup: the tool reads the Teams profile o
   - `ms_teams_people`: `query`.
   - `ms_teams_files`: `id`.
 - **Other readers.** `tools meetings attendance --from teams` runs
-  `tools ms-teams meetings attendance <title> --json`. The repository's personal-data probe seeds its local needle
+  `tools ms-teams meetings attendance <title> --json`, and with `--at <start>` when no chat of that title has the
+  call. The repository's personal-data probe seeds its local needle
   list from this store (`scripts/ci/harvest-placeholder-markers.ts`).
 
 ## Troubleshooting

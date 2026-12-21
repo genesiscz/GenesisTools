@@ -317,7 +317,8 @@ search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools me
    exits 1 with the `tools meetings set <meeting> --project <name>` command (a terminal shows the project picker
    instead). Attendance uses the linked source's title and
    transcript clock, including for a renamed copy. Unavailable platform attendance warns, skips E2 and saves the
-   other suggestions. If several Teams chats match, the warning shows the first three by last cached call.
+   other suggestions. When no Teams chat of that title has the call, the one call with more than one person that
+   started within 10 minutes of the recording is used, and the note says so. If several Teams chats match, the warning shows the first three by last cached call.
    Each includes the full ID, chat participant count and command to inspect attendance. Select a known chat with `--attendance-id <threadId>`,
    or `meeting.items.suggest({ attendance: 'teams', attendanceId: '<threadId>' })` in the REPL. Invalid input and
    unreadable or malformed attendance files still fail. The term rules use each language's configured word check.
