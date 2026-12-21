@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { VoiceGuessSource } from "@genesiscz/utils/meetings/config";
+import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import {
     type MeetingItem,
     type MeetingRecord,
@@ -15,6 +16,7 @@ import {
 } from "@genesiscz/utils/meetings/voice-library";
 import { recordPeople } from "../../listen-answers";
 import { admitsGuess, isPersonOrigin } from "./guess-sources";
+import { contradictingPerson } from "./heard-voice";
 import { learningMaterialDigest, windowKey } from "./material";
 import { type LearningProof, type LearningSupport, readLearningSnapshot } from "./profile-view";
 
@@ -120,6 +122,8 @@ export type ProofRefusal =
     /** A correction of the transcript contradicted the window, or the window held more than the line's voice. */
     | "clean-window-false"
     | "clean-window-other"
+    /** The ear-named lines or most answers about the sample's voice name another person. */
+    | "contradicted"
     | "later"
     | "other-project"
     | "later-and-other-project"
@@ -183,6 +187,7 @@ function proofRefusal(options: {
 
         return row;
     };
+    const { merges } = new PeopleBook({ storage: store.storage }).read();
     return (sample) => {
         if (sample.meeting === record.id || sample.source.rootMeeting === root || sources.has(sample.sourceSha)) {
             return "same-recording";
@@ -206,6 +211,11 @@ function proofRefusal(options: {
         const target = sample.question ? source.items.get(sample.question) : undefined;
         if (target?.status !== "confirmed") {
             return "item-not-confirmed";
+        }
+
+        // Before the window's own checks: a sample older than the window key supports guesses, a contradicted one nothing.
+        if (contradictingPerson({ items: source.record.items, item: target.id, merges })) {
+            return "contradicted";
         }
 
         const clean = target.evidence?.cleanWindow;

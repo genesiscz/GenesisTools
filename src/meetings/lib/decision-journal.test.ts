@@ -27,6 +27,7 @@ import {
     type MeetingItem,
     type MeetingRecord,
     MeetingStore,
+    meetingItemSchema,
     meetingRecordSchema,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
@@ -297,6 +298,8 @@ async function voiceAnswerFixture(
         selectedStore
     );
     const opened = OpenedMeeting.of(fx.store, fx.meeting);
+    // One opened meeting answers every `of` below, so it reads the record as it is now, like a meeting opened now.
+    Object.defineProperty(opened, "record", { get: () => fx.store.read(fx.meeting.id) ?? fx.meeting });
     const audio = join(fx.store.folder(fx.meeting.id), "voice-fixture.wav");
     writeFileSync(audio, "invented audio");
     const mocks = [
@@ -529,6 +532,83 @@ describe("speaker answers and their project voice prints", () => {
             expect(other).not.toThrow();
             await fx.journal.revert({ meeting: fx.meeting.id, token, actor: person });
             expect(view(next)?.view.library.samples ?? []).toHaveLength(0);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    /** A range another answer decided, on the voice "g1". */
+    const answered = (id: string, fromSec: number, speaker: string, token: string) =>
+        speakerRange(id, fromSec, {
+            speaker,
+            status: "confirmed",
+            decidedAt: now,
+            decision: { token, previous: { status: "suggested" }, actor: { kind: "window" } },
+            evidence: { heardVoice: { group: "g1" } },
+        });
+
+    test("a confirmed line gives no sample when other answers or ear-named lines give its voice to another person", async () => {
+        // The question answers i1 with Alice Example. Each case says what else is known about the voice of i1.
+        const cases = [
+            { heard: { group: "g1" }, others: [], samples: 2 },
+            { heard: { group: "g1" }, others: [answered("i4", 20, "Bob Example", "t1")], samples: 2 },
+            // One answer that named two lines is one act: it does not outvote the answer about i1.
+            {
+                heard: { group: "g1" },
+                others: [answered("i4", 20, "Bob Example", "t1"), answered("i5", 25, "Bob Example", "t1")],
+                samples: 2,
+            },
+            {
+                heard: { group: "g1" },
+                others: [answered("i4", 20, "Bob Example", "t1"), answered("i5", 25, "Bob Example", "t2")],
+                samples: 0,
+            },
+            {
+                heard: { group: "g2" },
+                others: [answered("i4", 20, "Bob Example", "t1"), answered("i5", 25, "Bob Example", "t2")],
+                samples: 2,
+            },
+            { heard: { group: "g1", earNamed: "Bob Example" }, others: [], samples: 0 },
+            {
+                heard: { group: "g1", earNamed: "Alice Example" },
+                others: [answered("i4", 20, "Bob Example", "t1"), answered("i5", 25, "Bob Example", "t2")],
+                samples: 2,
+            },
+        ];
+        for (const { heard, others, samples } of cases) {
+            const fx = await voiceAnswerFixture(undefined, others);
+            try {
+                await fx.store.update(fx.meeting.id, { command: "test", change: "heard voice" }, (draft) => {
+                    draft.items.find((row) => row.id === "i1")!.evidence = { heardVoice: heard };
+                });
+                await fx.learn((await fx.answer()).entry!.token);
+                const own = readVoiceLibrary().library.samples.filter((row) => row.project === fx.project);
+                expect(own).toHaveLength(samples);
+            } finally {
+                fx.restore();
+            }
+        }
+    });
+
+    test("the next meeting no longer reads a sample that later answers contradict", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.store.update(fx.meeting.id, { command: "test", change: "heard voice" }, (draft) => {
+                draft.items.find((row) => row.id === "i1")!.evidence = { heardVoice: { group: "g1" } };
+            });
+            await fx.learn((await fx.answer()).entry!.token);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = () => RecordingProfiles.read(fx.store, next, "verified");
+            expect(read()?.guess?.eligible).toBe(2);
+            await fx.store.update(fx.meeting.id, { command: "test", change: "later answers" }, (draft) => {
+                draft.items.push(
+                    meetingItemSchema.parse(answered("i4", 20, "Bob Example", "t1")),
+                    meetingItemSchema.parse(answered("i5", 25, "Bob Example", "t2"))
+                );
+            });
+            expect(read()?.guess).toBeUndefined();
+            expect(read()?.exclusions).toEqual({ contradicted: 2 });
         } finally {
             fx.restore();
         }

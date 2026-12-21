@@ -2,7 +2,7 @@
  * Which lines of a finished replay a voice sampler offers as a voice sample ("clean window"), and whose voice it is.
  *
  *   bun scripts/benchmarks/meetings/diar/windows.ts --bench <BENCH> --labels <a,b> [--samplers <id,id>] [--sweep]
- *       [--ledger <ledger.json>] [--out <report.json>]
+ *       [--samples | --groups] [--ledger <ledger.json>] [--out <report.json>]
  *
  * `finish.ts run` writes BENCH/finish/<label>/hearings/<meeting>.json: for each transcript line heard on a recorded
  * track, the sampler's intervals (anonymous voice groups as short ids), the line's refusals that no sampler changes,
@@ -15,6 +15,12 @@
  *   group. A window of a group with no other ear-named line is unjudged. The gate is the ear column;
  * - mixed: the wrong ones of every part in a group whose person holds under two thirds of its ear-named seconds;
  * - replay: the clean windows the replay itself gave, on the row of the sampler it ran. The two counts must agree.
+ * `--samples` prints the samples that the record's answered lines would teach instead: the accepted record lines, and
+ * whether the guard of `heard-voice.ts` offers or refuses them. Guard `none` has no guard, `answers` votes with the
+ * answers alone, so ear truth judges it independently, and `ear, answers` is the engine's rule, which ear truth cannot
+ * judge independently because the ear-named lines vote in it.
+ * `--groups` prints, for each voice group that speaks on two or more ear-named lines, whether those lines name one
+ * person: the lines whose main voice it is, the people, and the first person's part of the lines and of its seconds.
  * `--sweep` adds the variants of `dominant-stretch` (share 70, 80 and 90 %, shortest stretch 1.0, 1.5 and 2.0 s).
  * The output names no person and no meeting title: a meeting is its date and time.
  */
@@ -24,7 +30,10 @@ import { parseArgs } from "node:util";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { formatTable } from "@genesiscz/utils/table";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { lendsItsName, mainVoiceOf } from "../../../../src/meetings/lib/engine/identity/MainVoice";
 import type { Hearing } from "../../../../src/meetings/lib/engine/input/RecordingObservations";
+import { majority, type Vote } from "../../../../src/meetings/lib/engine/learning/heard-voice";
 import {
     DominantStretchSampler,
     STRETCH_RULE,
@@ -217,6 +226,129 @@ export function groupOwner(
     };
 }
 
+/** The voice group that lends a line its name (`MainVoice.ts`), from the pieces of the dump. */
+function mainGroup(line: HeardLine, rate: number): string | undefined {
+    const main = mainVoiceOf(intervalsOf(line), rate);
+    return main && lendsItsName(main) ? main.group : undefined;
+}
+
+export const SAMPLE_GUARDS = ["none", "answers", "ear, answers"] as const;
+export type SampleGuard = (typeof SAMPLE_GUARDS)[number];
+
+export interface SampleTally extends WindowTally {
+    readonly refused: number;
+}
+
+/**
+ * The samples that the record's answered lines would teach with a sampler, judged by the ear-named lines, with the
+ * guard of `contradictingPerson`. The dump holds no item, so the votes come from the ledger: one per answer.
+ */
+export function measureSamples(input: {
+    dump: HearingDump;
+    ledger: TruthLedger;
+    sampler: VoiceSampler;
+    guard: SampleGuard;
+}): SampleTally {
+    const { dump, ledger, sampler, guard } = input;
+    const truth = truthOf(ledger, dump.meeting);
+    const ownerOf = groupOwner(dump, truth);
+    const answers = new Map(
+        ledger.lines.flatMap((row) =>
+            row.meeting === dump.meeting && row.source === "record" ? [[row.line, row.answer] as const] : []
+        )
+    );
+    const votes = { ear: new Map<string, Vote[]>(), record: new Map<string, Vote[]>() };
+    for (const line of dump.lines) {
+        const row = truth.get(line.line);
+        const group = row && mainGroup(line, dump.rate);
+        if (group) {
+            const act = row.kind === "ear" ? `line ${line.line}` : (answers.get(line.line) ?? `line ${line.line}`);
+            const own = votes[row.kind];
+            own.set(group, [...(own.get(group) ?? []), { person: row.person, act }]);
+        }
+    }
+
+    const tally = { accepted: 0, right: 0, wrong: 0, unjudged: 0, refused: 0 };
+    for (const line of dump.lines) {
+        const row = truth.get(line.line);
+        const group = row?.kind === "record" ? offeredGroup(line, sampler, dump.rate) : undefined;
+        if (!row || !group) {
+            continue;
+        }
+
+        const byEar = guard === "ear, answers" ? majority(votes.ear.get(group) ?? [], sameName) : undefined;
+        const named = guard === "none" ? undefined : (byEar ?? majority(votes.record.get(group) ?? [], sameName));
+        if (named && !sameName(named, row.person)) {
+            tally.refused += 1;
+            continue;
+        }
+
+        const owner = ownerOf(group);
+        tally.accepted += 1;
+        tally[!owner ? "unjudged" : sameName(owner.person, row.person) ? "right" : "wrong"] += 1;
+    }
+
+    return tally;
+}
+
+/** The voice groups that speak on two or more ear-named lines, and how far those lines name one person. */
+export function earGroups(dump: HearingDump, truth: ReadonlyMap<number, PersonTruth>) {
+    const people = new Map<string, Map<string, number>>();
+    for (const line of dump.lines) {
+        const row = truth.get(line.line);
+        const group = row?.kind === "ear" ? mainGroup(line, dump.rate) : undefined;
+        if (row && group) {
+            const own = people.get(group) ?? new Map<string, number>();
+            own.set(row.person, (own.get(row.person) ?? 0) + 1);
+            people.set(group, own);
+        }
+    }
+
+    const ownerOf = groupOwner(dump, truth);
+    return [...people].flatMap(([group, own]) => {
+        const counts = [...own.values()].sort((a, b) => b - a);
+        const lines = counts.reduce((sum, n) => sum + n, 0);
+        return lines < 2
+            ? []
+            : [{ group, lines, people: counts.length, first: counts[0]!, share: ownerOf(group)?.share }];
+    });
+}
+
+function printGroups(dumps: readonly HearingDump[], ledger: TruthLedger): void {
+    const rows = dumps.flatMap((dump) =>
+        earGroups(dump, truthOf(ledger, dump.meeting)).map((one) => [
+            dump.meeting.slice(0, 16),
+            one.group,
+            String(one.lines),
+            String(one.people),
+            `${one.first}/${one.lines}`,
+            one.share === undefined ? "-" : one.share.toFixed(2),
+        ])
+    );
+    out.println(formatTable(rows, ["meeting", "group", "ear lines", "people", "first person", "share of seconds"]));
+}
+
+function printSamples(dumps: readonly HearingDump[], ledger: TruthLedger, rules: ReturnType<typeof windowRules>): void {
+    const rows = rules.flatMap(({ name, sampler }) =>
+        SAMPLE_GUARDS.map((guard) => {
+            const own = dumps.map((dump) => measureSamples({ dump, ledger, sampler, guard }));
+            const total = (key: keyof SampleTally) => String(own.reduce((sum, one) => sum + one[key], 0));
+            return [
+                name,
+                guard,
+                total("accepted"),
+                total("refused"),
+                total("right"),
+                total("wrong"),
+                total("unjudged"),
+            ];
+        })
+    );
+    out.println(
+        formatTable(rows, ["sampler", "guard", "samples", "refused", "right", "wrong", "unjudged"], { maxColWidth: 40 })
+    );
+}
+
 export function measureWindows(input: {
     dump: HearingDump;
     truth: ReadonlyMap<number, PersonTruth>;
@@ -316,13 +448,15 @@ function main() {
             labels: { type: "string" },
             samplers: { type: "string", default: "exclusive-turn,dominant-stretch" },
             sweep: { type: "boolean", default: false },
+            samples: { type: "boolean", default: false },
+            groups: { type: "boolean", default: false },
             ledger: { type: "string" },
             out: { type: "string" },
         },
     });
     if (!args.labels) {
         throw new Error(
-            "usage: windows.ts --bench <BENCH> --labels <a,b> [--samplers <id,id>] [--sweep] (see the header)"
+            "usage: windows.ts --bench <BENCH> --labels <a,b> [--samplers <id,id>] [--sweep] [--samples | --groups] (see the header)"
         );
     }
 
@@ -351,6 +485,18 @@ function main() {
             .filter((name) => name.endsWith(".json"))
             .sort()
             .map((name) => readJson<HearingDump>(join(dir, name)));
+        if (args.samples) {
+            out.println(`${label} (${dumps.length} meetings): samples of answered record lines, judged by ear truth`);
+            printSamples(dumps, ledger, rules);
+            continue;
+        }
+
+        if (args.groups) {
+            out.println(`${label} (${dumps.length} meetings): voice groups on two or more ear-named lines`);
+            printGroups(dumps, ledger);
+            continue;
+        }
+
         const rows: WindowRow[] = [];
         for (const rule of rules) {
             const own = dumps.map((dump) =>

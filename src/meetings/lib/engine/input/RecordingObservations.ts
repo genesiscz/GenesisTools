@@ -36,6 +36,8 @@ export interface Hearing extends LineSpan {
     group?: string;
     /** The group that speaks most of the line, under the ids of `group`. Only a guess may read it. Absent on an echo. */
     main?: MainVoice;
+    /** The person whom the lines a person named by ear give the group of `main`. */
+    earNamed?: string;
     /** Report only: the first reason the line offers no sample window. */
     notWhole?: "unverified" | OfferRefusal;
     /** Report only: the sampler's intervals of the line, with the group ids of `group`. */

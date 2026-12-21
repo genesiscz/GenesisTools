@@ -20,11 +20,14 @@ import { aucOf, eerOf, pairScores, separationOf } from "./separation";
 import type { DerOptions, LineTruth, PersonTruth, SpeakerTurn } from "./types";
 import {
     dumpHearings,
+    earGroups,
     groupOwner,
     type HeardLine,
     type HearingDump,
+    measureSamples,
     measureWindows,
     type Piece,
+    type SAMPLE_GUARDS,
     windowRules,
 } from "./windows";
 
@@ -401,6 +404,37 @@ describe("sample windows", () => {
             mixed: 0,
         });
         expect(windowRules([], true).map((rule) => rule.name)).toContain("dominant-stretch 70 % 1.0 s");
+    });
+
+    it("offers no sample of an answered line when the ear-named lines or the answers give its voice to another", () => {
+        const row = (line: number, source: LineTruth["source"], person: string, answer?: string): LineTruth => ({
+            meeting: dump.meeting,
+            line,
+            fromSec: line,
+            toSec: line + 1,
+            person,
+            source,
+            origin: "test",
+            ...(answer ? { answer, answerLines: 1 } : {}),
+        });
+        const samples = (lines: LineTruth[], guard: (typeof SAMPLE_GUARDS)[number]) => {
+            const ledger = { version: 1, builtAt: "", conflicts: [], duplicates: [], lines } as const;
+            const [stretch] = windowRules(["dominant-stretch"], false);
+            return measureSamples({ dump, ledger, sampler: stretch!.sampler, guard });
+        };
+        // Lines 0, 1 and 3 are the voice g1. The person heard line 0 is Alice; an answer names line 3 Bob.
+        const byEar = [row(0, "page", "Alice"), row(3, "record", "Bob", "a")];
+        const none = { accepted: 0, right: 0, wrong: 0, unjudged: 0, refused: 0 };
+        expect(samples(byEar, "none")).toEqual({ ...none, accepted: 1, wrong: 1 });
+        expect(samples(byEar, "answers")).toEqual({ ...none, accepted: 1, wrong: 1 });
+        expect(samples(byEar, "ear, answers")).toEqual({ ...none, refused: 1 });
+        const byAnswers = [
+            row(0, "record", "Alice", "a"),
+            row(1, "record", "Alice", "b"),
+            row(3, "record", "Bob", "c"),
+        ];
+        expect(samples(byAnswers, "answers")).toEqual({ ...none, accepted: 2, unjudged: 2, refused: 1 });
+        expect(earGroups(dump, truth)).toEqual([{ group: "g1", lines: 2, people: 1, first: 2, share: 1 }]);
     });
 
     it("keeps the report's intervals and refusals under short group ids", () => {

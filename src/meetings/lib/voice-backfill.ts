@@ -112,7 +112,14 @@ async function finishCleanWindows(
     });
     return new Map(
         (result.recording?.hearings ?? []).flatMap((row) =>
-            row.cleanWindow ? [[row.index, { seat: row.side, fromSec: row.fromSec, toSec: row.toSec }] as const] : []
+            row.cleanWindow
+                ? [
+                      [
+                          row.index,
+                          { seat: row.side, fromSec: row.fromSec, toSec: row.toSec, earNamed: row.earNamed },
+                      ] as const,
+                  ]
+                : []
         )
     );
 }

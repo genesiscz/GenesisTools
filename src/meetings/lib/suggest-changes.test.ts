@@ -1308,6 +1308,30 @@ test("automatic recognizes current call activity without a recorder account and 
     expect(read(withdrawn)[0]?.band).not.toBe("applied");
     const restored = plan("automatic", { ...inputs, record: withdrawn });
     expect(read(restored)[0]).toMatchObject({ speaker: person, band: "applied" });
+
+    // Each range keeps the voice that speaks most of its line, and whom the ear-named lines give that voice.
+    const { earNamedVoices } = await import("./engine/learning/heard-voice");
+    const main = (share: number) => ({ group: "a".repeat(64), share, seconds: 4 * share });
+    const heard = inputs.hearings!.map((row) => ({ ...row, main: main(row.index === 2 ? 0.5 : 1) }));
+    const assignment = (id: string, fromSec: number, named: string) => ({
+        id,
+        label: person,
+        fromSec,
+        toSec: fromSec,
+        person: named,
+        at: now,
+    });
+    const byEar = (assignments: ReturnType<typeof assignment>[]) => [
+        ...earNamedVoices({ assignments, hearings: heard, transcript, merges: [] }).values(),
+    ];
+    expect(byEar([assignment("s1", 0, rival)])).toEqual([rival]);
+    expect(byEar([assignment("s1", 0, rival), assignment("s2", 5, person)])).toEqual([]);
+    // The line at 10 s has no main voice, so its name is no vote.
+    expect(byEar([assignment("s1", 0, rival), assignment("s2", 10, person)])).toEqual([rival]);
+    const withVoice = plan("automatic", { ...inputs, hearings: heard.map((row) => ({ ...row, earNamed: rival })) });
+    const voices = withVoice.items.map((item) => [item.evidence?.transcriptLine, item.evidence?.heardVoice]);
+    expect(voices).toContainEqual([0, { group: "a".repeat(16), earNamed: rival }]);
+    expect(voices.find(([line]) => line === 2)?.[1]).toBeUndefined();
 });
 
 test("a recurring call voice needs independent current anchors and a fresh compatible line", async () => {

@@ -22,6 +22,7 @@ import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { JournalEntry } from "./decision-actions";
+import { contradictingPerson, samePerson } from "./engine/learning/heard-voice";
 import { windowKey } from "./engine/learning/material";
 import { recordPeople } from "./listen-answers";
 import type { OpenedMeeting } from "./opened-meeting";
@@ -199,6 +200,8 @@ export interface HeardLine {
     seat: Seat;
     fromSec: number;
     toSec: number;
+    /** The person whom the lines named by ear give the voice of the line. */
+    earNamed?: string;
 }
 
 export function answeredVoiceTargets(entry: JournalEntry, people: readonly string[]): VoiceTarget[] {
@@ -261,6 +264,8 @@ export function voiceLineVersions(meeting: SourceMeeting, keys = voiceLineKeys(m
 
 export type VoiceSourceChecks = Map<VoicePrintChange, (versions: ReadonlyMap<string, string>) => boolean>;
 
+const CONTRADICTED = "other answers or lines named by ear give this voice to another person";
+
 /** A backfill can decode all the confirmed windows of one recording in the same pass. */
 export async function prepareVoicePrints<T extends VoiceTarget>(
     opened: OpenedMeeting,
@@ -292,8 +297,16 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
     const { library } = readVoiceLibrary();
     const transcript = new TranscriptLines(meeting.transcript);
     const skipped = targets.map(() => new Map<string, number>());
-    const eligible = targets.map(({ voice, saved }, i) => {
+    const merges = opened.peopleMerges;
+    const same = samePerson(merges);
+    const eligible = targets.map(({ entry, voice, saved, cleanWindows }, i) => {
         const owner = meetingVoiceOwner(opened.record, voice.person);
+        const answer = { person: voice.person, act: entry.token };
+        if (contradictingPerson({ items: opened.record.items, item: voice.item, answer, merges })) {
+            skipped[i]!.set(CONTRADICTED, 1);
+            return [];
+        }
+
         // A stretch whose start and end are one second names the line that starts there, as `look` and the transcript
         // read a one-second range: that whole line is the confirmed stretch, never an empty interval.
         const named =
@@ -320,6 +333,12 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
             if (!inside || line.endSec <= line.startSec) {
                 return [];
             }
+            const earNamed = cleanWindows?.get(line.index)?.earNamed;
+            if (earNamed && !same(earNamed, voice.person)) {
+                skipped[i]!.set(CONTRADICTED, (skipped[i]!.get(CONTRADICTED) ?? 0) + 1);
+                return [];
+            }
+
             const share = line.micShare ?? line.energyMic;
             const seat = share === undefined || share === 0.5 ? undefined : share > 0.5 ? "mic" : "call";
             const lineKey = keys[line.index]!;

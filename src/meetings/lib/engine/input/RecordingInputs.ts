@@ -29,6 +29,7 @@ import { mergeMatcher } from "../../speaker-scores";
 import type { SuggestInputs } from "../../suggest";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
 import { lendsItsName, type MainVoice } from "../identity/MainVoice";
+import { earNamedVoices } from "../learning/heard-voice";
 import { windowKey } from "../learning/material";
 import type { MeetingEngine } from "../MeetingEngine";
 import { MAX_RECORDING_SEC } from "../signal/ChannelEvidence";
@@ -382,6 +383,18 @@ export class RecordingInputs {
             }
         }
         this.report.hearings.sort((a, b) => a.index - b.index);
+        const named = earNamedVoices({
+            assignments: inputs.record.speakers.assignments,
+            hearings: this.report.hearings,
+            transcript: inputs.meeting.transcript,
+            merges: opened.peopleMerges,
+        });
+        for (const row of this.report.hearings) {
+            const person = row.main && named.get(row.main.group);
+            if (person) {
+                row.earNamed = person;
+            }
+        }
         this.report.groupVoices = this.groupVoices.size;
     }
 
