@@ -1335,7 +1335,7 @@ describe("LLM review formats", () => {
         expect(out).toContain("Branch: feat/x → main\n");
         expect(out).toContain("Stats: 3 threads (2 unresolved) | HIGH: 1 | MED: 1 | LOW: 1\n");
         expect(out).toContain("  t1  UNRESOLVED  HIGH  2r  src/a.ts:10-12  Null check missing  @carol  3h ago\n");
-        expect(out).toContain(`  t2  RESOLVED  LOW  src/b.ts:4  ${"t".repeat(37)}...  @carol  2d ago\n`);
+        expect(out).toContain(`  t2  RESOLVED  LOW  src/b.ts:4  ${"t".repeat(50)}  @carol  2d ago\n`);
         expect(out).toContain("  t3  UNRESOLVED  MEDIUM  src/c.ts  Null check missing  @carol  3h ago\n");
         expect(out).toContain("Expand: tools github review expand t1 -s sess-1\n");
         expect(out).toContain('Respond: tools github review respond t1 "message" -s sess-1\n');
@@ -1375,6 +1375,22 @@ describe("LLM review formats", () => {
         expect(out).toContain("Resolve: tools github review resolve t1 -s sess-1\n");
     });
 
+    test("an expanded thread shows the end of a long hunk, says how much it left out, and prints it all with full", () => {
+        const lines = Array.from({ length: 60 }, (_, i) => `+line ${i + 1}`);
+        const thread = makeThread({ line: 900, diffHunk: ["@@ -0,0 +1,60 @@", ...lines].join("\n") });
+        const out = formatThreadExpanded(thread, "sess-1");
+
+        expect(out).toContain(
+            `Diff Context:\n@@ -0,0 +1,60 @@\n[45 earlier lines of this hunk left out]\n${lines.slice(-15).join("\n")}\n`
+        );
+        expect(out).not.toContain("+line 45\n");
+        expect(out).toContain("Full text: tools github review expand t1 -s sess-1 --full\n");
+        expect(formatThreadExpanded(thread, "sess-1", { full: true })).toContain(`${lines.join("\n")}\n`);
+
+        const short = ["@@ -0,0 +1,30 @@", ...lines.slice(0, 30)].join("\n");
+        expect(formatThreadExpanded({ ...thread, diffHunk: short }, "sess-1")).toContain(`${short}\n`);
+    });
+
     test("an expanded thread without a line, diff, suggestion or replies leaves those parts out", () => {
         freezeClock();
         const out = formatThreadExpanded(makeThread({ line: null }), "sess-1");
@@ -1383,6 +1399,57 @@ describe("LLM review formats", () => {
         expect(out).not.toContain("Diff Context:");
         expect(out).not.toContain("Suggested Change:");
         expect(out).not.toContain("Replies (");
+    });
+
+    test("an expanded thread folds the copy for an agent, names it, and prints it with full", () => {
+        const suggestion = "```suggestion\nconst x = 1;\n```";
+        const prompt =
+            "<details>\n<summary>Prompt for AI Agents</summary>\n\nIn `@src/b.ts` around line 7, do the same.\n\n</details>";
+        const thread = makeThread({
+            issue: `<!-- marker -->\n**The lock leaks.**\n\n${suggestion}\n\n${prompt}`,
+            suggestedCode: "const x = 1;",
+        });
+        const out = formatThreadExpanded(thread, "sess-1");
+        const full = formatThreadExpanded(thread, "sess-1", { full: true });
+
+        expect(out).toContain(
+            `Issue:\n**The lock leaks.**\n\n${suggestion}\n[folded: Prompt for AI Agents 0.1 KB (src/b.ts:7)]\n`
+        );
+        expect(out).not.toContain("marker");
+        expect(out).not.toContain("Suggested Change:");
+        expect(out).toContain("Full text: tools github review expand t1 -s sess-1 --full\n");
+        expect(full).toContain(`Issue:\n${thread.issue}\n`);
+        expect(full).toContain("Suggested Change:");
+        expect(full).not.toContain("--full");
+    });
+
+    test("a bot is one line whatever its name, and that line names the places no thread holds", () => {
+        const body = "## Review\n\n2 findings\n\n- src/a.ts:12: known\n- lib/new.ts:40-44: The token is logged.\n";
+        const comment = {
+            id: "R1",
+            author: "acme-reviewer",
+            isBot: true,
+            body,
+            createdAt: "2026-03-09T08:00:00Z",
+            type: "comment" as const,
+        };
+        const threads = [makeThread({ file: "src/a.ts", line: 12 })];
+        const line = formatPrCommentsLLM([comment], "sess-1", { threads });
+
+        expect(line).toContain("@acme-reviewer | ## Review | 2 findings | names lib/new.ts:40-44\n");
+        expect(line).toContain("Bodies: tools github review summary -s sess-1 (as written: --full)\n");
+        expect(formatPrCommentsLLM([comment], "sess-1", { allBodies: true })).toContain("The token is logged.");
+        expect(formatPrCommentsLLM([{ ...comment, isBot: false }], "sess-1")).toContain("The token is logged.");
+    });
+
+    test("the bodies are compact on request and as written with full", () => {
+        const body = "Two notes.\n<details><summary>Commits</summary>\n\nabc..def\n\n</details>";
+        const comment = { id: "R1", author: "gina", body, createdAt: "2026-03-09T08:00:00Z", type: "comment" as const };
+
+        const compact = formatPrCommentsLLM([comment], "sess-1", { allBodies: true });
+        expect(compact).toContain("Two notes.\n[folded: Commits 0.1 KB]\n");
+        expect(compact).toContain("Full text: tools github review summary -s sess-1 --full\n");
+        expect(formatPrCommentsLLM([comment], "sess-1", { fullComments: true })).toContain(body);
     });
 
     test("pull-request-level comments are listed with a state tag for reviews only", () => {

@@ -204,7 +204,7 @@ export async function reviewCommand(input: string, options: ReviewCommandOptions
         const prComments = reviewData.prComments ?? [];
         if (prComments.length > 0) {
             if (isFirstFetch || options.fullComments) {
-                output += `\n${formatPrCommentsLLM(prComments, sessionId, { fullComments: options.fullComments })}`;
+                output += `\n${formatPrCommentsLLM(prComments, sessionId, { fullComments: options.fullComments, threads: reviewData.threads })}`;
             } else {
                 output += `\nSummary: ${toolCommand("github review summary")} -s ${sessionId}\n`;
             }
@@ -239,7 +239,10 @@ export async function reviewCommand(input: string, options: ReviewCommandOptions
     out.println(formatReviewTerminal(reviewData, options.groupByFile ?? false));
 }
 
-async function expandCommand(refs: string, options: { session?: string; repo?: string }): Promise<void> {
+async function expandCommand(
+    refs: string,
+    options: { session?: string; repo?: string; full?: boolean }
+): Promise<void> {
     const sessionMgr = new ReviewSessionManager();
     const sessionId = options.session;
     if (!sessionId) {
@@ -263,7 +266,7 @@ async function expandCommand(refs: string, options: { session?: string; repo?: s
             continue;
         }
 
-        out.println(formatThreadExpanded(thread, sessionId));
+        out.println(formatThreadExpanded(thread, sessionId, { full: options.full }));
     }
 }
 
@@ -446,7 +449,7 @@ async function sessionsCommand(): Promise<void> {
     }
 }
 
-async function summaryCommand(options: { session?: string }): Promise<void> {
+async function summaryCommand(options: { session?: string; full?: boolean }): Promise<void> {
     const sessionMgr = new ReviewSessionManager();
     const sessionId = options.session;
     if (!sessionId) {
@@ -459,7 +462,7 @@ async function summaryCommand(options: { session?: string }): Promise<void> {
     }
 
     const prComments = sessionData.prComments ?? [];
-    out.println(formatPrCommentsLLM(prComments, sessionId, { fullComments: true }));
+    out.println(formatPrCommentsLLM(prComments, sessionId, { allBodies: true, fullComments: options.full }));
 }
 
 /**
@@ -528,8 +531,9 @@ Examples:
             .description("Expand thread refs to show full detail")
             .argument("<refs>", "Thread refs (comma-separated, e.g. t1,t3,t5)")
             .option("-s, --session <id>", "Review session ID")
+            .option("--full", "Print every comment as its author wrote it, folded sections included", false)
             .option("--repo <owner/repo>", "Repository")
-            .action(async (refs: string, opts: { session?: string; repo?: string }) => {
+            .action(async (refs: string, opts: { session?: string; repo?: string; full?: boolean }) => {
                 try {
                     await expandCommand(refs, opts);
                 } catch (error) {
@@ -674,9 +678,10 @@ Examples:
 
     cmd.addCommand(
         new Command("summary")
-            .description("Show PR-level review summaries (CodeRabbit walkthroughs, etc.)")
+            .description("Show the PR-level review bodies and conversation comments")
             .option("-s, --session <id>", "Review session ID")
-            .action(async (opts: { session?: string }) => {
+            .option("--full", "Print every comment as its author wrote it, folded sections included", false)
+            .action(async (opts: { session?: string; full?: boolean }) => {
                 try {
                     await summaryCommand(opts);
                 } catch (error) {

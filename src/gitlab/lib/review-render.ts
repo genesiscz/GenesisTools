@@ -10,6 +10,7 @@ import { findWorktree } from "@app/gitlab/lib/pr-review";
 import { parseNameStatusZ } from "@genesiscz/utils/git/porcelain";
 import { type Block, type BlockInput, json2md } from "@genesiscz/utils/json2md";
 import { logger } from "@genesiscz/utils/logger";
+import { commentExcerpt, compactCommentText } from "@genesiscz/utils/review-text/compact";
 
 export interface Note {
     author?: { username?: string };
@@ -240,6 +241,8 @@ export interface RenderMarkdownOpts {
     nextSteps?: string[];
     /** The current user: their own plain comments are counted, not listed. */
     me?: string;
+    /** Notes without the HTML and the sections only a browser reader needs (`compactComment`): the `--expand` view. */
+    compactNotes?: boolean;
 }
 
 export interface RenderMarkdownResult {
@@ -305,9 +308,10 @@ function frozenViewBlocks({
 }
 
 /** One note as `**@user** _(date)_:` over its quoted body; raw, because the two lines belong together. */
-function noteBlock(note: Note): Block {
+function noteBlock(note: Note, opts: RenderMarkdownOpts): Block {
     const ts = note.created_at ? ` _(${note.created_at.slice(0, 10)})_` : "";
-    const body = escapeMd(String(note.body ?? "").trim());
+    const written = String(note.body ?? "").trim();
+    const body = escapeMd(opts.compactNotes ? compactCommentText(written) : written);
 
     return { raw: `**@${note.author?.username ?? "(unknown)"}**${ts}:\n> ${body.split("\n").join("\n> ")}` };
 }
@@ -426,7 +430,7 @@ function tipThreadBlocks(d: Discussion, idx: number, opts: RenderMarkdownOpts, t
 
     blocks.push(
         { h3: `Discussion (${noteCount} note${noteCount === 1 ? "" : "s"}):` },
-        (d.notes ?? []).map(noteBlock),
+        (d.notes ?? []).map((note) => noteBlock(note, opts)),
         opts.afterNotes?.(d) ?? [],
         { hr: true }
     );
@@ -467,7 +471,7 @@ function threadBlocks(d: Discussion, idx: number, opts: RenderMarkdownOpts): Blo
             ? frozenViewBlocks({ pos, file, line, lo, hi, window, anchorViews: opts.anchorViews })
             : [],
         { h3: `Discussion (${noteCount} note${noteCount === 1 ? "" : "s"}):` },
-        (d.notes ?? []).map(noteBlock),
+        (d.notes ?? []).map((note) => noteBlock(note, opts)),
         opts.afterNotes?.(d) ?? [],
         { hr: true },
     ];
@@ -490,37 +494,27 @@ export function receiveIndex(discussions: Discussion[], opts: RenderMarkdownOpts
         const ref = (d.id && opts.refs?.get(d.id)) || `thread${idx + 1}`;
         const removed = pos?.new_line == null && pos?.old_line != null;
         const label = removed ? "removed line" : (threadDivergence(d, opts)?.text ?? "unknown");
-        const body = String(first?.body ?? "")
-            .replace(/\s+/g, " ")
-            .trim();
+        const body = commentExcerpt(String(first?.body ?? ""), 60);
 
         lines.push(
-            `  ${ref}  ${pos?.new_path ?? pos?.old_path ?? "?"}:${pos?.new_line ?? pos?.old_line ?? "?"}  @${first?.author?.username ?? "?"}  ${d.notes?.length ?? 0}n  ${label}  ${body.length > 60 ? `${body.slice(0, 59)}…` : body}`
+            `  ${ref}  ${pos?.new_path ?? pos?.old_path ?? "?"}:${pos?.new_line ?? pos?.old_line ?? "?"}  @${first?.author?.username ?? "?"}  ${d.notes?.length ?? 0}n  ${label}  ${body}`
         );
     });
 
     topLevel.forEach((d, idx) => {
         const first = d.notes?.[0];
         const ref = (d.id && opts.refs?.get(d.id)) || `top${idx + 1}`;
-        const body = String(first?.body ?? "")
-            .replace(/\s+/g, " ")
-            .trim();
+        const body = commentExcerpt(String(first?.body ?? ""), 60);
 
-        lines.push(
-            `  ${ref}  top-level  @${first?.author?.username ?? "?"}  ${d.notes?.length ?? 0}n  ${body.length > 60 ? `${body.slice(0, 59)}…` : body}`
-        );
+        lines.push(`  ${ref}  top-level  @${first?.author?.username ?? "?"}  ${d.notes?.length ?? 0}n  ${body}`);
     });
 
     plain.others.forEach((d, idx) => {
         const first = firstHumanNote(d);
         const ref = (d.id && opts.refs?.get(d.id)) || `plain${idx + 1}`;
-        const body = String(first?.body ?? "")
-            .replace(/\s+/g, " ")
-            .trim();
+        const body = commentExcerpt(String(first?.body ?? ""), 60);
 
-        lines.push(
-            `  ${ref}  plain comment  @${first?.author?.username ?? "?"}  ${d.notes?.length ?? 0}n  ${body.length > 60 ? `${body.slice(0, 59)}…` : body}`
-        );
+        lines.push(`  ${ref}  plain comment  @${first?.author?.username ?? "?"}  ${d.notes?.length ?? 0}n  ${body}`);
     });
 
     const first = threads[0] ?? topLevel[0] ?? plain.others[0];
@@ -581,7 +575,7 @@ export function threadSectionsOf(threads: Discussion[], opts: RenderMarkdownOpts
                 ],
             },
             { h3: `Discussion (${noteCount} note${noteCount === 1 ? "" : "s"}):` },
-            (d.notes ?? []).map(noteBlock),
+            (d.notes ?? []).map((note) => noteBlock(note, opts)),
             opts.afterNotes?.(d) ?? [],
             { hr: true },
         ];

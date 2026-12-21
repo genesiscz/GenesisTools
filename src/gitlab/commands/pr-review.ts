@@ -74,6 +74,7 @@ interface Options extends TargetOptions {
     print?: boolean;
     out?: string;
     expand?: string;
+    full?: boolean;
     refresh?: boolean;
     proposalSkeleton?: boolean;
     agent: string;
@@ -178,6 +179,7 @@ export function registerPrReview(pr: Command): Command {
             )
             .option("--print", "--give: print the markdown report to stdout (same as --md)")
             .option("--expand <ids>", "Print these ids in full, e.g. F02,T01 (--give reads the saved facts)")
+            .option("--full", "With --expand: print every comment as its author wrote it, folded sections included")
             .option("--refresh", "--give: with --expand, collect the facts again instead of reading the saved ones")
             .option("--proposal-skeleton", "--give: print a review proposal JSON pre-filled from the facts")
             .option(
@@ -298,6 +300,7 @@ async function runReview(iid: string, opts: Options, cmd: Command): Promise<void
         confirm: opts.confirm,
         llm: opts.llm,
         expand: opts.expand,
+        full: opts.full,
     };
 
     await runFetchReview(iid, receive);
@@ -554,7 +557,7 @@ async function runPrReview(mrIid: string, opts: Options, door: ReviewDoor): Prom
     );
 
     if (opts.expand) {
-        out.print(expandRefs(facts, opts.expand.split(",").filter(Boolean)));
+        out.print(expandRefs(facts, opts.expand.split(",").filter(Boolean), { full: opts.full }));
         return;
     }
 

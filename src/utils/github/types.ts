@@ -401,6 +401,8 @@ export interface ReviewData {
 export interface PRLevelComment {
     id: string;
     author: string;
+    /** An app wrote it. Undefined when GitHub did not say, or in a session saved before this field. */
+    isBot?: boolean;
     body: string;
     createdAt: string;
     type: "review" | "comment";

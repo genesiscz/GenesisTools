@@ -354,7 +354,7 @@ For large PRs, use `--llm` mode which creates a session and uses compact refs:
 # Fetch + create session with compact output
 tools github review 137 --llm -u -s pr137-session
 
-# Expand specific threads to see full detail
+# Expand specific threads: the finding, the code and the replies (--full: every folded section and the whole hunk)
 tools github review expand t1,t3 -s pr137-session
 
 # Reply to threads using refs
