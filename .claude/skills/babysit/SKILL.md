@@ -137,11 +137,11 @@ confirmation.)
    - **A dedicated code review the user asks for** (an independent worker review such as `review-brief.ts` on Astra
      or Sol) is fixed in full, whatever round the PR is in. Fix it yourself or steer the PR's fixing worker, then
      judge it as any round (Martin, 2026-10-17 13:05).
-   - **Merge bar:** when the last round's Critical and High findings are fixed and judged, merge without waiting
-     for eve to review that last fix (eve's degraded pass counts as a review). A PR over about 50 changed files
-     still needs at least one CodeRabbit review, asked through review-loop's `scripts/cr-queue.ts`; a smaller PR may
-     land on eve's review. Green CI, and a reply on every Critical, Major, High, Security, refused and deferred
-     thread (review-loop step 5a).
+   - **Merge bar:** when the last round's Critical and High findings are fixed and judged, merge without waiting for
+     the review of that last fix. Green CI, and a reply on every Critical, Major, High, Security, refused and deferred
+     thread (review-loop step 5a). No reviewer is named: `scripts/review-state.ts` knows who reviews here. Ask for a
+     review of a PR over about 50 changed files through review-loop's `scripts/cr-queue.ts`; when the reviewer
+     refuses (a rate or size limit) or is silent, the scripts print it, nothing waits for it, and your report says it.
 6. Scope: `git fetch origin <pr branch>`, then `bun .claude/skills/babysit/scripts/pr-scope.ts <N> --compare HEAD`.
    It lists the PR's files, the test file of each one (a sibling `.test.ts`, or a neighbour test that imports it),
    and whether unified differs from the PR branch per file. That list is the starting context, not a scope limit.
@@ -266,14 +266,14 @@ Waiting on a Codex turn: `bun .claude/skills/babysit/scripts/wait-turn.ts --run 
 final message lands in the ledger. Never poll. First steer with `scripts/steer.ts` (same flags plus `--file`), which logs
 the prompt and the pre-delivery answering-turn fence. A live wait needs that steer record for the worker, PR and
 round; an earlier finished turn never answers it, while a new reply that finished before the wait starts still counts.
-`bun .claude/skills/babysit/scripts/round-ready.ts --run <dir> <N>…` says which PRs the reviewer bot has
-re-reviewed at their current head, so their next round can start; add `--wait <minutes>` under Bash `run_in_background`
-to block until eve (or every bot `--bots` names) reviewed each head (exit 0) or the deadline passes (exit 3). Never
-write a one-off waiter that greps its output. To be woken on every change instead, run
+`bun .claude/skills/babysit/scripts/round-ready.ts --run <dir> <N>…` says what each reviewer did with the current head
+(reviewed it, reviews it now, "not reviewed: <why>", "silent since <date>"), what waits for our answer and what blocks a
+merge; add `--wait <minutes>` under Bash `run_in_background` to block until every reviewer that is expected answered for
+each head (exit 0) or the deadline passes (exit 3). Never write a one-off waiter that greps its output. To be woken on every change instead, run
 `bun .claude/skills/babysit/scripts/watch-reviews.ts --run <dir> <N>…` as a Monitor (`timeout_ms: 1800000`, re-arm
-on expiry): it prints a PR's line only when its head, any reviewer's latest review of that head, its open threads or
-the PR comments by others change. Watch every reviewer, never eve alone, and keep the PRs merged in the last 24 hours
-on the list: a review can arrive after the merge (2026-10-14: #502, #503 and #505 each got findings after theirs).
+on exit 124): it prints a PR's line only when that line changes; an edited comment is no event. Keep the PRs merged in
+the last 24 hours on the list: a review can arrive after the merge (2026-10-14: #502, #503 and #505 each got findings
+after theirs).
 🛑 An event with new open threads is work, also on a merged PR and also when it says APPROVED: read the threads
 (`audit-reviews.ts <N> --bodies`) the same turn. On 2026-10-14 an event showed three new threads on merged #502 and
 sat unread for 70 minutes.
@@ -397,10 +397,9 @@ running review rounds while the question is open: a missing answer never blocks 
 
 A PR lands when all hold: review-loop step 5a ("Before you call a PR ready") passes; the rounds followed the round policy
 (step 3.5), which sets no minimum count; every finding required by the derived policy is fixed and judged (every valid security finding and all
-dedicated-review findings included), so no critical or high finding is open; eve reviewed the head before the last
-fix (the merge bar, step 3.5); a PR over about 50 files has a CodeRabbit review; the thread replies of review-loop step 5a; CI green
-on the landing tree; its base is master or a parent the run merges first (a PR stacked on another session's branch
-waits for that branch). Merge without waiting for eve to review the last judged fix. Policy-deferred Medium/Low
+dedicated-review findings included), so no critical or high finding is open; every reviewer that is expected reviewed
+the PR once (the merge bar, step 3.5); the thread replies of review-loop step 5a; CI green on the landing tree; its base is master or a parent the run merges first (a PR stacked on another session's branch
+waits for that branch). Merge without waiting for the review of the last judged fix. Policy-deferred Medium/Low
 threads may remain OPEN. In an unattended land-it job a red CI, an open
 Critical or High, a conflict or a failing test is the next task, never a reason to park the PR with a note (Martin,
 2026-10-05: "you just resolve the issues and iterate until ur able to drive it to master"); keep the guardrails
@@ -408,7 +407,10 @@ Critical or High, a conflict or a failing test is the next task, never a reason 
 file-set check for a recommitted stacked branch included), which
 `bun .claude/skills/babysit/scripts/land.ts --run <dir> --pr <N> --merge` runs as one command (without `--merge` it
 only prepares and prints the squash; every git call is an argument array, because a hand-typed
-`--force-with-lease=$B:c1a…` in zsh read `:c` as a modifier and pushed without the lease):
+`--force-with-lease=$B:c1a…` in zsh read `:c` as a modifier and pushed without the lease). `--merge` refuses red or
+unknown CI, a request for changes, an open thread that declares critical, high, major or security, and a person who
+waits for an answer; `--ci-seen "<what ran>"` is the way out for a head without CI, `--ack <id>` for a review body or a
+PR comment you read and settled:
 
 After every landing, merge master into unified in the checkout that has it (`git merge origin/master`), also after a
 squash: unified then holds what landed, and its merge base with master stays fresh. A merge base that is a week old
@@ -433,8 +435,8 @@ turns the same merge into hundreds of conflicts.
    whole-file conflict resolution lost review fixes in three PRs: a monitor test import, six mobile files, and three
    e2e files. This check compares each PR's own file patches to expose those losses.
    Push with `--force-with-lease=<branch>:<old head>`. An identical tree on a green head needs no new CI run
-   (review-loop 4e); a rebase that resolved a conflict is new code: rerun CI and judge it. Do not wait for eve to
-   review the last judged fix; the CodeRabbit-review and per-thread-reply requirements still hold.
+   (review-loop 4e); a rebase that resolved a conflict is new code: rerun CI and judge it. Do not wait for the
+   review of the last judged fix; the per-thread replies still hold.
 3. `git fetch origin <branch>` in the main checkout (`tools github merge` compares against the local remote ref and
    refuses a "moved" branch otherwise), then `tools github merge --rebase <N>`. Stacks merge bottom-up; the tool
    retargets dependents.
@@ -494,8 +496,7 @@ conflict to the worker who knows the PR as a merge-prep steer that authorizes th
 the branch forked from on its parent (a child stacked on a parent that kept growing forked before the parent's later commits;
 find it with `git merge-base <child> <old parent head>`). Check with `git range-diff`, run the area tests, give a
 child that changes plugin files a version above its new base, then push with `--force-with-lease`. A restack is new
-code: rerun CI and judge it before the merge; eve need not re-review the last judged fix. A PR over about 50
-files keeps its CodeRabbit review, and the thread replies of review-loop step 5a still hold. When the restack carries a fix round too, push it with
+code: rerun CI and judge it before the merge; the thread replies of review-loop step 5a still hold. When the restack carries a fix round too, push it with
 `integrate.ts … --restacked-from <old head>`: the lease is that old head, and the gates check only the PR's own commits.
 Record each branch's old head and old base before restacking. After a conflict resolution, run `restack-verify.ts`
 for every restacked branch against the integration branch as in step 2, and restore dropped or unexplained changed
@@ -506,13 +507,12 @@ files before pushing. Use `resolve-same.ts` as the only automatic resolver; neve
 Use it when the user asks to land several PRs at once (2026-12-02: 19 PRs in 100 minutes). Start from the table:
 
 ```bash
-bun .claude/skills/babysit/scripts/merge-train.ts          # every open PR: base, mergeable, bot review at head, CI, open threads by severity
+bun .claude/skills/babysit/scripts/merge-train.ts          # every open PR: base, mergeable, each reviewer, CI, what blocks it
 ```
 
-- **The gate is facts, not size.** A PR is ready when a bot approved its current head, CI is green on that head, and no
-  open thread and no finding a review keeps in its body outside the diff is Critical, High or Security. Only a severity
-  a named reviewer declared counts. Once a body finding is fixed and answered, pass `--ack-body <review id>` (the id
-  the table prints). Size only decides the order. A valid Security thread is fixed before the
+- **The gate is facts, not size.** A PR is READY when CI is green on its head, nothing blocks a merge (the list
+  `land.ts --merge` refuses on) and no expected reviewer still owes it a first review. Once a finding in a review body
+  is fixed and answered, pass `--ack <id>` (the id the table prints). Size only decides the order. A valid Security thread is fixed before the
   merge in any round; a High gets one more round. Everything else that is open goes into ONE tracking handoff
   (`handoff_post`, one task per PR with its thread count and severities), worked later as a batch.
 - **The order.** Ready PRs that merge clean first, smallest first; then the ready ones that conflict; then stacks
