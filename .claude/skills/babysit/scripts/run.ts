@@ -173,7 +173,7 @@ export function runPaths(given: string): { runDir: string; cardPath: string } {
 }
 
 /** The newest run folders under `root` (`<project>/<session>/<name>/run.json`), this session's first. */
-export function newestRunDirs(root = "/tmp/cc", session = env.get("CLAUDE_CODE_SESSION_ID")): string[] {
+export function newestRunDirs(root = join("/tmp", "cc"), session = env.get("CLAUDE_CODE_SESSION_ID")): string[] {
     if (!existsSync(root)) {
         return [];
     }
