@@ -1,4 +1,4 @@
-# Patterns that paid off (2026-10-12 to 2026-10-24)
+# Patterns that paid off
 
 Each pattern is one measured change in this repository. The commit has the numbers, the ledger
 (`.claude/docs/performance.md` in the main checkout) has the method. Look here before you design a fix: most new
@@ -6,7 +6,10 @@ slowness is one of these shapes again.
 
 ## Disk writes
 
-- A poll that finds nothing new writes nothing. The hub dirtied 2.1 GB in 4.5 hours through unchanged folds, a SQLite sort spill and full snapshot rewrites (6da2c39ac0, 0e1f82ec07, f275ef7e32). Compare identities before saving and write full snapshots only after full loads. Check bytes per poll and the `.diag` disk-writes stacks; an identical second read writes 0 bytes.
+- A poll that finds nothing new writes nothing. The hub dirtied 2.1 GB in 4.5 hours through unchanged folds, a SQLite sort spill and full snapshot rewrites (7365ac90f0). Compare identities before saving and write full snapshots only after full loads. Check bytes per poll and the `.diag` disk-writes stacks; an identical second read writes 0 bytes.
+- **A log line per item in a loop is a disk write per item.** On 2026-12-21 one debug line per checkout was written 7.7
+  million times, 2 GB of a 3 GB day log. Log one line with the count per pass, and each item once per process. To find
+  such a line, count the messages (`profiling.md` section 5).
 
 ## Growing files: bound the reader and the writer
 
@@ -17,6 +20,10 @@ slowness is one of these shapes again.
   compaction was undone because the user wants the journal whole (ledger 2026-10-15 18:10).
 - **Write less.** A hook wrote a journal line per prompt: 19,203 lines in a week, and each line cost a cmux identify
   call. It now writes only when the tab changed or 30 minutes passed (77a0e0077c).
+- **A whole parse has no upper bound.** A 2.2 GB transcript took 160 s and 11.8 GB, and a killed caller kept nothing. The
+  turn index now builds in 32 MB pages, saves each page and stops at 512 MB or 1.5 s per call, and a reader without a
+  ready index takes a window from the end (75c1ec8ca8, 2c7ae89682). Give each reader of user data a byte limit and test
+  it on the largest real file.
 - A filter that runs before the parse can change the answer. Rejected: dropping journal lines of closed surfaces
   before the parse, because the newest line on a closed tab must hide an older line on a live one.
 
@@ -24,7 +31,7 @@ slowness is one of these shapes again.
 
 - **One read snapshot for many keys.** Warm widget cards for 16 sessions ran one `queryEntriesSnapshot` each, and
   each re-ran the answer-log catch-up (5.5 ms, 98 of 206 ms). `queryEntriesOfSessionsSnapshot` reads all of them in
-  one snapshot with one catch-up: 183.2 to 95.7 ms of CPU (8c431c540f, ledger 2026-10-24 18:20).
+  one snapshot with one catch-up: 183.2 to 95.7 ms of CPU (560e93b270, ledger 2026-10-24 18:20).
 - **One folder read for many ids.** The stuck check resolved each watched session by its own walk; one read of the
   session folders for all 15 ids: 234 to 31 ms of CPU (dbb74251ed).
 - Look for the shape: a loop over N items where each call opens, reads or catches up the same thing.
@@ -34,13 +41,18 @@ slowness is one of these shapes again.
   matches a deleted blob are hashed (`hash-object --stdin-paths`). 46 ms on the vault's 650 deletions and 5,000
   untracked files, against 3.9 s for git's own rename detection; hashes cached by file identity (GenesisKit
   `GitWorktreeRenames`, TS `src/utils/git/worktree-renames.ts`).
+- **Many literal needles, one pattern.** `git grep` with 813 needles folded into one prefix tree: 16.6 to 2.7 s of CPU
+  (657101b11c).
+- **A command loads only its own tree.** `runTool` takes a registrar table and registers what argv names: `hub pr` 1,445
+  to 1,035 modules (359cce7485). Rank imports with `scripts/benchmarks/startup/import-cost.ts`, then prove the change
+  with `cli-startup.ts`: one lazy import that looked good saved nothing.
 - **Two languages, one rule, one fixture.** The Swift and TypeScript twins of a rule read the same case file
   (`GenesisKitFixtures/Git/contract-worktree-renames.json`), so the rule cannot drift between the app and the CLI.
 
 ## Ask the cheapest source
 
 - **Liveness by signal 0, with identity validation.** Checking the `~/.claude/sessions` registry plus
-  `process.kill(pid, 0)` costs 0.4 ms against 213 ms with `ps` (93fcb07b9e), but proves only that the PID exists.
+  `process.kill(pid, 0)` costs 0.4 ms against 213 ms with `ps` (c8e1bc25f6), but proves only that the PID exists.
   Before reporting the recorded session alive, validate that the process still matches it with `classifyPid()` or
   the recorded process start time. A stale registry and a reused PID must not revive an old session; an unreadable
   identity is unknown. A `ps`, `lsof` or `pgrep` spawn is a lint error anyway (`no-process-tool-spawn`).
@@ -80,12 +92,12 @@ picture said "slow path".
 
 ## Child processes and hooks
 
-- Bound writes to a peer that stops reading and keep deadlines independent of the blocked write. The server closes a connection above an 8 MB outbox (36da213781), and progress renews the call deadline (933eeaf347). Test a peer that accepts but never reads and verify bounded failure and flat memory.
-- Count command launches before optimizing them. An external poller caused 680 Bun launches in 12 hours (e42fe6ae86). Keep `--version` and `--help` independent of account and config loading, and reuse a clean version answer only while the binary identity is unchanged.
+- Bound writes to a peer that stops reading and keep deadlines independent of the blocked write. The server closes a connection above an 8 MB outbox, and progress renews the call deadline. Test a peer that accepts but never reads and verify bounded failure and flat memory.
+- Count command launches before optimizing them. Keep `--version` and `--help` independent of account and config loading, and reuse a clean version answer only while the binary identity is unchanged.
 
 - **An abandoned Bun child needs its pipes and timer unref'd too.** A build waited 20 s for a child it no longer
-  needed. Unref'ing the child alone: 4 s; also its stdout pipe and the deadline timer: 0.03 s (22089d5c24; details in
-  the swift skill's gotchas.md).
+  needed. Unref'ing the child alone: 4 s; also its stdout pipe and the deadline timer: 0.03 s (details in the
+  swift skill's gotchas.md).
 - **Keep git hooks cheap and bounded.** Bun's `$` shell hung the pre-push hook; the guard now lists files with a
   plain spawn, and every pre-push guard has a deadline (ad23abfe41). The post-checkout hook started a whole `tools`
   run on every rebase in a linked worktree; it now acts only when `git worktree add` creates one (5e121bd229).
@@ -93,6 +105,18 @@ picture said "slow path".
   wait for macOS's first-run check.
 - **A watcher's backend probe can leak.** `@parcel/watcher` ran a watchman probe that left a zombie `sh` and a
   descriptor on every subscribe when watchman was missing; the watcher now names its native backend (d846dd0232).
+
+## A helper that every call starts
+
+- **Take the claim before the start, not inside the helper.** Each `tools rm` call started a detached `tools rm drain
+  --background`. The helper ends when another drainer runs, but it learns that only after the launcher and the Bun start,
+  so on a loaded Mac about 40 of them waited at once and added to the load (2026-12-21). The caller takes the claim
+  first (`claimPidFile` in `src/utils/process/pidfile.ts`: atomic, and a claim whose process is gone is taken over) and
+  starts the helper only when it got it. Model: the hub face's `<socket>.starting` claim (07d27b4e5e). Test: N calls at
+  once start one helper, and work that arrives while it ends is still done.
+- **Identical calls of many processes share one run.** `singleFlight({ key, run, ttlMs })`
+  (`src/utils/storage/single-flight.ts`), written after 16 sessions ran the same `gh pr view` 644 times. The diff hooks
+  share "which sessions are at work" for 2 s (5532ca9dca).
 
 ## When the new code is slower on purpose
 
