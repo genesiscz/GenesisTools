@@ -1,11 +1,48 @@
 # Music from code
 
-Make reproducible background music offline with FluidSynth, a pinned SoundFont and ffmpeg. Scores are ordinary
-validated data. Rendering masters by integrated LUFS; fades, end alignment and effects ducking belong to the movie mix.
+Write whole drum and bass songs, or quiet background music, offline and reproducibly. Every sound of a song is made
+by a program: the drums, the breaks, the basses and the singer. Scores are ordinary validated data. Rendering masters
+by integrated LUFS; fades, end alignment and effects ducking belong to the movie mix.
 
-## Setup
+## Write a song
 
-Install FluidSynth and ffmpeg, then explicitly download the pinned sample asset:
+~~~sh
+tools music song liquid --out out/liquid.wav                       # over five minutes
+tools music song neuro --seed 4 --key F --out out/neuro.m4a
+tools music song jump-up --seed 5 --length short --out out/short.wav
+tools music song jungle --seed 2 > jungle.json                     # the score, to edit and render
+tools music song liquid --seed 5 --stems out/stems --out out/a.wav # every part as a FLAC file for a DAW
+~~~
+
+This needs only Bun and ffmpeg. The styles are liquid, neuro, jump-up and jungle. A seed is a song: the same number
+gives the same song again, and the next number gives another key, chord progression, riff, tune, drum pattern and
+title. A full song has an intro and an outro of 32 and 24 bars for a DJ, two drops of 64 bars that differ, and a
+bridge. `--from` and `--to` render only a passage, which is the fast way to work on a mix.
+
+A style is one file in `src/utils/music/song/styles/` and a row in the `STYLES` table. It writes notes with the
+helpers of `song/parts.ts` (drums with fills, chopped breaks, risers, chords, sung lines) and `song/riff.ts` (bass
+riffs), over the sections of `song/sketch.ts`.
+
+## Judge a mix without ears
+
+~~~sh
+tools music analyze out/neuro.m4a --picture out/neuro.png
+tools music analyze out/neuro.m4a --against ~/Music/reference.mp3
+tools music audition old.wav new.wav --match --start 22,60 --seconds 8 --out out/compare.m4a
+~~~
+
+`analyze` finds the loudest 22 seconds and prints its balance in third octaves against the average of five released
+drum and bass tracks, or against a track of yours. It also prints the crest factor, the width of each band and the
+loudness range, and says in words what stands out. `--picture` draws a spectrogram: in a good drop every drum is a
+line from top to bottom, and the bass has a gap under each kick. `audition --match` brings all files to one
+loudness, because the louder of two versions always seems better.
+
+These numbers find a hole or a honk. They do not say whether the music is good.
+
+## Setup for the SoundFont scores
+
+Pulse, PulseLight, Calm and Piano play sampled instruments. Install FluidSynth and ffmpeg, then explicitly download
+the pinned sample asset:
 
 ~~~sh
 brew install fluid-synth ffmpeg
@@ -91,10 +128,30 @@ tools music render Halo --out out/halo.m4a
 tools music score Orbit > orbit.json
 ~~~
 
-A part source is one of three kinds. `{ "kind": "soundfont", "program": 0, "percussion": false }` plays the sample
+A part source is one of these kinds. `{ "kind": "soundfont", "program": 0, "percussion": false }` plays the sample
 bank. `{ "kind": "synth", "patch": "reese" }` plays the built-in synthesizer, with a preset name or a whole patch:
-oscillators (sine, triangle, saw, square, noise) with unison, detune, a pitch drop and phase modulation, an
-envelope, a filter (low, high, band, notch or vowel) with its own envelope, LFOs, mono glide and drive.
+oscillators (sine, triangle, saw, square, noise or a wavetable) with unison, detune, a pitch drop and phase
+modulation, an envelope, a filter (low, high, band, notch or vowel) with its own envelope, LFOs, mono glide and drive.
+A wavetable (`tools music presets --tables`) has a position that an LFO, a sweep or a `table` lane moves: that is how
+a neurofunk bass talks.
+
+`{ "kind": "drum", "voice": "snare.crack" }` strikes a modelled drum. Each hit is a new take, and a soft hit is a
+darker sound and not a quieter copy. `tune`, `decay`, `bright`, `snap` and `vary` shape it, `root` lets the note
+move its pitch, and `reverse` plays it backwards into the end of its note.
+
+`{ "kind": "break", "groove": "rush", "kit": "dusty" }` records four bars of a drummer who does not exist, with one
+room, a hard compressor and a tape. Note 36 plays the first of its 64 sixteenth slices, so a score can chop it.
+`groove` also takes bars of your own, such as `[{ "kick": "X.........x.....", "snare": "....X.......X..." }]`.
+
+`{ "kind": "singer", "words": ["HH OW L D", "AA N"] }` sings one syllable per note, in ARPABET. Slow
+lines between about MIDI 53 and 61 keep their words: a speech recogniser reads them from the voice alone. Higher or
+faster lines keep the vowels, and under full drums the voice is an instrument more than a text. Give its delay a
+`duck`, so that the echoes wait for the gaps, and keep it off a bus that ducks to the drums.
+
+~~~sh
+tools music drums                              # the voices, the grooves as text, and the kits
+tools music drums --pack out/pack --bpm 174    # all of them as WAV files; nobody recorded them, so no licence to clear
+~~~
 
 `{ "kind": "sample", "file": "break.wav", "mode": "slices", "slices": 16, "speed": 1.24 }` plays an audio file
 you own. Mode `hit` plays the whole file for each note. Mode `pitched` moves its speed with the note around `root`.
@@ -105,7 +162,7 @@ score tempo (score bpm divided by loop bpm). `file` is a path to your own audio,
 tools music samples install         # 320 CC0 drum files, 47 MB, each checked against its SHA-256
 tools music samples list            # the sets and how many files are on disk
 tools music samples list sonic-pi   # the names a score can use, such as sonic-pi/bd_tek.flac
-tools music samples install amen    # opt-in: the two cuts of the recorded drum break that Orbit chops
+tools music samples install amen    # opt-in: two cuts of a drum break that was recorded in 1969
 ~~~
 
 The two sets are the Sonic Pi samples (commit aa0c8e9, 204 FLAC files) and a TR-808 set (tidalcycles
@@ -119,12 +176,22 @@ missing sample fails with the install command of its set.
 Each part may carry `effects`, applied in this order: highpass, lowpass, eq, drive, crush, compressor, delay,
 width and monoBelow, duck, gain. `duck` pulls the part down at every note start of the parts it names, which is
 the sidechain pump of dance music. `reverb` is the send level into the one shared `room` of the score. `lanes`
-move a parameter over score time: cutoff, pitch, vowel, fm and lfoRate on a synth part, and level, lowpass and
-highpass on any part.
+move a parameter over score time: cutoff, pitch, vowel, fm, lfoRate and table on a synth part, and level, lowpass
+and highpass on any part.
+
+`chain` is a list of devices in the order you write them, and runs before `effects`: filter, eq, drive, crush,
+compressor, ott, transient, phaser, chorus, comb, ring, delay, hall, gate, tape, clip, width and gain. `trim` then
+sets the level of the stem, as `{ "lufs": -18 }` for a sound that holds or `{ "peak": -3 }` for a drum. A part with a
+trim keeps its place in the mix when its sound changes. `bus` sends a part into one of the `buses` of the score, which
+have a chain, a trim, effects and lanes of their own. `src/utils/music/palette.ts` holds sounds and buses that are
+already mixed.
+
+`room` has two models. `comb` is the first one. `hall` has a dense tail with `decay` in seconds and `shimmer`.
 
 A score that only names SoundFont programs renders in one FluidSynth pass, byte for byte as before. Any synth
 part, effect, lane or room switches the render to stems: one FluidSynth pass per SoundFont part, the synth parts
-in Bun, then one mix. A stem score may hold 32 parts. A synth render repeats sample for sample.
+in Bun, then one mix. A stem score may hold 64 parts. The stems render on up to eight threads (`--threads`), and the
+sound does not depend on their number. A synth render repeats sample for sample.
 
 `master` sets the loudness of a score: `{ "lufs": -9, "peak": -1, "limiter": true, "clip": 3 }`. With the
 limiter, a soft clipper and a look-ahead limiter bring the mix to the target, so a loud track is not refused for
@@ -146,21 +213,21 @@ stop that, and the render result names them under `master`:
 
 `"guard": false` in `master` switches the three off.
 
-Orbit is an original drum and bass score at 174 BPM that uses all of this. Its basses, pads and leads are synthesized.
-Its drums layer recorded hits from the Sonic Pi set over synthesized ones, and under them plays the recorded break
-of the `amen` set, cut in 64 slices and chopped in a new order for fills. It needs `tools music samples install`
-and `tools music samples install amen`. The piano and the cymbals come from the sample bank.
+Orbit is an original drum and bass score at 174 BPM. Its drums are modelled, and under them plays a generated break
+that is cut in 64 slices and chopped in a new order for fills. A singer has the tune.
 
 Tremor is an original dubstep score at 140 BPM with half-time drums. Its wobble bass has an `lfoRate` lane with one
 held value per note, so the filter opens once, twice, three or eight times in a beat from note to note. Its growl
-bass has a `vowel` lane that moves the formants through each note. It needs `tools music samples install` only.
+bass has a `vowel` lane that moves the formants through each note.
 
 Halo is an original melodic trap score at 110 BPM: saw chords (`supersaw`) that a deep duck pumps under the kick,
-an 808 bass (`bass808`) whose touching notes slide, hats and claps from the TR-808 set, and a lead where a singer
-would be. It needs `tools music samples install` only.
+an 808 bass (`bass808`) whose touching notes slide, and a voice that calls without words.
+
+None of the three needs a download.
 
 Scores written in code share `grid(bpm, names)` from `src/utils/music/compose.ts`: sixteen steps to a bar, `put`
-for a note, and `parts(setup)` for the part list.
+for a note, `pattern` for a bar as text (`"X.........x....."`), and `parts(setup)` for the part list. `theory.ts` has
+keys, chords, voice leading and Euclidean rhythms.
 
 ## Mix under a video
 
@@ -197,7 +264,7 @@ tools music tap --all --out out/ten-taps.wav
 ~~~
 
 audition takes a 24-second excerpt from 12 s inside each track, in argument order. --seconds and --start change
-those choices. It does not normalize the variants against one another, so render them to the same LUFS target.
+those choices, and several starts (`--start 22,60`) make several rounds. --match plays all variants equally loud.
 
 tap preserves all ten seeded Kalendora definitions and defaults to 09-down-up, the chosen press/release sound.
 --all plays each three times in one reel. These short effects use their original peak scale; the long-form music
@@ -206,7 +273,8 @@ LUFS target is not applied to a 300 ms tap.
 ## Shared API and provenance
 
 The library is @genesiscz/utils/music. Its main calls are builtinScore, encodeMidi, renderScore, measureAudio,
-placeMusic, musicFilterGraph, mixMusic, auditionMusic, tapAudio and installSoundfont. Consumers call the library
+placeMusic, musicFilterGraph, mixMusic, auditionMusic, tapAudio, installSoundfont, composeSong, analyzeTrack,
+excerpt and exportSamplePack. Consumers call the library
 directly when they need its logic; the CLI is a thin adapter.
 
 The four compositions and ten tap definitions originate from

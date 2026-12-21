@@ -881,6 +881,22 @@ describe("the mixing desk", () => {
         buses: [{ name: "drums", chain: [{ kind: "clip", over: 3 }], trim: { peak: -3 } }],
     });
 
+    test("ducked echoes wait for the gap: quiet under the sound, there after it", async () => {
+        const play = async (duck: number) => {
+            const buffer = stereo(RATE * 2);
+            const note = tone(300, 1, 0.5);
+            buffer.left.set(note.left);
+            buffer.right.set(note.right);
+            await applyChain(buffer, [{ kind: "delay", time: 0.25, feedback: 0.5, mix: 0.6, duck }]);
+            // What the device added to the dry note, while it plays and after it.
+            const under = buffer.left.subarray(RATE / 2, RATE).map((value, n) => value - note.left[RATE / 2 + n]);
+            return { under: energy(under), after: energy(buffer.left, RATE * 1.3, RATE * 2) };
+        };
+        const [plain, ducked] = [await play(0), await play(0.9)];
+        expect(ducked.under).toBeLessThan(plain.under * 0.05);
+        expect(ducked.after).toBeGreaterThan(plain.after * 0.3);
+    });
+
     test("a bus takes its parts, sets one level for them, and one thread or four make the same sound", async () => {
         const render = (threads: number) => mixScore({ score: drums, folder: "/", soundfont: "", threads });
         const one = await render(1);

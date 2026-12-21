@@ -61,7 +61,12 @@ export const pump = (depth: number, release = 130, by = ["kick", "snare"]): Effe
 });
 
 /** An echo on the dotted eighth, from side to side. `step` is the length of a sixteenth in seconds. */
-export const echo = (step: number, mix: number, feedback = 0.4, lowpass = 5200): Device => ({
+export const echo = (
+    step: number,
+    mix: number,
+    feedback = 0.4,
+    lowpass = 5200
+): Extract<Device, { kind: "delay" }> => ({
     kind: "delay",
     time: step * 3,
     feedback,
@@ -191,6 +196,12 @@ export const PALETTE = {
     impact: { source: synth("impact"), trim: { peak: -8 }, effects: { reverb: 0.4 } },
 } satisfies Record<string, PartSetup>;
 
+/**
+ * The dip of a voice under the snare. A voice plays past the music bus: the deep duck there would push a syllable down
+ * at every hit, and the words would go.
+ */
+export const VOICE_DIP = pump(0.2, 90, ["snare"]);
+
 /** What a voice goes through on a real desk: cleaned, squeezed, lit, doubled, and an echo that answers. */
 export const vocalChain = (step: number, wet = 0.25): Device[] => [
     { kind: "filter", type: "highpass", cutoff: 170 },
@@ -205,7 +216,7 @@ export const vocalChain = (step: number, wet = 0.25): Device[] => [
     },
     { kind: "clip", over: 5 },
     { kind: "chorus", rate: 0.5, depth: 2, mix: 0.3 },
-    echo(step, wet, 0.42),
+    { ...echo(step, wet, 0.42), duck: 0.9 },
 ];
 
 /** A voice that a machine has: no slide, no shake, a metal pipe around it. `pipe` is the pitch of the pipe in Hz. */
@@ -223,5 +234,5 @@ export const robotChain = (step: number, pipe: number): Device[] => [
         ],
     },
     { kind: "clip", over: 4 },
-    echo(step, 0.2, 0.35),
+    { ...echo(step, 0.2, 0.35), duck: 0.9 },
 ];

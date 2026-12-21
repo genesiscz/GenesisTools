@@ -137,6 +137,8 @@ const delaySchema = z.object({
     mix: z.number().min(0).max(1),
     pingPong: z.boolean().optional(),
     lowpass: hertz.optional(),
+    /** 0 to 1: how far the echoes step back while the sound itself plays. A sung line stays clear, and the gaps ring. */
+    duck: z.number().min(0).max(1).optional(),
 });
 const hallShape = {
     /** Seconds until the tail is 60 dB down. */

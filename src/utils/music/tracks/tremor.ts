@@ -1,7 +1,19 @@
 // "Tremor": an original dubstep track in E minor at 140 BPM with half-time drums. The notes first, then the
 // sounds and the mix.
 import { grid, type PartSetup } from "../compose";
-import { bassBus, drum, drumBus, echo, musicBus, PALETTE, pump, singer, synth, vocalChain } from "../palette";
+import {
+    bassBus,
+    drum,
+    drumBus,
+    echo,
+    musicBus,
+    PALETTE,
+    pump,
+    singer,
+    synth,
+    VOICE_DIP,
+    vocalChain,
+} from "../palette";
 import { type Lane, type Score, scoreSchema } from "../types";
 
 const BPM = 140;
@@ -356,11 +368,11 @@ const setup: Record<PartName, PartSetup> = {
     kick: PALETTE.kickHard,
     snare: PALETTE.snareFat,
     clap: PALETTE.clap,
-    hat: PALETTE.hat,
-    openHat: PALETTE.openHat,
+    hat: { ...PALETTE.hat, trim: { peak: -4 } },
+    openHat: { ...PALETTE.openHat, trim: { peak: -6 } },
     cymbal: PALETTE.crash,
     roll: PALETTE.roll,
-    sub: { ...PALETTE.sub, trim: { peak: -11 } },
+    sub: { ...PALETTE.sub, trim: { peak: -17 } },
     wobble: {
         source: synth("wobble"),
         chain: [
@@ -420,8 +432,7 @@ const setup: Record<PartName, PartSetup> = {
         source: singer(WORDS, { size: 1, layers: 3 }),
         chain: vocalChain(STEP, 0.3),
         trim: { lufs: -18 },
-        bus: "music",
-        effects: { reverb: 0.4 },
+        effects: { duck: VOICE_DIP, reverb: 0.3 },
     },
     sweep: {
         ...PALETTE.sweep,
@@ -478,7 +489,7 @@ export function tremorScore(): Score {
         seconds: t(END) + 4,
         end: t(END) + 2,
         parts: track.parts(setup),
-        buses: [drumBus({ squeeze: 0.35 }), bassBus({ lufs: -14, ott: 0.45, release: 130 }), musicBus()],
+        buses: [drumBus({ squeeze: 0.35 }), bassBus({ lufs: -15.5, ott: 0.5, release: 130 }), musicBus()],
         room: {
             model: "hall",
             size: 0.86,
@@ -489,6 +500,6 @@ export function tremorScore(): Score {
             lowpass: 10000,
             level: -3,
         },
-        master: { lufs: -9, peak: -1, limiter: true, clip: 2.5 },
+        master: { lufs: -9.5, peak: -1, limiter: true, clip: 2.5 },
     });
 }

@@ -1,7 +1,7 @@
 // "Halo": an original melodic trap track in B flat minor at 110 BPM: big saw chords that pump under the kick, an
 // 808 bass, trap hats and a lead in place of a singer. The notes first, then the sounds and the mix.
 import { grid, type PartSetup } from "../compose";
-import { drum, drumBus, echo, musicBus, PALETTE, pump, singer, synth, vocalChain } from "../palette";
+import { drum, drumBus, echo, musicBus, PALETTE, pump, singer, synth, VOICE_DIP, vocalChain } from "../palette";
 import { type Score, scoreSchema } from "../types";
 
 const BPM = 110;
@@ -429,8 +429,8 @@ const setup: Record<PartName, PartSetup> = {
     snare: PALETTE.snareFat,
     clap: PALETTE.clap,
     rim: { source: drum("rim"), pan: 52, trim: { peak: -14 }, bus: "drums", effects: { reverb: 0.2 } },
-    hat: PALETTE.hatTight,
-    openHat: PALETTE.openHat,
+    hat: { ...PALETTE.hatTight, trim: { peak: -5 } },
+    openHat: { ...PALETTE.openHat, trim: { peak: -6 } },
     cymbal: PALETTE.crash,
     roll: PALETTE.roll,
     bass: {
@@ -439,7 +439,7 @@ const setup: Record<PartName, PartSetup> = {
             { kind: "drive", amount: 9, shape: "tube", mix: 0.8 },
             { kind: "filter", type: "lowpass", cutoff: 2400 },
         ],
-        trim: { peak: -9.5 },
+        trim: { peak: -13 },
         effects: { duck: { by: ["kick"], depth: 0.8, hold: 20, release: 90 } },
         // The 808's drive flattens note velocity, so the quiet sections are set here, after the drive.
         lanes: [
@@ -519,9 +519,8 @@ const setup: Record<PartName, PartSetup> = {
     lead: {
         source: singer(["HH EY", "Y AH", "OW", "W OW", "AH", "Y EH"], { size: 1.12, layers: 3 }),
         chain: vocalChain(STEP, 0.25),
-        trim: { lufs: -17 },
-        bus: "music",
-        effects: { reverb: 0.3 },
+        trim: { lufs: -17.5 },
+        effects: { duck: VOICE_DIP, reverb: 0.3 },
     },
     bell: {
         source: synth("glass"),
@@ -575,6 +574,6 @@ export function haloScore(): Score {
             lowpass: 11000,
             level: -4,
         },
-        master: { lufs: -8.5, peak: -1, limiter: true, clip: 2.5 },
+        master: { lufs: -9.5, peak: -1, limiter: true, clip: 2.5 },
     });
 }

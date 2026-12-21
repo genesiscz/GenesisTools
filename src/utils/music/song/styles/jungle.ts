@@ -1,4 +1,15 @@
-import { bassBus, breakbeat, drumBus, echo, musicBus, PALETTE, singer, synth, vocalChain } from "../../palette";
+import {
+    bassBus,
+    breakbeat,
+    drumBus,
+    echo,
+    musicBus,
+    PALETTE,
+    singer,
+    synth,
+    VOICE_DIP,
+    vocalChain,
+} from "../../palette";
 import { leadVoices } from "../../theory";
 import { chop, chord, drums, type Lyric, land, lift, motif, playMotif, singLine, subNote } from "../parts";
 import type { Style } from "../style";
@@ -151,9 +162,8 @@ export const jungle: Style = {
         song.voice("voice", {
             source: singer(["AA"], { size: 1, layers: 2, breath: 0.24 }),
             chain: [...vocalChain(song.step, 0.4), { kind: "tape", wow: 0.25, drive: 3 }],
-            trim: { lufs: -19 },
-            bus: "music",
-            effects: { reverb: 0.45 },
+            trim: { lufs: -18 },
+            effects: { duck: VOICE_DIP, reverb: 0.3 },
         });
 
         const harmony = (from: number, bars: number, velocity = 92) => {

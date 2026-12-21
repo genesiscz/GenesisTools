@@ -152,6 +152,10 @@ export function compress(buffer: Stereo, options: NonNullable<Effects["compresso
     }
 }
 
+/** How fast ducked echoes come back after the sound, and how long the delay remembers how loud the sound was. */
+const DUCK_RELEASE_SECONDS = 0.12;
+const DUCK_MEMORY_SECONDS = 4;
+
 export function delay(buffer: Stereo, options: NonNullable<Effects["delay"]>): void {
     const length = Math.max(1, Math.round(options.time * RATE));
     const leftLine = new Float32Array(length);
@@ -159,6 +163,12 @@ export function delay(buffer: Stereo, options: NonNullable<Effects["delay"]>): v
     const damp = options.lowpass ? 1 - Math.exp((-2 * Math.PI * options.lowpass) / RATE) : 1;
     let leftState = 0;
     let rightState = 0;
+    const duckBy = options.duck ?? 0;
+    // The level of the dry sound, and the level it had in the last seconds: their ratio says whether it plays now.
+    const fall = Math.exp(-1 / (DUCK_RELEASE_SECONDS * RATE));
+    const forget = Math.exp(-1 / (DUCK_MEMORY_SECONDS * RATE));
+    let level = 0;
+    let usual = 1e-6;
 
     for (let n = 0; n < buffer.left.length; n++) {
         const at = n % length;
@@ -172,8 +182,16 @@ export function delay(buffer: Stereo, options: NonNullable<Effects["delay"]>): v
         rightState += (rightIn - rightState) * damp;
         leftLine[at] = leftState;
         rightLine[at] = rightState;
-        buffer.left[n] += leftOut * options.mix;
-        buffer.right[n] += rightOut * options.mix;
+        let wet = options.mix;
+
+        if (duckBy > 0) {
+            level = Math.max(Math.abs(buffer.left[n]), Math.abs(buffer.right[n]), level * fall);
+            usual = Math.max(level, usual * forget, 1e-6);
+            wet *= 1 - duckBy * Math.min(1, (2 * level) / usual);
+        }
+
+        buffer.left[n] += leftOut * wet;
+        buffer.right[n] += rightOut * wet;
     }
 }
 

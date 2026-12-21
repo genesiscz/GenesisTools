@@ -1,7 +1,19 @@
 // "Orbit": an original drum and bass track in F minor at 174 BPM. The notes first, then the sounds and the mix.
 // Every sound is made by a program: the drums, the break that is chopped, and the singer.
 import { grid, type PartSetup } from "../compose";
-import { bassBus, breakbeat, drumBus, echo, musicBus, PALETTE, pump, singer, synth, vocalChain } from "../palette";
+import {
+    bassBus,
+    breakbeat,
+    drumBus,
+    echo,
+    musicBus,
+    PALETTE,
+    pump,
+    singer,
+    synth,
+    VOICE_DIP,
+    vocalChain,
+} from "../palette";
 import { type Score, scoreSchema } from "../types";
 
 const BPM = 174;
@@ -387,29 +399,29 @@ function falls(from: number, to: number): [number, number][] {
     ]);
 }
 
-// "Falling slow, we are all alone, in the orbit now, and the light is gone, so hold on."
+// "Take me down to the deep blue sea, where the bass is low, so you can feel me. So come now."
 const WORDS = [
-    "F AO L",
-    "IH NG",
-    "S L OW",
-    "W IY",
-    "AA R",
-    "AO L",
-    "AH",
-    "L OW N",
-    "IH N",
+    "T EY K",
+    "M IY",
+    "D AW N",
+    "T UW",
     "DH AH",
-    "AO R",
-    "B IH T",
-    "N AW",
-    "AE N D",
+    "D IY P",
+    "B L UW",
+    "S IY",
+    "W EH R",
     "DH AH",
-    "L AY T",
+    "B EY S",
     "IH Z",
-    "G AO N",
+    "L OW",
     "S OW",
-    "HH OW L D",
-    "AA N",
+    "Y UW",
+    "K AE N",
+    "F IY L",
+    "M IY",
+    "S OW",
+    "K AH M",
+    "N AW",
 ];
 
 const setup: Record<PartName, PartSetup> = {
@@ -486,11 +498,10 @@ const setup: Record<PartName, PartSetup> = {
     },
     piano: PALETTE.keys,
     voice: {
-        source: singer(WORDS, { layers: 3 }),
+        source: singer(WORDS, { size: 1, layers: 3 }),
         chain: vocalChain(STEP),
-        trim: { lufs: -19 },
-        bus: "music",
-        effects: { reverb: 0.32 },
+        trim: { lufs: -18.5 },
+        effects: { duck: VOICE_DIP, reverb: 0.25 },
     },
     arp: {
         source: synth("pluck"),
@@ -544,6 +555,6 @@ export function orbitScore(): Score {
             lowpass: 11000,
             level: -3,
         },
-        master: { lufs: -8, peak: -1, limiter: true, clip: 2.5 },
+        master: { lufs: -9.5, peak: -1, limiter: true, clip: 2.5 },
     });
 }

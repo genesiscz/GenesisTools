@@ -1,4 +1,4 @@
-import { bassBus, breakbeat, drumBus, echo, musicBus, singer, synth, vocalChain } from "../../palette";
+import { bassBus, breakbeat, drumBus, echo, musicBus, singer, synth, VOICE_DIP, vocalChain } from "../../palette";
 import { leadVoices } from "../../theory";
 import {
     chop,
@@ -185,9 +185,8 @@ export const liquid: Style = {
         song.voice("voice", {
             source: singer(["AA"], { size: 1, layers: 3, breath: 0.26 }),
             chain: vocalChain(song.step, 0.28),
-            trim: { lufs: -18.5 },
-            bus: "music",
-            effects: { reverb: 0.35 },
+            trim: { lufs: -17.5 },
+            effects: { duck: VOICE_DIP, reverb: 0.25 },
         });
         song.voice("arp", {
             source: synth("pluck"),
