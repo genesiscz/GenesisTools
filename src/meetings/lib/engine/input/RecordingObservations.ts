@@ -3,6 +3,7 @@ import type { LineSpan } from "../../speaker-eligibility";
 import type { DetectedRoute } from "../diarization/DetectedRoute";
 import type { TurnVoice } from "../diarization/Diarizer";
 import { checkRouteClock } from "../diarization/RecordingEvidence";
+import { type MainVoice, mainVoiceOf } from "../identity/MainVoice";
 import {
     MATCH_MIN_SEC,
     type OfferRefusal,
@@ -31,7 +32,10 @@ export interface Hearing extends LineSpan {
     samples: number;
     /** Audio sent to the matching stage. It may include padding or trimmed sections. */
     selectedSamples?: number;
+    /** The one voice group of a line heard as a single voice. Samples, support of a name and answers read only this. */
     group?: string;
+    /** The group that speaks most of the line, under the ids of `group`. Only a guess may read it. Absent on an echo. */
+    main?: MainVoice;
     /** Report only: the first reason the line offers no sample window. */
     notWhole?: "unverified" | OfferRefusal;
     /** Report only: the sampler's intervals of the line, with the group ids of `group`. */
@@ -248,6 +252,7 @@ export class RecordingObservations {
         const named = (raw: string) => acousticDigest([this.revision, raw]);
         const { span } = input;
         const offered = "window" in offer ? offer.window : undefined;
+        const main = echo ? undefined : mainVoiceOf(result.intervals, rate);
         // A line's own edge keeps the line's own second, so the clean-window key of a whole line never moves.
         const second = (sample: number, edge: number, own: number) =>
             sample === edge ? own : this.clock.zeroSec + sample * this.clock.secPerSample;
@@ -271,7 +276,8 @@ export class RecordingObservations {
             digest,
             samples,
             selectedSamples,
-            ...(group ? { group: acousticDigest([this.revision, group]) } : {}),
+            ...(group ? { group: named(group) } : {}),
+            ...(main ? { main: { ...main, group: named(main.group) } } : {}),
             share: this.total ? duration / this.total : 0,
             seconds: duration / input.pcm.address.sampleRate,
         };

@@ -30,6 +30,11 @@ export interface LineLabel {
     band?: GroupBand;
     /** Group naming: the anonymous voice group whose name this line takes. One question can decide all its lines. */
     voiceGroup?: string;
+    /**
+     * Group naming: the line has no voice group of its own, and `voiceGroup` speaks this share of its speech. The
+     * guess is shown and asks nothing: an answer about the group does not decide a line two people may share.
+     */
+    mainVoice?: number;
     /** Group naming: the name comes from lines of this meeting that a person named, not from saved samples. */
     groupBasis?: "answered";
     /**

@@ -1332,6 +1332,18 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     expect(stretch).toMatchObject({ kind: "multiple", wholeVoice: false, window: { fromSec: 3 } });
     expect(stretch?.notWhole).toBeUndefined();
     expect(stretch?.window?.toSec).toBeCloseTo(7, 6);
+    // The line has no voice group of its own, so it gives no sample and supports no name. Its main voice is the first
+    // one, with 4 s of its 4.5 s of speech.
+    expect(read(5, 3, 7.5)?.group).toBeUndefined();
+    expect(read(5, 3, 7.5)?.cleanWindow).toBeUndefined();
+    expect(read(5, 3, 7.5)?.main?.group).toBe(clean?.group);
+    expect(read(5, 3, 7.5)?.main?.share).toBeCloseTo(4 / 4.5, 6);
+    expect(read(5, 3, 7.5)?.main?.seconds).toBeCloseTo(4, 6);
+    // Overlapped speech is split: one second alone, one second of both, two seconds of the other alone.
+    expect(read(2, 9, 13)?.main?.share).toBeCloseTo(2.5 / 4, 6);
+    // One voice is its own main voice, and an echo of the call has none.
+    expect(clean?.main).toMatchObject({ group: clean?.group, share: 1 });
+    expect(read(3, 3, 7, true)?.main).toBeUndefined();
     // The report keeps the intervals with the same group ids as the window, for the window benchmark.
     expect(stretch?.intervals).toHaveLength(2);
     expect(stretch?.intervals?.[0]?.groups[0]).toBe(stretch?.window?.group);

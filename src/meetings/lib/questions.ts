@@ -374,8 +374,13 @@ export function groupSpeakerQuestions(
         }
         const ev = item.evidence;
         const stretch = ev?.strangerStretch ?? ev?.exclusionStretch;
-        // A line cut at its voice turns is a guess the transcript shows with its percentages; it asks nothing.
-        if ((typeof stretch !== "number" && ev?.reviewOnly !== true) || ev?.voiceTurns !== undefined) {
+        // A line cut at its voice turns, or named by its main voice, is a guess the transcript shows with its
+        // percentage; it asks nothing.
+        if (
+            (typeof stretch !== "number" && ev?.reviewOnly !== true) ||
+            ev?.voiceTurns !== undefined ||
+            ev?.mainVoice !== undefined
+        ) {
             continue;
         }
         const indices = context.speakers?.linesFor(item).map((line) => line.index) ?? [];

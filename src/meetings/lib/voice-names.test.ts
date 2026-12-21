@@ -1983,6 +1983,56 @@ test("group naming cuts a line heard as several voices at its turns, each piece 
     expect(askedCut(["Alice Example + Bob Example"])?.person).toBe("Alice Example + Bob Example");
 });
 
+test("group naming: a line where a second voice is heard for a moment takes a guess from its main voice, and changes nothing else", () => {
+    const store = storeOf({ "Alice Example": [[1, 0]], "Bob Example": [[0, 1]] });
+    const at = (index: number) => ({ index, fromSec: index * 10, toSec: index * 10 + 8 });
+    const single = [
+        line([-0.6, -0.5], { ...at(0), group: "s1" }),
+        line([1, 0.02], { ...at(1), group: "s1" }),
+        line([0.98, 0.05], { ...at(2), group: "s1" }),
+    ];
+    // The grouping hears two voices here, so the reader embeds no vector of the line.
+    const shared = (index: number, share: number, fields: Partial<VoiceLine> = {}) =>
+        line([], { ...at(index), channels: [], mainVoice: { group: "s1", share }, ...fields });
+    const input = { ...settings, store, attended: [alice, bob], naming: "group" as const };
+    const before = nameByVoice({ ...input, lines: single });
+    const labels = nameByVoice({
+        ...input,
+        lines: [
+            ...single,
+            shared(3, 0.9),
+            shared(4, 0.6),
+            shared(5, 0.9, { eligible: ["Bob Example"] }),
+            shared(6, 0.9, { mainVoice: { group: "s9", share: 0.9 } }),
+        ],
+    });
+
+    // The lines of one voice, and so the group's name, are the same with and without the shared lines.
+    expect(labels.slice(0, 3)).toEqual(before);
+    const group = labels[0]!;
+    expect(labels[3]).toMatchObject({
+        person: "Alice Example",
+        reason: "named",
+        reviewOnly: true,
+        voiceGroup: "s1",
+        mainVoice: 0.9,
+    });
+    // The rest of the speech lowers the certainty by half of its share.
+    expect(labels[3]!.score).toBeCloseTo(group.score! * 0.95, 6);
+    expect(labels[4]!.score).toBeCloseTo(group.score! * 0.8, 6);
+    // Nobody who cannot have spoken the line, and no name from a group that has none.
+    expect(labels[5]!.person).toBeUndefined();
+    expect(labels[6]!.person).toBeUndefined();
+
+    // A line a person decided gets no label, and a shared one is no answer for its main voice's group.
+    const answered = new Map([[3, "Bob Example"]]);
+    const decided = nameByVoice({ ...input, lines: [...single, shared(3, 0.9)], answered });
+    expect(decided[3]!.person).toBeUndefined();
+    expect(decided.slice(0, 3)).toEqual(before);
+    // A line named by itself keeps its name.
+    expect(nameByVoice({ ...input, naming: "line", lines: [...single, shared(3, 0.9)] })[3]!.person).toBeUndefined();
+});
+
 test("group naming: the source's own label names its lines from the answers on it, and joins the voice group's guess", () => {
     const stay = (person: string) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 1000 });
     const at = (index: number) => ({ index, fromSec: index * 40, toSec: index * 40 + 30 });

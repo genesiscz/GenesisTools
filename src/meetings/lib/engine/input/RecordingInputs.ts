@@ -28,6 +28,7 @@ import type { SamplingEvidence } from "../../speaker-labels/voice";
 import { mergeMatcher } from "../../speaker-scores";
 import type { SuggestInputs } from "../../suggest";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
+import { lendsItsName, type MainVoice } from "../identity/MainVoice";
 import { windowKey } from "../learning/material";
 import type { MeetingEngine } from "../MeetingEngine";
 import { MAX_RECORDING_SEC } from "../signal/ChannelEvidence";
@@ -508,13 +509,14 @@ export class RecordingInputs {
     }
 
     /**
-     * The anonymous voice groups with the grouping's vectors, the group of each line heard as one voice, and the turns
-     * of each line heard as several voices.
+     * The anonymous voice groups with the grouping's vectors, the group of each line heard as one voice, the turns of
+     * each line heard as several voices, and the main voice of each line without a group of its own.
      */
     voiceGroups(): {
         voices: ReadonlyMap<string, GroupVoiceRow>;
         lines: ReadonlyMap<number, string>;
         turns: ReadonlyMap<number, readonly HeardTurn[]>;
+        mains: ReadonlyMap<number, MainVoice>;
     } {
         return {
             voices: this.groupVoices,
@@ -522,6 +524,13 @@ export class RecordingInputs {
             lines: new Map(
                 this.report.hearings.flatMap((row) =>
                     row.group === undefined ? [] : [[row.index, row.group] as const]
+                )
+            ),
+            mains: new Map(
+                this.report.hearings.flatMap((row) =>
+                    row.group === undefined && row.main && lendsItsName(row.main)
+                        ? [[row.index, row.main] as const]
+                        : []
                 )
             ),
         };

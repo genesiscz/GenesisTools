@@ -632,12 +632,14 @@ export function voiceLabeler(options: {
             const lines = options.groups
                 ? read.map((line) => {
                       const group = options.groups?.lines.get(line.index);
+                      const main = group === undefined ? options.groups?.mains?.get(line.index) : undefined;
                       const sourceLabel = context.answered?.size ? spoken?.[line.index]?.speaker : undefined;
-                      return group === undefined && sourceLabel === undefined
+                      return group === undefined && main === undefined && sourceLabel === undefined
                           ? line
                           : {
                                 ...line,
                                 ...(group === undefined ? {} : { group }),
+                                ...(main === undefined ? {} : { mainVoice: main }),
                                 ...(sourceLabel === undefined ? {} : { sourceLabel }),
                             };
                   })
@@ -744,6 +746,8 @@ export function voiceLabeler(options: {
                         groupModels: [...new Set([...options.groups.voices.values()].map((voice) => voice.model))],
                         lines: lines.length,
                         groupedLines: lines.filter((line) => line.group !== undefined).length,
+                        mainVoiceLines: lines.filter((line) => line.mainVoice !== undefined).length,
+                        mainVoiceNames: named.filter((label) => label.mainVoice !== undefined && label.person).length,
                         labels: named.length,
                         groupLabels: named.filter((label) => label.voiceGroup !== undefined).length,
                         groupNames: named.filter((label) => label.voiceGroup !== undefined && label.person).length,

@@ -678,6 +678,19 @@ describe("callers read line eligibility when it is given", () => {
             );
         expect(decides("sure")).toEqual([["i2"]]);
         expect(decides("check")).toEqual([["i1", "i3"], ["i2"]]);
+        // The guess of a line's main voice is shown and asks nothing: not by itself, and not in the group's question.
+        const shared = (id: string, voiceGroup: string) => ({
+            ...items[0]!,
+            id,
+            evidence: { ...items[0]!.evidence, voiceGroup, mainVoice: 0.8 },
+        });
+        expect(
+            groupSpeakerQuestions([...items, shared("i4", "g1"), shared("i5", "g3")], new Set(), {
+                listenBelow: 0.6,
+                transcript,
+                points: [],
+            }).map((q) => q.decides)
+        ).toEqual([["i1", "i3"], ["i2"]]);
     });
 
     test("a line that does not sound like its seat's only person offers the others in the call, never that person alone", () => {
