@@ -64,9 +64,7 @@ export async function searchMeetings(
     const person = params.person ? foldText(params.person) : undefined;
     const since = dateBound("since", params.since);
     const until = dateBound("until", params.until);
-    const all = store.listBounded({ since }).records;
-    const ids = new Set(all.map((record) => record.id));
-    const records = all.filter((record) => {
+    const records = store.listBounded({ since }).records.filter((record) => {
         const started = new Date(record.start).getTime();
         return (
             (!params.project || record.project === params.project) &&
@@ -74,6 +72,8 @@ export async function searchMeetings(
             (!until || started <= until.getTime())
         );
     });
+    // Only an original that is searched too makes a copy redundant: the filters can leave the original out.
+    const ids = new Set(records.map((record) => record.id));
     const config = await new MeetingsConfigStore().read();
     const merges = new PeopleBook({ storage: store.storage }).read().merges;
     const limit = params.limit ?? SEARCH_LIMIT;

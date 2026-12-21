@@ -5426,6 +5426,11 @@ test("search finds the lines as the transcript shows them, and leaves a copy of 
         expect(both.hits[0]!.play).toBe(`tools meetings play ${late.id} --at 00:12 --to 00:17`);
         expect((await search("patek", "plati", "--copies")).total).toBe(3);
         expect((await search("blenwick")).total).toBe(0);
+        // The original lies in another project, so the copy is the only place where this project holds the words.
+        await store.update(copy.id, { command: "test", change: "move" }, (current) => {
+            current.project = "meadow";
+        });
+        expect(of(await search("patek", "plati", "--project", "meadow"))).toEqual([[copy.id, "00:12", "Speaker 2"]]);
 
         // A confirmed term and a named speaker change what a search finds.
         await store.update(early.id, { command: "test", change: "correct" }, (current) => {

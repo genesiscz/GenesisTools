@@ -14,7 +14,7 @@ export const meetingSearchParamsSchema = z.strictObject({
     /** Meetings that start up to here; a bare date takes that whole day. */
     until: z.string().min(1).optional(),
     limit: z.number().int().positive().optional(),
-    /** Also search duplicates of a meeting whose original is in the store. */
+    /** Also search duplicates of a meeting whose original is searched too. */
     copies: z.boolean().optional(),
 });
 
