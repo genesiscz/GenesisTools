@@ -70,6 +70,41 @@ describe("pricing ladder", () => {
         expect(sonnet && effectivePricing(sonnet, { at: new Date("2026-10-07T12:00:00Z") }).cachedReadPer1M).toBe(0.1);
     });
 
+    test("Gemini 4 bills cache writes from 2027-01-12, and Gemini 3.1 Pro doubles its input above 200K", async () => {
+        const neon = await pricingFor("google", "gemini-4-neon");
+        const pro = await pricingFor("google", "gemini-3.1-pro-preview");
+        const before = new Date("2027-01-11T12:00:00Z");
+        const after = new Date("2027-01-12T12:00:00Z");
+
+        expect(neon && effectivePricing(neon, { at: before })).toMatchObject({ inputPer1M: 3, outputPer1M: 15 });
+        expect(neon && effectivePricing(neon, { at: before }).cachedCreatePer1M).toBeUndefined();
+        expect(neon && effectivePricing(neon, { at: after }).cachedCreatePer1M).toBeCloseTo(3.75, 10);
+        expect(neon && effectivePricing(neon, { at: after, serviceTier: "priority" }).cachedCreatePer1M).toBeCloseTo(
+            6.75,
+            10
+        );
+        expect(pro && effectivePricing(pro, { contextTokens: 200_000 }).inputPer1M).toBe(2);
+        expect(pro && effectivePricing(pro, { contextTokens: 200_001 })).toMatchObject({
+            inputPer1M: 4,
+            outputPer1M: 18,
+            cachedReadPer1M: 0.4,
+        });
+    });
+
+    test("GPT-5.5 Pro has no cached discount and bills 2x input above 272K", async () => {
+        const pro = await pricingFor("openai", "gpt-5.5-pro");
+
+        expect(pro && effectivePricing(pro, { contextTokens: 272_000 })).toMatchObject({
+            inputPer1M: 30,
+            outputPer1M: 180,
+            cachedReadPer1M: 30,
+        });
+        expect(pro && effectivePricing(pro, { contextTokens: 272_001 })).toMatchObject({
+            inputPer1M: 60,
+            outputPer1M: 270,
+        });
+    });
+
     test("Fable 5.2 fast mode bills 2x, and Gemini launch prices end on their dates", async () => {
         const fable = await pricingFor("anthropic", "claude-fable-5-2");
         const argon = await pricingFor("google", "gemini-4-argon");

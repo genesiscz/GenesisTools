@@ -688,6 +688,23 @@ function openAiPricing(options: {
     return { ...rates(1, false), rules };
 }
 
+/**
+ * GPT-5.5 Pro and 5.4 Pro: no cached-input discount and no Fast tier, 2x input and 1.5x output above 272K, half price
+ * on Batch and Flex (developers.openai.com/api/docs/pricing, 2026-12-21).
+ */
+const GPT_5_PRO_PRICING: ModelPricing = {
+    inputPer1M: 30,
+    outputPer1M: 180,
+    cachedReadPer1M: 30,
+    rules: [
+        { ctxFrom: 272_001, inputPer1M: 60, outputPer1M: 270, cachedReadPer1M: 60 },
+        ...["batch", "flex"].flatMap((serviceTier) => [
+            { serviceTier, inputPer1M: 15, outputPer1M: 90, cachedReadPer1M: 15 },
+            { serviceTier, ctxFrom: 272_001, inputPer1M: 30, outputPer1M: 135, cachedReadPer1M: 30 },
+        ]),
+    ],
+};
+
 const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
     "openai",
     [
@@ -814,6 +831,63 @@ const OPENAI_ENTRIES: CatalogEntry[] = apiEntries(
                 writeAtInputRate: true,
                 shortFastMultiplier: 2.5,
             }),
+            vision: true,
+        },
+        {
+            id: "gpt-5.5-pro",
+            displayName: "GPT-5.5 Pro",
+            contextWindow: 1_050_000,
+            maxOutput: 128_000,
+            thinking: "reasoning",
+            pricing: GPT_5_PRO_PRICING,
+            vision: true,
+        },
+        {
+            id: "gpt-5.4-pro",
+            displayName: "GPT-5.4 Pro",
+            contextWindow: 1_050_000,
+            maxOutput: 128_000,
+            thinking: "reasoning",
+            pricing: GPT_5_PRO_PRICING,
+            vision: true,
+        },
+        {
+            // The Instant model behind ChatGPT, a moving id (developers.openai.com/api/docs/models/chat-latest).
+            id: "chat-latest",
+            displayName: "ChatGPT Latest",
+            contextWindow: 400_000,
+            maxOutput: 128_000,
+            thinking: "none",
+            pricing: { inputPer1M: 5, outputPer1M: 30, cachedReadPer1M: 0.5 },
+            vision: true,
+        },
+        {
+            // Deprecated: OpenAI shuts it down on 2027-04-01 and names gpt-6.2-sol as its replacement.
+            id: "gpt-5.3-codex",
+            displayName: "GPT-5.3 Codex",
+            contextWindow: 400_000,
+            maxOutput: 128_000,
+            thinking: "reasoning",
+            pricing: {
+                inputPer1M: 1.75,
+                outputPer1M: 14,
+                cachedReadPer1M: 0.175,
+                rules: [{ serviceTier: "priority", inputPer1M: 3.5, outputPer1M: 28, cachedReadPer1M: 0.35 }],
+            },
+            vision: true,
+        },
+        {
+            id: "gpt-5.2-pro",
+            displayName: "GPT-5.2 Pro",
+            contextWindow: 400_000,
+            maxOutput: 128_000,
+            thinking: "reasoning",
+            pricing: {
+                inputPer1M: 21,
+                outputPer1M: 168,
+                cachedReadPer1M: 21,
+                rules: [{ serviceTier: "batch", inputPer1M: 10.5, outputPer1M: 84, cachedReadPer1M: 10.5 }],
+            },
             vision: true,
         },
         {
@@ -964,24 +1038,94 @@ const GEMINI_FLASH_PRICING: ModelPricing = {
     ],
 };
 
+interface GeminiRates {
+    inputPer1M: number;
+    outputPer1M: number;
+    cachedReadPer1M: number;
+}
+
+/**
+ * Gemini 4: caching is implicit and its writes are free until 2027-01-12, then they bill 1.25x the input rate of the
+ * request's tier (ai.google.dev/gemini-api/docs/pricing, 2026-12-21).
+ */
+function gemini4Pricing(standard: GeminiRates, priority: GeminiRates): ModelPricing {
+    const from = "2027-01-12";
+    return {
+        ...standard,
+        rules: [
+            { from, cachedCreatePer1M: standard.inputPer1M * 1.25 },
+            { serviceTier: "priority", ...priority },
+            { serviceTier: "priority", from, cachedCreatePer1M: priority.inputPer1M * 1.25 },
+        ],
+    };
+}
+
+const GEMINI_CARBON_PRICING = gemini4Pricing(
+    { inputPer1M: 4, outputPer1M: 20, cachedReadPer1M: 0.2 },
+    { inputPer1M: 7.2, outputPer1M: 36, cachedReadPer1M: 0.36 }
+);
+/** Gemini Helium and Gemini Hydrogen share one price sheet. */
+const GEMINI_HELIUM_PRICING = gemini4Pricing(
+    { inputPer1M: 1.5, outputPer1M: 7.5, cachedReadPer1M: 0.075 },
+    { inputPer1M: 2.7, outputPer1M: 13.5, cachedReadPer1M: 0.135 }
+);
+
 /** Ids are the bare Gemini API names; LiteLLM keys them behind a `gemini/` route prefix. */
 const GOOGLE_ENTRIES: CatalogEntry[] = apiEntries(
     "google",
     [
-        // Google's launch prices end on a fixed date; the base price is the one after it, and a `to` rule
-        // keeps the launch price for usage booked before (ai.google.dev/gemini-api/docs/pricing, 2026-11-10).
+        {
+            id: "gemini-4-carbon",
+            displayName: "Gemini 4 Carbon",
+            contextWindow: 1_048_576,
+            thinking: "reasoning",
+            pricing: GEMINI_CARBON_PRICING,
+            releasedAt: "2026-11-10",
+            vision: true,
+        },
+        {
+            id: "gemini-4-neon",
+            displayName: "Gemini 4 Neon",
+            contextWindow: 1_048_576,
+            thinking: "reasoning",
+            pricing: gemini4Pricing(
+                { inputPer1M: 3, outputPer1M: 15, cachedReadPer1M: 0.15 },
+                { inputPer1M: 5.4, outputPer1M: 27, cachedReadPer1M: 0.27 }
+            ),
+            releasedAt: "2026-11-18",
+            vision: true,
+        },
+        {
+            // Google's id has no version number.
+            id: "gemini-helium",
+            displayName: "Gemini Helium",
+            contextWindow: 1_048_576,
+            thinking: "optional",
+            pricing: GEMINI_HELIUM_PRICING,
+            releasedAt: "2026-12-18",
+            vision: true,
+        },
+        {
+            id: "gemini-4-hydrogen",
+            displayName: "Gemini 4 Hydrogen",
+            contextWindow: 1_048_576,
+            thinking: "reasoning",
+            pricing: GEMINI_HELIUM_PRICING,
+            releasedAt: "2026-11-12",
+            vision: true,
+        },
+        // Since 2026-12-15 Google routes Argon to Carbon, at the same rates. Its launch price ended on 2026-11-30;
+        // the `to` rules keep that price for usage booked before.
         {
             id: "gemini-4-argon",
             displayName: "Gemini 4 Argon",
             contextWindow: 1_048_576,
             thinking: "reasoning",
             pricing: {
-                inputPer1M: 4,
-                outputPer1M: 20,
-                cachedReadPer1M: 0.2,
+                ...GEMINI_CARBON_PRICING,
                 rules: [
                     { to: "2026-11-30", inputPer1M: 2, outputPer1M: 10, cachedReadPer1M: 0.1 },
-                    { serviceTier: "priority", inputPer1M: 7.2, outputPer1M: 36, cachedReadPer1M: 0.36 },
+                    ...(GEMINI_CARBON_PRICING.rules ?? []),
                     {
                         serviceTier: "priority",
                         to: "2026-11-30",
@@ -996,6 +1140,15 @@ const GOOGLE_ENTRIES: CatalogEntry[] = apiEntries(
         {
             id: "gemini-3.8-flash",
             displayName: "Gemini 3.8 Flash",
+            contextWindow: 1_048_576,
+            thinking: "optional",
+            pricing: GEMINI_FLASH_PRICING,
+            vision: true,
+        },
+        // Google routes 3.7 Flash to 3.8 Flash.
+        {
+            id: "gemini-3.7-flash",
+            displayName: "Gemini 3.7 Flash",
             contextWindow: 1_048_576,
             thinking: "optional",
             pricing: GEMINI_FLASH_PRICING,
@@ -1036,7 +1189,36 @@ const GOOGLE_ENTRIES: CatalogEntry[] = apiEntries(
             displayName: "Gemini 3.1 Pro (preview)",
             contextWindow: 1_048_576,
             thinking: "reasoning",
-            pricing: { inputPer1M: 2, outputPer1M: 12, cachedReadPer1M: 0.2 },
+            // The whole request bills at the higher band once the prompt passes 200K tokens.
+            pricing: {
+                inputPer1M: 2,
+                outputPer1M: 12,
+                cachedReadPer1M: 0.2,
+                rules: [
+                    { ctxFrom: 200_001, inputPer1M: 4, outputPer1M: 18, cachedReadPer1M: 0.4 },
+                    { serviceTier: "priority", inputPer1M: 3.6, outputPer1M: 21.6, cachedReadPer1M: 0.36 },
+                    {
+                        serviceTier: "priority",
+                        ctxFrom: 200_001,
+                        inputPer1M: 7.2,
+                        outputPer1M: 32.4,
+                        cachedReadPer1M: 0.72,
+                    },
+                ],
+            },
+            vision: true,
+        },
+        {
+            id: "gemini-3-flash-preview",
+            displayName: "Gemini 3 Flash (preview)",
+            contextWindow: 1_048_576,
+            thinking: "optional",
+            pricing: {
+                inputPer1M: 0.5,
+                outputPer1M: 3,
+                cachedReadPer1M: 0.05,
+                rules: [{ serviceTier: "priority", inputPer1M: 0.9, outputPer1M: 5.4, cachedReadPer1M: 0.09 }],
+            },
             vision: true,
         },
         {
@@ -1106,7 +1288,36 @@ const GOOGLE_ENTRIES: CatalogEntry[] = apiEntries(
  * expects verbatim. No tool flag: `KNOWN_MODELS` never claimed function calling
  * for Groq, and absent means unverified, not unsupported.
  */
+// Prices and limits: console.groq.com/docs/models, 2026-12-21. The first entry is what a bare `groq` resolves to.
 const GROQ_ENTRIES: CatalogEntry[] = apiEntries("groq", [
+    {
+        id: "openai/gpt-oss-120b",
+        displayName: "GPT-OSS 120B",
+        contextWindow: 131_072,
+        maxOutput: 65_536,
+        thinking: "optional",
+        pricing: { inputPer1M: 0.33, outputPer1M: 0.71, cachedReadPer1M: 0.17 },
+    },
+    {
+        id: "openai/gpt-oss-20b",
+        displayName: "GPT-OSS 20B",
+        contextWindow: 131_072,
+        maxOutput: 65_536,
+        thinking: "optional",
+        pricing: { inputPer1M: 0.17, outputPer1M: 0.36, cachedReadPer1M: 0.09 },
+    },
+    {
+        // Groq has no cached-input price for it, so a cached token bills at the input rate.
+        id: "qwen/qwen3.8-27b",
+        displayName: "Qwen 3.8 27B",
+        contextWindow: 131_072,
+        maxOutput: 16_384,
+        thinking: "optional",
+        pricing: { inputPer1M: 0.8, outputPer1M: 4, cachedReadPer1M: 0.8 },
+        vision: true,
+    },
+    // Shut down for ordinary accounts (the two Llama models are Enterprise only since 2026-08-16); they stay for the
+    // cost of past usage.
     {
         id: "llama-3.3-70b-versatile",
         displayName: "Llama 3.3 70B Versatile",
@@ -1128,20 +1339,7 @@ const GROQ_ENTRIES: CatalogEntry[] = apiEntries("groq", [
         thinking: "none",
         pricing: { inputPer1M: 1, outputPer1M: 3, cachedReadPer1M: 0.5 },
     },
-    {
-        id: "openai/gpt-oss-120b",
-        displayName: "GPT-OSS 120B",
-        contextWindow: 131_072,
-        thinking: "optional",
-        pricing: { inputPer1M: 0.15, outputPer1M: 0.6, cachedReadPer1M: 0.075 },
-    },
-    {
-        id: "openai/gpt-oss-20b",
-        displayName: "GPT-OSS 20B",
-        contextWindow: 131_072,
-        thinking: "optional",
-        pricing: { inputPer1M: 0.075, outputPer1M: 0.3, cachedReadPer1M: 0.0375 },
-    },
+
     {
         id: "qwen/qwen3-32b",
         displayName: "Qwen3 32B",
