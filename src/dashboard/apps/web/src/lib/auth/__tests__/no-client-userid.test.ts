@@ -35,6 +35,19 @@ function walk(dir: string): string[] {
 // Matches `.validator(... userId ...)` up to the closing `)` of the call.
 const INPUT_VALIDATOR_BLOCK = /\.validator\(([\s\S]*?)\)\s*\.handler/g;
 
+// Client code imports the *.functions.ts files. The Start compiler strips server-fn handlers, but an
+// exported plain function stays in the browser module, and so do the database imports it uses.
+const EXPORTED_PLAIN_FUNCTION =
+    /^export\s+(?:default\s+)?(?:(?:async\s+)?function\b|class\b|const\s+\w+\s*=\s*(?:async\s*)?(?:\(|function\b)).*/gm;
+
+describe("server fn files export no plain function", () => {
+    for (const file of walk(SERVER_FN_DIR)) {
+        test(`${file.split("/apps/web/")[1]} exports only server fns, values and types`, () => {
+            expect(readFileSync(file, "utf8").match(EXPORTED_PLAIN_FUNCTION) ?? []).toEqual([]);
+        });
+    }
+});
+
 describe("no client-supplied userId in server fn validators", () => {
     const files = walk(SERVER_FN_DIR);
 
