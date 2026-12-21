@@ -14,7 +14,7 @@ report, its reply file (every verdict and every reply text it wants posted) and 
 
 1. **The diff is the truth.** `git show --stat <sha>` and the full diff. One commit, only scope files, nothing staged
    that is another session's. A file outside the brief's scope is a finding, even if the change is good.
-2. **Rerun every check the worker claims**, in your own shell: the brief's test command, `bunx tsgo --noEmit`, Biome
+2. **Rerun every check the worker claims**, in your own shell: the brief's test command, `tsc-rs --noEmit -p tsconfig.json`, Biome
    on the changed files, Swift tests when Swift changed. A worker's sandbox can fail where yours passes (Sol's
    loopback tests) and the other way round; your run is the one that counts. Compare counts with the report.
    - The worker's own tests are not the regression check. Also run every test class that exercises the changed
