@@ -5983,7 +5983,9 @@ describe("one round as one transaction", () => {
         expect(round.pushes()[0]).toContain("pushurl=https://github.com/genesiscz/GenesisTools.git");
         expect(round.pushes()[0]).toContain("origin " + round.head + ":refs/heads/pr-head");
         // the fake push moves no ref: move it as GitHub would, then the worker goes on
-        Bun.spawnSync(["git", "-C", round.wt, "update-ref", "refs/remotes/origin/pr-head", round.head]);
+        Bun.spawnSync(["git", "-C", round.wt, "update-ref", "refs/remotes/origin/pr-head", round.head], {
+            env: env.getProcessEnv(),
+        });
         round.commit("src/a.ts", "export const a = 3;\n");
         const again = round.integrate();
         expect(again.code, again.out).toBe(0);
