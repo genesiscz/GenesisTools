@@ -153,3 +153,9 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0082 | [Keep one native process per live application](0082-live-control.md) | Accepted | 2026-12-19 |
 | 0083 | [Separate model selection from native delivery](0083-live-decisions.md) | Accepted | 2026-12-19 |
 | 0084 | [Generate actions from window observations](0084-live-vision.md) | Accepted | 2026-12-19 |
+
+## Music
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0085 | [Make the sounds of a track in code, and state their levels](0085-music-sounds-from-code.md) | Accepted | 2026-12-21 |
