@@ -16,6 +16,7 @@ import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { decisionFiles } from "../decisions/read";
 import {
     type DecisionRecord,
+    type DecisionSlice,
     type DecisionState,
     type HarvestedDecision,
     harvestDecisions,
@@ -68,7 +69,8 @@ export interface InboxDeps {
     sessions: (hours: number) => Promise<AgentSessionRow[]>;
     tail: (row: AgentSessionRow) => Promise<TranscriptTurn[]>;
     stat: (path: string) => { size: number; mtimeMs: number } | null;
-    rows: () => DecisionRecord[];
+    /** The decision log; with `slice`, only the rows that slice names need to be read. */
+    rows: (slice?: DecisionSlice) => DecisionRecord[];
     /**
      * Stores a listed session's unposted blocks as open decisions (`decisions.harvestListed`); answers how many it
      * stored. Absent: the inbox only lists them.
@@ -126,7 +128,7 @@ export const realInboxDeps: InboxDeps = {
             return null;
         }
     },
-    rows: () => readDecisions(decisionFiles().file),
+    rows: (slice) => readDecisions(decisionFiles().file, { slice }),
     kinds: readInboxKinds,
     unread: () => readInboxData({ clearedAt: 0, staleBefore: 0 }).answers,
     harvest: async ({ sessionId, provider, cwd, found, at }) => {
@@ -241,11 +243,11 @@ async function harvestListed({
  * The session's newest TAIL_TURNS turns, read from a window at the end of a large transcript by its provider's reader.
  * The inbox needs no session-wide turn position, so it never builds or trusts the turn index: on a 2.2 GB transcript a
  * missing or stale index costs more than 60 s of CPU and 11 GB of memory to rebuild (measured 2026-12-09), and the mods
- * kill the call at 20 s before it saves, so every later call started over. A small file, or a window too short for the
- * page, reads the usual way, still without the index.
+ * kill the call at 20 s before it saves, so every later call started over. A large transcript whose windows hold fewer
+ * turns gives just those (`incomplete`), never a full parse; only a small one reads the usual way, without the index.
  */
 async function newestTurns(resolved: ResolvedTranscript): Promise<TranscriptTurn[]> {
-    const tail = await transcriptTailEnvelope(resolved, TAIL_TURNS);
+    const tail = await transcriptTailEnvelope(resolved, TAIL_TURNS, { incomplete: true });
 
     return (tail ?? (await transcriptEnvelope(resolved, { limit: TAIL_TURNS }, { skipTurnIndex: true }))).turns;
 }
@@ -518,10 +520,11 @@ export async function loadInbox({
 } = {}): Promise<InboxResult> {
     const started = performance.now();
     const itemsSince = itemsInWindow ? Date.now() - hours * 3_600_000 : undefined;
-    const parts = await gatherInbox(hours, deps);
+    const parts = await gatherInbox(hours, deps, itemsSince);
     const built = buildInbox({
         ...parts,
         ...inWindow({ rows: parts.rows, unread: deps.unread?.(), since: itemsSince }),
+        storedRows: parts.rows,
         kinds: await deps.kinds?.(),
         itemsSince,
     });
@@ -541,9 +544,10 @@ export async function loadInbox({
 /**
  * The rows and unread groups a window (`itemsSince`) can show, so the builder never builds an item only to drop it. A
  * row's items are asked at or before its last write, and an unread group's newest item is its `at`, so neither test
- * drops an item the window shows. The decision log itself is still read whole: the harvest's dedupe
- * (`harvestListed`) must see every stored decision of the listed sessions, or an old one still in a reply is stored
- * again. The unread read is bounded by its own query (the newest 257 groups).
+ * drops an item the window shows. The stored state of a block a recent reply repeats is read off every row
+ * (`storedRows`), not off these. `gatherInbox` reads only this window's rows plus every row of the listed sessions:
+ * the harvest's dedupe (`harvestListed`) must see all of those, or an old one still in a reply is stored again. The
+ * unread read is bounded by its own query (the newest 257 groups).
  */
 function inWindow({
     rows,
@@ -577,7 +581,7 @@ interface InboxParts {
     scanned: InboxResult["scanned"];
 }
 
-async function gatherInbox(hours: number, deps: InboxDeps): Promise<InboxParts> {
+async function gatherInbox(hours: number, deps: InboxDeps, since?: number): Promise<InboxParts> {
     const sessions = (await deps.sessions(hours)).filter((row) => !row.archived && row.filePath);
     const previous = (await deps.readCache()) ?? {};
     const next: ScanCache = {};
@@ -618,9 +622,11 @@ async function gatherInbox(hours: number, deps: InboxDeps): Promise<InboxParts> 
     });
 
     await deps.writeCache(next);
-    const listed = deps.rows();
+    const slice =
+        since === undefined ? undefined : { sessionIds: new Set(sessions.map((row) => row.sessionId)), since };
+    const listed = deps.rows(slice);
     const harvested = await harvestListed({ sessions, scans, rows: listed, deps });
-    const rows = harvested > 0 ? deps.rows() : listed;
+    const rows = harvested > 0 ? deps.rows(slice) : listed;
     const dialogs = await listDialogs(sessions, deps);
 
     return { sessions, scans, rows, forms: await deps.forms(), dialogs, scanned };

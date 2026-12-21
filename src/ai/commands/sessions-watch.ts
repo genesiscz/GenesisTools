@@ -280,7 +280,7 @@ function registerWatch(sessions: Command): void {
                             const end = await hubServerStreamFirst({
                                 argv: watchStreamArgv({
                                     ...watchFlags,
-                                    ...(left !== undefined ? { until: `${Math.ceil(left / 1_000)}s` } : {}),
+                                    ...(left !== undefined ? { until: `${left}ms` } : {}),
                                 }),
                                 signal,
                                 afterDrain: drained,
@@ -318,12 +318,16 @@ function registerWatch(sessions: Command): void {
                                 }
 
                                 afterRestart++;
-                                await Bun.sleep(2_000);
+                                await Bun.sleep(Math.min(2_000, timeLeft() ?? 2_000));
                                 continue;
                             }
 
                             if (end.reason === "done" || end.reason === "cancelled") {
                                 return;
+                            }
+
+                            if (end.reason === "other-roots") {
+                                break;
                             }
 
                             if (end.reason === "error") {

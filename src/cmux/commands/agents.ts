@@ -37,12 +37,11 @@ import {
 } from "../lib/session-new";
 import {
     confirmedPlans,
-    distinctPlans,
     inspectRestart,
-    namesSession,
     type RestartPlan,
     type RestartReport,
     restartSession,
+    selectRestartPlans,
 } from "../lib/session-restart";
 import { liveSessionRestartIO } from "../lib/session-restart-live";
 import { fileSessionStore, openSessions, type SessionProviderBlocks, type SessionStore } from "../lib/session-store";
@@ -489,14 +488,8 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
     }
 
     // A session id and its surface name one session: it gets one plan, so a confirmed run never restarts it twice.
-    const plans = distinctPlans(inspected).filter(
-        (plan) =>
-            (only.length === 0 || only.some((word) => namesSession(word, plan))) &&
-            !exclude.some((word) => namesSession(word, plan))
-    );
     // A session the person named is one they looked at: its warnings are accepted with --confirm.
-    const named = (plan: RestartPlan) =>
-        queries.some((word) => namesSession(word, plan)) || only.some((word) => namesSession(word, plan));
+    const { plans, named } = selectRestartPlans({ plans: inspected, queries, only, exclude });
     // A turn a restart cuts, or one an error (a usage limit) ended before it: either way the work waits for a "continue".
     const unfinished = (plan: Pick<RestartPlan, "warnings" | "turnError">) =>
         plan.warnings.includes("turn-unfinished") || plan.turnError !== null;

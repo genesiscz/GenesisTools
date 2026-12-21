@@ -487,6 +487,26 @@ describe("buildInbox", () => {
         expect(inbox[1]).toMatchObject({ project: "shop", cwd: "/tmp/gt-inbox/shop" });
     });
 
+    test("a dismissed decision outside the window stays hidden when a recent reply repeats it", () => {
+        const dismissed = storedRow({
+            id: "d_3_s-alpha",
+            sessionId: "s-alpha",
+            number: 3,
+            state: "dismissed",
+            createdTs: "2026-03-01T08:00:00.000Z",
+            updatedTs: "2026-03-01T08:00:00.000Z",
+        });
+        const inbox = buildInbox({
+            sessions: [SESSION],
+            scans: new Map([["s-alpha", scanTurns([turn("assistant", ASK)]) ?? { at: null, blocks: [] }]]),
+            rows: [],
+            storedRows: [dismissed],
+            forms: [],
+        });
+
+        expect(inbox).toEqual([]);
+    });
+
     test("a form's cwd and each item's fileTags/imagePaste flags reach the Hub, not just choices/freeText", () => {
         const withExtras = form({
             id: "ask_extras",
@@ -1032,6 +1052,59 @@ describe("loadInbox", () => {
         expect([first.scanned.read, second.scanned.fromCache, third.scanned.read]).toEqual([1, 1, 1]);
         const item = second.sessions[0]?.items[0];
         expect(item?.kind === "decision" ? item.number : null).toBe(3);
+    });
+
+    test("a windowed inbox parses only the rows of the listed sessions and the rows written in the window", async () => {
+        const file = join(mkdtempSync(join(tmpdir(), "gt-inbox-slice-")), "decisions.jsonl");
+        const listed = {
+            ...SESSION,
+            provider: "claude",
+            cwdShort: "app",
+            model: null,
+            filePath: "/tmp/gt-inbox/l.jsonl",
+        };
+        const old = "2026-03-01T10:00:00.000Z";
+        const recent = new Date().toISOString();
+        const stored = (id: string, sessionId: string, number: number, at: string) =>
+            SafeJSON.stringify({
+                id,
+                sessionId,
+                number,
+                prompt: `Question ${id}?`,
+                options: ["keep", "drop"],
+                state: "open",
+                createdTs: at,
+                updatedTs: at,
+            });
+        writeFileSync(
+            file,
+            `${[
+                stored("d_listed_old", SESSION.sessionId, 1, old),
+                stored("d_other_old_a", "other-session", 1, old),
+                stored("d_other_old_b", "other-session", 2, old),
+                stored("d_other_recent", "third-session", 1, recent),
+            ].join("\n")}\n`
+        );
+        const deps: InboxDeps = {
+            sessions: async () => [listed as AgentSessionRow],
+            tail: async () => [],
+            stat: () => ({ size: 1, mtimeMs: 1 }),
+            rows: (slice) => readDecisions(file, { slice }),
+            forms: () => [],
+            readCache: async () => null,
+            writeCache: async () => {},
+        };
+        const parse = spyOn(SafeJSON, "parse");
+
+        try {
+            const inbox = await loadInbox({ deps, hours: 1, itemsInWindow: true });
+            const parsed = parse.mock.calls.filter(([text]) => String(text).includes('"sessionId"'));
+
+            expect(parsed).toHaveLength(2);
+            expect(inbox.sessions.map((session) => session.sessionId)).toEqual(["third-session"]);
+        } finally {
+            parse.mockRestore();
+        }
     });
 
     test("the waiting queue lists the waiting set's items with its counts, and leaves out a decision for an agent", async () => {
@@ -2287,6 +2360,8 @@ test("a windowed inbox hands the builder only the rows its window can show", asy
     try {
         await loadInbox({ hours: 1, itemsInWindow: true, deps });
         expect(built.mock.calls[0]?.[0].rows.map((row) => row.id)).toEqual(["d_new"]);
+        // The stored state of a repeated block is read off every row, the old ones too.
+        expect(built.mock.calls[0]?.[0].storedRows?.map((row) => row.id)).toEqual(["d_old", "d_new"]);
 
         // The widget lists everything still waiting: it gets every row.
         await loadInbox({ hours: 1, deps });

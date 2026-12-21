@@ -169,6 +169,36 @@ describe("transcriptEnvelope", () => {
         }
     });
 
+    test("a caller that takes an incomplete tail never parses the whole file when no window holds the page", async () => {
+        const file = join(fixtureRoot(), "long-turns.jsonl");
+        const rows = Array.from({ length: 200 }, (_, i) =>
+            SafeJSON.stringify({
+                type: "response_item",
+                timestamp: "2026-09-01T10:00:00.000Z",
+                payload: {
+                    type: "message",
+                    role: i % 2 ? "assistant" : "user",
+                    content: [{ type: i % 2 ? "output_text" : "input_text", text: `${i} ${"x".repeat(500)}` }],
+                },
+            })
+        );
+        writeFileSync(file, `${rows.join("\n")}\n`);
+        const resolved: ResolvedTranscript = {
+            provider: "codex",
+            source: "native",
+            sessionId: "fixture",
+            filePath: file,
+        };
+        const windows = { tailMinBytes: 1, tailWindows: [1024, 2048] };
+
+        expect(await transcriptTailEnvelope(resolved, 50, windows)).toBeNull();
+        const tail = await transcriptTailEnvelope(resolved, 50, { ...windows, incomplete: true });
+        expect(tail).toMatchObject({ window: "tail", truncated: true });
+        expect(tail?.turns.length).toBeGreaterThan(0);
+        expect(tail?.turns.length).toBeLessThan(50);
+        expect(tail?.turns.at(-1)?.text.startsWith("199 ")).toBe(true);
+    });
+
     test("a tail read since a time returns every turn of the window, and parses only as far back as it reaches", async () => {
         const file = join(fixtureRoot(), "since.jsonl");
         const start = Date.parse("2026-09-01T10:00:00.000Z");

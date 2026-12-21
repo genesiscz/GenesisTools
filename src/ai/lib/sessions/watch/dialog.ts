@@ -5,6 +5,7 @@ import type { OpenDialog } from "@genesiscz/utils/agents/dialogs/types";
 import { sendToSession } from "@genesiscz/utils/ai/live-sessions/input";
 import { type ClaudeLiveSession, listClaudeSessionInventory } from "@genesiscz/utils/claude/peer-message";
 import { execTool } from "@genesiscz/utils/cli";
+import { runCmux } from "@genesiscz/utils/cmux/lib/cli";
 import { logger } from "@genesiscz/utils/logger";
 
 const log = logger.child({ component: "ai:sessions-watch" });
@@ -61,12 +62,25 @@ export function registryDialog(sessionId: string, now: number): OpenDialog | nul
 /**
  * The dialog on the session's terminal screen, read through its cmux pane (`tools claude cmux read`): the title, the
  * question and every option, as Martin sees them. Null when the session has no cmux pane or the screen shows none.
+ * The check right before a key reads the target surface itself instead (`surfaceDialog`).
  */
 export async function screenDialog(sessionId: string): Promise<ScreenDialog | null> {
     const read = await execTool(["claude", "cmux", "read", sessionId, "--lines", "80"], { timeout: 15_000 });
 
     if (!read.success) {
         log.debug({ sessionId, stderr: read.stderr.slice(0, 300) }, "no cmux pane to read the dialog from");
+        return null;
+    }
+
+    return parseScreenDialog(read.stdout);
+}
+
+/** The dialog on one cmux surface, read by its UUID; null when it cannot be read or shows none. */
+async function surfaceDialog(surfaceId: string): Promise<ScreenDialog | null> {
+    const read = await runCmux(["read-screen", "--surface", surfaceId, "--lines", "80"], { timeoutMs: 5_000 });
+
+    if (read.code !== 0) {
+        log.debug({ surfaceId, stderr: read.stderr.slice(0, 300) }, "the surface could not be read before the key");
         return null;
     }
 
@@ -137,8 +151,10 @@ export async function answerScreenDialog({
         keys: presses,
         force: true,
         provider: "claude",
-        expect: async () => {
-            const now = await screenDialog(sessionId);
+        expect: async ({ surfaceId }) => {
+            // One direct cmux read of the surface the key goes to: `screenDialog` starts a whole process, and the
+            // dialog could change while it does.
+            const now = await surfaceDialog(surfaceId);
             return now?.fingerprint === expected
                 ? { ok: true }
                 : { ok: false, reason: `the dialog changed (now ${now?.fingerprint ?? "none"}); nothing was pressed` };

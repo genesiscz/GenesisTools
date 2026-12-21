@@ -393,12 +393,30 @@ const DECISION_REF = /\bDECISION\s*#?(\d+)\b|\bD(\d+)\b|\/decision\/(\d+)\b/g;
 /** How many prose lines above a question still belong to it (a `❓ DECISION N — title` line, then the question). */
 const QUESTION_LEAD_LINES = 3;
 
-/** The reply's own prose, line by line: fenced code blocks, `>` quoted lines and inline code are left out. */
-function proseLines(reply: string): string[] {
+/** A list item that offers a choice: a lettered one ("- a) Keep it."), else a short one with no closing period. */
+const OPTION_ITEM = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\*\*)?\(?[a-z]\)/i;
+const SHORT_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(?:\S+\s+){0,5}\S*[^.!\s:]\s*$/;
+
+/**
+ * Whether the lines under a label answer it. Code and quoted lines count as content, so they are read off the reply
+ * itself; a list that only offers choices is the question's options, not its answer.
+ */
+function answersLabel(below: readonly string[]): boolean {
+    const content = below.filter((line) => line.trim() !== "");
+
+    return content.length > 0 && !content.every((line) => OPTION_ITEM.test(line) || SHORT_ITEM.test(line));
+}
+
+/**
+ * The reply's own prose, line by line: fenced code blocks, `>` quoted lines and inline code are left out. `at` holds
+ * each prose line's index in the reply.
+ */
+function proseLines(reply: string): { lines: string[]; at: number[] } {
     const lines: string[] = [];
+    const at: number[] = [];
     let fence: string | null = null;
 
-    for (const line of reply.split("\n")) {
+    for (const [index, line] of reply.split("\n").entries()) {
         const marker = FENCE.exec(line)?.[1];
 
         if (fence) {
@@ -416,10 +434,11 @@ function proseLines(reply: string): string[] {
 
         if (!QUOTED_LINE.test(line)) {
             lines.push(line.replace(INLINE_CODE, ""));
+            at.push(index);
         }
     }
 
-    return lines;
+    return { lines, at };
 }
 
 /**
@@ -473,7 +492,8 @@ export function decisionQuestionRefs(reply: string): number[] {
 
 /** The prose lines of a reply and the index of the line that asks the user to decide, or null. */
 function questionLine(reply: string): { lines: string[]; index: number } | null {
-    const lines = proseLines(reply);
+    const { lines, at } = proseLines(reply);
+    const raw = reply.split("\n");
     const own = (line: string) => line.replace(QUOTED_TEXT, "");
 
     if (!lines.some((line) => DECISION_CUE.test(own(line)))) {
@@ -482,7 +502,7 @@ function questionLine(reply: string): { lines: string[]; index: number } | null 
 
     // A label answered by the lines under it (a bold heading over its answer) asks nothing; a label the reply ends on
     // is the question itself ("**Should I proceed with this decision?**").
-    const answered = (index: number) => lines.slice(index + 1).some((line) => line.trim() !== "");
+    const answered = (index: number) => answersLabel(raw.slice((at[index] ?? 0) + 1));
     const asks = (line: string, index: number) =>
         (!isLabelLine(line) || !answered(index)) && QUESTION_END.test(own(line));
     const cued = lines.findIndex((line, index) => asks(line, index) && DECISION_CUE.test(own(line)));

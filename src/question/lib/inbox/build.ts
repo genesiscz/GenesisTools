@@ -621,6 +621,11 @@ export interface BuildInboxInput {
     /** Transcript scans by session id; a session without an entry asks nothing in its last reply. */
     scans: ReadonlyMap<string, TranscriptScan>;
     rows: readonly DecisionRecord[];
+    /**
+     * Every decision row, when `rows` is only a window of them: a block a recent reply repeats takes its stored state
+     * from here, so an old dismissed or answered decision does not come back as new. Defaults to `rows`.
+     */
+    storedRows?: readonly DecisionRecord[];
     forms: readonly AskForm[];
     /** The open dialog records of the listed sessions (`~/.genesis-tools/agents/dialogs/`); a closed one is skipped. */
     dialogs?: readonly OpenQuestion[];
@@ -654,6 +659,7 @@ export function buildInbox({
     sessions,
     scans,
     rows,
+    storedRows = rows,
     forms,
     kinds = DEFAULT_INBOX_KINDS,
     unread = [],
@@ -694,10 +700,11 @@ export function buildInbox({
     };
 
     const decisions = rows.filter((row) => kindOf(row) === "decision");
-    const stored = new Map(decisions.map((row) => [decisionItemId(row.sessionId, row.number), row]));
+    const everyDecision = storedRows.filter((row) => kindOf(row) === "decision");
+    const stored = new Map(everyDecision.map((row) => [decisionItemId(row.sessionId, row.number), row]));
     /** Open rows the waiting set does not count: addressed to an agent, or a send that ended uncertain. */
     const notWaiting = new Set(
-        decisions.filter((row) => isOpen(STATUS[row.state]) && !waitsOnHuman(row)).map((row) => row.id)
+        everyDecision.filter((row) => isOpen(STATUS[row.state]) && !waitsOnHuman(row)).map((row) => row.id)
     );
 
     for (const [sessionId, scan] of scans) {

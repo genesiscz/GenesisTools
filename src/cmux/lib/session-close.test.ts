@@ -33,6 +33,7 @@ import {
     type RestartWarning,
     type RunningItem,
     restartSession,
+    selectRestartPlans,
 } from "./session-restart";
 import { openSessions, type SessionCreatedRecord, SessionNameBusyError, type SessionRecordLine } from "./session-store";
 import { type SessionTerminalDeps, sessionTerminal, tmuxKeyName } from "./session-terminal";
@@ -910,6 +911,10 @@ function restartFake(input: {
     subject?: AdoptedSession | null;
     forbidIrreversible?: boolean;
     tmuxPanes?: Parameters<typeof fake>[0]["tmuxPanes"];
+    /** False for an agent whose prompt cannot be read at all (Codex, Grok). */
+    keepsDraft?: boolean;
+    /** The pid of the agent on the tty, per check; one unchanged process when absent. */
+    pids?: (number | null)[];
 }): { io: RestartIO; calls: string[] } {
     const subject = input.subject === undefined ? adoptedClaude() : input.subject;
     const base = fake({
@@ -938,8 +943,10 @@ function restartFake(input: {
     const said = next<{ sent: true } | { sent: false; reason: string }>(input.said ?? [], { sent: true });
     const ready = next(input.ready ?? [], true);
     const session = next<string | null>(input.sessions ?? [], subject?.sessionId.toLowerCase() ?? null);
+    const pid = next<number | null>(input.pids ?? [], 4001);
     const io: RestartIO = {
         ...base.io,
+        agentPid: async () => pid(),
         agentRunning: async () => running(),
         accountNamed: async (_agent, requested) => {
             if (requested === "nobody") {
@@ -954,7 +961,7 @@ function restartFake(input: {
             const read = prompt();
             return read === null ? { kind: "unread", reason: "the screen shows no prompt" } : { kind: "read", ...read };
         },
-        keepsDraft: () => true,
+        keepsDraft: () => input.keepsDraft ?? true,
         clearDraft: async () => {
             base.calls.push("clear-draft");
         },
@@ -1622,17 +1629,37 @@ test("an accepted unfinished turn still gets every identity check; only --force 
     ).toBe("closed");
 });
 
-test("an unread prompt is no empty prompt: the plan asks to accept it, and a failed read after the clear keys quits nothing", async () => {
-    const unread = restartFake({ running: [true], accounts: ["work"], prompts: [null], forbidIrreversible: true });
-    const { plan } = await inspectRestart({ query: "0199cc33", options: { account: "side" }, io: unread.io });
-
-    expect(plan).toMatchObject({ verdict: "needs-ok", warnings: ["prompt-unread"], draft: null });
-
+test("an unread prompt is no empty prompt: it refuses where a draft could be lost, and a failed read after the clear keys quits nothing", async () => {
+    const accepted = new Set<RestartWarning>(["prompt-unread", "prompt-drafted"]);
     const refused = restartFake({ running: [true], accounts: ["work"], prompts: [null], forbidIrreversible: true });
     expect(
-        await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: refused.io })
-    ).toMatchObject({ outcome: "refused", reason: "not-accepted" });
+        await restartSession({
+            query: "0199cc33",
+            options: { ...RESTART, account: "side", accept: accepted },
+            io: refused.io,
+        })
+    ).toMatchObject({ outcome: "refused", reason: "prompt-unread", steps: { exitSent: false } });
     expect(acted(refused.calls)).toEqual([]);
+
+    // A prompt no agent of this kind can show: tmux has no draft guard, so it refuses; a cmux tab has one.
+    const tmuxSubject: AdoptedSession = { ...adoptedClaude(), tmuxSession: "work-claude", tmuxPane: "%41" };
+    const tmux = restartFake({
+        running: [true],
+        accounts: ["work"],
+        prompts: [null],
+        keepsDraft: false,
+        subject: tmuxSubject,
+        forbidIrreversible: true,
+    });
+    expect((await inspectRestart({ query: "0199cc33", options: { account: "side" }, io: tmux.io })).plan).toMatchObject(
+        { verdict: "refused", reason: "prompt-unread" }
+    );
+
+    const tab = restartFake({ running: [true], accounts: ["work"], prompts: [null], keepsDraft: false });
+    expect((await inspectRestart({ query: "0199cc33", options: { account: "side" }, io: tab.io })).plan).toMatchObject({
+        verdict: "needs-ok",
+        warnings: ["prompt-unread"],
+    });
 
     // The draft was read and the clear keys went out, then the prompt could not be read: nothing quits.
     const lost = restartFake({ running: [true], accounts: ["work"], prompts: [{ text: "half a thought" }, null] });
@@ -1696,6 +1723,45 @@ test("the draft goes back only into an empty prompt, and every end that does not
     expect(lost.notes.join(" ")).toContain("it was: also check the links");
 });
 
+test("clear keys that fail to send refuse the restart and report the draft", async () => {
+    const fail = restartFake({ running: [true], accounts: ["work"], prompts: [{ text: "half a thought" }] });
+    fail.io.clearDraft = async () => {
+        throw new Error("the tmux pane moved");
+    };
+    const report = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, account: "side", accept: new Set<RestartWarning>(["prompt-drafted"]) },
+        io: fail.io,
+    });
+
+    expect(report).toMatchObject({ outcome: "refused", reason: "prompt-unread", steps: { exitSent: false } });
+    expect(report.notes.join(" ")).toContain("the tmux pane moved");
+    expect(report.notes.join(" ")).toContain("it was: half a thought");
+    expect(acted(fail.calls)).toEqual([]);
+});
+
+test("after a refused quit the draft is not typed into a tab that now runs another session", async () => {
+    const other = restartFake({
+        running: [true],
+        accounts: ["work"],
+        prompts: [{ text: "also check the links" }, { text: "" }],
+        sessions: ["0199dd44-0000-7000-8000-000000000009"],
+        pids: [4001, 5002],
+    });
+    other.io.sendExit = async () => {
+        throw new Error("cmux paste failed (1): the agent prompt holds text someone is typing, so nothing was sent");
+    };
+    const report = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, account: "side", accept: new Set<RestartWarning>(["prompt-drafted"]) },
+        io: other.io,
+    });
+
+    expect(report).toMatchObject({ outcome: "refused", steps: { draftRestored: false } });
+    expect(report.notes.join(" ")).toContain("it was: also check the links");
+    expect(other.calls.some((call) => call.startsWith("draft "))).toBe(false);
+});
+
 test("the resume command waits for a shell, and only the restarted session counts as resumed", async () => {
     // The agent quit, but the launcher still owns the terminal: nothing is typed.
     const held = restartFake({ running: [true, false], accounts: ["work"], ready: [false] });
@@ -1734,4 +1800,61 @@ test("a restart runs only on the session and tab the person confirmed, and one s
     const byId = (await inspectRestart({ query: "0199cc33", options: { account: "side" }, io })).plan;
     const bySurface = (await inspectRestart({ query: "surface:21", options: { account: "side" }, io })).plan;
     expect(distinctPlans([byId, bySurface])).toEqual([byId]);
+
+    // Excluding the session by the second word holds it too, and naming it by either word selects it once.
+    const byAlias = { ...bySurface, query: "workspace:9" };
+    const queries = ["0199cc33", "workspace:9"];
+    const excluded = selectRestartPlans({ plans: [byId, byAlias], queries, only: [], exclude: ["workspace:9"] });
+    expect(excluded.plans).toEqual([]);
+
+    const only = selectRestartPlans({ plans: [byId, byAlias], queries: [], only: ["workspace:9"], exclude: [] });
+    expect(only.plans).toEqual([byId]);
+    expect(only.named(byId)).toBe(true);
+});
+
+test("after a refused quit the same agent process gets its draft back, also when its command line names no session", async () => {
+    // A session started as plain `claude` names no id, and after /clear the id on the command line is stale.
+    for (const named of [null, "0199dd44-0000-7000-8000-000000000009"]) {
+        const same = restartFake({
+            running: [true],
+            accounts: ["work"],
+            prompts: [{ text: "also check the links" }, { text: "" }],
+            sessions: [named],
+        });
+        same.io.sendExit = async () => {
+            throw new Error(
+                "cmux paste failed (1): the agent prompt holds text someone is typing, so nothing was sent"
+            );
+        };
+        const report = await restartSession({
+            query: "0199cc33",
+            options: { ...RESTART, account: "side", accept: new Set<RestartWarning>(["prompt-drafted"]) },
+            io: same.io,
+        });
+
+        expect(report).toMatchObject({ outcome: "refused", steps: { draftRestored: true } });
+        expect(same.calls).toContain("draft also check the links");
+    }
+});
+
+test("after a refused quit a new agent process that names no session gets no draft", async () => {
+    const replaced = restartFake({
+        running: [true],
+        accounts: ["work"],
+        prompts: [{ text: "also check the links" }, { text: "" }],
+        sessions: [null],
+        pids: [4001, 5002],
+    });
+    replaced.io.sendExit = async () => {
+        throw new Error("cmux paste failed (1): the agent prompt holds text someone is typing, so nothing was sent");
+    };
+    const report = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, account: "side", accept: new Set<RestartWarning>(["prompt-drafted"]) },
+        io: replaced.io,
+    });
+
+    expect(report).toMatchObject({ outcome: "refused", steps: { draftRestored: false } });
+    expect(report.notes.join(" ")).toContain("it was: also check the links");
+    expect(replaced.calls.some((call) => call.startsWith("draft "))).toBe(false);
 });

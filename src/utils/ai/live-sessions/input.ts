@@ -79,9 +79,11 @@ export interface SessionInput {
     force?: boolean;
     /**
      * The last check, after every guard and right before the write: a dialog answer reads the screen again here, so a
-     * dialog that changed since it was shown gets no key. A refusal (`changed`) sends nothing.
+     * dialog that changed since it was shown gets no key. It names the surface UUID the write goes to, so the check
+     * reads the same terminal. A refusal (`changed`) sends nothing. cmux has no conditional send, so the read and
+     * the write stay two calls; keep the check to one direct read, or the gap between them grows.
      */
-    expect?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+    expect?: (target: { surfaceId: string }) => Promise<{ ok: true } | { ok: false; reason: string }>;
     /**
      * Only a surface the hook journal recorded for this session. A surface the locator matched to the session by a
      * unique tab title is skipped, because another session can share that topic: a caller that must not guess
@@ -332,7 +334,7 @@ export async function sendToSession(input: SessionInput, deps: SessionInputDeps 
     }
 
     if (input.expect) {
-        const still = await input.expect();
+        const still = await input.expect({ surfaceId });
 
         if (!still.ok) {
             return refusal(input, "changed", `nothing was sent to ${ref}: ${still.reason}`);

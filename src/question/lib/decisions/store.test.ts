@@ -744,6 +744,18 @@ describe("decision store", () => {
         expect(decisionQuestion("Both are ready.\n\n## Which store should I choose?\n")).toBe(
             "## Which store should I choose?"
         );
+
+        // Options under the label are part of the question, not its answer.
+        expect(decisionQuestion("**Which store should I choose?**\n- SQLite\n- PostgreSQL")).toBe(
+            "**Which store should I choose?**"
+        );
+        expect(decisionQuestion("**Which store should I choose?**\n- a) SQLite, nothing to run.\n- b) Postgres.")).toBe(
+            "**Which store should I choose?**"
+        );
+        // An answer in inline code, a fence or a quote still answers the label.
+        for (const answer of ["`Use SQLite.`", "```\nsqlite\n```", "> Use SQLite."]) {
+            expect(decisionQuestion(`## What did we decide?\n\n${answer}`)).toBeNull();
+        }
     });
 
     test("the question nudge is off, allows a turn that logged a decision, warns, or blocks", () => {

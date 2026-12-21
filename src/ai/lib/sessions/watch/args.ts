@@ -113,11 +113,18 @@ export interface WatchRunSettings extends SessionsFilter {
     untilMs: number;
 }
 
+/** `--until` also takes whole milliseconds ("1500ms"): a reconnect passes on exactly the time that is left. */
+function untilMillis(value: string): number {
+    const millis = /^(\d+)ms$/.exec(value.trim())?.[1];
+
+    return millis === undefined ? parseDuration(value) : Number(millis);
+}
+
 /** The watch's flags as settings; throws a message the CLI prints for a value it cannot read. */
 export function watchRunSettings(flags: WatchRunFlags): WatchRunSettings {
     const batch = Number(flags.batch ?? "10");
     const tickMs = parseDuration(flags.tick ?? "2s");
-    const untilMs = flags.until !== undefined ? parseDuration(flags.until) : 0;
+    const untilMs = flags.until !== undefined ? untilMillis(flags.until) : 0;
 
     if (!Number.isInteger(batch) || batch < 1) {
         throw new Error(`--batch takes a whole number above 0, not "${flags.batch}"`);

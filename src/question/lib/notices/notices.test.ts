@@ -427,4 +427,17 @@ describe("decision messages on the Telegram channel", () => {
         expect(body).toMatch(/\n… \d+ more options in the hub\n/);
         expect(body.endsWith("Recommended: a")).toBe(true);
     });
+
+    test("the count line and the cut mark stay within the limit when the head leaves little room", () => {
+        const body = fitDecisionText(
+            { head: ["h".repeat(3950)], prompt: "p".repeat(200), options: ["x".repeat(100)], foot: [] },
+            4000
+        );
+
+        expect(body.length).toBeLessThanOrEqual(4000);
+        expect(body).toContain("… 1 more option in the hub");
+
+        const huge = fitDecisionText({ head: ["h".repeat(5000)], prompt: "p", options: ["x"], foot: [] }, 4000);
+        expect(huge.length).toBeLessThanOrEqual(4000);
+    });
 });

@@ -10,8 +10,10 @@ import { MetricsStore } from "@genesiscz/utils/metrics/store";
 import { promptCancelSymbol } from "@genesiscz/utils/prompts/cancel";
 import * as prompts from "@genesiscz/utils/prompts/p";
 import { Command } from "commander";
+import * as hubFirst from "../../hub/server/first";
 import { coldComparison } from "../lib/sessions/cold-resumes";
 import { spoolContextItems } from "../lib/sessions/session-context";
+import * as watchLib from "../lib/sessions/watch/watch";
 import { registerSessionsCommands, resumeAdvice } from "./sessions";
 
 async function run(args: string[]): Promise<{ exitCode: typeof process.exitCode; errors: string[] }> {
@@ -418,5 +420,26 @@ describe("sessions range flags", () => {
 
         const grep = await run(["sessions", "grep", "session-1", "", "--limit", "5"]);
         expect(grep.errors).toEqual(["<query> must not be empty"]);
+    });
+});
+
+describe("sessions watch against a resident server with other provider roots", () => {
+    test("leaves the retry loop at once and watches here for the time that is left", async () => {
+        const stream = spyOn(hubFirst, "hubServerStreamFirst").mockImplementation(async () => ({
+            exit: 1,
+            stderr: "",
+            reason: "other-roots",
+        }));
+        const local = spyOn(watchLib, "runWatch").mockImplementation(async () => {});
+
+        try {
+            await run(["sessions", "watch", "--until", "1s", "--provider", "claude"]);
+
+            expect(stream).toHaveBeenCalledTimes(1);
+            expect(local).toHaveBeenCalledTimes(1);
+        } finally {
+            stream.mockRestore();
+            local.mockRestore();
+        }
     });
 });

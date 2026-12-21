@@ -1188,6 +1188,41 @@ test("the inventory names the account each agent runs on now, also in a tab agen
     expect(quiet.adoptable[0].account).toBe("");
 });
 
+test("one process reader serves every tab of an inventory, so the process table is read once", async () => {
+    const tab = (sessionId: string, tty: string) => ({
+        sessionId,
+        agent: "claude" as const,
+        cwd: "/fixture",
+        surface: {
+            id: `surface-${sessionId}`,
+            ref: `surface:${sessionId}`,
+            title: "fixture",
+            workspace: "workspace:1",
+            workspaceId: "workspace-id",
+            workspaceTitle: "fixture",
+            window: "window:1",
+            tty,
+        },
+    });
+    const asked: string[] = [];
+    let readers = 0;
+    await inventory.sessionInventory({
+        live: [tab("first", "ttys001"), tab("second", "ttys002")],
+        records: [],
+        details: async () => ({ title: null, state: "unknown", lastActivityAt: null, lastMessage: null }),
+        processReader: () => {
+            readers++;
+            return (tty) => {
+                asked.push(tty);
+                return [];
+            };
+        },
+    });
+
+    expect(readers).toBe(1);
+    expect(asked.sort()).toEqual(["ttys001", "ttys002"]);
+});
+
 test("the inventory says waiting, not idle, for a session that asks a question", async () => {
     const dir = mkdtempSync(join(tmpdir(), "inventory-waiting-"));
     const sessionId = "0199dddd-0000-7000-8000-00000000000d";

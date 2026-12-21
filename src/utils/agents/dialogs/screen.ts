@@ -99,7 +99,13 @@ export function parseScreenDialog(screen: string): ScreenDialog | null {
         ruleAt--;
     }
 
-    const above = ruleAt >= 0 ? lines.slice(ruleAt + 1, Math.max(ruleAt + 1, questionAt)) : [];
+    // Without its top rule the read window cut the call off (a call taller than the window): a fingerprint of the
+    // question and options alone would match the same question about another call, so nothing is parsed.
+    if (ruleAt < 0) {
+        return null;
+    }
+
+    const above = lines.slice(ruleAt + 1, Math.max(ruleAt + 1, questionAt));
     const titleAt = above.findIndex((line) => line.trim() && !RULE.test(line));
     const title = titleAt >= 0 ? (above[titleAt]?.trim() ?? null) : null;
     const body = (titleAt >= 0 ? above.slice(titleAt + 1) : above)

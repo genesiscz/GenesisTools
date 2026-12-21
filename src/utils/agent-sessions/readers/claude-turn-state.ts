@@ -214,7 +214,8 @@ function claudeFinalMessage(records: ReadonlyArray<JsonRecord>): {
  * back at its prompt. Without this the turn reads as running, and as a stall after the limit.
  */
 function claudeInterrupted(records: ReadonlyArray<JsonRecord>): boolean {
-    const last = records.findLast((record) => typeof record.type === "string" && CLAUDE_CONVERSATION.has(record.type));
+    // `isConversation` skips a compaction summary: an idle compaction after an Esc leaves the turn interrupted.
+    const last = records.findLast(isConversation);
 
     if (last?.type !== "user") {
         return false;

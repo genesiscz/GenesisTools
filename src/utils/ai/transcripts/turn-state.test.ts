@@ -121,6 +121,27 @@ describe("claudeTurnState", () => {
         expect(snap.state).not.toBe("STALLED");
     });
 
+    it("an idle compaction after an interrupt leaves the interrupted turn ended", () => {
+        const snap = claudeTurnState(
+            input(
+                [
+                    claudeUser(0),
+                    claudeAssistant(5, [{ type: "tool_use", id: "t1", name: "Bash", input: {} }], "tool_use", "msg_a"),
+                    claudeUser(6, "[Request interrupted by user for tool use]"),
+                    { type: "system", timestamp: iso(60), subtype: "compact_boundary" },
+                    {
+                        ...claudeUser(60, "This session is being continued from a previous conversation"),
+                        isCompactSummary: true,
+                    },
+                ],
+                90
+            )
+        );
+
+        expect(snap.state).not.toBe("RUNNING");
+        expect(snap.state).not.toBe("STALLED");
+    });
+
     it("keeps an earlier message out of the last message text", () => {
         const snap = claudeTurnState(
             input(

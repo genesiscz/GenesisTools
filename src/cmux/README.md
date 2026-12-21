@@ -577,6 +577,9 @@ state, title, surface and accounts, then what a restart would cost:
   session needs a `continue` after.
 - `prompt-drafted`: the prompt holds text that was not sent. The plan prints the text. A restart takes it out
   (Ctrl+C in Claude) and types it back, not sent, after the resume.
+- `prompt-unread`: a Codex or Grok prompt in a cmux tab, which cannot be read. cmux refuses the exit command over a
+  typed draft. A prompt that should be readable and is not, and any unread prompt in a tmux pane, refuses the restart
+  (`refused (prompt-unread)`), also with `--confirm` or `--force`.
 - `turn-unfinished`: the turn is running or stalled, or its state cannot be read. A restart cuts it, and the
   session needs a `continue` after.
 - `running-items`: the agent still runs background commands. The plan lists each one with its pid, its age and

@@ -297,8 +297,11 @@ export interface JsonlRead<Row> {
 
 export interface JsonlLog<Row> {
     readonly path: string;
-    /** Every readable row, in file order. One bad line is counted and skipped and never hides the others. */
-    read(): JsonlRead<Row>;
+    /**
+     * Every readable row, in file order. One bad line is counted and skipped and never hides the others. With `keep`,
+     * a line it refuses is neither parsed nor counted; never pass such a read to `rewrite`.
+     */
+    read(keep?: (line: string) => boolean): JsonlRead<Row>;
     /** Run `fn` holding the log's lock, so a read, the change and the write are one critical section. Not reentrant. */
     locked<T>(fn: () => T): Promise<T>;
     /** Append one row. It starts on a fresh line when the last write was torn, so one bad row cannot swallow it. */
@@ -340,8 +343,8 @@ export function jsonlLog<Row>(spec: JsonlLogSpec<Row>): JsonlLog<Row> {
 
     return {
         path: spec.path,
-        read() {
-            const { rows, skipped, missing } = readJsonlRows<unknown>(spec.path);
+        read(keep) {
+            const { rows, skipped, missing } = readJsonlRows<unknown>(spec.path, keep);
             const valid = rows.filter(spec.isRow);
             return { rows: valid, torn: skipped, malformed: rows.length - valid.length, missing: missing === true };
         },

@@ -201,8 +201,27 @@ function isWatchState(value: unknown): value is WatchState {
         value.nextTag > 0 &&
         isRecord(value.sessions) &&
         Object.values(value.sessions).every(isSessionMemory) &&
-        (value.pending === undefined ||
-            (Array.isArray(value.pending) && value.pending.every((event) => isRecord(event) && isWatchEvent(event))))
+        (value.pending === undefined || Array.isArray(value.pending))
+    );
+}
+
+/** A saved event the renderers can print: its session has every field they read without a guard. */
+function isStoredEvent(value: unknown): value is WatchEvent {
+    if (!isRecord(value) || !isWatchEvent(value)) {
+        return false;
+    }
+
+    const session: unknown = value.session;
+
+    return (
+        isRecord(session) &&
+        typeof session.sessionId === "string" &&
+        typeof session.state === "string" &&
+        typeof session.lastAt === "number" &&
+        Array.isArray(session.agents) &&
+        session.agents.every(isRecord) &&
+        Array.isArray(session.decisions) &&
+        session.decisions.every(isRecord)
     );
 }
 
@@ -214,7 +233,17 @@ export function loadWatchState(path: string | undefined): { state: WatchState; f
     try {
         const parsed: unknown = SafeJSON.parse(readFileSync(path, "utf8"), { strict: true });
         if (isWatchState(parsed)) {
-            return { state: parsed, fresh: false };
+            // An event that cannot be printed would fail every restart of this id: it is dropped, the memory stays.
+            const pending = parsed.pending?.filter(isStoredEvent);
+
+            if (pending && pending.length !== parsed.pending?.length) {
+                log.warn(
+                    { path, dropped: (parsed.pending?.length ?? 0) - pending.length },
+                    "watch state: events dropped"
+                );
+            }
+
+            return { state: pending ? { ...parsed, pending } : parsed, fresh: false };
         }
 
         log.warn({ path }, "watch state has another shape; starting a new one");

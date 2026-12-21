@@ -966,6 +966,16 @@ describe("provider roots", () => {
         client.send({ id: 8, op: "subscribe", argv: ["ticks", "1"], rootsKey: otherKey });
         expect(await client.next()).toEqual({ id: 8, ok: false, code: "other-roots" });
         client.socket.end();
+
+        // The client tells this apart from a missing server, so a follower does not wait for another one.
+        const ended = await subscribeHubServer({
+            argv: ["ticks", "1"],
+            onLine: () => {},
+            signal: new AbortController().signal,
+            rootsKey: otherKey,
+            socketPath,
+        });
+        expect(ended).toEqual({ exit: 1, stderr: "", reason: "other-roots" });
     });
 
     it("a subscription a server takes but never accepts ends at its start deadline, so the caller runs it itself", async () => {

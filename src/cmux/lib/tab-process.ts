@@ -160,14 +160,16 @@ export function runningAgentSessions(processes: ProcessEntry[], uid: number): Ma
 }
 
 /** The agent's own process on a terminal now (not its launcher, not a zombie); undefined when none runs there. */
-export function agentProcessOnTty(tty: string | null, agent: AccountProviderAlias): ProcessEntry | undefined {
+export function agentProcessOnTty(
+    tty: string | null,
+    agent: AccountProviderAlias,
+    onTty: (tty: string) => ProcessEntry[] = processesOnTty
+): ProcessEntry | undefined {
     if (!tty) {
         return undefined;
     }
 
-    return processesOnTty(tty).find(
-        (entry) => entry.command !== null && !entry.zombie && isAgentProcess(entry.command, agent)
-    );
+    return onTty(tty).find((entry) => entry.command !== null && !entry.zombie && isAgentProcess(entry.command, agent));
 }
 
 /** The session id of the agent on a terminal now, read off its command line (lower-cased); null when none is told. */
@@ -188,8 +190,12 @@ export function shellReadyOnTty(tty: string | null): boolean {
  * The account the agent on a terminal runs as now, read from its own environment: the launcher sets it there, and a
  * restart onto another account changes it. Null when no agent runs there, or it names none (a keychain login).
  */
-export function liveAccountOnTty(tty: string | null, agent: AccountProviderAlias): string | null {
-    const running = agentProcessOnTty(tty, agent);
+export function liveAccountOnTty(
+    tty: string | null,
+    agent: AccountProviderAlias,
+    onTty?: (tty: string) => ProcessEntry[]
+): string | null {
+    const running = agentProcessOnTty(tty, agent, onTty);
     const environment = running ? readProcessEnvironment(running.pid) : null;
 
     return environment ? accountOfEnv(environment, agent).account : null;
