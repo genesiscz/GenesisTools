@@ -4,6 +4,7 @@ import { teamsHtmlToMarkdown } from "../html-to-markdown";
 import { isImageAttachment } from "../media";
 import type { Attachment, ExportedMessage, ThreadExport } from "../types";
 import { sizeMarkdownImages } from "./image-embed";
+import { reactionsLine } from "./reaction";
 import { describeSystemEvent, isRawTeamsId, type NameOf, namesInSystemEvent } from "./system-event";
 import { messageCountLabel } from "./thread";
 
@@ -82,7 +83,7 @@ export function renderMarkdown(thread: ThreadExport): string {
 
         if (message.reactions.length > 0) {
             lines.push("");
-            lines.push(message.reactions.map((r) => `${r.emotion} ×${r.count}`).join(" · "));
+            lines.push(reactionsLine(message.reactions));
         }
 
         for (const attachment of message.attachments) {

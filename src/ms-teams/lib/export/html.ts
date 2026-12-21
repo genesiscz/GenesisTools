@@ -3,6 +3,7 @@ import { parseAmsObjectId } from "../disk-cache";
 import { isImageAttachment, toFileUrl } from "../media";
 import type { Attachment, ThreadExport } from "../types";
 import { EXPORT_IMAGE_STYLE } from "./image-embed";
+import { reactionsLine } from "./reaction";
 import { messageCountLabel } from "./thread";
 
 export function renderHtml(thread: ThreadExport): string {
@@ -43,7 +44,7 @@ export function renderHtml(thread: ThreadExport): string {
                 .join("");
             const reactions =
                 message.reactions.length > 0
-                    ? `<p class="reactions">${message.reactions.map((r) => escapeHtml(`${r.emotion} ×${r.count}`)).join(" · ")}</p>`
+                    ? `<p class="reactions">${escapeHtml(reactionsLine(message.reactions))}</p>`
                     : "";
             const nested = message.replyToId ? " nested" : "";
             return `<article class="msg${nested}"><header>${when} · ${who}</header>${reply}${body}${attachments}${reactions}</article>`;
