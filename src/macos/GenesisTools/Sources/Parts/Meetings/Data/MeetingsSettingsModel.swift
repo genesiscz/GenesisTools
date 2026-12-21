@@ -74,6 +74,15 @@ final class MeetingsSettingsModel {
     var phrase = ""
     var dictionaryPreviewMeetings = DictionaryPreviewMeetings()
     var thresholdsReady = false
+    /// The engine's settings by level: "" for every project, else the project's name. Made when a page first asks.
+    @ObservationIgnored private var engineSettings: [String: EngineSettingsModel] = [:]
+
+    func engineSettings(project: String?) -> EngineSettingsModel {
+        if let made = engineSettings[project ?? ""] { return made }
+        let made = EngineSettingsModel(project: project, settings: self)
+        engineSettings[project ?? ""] = made
+        return made
+    }
     /// False in a snapshot: nothing is written.
     let writes: Bool
     /// The Meetings service the config reads and writes go through; nil runs them as commands (XCTest, the preview).

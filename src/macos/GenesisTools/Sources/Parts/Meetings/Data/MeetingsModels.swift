@@ -895,6 +895,15 @@ enum MeetingsFormat {
         return out.string(from: date)
     }
 
+    /// "18:32:07": when a line of a log was written, in local time.
+    static func clockTime(_ text: String?) -> String {
+        guard let date = date(text) else { return "" }
+        let out = DateFormatter()
+        out.locale = Locale(identifier: "en_GB")
+        out.dateFormat = "HH:mm:ss"
+        return out.string(from: date)
+    }
+
     /// "Today 18:32", "Yesterday 09:05", "Mon 2 Nov 14:00": when a journal entry was made, in local time.
     static func dayTime(_ text: String?, now: Date = Date(), calendar: Calendar = .current) -> String {
         guard let date = date(text) else { return "" }

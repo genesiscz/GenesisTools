@@ -48,7 +48,14 @@ struct SpeakerRow<Chips: View>: View {
 
     private func labels(fieldUnderNumbers: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: speaker.label).font(.system(size: 13, weight: .medium))
+            HStack(spacing: 6) {
+                Text(verbatim: speaker.label).font(.system(size: 13, weight: .medium))
+                if MeetingsWords.isUnchecked(origin: speaker.origin, rename: rename) {
+                    // The look of a guess everywhere in this window: the care hue with a question mark.
+                    Badge("Not checked", color: KitHue.care.ink, look: .tone, symbol: "questionmark")
+                        .instantTooltip("\(MeetingsWords.uncheckedReason(speaker.origin)) Listen to it, then save the right name here.")
+                }
+            }
             Text(verbatim: MeetingsWords.factsLine([Plural.count(speaker.turns, "turn"), MeetingsFormat.length(speaker.spokenSec).map { "\($0) spoken" },
                                                     speaker.words.map { Plural.count($0, "word") }, MeetingsWords.speakerSpan(speaker),
                                                     MeetingsWords.origin(speaker.origin)].compactMap { $0 }))

@@ -65,6 +65,11 @@ struct MeetingsRootView: View {
             .onChange(of: autoHideSidebar) { _, auto in
                 if let next = Self.columns(sidebarHides: Self.sidebarHides(width: windowWidth), auto: auto) { columns = next }
             }
+            .toolbar {
+                if model.jobs.showsToolbarItem {
+                    ToolbarItem(placement: .primaryAction) { EngineJobsToolbarItem(window: model) }
+                }
+            }
             // Last, so the dock and the sheets above take the look too.
             .meetingsLook()
     }
@@ -559,7 +564,7 @@ private struct MeetingsByDayList: View {
             ForEach(model.meetingsByDay, id: \.day) { group in
                 Section(MeetingsFormat.dayTitle(group.day)) {
                     ForEach(group.meetings) { meeting in
-                        MeetingRow(meeting: meeting).equatable()
+                        MeetingRow(meeting: meeting, engineActive: model.jobs.activeMeetings.contains(meeting.id)).equatable()
                             .tag(meeting.id)
                             .contextMenu { MeetingRowMenu(id: meeting.id, model: model) }
                     }
@@ -602,12 +607,15 @@ struct MeetingTitleText: View {
 /// One meeting in a list: a value row, so a publish elsewhere does not draw it again.
 struct MeetingRow: View, Equatable {
     let meeting: OverviewMeeting
+    /// A run of the engine works on the meeting, or waits to.
+    var engineActive = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 MeetingTitleText(meeting: meeting)
                 Spacer(minLength: 4)
+                if engineActive { EngineJobMark() }
                 Text(verbatim: [MeetingsFormat.time(meeting.start), MeetingsFormat.length(meeting.durationSec)]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
@@ -712,7 +720,8 @@ private struct NeedsYouList: View {
                             ? "\(group.title) at \(TranscriptBlocksPane.percentText(overview.applyAbove * 100)) or more" : group.title) {
                         ForEach(group.rows, id: \.id) { row in
                             if let meeting = model.meeting(row.id) {
-                                NeedsRow(meeting: meeting, reason: row.reason()).tag(row.tag)
+                                NeedsRow(meeting: meeting, reason: row.reason(),
+                                         engineActive: model.jobs.activeMeetings.contains(meeting.id)).tag(row.tag)
                             }
                         }
                     }
@@ -814,6 +823,7 @@ private struct NotInPlaceNote: View {
 private struct NeedsRow: View {
     let meeting: OverviewMeeting
     let reason: String
+    var engineActive = false
     @Environment(\.kitLook) private var look
     @Environment(\.colorScheme) private var scheme
 
@@ -824,6 +834,7 @@ private struct NeedsRow: View {
             HStack {
                 MeetingTitleText(meeting: meeting)
                 Spacer(minLength: 4)
+                if engineActive { EngineJobMark() }
                 Text(verbatim: "\(MeetingsFormat.dayTitle(meeting.day)) \(MeetingsFormat.time(meeting.start))")
                     .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
             }

@@ -918,6 +918,16 @@ enum MeetingsWords {
         }
     }
 
+    /// A name that a label of the call or the transcript polish gave, and that nobody saved: it can be the wrong person.
+    static func isUnchecked(origin: String?, rename: String?) -> Bool {
+        rename == nil && (origin == "platform" || origin == "llm")
+    }
+
+    static func uncheckedReason(_ origin: String?) -> String {
+        origin == "platform" ? "This name is the label the call showed; the engine did not check the voice."
+            : "The transcript polish picked this name; the engine did not check the voice."
+    }
+
     static func pairedBy(_ source: PairedBy) -> String {
         if source.kind == "calendar" {
             let when = MeetingsFormat.date(source.start).map { $0.formatted(date: .abbreviated, time: .omitted) }
@@ -1043,6 +1053,7 @@ extension MeetingDetailModel {
     /// Items tab's empty state. While it runs, `suggestProgress` holds the service's newest step (nil before the first
     /// one); `projectRequired` runs when the service refuses a meeting without a project.
     func suggest(projectRequired: (() -> Void)? = nil) {
+        guard !engineBlocks() else { return }
         guard let service else {
             change("suggest", ["suggest", id], done: "The rules ran on the transcript")
             return
@@ -1071,9 +1082,18 @@ extension MeetingDetailModel {
                 // Cancel: the service hears `$/cancel`, kills the voice workers and saves nothing (w_s12ed97x).
                 notices.push(StackedNotice(text: "Stopped the rules; nothing was saved"))
             } catch {
-                notices.push(.meetingsFailure(error) { [weak self] in self?.suggest(projectRequired: projectRequired) })
+                notices.push(window?.jobs.gateNotice(error, meeting: id)
+                    ?? .meetingsFailure(error) { [weak self] in self?.suggest(projectRequired: projectRequired) })
             }
         }
+    }
+
+    /// A command that writes this meeting's items, while a run of the engine writes them: true and a notice that says
+    /// why and opens the run. The service refuses such a command too (`job-running`).
+    func engineBlocks() -> Bool {
+        guard let jobs = window?.jobs, let job = jobs.blocking(id) else { return false }
+        notices.push(jobs.gateNotice(for: job))
+        return true
     }
 
     /// Stops a running suggest from its progress bar.

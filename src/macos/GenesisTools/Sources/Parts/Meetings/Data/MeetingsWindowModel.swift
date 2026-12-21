@@ -177,6 +177,8 @@ final class MeetingsWindowModel {
     /// The Moment player: every Moment of the window plays here, one at a time, with its context stack (F1b).
     var player = MomentPlayer()
     @ObservationIgnored private(set) lazy var voiceLibrary = VoiceLibraryModel(window: self)
+    /// The engine's jobs of every meeting: the strip, the toolbar's list, the library's marks and the gates read it.
+    @ObservationIgnored private(set) lazy var jobs = EngineJobsModel(window: self)
     /// The window's one notice stack (R31): every meeting's notices, so a notice of a meeting that is not open stays on
     /// screen and names it (G34).
     @ObservationIgnored let notices: NoticeStackModel
@@ -301,6 +303,7 @@ final class MeetingsWindowModel {
     func load() {
         loadOverview()
         loadSettings()
+        jobs.load()
         startLiveUpdates()
     }
 
@@ -515,7 +518,9 @@ final class MeetingsWindowModel {
     }
 
     /// Set by the face: the window is on screen and not covered, hidden or minimized. A row plays by itself only then.
-    @ObservationIgnored var windowVisible = true
+    @ObservationIgnored var windowVisible = true {
+        didSet { if windowVisible, !oldValue { jobs.windowShown() } }
+    }
 
     /// The window became key again. While the subscription is live the events already showed every change, so
     /// nothing reads; without it (no service, a lost subscription) what changed outside the window (a confirm in a
@@ -528,6 +533,7 @@ final class MeetingsWindowModel {
         guard !liveUpdates else { return }
         voiceLibrary.refresh()
         voiceLibrary.loadJobs()
+        jobs.load()
         HubMainBusy.measure("meetings.refresh", window: 1.5)
         loadOverview(quiet: true)
         detail?.refreshLoaded()
@@ -616,6 +622,7 @@ final class MeetingsWindowModel {
     /// One signal of the subscription.
     func receive(_ signal: MeetingsServiceSignal) {
         voiceLibrary.receive(signal)
+        jobs.receive(signal)
         switch signal {
         case .event(let event):
             detail?.receive(event)
@@ -669,7 +676,7 @@ final class MeetingsWindowModel {
         switch event {
         case .meetingChanged(let changed): changed.parts.contains("show")
         case .decisionApplied, .decisionReverted, .commentSent: true
-        case .peopleChanged, .commentChanged, .wordTimingsChanged, .voiceJob: false
+        case .peopleChanged, .commentChanged, .wordTimingsChanged, .voiceJob, .engineJob: false
         }
     }
 

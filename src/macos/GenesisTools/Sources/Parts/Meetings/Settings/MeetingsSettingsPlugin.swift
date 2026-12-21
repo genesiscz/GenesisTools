@@ -20,6 +20,7 @@ package final class MeetingsSettingsPlugin: FeatureSettingsPlugin {
     package func settingsReady(page: String?) -> Bool {
         guard let page, page.hasPrefix("meetings.") else { return true }
         if page == MeetingsSettingsPages.thresholdsPage { return model?.thresholdsReady ?? true }
+        if page == MeetingsSettingsPages.enginePage { return model?.engineSettings(project: nil).isSettled ?? true }
         // The Window and Speakers pages show the engine's values from the config: a snapshot waits for that read only.
         if page == MeetingsSettingsPages.windowPage || page == MeetingsSettingsPages.speakersPage {
             guard let model else { return true }
@@ -54,6 +55,7 @@ enum MeetingsSettingsPages {
     static let thresholdsPage = "meetings.thresholds"
     /// The card on the Speakers page that sets how the voice pass runs.
     static let voicePassAnchor = "voicePass"
+    static let enginePage = "meetings.engine"
     static let windowPage = "meetings.window"
     /// The card on the Window page that picks where a transcript time plays.
     static let playbackAnchor = "playback"
@@ -90,6 +92,10 @@ enum MeetingsSettingsPages {
             NativeSettingsPage(id: speakersPage, title: "Speakers", symbol: "person.wave.2", tint: .purple,
                                subtitle: "How the engine names who spoke, and what the voice pass costs this Mac.") {
                 MeetingsSpeakersPage(model: model)
+            },
+            NativeSettingsPage(id: enginePage, title: "Engine", symbol: "waveform", tint: .green,
+                               subtitle: "When the engine guesses by itself, and which language model it may ask.") {
+                MeetingsEnginePage(model: model)
             },
             NativeSettingsPage(id: thresholdsPage, title: "Thresholds", symbol: "slider.horizontal.3", tint: .blue,
                                subtitle: "Preview how global suggestion settings change a meeting before saving.") {

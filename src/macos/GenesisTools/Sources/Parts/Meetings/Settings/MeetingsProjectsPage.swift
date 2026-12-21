@@ -242,6 +242,8 @@ private struct ProjectCard: View {
             Divider()
             ExportFolderRow(model: model, project: name, folder: project?.export?.folder)
             Divider()
+            EngineProjectSettings(settings: model.engineSettings(project: name))
+            Divider()
             NativeSettingsRow("The project", detail: "Rename it everywhere it is named, or remove it; its settings go into a backup first.") {
                 HStack(spacing: 8) {
                     RenameProjectButton(model: model, name: name)
