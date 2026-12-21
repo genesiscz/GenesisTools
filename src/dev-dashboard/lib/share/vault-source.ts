@@ -7,6 +7,8 @@ import {
     buildShareAssetIndex,
     hashAsset,
     type ShareAssetIndex,
+    type VaultFiles,
+    type VaultReadLog,
     vaultAssetReader,
 } from "@app/dev-dashboard/lib/obsidian/share-assets";
 import { publicBaseUrl } from "@app/dev-dashboard/lib/public-base";
@@ -36,25 +38,42 @@ async function vaultRoot(): Promise<string> {
     return obsidianVault;
 }
 
-/** The Obsidian vault on this Mac, read live at each request. */
-export function vaultShareSource(): ShareSource {
+/**
+ * The Obsidian vault on this Mac, read live at each request. A pass over many notes hands in one walk of the vault
+ * (`vaultFiles`) and hears what each build reads (`reads`); such a build never takes an index from the cache, because
+ * a cached index asks the vault nothing.
+ */
+export function vaultShareSource(
+    pass: { vaultFiles?: () => Promise<VaultFiles>; reads?: VaultReadLog } = {}
+): ShareSource {
     return {
         findBySlug: async (slug) => {
             const note = await findPublishedBySlug(slug);
             return note?.live === false ? null : (note ?? null);
         },
         listPublished,
-        readNoteText: async (note) => redactSecretsInText(await readNote(await vaultRoot(), note.vaultPath)),
+        readNoteText: async (note) => {
+            const root = await vaultRoot();
+            pass.reads?.file(note.vaultPath);
+
+            return redactSecretsInText(await readNote(root, note.vaultPath));
+        },
         assetIndex: async ({ note, markdown }) => {
             const root = await vaultRoot();
-            const sourceHash = hashAsset(new TextEncoder().encode(`${note.vaultPath}\n${markdown}`));
-            const cached = assetIndexCache.get(note.slug);
+            const sourceHash = hashAsset(new TextEncoder().encode(`${root}\n${note.vaultPath}\n${markdown}`));
+            const cached = pass.reads ? undefined : assetIndexCache.get(note.slug);
 
             if (cached?.sourceHash === sourceHash && Date.now() - cached.builtAt < ASSET_INDEX_TTL_MS) {
                 return cached.index;
             }
 
-            const index = await buildShareAssetIndex({ vaultRoot: root, notePath: note.vaultPath, source: markdown });
+            const index = await buildShareAssetIndex({
+                vaultRoot: root,
+                notePath: note.vaultPath,
+                source: markdown,
+                vaultFiles: pass.vaultFiles,
+                reads: pass.reads,
+            });
 
             assetIndexCache.delete(note.slug);
             assetIndexCache.set(note.slug, { sourceHash, builtAt: Date.now(), index });
