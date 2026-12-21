@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { LinkGate } from "@genesiscz/utils/browser-router/link-gate";
-import { shownRefs } from "./ref-links";
+import { keptFor, shownRefs } from "./ref-links";
 
 const ON_DISK = new Set([
     "/fixture/work/src/layout.ts",
@@ -192,5 +192,36 @@ describe("shownRefs", () => {
             deps: counted,
         });
         expect(reads).toBe(1);
+    });
+});
+
+describe("keptFor", () => {
+    it("reads once for many cards, and again when the kept answer is too old", () => {
+        let at = 0;
+        let reads = 0;
+        const names = keptFor({
+            maxAgeMs: 60_000,
+            now: () => at,
+            read: () => {
+                reads++;
+                return new Set([`read${reads}`]);
+            },
+        });
+        const card = {
+            refs: [{ type: "commit", value: "read1 8ff577fc61" }],
+            context,
+            deps: { ...routed, projects: names },
+        };
+
+        for (let index = 0; index < 50; index++) {
+            shownRefs(card);
+        }
+
+        expect(reads).toBe(1);
+        at = 59_999;
+        expect(shownRefs(card)[0].link).toContain("repo=read1");
+        at = 60_000;
+        expect(shownRefs(card)[0].link).not.toContain("repo=read1");
+        expect(reads).toBe(2);
     });
 });
