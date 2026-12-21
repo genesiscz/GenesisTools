@@ -12,14 +12,14 @@ how to find a violation in code.
 Most sections are about the Swift app. The last two also cover the web dashboards (`src/*/ui`): walk them for every
 web view you change, with [web.md](web.md) for the live part.
 
-Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overlays-martin-2026-10-14) ·
-[Layout](#layout) · [Widget and panel controls](#widget-and-panel-controls-martin-2026-10-23-1440) ·
+Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overlays-2026-10-14) ·
+[Layout](#layout) · [Widget and panel controls](#widget-and-panel-controls-2026-10-23-1440) ·
 [Hit targets](#hit-targets) · [Keyboard](#keyboard) · [VoiceOver](#voiceover) · [Feedback](#feedback) ·
 [Errors and recovery](#errors-and-recovery) · [Undo and destructive actions](#undo-and-destructive-actions) ·
 [Empty and loading states](#empty-and-loading-states) · [Motion and Reduce Motion](#motion-and-reduce-motion) ·
 [Attention and notifications](#attention-and-notifications) · [Counts, words and text](#counts-words-and-text) ·
 [Settings](#settings) · [Real time and state](#real-time-and-state) ·
-[Loading, swaps and diffs](#loading-swaps-and-diffs-martin-2026-10-13-1722) ·
+[Loading, swaps and diffs](#loading-swaps-and-diffs-2026-10-13-1722) ·
 [Dragged edges](#dragged-edges-and-resizable-panels-any-window-2026-10-29) ·
 [Any surface, native or web](#any-surface-native-or-web-2026-12-15) · [Web dashboards](#web-dashboards-2026-12-15)
 
@@ -48,12 +48,13 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
 - An overlay, scrim or note layer that is not a control passes clicks through (`.allowsHitTesting(false)`), unless
   it blocks on purpose. A `DragGesture(minimumDistance: 0)` on a container swallows the taps of its buttons.
 - 🛑 A render is not a click. After any change to a clickable view, press it once in the REAL installed app
-  (`tools control click --app <app> --desc <label>`, which does not take focus) and read the app's own action log
+  (`tools control press --app <app> --desc <label>`; [live-testing.md](live-testing.md) has the presses that leave the
+  user's screen alone, `tools control click` is not one) and read the app's own action log
   (`command log show --predicate 'subsystem == "genesiskit" AND category == "markdown.input"' --last 1m`). A PNG
   proved the tab groups looked right while one press on a group chip had made the whole window deaf (2026-10-23).
 - Press each NEW kind of control at least once (a chip, a menu, a drop target), not only the old ones beside it.
 
-## Windows and overlays (Martin, 2026-10-14)
+## Windows and overlays (2026-10-14)
 - No `isMovableByWindowBackground` on a window with SwiftUI content: the hosting view counts as background
   everywhere, so a held press on any control turns into a window drag and can leave SwiftUI waiting for a mouse-up.
   Drag regions are explicit: `.titlebarZone()` or a dedicated AppKit drag view.
@@ -106,7 +107,7 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
 - Room held so that nothing jumps (a row that keeps its height after an answer) holds content, never a blank.
 - Text with controls in it (a sentence with time links) wraps word by word, with no line that holds one bracket.
 
-## Widget and panel controls (Martin, 2026-10-23 14:40)
+## Widget and panel controls (2026-10-23 14:40)
 - A text field inside a padded box: the whole box focuses the field (`.contentShape` + `.onTapGesture { focus = true }`
   on the box); a click beside or under the one-line field did nothing.
 - A button that opened something closes it on a second click when what it opened is still on screen (a rail
@@ -124,7 +125,7 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
 - A scroll view reused for several sections (or sessions) gets an identity per content (`.id(section + key)`): it
   otherwise keeps the old offset, and a short section drew its rows over the header.
 
-## Widget and panel controls, round 2 (Martin, 2026-10-23 15:35)
+## Widget and panel controls, round 2 (2026-10-23 15:35)
 - Hover on every control, shaped like the control: a circle bubble gets a ring (`WidgetBubbleChrome`), which pulses
   once on enter and settles. Opacity only, never a repeating animation.
 - A filter bar and its headline sit outside the scroll view they filter, pinned under the tabs.
@@ -132,13 +133,15 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
   view releases it. An empty filter result must not collapse the panel.
 - A header line under a title is the place for facts: agent · project · model · working / idle `LiveAgo` · ctx.
 - Rows: last active and newest question or answer, both `LiveAgo`.
+- The reply box sits where the reading happens (under the tabs), not at the foot of a tall panel.
+- An attention flash is the border; a tint over a whole card reads as covered (the `AttentionPulse` default).
 - An alert (sound, popup, auto-expand) has a setting each, a sound per kind with a play button, and flashes the
   session that caused it for `alertFlashSeconds`.
 - A hover tooltip that duplicates a hover preview is off by default ("auto"), and the preview must open reliably:
   a control the pointer reaches inside a panel starts the panel's hover itself, since the panel's own hover fires
   only on crossing its edge.
 - Two views of the same sessions (the rail bubbles and the hover list) read in one order; a bubble and its row sit
-  at the same place. A sticky order that never moves is an option, not the default (Martin, 2026-10-23 17:47).
+  at the same place. A sticky order that never moves is an option, not the default.
 - A flash reaches every place the session shows, including a list the alert itself opened: such a list is built
   after the trigger changed, so it needs the flash start time, not only the trigger.
 
@@ -211,7 +214,8 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
 - Anything the user waits on shows an error, a reason or a Cancel within about 10 s, not at a 30 s or 120 s process
   timeout.
 - A success note fades after a few seconds (the hub's `NoticePill` is the model): at least 2 s, about 1 s plus 50 ms
-  per word. An error stays until it is closed.
+  per word. An error stays until it is closed or until the same read or action succeeds. The success of something
+  else never clears it, and an error of last night never stands beside data that loaded since (03e9e0976e, 09874c28c4).
 - Notes stack, they do not replace each other: a new note joins GenesisKit `NoticeStack` beside the older ones, each
   with its own Undo and its own time (two quick answers keep two Undo buttons). Only a note about the same thing (a
   retry of one failure, a burst of one actor's decisions) takes the old note's place, by its id. Past the visible limit
@@ -237,7 +241,9 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
 ## Errors and recovery
 - A failure state must fit the same window as the success state. A long error made an 848 pt window's split view 3,193 pt tall (485d28d73a). Test a real long error at the smallest window size and check that the first rows remain visible.
 - Errors say what happened and what to do, in one sentence, with Retry where a retry can work, in a dialog when the
-  user must act. Raw output (stderr, a stack, `localizedDescription`) goes behind a Details disclosure.
+  user must act. Raw output (stderr, a stack, `localizedDescription`, "tools … did not finish within 15 s" from
+  `ToolsBridge`) goes behind a Details disclosure: a timeout says what was not read and how old the shown data is.
+  `FailureInline` with a `FailureReport` does this.
 - The tone (success, warning, error) is stored with the message by the code that knows it. Picking a colour from
   words in the text is a defect: one message without the word shows a failure in green.
 - A failure shows on the row, card or section that failed. It does not blank the pane, and a recoverable error never
@@ -247,7 +253,7 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
 - A failed send keeps what the user wrote: the typed reply, the staged answers, the filters. Clear the input only
   after the receiver confirms.
 - A failure is the app's problem, not the user's: no blame, no "you must", no "Something went wrong".
-- A missing grant goes through `PermissionCenter` (GenesisKit Permissions/); test each path with
+- A missing grant goes through `PermissionCenter` (GenesisKitBase `Permissions/`); test each path with
   `bun scripts/native/staging.ts deny <kind>`.
 
 ## Undo and destructive actions
@@ -319,7 +325,8 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
   label or a tooltip; "CI: success" or a raw session id as a title is the data talking, not the app.
 - A tooltip or caption says what happens, not which command runs. It is one or two short sentences, never repeats
   the visible label, and never holds something the user needs to finish the task.
-- Truncated text shows its full text on hover; an error is never truncated.
+- Truncated text shows its full text on hover; an error is never truncated. A short status is never cut at all: "up…"
+  and "just…" say nothing, so it gets its own room or shorter words ("3m ago").
 - In a one-line summary the part the reader came for (an answer, a result, a name) is its own text and never
   truncates; the context before it gives way first.
 - Sentences that differ only in a time or a count are one sentence with the values as live chips, each under the
@@ -357,10 +364,14 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
 
 ## Real time and state
 - New data appears without a reload; the view does not jump when it arrives.
+- 🛑 The newest wins. A read, a reply or a save that started earlier never replaces a newer answer, a newer pick or
+  typed text: compare a counter, the asked key or the stored revision before you write the state, and drop the late
+  one (12 fixes since October, such as ad2da55eee, 93e6b15586, f5770478b4). Test it: hold the first of two calls back,
+  let the second finish, then release the first.
 - Every setting has a control, writes the key its reader reads, takes effect live and survives a restart.
 - Reduce Motion and Reduce Transparency are honoured.
 
-## Loading, swaps and diffs (Martin, 2026-10-13 17:22)
+## Loading, swaps and diffs (2026-10-13 17:22)
 - A pending lookup never shows its negative answer ("not in a git repository", "no results"): show nothing or a
   quiet placeholder until the answer is known. Keep "loading" and "none" as different states in the model.
 - Switching what a pane shows (a tab, a session) keeps the old content on screen until the new one has rendered,
@@ -380,7 +391,7 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
 - A list of changes shows a file moved outside git (a folder moved by hand) as ONE rename, "old → new", in every view
   that lists changes (the sidebar, the hub review, the status bar's "Moved from"), never as a deletion plus a new file.
 - "Last update" is one newest-first list across tracked edits and untracked files. Split sections each sorted on their
-  own hid every new note under a five-hour-old edit (Martin, 2026-10-25).
+  own hid every new note under a five-hour-old edit.
 - A long list of changes or files (long enough to scroll) with more than one section lets the user fold each
   section: a chevron on the heading, the outline keys (Left on a file keys its heading, Left folds an open heading,
   Right opens a folded one, Return toggles), Expanded/Collapsed for VoiceOver, and the fold survives a restart.

@@ -3,7 +3,7 @@
 The maintainer of GenesisTools (genesiscz) reviews every surface by using it for real, usually in the middle of a
 task, often with agents working beside them. Their requests come as screenshots with a list of what got in the way.
 This file generalizes those requests into principles, so an agent can find the next gap of the same kind before they
-have to point at it. Each principle names where it came from; `SKILL.md` ("What Martin asks for") holds the older,
+have to point at it. Each principle names where it came from; `SKILL.md` ("What the owner asks for") holds the older,
 widget-specific lines. Principles 1 to 13 came from the native windows. Principles 14 to 28 came from the work web
 dashboard (`src/work/ui`, reviewed 2026-12-08 to 2026-12-15); they hold for a native view too, and
 [checklist.md](checklist.md#any-surface-native-or-web-2026-12-15) has them as short check lines.
@@ -55,7 +55,7 @@ The common action is one click or one key; editing a suggestion happens in its r
 an own answer and a comment always possible. After an answer the chosen control stays highlighted, the next item
 comes up by itself (it plays, it is selected), and every answer has Undo or "Revert and edit" right there.
 
-**A decision and what it caused are one transaction** (Martin, 2026-11-11, the "This also affects" sheet):
+**A decision and what it caused are one transaction** (the owner, 2026-11-11, the "This also affects" sheet):
 
 - Undo of a decision undoes everything it carried with it (the look-alikes it settled, the lines it rewrote, the
   dictionary entry it taught), in one step. Leaving the carried items decided after an Undo is a defect.
@@ -86,7 +86,7 @@ If the engine knows that one fix also affects other items, sections or meetings,
 happens and lets them choose: "Just this" or a selection, each part checkable on the spot (playable, viewable). A
 merge or a rename names what it touches. Silent side effects and silent no-ops are defects.
 
-Rules for that list (Martin, 2026-11-11):
+Rules for that list (the owner, 2026-11-11):
 
 - **Never list what is already being asked.** An item whose span, target or text equals the one being decided
   (a look-alike over exactly the same range) is the same question: merge it, do not ask it twice. Asking again for
@@ -117,7 +117,7 @@ for agents" or "Draft an issue" (the recorder failure notice, 2026-11-09). Raw s
 ## 12a. A state that differs looks different
 
 Suggested, confirmed, rejected and pending are different states, and each has its own color AND its own glyph, so it
-reads at a glance and also without color (Martin, 2026-11-11: a suggested speaker chip was indistinguishable from a
+reads at a glance and also without color (the owner, 2026-11-11: a suggested speaker chip was indistinguishable from a
 confirmed one). A slightly different shade of the same chip is not a different look. Pick from the shared hues
 (`KitHue`): a suggestion is tentative (a blue tint, a dashed or outlined chip, a "sparkles" or "questionmark" glyph,
 the confidence shown), a confirmed answer is solid (green, a checkmark), a rejected one is struck through. Check every
