@@ -41,6 +41,8 @@ const SCHEMA_FORMATS = ["schema", "skeleton", "typescript", "none"] as const;
 export interface FetchReviewOptions extends TargetOptions {
     llm?: boolean;
     expand?: string;
+    /** With `expand`: every note as its author wrote it. */
+    full?: boolean;
     cwd?: string;
     out?: string;
     format?: string;
@@ -194,6 +196,7 @@ export async function runFetchReview(mrIid: string, opts: FetchReviewOptions): P
             refs,
             me,
             nextSteps: config.review.nextSteps,
+            compactNotes: compact && !opts.full,
         };
 
         if (compact) {

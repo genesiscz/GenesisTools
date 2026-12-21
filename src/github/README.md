@@ -258,11 +258,12 @@ commands can name threads by ref.
 
 ```bash
 tools github review 42 --llm -u -s pr42-fix          # compact list; the session is pr42-fix
-tools github review expand t1,t3 -s pr42-fix         # full detail of two threads
+tools github review expand t1,t3 -s pr42-fix         # two threads: the finding, the code, the replies
+tools github review expand t1 -s pr42-fix --full     # the same with every folded section and the whole hunk
 tools github review respond t1 "Fixed in abc1234" --resolve -s pr42-fix
 tools github review respond-batch replies.jsonl -s pr42-fix   # many replies, each with its own text, as one review
 tools github review resolve t2,t4 -s pr42-fix
-tools github review summary -s pr42-fix              # PR-level review bodies and comments, in full
+tools github review summary -s pr42-fix              # PR-level review bodies and comments (--full: as posted)
 tools github review sessions                         # every saved session, newest first
 ```
 
@@ -272,6 +273,10 @@ tools github review sessions                         # every saved session, newe
 - `expand`, `respond`, `respond-batch`, `resolve` and `summary` need `-s <session id>`: without it they exit 1 with
   "Session ID required". Only `review <pr> --llm` makes one up when `-s` is missing: `pr<N>-<YYYYMMDD>-<HHMMSS>`
   (UTC), printed in the header. An id may hold only letters, digits, `-` and `_`. A session is kept for 7 days.
+- `expand` and `summary` print a comment as text, for any author: HTML becomes plain Markdown, and a collapsed
+  section that only repeats the finding for a machine (a prompt for an agent, an analysis log, tips, review settings)
+  becomes one line, `[folded: <title> <size> (<places it names>)]`. Every other section keeps its text, and a section
+  whose title the tool does not know is never folded. `--full` prints the comment as it was posted.
 - PR-level comments (review bodies, bot walkthroughs, conversation comments) print on the first `--llm` run for a PR
   within an hour. Later runs print a pointer to `review summary` instead. Each bot comment (a `[bot]` login,
   `coderabbitai`, `gemini-code-assist`, `github-actions`, `eve-bot…`) is collapsed to one line, whatever its length.

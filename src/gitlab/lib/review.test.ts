@@ -1194,4 +1194,19 @@ describe("top-level threads in the receive report", () => {
         expect(expanded).toContain("Remember to delete the migration skill before the merge");
         expect(expanded).not.toContain("no unresolved thread has this id");
     });
+
+    test("the --expand view leaves out what only a browser reader needs, and the report keeps it", () => {
+        const body =
+            "<!-- marker -->\n**The lock leaks.**\n<details><summary>Prompt for AI agents</summary>\n\nFix it.\n\n</details>";
+        const bot = [{ id: "note1", individual_note: true, notes: [{ author: { username: "reviewer" }, body }] }];
+        const refs = new Map([["note1", "T01"]]);
+
+        const compact = expandThreads(bot, { ...opts, refs, compactNotes: true }, ["T01"]);
+        expect(compact).toContain("The lock leaks.");
+        expect(compact).toContain("folded: Prompt for AI agents");
+        expect(compact).not.toContain("Fix it.");
+        expect(expandThreads(bot, { ...opts, refs }, ["T01"])).toContain("Fix it.");
+        expect(renderMarkdown(bot, { ...opts, refs }).md).toContain("Fix it.");
+        expect(receiveIndex(bot, { ...opts, refs }, "tools gitlab pr 42 review")).toContain("1n  **The lock leaks.**");
+    });
 });

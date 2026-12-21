@@ -8,6 +8,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatRelativeTime } from "@genesiscz/utils/format";
 import type { ParsedReviewThread, PRLevelComment, ReviewData } from "@genesiscz/utils/github/types";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { compactComment, foldedLine, placesOutside } from "@genesiscz/utils/review-text/compact";
 import chalk from "chalk";
 
 // =============================================================================
@@ -513,17 +514,12 @@ export function formatReviewLLM(data: ReviewData, sessionId: string): string {
         const ref = `t${thread.threadNumber}`;
         const status = thread.status === "resolved" ? "RESOLVED" : "UNRESOLVED";
         const sev = thread.severity.toUpperCase();
-        const fileLine =
-            thread.startLine && thread.startLine !== thread.line
-                ? `${thread.file}:${thread.startLine}-${thread.line}`
-                : thread.line
-                  ? `${thread.file}:${thread.line}`
-                  : thread.file;
         const age = formatRelativeTime(new Date(thread.createdAt), { compact: true });
         const replies = thread.replies.length > 0 ? `${thread.replies.length}r` : "";
-        const title = thread.title.length > 40 ? `${thread.title.slice(0, 37)}...` : thread.title;
 
-        const parts = [ref, status, sev, replies, fileLine, title, `@${thread.author}`, age].filter(Boolean);
+        const parts = [ref, status, sev, replies, threadPlace(thread), thread.title, `@${thread.author}`, age].filter(
+            Boolean
+        );
         output += `  ${parts.join("  ")}\n`;
     }
 
@@ -535,33 +531,71 @@ export function formatReviewLLM(data: ReviewData, sessionId: string): string {
     return output;
 }
 
+/** Where a thread sits: `file:line`, `file:start-line` for a range, or the file alone. */
+function threadPlace(thread: ParsedReviewThread): string {
+    if (!thread.line) {
+        return thread.file;
+    }
+
+    const isRange = thread.startLine && thread.startLine !== thread.line;
+    return isRange ? `${thread.file}:${thread.startLine}-${thread.line}` : `${thread.file}:${thread.line}`;
+}
+
+const HUNK_TAIL_LINES = 15;
+
 /**
- * Format a single thread in full detail (L2 view).
+ * The end of a long hunk, where GitHub anchors the comment. Only a thread whose line moved out of its hunk still has a
+ * long one: `trimDiffHunk` finds no line to centre on and keeps the whole file diff, up to 450 lines in a new file.
  */
-export function formatThreadExpanded(thread: ParsedReviewThread, sessionId: string): string {
+function hunkTail(diffHunk: string): string {
+    const [header, ...lines] = diffHunk.split("\n");
+    const left = lines.length - HUNK_TAIL_LINES;
+
+    return left > HUNK_TAIL_LINES
+        ? [header, `[${left} earlier lines of this hunk left out]`, ...lines.slice(-HUNK_TAIL_LINES)].join("\n")
+        : diffHunk;
+}
+
+/**
+ * Format a single thread in full detail (L2 view). Comment bodies are compact (`compactComment`): sections that repeat
+ * the finding for an agent or describe the run are named, not printed. `full` prints every body as its author wrote it.
+ */
+export function formatThreadExpanded(
+    thread: ParsedReviewThread,
+    sessionId: string,
+    options: { full?: boolean } = {}
+): string {
     const age = formatRelativeTime(new Date(thread.createdAt), { compact: true });
+    const place = threadPlace(thread);
+    let hasFolded = false;
+    const bodyText = (body: string): string => {
+        if (options.full) {
+            return body;
+        }
+
+        const { text, folded } = compactComment(body, { known: [place] });
+        hasFolded ||= folded.length > 0;
+        return [text, foldedLine(folded)].filter((part) => part !== "").join("\n");
+    };
 
     let output = `=== Session: ${sessionId} | Thread t${thread.threadNumber} ===\n\n`;
     output += `Thread #${thread.threadNumber}: ${thread.title}\n`;
     output += `Status: ${thread.status.toUpperCase()} | Severity: ${thread.severity.toUpperCase()}\n`;
-
-    const fileLine =
-        thread.startLine && thread.startLine !== thread.line
-            ? `${thread.file}:${thread.startLine}-${thread.line}`
-            : thread.line
-              ? `${thread.file}:${thread.line}`
-              : thread.file;
-    output += `File: ${fileLine} | Author: @${thread.author} | ${age}\n`;
+    output += `File: ${place} | Author: @${thread.author} | ${age}\n`;
     output += `Thread ID: ${thread.threadId}\n`;
     output += "\n";
 
-    output += `Issue:\n${thread.issue}\n\n`;
+    const issue = bodyText(thread.issue);
+    output += `Issue:\n${issue}\n\n`;
 
     if (thread.diffHunk) {
-        output += `Diff Context:\n${thread.diffHunk}\n\n`;
+        const hunk = options.full ? thread.diffHunk : hunkTail(thread.diffHunk);
+        hasFolded ||= hunk !== thread.diffHunk;
+        output += `Diff Context:\n${hunk}\n\n`;
     }
 
-    if (thread.suggestedCode) {
+    // The suggestion is cut out of the issue, so the compact view does not print it a second time.
+    if (thread.suggestedCode && (options.full || !issue.includes(thread.suggestedCode))) {
         output += `Suggested Change:\n\`\`\`suggestion\n${thread.suggestedCode}\n\`\`\`\n\n`;
     }
 
@@ -569,9 +603,13 @@ export function formatThreadExpanded(thread: ParsedReviewThread, sessionId: stri
         output += `Replies (${thread.replies.length}):\n`;
         for (const reply of thread.replies) {
             const replyAge = formatRelativeTime(new Date(reply.createdAt), { compact: true });
-            output += `  @${reply.author} (${replyAge}): ${reply.body}\n`;
+            output += `  @${reply.author} (${replyAge}): ${bodyText(reply.body)}\n`;
         }
         output += "\n";
+    }
+
+    if (hasFolded) {
+        output += `Full text: ${toolCommand("github review expand")} t${thread.threadNumber} -s ${sessionId} --full\n`;
     }
 
     output += `Respond: ${toolCommand("github review respond")} t${thread.threadNumber} "message" -s ${sessionId}\n`;
@@ -580,30 +618,31 @@ export function formatThreadExpanded(thread: ParsedReviewThread, sessionId: stri
     return output;
 }
 
-/**
- * Format PR-level comments (reviewer summaries) for LLM consumption.
- * These are walkthrough/overview comments from CodeRabbit, Gemini, Copilot, etc.
- */
 type CommentWithUrl = PRLevelComment & { url?: string };
 
-function isBot(author: string): boolean {
+const STATUS_PLACES_SHOWN = 6;
+
+/** GitHub says whether an app wrote the comment; a session saved before that field existed has only the login. */
+function isBot(comment: CommentWithUrl): boolean {
     return (
-        /\[bot\]$/i.test(author) ||
-        /^(?:coderabbitai|gemini-code-assist|github-actions)$/i.test(author) ||
-        /^eve-bot/i.test(author)
+        comment.isBot ?? /\[bot\]$|^eve-bot|^(?:coderabbitai|gemini-code-assist|github-actions)$/i.test(comment.author)
     );
 }
 
-export function collapseBotComment(comment: CommentWithUrl): string {
-    const visibleBody = comment.body.replace(/<!--[\s\S]*?-->/g, "");
-    const lines = visibleBody.split(/\r?\n/);
+/**
+ * A bot's PR-level comment on one line: its status, its progress, its count of findings, and the `path:line` places it
+ * names that no thread holds (`threadPlaces`), because a review body can carry findings that never became a thread.
+ */
+export function collapseBotComment(comment: CommentWithUrl, threadPlaces: readonly string[] = []): string {
+    const visibleBody = compactComment(comment.body).text;
+    const lines = visibleBody.split("\n");
     const status =
         lines.find((line) => line.trim() && !/^\s*>?\s*\[!\w+\]\s*$/.test(line))?.trim() ??
         comment.reviewState ??
         "(empty comment)";
     const progressBody = visibleBody.split(/previous runs/i, 1)[0];
-    const progressLines = progressBody.split(/\r?\n/);
-    const run = /^eve-bot/i.test(comment.author) ? progressBody.match(/\brun\s*#?\s*\d+\b/i)?.[0] : undefined;
+    const progressLines = progressBody.split("\n");
+    const run = progressBody.match(/\brun\s*#?\s*\d+\b(?=\s*(?:$|[^\s\w]))/im)?.[0];
     const checked = progressLines
         .filter((line) => /^\s*[-*]\s*\[x\]/i.test(line))
         .at(-1)
@@ -613,6 +652,8 @@ export function collapseBotComment(comment: CommentWithUrl): string {
     const sha = progressBody.match(
         /\b(?:head(?:\s+(?:commit|sha|oid))?|commit(?:\s+sha)?)[\s*]*[:|=]?[\s`*]*([a-f0-9]{7,40})\b/i
     )?.[1];
+    const places = placesOutside(threadPlaces, visibleBody);
+    const more = places.length > STATUS_PLACES_SHOWN ? `, +${places.length - STATUS_PLACES_SHOWN}` : "";
     return [
         `@${comment.author}`,
         status.slice(0, 240),
@@ -620,6 +661,7 @@ export function collapseBotComment(comment: CommentWithUrl): string {
         checked,
         findings,
         sha ? `head ${sha}` : undefined,
+        places.length > 0 ? `names ${places.slice(0, STATUS_PLACES_SHOWN).join(", ")}${more}` : undefined,
         comment.url,
     ]
         .filter(Boolean)
@@ -627,27 +669,43 @@ export function collapseBotComment(comment: CommentWithUrl): string {
         .replace(/[\r\n]+/g, " ");
 }
 
+/**
+ * Format PR-level comments (review bodies and conversation comments) for LLM consumption.
+ *
+ * A bot's comment is one line, unless `allBodies` asks for the text; bodies are compact, unless `fullComments` asks for
+ * them as written.
+ */
 export function formatPrCommentsLLM(
     prComments: CommentWithUrl[],
     sessionId: string,
-    options: { fullComments?: boolean } = {}
+    options: { fullComments?: boolean; allBodies?: boolean; threads?: readonly ParsedReviewThread[] } = {}
 ): string {
     if (prComments.length === 0) {
         return "No PR-level comments.\n";
     }
 
+    const threadPlaces = (options.threads ?? []).map(threadPlace);
+    let hasShortened = false;
     let output = `=== PR-Level Comments (${prComments.length}) | Session: ${sessionId} ===\n\n`;
 
     for (const c of prComments) {
-        if (!options.fullComments && isBot(c.author)) {
-            output += `${collapseBotComment(c)}\n`;
+        if (!options.fullComments && !options.allBodies && isBot(c)) {
+            output += `${collapseBotComment(c, threadPlaces)}\n`;
+            hasShortened = true;
             continue;
         }
 
+        const { text, folded } = options.fullComments ? { text: c.body, folded: [] } : compactComment(c.body);
+        hasShortened ||= folded.length > 0;
         const stateLabel = c.type === "review" && c.reviewState ? ` [${c.reviewState}]` : "";
         const date = c.createdAt.slice(0, 10);
         output += `--- @${c.author}${stateLabel} (${date}) ---\n`;
-        output += `${c.body}\n\n`;
+        output += `${[text, foldedLine(folded)].filter((part) => part !== "").join("\n")}\n\n`;
+    }
+
+    if (hasShortened) {
+        const summary = `${toolCommand("github review summary")} -s ${sessionId}`;
+        output += options.allBodies ? `Full text: ${summary} --full\n` : `Bodies: ${summary} (as written: --full)\n`;
     }
 
     return output;

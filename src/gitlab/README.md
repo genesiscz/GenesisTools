@@ -98,7 +98,8 @@ from the checkout (`--receive --no-anchors` skips that), and every open MR branc
 tools gitlab pr 42 review --receive --cwd ~/Projects/app        # discussions JSON (the default)
 tools gitlab pr 42 review --receive --cwd ~/Projects/app --md   # the report with code excerpts
 tools gitlab pr 42 review --receive --llm                        # one line per thread, with ids
-tools gitlab pr 42 review --receive --expand T01,T03             # those threads in full
+tools gitlab pr 42 review --receive --expand T01,T03             # those threads, notes as compact text
+tools gitlab pr 42 review --receive --expand T01 --full          # the notes exactly as posted
 ```
 
 - **Output.** stdout is the discussions JSON by default (`review.fetch.format` in the config changes the

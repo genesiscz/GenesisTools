@@ -27,6 +27,7 @@ import { testCaseBlocks } from "@app/gitlab/lib/test-cases";
 import { detectGenesisTools } from "@genesiscz/utils/cli/genesis-tools";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type BlockInput, json2md } from "@genesiscz/utils/json2md";
+import { commentExcerpt, compactCommentText } from "@genesiscz/utils/review-text/compact";
 import { shellWord } from "@genesiscz/utils/shell/quote";
 
 const pad = (n: number): string => String(n).padStart(2, "0");
@@ -517,7 +518,7 @@ export function formatPrReviewLLM(facts: PrReviewFacts, command: string): string
         lines.push("", "Threads:");
         facts.discussions.forEach((d, i) => {
             lines.push(
-                `  ${d.ref ?? `t${i + 1}`}  ${d.resolved ? "RESOLVED" : "UNRESOLVED"}  ${lineRef(d.path, d.line)}  @${d.author}  ${d.noteCount}n  ${flat(d.body, 60)}`
+                `  ${d.ref ?? `t${i + 1}`}  ${d.resolved ? "RESOLVED" : "UNRESOLVED"}  ${lineRef(d.path, d.line)}  @${d.author}  ${d.noteCount}n  ${commentExcerpt(d.body, 60)}`
             );
         });
     }
@@ -593,7 +594,7 @@ function locate(facts: PrReviewFacts, ref: string): { kind: "f" | "t" | "d" | "m
     return match ? { kind: match[1] as "f" | "t" | "d" | "m", index: Number(match[2]) - 1 } : null;
 }
 
-function expandOne(facts: PrReviewFacts, ref: string): string {
+function expandOne(facts: PrReviewFacts, ref: string, full: boolean): string {
     const located = locate(facts, ref);
     const index = located?.index ?? -1;
 
@@ -626,7 +627,7 @@ function expandOne(facts: PrReviewFacts, ref: string): string {
             return [
                 `=== ${ref} ${lineRef(d.path, d.line)} · ${d.resolved ? "RESOLVED" : "UNRESOLVED"} · @${d.author} · ${d.noteCount} notes ===`,
                 `Discussion id: ${d.id}`,
-                d.body,
+                full ? d.body : compactCommentText(d.body, { known: [lineRef(d.path, d.line)] }),
                 excerpt ? `\nDiff context:\n${excerpt}` : "",
                 "",
             ].join("\n");
@@ -667,8 +668,9 @@ function expandOne(facts: PrReviewFacts, ref: string): string {
     return `=== ${ref}: no such id (the --llm view lists every id) ===\n`;
 }
 
-export function expandRefs(facts: PrReviewFacts, refs: string[]): string {
-    return refs.map((ref) => expandOne(facts, ref)).join("\n");
+/** These refs in full; a comment is compact (`compactComment`) unless `full` asks for it as its author wrote it. */
+export function expandRefs(facts: PrReviewFacts, refs: string[], options: { full?: boolean } = {}): string {
+    return refs.map((ref) => expandOne(facts, ref, options.full ?? false)).join("\n");
 }
 
 // ─── --proposal-skeleton ───────────────────────────────────────────────────────
