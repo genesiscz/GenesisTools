@@ -1521,34 +1521,83 @@ export function isRestorableBatch(
     return batch.incomplete === true || batch.failed !== undefined || Date.parse(batch.drainAfter) > now;
 }
 
+/** The ids whose walk finished, so no later drainer walks them again. Only the holder of the walk's lock writes it. */
+function readKeptBatches(file: string): string[] {
+    try {
+        const saved: unknown = SafeJSON.parse(readFileSync(file, "utf8"), { strict: true });
+        return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
+    } catch (error) {
+        logger.debug({ file, error }, "rm: no saved list of refreshed batches");
+        return [];
+    }
+}
+
 /**
  * Refreshes the batches made in the last 15 minutes that `tools rm restore` can still bring back (`isRestorableBatch`)
  * against macOS tmp_cleaner. A move does not walk the tree it moved, since a large tree would hold the
  * deleting run: every move starts the drainer instead, and each drainer start and loop runs this in the background.
- * `done` keeps one drainer from walking a batch twice. An older batch, and a file this could not refresh (which
- * `keepFromTmpCleaner` logs), is the daily keepalive's (`refreshWaitingRmData`).
+ * One process walks at a time (a lock beside the drainer's) and saves what it finished: 18 drainers started by one
+ * burst of moves each walked the same 35,747 files. A process that finds the lock taken leaves, and the holder lists
+ * again after it lets go, so a batch that arrived during its walk is not missed. `tried` keeps one process from
+ * walking a batch twice; a batch still being moved is walked but not saved. An older batch, and a file this could not
+ * refresh (which `keepFromTmpCleaner` logs), is the daily keepalive's (`refreshWaitingRmData`).
  */
-function keepNewBatches(options: { paths: TrashPaths; now: Date; done: Set<string> }): void {
+function keepNewBatches(options: { paths: TrashPaths; now: Date; tried: Set<string> }): void {
     const now = options.now.getTime();
+    const lockDir = dirname(options.paths.lockPath);
+    const keptFile = join(lockDir, "keepalive.json");
     const result: TmpCleanerRefresh & { batches: number } = { batches: 0, files: 0, fresh: 0, emptyDirs: 0, failed: 0 };
+    const waiting = (): TrashBatch[] => {
+        const kept = new Set(readKeptBatches(keptFile));
 
-    for (const batch of listBatches(options.paths)) {
-        const young = now - Date.parse(batch.createdAt) < KEEP_NEW_BATCH_MS;
+        return listBatches(options.paths).filter(
+            (batch) =>
+                now - Date.parse(batch.createdAt) < KEEP_NEW_BATCH_MS &&
+                isRestorableBatch(batch, now) &&
+                !kept.has(batch.id) &&
+                !options.tried.has(`${batch.id}:${batch.incomplete === true}`)
+        );
+    };
 
-        if (!young || !isRestorableBatch(batch, now) || options.done.has(batch.id)) {
-            continue;
+    while (waiting().length > 0) {
+        const release = acquireDrainerLock(join(lockDir, "keepalive.lock"));
+
+        if (!release) {
+            break;
         }
 
-        options.done.add(batch.id);
-        result.batches++;
+        try {
+            const finished: string[] = [];
 
-        for (const item of batch.items) {
-            // Real time: the times must hold against the real cleaner's next run, whatever clock the caller passed.
-            const refresh = keepFromTmpCleaner(item.stored);
-            result.files += refresh.files;
-            result.fresh += refresh.fresh;
-            result.emptyDirs += refresh.emptyDirs;
-            result.failed += refresh.failed;
+            // Listed again under the lock: the last holder may just have finished these.
+            for (const batch of waiting()) {
+                options.tried.add(`${batch.id}:${batch.incomplete === true}`);
+                result.batches++;
+                let failed = 0;
+
+                for (const item of batch.items) {
+                    // Real time: the times must hold against the real cleaner's next run, whatever clock the caller passed.
+                    const refresh = keepFromTmpCleaner(item.stored);
+                    result.files += refresh.files;
+                    result.fresh += refresh.fresh;
+                    result.emptyDirs += refresh.emptyDirs;
+                    failed += refresh.failed;
+                }
+
+                result.failed += failed;
+
+                if (!batch.incomplete && failed === 0) {
+                    finished.push(batch.id);
+                }
+            }
+
+            if (finished.length > 0) {
+                const present = new Set(listBatches(options.paths).map((batch) => batch.id));
+                const ids = [...readKeptBatches(keptFile), ...finished].filter((id) => present.has(id));
+                atomicWriteFileSync(keptFile, SafeJSON.stringify(ids, { strict: true }), { mode: 0o600 });
+            }
+        } finally {
+            release();
         }
     }
 
@@ -1578,8 +1627,8 @@ export async function runDrainer(options: DrainerOptions): Promise<DrainResult> 
 
     const onFailure = options.onFailure;
     add(await drainDue({ config: options.config, paths, now: now(), onFailure }));
-    const kept = new Set<string>();
-    keepNewBatches({ paths, now: now(), done: kept });
+    const tried = new Set<string>();
+    keepNewBatches({ paths, now: now(), tried });
     const release = acquireDrainerLock(paths.lockPath);
 
     if (!release) {
@@ -1602,7 +1651,7 @@ export async function runDrainer(options: DrainerOptions): Promise<DrainResult> 
 
             add(await drainDue({ config: options.config, paths, now: now(), onFailure }));
             // The sweep above may have made a batch, and a run whose own drainer start lost the lock may have too.
-            keepNewBatches({ paths, now: now(), done: kept });
+            keepNewBatches({ paths, now: now(), tried });
             // A failed batch waits for a person's forced drain, not for this loop.
             const waiting = listBatches(paths).filter((batch) => !batch.incomplete && !batch.failed);
             const at = now().getTime();

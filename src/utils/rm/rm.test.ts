@@ -1633,6 +1633,33 @@ describe("macOS tmp_cleaner: what waits in /tmp keeps fresh times", () => {
         expect(listBatches(paths)).toEqual([]);
     });
 
+    test("a later drainer start does not walk a batch another one already refreshed", async () => {
+        const drainConfig = { ...config, trashRoot: join(base, "tmp-cleaner-once", "GenesisTools", "rm") };
+        const paths: TrashPaths = {
+            batchesDir: dir("tmp-cleaner-once", "batches"),
+            lockPath: join(base, "tmp-cleaner-once", "drainer.lock"),
+        };
+        const toTrash = (name: string) =>
+            moveToTrash([{ target: resolveTarget(oldTree(name), base), rule: "test" }], {
+                config: drainConfig,
+                caller: AGENT,
+                graceMinutes: 60,
+                paths,
+                currentTrashRoot: () => drainConfig.trashRoot,
+            })?.items[0]?.stored ?? "";
+        const first = toTrash("once-first");
+        // Another drainer holds the lock, so each call returns after its refresh.
+        writeFileSync(paths.lockPath, String(process.pid));
+        await runDrainer({ config: drainConfig, paths });
+        expectFresh(first);
+
+        age(first);
+        const second = toTrash("once-second");
+        await runDrainer({ config: drainConfig, paths });
+        expectOld(first);
+        expectFresh(second);
+    });
+
     test("the daily keepalive refreshes a pending aside, a batch in its grace and a failed one, never a decided request", () => {
         const requestsDir = dir("keepalive", "requests");
         const paths: TrashPaths = {
