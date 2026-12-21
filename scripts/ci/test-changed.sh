@@ -106,7 +106,7 @@ file_readers() {
     grep -q '^\[test\] suite complete' "$log" || exit 1
 }
 if grep -Eq '^\.githooks/pre-push$|^\.claude/skills/babysit/scripts/(integrate|scripts.test)\.ts$' <<< "$changed"; then
-    file_readers --test-name-pattern 'integrate.s gates|integration gates read the captured commit|integration uses the same dashboard lint' \
+    file_readers --test-name-pattern 'integrate.s gates|integration uses the same dashboard lint|one round as one transaction' \
         ./.claude/skills/babysit/scripts/scripts.test.ts
 fi
 if (( ${#extra[@]} )); then
