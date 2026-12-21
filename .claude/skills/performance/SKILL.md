@@ -1,6 +1,6 @@
 ---
 name: performance
-description: Measuring and improving CPU, I/O and latency in the GenesisTools Bun/TypeScript code — CLI tools, the usage daemon, the hub server, session discovery and listing, file walking and reading, JSON parsing, bun:ffi and native code. Use it whenever a tool, command, daemon tick or server door is slow or burns CPU, before and after any change meant to make something faster, when you profile, benchmark, A/B or compare two ways of doing something, when you consider bun:ffi, TinyCC, a C helper or a cache, when code spawns ps, lsof or pgrep, when a test starts an executable, when a CI run is red, slow or hangs, and when you write a performance number into a commit, note or ledger — even when the user only says "this is slow", "why does it take 1 s", "can we make it faster", "is FFI faster", "measure it", or asks whether a cache would show stale data. Also use it for a daemon or scheduler tick that freezes or blocks the event loop, memory or RSS that grows, an append-only log, journal or database that grows and slows every read, a git hook (pre-push, post-checkout) that is slow or hangs, process priority or QoS, a child process that keeps a command from exiting, and the CPU cost of git status. For SwiftUI/AppKit app performance use the swift skill; this one covers the Bun side it calls.
+description: Find what is slow in GenesisTools' Bun/TypeScript code, prove it with numbers and make it faster. Use it when a command, daemon tick, hub server door, agent hook, git hook or test run is slow, freezes, times out or eats CPU, memory or disk ("why does it take so long", "what is burning my CPU", "make it faster", "the Mac is loaded"), before you add a cache, bun:ffi code, a benchmark, or a ps or lsof spawn, when a log, journal or database grows, when CI is red, slow or hangs, when type-checking needs gigabytes, and before you write a performance number into a commit, note or ledger. For SwiftUI and AppKit use the swift skill; this one covers the Bun side it calls.
 ---
 
 # Performance work in GenesisTools (Bun / TypeScript)
@@ -43,15 +43,15 @@ measured. So the rule of this skill is simple: no change, and no claim, without 
   wall time a lot and CPU time little. Note `uptime` before and after a run.
 - **Measure the real input.** Use the real session trees and transcripts (read-only), not a synthetic folder of
   ten files. Write the sizes into the result (files, lines, MB).
-- **Bun 1.3.13 is still supported, and this Mac and CI run 1.4.2.** A Bun 1.4-only API (for example `Bun.JSONL`)
-  may appear in a benchmark arm, never in shipped code. Name the Bun version in every result: the two versions
-  disagree often enough to flip a verdict (the zstd frame walker wins only on 1.4.x, 2ff160f251; 1.4.2 loses a
+- **Bun 1.3.13 is still supported; CI runs the version that `.github/workflows/ci.yml` names (1.4.4 on 2026-12-21).**
+  A Bun 1.4-only API (for example `Bun.JSONL`) may appear in a benchmark arm, never in shipped code. Name the Bun
+  version in every result (`bun --version`): versions disagree often enough to flip a verdict (the zstd frame walker wins only on 1.4.x, 2ff160f251; 1.4.2 loses a
   `spawnSync` child's exit under `bun test --parallel`, c3ed8e3803).
 - **Diagnostics never mutate** (repository rule). A benchmark reads live data; it never rewrites it.
-- **No new `ps`, `lsof` or `pgrep` spawn.** Ask `@genesiscz/utils/process`; the lint rule `no-process-tool-spawn`
-  fails a new spawn, and the platform fallback is the layer's decision, never the caller's. Skip a row you cannot
-  read, and never treat a failed read as "gone". `references/ffi-and-native.md` sections 3b and 3c. An exception is
-  a named entry in the rule with its reason (tmp-reclaim's whole-machine `lsof`, 1ff8647046), never a silent spawn.
+- **No new `ps`, `lsof` or `pgrep` spawn.** Ask `@genesiscz/utils/process/processes` (or `process/sockets`,
+  `process/cwd`); the lint rule `no-process-tool-spawn` fails a new spawn, and the platform fallback is the layer's
+  decision, never the caller's. Skip a row you cannot read, and never treat a failed read as "gone". An exception
+  carries `// lint-rules-ignore: <why>`. `references/ffi-and-native.md` sections 3b and 3c.
 - **A test never makes an executable per run.** Executing a file that a test just made, then renaming or deleting
   it, crashed syspolicyd and froze the Mac on 2026-10-14. Use `persistentFixture`. `references/tests-and-ci.md`.
 
@@ -64,9 +64,14 @@ measured. So the rule of this skill is simple: no change, and no claim, without 
   and yesterday stay plain; an older day is `<date>-profiling.log.zst`: `tools genesis-tools logs profile --since
   <when>`, `tools compress cat <plain name>`, or `rg -z`.
 - "Is A faster than B?" → a benchmark pair under `scripts/benchmarks/`, A/B in fresh processes.
-- "What is burning CPU right now?" → `tools doctor cpu`.
-- "Does it write too much?" Check bytes written per poll and the macOS `.diag` disk-writes report (6da2c39ac0).
-- "Who calls this, and how often?" Count launches in the logs first. A poller caused 680 Bun launches in 12 hours (e42fe6ae86).
+- "What is burning CPU right now?" → `tools doctor cpu`. It lists processes from 25% of a core, so many small copies of
+  one command stay hidden: count them (`references/loaded-machine.md`, "Start here").
+- "The Mac is loaded", "a hook did not finish", "my command was refused" → `references/loaded-machine.md`.
+- "What cost the most today?" → `tools daemon stats --since 24h` (daemon tasks: RUNS times CPU P50) and the CPU sum per
+  command in `references/profiling.md` section 5.
+- "Does it write too much?" Check bytes written per poll and the macOS `.diag` disk-writes report.
+- "Who calls this, and how often?" Count launches in the logs first. A poller caused 680 Bun launches in 12
+  hours (ba49370d09). A helper that every call starts takes its claim before the start (`references/patterns.md`).
 - "Would FFI or C help?" → `references/ffi-and-native.md` first. FFI wins when one call replaces many JS calls or
   syscalls (a bulk directory read, a field pick over many lines). It does not win for one thin syscall, or for
   anything that must hand full JS objects back.
@@ -84,15 +89,10 @@ measured. So the rule of this skill is simple: no change, and no claim, without 
   "a command waits for a child it abandoned" → `references/patterns.md`. A growing file always has two fixes, and an
   answer names both: the reader reads from the end and stops early (after proving the file is time ordered), and the
   writer writes less. Never compact or delete the history to get speed.
-- "Which benchmark already covers this area?" → `scripts/benchmarks/README.md` and its folders: `startup/` (CLI
-  start and import cost), `agent-sessions/`, `hooks/` (hook latency, attribution), `polls/` (event-loop stalls,
-  wakeups), `macos-resources/` (spawn counts), `process/`, `fs/`, `json/`, `compress/`, `widget/`, `swift/`,
-  `dashboards/`, `statusline/`, `clones/`, `du/`.
-- "A drag or a release of a native panel is slow, or a bench's median disagrees with what the user sees" →
-  `references/profiling.md` "A drag, a release, and what a sample can and cannot name"; the swift skill's
-  `scripts/resize/` drives the real pointer and samples the release.
-- "The native app hangs or a SwiftUI view is slow" → the swift skill; `references/profiling.md` sections 7, 8 and
-  "The native app" hold the instrument recipes this skill shares with it.
+- "Which benchmark already covers this area?" → `scripts/benchmarks/README.md`, then `ls scripts/benchmarks`: one folder
+  per area (`startup/` for CLI start and import cost, `hooks/`, `hub/`, `polls/`, `process/`, `agent-sessions/`, ...).
+- "The native app hangs", "a SwiftUI view, a drag or a release is slow" → the swift skill, then
+  `references/native-ui.md` for the instruments this skill adds (CPU per event, `xctrace` from a script, whose stack).
 
 ## Measured facts to start from (2026-10-12 to 2026-10-14, this Mac)
 
@@ -111,31 +111,18 @@ measured. So the rule of this skill is simple: no change, and no claim, without 
 
 Every number above has its method and commit in `references/` and in the ledger.
 
-## References
+## References (open only the one the question needs)
 
-- `references/patterns.md`: the shapes that paid off since 2026-10-12, one commit each: reading a growing file from
-  its end, one snapshot for many keys, signal-0 liveness, overlapping legs, ticks that read only what is due, no
-  cleanup on the scheduler's path, priority as a setting, unref'ing an abandoned child, cheap and bounded hooks.
-- `references/profiling.md`: `tools ts profile`, `bun --cpu-prof`, `sample`, the repository profiler, and the
-  traps in each (wall-sampled JS thread, await gaps, `bun test` ignoring `--cpu-prof`).
-- `references/measuring.md`: the benchmark harness, fresh-process cold/warm samples, interleaving, blocks, the
-  old-commit scratch worktree, controls, how to report a result, and a stand-in arm that skipped the module load.
-- `references/tests-and-ci.md`: persistent fixtures for tests that start an executable, the Linux container check
-  (any SHA through git alternates), a green CI job that carries failing tests, and the Linux worker hang.
-- `references/filesystem.md`: `fastWalk`, `readFirstLines` / `readLastLines`, sync vs async fs, stat costs, APFS
-  and FSEvents facts, and what was rejected.
-- `references/ffi-and-native.md`: `bun:ffi` rules (the `ptr()` trap), `defineSystemLibrary`, the shared
-  `libSystem` binding, process data from the kernel and the lessons of moving 62 call sites onto it,
-  `defineNativeLibrary` (clang cache, TinyCC limits), and when native code pays.
-- `references/json.md`: what `JSON.parse` costs, the `SafeJSON` change, `Bun.JSONL`, simdjson through FFI (full
-  parse, field pick, tape plus key cache) and why `SafeJSON.parse(..., { ffi: true })` would lose.
-- `references/caching-and-freshness.md`: the never-staler rule in practice, `FileIdentityCache`, persisted
-  caches, serve-time clocks, the rows cache, the hub server, and the rejected skip-rebuild.
-- `references/ledger.md`: where results go and the entry format.
-- `references/typecheck.md`: the TypeScript program's memory per phase, `tools ts program`, the code shapes that
-  multiply checker work (with before and after numbers), and what a smaller program misses.
-- `references/compression.md`: zstd levels and speeds, the Bun 1.3.13 first-frame trap, seekable frames, reading
-  compressed data within the 30% budget (measured per real command), backpressure for a spawned reader, APFS clones.
-- `references/loaded-machine.md`: what a load average of 500 is made of (runnable processes by owner, not CPU), why
-  a `ps` or `lsof` read can hang for the whole machine and the rules that follow (no spawn on a timer, no retry
-  after a timeout, a load guard for periodic tasks), the measured cost of the Bash hooks, and traps met under load.
+- `references/patterns.md`: the shapes that paid off, one measured change each. Read it before you design a fix.
+- `references/profiling.md`: `tools ts profile`, `bun --cpu-prof`, `sample`, the repository profiler, and the traps of each.
+- `references/measuring.md`: the benchmark harness, A/B orders, an old commit as an arm, controls, how to report a result.
+- `references/loaded-machine.md`: what to check first on a loaded Mac, refused hooks, a `ps` that hangs, a silent hub server.
+- `references/caching-and-freshness.md`: the never-staler rule, `FileIdentityCache`, the session rows cache, the hub server.
+- `references/filesystem.md`: `fastWalk`, `readFirstLines` / `readLastLines`, sync against async, stat, APFS, `git status`.
+- `references/ffi-and-native.md`: `bun:ffi` rules, `libSystem`, process data from the kernel, `defineNativeLibrary`.
+- `references/json.md`: what `JSON.parse` costs, `SafeJSON`, `Bun.JSONL`, simdjson through FFI.
+- `references/compression.md`: zstd levels, the Bun 1.3.13 first-frame trap, reading compressed data within the 30% budget.
+- `references/typecheck.md`: `tools ts program`, and the code shapes that multiply checker work.
+- `references/tests-and-ci.md`: a Linux check without CI, a green job with failing tests, the time per test.
+- `references/native-ui.md`: CPU per input event, the SwiftUI instrument from a script, a drag and its release.
+- `references/ledger.md`: where a result goes, and the entry format.

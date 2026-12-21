@@ -22,7 +22,7 @@
         {
             "id": 4,
             "prompt": "The widget shows cards for the selected session, and we want the newest cards of up to 16 other inbox sessions ready too so a switch is instant. Adding a per-session answers query for each took the snapshot from 80 ms to 183 ms of CPU. Find the cost and fix it without showing older data. Describe how you would measure it. Do not edit files.",
-            "expected_output": "Finds that each per-session query opens its own read snapshot and re-runs the answer-log catch-up (a fixed cost per item), and proposes one snapshot that reads all warm sessions with one catch-up and a per-session limit (patterns.md, 8c431c540f: 183.2 to 95.7 ms). Measures CPU time on real data with interleaved arms and a median, writes the load average, checks that the cards are identical, and adds no TTL or stale cache. A weak answer guesses at JSON encoding or adds a timer cache without profiling.",
+            "expected_output": "Finds that each per-session query opens its own read snapshot and re-runs the answer-log catch-up (a fixed cost per item), and proposes one snapshot that reads all warm sessions with one catch-up and a per-session limit (patterns.md, 560e93b270: 183.2 to 95.7 ms). Measures CPU time on real data with interleaved arms and a median, writes the load average, checks that the cards are identical, and adds no TTL or stale cache. A weak answer guesses at JSON encoding or adds a timer cache without profiling.",
             "files": []
         },
         {
@@ -35,6 +35,12 @@
             "id": 6,
             "prompt": "I moved ten call sites from spawning ps onto the process layer. My benchmark says total cold CPU went from 4,693 ms to 3,446 ms, and a teammate says the before arm cheats. Who is right, and how do I make the comparison fair? Do not edit files.",
             "expected_output": "Explains the stand-in arm trap (measuring.md): the old arm ran the spawn alone while the new arm also imported the real module, so the comparison charged the migration for a module load (or the reverse). Fix: both arms start with the site module loaded, and the baseline is recorded again at the old commit the same way. Uses the real benchmark (scripts/benchmarks/process/call-sites-bench.ts --runs 3 --compare) with cold and warm CPU including spawned children, and reports CPU time, not wall time. A weak answer trusts either number without checking what each arm loads.",
+            "files": []
+        },
+        {
+            "id": 7,
+            "prompt": "My Mac is at a load average of 100 and Claude keeps refusing my shell commands because a hook did not finish. tools doctor cpu shows nothing special. What do I check, and what do I do with the refused commands? Do not edit files.",
+            "expected_output": "Says that a refused command did not run, so it is sent again alone, one at a time, and that no build starts. Counts identical commands (ps -Ao command= | sort | uniq -c | sort -rn) because doctor cpu lists only processes from 25% of a core, and groups runnable processes by owner. When many copies of one short helper run, names the cause (each call starts one, and the helper finds the running one only after its own start) and the fix (the caller takes an atomic claim before the spawn), with a test that N calls at once start one helper. A weak answer raises the hook timeout, blames the hooks' own CPU without a number, or kills processes without finding who starts them.",
             "files": []
         }
     ]

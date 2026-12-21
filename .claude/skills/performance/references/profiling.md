@@ -1,9 +1,9 @@
 # Profiling Bun code
 
-Contents: 1. `tools ts profile` · 2. reading the report · 3. traps · 4. other threads · 5. the repository profiler ·
-6. raw `bun --cpu-prof`.
+Contents: 1. `tools ts profile` · 2. reading the report · 3. traps · 4. other threads · 5. the repository profiler and
+what a day cost · 6. raw `bun --cpu-prof`. The native app: `native-ui.md`.
 
-## 1. `tools ts profile` — start here
+## 1. `tools ts profile`: start here
 
 A pprof-style CPU profile of any entry point, with no timers added to the code
 (`src/ts/commands/profile.ts`, `src/ts/lib/profile/`).
@@ -77,13 +77,6 @@ busy. Bun's own frames have no symbols (they show as `???` in the Bun binary); `
 those per library. On 2026-10-12 this showed 44% of a fresh session list's busy samples in `__openat_nocancel` on
 "Bun Pool" threads: async file opens, invisible to the JS profile.
 
-The same tool reads a native app's stall. A stack that sits in someone else's request is a cost the app pays for a
-caller it does not control: on 2026-10-15 the Genesis Markdown viewer, with 100 tabs open (about 880 accessibility
-elements), held its main thread 785 ms inside `NSHostingView.accessibilityHitTest`, answering an outside
-accessibility client's `CopyElementAtPosition` (HangWatch stack, `~/.genesis/logs/hangs/stack-md-2026-10-15-000841.txt`).
-Every window manager, screen reader and `tools control see` pays that per query, so the number of views on screen is a
-performance budget, not only a layout one. Count a window's elements before blaming a click handler.
-
 ## 5. The repository profiler (production phases)
 
 `import { profiler } from "@genesiscz/utils/profile"`, one `const prof = profiler.scope("<scope>")` per module,
@@ -99,6 +92,20 @@ real production distributions. For a day before yesterday, read both files with 
 (or `rg -z`), since both are `.zst` by then. On 2026-10-12: via the hub server median 26 ms (369 ticks), built locally median
 1,940 ms (240 ticks), start plus setup median 542 ms per tick.
 
+**What did a day cost?** `tools genesis-tools logs profile` ranks single timers by wall time over whole days, so resident
+servers fill the top; it sums nothing. Sum the CPU per command yourself. A run writes its line when it ends, so a
+server that still runs is missing:
+
+```bash
+rg -N '^\[profile:cli\]' ~/.genesis-tools/logs/$(date +%F)-profiling.log | awk '{k="";for(i=2;i<=NF&&$i!~/^exit=/;i++)k=k" "$i
+  match($0,/cpu=[0-9]+/);n[k]++;s[k]+=substr($0,RSTART+4,RLENGTH-4)}END{for(k in n)printf "%9.1f s %6d x%s\n",s[k]/1000,n[k],k}' \
+  | sort -rn | head -25
+# the messages that fill the day log (35 s for 3 GB)
+rg -N -o '"msg":"[^"]{0,60}' ~/.genesis-tools/logs/$(date +%F).log | awk '{n[$0]++}END{for(m in n)print n[m],m}' | sort -rn | head -12
+```
+
+A day log can be 3 GB, and `Bun.file(log).text()` then throws `ERR_STRING_TOO_LONG`: use `rg`, or read it line by line.
+
 ## 6. Raw `bun --cpu-prof`
 
 ```bash
@@ -108,71 +115,3 @@ bun --cpu-prof-md ...   # Bun's own markdown summary (await gaps billed as work,
 
 The file is Chrome's `.cpuprofile` JSON: `nodes` (with `callFrame` and `children`), `samples` (leaf node ids),
 `timeDeltas` (µs since the previous sample). Weight samples by the gap to the NEXT sample, and clip long gaps.
-Research notes: `<notes vault>/Dev/Bun/2026-10-12-BunCpuProfiling/`.
-
-## 7. Native UI cost (2026-10-15, markdown viewer)
-
-- Measure CPU per input event (`ps -o cputime` before and after N scripted events), not frame rate: it shows the cost
-  even when frames are not dropped.
-- Interleave the before and after builds, two rounds each, on a visible window; a hidden window is not drawn.
-- `sample <pid> 5` during the scripted events, then count the main thread's `NSHostingView.layout` calls by stack
-  depth: a layout at the window root every frame means something asks the whole window to lay out.
-- Find who asks with a conditional breakpoint on `-[NSView setNeedsLayout:]` for that view's address, in a scratch
-  app only (lldb on a user's app froze the Mac once).
-- Price parts with an environment switch, not with rebuilds: one binary reads `EXP_*` flags that turn single
-  modifiers off, so every variant runs interleaved from the same build (2026-10-15: four row modifiers priced in
-  12 runs, one build). Remove the switch before committing.
-
-## 8. The SwiftUI instrument from a script (2026-10-15)
-
-- Record with Instruments launching the app, so it has full access:
-  `xcrun xctrace record --template SwiftUI --time-limit 40s --output out.trace --env KEY=VALUE --launch -- <binary>`.
-  Drive the input (for example `tools control scroll`) while it records. `--attach <pid>` also works.
-- After "ending recording", xctrace keeps writing the trace for a minute or more: a 52 KB bundle that grows to 180 MB.
-  Wait until no `xctrace record` process is left, or the export fails with "Document Missing Template Error".
-- `xcrun xctrace export --input out.trace --toc` lists the tables (`swiftui-updates`, `swiftui-causes`,
-  `hitches`, `time-profile`, ...). Export one with
-  `--xpath '/trace-toc/run[@number="1"]/data/table[@schema="swiftui-updates"]'`. It can be 400 MB of XML: stream it
-  (`xml.etree.ElementTree.iterparse`), and resolve `ref="N"` attributes to the element that carried `id="N"` earlier.
-- Each update row has start, duration, view name, description, view hierarchy and root causes. Group by view and by
-  root cause inside the time window of the input.
-- What it showed on the markdown viewer's file tree:
-  - Every view-body run belonged to a row that came into view; nothing outside the tree re-rendered during the scroll.
-  - About a fifth of the SwiftUI update time was position bookkeeping: every hosted cell moves in the window on every
-    frame, so its root transform, its hover regions (`.onHover`, a hover button style) and its focus region (a
-    `Button`) recomputed per cell per frame. Fewer hover and focus regions per row means less of it.
-  - "External: Time" as a root cause on a scrolling list is the frame clock, not a stray animation: turning
-    animations off on cell reuse changed neither the count nor the CPU.
-
-## The native app: hangs and spins (2026-10-23 21:14)
-
-The TypeScript tools above do not see GenesisTools.app's main thread. For the app, run `tools hub dev monitor`
-under the Monitor tool for the whole session (pass `--min-profile-ms 4000`, or every slow background CLI timer
-floods it), and read the stack file each `hang` or `spin` line names. A face reports only when its entry point
-calls `HangWatch.start()`; on 2026-10-23 the widget, markdown and settings faces did not, so two widget spins and
-the Clicky key-tap stalls went unseen. The swift skill's gotchas.md ("Hangs that reached the user on 2026-10-23")
-has the details.
-
-### A drag, a release, and what a sample can and cannot name (2026-10-29 19:41)
-
-A resize has two costs, measured apart: the step (the hub logs `hub.resize <panel> a->b pt: N steps, step gap p50
-p95 max` from its own drag timer) and the release (`…release main busy N ms`, the main thread's busy time over the
-600 ms after the mouse-up). HubBench gives the step off screen with an accessibility client attached; the real
-pointer gives both, driven by the swift skill's `scripts/resize/hub-drags.ts` inside a "Stop touching" window, and
-only a drag the app logged counts.
-
-- **A metric that can skip work lies in its median.** Laying a panel out in 12 pt buckets took p50 from 53 to 10 ms
-  and left p90 at 45: the cheap steps were the ones that did nothing, and the user saw the far edge jump. Report
-  p50, p90 and max together, and for anything visual add frames of the thing (`drag-frames.ts`).
-- **Know the instrument's own cost.** HubBench's accessibility client polls the focused element every 0.5 s and each
-  poll costs the app about 28 ms, inside some steps and not others; three builds were blamed for a p50 of 33 that
-  was the poll. A/B the instrument on a build that changed nothing before blaming the change.
-- **Wall time under load is not a result.** Main-thread busy and step gaps are wall time; a release read 324 ms at a
-  load average of 36 and 302 at 6, and a 2.4 s drag took 6 s. Every result names `uptime`; rerun under 12.
-- **`sample` names machinery, not views, in SwiftUI.** View bodies are `<deduplicated_symbol>`; group the main
-  thread by family instead (`sample-who.ts`): `GraphHost.flushTransactions` is body updates, `ViewGraph.updateOutputs`
-  is layout, `AccessibilityNode.updateFocusResponder` → `MultiViewResponder.visit` is the responder walk an
-  accessibility client causes (100 to 300 ms each in a window with dense rows), `LazySubviewPlacements` is a lazy
-  stack re-placing rows. Our own frames under them (`SideSplit.placeSubviews`, `PRMetaLineLayout`) say which layout.
-- **Time the sample to the event.** A sample started 2.3 s into a 2.4 s drag catches the release when the machine is
-  quiet and an idle main thread when it is not; check the main thread's sample count before reading the tree.
