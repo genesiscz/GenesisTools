@@ -7,8 +7,14 @@ import { Executor } from "@genesiscz/utils/cli/executor";
 import { env } from "@genesiscz/utils/env";
 import { waitForPath } from "@genesiscz/utils/fs/watcher";
 import { optIn } from "@genesiscz/utils/test/skip";
-import { Curve, RATE, stereo } from "./dsp";
+import { analyzeTrack } from "./analyze";
+import { recordBreak } from "./breakbeat";
+import { applyChain, applyTrim, peakOf } from "./devices";
+import { DRUM_NAMES, playDrum } from "./drums";
+import { Curve, RATE, type Stereo, stereo } from "./dsp";
 import { applyEffects, duck } from "./effects";
+import { excerpt } from "./excerpt";
+import { loudness } from "./loudness";
 import { parseLoudness, probeMedia } from "./measure";
 import { encodeMidi } from "./midi";
 import { mixMusic, musicFilterGraph, placeMusic } from "./mix";
@@ -16,12 +22,16 @@ import { publishAudio, runAudio, withMusicSignal } from "./process";
 import { fluidSynthArgs, renderScore, searchBoost } from "./render";
 import { setsToInstall } from "./samples";
 import { builtinScore, TRACK_KEYS } from "./scores";
+import { sing } from "./singer";
 import { PINNED_SOUNDFONT } from "./soundfont";
 import { guardLows, limit, room } from "./space";
-import { needsStems, playSample, resolvePatch } from "./stems";
+import { bandLevels } from "./spectrum";
+import { mixScore, needsStems, playSample, resolvePatch, writeFloatWav } from "./stems";
 import { renderSynth } from "./synth";
 import { TAPS, tapAudio, tapAudition } from "./taps";
-import { migratePart, type Score, scoreSchema } from "./types";
+import { euclid, Key, leadVoices } from "./theory";
+import { type Device, type DrumSource, migratePart, type Score, scoreSchema, sourceSchema } from "./types";
+import { TABLE_NAMES, Wavetable, wavetable } from "./wavetable";
 
 const minimal: Score = {
     key: "fixture",
@@ -251,9 +261,9 @@ describe("sources, synth and stems", () => {
         expect(setsToInstall("amen")).toEqual(["amen"]);
         expect(() => setsToInstall("no-such-set")).toThrow("Unknown sample set");
 
-        const amen = builtinScore("Orbit").parts.find((part) => part.name === "amen");
-        expect(amen?.source).toMatchObject({ kind: "sample", mode: "slices", slices: 64 });
-        const slices = new Set(amen?.notes.map((note) => note.midi - 36));
+        const chopped = builtinScore("Orbit").parts.find((part) => part.name === "break");
+        expect(chopped?.source).toMatchObject({ kind: "break", groove: "rush" });
+        const slices = new Set(chopped?.notes.map((note) => note.midi - 36));
         expect(Math.min(...slices)).toBe(0);
         expect(Math.max(...slices)).toBe(63);
 
@@ -691,5 +701,263 @@ describe("cancellation inside the effect chain and the room", () => {
         await expect(withMusicSignal({ signal, run: () => room(buffer, { size: 0.5, damp: 0.5 }) })).rejects.toBe(
             reason
         );
+    });
+});
+
+function tone(hertz: number, seconds: number, level: number): Stereo {
+    const buffer = stereo(Math.round(seconds * RATE));
+
+    for (let n = 0; n < buffer.left.length; n++) {
+        buffer.left[n] = level * Math.sin((2 * Math.PI * hertz * n) / RATE);
+        buffer.right[n] = buffer.left[n];
+    }
+
+    return buffer;
+}
+
+const energy = (channel: Float32Array, from = 0, to = channel.length) =>
+    channel.subarray(from, to).reduce((sum, value) => sum + value * value, 0);
+const drumSource = (voice: string, options: Partial<DrumSource> = {}): DrumSource => {
+    const source = sourceSchema.parse({ kind: "drum", voice, ...options });
+
+    if (source.kind !== "drum") {
+        throw new Error("not a drum source");
+    }
+
+    return source;
+};
+
+describe("sounds that a program makes", () => {
+    test("every drum sounds, stops, and repeats for the same seed", () => {
+        for (const voice of DRUM_NAMES) {
+            const play = () =>
+                playDrum({
+                    source: drumSource(voice),
+                    notes: [{ at: 0, duration: 0.2, midi: 60, velocity: 110 }],
+                    samples: RATE * 8,
+                    seed: 3,
+                });
+            const hit = play();
+            expect(energy(hit.left)).toBeGreaterThan(0.001);
+            expect(energy(hit.left, RATE * 7)).toBeLessThan(1e-6);
+
+            if (voice.startsWith("snare")) {
+                expect(Buffer.from(play().left.buffer).equals(Buffer.from(hit.left.buffer))).toBe(true);
+            }
+        }
+
+        const notes = [{ at: 0, duration: 0.2, midi: 60, velocity: 110 }];
+        expect(() => playDrum({ source: drumSource("snare.nope"), notes, samples: 10, seed: 1 })).toThrow(
+            "Unknown drum snare.nope; choose kick.punch"
+        );
+    });
+
+    test("two hits are two takes, and a soft hit is darker and not only quieter", () => {
+        const play = (velocities: number[]) =>
+            playDrum({
+                source: drumSource("snare.crack"),
+                notes: velocities.map((velocity, i) => ({ at: i, duration: 0.2, midi: 60, velocity })),
+                samples: RATE * velocities.length,
+                seed: 5,
+            });
+        const pair = play([110, 110]).left;
+        expect(Buffer.from(pair.slice(0, 4000).buffer).equals(Buffer.from(pair.slice(RATE, RATE + 4000).buffer))).toBe(
+            false
+        );
+        const top = (buffer: Stereo) => {
+            const { level } = bandLevels(buffer);
+            return level[24] - level[9];
+        };
+        expect(top(play([125]))).toBeGreaterThan(top(play([25])) + 2);
+    });
+
+    test("a break fills its bars at its own tempo, repeats, and takes a groove of your own", async () => {
+        const record = (hat: string) => {
+            const groove = [{ kick: "X.........x.....", snare: "....X.......X...", hat }];
+            const source = sourceSchema.parse({ kind: "break", groove, bpm: 160 });
+
+            if (source.kind !== "break") {
+                throw new Error("not a break source");
+            }
+
+            return recordBreak(source);
+        };
+        const [first, again, other] = await Promise.all(
+            ["x...x...x...x...", "x...x...x...x...", "..x...x...x...x."].map(record)
+        );
+        expect(first.left.length / RATE).toBeCloseTo((60 / 160) * 4, 2);
+        expect(Buffer.from(again.left.buffer).equals(Buffer.from(first.left.buffer))).toBe(true);
+        expect(Buffer.from(other.left.buffer).equals(Buffer.from(first.left.buffer))).toBe(false);
+        await expect(
+            recordBreak({ kind: "break", groove: "nope", kit: "dusty", bpm: 160, room: 0, grit: 0, take: 1 })
+        ).rejects.toThrow("Unknown groove nope; choose rush");
+    });
+
+    test("a singer needs a vowel to hold, and names the sounds they know", async () => {
+        const perform = (words: string[]) => {
+            const source = sourceSchema.parse({ kind: "singer", words });
+
+            if (source.kind !== "singer") {
+                throw new Error("not a singer source");
+            }
+
+            return sing({ source, notes: [{ at: 0, duration: 0.4, midi: 57, velocity: 100 }], samples: RATE, seed: 1 });
+        };
+        const line = await perform(["F AO L"]);
+        expect(energy(line.left)).toBeGreaterThan(0.1);
+        expect(line.left.every(Number.isFinite)).toBe(true);
+        await expect(perform(["S T"])).rejects.toThrow("has no vowel to sing");
+        await expect(perform(["QQ"])).rejects.toThrow('Unknown sound QQ in "QQ"');
+    });
+
+    test("a wavetable stays under full scale and has no octave that aliases", () => {
+        for (const name of TABLE_NAMES) {
+            const table = wavetable(name);
+
+            for (const position of [0, 0.37, 1]) {
+                const buffer = stereo(RATE / 2);
+
+                for (let n = 0; n < buffer.left.length; n++) {
+                    const cycles = (n * 2093) / RATE;
+                    buffer.left[n] = table.read(cycles % 1, position, Wavetable.level(2093 / RATE));
+                    buffer.right[n] = buffer.left[n];
+                }
+
+                expect(peakOf(buffer)).toBeLessThanOrEqual(1.6);
+                // Everything a 2093 Hz tone holds under its first harmonic is an alias.
+                expect(Math.max(...bandLevels(buffer).level.slice(0, 14))).toBeLessThan(-40);
+            }
+        }
+
+        expect(() => wavetable("nope")).toThrow("Unknown wavetable nope");
+    });
+});
+
+describe("the mixing desk", () => {
+    test("reads a 1 kHz tone at -23 dBFS as -23 LUFS, and silence as nothing", () => {
+        // EBU Tech 3341, case 1.
+        expect(loudness(tone(997, 5, 10 ** (-23 / 20))).lufs ?? 0).toBeCloseTo(-23, 1);
+        expect(loudness(stereo(RATE)).lufs).toBeNull();
+    });
+
+    test("every device keeps the sound finite, and a trim sets its level", async () => {
+        const chains: Device[][] = [
+            [{ kind: "ott", depth: 1 }],
+            [{ kind: "clip", over: 6 }],
+            [{ kind: "tape", wow: 0.5, drive: 6 }],
+            [{ kind: "transient", attack: 6, sustain: -6 }],
+            [{ kind: "phaser", rate: 0.5, depth: 2, feedback: 0.7 }],
+            [{ kind: "comb", frequency: 220, feedback: 0.9, mix: 0.5 }],
+            [{ kind: "hall", size: 0.5, damp: 0.4, decay: 1, mix: 0.5, gate: 120 }],
+        ];
+
+        for (const chain of chains) {
+            const buffer = tone(220, 1, 0.4);
+            await applyChain(buffer, chain);
+            expect(buffer.left.every(Number.isFinite)).toBe(true);
+            applyTrim(buffer, { peak: -6 });
+            expect(20 * Math.log10(peakOf(buffer))).toBeCloseTo(-6, 1);
+        }
+
+        const loud = tone(500, 2, 0.05);
+        applyTrim(loud, { lufs: -14 });
+        expect(loudness(loud).lufs ?? 0).toBeCloseTo(-14, 1);
+    });
+
+    const drums = scoreSchema.parse({
+        ...minimal,
+        seconds: 2,
+        end: 2,
+        parts: ["kick.punch", "snare.crack", "hat.closed"].map((voice, i) => ({
+            name: voice,
+            source: { kind: "drum", voice },
+            volume: 127,
+            bus: "drums",
+            notes: [{ at: i * 0.5, duration: 0.2, midi: 60, velocity: 110 }],
+        })),
+        buses: [{ name: "drums", chain: [{ kind: "clip", over: 3 }], trim: { peak: -3 } }],
+    });
+
+    test("a bus takes its parts, sets one level for them, and one thread or four make the same sound", async () => {
+        const render = (threads: number) => mixScore({ score: drums, folder: "/", soundfont: "", threads });
+        const one = await render(1);
+        const four = await render(4);
+        expect(20 * Math.log10(peakOf(one))).toBeCloseTo(-3, 1);
+        expect(Buffer.from(four.left.buffer).equals(Buffer.from(one.left.buffer))).toBe(true);
+    });
+
+    test("refuses a part on a bus that the score does not have", () => {
+        expect(() => scoreSchema.parse({ ...drums, buses: [] })).toThrow("drums");
+    });
+
+    test("a passage starts at zero, keeps its lanes at the value they had, and drops the rest", () => {
+        const score = scoreSchema.parse({
+            ...drums,
+            parts: [
+                {
+                    ...drums.parts[0],
+                    notes: drums.parts.flatMap((part) => part.notes),
+                    lanes: [
+                        {
+                            target: "level",
+                            points: [
+                                [0, 0],
+                                [2, -20],
+                            ],
+                        },
+                    ],
+                },
+            ],
+        });
+        const cut = excerpt(score, { from: 0.4, to: 1.2 });
+        expect(cut.seconds).toBeCloseTo(0.8);
+        expect(cut.parts[0].notes.map((note) => Number(note.at.toFixed(3)))).toEqual([0.1, 0.6]);
+        expect(cut.parts[0].lanes?.[0].points[0][1]).toBeCloseTo(-4);
+        expect(() => excerpt(score, { from: 3, to: 4 })).toThrow("inside the 2.0 s");
+    });
+
+    test("the analyser hears a tone in its own band and calls a missing low end by name", async () => {
+        const dir = await mkdtemp(join(tmpdir(), "music-analyze-"));
+
+        try {
+            const wav = join(dir, "tone.wav");
+            await writeFloatWav(wav, tone(1000, 2, 0.5));
+            const report = await analyzeTrack({ file: wav });
+            const loudest = report.bands.reduce((best, band) => (band.db > best.db ? band : best));
+            expect(loudest.hz).toBeGreaterThan(890);
+            expect(loudest.hz).toBeLessThan(1130);
+            expect(report.notes.join("\n")).toMatch(/50 Hz stands \d+ dB under/);
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe("theory", () => {
+    test("degrees walk through octaves, and chords stack thirds", () => {
+        const key = new Key(29, "minor");
+        expect([0, 2, 7, -1].map((degree) => key.note(degree))).toEqual([29, 32, 41, 27]);
+        expect(key.chord(0, 4, 2)).toEqual([53, 56, 60, 63]);
+        expect(
+            euclid(3, 8)
+                .map((hit) => (hit ? "x" : "."))
+                .join("")
+        ).toBe("x..x..x.");
+    });
+
+    test("voice leading keeps every chord in the window and moves no voice more than a fourth", () => {
+        const key = new Key(29, "minor");
+        const led = leadVoices([0, 5, 2, 6, 3].map((degree) => key.chord(degree, 4, 2)));
+
+        for (const [i, tones] of led.entries()) {
+            expect(tones).toHaveLength(4);
+            expect(Math.min(...tones)).toBeGreaterThanOrEqual(46);
+            expect(Math.max(...tones)).toBeLessThanOrEqual(88);
+
+            if (i > 0) {
+                const moves = tones.map((note, voice) => Math.abs(note - led[i - 1][voice]));
+                expect(Math.max(...moves)).toBeLessThanOrEqual(7);
+            }
+        }
     });
 });

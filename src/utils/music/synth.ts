@@ -1,6 +1,7 @@
-import { Adsr, Curve, gain, hertz, RATE, random, type Stereo, Svf, stereo } from "./dsp";
+import { Adsr, Curve, gain, hertz, RATE, random, SmoothTanh, type Stereo, Svf, stereo } from "./dsp";
 import { musicCheckpoint } from "./process";
 import type { Lane, Lfo, Note, Oscillator, Patch } from "./types";
+import { Wavetable, wavetable } from "./wavetable";
 
 const CONTROL = 8;
 /** How often a voice asks for a cancellation checkpoint, in samples (about 85 ms of audio). */
@@ -36,20 +37,45 @@ function blep(phase: number, step: number): number {
     return 0;
 }
 
-function lfoValue(shape: Lfo["shape"], phase: number): number {
-    if (shape === "triangle") {
-        return 1 - 4 * Math.abs(phase - 0.5);
+class LfoState {
+    phase = 0;
+    private from: number;
+    private to: number;
+
+    constructor(
+        readonly spec: Lfo,
+        private readonly rand: () => number
+    ) {
+        this.from = rand() * 2 - 1;
+        this.to = rand() * 2 - 1;
     }
 
-    if (shape === "saw") {
-        return 1 - 2 * phase;
+    advance(cycles: number): void {
+        this.phase += cycles;
+
+        if (this.phase >= 1) {
+            this.phase %= 1;
+            this.from = this.to;
+            this.to = this.rand() * 2 - 1;
+        }
     }
 
-    if (shape === "square") {
-        return phase < 0.5 ? 1 : -1;
-    }
+    value(): number {
+        const { phase } = this;
 
-    return Math.sin(TAU * phase);
+        switch (this.spec.shape) {
+            case "triangle":
+                return 1 - 4 * Math.abs(phase - 0.5);
+            case "saw":
+                return 1 - 2 * phase;
+            case "square":
+                return phase < 0.5 ? 1 : -1;
+            case "random":
+                return this.from + (this.to - this.from) * phase * phase * (3 - 2 * phase);
+            default:
+                return Math.sin(TAU * phase);
+        }
+    }
 }
 
 class OscState {
@@ -65,8 +91,12 @@ class OscState {
     readonly filters?: [Svf, Svf];
     readonly pitchCoef: number;
     readonly fmCoef: number;
+    readonly table?: Wavetable;
+    readonly tableLevels: Uint8Array;
+    readonly sweepCoef: number;
     pitchOffset = 0;
     fmIndex = 0;
+    tableOffset = 0;
 
     constructor(
         readonly spec: Oscillator,
@@ -83,6 +113,12 @@ class OscState {
         this.envelope = spec.envelope ? new Adsr(spec.envelope) : undefined;
         this.pitchCoef = spec.pitchEnvelope ? Math.exp((-4.6 * CONTROL) / (spec.pitchEnvelope.decay * RATE)) : 1;
         this.fmCoef = spec.fm?.decay ? Math.exp((-4.6 * CONTROL) / (spec.fm.decay * RATE)) : 1;
+        this.tableLevels = new Uint8Array(this.voices);
+        this.sweepCoef = spec.table?.sweep ? Math.exp((-4.6 * CONTROL) / (spec.table.sweep.decay * RATE)) : 1;
+
+        if (spec.wave === "table") {
+            this.table = wavetable(spec.table?.name ?? "basic");
+        }
 
         if (spec.filter) {
             this.filters = [new Svf(), new Svf()];
@@ -103,6 +139,7 @@ class OscState {
         this.envelope?.gate(true);
         this.pitchOffset = this.spec.pitchEnvelope?.semitones ?? 0;
         this.fmIndex = this.spec.fm?.index ?? 0;
+        this.tableOffset = this.spec.table?.sweep?.amount ?? 0;
 
         for (let v = 0; v < this.voices; v++) {
             // One voice starts at zero for a repeatable transient; unison voices start apart, or they phase.
@@ -128,9 +165,11 @@ async function renderVoice(options: {
     const vowel = filter?.type === "vowel";
     const main: [Svf, Svf] = [new Svf(), new Svf()];
     const formants = vowel ? VOWEL_GAINS.map((): [Svf, Svf] => [new Svf(), new Svf()]) : [];
-    const lfos = (patch.lfos ?? []).map((spec) => ({ spec, phase: 0 }));
+    const lfoRandom = random(options.seed ^ 0x51ed270b);
+    const lfos = (patch.lfos ?? []).map((spec) => new LfoState(spec, lfoRandom));
     const drive = patch.drive ? gain(patch.drive) : 0;
     const driveNorm = drive ? 1 / Math.tanh(drive) : 1;
+    const bend = [new SmoothTanh(), new SmoothTanh()];
     const level = gain(patch.level ?? 0);
     const glide = patch.mono && patch.glide ? 1 - Math.exp(-3 / (patch.glide * RATE)) : 1;
     const total = out.left.length;
@@ -147,6 +186,7 @@ async function renderVoice(options: {
     let filterLevel = 0;
     let lfoLevel = 1;
     let fmNow = 1;
+    let tableNow = 0;
 
     // A free-running LFO runs on score time: its phase at the onset is its rate, with the lfoRate lane, summed from 0.
     const rateLane = lanes.get("lfoRate");
@@ -207,8 +247,26 @@ async function renderVoice(options: {
         }
 
         if ((n - start) % CONTROL === 0) {
-            if (!open && next >= events.length && amp.done && oscs.every((osc) => osc.envelope?.done ?? true)) {
-                break;
+            if (!open && amp.done && oscs.every((osc) => osc.envelope?.done ?? true)) {
+                if (next >= events.length) {
+                    break;
+                }
+
+                // Nothing sounds until the next note: jump there, and move the free LFOs by the time that passed.
+                const rest = Math.floor((events[next].on - n) / CONTROL) * CONTROL;
+
+                if (rest > CONTROL) {
+                    const area = rateLane
+                        ? rateLane.integral((n + rest) / RATE) - rateLane.integral(n / RATE)
+                        : rest / RATE;
+
+                    for (const lfo of lfos) {
+                        lfo.advance(area * lfo.spec.rate);
+                    }
+
+                    n += rest - 1;
+                    continue;
+                }
             }
 
             const seconds = n / RATE;
@@ -217,11 +275,12 @@ async function renderVoice(options: {
             let pitchShift = lanes.get("pitch")?.at(seconds) ?? 0;
             let vowelShift = lanes.get("vowel")?.at(seconds) ?? 0;
             let fmScale = 1 + (lanes.get("fm")?.at(seconds) ?? 0);
+            let tableShift = lanes.get("table")?.at(seconds) ?? 0;
             lfoLevel = 1;
 
             for (const lfo of lfos) {
-                const value = lfoValue(lfo.spec.shape, lfo.phase);
-                lfo.phase = (lfo.phase + (lfo.spec.rate * rate * CONTROL) / RATE) % 1;
+                const value = lfo.value();
+                lfo.advance((lfo.spec.rate * rate * CONTROL) / RATE);
 
                 if (lfo.spec.target === "cutoff") {
                     cutoffOctaves += value * lfo.spec.depth;
@@ -231,6 +290,8 @@ async function renderVoice(options: {
                     vowelShift += value * lfo.spec.depth;
                 } else if (lfo.spec.target === "fm") {
                     fmScale *= 1 + value * lfo.spec.depth;
+                } else if (lfo.spec.target === "table") {
+                    tableShift += value * lfo.spec.depth;
                 } else {
                     lfoLevel *= 1 - lfo.spec.depth * (0.5 - 0.5 * value);
                 }
@@ -244,9 +305,14 @@ async function renderVoice(options: {
                         : hertz(pitch + pitchShift + semis);
                 osc.pitchOffset *= osc.pitchCoef;
                 osc.fmIndex *= osc.fmCoef;
+                osc.tableOffset *= osc.sweepCoef;
 
                 for (let v = 0; v < osc.voices; v++) {
                     osc.steps[v] = Math.min(0.49, (base * osc.ratios[v]) / RATE);
+
+                    if (osc.table) {
+                        osc.tableLevels[v] = Wavetable.level(osc.steps[v]);
+                    }
                 }
             }
 
@@ -274,6 +340,7 @@ async function renderVoice(options: {
             }
 
             fmNow = fmScale;
+            tableNow = tableShift;
         }
 
         pitch += (target - pitch) * glide;
@@ -310,6 +377,9 @@ async function renderVoice(options: {
                         } else {
                             sample = Math.sin(TAU * phase);
                         }
+                    } else if (osc.table) {
+                        const position = (spec.table?.position ?? 0) + osc.tableOffset + tableNow;
+                        sample = osc.table.read(phase, position, osc.tableLevels[v]);
                     } else if (spec.wave === "triangle") {
                         sample = 4 * Math.abs(phase - 0.5) - 1;
                     } else if (spec.wave === "saw") {
@@ -356,8 +426,8 @@ async function renderVoice(options: {
         right *= velocity * lfoLevel;
 
         if (drive) {
-            left = Math.tanh(left * drive) * driveNorm;
-            right = Math.tanh(right * drive) * driveNorm;
+            left = bend[0].tick(left * drive) * driveNorm;
+            right = bend[1].tick(right * drive) * driveNorm;
         }
 
         if (vowel) {

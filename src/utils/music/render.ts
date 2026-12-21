@@ -2,12 +2,14 @@ import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { applyChain } from "./devices";
 import { gain, RATE, type Stereo } from "./dsp";
 import { filterPass, scale } from "./effects";
 import { fluidSynthArgs } from "./fluidsynth";
+import { loudness } from "./loudness";
 import { measureAudio, parseLoudness } from "./measure";
 import { encodeMidi } from "./midi";
-import { publishAudio, runAudio, withMusicScratch } from "./process";
+import { musicCheckpoint, publishAudio, runAudio, withMusicScratch } from "./process";
 import { soundfontPaths, verifySoundfont } from "./soundfont";
 import { guardLows, limit, softClip } from "./space";
 import { mixScore, needsStems, readFloat, writeFloatWav } from "./stems";
@@ -130,41 +132,52 @@ export async function searchBoost(options: {
 
 /**
  * Bring the mix to the loudness target under a sample ceiling: a soft clipper takes the short peaks, a look-ahead
- * limiter the rest. The file holds the limited mix at the gain the search chose.
+ * limiter the rest. The file holds the limited mix at the gain the search chose. The search itself stays in memory.
  */
 async function limitToTarget(options: {
     mix: Stereo;
     file: string;
-    trim: string;
     targetLufs: number;
     ceilingDb: number;
     clipDb: number;
     maxLossDb: number;
 }): Promise<{ lufs: number; lossDb: number }> {
-    const { mix, file, trim } = options;
+    const { mix } = options;
     const ceiling = gain(options.ceilingDb);
     const clipAt = ceiling * gain(options.clipDb);
-    let written = Number.NaN;
+    let last: { boostDb: number; copy: Stereo } | undefined;
+    const measure = (buffer: Stereo) => {
+        const { lufs } = loudness(buffer);
+
+        if (lufs === null) {
+            throw new Error("The mix is silent or too short to measure its loudness");
+        }
+
+        return lufs;
+    };
     const limited = async (boostDb: number) => {
+        await musicCheckpoint();
         const copy = { left: mix.left.slice(), right: mix.right.slice() };
         scale(copy, gain(boostDb) / clipAt);
         softClip(copy, 0.6);
         scale(copy, clipAt);
         limit(copy, ceiling);
-        await writeFloatWav(file, copy);
-        written = boostDb;
-        return (await analyze(file, trim)).lufs;
+        last = { boostDb, copy };
+        return measure(copy);
     };
-    await writeFloatWav(file, mix);
     const found = await searchBoost({
-        beforeLufs: (await analyze(file, trim)).lufs,
+        beforeLufs: measure(mix),
         targetLufs: options.targetLufs,
         maxLossDb: options.maxLossDb,
         limited,
     });
 
-    if (written !== found.boostDb) {
+    if (last?.boostDb !== found.boostDb) {
         await limited(found.boostDb);
+    }
+
+    if (last) {
+        await writeFloatWav(options.file, last.copy);
     }
 
     return found;
@@ -177,10 +190,13 @@ export async function renderScore(options: {
     targetLufs?: number;
     peakDb?: number;
     overwrite?: boolean;
+    /** Threads that render stems. The sound does not depend on it. */
+    threads?: number;
 }): Promise<{
     measurement: AudioMeasurement;
     scoreSha256: string;
-    soundfontSha256: string;
+    /** Only for a score that plays a SoundFont part. */
+    soundfontSha256?: string;
     renderer: string;
     encoder: string;
     targetLufs: number;
@@ -206,9 +222,11 @@ export async function renderScore(options: {
 
     const codec = audioCodec(options.output);
     const soundfont = resolve(options.soundfont ?? soundfontPaths().file);
-    const soundfontSha256 = await verifySoundfont(soundfont);
-    const [fluidVersion, ffmpegVersion] = await Promise.all([
-        runAudio(["fluidsynth", "--version"]),
+    // A score that plays no SoundFont part needs neither the sample bank nor FluidSynth on this machine.
+    const sampled = score.parts.some((part) => part.source.kind === "soundfont");
+    const [soundfontSha256, fluidVersion, ffmpegVersion] = await Promise.all([
+        sampled ? verifySoundfont(soundfont) : undefined,
+        sampled ? runAudio(["fluidsynth", "--version"]) : undefined,
         runAudio(["ffmpeg", "-version"]),
     ]);
     let result: AudioMeasurement | undefined;
@@ -219,8 +237,12 @@ export async function renderScore(options: {
         let mix: Stereo | undefined;
 
         if (needsStems(score)) {
-            mix = await mixScore({ score, folder, soundfont });
-            await writeFloatWav(raw, mix);
+            mix = await mixScore({ score, folder, soundfont, threads: options.threads });
+
+            if (!limiter) {
+                await applyChain(mix, score.master?.chain ?? []);
+                await writeFloatWav(raw, mix);
+            }
         } else {
             const midi = join(folder, "score.mid");
             await writeFile(midi, encodeMidi(score));
@@ -247,6 +269,7 @@ export async function renderScore(options: {
 
         if (limiter) {
             mix ??= await readFloat(raw, samples);
+            await applyChain(mix, score.master?.chain ?? []);
 
             if (guard) {
                 filterPass(mix, "highpass", RUMBLE_HZ);
@@ -268,7 +291,6 @@ export async function renderScore(options: {
                         reached: await limitToTarget({
                             mix,
                             file: source,
-                            trim,
                             targetLufs,
                             ceilingDb: peakDb - margin,
                             clipDb: score.master?.clip ?? 3,
@@ -370,7 +392,7 @@ export async function renderScore(options: {
         measurement: { ...result, file: resolve(options.output) },
         scoreSha256: createHash("sha256").update(SafeJSON.stringify(score)).digest("hex"),
         soundfontSha256,
-        renderer: fluidVersion.stdout.split("\n")[0],
+        renderer: fluidVersion?.stdout.split("\n")[0] ?? "built-in synthesizer",
         encoder: ffmpegVersion.stdout.split("\n")[0],
         targetLufs,
         master: report,
