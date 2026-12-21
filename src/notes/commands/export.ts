@@ -24,13 +24,16 @@ export function exportCommand(ref: string, options: ExportOptions): void {
                 outDir: result.outDir,
                 totalImages: composed.totalItems,
                 images: composed.items,
+                renamed: result.renamed,
                 text: composed.text,
             });
             return;
         }
 
+        const missing = result.missing ? `, ${result.missing} missing on disk` : "";
+        const renamed = result.renamed ? `, ${result.renamed} saved under a new name to keep existing files` : "";
         out.log.info(
-            `"${note.title}": ${result.exported} of ${composed.totalItems} files exported to ${result.outDir}${result.missing ? `, ${result.missing} missing on disk` : ""}`
+            `"${note.title}": ${result.exported} of ${composed.totalItems} files exported to ${result.outDir}${missing}${renamed}`
         );
         out.print(`${composed.text}\n`);
     } catch (err) {

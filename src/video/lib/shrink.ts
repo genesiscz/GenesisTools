@@ -1,6 +1,7 @@
-import { constants, copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
+import { copyToFreeName } from "@genesiscz/utils/fs/copy-free-name";
 import { logger } from "@genesiscz/utils/logger";
 import { primaryVideo, readMediaFacts } from "@genesiscz/utils/video/media-facts";
 import { buildCompareGrid, measureQuality, type QualityScore } from "@genesiscz/utils/video/quality";
@@ -215,7 +216,7 @@ async function shrinkIn({ options, workDir }: { options: ShrinkOptions; workDir:
             cellHeight: Math.min(sourceHeight, 720),
             signal,
         });
-        compareGrid = publishCompareGrid({ built, input });
+        compareGrid = copyToFreeName(built, join(dirname(input), `${basename(input, extname(input))}.compare.mp4`));
         emit({ type: "compared", path: compareGrid, previews });
     }
 
@@ -269,30 +270,6 @@ async function shrinkIn({ options, workDir }: { options: ShrinkOptions; workDir:
     }
 
     return { kind: "encoded", chosen, encoder, row, final, ...report };
-}
-
-/**
- * Copies the grid built in the work folder beside the input under the first free `<name>.compare[-N].mp4`. The copy
- * refuses a taken name (COPYFILE_EXCL), so an existing file is never replaced, and it works when the temp folder is on
- * another volume, where a hard link or a rename would not.
- */
-function publishCompareGrid({ built, input }: { built: string; input: string }): string {
-    const stem = join(dirname(input), `${basename(input, extname(input))}.compare`);
-
-    for (let index = 1; index < 100; index++) {
-        const target = index === 1 ? `${stem}.mp4` : `${stem}-${index}.mp4`;
-
-        try {
-            copyFileSync(built, target, constants.COPYFILE_EXCL);
-            return target;
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-                throw error;
-            }
-        }
-    }
-
-    throw new Error(`${stem}.mp4 and 98 numbered names after it are all taken`);
 }
 
 async function verifyFinal({

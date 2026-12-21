@@ -60,6 +60,9 @@ The same text as `show`, with the listed files copied into a folder. Each marker
 |------|--------------|
 | `-o, --out <dir>` | Folder for the copies. Default: a new temp folder, printed on stderr |
 
+An export never replaces a file. When the folder already holds `image-01.png`, the copy is saved as
+`image-01-2.png`, the marker names that path, and the summary on stderr says how many files got a new name.
+
 ## Permissions
 
 The Notes container needs Full Disk Access for GenesisTools.app. A failed or empty read can mean the grant is

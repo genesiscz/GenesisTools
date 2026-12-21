@@ -1,4 +1,4 @@
-import { extname, join } from "node:path";
+import { extname } from "node:path";
 import { formatLocal } from "./dates";
 import type { AttachmentRecord, ComposedNote, ExportedItem, NoteBody } from "./types";
 
@@ -29,8 +29,11 @@ export interface ComposeInput {
     attachments: Map<string, AttachmentRecord>;
     /** Called only for the attachments that are listed, never for the rest of the note. */
     resolveSource: (attachment: AttachmentRecord) => string | null;
-    /** Folder the files will be copied to. Without it a marker names the original file. */
-    outDir?: string;
+    /**
+     * Copies a listed original under this file name and returns the path of the copy, which the marker then names.
+     * Without it a marker names the original file.
+     */
+    placeCopy?: (sourcePath: string, fileName: string) => string;
     window?: NoteWindow;
 }
 
@@ -138,7 +141,9 @@ function listItem(input: ComposeInput, run: FileRun, total: number): ExportedIte
         createdAt: run.attachment.createdAt,
         sourcePath,
         exportPath:
-            sourcePath && input.outDir ? join(input.outDir, `${run.kind}-${pad(run.index, total)}${extension}`) : null,
+            sourcePath && input.placeCopy
+                ? input.placeCopy(sourcePath, `${run.kind}-${pad(run.index, total)}${extension}`)
+                : null,
     };
 }
 

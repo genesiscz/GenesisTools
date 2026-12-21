@@ -230,6 +230,20 @@ describe("notes reader", () => {
         expect(result.exported).toBe(3);
     });
 
+    test("export into a folder that holds the name keeps the old file and names the new copy", () => {
+        const store = new NoteStore(container);
+        const out = join(container, "export-reused");
+        mkdirSync(out);
+        writeFileSync(join(out, "image-01.png"), "from another note");
+        const result = exportNote(store, { ref: "sample note", outDir: out });
+        store.close();
+
+        expect(readFileSync(join(out, "image-01.png"), "utf8")).toBe("from another note");
+        expect(readFileSync(join(out, "image-01-2.png"), "utf8")).toBe("bytes of att-old");
+        expect(result.composed.text).toContain(`[image 1: ${join(out, "image-01-2.png")}]`);
+        expect(result.renamed).toBe(1);
+    });
+
     test("--since keeps the text after the last older attachment and lists only newer images", () => {
         const store = new NoteStore(container);
         const result = exportNote(store, {
