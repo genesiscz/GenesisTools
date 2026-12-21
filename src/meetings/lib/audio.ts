@@ -88,7 +88,7 @@ async function sourceEvidence(input: {
 export interface ClipPlan {
     /** The split boundary came from accepted acoustic word timings, so quiet-gap refinement must keep it. */
     wordTimed?: true;
-    /** Shown while playing a question whose decided passages are separated by other audio. */
+    /** Shown while playing a question: the clip also holds other audio, or only a part of the question's stretch. */
     gapNote?: string;
     fromSec: number;
     toSec: number;

@@ -106,6 +106,10 @@ function question(id: string): QuestionItem {
 
 const listen = meetingsConfigSchema.parse({}).global.playback.listen;
 
+/** For the tests of which audio belongs to a speaker question: their stretches are longer than the default limit. */
+const wholeQuestions = meetingsConfigSchema.parse({ global: { playback: { listen: { longestClipSec: 120 } } } }).global
+    .playback.listen;
+
 function plan(target: MomentTarget, settings = listen) {
     return planMoment({ record: meeting, transcript, listen: settings, target });
 }
@@ -921,21 +925,21 @@ describe("a Moment of a saved meeting", () => {
     test("the terminal and window cut every decided speaker line and name the intervening audio", async () => {
         const turns = [
             { speaker: "Voice A", startSec: 10, text: "First sentence." },
-            { speaker: "Voice A", startSec: 20, text: "Second sentence." },
-            { speaker: "Voice B", startSec: 24, text: "Another discussion." },
-            { speaker: "Voice A", startSec: 60, text: "Last sentence." },
+            { speaker: "Voice A", startSec: 14, text: "Second sentence." },
+            { speaker: "Voice B", startSec: 17, text: "Another discussion." },
+            { speaker: "Voice A", startSec: 30, text: "Last sentence." },
         ];
         const items = record([
-            { id: "i1", kind: "speaker-range", label: "Voice A", fromSec: 10, toSec: 20 },
-            { id: "i2", kind: "speaker-range", label: "Voice A", fromSec: 60, toSec: 60 },
+            { id: "i1", kind: "speaker-range", label: "Voice A", fromSec: 10, toSec: 14 },
+            { id: "i2", kind: "speaker-range", label: "Voice A", fromSec: 30, toSec: 30 },
             {
                 id: "i3",
                 kind: "question",
                 about: "speaker",
                 question: "Who speaks?",
                 fromSec: 10,
-                toSec: 20,
-                clip: { fromSec: 10, toSec: 20 },
+                toSec: 14,
+                clip: { fromSec: 10, toSec: 14 },
                 decides: ["i2", "i1"],
             },
         ]).items;
@@ -950,7 +954,7 @@ describe("a Moment of a saved meeting", () => {
             cuts.push(options);
             writeFileSync(options.outPath, "RIFF");
         };
-        const expected = { fromSec: 10, toSec: 65, gapNote: "Also plays intervening audio 00:24–01:00" };
+        const expected = { fromSec: 10, toSec: 35, gapNote: "Also plays intervening audio 00:17–00:30" };
         const terminal = await writeQuestionClips({
             record: saved,
             questions: [question],
@@ -972,10 +976,10 @@ describe("a Moment of a saved meeting", () => {
         expect(terminal[0]).toMatchObject(expected);
         expect(native).toMatchObject(expected);
         expect(cuts.map(({ fromSec, toSec }) => [fromSec, toSec])).toEqual([
-            [10, 65],
-            [10, 65],
+            [10, 35],
+            [10, 35],
         ]);
-        expect(question.clip).toEqual({ fromSec: 10, toSec: 20 });
+        expect(question.clip).toEqual({ fromSec: 10, toSec: 14 });
 
         const adjacent = questionClip({
             record: saved,
@@ -984,7 +988,7 @@ describe("a Moment of a saved meeting", () => {
             listen,
             pads: { beforeSec: 0, afterSec: 0 },
         });
-        expect(adjacent).toMatchObject({ fromSec: 10, toSec: 24 });
+        expect(adjacent).toMatchObject({ fromSec: 10, toSec: 17 });
         expect(adjacent).not.toHaveProperty("gapNote");
     });
 
@@ -1001,7 +1005,12 @@ describe("a Moment of a saved meeting", () => {
                 decides: ["i1"],
             },
         ]);
-        const input = { record: saved, transcript, listen, target: { kind: "item" as const, id: "i2" } };
+        const input = {
+            record: saved,
+            transcript,
+            listen: wholeQuestions,
+            target: { kind: "item" as const, id: "i2" },
+        };
         expect(planMoment(input)).toMatchObject({
             fromSec: 10,
             toSec: 65,
@@ -1302,6 +1311,64 @@ describe("a Moment that is too long, and the frame that shows its words", () => 
         ).toBeLessThanOrEqual(5);
         expect(planLong({ kind: "range", fromSec: 30, toSec: 50 }).toSec).toBe(50);
         expect(listen.longestClipSec).toBe(30);
+    });
+
+    test("a speaker question longer than longestClipSec plays the asked line with its own voice around it", () => {
+        const turns = [
+            { speaker: "Voice A", startSec: 0, text: "Začneme." },
+            { speaker: "Voice B", startSec: 90, text: "Jo." },
+            // A second channel starts a short line at the same second as the asked one.
+            { speaker: "Voice B", startSec: 100, text: "Mhm." },
+            { speaker: "Voice A", startSec: 100, text: "Tohle je ta nejdelší věta, na kterou se otázka ptá." },
+            { speaker: "Voice A", startSec: 112, text: "A ještě dodám jednu krátkou větu." },
+            { speaker: "Voice B", startSec: 118, text: "Rozumím, pokračuj." },
+            { speaker: "Voice A", startSec: 130, text: "Konec." },
+            { speaker: "Voice B", startSec: 298, text: "Ahoj." },
+        ];
+        const asked = {
+            id: "i1",
+            kind: "question",
+            about: "speaker",
+            question: 'Who speaks under "Voice A"?',
+            fromSec: 0,
+            toSec: 298,
+        };
+        const saved = record([
+            { ...asked, clip: { fromSec: 100, toSec: 112 } },
+            { ...asked, id: "i2" },
+            { ...asked, id: "i3", clip: { fromSec: 130, toSec: 298 } },
+        ]);
+        const plan = (id: string) =>
+            planMoment({ record: saved, transcript: turns, listen, target: { kind: "item", id } });
+
+        expect(plan("i1")).toMatchObject({
+            fromSec: 100,
+            toSec: 118,
+            spotSec: 100,
+            gapNote: "Plays 18 s of a 05:03 stretch (00:00–05:03)",
+        });
+        // Without a saved sample the line with the most words is the one it asks about.
+        expect(plan("i2")).toMatchObject({ fromSec: 100, toSec: 118 });
+        // A line that alone is too long plays its start.
+        expect(plan("i3")).toMatchObject({ fromSec: 130, toSec: 160 });
+
+        // `listen` plays the same part, and a range still plays the whole stretch.
+        const question = saved.items[0] as QuestionItem;
+        const clip = questionClip({
+            record: saved,
+            question,
+            transcript: turns,
+            listen,
+            pads: { beforeSec: 0, afterSec: 0 },
+        });
+        expect(clip).toMatchObject({ fromSec: 100, toSec: 118, gapNote: plan("i1").gapNote });
+        const whole = planMoment({
+            record: saved,
+            transcript: turns,
+            listen,
+            target: { kind: "range", fromSec: 0, toSec: 298 },
+        });
+        expect(whole.toSec).toBe(298);
     });
 
     test("the frame whose OCR text shows a term's words comes first, with the block's text and box", async () => {

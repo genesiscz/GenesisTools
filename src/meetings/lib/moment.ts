@@ -32,6 +32,7 @@ import {
     questionIdOf,
     questionLabel,
     questionOccurrence,
+    reviewEvidenceOf,
 } from "./questions";
 import { resolveToneSound, sineToneSound, type ToneSound } from "./tone-sound";
 import { correctedTranscriptRead, timedTranscriptView } from "./window-reads";
@@ -98,7 +99,10 @@ export interface Moment {
     target: MomentTarget;
     /** How a person names it: `Q12`, `i42`, `1:49:48`, `1:49:48–1:50:02`, `Speaker 2 05:09–05:31`. */
     label: string;
-    /** The intervening audio included between a question's separate passages, on the meeting clock. */
+    /**
+     * What a question's clip plays besides or instead of its stretch, on the meeting clock: the audio between its
+     * separate passages, or that only a part of a long stretch plays.
+     */
     gapNote?: string;
     /** The heard stretch on the transcript clock, before the pad. */
     fromSec: number;
@@ -230,6 +234,8 @@ interface Span {
     pad: "voice" | "around";
     label: string;
     gaps?: Array<{ fromSec: number; toSec: number }>;
+    /** Set when the span is a part of a longer stretch; it replaces the note about the gaps. */
+    partNote?: string;
 }
 
 const range = (fromSec: number, toSec: number): string => `${formatClock(fromSec)}–${formatClock(toSec)}`;
@@ -313,6 +319,97 @@ function questionSpan(record: MeetingRecord, question: QuestionItem, lines: Tran
         spotSec: askedSpotSec(question, lines, occurrence),
         pad: question.about === "speaker" ? "voice" : "around",
         label: questionLabel(record, question.id),
+    };
+}
+
+/**
+ * The line a speaker question asks about: the line its sample is cut from, else the one with the most words in the
+ * sample or in its own stretch. Two channels can start a line at the same second, so the first line there is not it.
+ */
+function askedLine(
+    question: QuestionItem,
+    sample: { fromSec: number; toSec: number } | undefined,
+    lines: TranscriptLines
+): number | undefined {
+    const stretch = sample ?? question;
+    const inside = lines
+        .startingBetween(stretch.fromSec, stretch.toSec)
+        .filter(({ entry }) => !sample || entry.startSec !== sample.toSec)
+        .map(({ entry, index }) => ({ entry, index, words: entry.text.trim().split(/\s+/).length }));
+    const exact = inside.find(
+        ({ entry, index }) => entry.startSec === sample?.fromSec && lines.end(index) === sample?.toSec
+    );
+    const asked = question.evidence?.originalSpeaker ?? question.evidence?.labels;
+    const named = inside.filter(({ entry }) =>
+        Array.isArray(asked) ? asked.includes(entry.speaker) : entry.speaker === asked
+    );
+    const pool = named.length ? named : inside;
+    return exact?.index ?? pool.toSorted((a, b) => b.words - a.words)[0]?.index;
+}
+
+/**
+ * A speaker question whose stretch is longer than `longestSec` plays one short part of it: the line it asks about (the
+ * review's excerpt or the saved sample, else its wordiest line) with the lines of the same label around it while they
+ * fit, so one voice is heard. `planMoment` and `itemMoment` both use it: the window and `listen` play the same part.
+ * A quoted "Who says" question already plays its one sample. The record does not change.
+ */
+function speakerPart({
+    question,
+    span,
+    lines,
+    longestSec,
+}: {
+    question: QuestionItem;
+    span: Span;
+    lines: TranscriptLines;
+    longestSec: number;
+}): Span {
+    const length = span.toSec - span.fromSec;
+
+    if (question.about !== "speaker" || question.question.startsWith('Who says "') || length <= longestSec) {
+        return span;
+    }
+
+    const excerpt = reviewEvidenceOf(question)?.representative;
+    const sample = excerpt ?? question.clip;
+    const index = askedLine(question, sample, lines);
+    const asked = index === undefined ? undefined : lines.span(index);
+    let { fromSec, toSec } = excerpt ?? asked ?? sample ?? span;
+
+    // An excerpt is already the part the review chose. A line is widened with its own label's neighbours.
+    if (!excerpt && index !== undefined && asked) {
+        const speaker = lines.entries[index]!.speaker;
+        const same = (at: number) => (lines.entries[at]?.speaker === speaker ? lines.span(at) : undefined);
+
+        for (let at = index + 1; ; at++) {
+            const next = same(at);
+
+            if (!next || next.fromSec > question.toSec || next.toSec - fromSec > longestSec) {
+                break;
+            }
+
+            toSec = next.toSec;
+        }
+
+        for (let at = index - 1; ; at--) {
+            const previous = same(at);
+
+            if (!previous || previous.fromSec < question.fromSec || toSec - previous.fromSec > longestSec) {
+                break;
+            }
+
+            fromSec = previous.fromSec;
+        }
+    }
+
+    toSec = Math.min(toSec, fromSec + longestSec);
+    return {
+        ...span,
+        fromSec,
+        toSec,
+        spotSec: fromSec,
+        gaps: undefined,
+        partNote: `Plays ${Math.round(toSec - fromSec)} s of a ${formatClock(length)} stretch (${range(span.fromSec, span.toSec)})`,
     };
 }
 
@@ -692,6 +789,7 @@ function momentOf(input: MomentInput, target: MomentTarget, span: Span): Moment 
         target,
         label: span.label,
         ...(gaps?.length ? { gapNote: `Also plays intervening audio ${gaps.join(", ")}` } : {}),
+        ...(span.partNote ? { gapNote: span.partNote } : {}),
         fromSec: span.fromSec,
         toSec: span.toSec,
         padSec: pads.beforeSec,
@@ -714,7 +812,14 @@ function momentOf(input: MomentInput, target: MomentTarget, span: Span): Moment 
 
 /** The Moment of one target. Throws a `MomentError` for a target the meeting does not have. Reads nothing. */
 export function planMoment(input: MomentInput & { target: MomentTarget }): Moment {
-    const whole = targetSpan(input.record, input.target, linesOf(input.transcript), input.wordTimedLines);
+    const lines = linesOf(input.transcript);
+    const found = targetSpan(input.record, input.target, lines, input.wordTimedLines);
+    const itemId = input.target.kind === "item" ? questionIdOf(input.record, input.target.id) : undefined;
+    const item = input.record.items.find((one) => one.id === itemId);
+    const whole =
+        item?.kind === "question"
+            ? speakerPart({ question: item, span: found, lines, longestSec: input.listen.longestClipSec })
+            : found;
     const span =
         input.lengthSec === undefined
             ? whole
@@ -727,7 +832,7 @@ export function planMoment(input: MomentInput & { target: MomentTarget }): Momen
  * button always plays, and hearing the start is how a look-alike or a hint range is checked. The label says it is the
  * start ("first 30 s of 00:50"). It refused with `too-long` until 2026-11-11, which left the play button of a long
  * look-alike in "This also affects" with an error notice.
- * A question plays its own clip, and a range or a selection is bounded by the caller.
+ * A question is already cut to its part (`speakerPart`), and a range or a selection is bounded by the caller.
  */
 function clampTooLong(record: MeetingRecord, target: MomentTarget, span: Span, longestSec: number): Span {
     const targetId = target.kind === "item" ? questionIdOf(record, target.id) : undefined;
@@ -753,7 +858,13 @@ function clampTooLong(record: MeetingRecord, target: MomentTarget, span: Span, l
  */
 export function itemMoment(input: MomentInput & { item: MeetingItem }): Moment {
     const target: MomentTarget = { kind: "item", id: input.item.id };
-    return momentOf(input, target, itemSpan(input.record, input.item, linesOf(input.transcript), input.wordTimedLines));
+    const lines = linesOf(input.transcript);
+    const found = itemSpan(input.record, input.item, lines, input.wordTimedLines);
+    const span =
+        input.item.kind === "question"
+            ? speakerPart({ question: input.item, span: found, lines, longestSec: input.listen.longestClipSec })
+            : found;
+    return momentOf(input, target, span);
 }
 
 /** What `cutClip` cuts for a Moment: the same numbers `listen --clip-out --json` prints, plus the tone's sound. */

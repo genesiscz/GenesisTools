@@ -259,7 +259,9 @@ search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools me
 4. **Pass 3, the user listens.** Give the user `tools meetings listen <meeting>`: it shows one question, plays its clip
    with a tone before the asked words, and waits for the answer; Esc goes back one step and undoes only what the
    previous answer changed, so your own `items add` during the round stays. Use `tools meetings listen <meeting> --item <Q12|id>`
-   to ask one question. Find its number in the `Q` column of `tools meetings items <meeting>`. Listen reuses a
+   to ask one question. Find its number in the `Q` column of `tools meetings items <meeting>`. A speaker question whose
+   stretch is longer than `playback.listen.longestClipSec` (30 s) plays one part of it, around the line it asks about,
+   and names the stretch. Play the whole stretch with `tools meetings play <meeting> --at <from> --to <to>`. Listen reuses a
    person's answer when it covers every line, including answers on the source meeting of a copy. It asks about
    conflicting answers, partial coverage and lines the user has yet to decide. Use `--ask-known` to hear known
    questions again. Spot-check results report the reused and newly asked answers separately. To relay an answer the

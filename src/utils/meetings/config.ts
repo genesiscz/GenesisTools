@@ -505,7 +505,8 @@ const listenSchema = z.object({
         .prefault({}),
     /**
      * The longest stretch a Moment of an item or a speaker's turn plays: a longer one plays its first this many seconds
-     * and its label says so. A range or a selection the caller bounds itself is not capped.
+     * and its label says so. A longer speaker question plays a part this long around the line it asks about. A range or
+     * a selection the caller bounds itself is not capped.
      */
     longestClipSec: z.number().min(1).max(600).default(30),
 });
