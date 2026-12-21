@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { queryUsage } from "@genesiscz/utils/ai/usage";
 import { toLanguageModelUsage } from "@genesiscz/utils/ask/usage-tokens";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
@@ -52,6 +53,41 @@ async function* partialsOf(...values: unknown[]): AsyncGenerator<unknown> {
 }
 
 describe("callLLMStructured", () => {
+    it("books each answer in the usage log, also one that did not fit the schema, and hands on the abort signal", async () => {
+        const { callLLMStructured } = await import("@genesiscz/utils/ai/core/call");
+        const usage = toLanguageModelUsage({ inputTokens: 1000, outputTokens: 100, totalTokens: 1100 });
+        const options = {
+            systemPrompt: "s",
+            userPrompt: "u",
+            schema: z.object({ a: z.string() }),
+            app: "structured-ledger-fixture",
+            abortSignal: new AbortController().signal,
+            providerChoice: {
+                provider: { name: "work", type: "anthropic", provider: "anthropic", systemPromptPrefix: undefined },
+                model: { id: "claude-sonnet-5" },
+            } as unknown as typeof fakeProviderChoice,
+        };
+        const from = new Date(Date.now() - 60_000).toISOString();
+        const booked = () =>
+            queryUsage({ from, to: new Date(Date.now() + 60_000).toISOString(), app: options.app }).total.events;
+
+        generateObjectMock.mockResolvedValueOnce({ object: { a: "b" }, usage });
+        expect((await callLLMStructured(options)).costUsd).toBeGreaterThan(0);
+        expect(generateObjectMock.mock.calls[0][0]).toMatchObject({ abortSignal: options.abortSignal });
+        expect(booked()).toBe(1);
+
+        generateObjectMock.mockRejectedValueOnce(
+            new realAi.NoObjectGeneratedError({
+                text: "no JSON here",
+                usage,
+                finishReason: "stop",
+                response: { id: "r", timestamp: new Date(), modelId: "claude-sonnet-5" },
+            })
+        );
+        await expect(callLLMStructured(options)).rejects.toThrow();
+        expect(booked()).toBe(2);
+    });
+
     it("returns the typed object, JSON-stringified content, and usage", async () => {
         const { callLLMStructured } = await import("@genesiscz/utils/ai/core/call");
         const fakeUsage = toLanguageModelUsage({ inputTokens: 100, outputTokens: 20, totalTokens: 120 });

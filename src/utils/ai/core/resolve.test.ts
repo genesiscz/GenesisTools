@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,16 @@ import { AiConfigStore } from "../config/AiConfigStore";
 import { type AccountEntry, type AiConfigData, CONFIG_VERSION } from "../config/schema";
 import type { AccountUsageSnapshot } from "../providers/account-features";
 import type { ProviderBinding } from "../providers/plugin-types";
+import { registerBuiltInPlugins } from "../providers/plugins";
+import { providerPlugin } from "../providers/registry";
 import { type AutoCandidate, autoAccountCandidates, isAccountRefusal, runWithAutoAccount } from "./auto-account";
+import {
+    type AllowedTargetOptions,
+    allowedAutoAccounts,
+    checkModelAccess,
+    ModelAccessError,
+    resolveAllowedTarget,
+} from "./model-access";
 import { ModelResolutionError, resolveModelTarget } from "./resolve";
 import { isUnlisted } from "./types";
 
@@ -577,5 +586,87 @@ describe("auto account", () => {
 
         expect(APICallError.isInstance(outcome) && outcome.statusCode).toBe(500);
         expect(asked).toEqual(["acc_max"]);
+    });
+});
+
+describe("model access", () => {
+    /** Every plugin's `bind` reads the credential, so a refusal that comes in time never reaches one. */
+    async function withoutCredentials(run: () => Promise<void>): Promise<void> {
+        registerBuiltInPlugins();
+        const binds = ["anthropic-sub", "xai", "ai-proxy"].map((id) =>
+            spyOn(providerPlugin(id), "bind").mockRejectedValue(new Error("a credential was read"))
+        );
+
+        try {
+            await run();
+            expect(binds.flatMap((bind) => bind.mock.calls)).toEqual([]);
+        } finally {
+            for (const bind of binds) {
+                bind.mockRestore();
+            }
+        }
+    }
+
+    const refusal = async (options: Partial<AllowedTargetOptions>) => {
+        const error = await resolveAllowedTarget({ access: "subscriptions", app: "test", ...options }).catch(
+            (caught: unknown) => caught
+        );
+        return error instanceof ModelAccessError ? error.code : error;
+    };
+
+    test("subscriptions refuses API, proxy and mislabeled accounts before a credential is read; all allows them", async () => {
+        writeConfig({
+            accounts: [
+                ...ACCOUNTS,
+                account("acc_mislabeled", "mislabeled", { provider: "xai" }),
+                account("acc_metered_plan", "metered-plan", { billing: { mode: "metered" } }),
+            ],
+        });
+
+        await withoutCredentials(async () => {
+            for (const id of ["acc_xai", "acc_proxy", "acc_mislabeled", "acc_metered_plan"]) {
+                expect({ id, code: await refusal({ account: id, model: "grok-4.5" }) }).toEqual({
+                    id,
+                    code: "not-subscription",
+                });
+            }
+
+            const allowed = { access: "all", app: "test", account: "acc_xai", model: "grok-4.5" } as const;
+            const paid = await resolveAllowedTarget(allowed);
+            expect(paid.account.id).toBe("acc_xai");
+            // The second check, right before the call, sees an access that changed since.
+            expect(() => checkModelAccess(paid, "all")).not.toThrow();
+            expect(() => checkModelAccess(paid, "subscriptions")).toThrow("not a subscription");
+            expect(() => checkModelAccess(paid, "off")).toThrow("off");
+        });
+    });
+
+    test("off refuses a subscription too, and a missing or disabled account is no-account with the resolver's reason", async () => {
+        writeConfig({});
+
+        await withoutCredentials(async () => {
+            expect(await refusal({ access: "off", account: "acc_max" })).toBe("off");
+            expect(await refusal({ account: "acc_missing" })).toBe("no-account");
+            expect(await refusal({ access: "all", account: "acc_off" })).toBe("no-account");
+            expect((await resolveAllowedTarget({ access: "subscriptions", app: "test", account: "acc_max" })).via).toBe(
+                "ref @account/acc_max + catalog default"
+            );
+        });
+    });
+
+    test("auto offers subscriptions only, also with access all, and says when there is none", async () => {
+        writeConfig({});
+        const auto = await allowedAutoAccounts({ access: "all", snapshots: [] });
+        expect(auto.map((candidate) => candidate.target.account.id).sort()).toEqual([
+            "acc_grok",
+            "acc_max",
+            "acc_max2",
+        ]);
+        await expect(allowedAutoAccounts({ access: "off", snapshots: [] })).rejects.toThrow("off");
+
+        writeConfig({ accounts: ACCOUNTS.filter((entry) => entry.billing.mode !== "subscription") });
+        await expect(allowedAutoAccounts({ access: "all", snapshots: [] })).rejects.toMatchObject({
+            code: "no-account",
+        });
     });
 });

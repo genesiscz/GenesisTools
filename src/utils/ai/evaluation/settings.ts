@@ -1,6 +1,7 @@
 import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage";
 import { z } from "zod";
+import { DEFAULT_MODEL_ACCESS, MODEL_ACCESS, type ModelAccess } from "../core/model-access";
 import { DEFAULT_EVALUATION_PROVIDER, EVALUATION_PROVIDERS } from "./types";
 
 /**
@@ -17,9 +18,10 @@ import { DEFAULT_EVALUATION_PROVIDER, EVALUATION_PROVIDERS } from "./types";
 export const FOCUS_STEAL_GUARDS = ["always", "agents", "off"] as const;
 export type FocusStealGuard = (typeof FOCUS_STEAL_GUARDS)[number];
 
-export const CONTROL_MODEL_MODES = ["off", "subscriptions", "all"] as const;
-export type ControlModelMode = (typeof CONTROL_MODEL_MODES)[number];
-export const DEFAULT_CONTROL_MODELS: ControlModelMode = "subscriptions";
+/** `tools control` saves the shared access policy under its own key, `control.models`. */
+export const CONTROL_MODEL_MODES = MODEL_ACCESS;
+export type ControlModelMode = ModelAccess;
+export const DEFAULT_CONTROL_MODELS: ControlModelMode = DEFAULT_MODEL_ACCESS;
 
 export const jevSettingsSchema = z
     .object({
