@@ -5,6 +5,7 @@ import {
     readdirSync,
     readlinkSync,
     type Stats,
+    statSync,
     symlinkSync,
     writeFileSync,
 } from "node:fs";
@@ -12,13 +13,14 @@ import { dirname, join } from "node:path";
 import { type CopyFile, cloneOrCopy, type Placement } from "@genesiscz/utils/fs/clone";
 import { isDatalessFile, namesCloudRoot, underCloudRoot } from "@genesiscz/utils/fs/cloud-placeholder";
 import type { StatusEntry } from "@genesiscz/utils/git/porcelain";
+import { repoRootOf } from "@genesiscz/utils/git/repo-root";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { nativeHomePath } from "@genesiscz/utils/providers/session-paths";
 import { type DiffConfig, defaultLogPath, megabytes } from "../config";
 import { gitOut, isDeleted, isUntrackedDirectory, objectId, untrackedFilesIn, untrackedFilesInEach } from "../git";
 import { hookDiag } from "../log";
 import { callDir, hookDataRoot, safeSegment } from "../paths";
-import { HARNESS_HOOK_FACTS, type HookPayload } from "../payload";
+import { HARNESS_HOOK_FACTS, type HookPayload, isReplaceTool, type ReplaceScope, replaceToolScope } from "../payload";
 import { actorOf, readOnlyCommand } from "./attribution";
 import { namedArguments, workDirs } from "./command-paths";
 import { canonical, coverage, mentionsOf, refreshMentions } from "./mentions";
@@ -619,15 +621,63 @@ export interface CaptureStart {
     roots: Array<{ root: string; head: string | null }>;
     skipped: string[];
     readOnly: boolean;
+    /**
+     * A genesis_replace call whose input names its files: only those are captured, and no git status is read. Its
+     * roots are the repositories that hold them, found by `.git` alone, so that other calls see them as busy.
+     */
+    scope?: ReplaceScope;
 }
+
+/** The record a narrow capture leaves for its post phase (`narrow.json` of the call folder). */
+export interface NarrowCapture {
+    renameModule: boolean;
+    /** Named files that exist and got no copy (over a size cap, a cloud placeholder). */
+    unseen: Array<{ path: string; mtimeMs: number }>;
+}
+
+export const NARROW_FILE = "narrow.json";
 
 /** The roots of a call and whether its command only reads, so the status reads can be prepared before the capture. */
 export function captureStart(payload: HookPayload, config: DiffConfig): CaptureStart {
+    // Without the named-path pass a narrow capture would copy nothing.
+    const scope =
+        isReplaceTool(payload.tool) && config.watchNamedPaths
+            ? replaceToolScope(payload.toolInput, payload.sessionId)
+            : null;
+
+    if (scope) {
+        const skipped: string[] = [];
+        const roots = fileRoots(scope.files, config, skipped);
+        return { dirs: [scope.cwd], roots, skipped, readOnly: false, scope };
+    }
+
     const readOnly = readOnlyCommand(payload.command);
     const dirs = workDirs(payload.command, payload.cwd, readOnly);
     const skipped: string[] = [];
     const roots = rootsOf(dirs, config, skipped);
     return { dirs, roots, skipped, readOnly };
+}
+
+/** The repositories that hold the files, without a git process; a file in a cloud folder has none. */
+function fileRoots(files: string[], config: DiffConfig, skipped: string[]): CapturedRoot[] {
+    const roots = new Set<string>();
+
+    for (const file of files) {
+        const root = repoRootOf(dirname(file));
+
+        if (root === null || roots.size >= config.maxRoots) {
+            continue;
+        }
+
+        if (underCloudRoot(root)) {
+            skipped.push(`${root}: under a cloud storage folder, not captured`);
+            continue;
+        }
+
+        roots.add(canonical(root));
+    }
+
+    return [...roots].map((root) => ({ root, head: null }));
 }
 
 export function capturePre(
@@ -640,9 +690,14 @@ export function capturePre(
     const skipped: string[] = [...begun.skipped];
     const captured_roots: CapturedRoot[] = begun.roots;
     const roots = captured_roots.map((entry) => entry.root);
-    const wanted = config.watchNamedPaths
-        ? namedArguments(payload.command, dirs).filter((path) => !harnessOwnFile(path))
-        : [];
+    const scope = begun.scope;
+    // A file the input names is wanted in a repository even when the hooks write beside it; outside one it is the
+    // harness's own log or transcript.
+    const wanted = scope
+        ? scope.files.filter((path) => repoRootOf(dirname(path)) !== null || !harnessOwnFile(path))
+        : config.watchNamedPaths
+          ? namedArguments(payload.command, dirs).filter((path) => !harnessOwnFile(path))
+          : [];
     let captured = 0;
 
     const session = safeSegment(payload.sessionId);
@@ -693,13 +748,37 @@ export function capturePre(
     // the same.
     const readOnly = begun.readOnly;
     const reads = status ?? gitReads(readOnly ? "deletions" : "all");
+    // A named file is never dropped from a narrow call for a count cap: the input lists every one.
+    const namedCap = scope ? Math.max(config.maxNamedPaths, wanted.length) : config.maxNamedPaths;
 
     // The named-path pass runs FIRST so a capture with no git root still produces a call
     // directory. The post phase gates on `roots.txt`, and returning early when `roots` was
     // empty is exactly what made an edit outside every repository unreportable.
-    const named = captureNamed({ dir, paths: wanted, config, takeCopies: !readOnly, copyFile });
+    const named = captureNamed({
+        dir,
+        paths: wanted,
+        config: { ...config, maxNamedPaths: namedCap },
+        takeCopies: !readOnly,
+        copyFile,
+    });
 
     skipped.push(...named.skipped);
+
+    if (scope) {
+        const copied = new Set(named.entries.map((entry) => entry.path));
+        const record: NarrowCapture = {
+            renameModule: scope.renameModule,
+            unseen: wanted.flatMap((path) => {
+                if (copied.has(path)) {
+                    return [];
+                }
+
+                const stat = statSync(path, { throwIfNoEntry: false });
+                return stat?.isFile() ? [{ path, mtimeMs: stat.mtimeMs }] : [];
+            }),
+        };
+        writePrivateFile(join(dir, NARROW_FILE), SafeJSON.stringify(record));
+    }
     writePrivateFile(join(dir, "stamp"), String(Math.floor(Date.now() / 1000)));
     // `stamp` is whole seconds (mtime comparisons); the writer journal needs the real start.
     writePrivateFile(join(dir, "started-ms"), String(Date.now()));
@@ -726,7 +805,8 @@ export function capturePre(
     // One line per root, aligned by index with roots.txt. An empty line means "no HEAD".
     writePrivateFile(join(dir, "heads.txt"), captured_roots.map((entry) => entry.head ?? "").join("\n"));
 
-    roots.forEach((root, index) => {
+    // A narrow call reads no status: its named copies above are its whole before state.
+    (scope ? [] : roots).forEach((root, index) => {
         // A reader needs only the already-deleted tracked paths. Its post phase still takes a fresh
         // full status so a concurrent writer's untracked file is attributed correctly.
         const entries = reads.read(root).entries;

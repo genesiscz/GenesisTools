@@ -1,3 +1,4 @@
+import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { copilotHost } from "@genesiscz/utils/agent/hosts/copilot";
 import type { HookCallerFacts } from "@genesiscz/utils/agent/identity/types";
 import { byHarness, isAccountProviderAlias, type PerHarness } from "@genesiscz/utils/ai/providers/alias-list";
@@ -116,20 +117,117 @@ export function isDiffedTool(toolName: unknown): boolean {
  */
 export function replaceToolCommand(input: Record<string, unknown> | undefined): string {
     const cwd = str(input?.cwd);
-    const edits = Array.isArray(input?.edits) ? input.edits : [];
-    const files = edits.flatMap((edit) => {
-        const item = record(edit);
-        return [str(item?.file), str(item?.renameTo)].filter((path): path is string => Boolean(path));
-    });
-    const moduleFile = str(record(input?.renameModule)?.file);
 
     return shellCommandLine([
         "fable-replace",
         ...(cwd ? ["--cwd", cwd] : []),
         ...(input?.dryRun === true ? ["--dry"] : []),
-        ...files,
-        ...(moduleFile ? [moduleFile] : []),
+        ...replaceToolPaths(input),
     ]);
+}
+
+/** Every path a genesis_replace input names, as written: each file item and its `renameTo`, and a renamed module. */
+function replaceToolPaths(input: Record<string, unknown> | undefined): string[] {
+    const edits = Array.isArray(input?.edits) ? input.edits : [];
+    const paths = [input, ...edits].flatMap((edit) => {
+        const item = record(edit);
+        return [str(item?.file), str(item?.renameTo)];
+    });
+    const moduleFile = str(record(input?.renameModule)?.file);
+
+    return [...paths, moduleFile].filter((path): path is string => Boolean(path));
+}
+
+/** Where a renameModule moves its module: `<dir>/<to><ext>`, as fable-replace does. */
+function movedModulePath(input: Record<string, unknown>): string[] {
+    const renamed = record(input.renameModule);
+    const file = str(renamed?.file);
+    const to = str(renamed?.to);
+
+    return file && to ? [join(dirname(file), `${to}${extname(file)}`)] : [];
+}
+
+/**
+ * The input keys that keep a call's writes within the files it names and the ones fable-replace's journal reports.
+ * A key that is not here may run a command or write elsewhere (`verify`, `spec`, `temporarily`, `undo`, a door of
+ * a later version), so the call keeps the whole-repository snapshot.
+ */
+const NARROW_KEYS = new Set([
+    "cwd",
+    "edits",
+    "renameModule",
+    "dryRun",
+    "diff",
+    "check",
+    "report",
+    "sessionId",
+    // The keys of one flat file item.
+    "file",
+    "ops",
+    "find",
+    "replace",
+    "kind",
+    "count",
+    "expect",
+    "all",
+    "flags",
+    "content",
+    "createWith",
+    "delete",
+    "renameTo",
+    "overwrite",
+    "gitMove",
+    "allowGenerated",
+    "expectAfter",
+    "absentAfter",
+    "absentInChange",
+    "expectSha256",
+    "insertAfter",
+    "insertBefore",
+]);
+
+/** What a genesis_replace call writes, when its input says so. */
+export interface ReplaceScope {
+    cwd: string;
+    /** Absolute paths, in input order, each one once. A renameModule names its old and new module file only. */
+    files: string[];
+    /** The call may rewrite importers that the input does not name; they come from fable-replace's journal. */
+    renameModule: boolean;
+}
+
+/**
+ * The files of a genesis_replace input that the hooks can capture one by one, or null when the call must keep the
+ * whole-repository snapshot: a door whose files the input does not name (`spec`, a file door), a command that may
+ * write others (`verify`, `check: "full"`), a backup filed under another session, or a key this list does not know.
+ */
+export function replaceToolScope(
+    input: Record<string, unknown> | undefined,
+    sessionId: string | undefined
+): ReplaceScope | null {
+    const cwd = str(input?.cwd);
+
+    if (!input || !cwd || !isAbsolute(cwd) || Object.keys(input).some((key) => !NARROW_KEYS.has(key))) {
+        return null;
+    }
+
+    // The journal line of the run carries this id, and a run filed under another one is not found.
+    if (
+        (input.check !== undefined && input.check !== "none" && input.check !== "fast") ||
+        (input.sessionId && input.sessionId !== sessionId)
+    ) {
+        return null;
+    }
+
+    const edits = input.edits;
+
+    if (edits !== undefined && (!Array.isArray(edits) || !edits.every((edit) => str(record(edit)?.file)))) {
+        return null;
+    }
+
+    const paths = [...replaceToolPaths(input), ...movedModulePath(input)];
+    const files = [...new Set(paths.map((path) => resolve(cwd, path)))];
+
+    return files.length > 0 ? { cwd, files, renameModule: input.renameModule !== undefined } : null;
 }
 
 /** The harness of each spelling, first in driver order: snake_case is Claude's, camelCase Grok's. */
