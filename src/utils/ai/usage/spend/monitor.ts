@@ -139,11 +139,17 @@ export function findRecentTranscripts(
     minMtimeMs: number,
     driver: MonitorDriver,
     /** Path test run BEFORE stat(), so a rejected transcript costs no syscall. */
-    accept?: (file: string) => boolean
+    accept?: (file: string) => boolean,
+    /** Asked before each folder: true stops the walk with what it has. */
+    expired?: () => boolean
 ): string[] {
     const found = new Set<string>();
 
     const walk = (dir: string, depth: number): void => {
+        if (expired?.()) {
+            return;
+        }
+
         let entries: import("node:fs").Dirent[];
         try {
             entries = readdirSync(dir, { withFileTypes: true });
@@ -268,6 +274,8 @@ interface MonitorCache {
  * previously-quiet DEEP directory waits for the next sweep.
  */
 const SWEEP_TTL_MS = 10 * 60 * 1000;
+const SWEEP_BUDGET_MS = 8_000;
+const CHECKPOINT_MS = 2_000;
 
 function cachePath(storage: Storage): string {
     return join(storage.getCacheDir(), "monitor-cache.json");
@@ -626,6 +634,10 @@ export interface BuildMonitorOptions {
     readWindowBytes?: number;
     /** Full-sweep interval override (tests; 0 = sweep every run). */
     sweepTtlMs?: number;
+    /** How long one agent's sweep may walk before it keeps the known files instead (tests). */
+    sweepBudgetMs?: number;
+    /** How often a long parse saves its progress (tests; 0 = after every file). */
+    checkpointMs?: number;
     /** Subset of agents to read. Defaults to all of them. */
     drivers?: readonly MonitorDriver[];
 }
@@ -644,6 +656,9 @@ interface ScanOptions {
     now: Date;
     minMtimeMs: number;
     sweepTtlMs: number;
+    sweepBudgetMs: number;
+    /** Called between two files: saves what has been parsed so far when the last save is old enough. */
+    checkpoint: () => void;
     pricing: PricingTable;
     tailReader: typeof readTail;
     windowBytes?: number;
@@ -665,12 +680,21 @@ function scanAgent(options: ScanOptions): ScanResult {
     const rootsChanged = cache.rootsKey !== rootsKey;
     const sweepDue = rootsChanged || now.getTime() - cache.sweepAt >= options.sweepTtlMs;
     let files: string[];
+    // False when the walk stopped at its time budget: its list is then not the whole window.
+    let complete = true;
 
     if (sweepDue) {
-        files = findRecentTranscripts(roots, minMtimeMs, driver);
-        cache.sweepAt = now.getTime();
-        cache.rootsKey = rootsKey;
-        cache.rootChildren = listRootChildren(roots);
+        const deadline = performance.now() + options.sweepBudgetMs;
+        files = findRecentTranscripts(roots, minMtimeMs, driver, undefined, () => {
+            const late = performance.now() >= deadline;
+            complete &&= !late;
+            return late;
+        });
+
+        // What the last complete sweep knew still counts, so a slow disk never shrinks a total.
+        if (!complete && Object.keys(cache.files).length > 0) {
+            files = [...new Set([...files, ...fastCandidates(driver, roots, cache, minMtimeMs)])];
+        }
     } else {
         files = fastCandidates(driver, roots, cache, minMtimeMs);
     }
@@ -725,6 +749,7 @@ function scanAgent(options: ScanOptions): ScanResult {
         cache.files[file] = entry;
         parsedFiles++;
         dirty = true;
+        options.checkpoint();
     }
 
     // Re-stamped for every candidate, not just the parsed ones: binding a home
@@ -743,7 +768,11 @@ function scanAgent(options: ScanOptions): ScanResult {
         }
     }
 
-    if (sweepDue) {
+    // Stamped only here, after every file was read: a run killed before this sweeps again.
+    if (sweepDue && complete) {
+        cache.sweepAt = now.getTime();
+        cache.rootsKey = rootsKey;
+        cache.rootChildren = listRootChildren(roots);
         // Drop cache rows for files that fell out of the window (or were deleted).
         const live = new Set(files);
 
@@ -819,6 +848,18 @@ export function buildMonitorReport(options: BuildMonitorOptions): MonitorReport 
     let parsedFiles = 0;
     let recentFiles = 0;
     let dirty = false;
+    // A run the caller kills (the popup gives it 15 s) keeps what it parsed, so the next one does not start over.
+    const save = (): void => {
+        atomicWriteFileSync(cachePath(storage), SafeJSON.stringify(cache, { strict: true }));
+        dirty = false;
+    };
+    let savedAt = performance.now();
+    const checkpoint = (): void => {
+        if (performance.now() - savedAt >= (options.checkpointMs ?? CHECKPOINT_MS)) {
+            save();
+            savedAt = performance.now();
+        }
+    };
 
     for (const driver of drivers) {
         const result = scanAgent({
@@ -828,6 +869,8 @@ export function buildMonitorReport(options: BuildMonitorOptions): MonitorReport 
             now,
             minMtimeMs,
             sweepTtlMs,
+            sweepBudgetMs: options.sweepBudgetMs ?? SWEEP_BUDGET_MS,
+            checkpoint,
             pricing: options.pricing,
             tailReader,
             windowBytes: options.readWindowBytes,
@@ -837,11 +880,12 @@ export function buildMonitorReport(options: BuildMonitorOptions): MonitorReport 
         parsedFiles += result.parsedFiles;
         recentFiles += result.recentFiles;
         dirty ||= result.dirty;
-    }
 
-    // The cache holds a row per event, so an unchanged run must not pay for rewriting it.
-    if (dirty) {
-        atomicWriteFileSync(cachePath(storage), SafeJSON.stringify(cache, { strict: true }));
+        // The cache holds a row per event, so an unchanged run must not pay for rewriting it.
+        if (dirty) {
+            save();
+            savedAt = performance.now();
+        }
     }
 
     const overall = emptyAgentTotals();

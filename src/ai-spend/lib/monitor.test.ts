@@ -343,6 +343,83 @@ describe("monitor report", () => {
         expect(second.today.tokens).toBe(2_850_000 + 1_000_000 + 1_000_000 + 500_000);
     });
 
+    test("a run that dies in the second agent keeps the first agent's rows", () => {
+        const codexDir = join(home, ".codex", "sessions", "2026", "01", "01");
+        mkdirSync(codexDir, { recursive: true });
+        writeFileSync(join(codexDir, "rollout-x.jsonl"), "{}\n");
+        const storage = new Storage("ai-spend");
+
+        expect(() =>
+            buildMonitorReport({
+                home,
+                pricing: DEFAULT_PRICING,
+                storage,
+                drivers: [claudeDriver, codexDriver],
+                readTailFn: (path, _offset, _size) => {
+                    if (path.includes(".codex")) {
+                        throw new Error("killed");
+                    }
+
+                    return readFileSync(path, "utf8");
+                },
+            })
+        ).toThrow("killed");
+
+        const second = buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, drivers: [claudeDriver] });
+        expect(second.parsedFiles).toBe(0);
+        expect(second.today.cost).toBeCloseTo(3.48, 5);
+    });
+
+    test("a run that dies in the middle of a long parse keeps the files it finished", () => {
+        const storage = new Storage("ai-spend");
+        let reads = 0;
+
+        expect(() =>
+            buildMonitorReport({
+                home,
+                pricing: DEFAULT_PRICING,
+                storage,
+                drivers: [claudeDriver],
+                checkpointMs: 0,
+                readTailFn: (path, _offset, _size) => {
+                    if (++reads === 3) {
+                        throw new Error("killed");
+                    }
+
+                    return readFileSync(path, "utf8");
+                },
+            })
+        ).toThrow("killed");
+
+        const second = buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, drivers: [claudeDriver] });
+        expect(second.parsedFiles).toBe(1);
+        expect(second.today.cost).toBeCloseTo(3.48, 5);
+    });
+
+    test("a sweep over its time budget keeps the known files and sweeps again next time", () => {
+        const storage = new Storage("ai-spend");
+        const run = (extra: Partial<BuildMonitorOptions>): MonitorReport =>
+            buildMonitorReport({
+                home,
+                pricing: DEFAULT_PRICING,
+                storage,
+                drivers: [claudeDriver],
+                sweepTtlMs: 0,
+                ...extra,
+            });
+        run({});
+        const before = statSync(join(storage.getCacheDir(), "monitor-cache.json")).mtimeMs;
+
+        const cut = run({ sweepBudgetMs: 0 });
+        expect(cut.recentFiles).toBe(3);
+        expect(cut.today.cost).toBeCloseTo(3.48, 5);
+        const sweptAt = SafeJSON.parse(readFileSync(join(storage.getCacheDir(), "monitor-cache.json"), "utf8"), {
+            strict: true,
+        }).agents.claude.sweepAt;
+        expect(sweptAt).toBeLessThanOrEqual(before);
+        expect(run({}).recentFiles).toBe(3);
+    });
+
     test("a run that changed nothing does not rewrite the cache, and a run that parsed does", () => {
         const storage = new Storage("ai-spend");
         const cacheFile = join(storage.getCacheDir(), "monitor-cache.json");
