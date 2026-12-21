@@ -50,6 +50,8 @@ A helper that two tools need lives once, in `src/utils/`. The package rules of t
 
 ## Design skills: load them before you decide a shape
 
+- `performance` (`.claude/skills/performance/`): "slow", "burns CPU", "the Mac is loaded".
+- `ux` (`.claude/skills/ux/`): "the UI looks wrong", "it jumps", "the error is unreadable".
 - `architecture` (`.claude/skills/architecture/`): before you add a config key, a field of a saved JSON shape, a CLI flag set, a branch on a provider or harness name, or a second implementation of anything. It names the axis to nest by, the loader migration, and the interface plus exhaustive table that replaces name branches.
 - `balanced-coupling` with `review`: a design review of a new or growing area, a decision to split or merge modules, or "why is this change so expensive?".
 - `api-and-interface-design`: a new public interface (an `@genesiscz/utils` export, an MCP tool, an HTTP route), a saved JSON shape, a CLI flag set, or a deprecation.
