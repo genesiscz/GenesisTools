@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/atoms/fold-chevron.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/atoms/fold-chevron.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // FoldChevron (PM page grammar § 8, polish loop 1 P11): the ONE chevron a
 // fold turns — a sprint, a release, a state group, the kit Fold. A
 // ChevronRight on its own 16px (or 12px) box that turns 90° as the fold

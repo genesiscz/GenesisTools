@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/layout/section.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/layout/section.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // Section / SectionHead (DESIGN.md § Sections and groups, § Vertical rhythm):
 // the ONE category head and its body, on the ground — never a box.
 //

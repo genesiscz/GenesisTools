@@ -3,6 +3,7 @@
  * area. A handler returns a `Reply`; it never prints.
  */
 
+import { isIsoDay } from "@genesiscz/utils/date";
 import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import {
     type Diagnostic,
@@ -356,16 +357,12 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
     });
 }
 
-function isDay(value: string): boolean {
-    return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
-}
-
 /** A planning date must be a real day. The check is here and not in the schema, so the reply names the flag. */
 function planRefusal(verb: string, p: { start?: string | null; due?: string | null }): Reply<never> | null {
     for (const key of ["start", "due"] as const) {
         const value = p[key];
 
-        if (typeof value === "string" && !isDay(value)) {
+        if (typeof value === "string" && !isIsoDay(value)) {
             return failReply(verb, [
                 errorDiagnostic("INVALID_DATE", `--${key} takes a day as YYYY-MM-DD, not "${value}".`, key),
             ]);
@@ -1582,11 +1579,15 @@ export const workHandlers: WorkHandlers = {
 
             if ("missing" in resolved) {
                 return failReply("batch", [
-                    errorDiagnostic(
-                        "BATCH_REF",
-                        `Call ${index + 1} (${call.method}) names ${resolved.missing}, but no earlier call of this batch made an item; nothing after it ran.`,
-                        "calls"
-                    ),
+                    {
+                        ...errorDiagnostic(
+                            "BATCH_REF",
+                            `Call ${index + 1} (${call.method}) names ${resolved.missing}, but no earlier call of this batch made an item; nothing after it ran.`,
+                            "calls"
+                        ),
+                        // The earlier calls ran and stay: their ids and receipts go back, so a retry repeats none.
+                        data: { completed: replies },
+                    },
                 ]);
             }
 
@@ -1601,10 +1602,13 @@ export const workHandlers: WorkHandlers = {
 
             if (!reply.ok) {
                 return failReply("batch", [
-                    errorDiagnostic(
-                        "BATCH_STOPPED",
-                        `Call ${index + 1} (${call.method}) failed; the rest did not run.`
-                    ),
+                    {
+                        ...errorDiagnostic(
+                            "BATCH_STOPPED",
+                            `Call ${index + 1} (${call.method}) failed; the rest did not run.`
+                        ),
+                        data: { completed: replies.slice(0, -1) },
+                    },
                     ...reply.diagnostics,
                 ]);
             }

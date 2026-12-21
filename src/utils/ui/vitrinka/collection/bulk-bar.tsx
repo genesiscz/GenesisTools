@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/collection/bulk-bar.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/collection/bulk-bar.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // BulkBar (Vitrinka for Teams D11): what a selection can do, floating at the
 // foot of the list while rows are selected — "3 selected" first, then the
 // verbs (status, assign, label, move, delete), then Clear. Reversible verbs

@@ -20,7 +20,7 @@ import { Select } from "@ui/arc/select/select";
 import { COLLAPSED, GROUPS, ME, TASKS, TEAMS, TODAY, UPDATES } from "./gantt-timeline-data";
 import type { GanttGroup, GanttTask, GanttTeam, GanttUpdate } from "./gantt-timeline-data";
 import type { GanttGrouping, GanttZoom, Plan } from "./gantt-timeline-model";
-import { DAY, buildLanes, buildPlans, clamp, cx, doneShare, parse, short, toIso } from "./gantt-timeline-model";
+import { DAY, buildLanes, buildPlans, calendarSpan, clamp, coverSpan, cx, doneShare, ownerIds, parse, short, toIso } from "./gantt-timeline-model";
 import { Chart } from "./gantt-timeline-chart";
 import type { ChartHandle } from "./gantt-timeline-chart";
 import { Details, Summary } from "./gantt-timeline-panel";
@@ -91,7 +91,7 @@ function ShellBridge({ bridgeRef }: { bridgeRef: RefObject<ShellApi | null> }) {
 }
 
 export function GanttTimeline({
-  title = "Atlas 4.0", groups = GROUPS, tasks: tasksProp, defaultTasks = TASKS, onTasksChange, today = TODAY,
+  title = "Atlas 4.0", groups = GROUPS, tasks: tasksProp, defaultTasks: seedTasks, onTasksChange, today = TODAY,
   zoom: zoomProp, defaultZoom = "week", onZoomChange, collapsed: collapsedProp, defaultCollapsed = COLLAPSED, onCollapsedChange,
   teams = TEAMS, defaultGrouping = "phase", updates: seedUpdates = UPDATES, workspace = "Waypoint", className,
 }: GanttTimelineProps) {
@@ -100,6 +100,9 @@ export function GanttTimeline({
   const chartRef = useRef<ChartHandle | null>(null);
   const bridge = useRef<ShellApi | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const defaultTasks = seedTasks ?? TASKS;
+  // (GenesisTools) A controlled plan is reset only to a baseline its owner gave, never to the sample one.
+  const baseline = tasksProp === undefined ? defaultTasks : seedTasks;
   const lastEdit = useRef<{ key: string; time: number } | null>(null);
 
   const [innerTasks, setInnerTasks] = useState(defaultTasks);
@@ -126,13 +129,11 @@ export function GanttTimeline({
   const { copied, copy } = useCopy();
 
   // The calendar spans the plan with room on both sides, starting on a Monday.
-  const [range] = useState(() => {
-    const starts = defaultTasks.map(task => parse(task.start)), ends = defaultTasks.map(task => parse(task.milestone ? task.start : task.end));
-    const first = Math.min(...starts, parse(today)) - 7 * DAY, last = Math.max(...ends, parse(today)) + 28 * DAY;
-    const origin = first - ((new Date(first).getUTCDay() + 6) % 7) * DAY;
-    return { origin, days: Math.ceil((last - origin) / DAY / 7) * 7 };
-  });
-  const { origin, days } = range;
+  // (GenesisTools) It follows the plan on screen and only ever widens, so dates that arrive later stay inside it.
+  const [range, setRange] = useState(() => calendarSpan(tasks, today));
+  const covering = coverSpan(range, calendarSpan(tasks, today));
+  if (covering !== range) setRange(covering);
+  const { origin, days } = covering;
   const todayDay = Math.round((parse(today) - origin) / DAY);
   const dateOf = (day: number) => origin + day * DAY;
   const label = (start: number, len: number, milestone?: boolean) => milestone || len <= 1
@@ -141,11 +142,7 @@ export function GanttTimeline({
   const plans = useMemo(() => buildPlans(tasks, origin, todayDay, teams), [tasks, origin, todayDay, teams]);
   const planOf = new Map(plans.map(plan => [plan.task.id, plan]));
   const lanes = useMemo(() => buildLanes(grouping, plans, groups, teams), [grouping, plans, groups, teams]);
-  const people = useMemo(() => {
-    const list: PersonId[] = [];
-    defaultTasks.forEach(task => { if (task.assignee && !list.includes(task.assignee)) list.push(task.assignee); });
-    return list;
-  }, [defaultTasks]);
+  const people = useMemo(() => ownerIds(tasks, owners), [tasks, owners]);
 
   const q = query.trim().toLowerCase();
   const inFilter = (id: string | null, plan: (typeof plans)[number]) => {
@@ -240,9 +237,10 @@ export function GanttTimeline({
   }
 
   function reset() {
+    if (!baseline) return;
     setHistory([]);
     lastEdit.current = null;
-    write(defaultTasks, { id: "", start: "", end: "", kind: "reset" }, false);
+    write(baseline, { id: "", start: "", end: "", kind: "reset" }, false);
     setSelectedId(null);
     setStatus({ text: "Plan reset to its first version" });
   }
@@ -432,7 +430,7 @@ export function GanttTimeline({
             </p>
             <div className={styles.footerActions}>
               <Button variant="ghost" size="sm" className={styles.footButton} onClick={undo} disabled={!history.length} aria-label="Undo"><Undo2 size={16} strokeWidth={1.75} aria-hidden="true" /><span className={styles.toolLabel}>Undo</span></Button>
-              <Button variant="ghost" size="sm" className={styles.footButton} onClick={reset} disabled={tasks === defaultTasks} aria-label="Reset the plan"><RotateCcw size={16} strokeWidth={1.75} aria-hidden="true" /><span className={styles.toolLabel}>Reset</span></Button>
+              {baseline && <Button variant="ghost" size="sm" className={styles.footButton} onClick={reset} disabled={tasks === baseline} aria-label="Reset the plan"><RotateCcw size={16} strokeWidth={1.75} aria-hidden="true" /><span className={styles.toolLabel}>Reset</span></Button>}
             </div>
           </footer>
         </>}
@@ -467,7 +465,7 @@ export function GanttTimeline({
         account={{
           name: person(ME).name, detail: "emma@waypoint.studio", avatar: `/media/people/${ME}.svg`,
           menu: [
-            { id: "reset", label: "Reset the plan", icon: RotateCcw, onSelect: reset },
+            ...(baseline ? [{ id: "reset", label: "Reset the plan", icon: RotateCcw, onSelect: reset }] : []),
             { id: "signout", label: "Sign out", icon: LogOut, danger: true, separatorBefore: true, onSelect: () => { setSignedOut(true); setSelectedId(null); } },
           ],
         }}

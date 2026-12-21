@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/atoms/item-lead.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/atoms/item-lead.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The leading slot of every menu and command row (nav shell redesign
 // I9–I11): a fixed 20px box before the words, where a state dot, a type
 // glyph, a priority glyph or a person (ActorAvatar sm / EmptyAvatar) sits.

@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/domain/state-dot.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/domain/state-dot.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The state's dot (PM page grammar § 9; polish loop 2, P46): 8px, the
 // state's colour (a token reference the caller hands in), paint only. Its
 // own file so the first-paint rows (pm/components/task-bits, the kit

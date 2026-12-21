@@ -91,3 +91,42 @@ export function doneShare(plans: Plan[]) {
   const work = plans.filter(plan => !plan.task.milestone), total = work.reduce((sum, plan) => sum + plan.len, 0);
   return total ? work.reduce((sum, plan) => sum + plan.len * (plan.task.progress ?? 0), 0) / total : 0;
 }
+
+/** (GenesisTools) The days a calendar shows: origin is a UTC Monday, days a multiple of 7. */
+export interface CalendarSpan { origin: number; days: number }
+
+/** (GenesisTools) The span of a plan and today, with a week before and four after. */
+export function calendarSpan(tasks: readonly GanttTask[], today: string): CalendarSpan {
+  const starts = tasks.map(task => parse(task.start)), ends = tasks.map(task => parse(task.milestone ? task.start : task.end));
+  const first = Math.min(...starts, parse(today)) - 7 * DAY, last = Math.max(...ends, parse(today)) + 28 * DAY;
+  const origin = first - ((new Date(first).getUTCDay() + 6) % 7) * DAY;
+  return { origin, days: Math.ceil((last - origin) / DAY / 7) * 7 };
+}
+
+/** (GenesisTools) "current" widened to hold "needed"; the same object when it already does, so it can sit in state. */
+export function coverSpan(current: CalendarSpan, needed: CalendarSpan): CalendarSpan {
+  const origin = Math.min(current.origin, needed.origin);
+  const end = Math.max(current.origin + current.days * DAY, needed.origin + needed.days * DAY);
+  if (origin === current.origin && end === current.origin + current.days * DAY) return current;
+  return { origin, days: Math.ceil((end - origin) / DAY / 7) * 7 };
+}
+
+/** (GenesisTools) Who the owner filter offers: the plan's owners, and any still picked so it can be unpicked. */
+export function ownerIds(tasks: readonly GanttTask[], picked: readonly PersonId[]): PersonId[] {
+  const ids = new Set<PersonId>();
+  for (const task of tasks) if (task.assignee) ids.add(task.assignee);
+  for (const id of picked) ids.add(id);
+  return [...ids];
+}
+
+/** (GenesisTools) The dates a released bar commits. A start handle never moves the inclusive end, however far it went. */
+export function committedSpan(mode: "move" | "start" | "end", bar: { start: number; len: number }, plan: { start: number; len: number }, milestone: boolean): { start: number; len: number } {
+  if (milestone) return { start: Math.round(bar.start), len: 0 };
+  if (mode === "start") {
+    const end = plan.start + plan.len;
+    const start = Math.min(Math.round(bar.start), end - 1);
+    return { start, len: end - start };
+  }
+
+  return { start: Math.round(bar.start), len: Math.max(1, Math.round(bar.len)) };
+}

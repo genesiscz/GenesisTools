@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/atoms/text-action.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/atoms/text-action.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // TextAction: the quiet worded action (DESIGN.md § Where actions live;
 // polish loop 2, P45/P104) — every worded inline verb on the ONE quiet verb
 // face (QUIET_VERB, kit/core/control-variants): sentence case in the meta

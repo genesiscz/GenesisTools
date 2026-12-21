@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/atoms/popover.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/atoms/popover.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // shadcn Popover on radix, warm tokens. Positioning is radix's — the PM
 // surface never hand-rolls a floating layer. Every popover keeps `edgeRoom()`
 // clear of the screen (on a phone: 24px gutters, and the bottom above the tab
@@ -70,15 +70,21 @@ function useDialogEdgeClear(): [(node: HTMLDivElement | null) => void, number] {
   return [ref, nudge];
 }
 
-export function PopoverContent({ className, align = "start", sideOffset = 6, collisionPadding, onCloseAutoFocus, ...props }: ComponentProps<typeof Primitive.Content>) {
+export function PopoverContent({ className, align = "start", sideOffset = 6, collisionPadding, onCloseAutoFocus, ref, ...props }: ComponentProps<typeof Primitive.Content>) {
   const active = useViewActive();
   const [edgeRef, nudge] = useDialogEdgeClear();
+  // (GenesisTools) A caller's ref joins the edge measurement instead of replacing it.
+  const setNode = useCallback((node: HTMLDivElement | null) => {
+    edgeRef(node);
+    if (typeof ref === "function") ref(node);
+    else if (ref) ref.current = node;
+  }, [edgeRef, ref]);
   // The room is read at render: the keyboard rising or falling re-reads it.
   useKeyboardUp();
   return (
     <Primitive.Portal>
       <Primitive.Content
-        ref={edgeRef}
+        ref={setNode}
         onCloseAutoFocus={(event) => {
           if (!active) event.preventDefault();
           onCloseAutoFocus?.(event);

@@ -14,7 +14,7 @@ import type {
 import { type LoadProjectRules, loadWorkRules, type ProjectLocation } from "./rules/load";
 import type { ResolvedRules } from "./rules/resolve";
 import type { WorkCommand, WriteEnv } from "./store/decide";
-import { newItemId } from "./store/decide";
+import { newItemId, subtreeOf } from "./store/decide";
 import { selectItem } from "./store/rows";
 import {
     type PendingWrite,
@@ -130,8 +130,10 @@ async function rulesForCommand(
                   ? command.from
                   : [];
     const locations = new Map<string, ProjectLocation>();
+    const moved = command.verb === "move" && command.project !== undefined ? view.resolve(command.ref)?.item : null;
 
-    for (const ref of refs) {
+    // A move to another project rewrites what is below the item, so each of those projects judges its own items.
+    for (const ref of [...refs, ...(moved ? subtreeOf(view, moved.id) : [])]) {
         const item = view.resolve(ref)?.item;
         if (item !== undefined && item.project !== ctx.project && !locations.has(item.project)) {
             locations.set(item.project, {

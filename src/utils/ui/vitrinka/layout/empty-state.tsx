@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/layout/empty-state.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/layout/empty-state.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // EmptyState / QuietLine (DESIGN.md § Empty, loading, errors, receipts;
 // § Motion "a list becomes empty by a change"): an empty place says what it
 // is and holds the one verb that fills it — never a dead sentence.

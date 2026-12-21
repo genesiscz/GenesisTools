@@ -64,6 +64,9 @@ export const Combobox = forwardRef<HTMLInputElement, ComboboxProps>(function Com
     className,
     disabled,
     onFocus,
+    name,
+    form,
+    required,
     ...inputProps
   },
   forwardedRef,
@@ -199,8 +202,13 @@ export const Combobox = forwardRef<HTMLInputElement, ComboboxProps>(function Com
       <label htmlFor={controlId}>{label}</label>
       <div className={[styles.control, open ? styles.open : "", disabled ? styles.disabled : "", className ?? ""].filter(Boolean).join(" ")}>
         <Search className={styles.searchIcon} size={16} strokeWidth={1.75} aria-hidden="true" />
+        {/* (GenesisTools) The text field holds the search words or a label, so the form value travels in its own field. */}
+        {name !== undefined && <input type="hidden" name={name} form={form} value={selectedValue} disabled={disabled} />}
         <input
           {...inputProps}
+          form={form}
+          // Native validation asks for a selection, not for text in the search field.
+          required={required && !selectedOption}
           ref={inputRef}
           id={controlId}
           type="text"

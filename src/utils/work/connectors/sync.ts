@@ -20,6 +20,7 @@ import { applyChange } from "../store/apply";
 import { journalHead, selectChangesAfter, selectItem, selectPairings, selectRefsFrom } from "../store/rows";
 import { sqlView } from "../store/view";
 import { connectorConfigOf } from "./config";
+import { parentsFirst } from "./order";
 import { type ConnectorScope, outOfScope, outsideRefs, referencedItems } from "./scope";
 import {
     type Connector,
@@ -1267,34 +1268,6 @@ export interface PullPreviewItem {
     title: string;
     /** The outside key of its parent; null when it has none outside. */
     parentKey?: string | null;
-}
-
-/** The outside items with each parent before its children when both are in the batch, else in the order read. */
-function parentsFirst(remotes: readonly RemoteItem[]): RemoteItem[] {
-    const byKey = new Map(remotes.map((remote) => [remote.remoteKey, remote]));
-    const ordered: RemoteItem[] = [];
-    const placed = new Set<string>();
-    const place = (remote: RemoteItem, path: Set<string>): void => {
-        if (placed.has(remote.remoteKey) || path.has(remote.remoteKey)) {
-            return;
-        }
-
-        path.add(remote.remoteKey);
-        const parent = typeof remote.parentKey === "string" ? byKey.get(remote.parentKey) : undefined;
-
-        if (parent !== undefined) {
-            place(parent, path);
-        }
-
-        placed.add(remote.remoteKey);
-        ordered.push(remote);
-    };
-
-    for (const remote of remotes) {
-        place(remote, new Set());
-    }
-
-    return ordered;
 }
 
 /** The item paired with an outside key on one connector: the one in this project, else the only one in any project. */

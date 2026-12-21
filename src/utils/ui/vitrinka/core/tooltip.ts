@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/tooltip.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/tooltip.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The tooltip's ONE timing and geometry contract (nav shell redesign I4),
 // shared by the document-owned chrome layer (ui/dom/tooltip.ts, every
 // `.tipd[aria-label]` / `[data-tip]` outside the board world) and the radix

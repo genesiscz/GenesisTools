@@ -136,7 +136,8 @@ export function parseTemplates(value: unknown): WorkTemplate[] {
 export function templatesFor(saved: readonly WorkTemplate[], project: string, type?: ItemType): WorkTemplate[] {
     const own = saved.filter((template) => template.project === project && project !== "");
     const everywhere = saved.filter((template) => template.project === undefined);
-    const ids = new Set(saved.map((template) => template.id));
+    // Only a saved template this project shows replaces its built-in.
+    const ids = new Set([...own, ...everywhere].map((template) => template.id));
     const builtIns = BUILT_IN_TEMPLATES.filter((template) => !ids.has(template.id));
     const all = [...own, ...everywhere, ...builtIns];
     return type === undefined
@@ -173,7 +174,8 @@ export function parseEstimate(text: string): number | undefined {
     const amount = Number(match[1].replace(",", "."));
     const unit = (match[2] ?? "h").toLowerCase();
     const hours = unit === "m" ? amount / 60 : unit === "d" ? amount * HOURS_PER_DAY : amount;
-    return Number.isFinite(hours) ? Math.round(hours * 100) / 100 : undefined;
+    const rounded = Math.round(hours * 100) / 100;
+    return Number.isFinite(rounded) ? rounded : undefined;
 }
 
 /** The template a name or an id names in a project (case does not matter), or undefined. */

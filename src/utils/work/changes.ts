@@ -32,13 +32,18 @@ export interface ChangesQuery {
     since?: number | string;
     /** Before this seq. */
     before?: number;
+    /** With `since` and no `before`: the oldest matches first, for a reader that reads on from `head`. */
+    follow?: boolean;
     /** 100 when absent, 500 at most. */
     limit?: number;
 }
 
 export interface ChangesResult {
     changes: ChangeRow[];
-    /** The newest seq of the journal: the cursor for the next `since`. */
+    /**
+     * The cursor for the next `since`: the newest seq of the journal. When a `follow` read is cut at its limit, the newest
+     * seq it gave, so the next read carries on there.
+     */
     head: number;
 }
 
@@ -152,14 +157,25 @@ export function changesFeed(db: Database, query: ChangesQuery = {}): ChangesResu
         params.push(query.before);
     }
 
+    // Read before the rows and bounding them, so the cursor never passes a change written in between.
+    const head = journalHead(db);
+    clauses.push("c.seq <= ?");
+    params.push(head);
+    // A reader that follows the journal takes the oldest matches after `since`; newest first would skip the rest.
+    const forward = query.follow === true && query.since !== undefined && query.before === undefined;
     const limit = Math.max(1, Math.min(MAX_LIMIT, Math.trunc(query.limit ?? DEFAULT_LIMIT)));
-    const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
+    const where = ` WHERE ${clauses.join(" AND ")}`;
     const rows = db
         .query<StoredChange, (string | number)[]>(
             `SELECT c.*, i.project AS project FROM changes c LEFT JOIN items i ON i.id = c.item${where}
-             ORDER BY c.seq DESC LIMIT ?`
+             ORDER BY c.seq ${forward ? "ASC" : "DESC"} LIMIT ?`
         )
         .all(...params, limit);
+
+    if (forward) {
+        rows.reverse();
+    }
+
     return {
         changes: rows.map((row) => {
             const change = rowToChange(row);
@@ -176,6 +192,6 @@ export function changesFeed(db: Database, query: ChangesQuery = {}): ChangesResu
                 ...(change.payload !== undefined && change.payload !== null ? { data: change.payload } : {}),
             };
         }),
-        head: journalHead(db),
+        head: forward && rows.length === limit ? rows[0].seq : head,
     };
 }

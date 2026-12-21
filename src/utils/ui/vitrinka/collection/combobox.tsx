@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/collection/combobox.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/collection/combobox.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // Popover + Command composed into the property picker every task property
 // uses (state · priority · assignee · type · sprint · labels): a quiet
 // trigger, a searchable list, and an engine-level "Other…" row so a value
@@ -253,12 +253,14 @@ export function Combobox({ value, options, onChange, label, placeholder = "—",
   // a query shortens the list (core/held-side, vt-2636).
   const held = useHeldSide();
   const pinFocus = usePinFocus(list);
+  // (GenesisTools) One pass over the options, where a search per row made a long picker quadratic.
+  const positions = new Map(options.map((o, index) => [o, index]));
   const row = (o: ComboOption) => {
     const pinned = pinnedSet.has(o.value);
     const toggles = !!pinnable?.(o.value);
     // A row with a toggle is named by its words alone, never "Dana Pin
     // Dana": the option keeps the name it had before the toggle came.
-    const wordsId = toggles ? `${ids}-${options.indexOf(o)}` : undefined;
+    const wordsId = toggles ? `${ids}-${positions.get(o) ?? -1}` : undefined;
     return (
       <CommandItem
         key={o.value || "∅"}

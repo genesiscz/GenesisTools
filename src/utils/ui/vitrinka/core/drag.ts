@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/drag.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/drag.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The ONE drag core (polish loop 7, K7-20, P233): the sensor set and the
 // drop animation every sortable surface reads — the kit Kanban, and the PM
 // List, Backlog and Board — so a drag starts, a finger waits and a card

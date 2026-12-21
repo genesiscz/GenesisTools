@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/collection/pin-toggle.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/collection/pin-toggle.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The long pickers' pin (vt-2541 D11, the parent picker vt-2636): ONE toggle
 // at a row's end, shared by the Combobox (assignee, labels) and the
 // TaskPicker (the parent), so every Pinned group is pinned from the same

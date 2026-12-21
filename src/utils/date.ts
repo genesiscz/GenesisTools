@@ -273,6 +273,12 @@ function isCalendarDay(year: number, month: number, day: number): boolean {
     return at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
 }
 
+/** True for a real day written YYYY-MM-DD. */
+export function isIsoDay(value: string): boolean {
+    const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    return day !== null && isCalendarDay(Number(day[1]), Number(day[2]), Number(day[3]));
+}
+
 /** Local midnight of a checked calendar day; `new Date(y, m, d)` would move years 0-99 to 1900-1999. */
 function localMidnight(year: number, month: number, day: number): Date {
     const at = new Date(0);

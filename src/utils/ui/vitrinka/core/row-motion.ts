@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/row-motion.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/row-motion.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // Lists move as one (DESIGN.md § Motion, rule 5; the --row-* clock): the
 // motion TaskList, ItemList and the Kanban's lanes carry built in, so a page
 // that renders rows gets it without asking.

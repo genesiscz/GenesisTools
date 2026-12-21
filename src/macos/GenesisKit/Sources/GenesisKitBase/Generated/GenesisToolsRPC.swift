@@ -10615,8 +10615,9 @@ public struct WorkChangesParams: Codable, Sendable {
     public var `since`: WorkChangesParamsSince?
     public var `before`: Int?
     public var `limit`: Int?
+    public var `follow`: Bool?
     public var `call`: WorkChangesParamsCall?
-    public init(`project`: String? = nil, `projects`: [String]? = nil, `item`: String? = nil, `actor`: String? = nil, `kinds`: [String]? = nil, `since`: WorkChangesParamsSince? = nil, `before`: Int? = nil, `limit`: Int? = nil, `call`: WorkChangesParamsCall? = nil) {
+    public init(`project`: String? = nil, `projects`: [String]? = nil, `item`: String? = nil, `actor`: String? = nil, `kinds`: [String]? = nil, `since`: WorkChangesParamsSince? = nil, `before`: Int? = nil, `limit`: Int? = nil, `follow`: Bool? = nil, `call`: WorkChangesParamsCall? = nil) {
         self.`project` = `project`
         self.`projects` = `projects`
         self.`item` = `item`
@@ -10625,9 +10626,10 @@ public struct WorkChangesParams: Codable, Sendable {
         self.`since` = `since`
         self.`before` = `before`
         self.`limit` = `limit`
+        self.`follow` = `follow`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `project`; case `projects`; case `item`; case `actor`; case `kinds`; case `since`; case `before`; case `limit`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `project`; case `projects`; case `item`; case `actor`; case `kinds`; case `since`; case `before`; case `limit`; case `follow`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
@@ -10638,6 +10640,7 @@ public struct WorkChangesParams: Codable, Sendable {
         self.`since` = try box.decodeIfPresent(WorkChangesParamsSince.self, forKey: .`since`)
         self.`before` = try box.decodeIfPresent(Int.self, forKey: .`before`)
         self.`limit` = try box.decodeIfPresent(Int.self, forKey: .`limit`)
+        self.`follow` = try box.decodeIfPresent(Bool.self, forKey: .`follow`)
         self.`call` = try box.decodeIfPresent(WorkChangesParamsCall.self, forKey: .`call`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -10650,6 +10653,7 @@ public struct WorkChangesParams: Codable, Sendable {
         try box.encodeIfPresent(`since`, forKey: .`since`)
         try box.encodeIfPresent(`before`, forKey: .`before`)
         try box.encodeIfPresent(`limit`, forKey: .`limit`)
+        try box.encodeIfPresent(`follow`, forKey: .`follow`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
     }
 }

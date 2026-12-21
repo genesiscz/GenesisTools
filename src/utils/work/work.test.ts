@@ -1,7 +1,13 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { makeTempDir } from "@genesiscz/utils/paths";
+import { attachmentPath, attachmentsDir, dropAttachment, isStoredAttachment, storeAttachment } from "./attachments";
+import { checklistOf } from "./checklist";
 import { claimedHandoffTree, handoffClaimantIds, WIDGET_WORK_PREVIEW_CHARS } from "./claimed-handoffs";
 import { workFormatters } from "./formatters";
+import { mentionsOf } from "./mentions";
 import type { ChangeKind } from "./model/change";
 import type { Actor } from "./model/item";
 import { asItemId } from "./model/item";
@@ -10,12 +16,14 @@ import type { ItemState, ItemType } from "./model/vocab";
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
 import { listItems, projectCounts, showItem, triage, workerLabel, workerOf } from "./read";
 import { reopen } from "./reopen";
+import { projectRuleLoader, setWorkConfigValue } from "./rules/load";
 import { type WorkContext, write } from "./service";
 import { applyChange } from "./store/apply";
 import { openWorkDb } from "./store/db";
 import { selectChangesAfter, selectItem } from "./store/rows";
 import { WORK_MIGRATIONS } from "./store/schema";
 import { SIBLING_ORDER } from "./store/view";
+import { parseEstimate, templatesFor } from "./templates";
 
 function actor(sessionId: string | null, extra: Partial<Actor> = {}): Actor {
     return {
@@ -643,5 +651,160 @@ describe("fixed, waits for the owner (P18)", () => {
 
         await write(owner(), { verb: "confirm", refs: [waiting] });
         expect(projectCounts(db)).toEqual([{ project: "Proj", spotted: 1, reopened: 0, fixed: 0, held: 0 }]);
+    });
+});
+
+describe("anchors and project moves", () => {
+    test("a move next to one item named on both sides is refused before a row without a rank gets one", async () => {
+        const c = ctx("s1");
+        const [a, b] = [await spotted(c, "a"), await spotted(c, "b")];
+        db.run("UPDATE items SET rank = NULL WHERE id = ?", [b]);
+        const reply = await write(c, { verb: "move", ref: a, after: b, before: b });
+        expect(reply.diagnostics[0]?.code).toBe("MOVE_ORDER");
+        expect(selectItem(db, b)?.rank).toBeUndefined();
+    });
+
+    test("a move to another project asks the edit rule of every item below, in the project it is in", async () => {
+        const c = ctx("s1");
+        const top = await spotted(c, "top");
+        const child = await spotted(c, "child", { type: "idea" });
+        expect((await write(c, { verb: "move", ref: child, project: "Side" })).ok).toBe(true);
+        expect((await write(c, { verb: "move", ref: child, parent: top })).ok).toBe(true);
+        const configPath = join(makeTempDir("work-move-rules-"), "config.json");
+        const set = await setWorkConfigValue({
+            configPath,
+            path: "projects.Side.rules.types.idea.writes.edit",
+            value: ["owner"],
+        });
+        expect(set.ok).toBe(true);
+        const judged = { ...c, loadRules: projectRuleLoader({ project: "Proj", configPath }) };
+        const reply = await write(judged, { verb: "move", ref: top, project: "Other" });
+        expect(reply.diagnostics[0]?.code).toBe("ROLE_REFUSED");
+        expect([selectItem(db, top)?.project, selectItem(db, child)?.project]).toEqual(["Proj", "Side"]);
+    });
+});
+
+/** A row made straight in the journal, for the states and shapes a verb does not reach in one step. */
+function seed(id: string, type: ItemType, state: ItemState, ts = "2026-11-17T20:00:00.000Z"): void {
+    applyChange(db, {
+        v: 1,
+        item: asItemId(id),
+        actor: actor("s1"),
+        ts,
+        origin: { via: "local" },
+        kind: "created",
+        payload: { title: id, project: "Proj", type, state, tags: [], fields: {} },
+    });
+}
+
+function seedLink(from: string, payload: Record<string, unknown>): void {
+    applyChange(db, {
+        v: 1,
+        item: asItemId(from),
+        actor: actor("s1"),
+        ts: "2026-11-17T20:00:00.000Z",
+        origin: { via: "local" },
+        kind: "linked",
+        payload,
+    });
+}
+
+describe("limits of a list", () => {
+    test("a handoff list is cut and paged in slot order, not in rank order", () => {
+        seed("h_slots", "handoff", "open");
+        seed("w_late", "task", "open");
+        seed("w_early", "task", "open");
+        seedLink("h_slots", { kind: "member", to: "w_late", slot: "t2" });
+        seedLink("h_slots", { kind: "member", to: "w_early", slot: "t1" });
+        const refs = (query: Parameters<typeof listItems>[1]) => {
+            const result = listItems(db, query);
+            return result.ok ? result.rows.map((row) => row.ref) : [];
+        };
+
+        expect(refs({ under: "h_slots", limit: 1 })).toEqual(["w_early"]);
+        expect(refs({ under: "h_slots", limit: 1, after: "w_early" })).toEqual(["w_late"]);
+    });
+
+    test("triage keeps what waits for the owner when the other states fill their limit", async () => {
+        for (let index = 0; index < 2000; index++) {
+            seed(`w_s${index}`, "bug", "spotted");
+        }
+
+        seed("w_waits", "bug", "fixed", "2026-11-18T20:00:00.000Z");
+        const rows = await triage(db, "Proj", async () => false);
+        expect(rows.find((row) => row.ref === "w_waits")?.group).toBe("awaits-owner");
+    });
+});
+
+describe("attachments", () => {
+    const bytes = new TextEncoder().encode("a log line");
+
+    test("a name with a run of dots is stored under a name every reader takes", () => {
+        const stored = storeAttachment({ item: "w_dots", name: "report..txt", bytes });
+        expect(isStoredAttachment(stored.path)).toBe(true);
+        expect(attachmentPath("w_dots", stored.file)).toBe(stored.path);
+        expect(dropAttachment(stored.path)).toBe(true);
+    });
+
+    test("a linked item folder is neither written through, read nor removed from", () => {
+        const outside = makeTempDir("work-outside-");
+        const file = storeAttachment({ item: "w_seed", name: "a.log", bytes }).file;
+        writeFileSync(join(outside, file), bytes);
+        symlinkSync(outside, join(attachmentsDir(), "w_linked"));
+
+        expect(attachmentPath("w_linked", file)).toBeNull();
+        expect(dropAttachment(join(attachmentsDir(), "w_linked", file))).toBe(false);
+        expect(existsSync(join(outside, file))).toBe(true);
+        expect(() => storeAttachment({ item: "w_linked", name: "b.log", bytes })).toThrow("attachment store");
+    });
+});
+
+describe("markdown code", () => {
+    const code = [
+        "> ```",
+        "> - [ ] quoted fence @owner",
+        "> ```",
+        "",
+        "````",
+        "```",
+        "- [ ] inside a longer fence @owner",
+        "````",
+        "~~~",
+        "~~~ not a closer",
+        "- [ ] after a false closer @owner",
+        "~~~",
+        "",
+        "    - [ ] indented code @owner",
+    ].join("\n");
+
+    test("no example in code counts as a task or names a person", () => {
+        expect(checklistOf(code).total).toBe(0);
+        expect(mentionsOf(code)).toEqual([]);
+    });
+
+    test("tasks in lists, nested lists and quotes still count", () => {
+        const list = ["- [ ] parent", "    - [ ] child", "> - [x] quoted", "1. [ ] numbered"].join("\n");
+        expect(checklistOf(list)).toMatchObject({ total: 4, done: 1 });
+    });
+
+    test("a nested task under a wide list marker counts", () => {
+        expect(checklistOf("-   [ ] a\n      - [ ] b").total).toBe(2);
+        expect(checklistOf("1.    [ ] a\n       - [ ] b").total).toBe(2);
+        // Five spaces or more after the marker leave the content column one past it, so the text is indented code.
+        expect(checklistOf("-      a\n\n      - [ ] b").total).toBe(0);
+    });
+});
+
+describe("templates", () => {
+    test("an estimate too large to round is no estimate", () => {
+        expect(parseEstimate(`${"9".repeat(308)}d`)).toBeUndefined();
+        expect(parseEstimate(`1${"0".repeat(307)}`)).toBeUndefined();
+    });
+
+    test("a project's override of a built-in does not hide it in another project", () => {
+        const [builtIn] = templatesFor([], "Other");
+        const saved = [{ ...builtIn, name: "Ours", project: "Proj" }];
+        expect(templatesFor(saved, "Other").map((one) => one.id)).toContain(builtIn.id);
+        expect(templatesFor(saved, "Proj").filter((one) => one.id === builtIn.id)).toHaveLength(1);
     });
 });

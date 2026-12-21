@@ -39,8 +39,10 @@ export interface WorkFeed {
 // stream and no folder watch: at 1 s, each of eleven changes reached the stream between 0.75 s before and 0.47 s
 // after the CLI had ended. The read is one indexed query.
 const POLL_MS = 1000;
+/** The most journal rows one read takes: a long backlog is reported in several events. */
+const BATCH_ROWS = 500;
 
-export function createWorkFeed(options: { path?: string; pollMs?: number } = {}): WorkFeed {
+export function createWorkFeed(options: { path?: string; pollMs?: number; batchRows?: number } = {}): WorkFeed {
     const path = options.path ?? workDbPath();
     const listeners = new Set<(change: WorkChange) => void>();
     let db: Database | null = null;
@@ -56,6 +58,8 @@ export function createWorkFeed(options: { path?: string; pollMs?: number } = {})
         return db;
     };
 
+    const batchRows = options.batchRows ?? BATCH_ROWS;
+
     const check = (): void => {
         const source = store();
         const head = journalHead(source);
@@ -65,13 +69,21 @@ export function createWorkFeed(options: { path?: string; pollMs?: number } = {})
         }
 
         const rows = source
-            .query<{ item: string; request: string | null }, [number]>(
-                "SELECT item, request FROM changes WHERE seq > ? ORDER BY seq"
+            .query<{ seq: number; item: string; request: string | null }, [number, number, number]>(
+                "SELECT seq, item, request FROM changes WHERE seq > ? AND seq <= ? ORDER BY seq LIMIT ?"
             )
-            .all(last);
-        last = head;
+            // Nothing above the head read just before: a write between the two reads would be reported twice.
+            .all(last, head, batchRows);
+        const end = rows.at(-1);
+        last = end !== undefined && rows.length === batchRows ? end.seq : head;
+
+        if (last < head) {
+            // The rest comes on a later turn of the loop, so requests are answered between two batches.
+            setImmediate(check);
+        }
+
         const change: WorkChange = {
-            seq: head,
+            seq: last,
             items: [...new Set(rows.map((row) => row.item))],
             requests: [...new Set(rows.flatMap((row) => (row.request !== null ? [row.request] : [])))],
             unnamed: rows.filter((row) => row.request === null).length,

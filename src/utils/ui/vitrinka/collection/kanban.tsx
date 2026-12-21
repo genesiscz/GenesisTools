@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/collection/kanban.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/collection/kanban.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // Kanban (Vitrinka for Teams D11; editorial-ui P20): the ONE lane engine.
 // Work › Board is its adopter (VIT-2447, A2.1: the engine the Board grew —
 // swimlanes, folded lanes as rails, windowed and paged lanes, rank-aware
@@ -378,7 +378,7 @@ export function Kanban<T>({ lanes, itemId, itemLabel, renderCard, renderGhost, b
   const ended = useRef<KanbanEnded | null>(null);
   // A card dropped into ANOTHER lane, gone from the lane it left until its
   // write settles (see the drop below).
-  const [leaving, setLeaving] = useState<{ id: KanbanId; lane: string } | null>(null);
+  const [leaving, setLeaving] = useState<{ id: KanbanId; lane: string; move: number } | null>(null);
   // Each drop into another lane mounts the overlay afresh (its key), so the
   // card it carried is gone in the drop's own commit (see the overlay below).
   const [landings, setLandings] = useState(0);
@@ -388,6 +388,9 @@ export function Kanban<T>({ lanes, itemId, itemLabel, renderCard, renderGhost, b
   const finishFlight = useRef<(() => void) | undefined>(undefined);
   const flying = useRef<Pick<Flight, "id" | "face"> | null>(null);
   const [transferring, setTransferring] = useState<KanbanId | null>(null);
+  // (GenesisTools) Writes overlap: each move cleans up only its own flight and its own "left the lane" state.
+  const moves = useRef(0);
+  const transfers = useRef(0);
   const transfer = useCallback((id: KanbanId, from: string, to: string) => {
     const live = flying.current;
     const source = live?.id === id && live.face.isConnected ? live.face : cardIn(grid.current, from, id);
@@ -395,10 +398,11 @@ export function Kanban<T>({ lanes, itemId, itemLabel, renderCard, renderGhost, b
     finishFlight.current?.();
     flight.current = pending;
     setTransferring(id);
+    const own = ++transfers.current;
     return (failed?: boolean) => {
       if (flight.current === pending) flight.current = null;
-      if (failed) finishFlight.current?.();
-      setTransferring(null);
+      if (failed && pending && flying.current?.face === pending.face) finishFlight.current?.();
+      if (transfers.current === own) setTransferring(null);
     };
   }, []);
   useLayoutEffect(() => {
@@ -465,12 +469,13 @@ export function Kanban<T>({ lanes, itemId, itemLabel, renderCard, renderGhost, b
       if (write && crossed) {
         const id = itemId(drag.item);
         flight.current = released;
-        setLeaving({ id, lane: drag.from });
+        const move = ++moves.current;
+        setLeaving({ id, lane: drag.from, move });
         setLandings((n) => n + 1);
-        const settled = () => setLeaving((l) => (l?.id === id ? null : l));
+        const settled = () => setLeaving((l) => (l?.move === move ? null : l));
         void write.then(settled, () => {
-          flight.current = null;
-          finishFlight.current?.();
+          if (flight.current === released) flight.current = null;
+          if (released && flying.current?.face === released.face) finishFlight.current?.();
           settled();
         });
       }
@@ -615,6 +620,8 @@ const isLaneRow = (el: Element) => el.classList.contains("kit-lane");
 const isSwimCell = (el: Element) => el.classList.contains("kit-swim-cell");
 
 const QUIET_PAGES = 3;
+/** (GenesisTools) A swimlane lane paints every card it holds, so it stops asking by itself at this many more. */
+const SWIM_AUTO_CARDS = 200;
 
 /** A swimlane lane paints every loaded card — bands line up across lanes on
  *  real heights only, never on a window's spacers — so it pages without the
@@ -622,7 +629,7 @@ const QUIET_PAGES = 3;
  *  tail comes within a screen of the plane's viewport, once per page and
  *  never after a failed one, and a set that keeps arriving without a new
  *  card stops after three pages for the reader to continue. */
-function useSwimPaging(count: number, paging: KanbanPaging | undefined, on: boolean): Pick<VirtualRows, "stalled" | "drained" | "retry"> & { tailRef: RefObject<HTMLDivElement | null> } {
+function useSwimPaging(count: number, paging: KanbanPaging | undefined, on: boolean): Pick<VirtualRows, "stalled" | "drained" | "retry"> & { capped: boolean; tailRef: RefObject<HTMLDivElement | null> } {
   const tailRef = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   useEffect(() => {
@@ -639,6 +646,8 @@ function useSwimPaging(count: number, paging: KanbanPaging | undefined, on: bool
   const asked = useRef("");
   const quiet = useRef({ count, pages: 0 });
   const [drained, setDrained] = useState(false);
+  const [limit, setLimit] = useState(SWIM_AUTO_CARDS);
+  const capped = count >= limit;
   useEffect(() => {
     if (quiet.current.count === count) return;
     quiet.current = { count, pages: 0 };
@@ -649,7 +658,7 @@ function useSwimPaging(count: number, paging: KanbanPaging | undefined, on: bool
   const failed = !!paging?.failed;
   const loadMore = paging?.loadMore ?? noop;
   useEffect(() => {
-    if (!on || !near || !more || pending || failed || drained) return;
+    if (!on || !near || !more || pending || failed || drained || capped) return;
     const key = `${count}:${loaded}`;
     if (asked.current === key) return;
     if (quiet.current.count === count && quiet.current.pages >= QUIET_PAGES) {
@@ -659,14 +668,15 @@ function useSwimPaging(count: number, paging: KanbanPaging | undefined, on: bool
     asked.current = key;
     quiet.current = { count, pages: quiet.current.count === count ? quiet.current.pages + 1 : 1 };
     loadMore();
-  }, [on, near, count, loaded, more, pending, failed, drained, loadMore]);
+  }, [on, near, count, loaded, more, pending, failed, drained, capped, loadMore]);
   const retry = useCallback(() => {
     asked.current = "";
     quiet.current = { count: -1, pages: 0 };
     setDrained(false);
+    setLimit(count + SWIM_AUTO_CARDS);
     loadMore();
-  }, [loadMore]);
-  return { tailRef, stalled: (failed || drained) && more && !pending, drained, retry };
+  }, [count, loadMore]);
+  return { tailRef, stalled: (failed || drained || capped) && more && !pending, drained, capped: capped && !failed, retry };
 }
 
 interface LaneProps<T> {
@@ -721,7 +731,8 @@ function LaneBody<T>({ lane, column, bands: swimlanes, itemId, renderCard, onFol
     focusIndex,
   });
   const swim = !folded && !!bands;
-  const swimPages = useSwimPaging(lane.items.length, lane.paging, swim);
+  // (GenesisTools) A head-only lane draws no tail; its paging starts when the tail mounts.
+  const swimPages = useSwimPaging(lane.items.length, lane.paging, swim && !lane.headOnly);
   // A card arriving, leaving or moving by a read, a filter or another
   // person's move rises, collapses and FLIPs on the --row-* clock as the
   // List's rows do. A drag's own motion (dnd-kit's transform) holds it; a

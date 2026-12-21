@@ -28,20 +28,35 @@ export function normalizeUrl(input: string) {
   return `https://${url}`;
 }
 
+/** (GenesisTools) The address a typed link becomes, or null when its scheme is not one the editor lets through. */
+export function linkFromDraft(draft: string) {
+  const url = normalizeUrl(draft);
+  return url && !safeUrl(url) ? null : url;
+}
+
+/** Bold, strikethrough and emphasis over already escaped text. */
+function inlineMarks(text: string) {
+  let out = text.replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "<strong>$2</strong>");
+  out = out.replace(/~~(?=\S)([\s\S]*?\S)~~/g, "<s>$1</s>");
+  out = out.replace(/(^|[^\w*])\*(?=\S)([^*]*?\S)\*(?!\*)/g, "$1<em>$2</em>");
+  return out.replace(/(^|[^\w_])_(?=\S)([^_]*?\S)_(?![\w_])/g, "$1<em>$2</em>");
+}
+
 function inlineMarkdown(text: string) {
   const codes: string[] = [];
   let out = escapeHtml(text).replace(/`([^`]+)`/g, (_, code: string) => `\u0000${codes.push(code) - 1}\u0000`);
-  out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label: string, url: string) => safeUrl(url) ? `<a href="${url}">${label}</a>` : label);
-  out = out.replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "<strong>$2</strong>");
-  out = out.replace(/~~(?=\S)([\s\S]*?\S)~~/g, "<s>$1</s>");
-  out = out.replace(/(^|[^\w*])\*(?=\S)([^*]*?\S)\*(?!\*)/g, "$1<em>$2</em>");
-  out = out.replace(/(^|[^\w_])_(?=\S)([^_]*?\S)_(?![\w_])/g, "$1<em>$2</em>");
+  // (GenesisTools) Links wait out of the text while the marks run, so no mark rewrites an address.
+  const links: string[] = [];
+  out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label: string, url: string) => safeUrl(url) ? `\u0001${links.push(`<a href="${url}">${inlineMarks(label)}</a>`) - 1}\u0001` : label);
+  out = inlineMarks(out).replace(/\u0001(\d+)\u0001/g, (_, index: string) => links[Number(index)] ?? "");
+  // (GenesisTools) A backslash at the end of a line is a hard break, the form the export writes for Shift+Enter.
+  out = out.replace(/\\\n/g, "<br>").replace(/\n/g, " ");
   return out.replace(/\u0000(\d+)\u0000/g, (_, index: string) => `<code>${codes[Number(index)]}</code>`);
 }
 
 function listMarkdown(lines: string[]) {
   const items = lines.map(line => {
-    const match = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line)!;
+    const match = /^(\s*)([-*+]|\d+[.)])\s+([\s\S]*)$/.exec(line)!;
     return { indent: match[1]!.replace(/\t/g, "  ").length, tag: /\d/.test(match[2]!) ? "ol" : "ul", text: match[3]! };
   });
   let html = "";
@@ -63,15 +78,18 @@ export function markdownToHtml(markdown: string) {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
   const paragraph: string[] = [];
-  const flush = () => { if (paragraph.length) { out.push(`<p>${inlineMarkdown(paragraph.join(" "))}</p>`); paragraph.length = 0; } };
+  const flush = () => { if (paragraph.length) { out.push(`<p>${inlineMarkdown(paragraph.join("\n"))}</p>`); paragraph.length = 0; } };
   const isItem = (line: string) => /^\s*([-*+]|\d+[.)])\s+/.test(line);
   for (let index = 0; index < lines.length;) {
     const line = lines[index]!;
-    if (/^\s*```/.test(line)) {
+    const fence = /^\s*(`{3,})/.exec(line)?.[1];
+    if (fence) {
       flush();
       const code: string[] = [];
       index++;
-      while (index < lines.length && !/^\s*```/.test(lines[index]!)) code.push(lines[index++]!);
+      // (GenesisTools) Only a bare fence at least as long as the opening one closes the block.
+      const closing = new RegExp(`^\\s*\`{${fence.length},}\\s*$`);
+      while (index < lines.length && !closing.test(lines[index]!)) code.push(lines[index++]!);
       index++;
       out.push(`<pre>${escapeHtml(code.join("\n")) || "<br>"}</pre>`);
       continue;
@@ -84,13 +102,20 @@ export function markdownToHtml(markdown: string) {
       flush();
       const quote: string[] = [];
       while (index < lines.length && /^\s*>/.test(lines[index]!)) quote.push(lines[index++]!.replace(/^\s*>\s?/, ""));
-      out.push(`<blockquote>${quote.map(inlineMarkdown).join("<br>")}</blockquote>`);
+      out.push(`<blockquote>${quote.map(row => inlineMarkdown(row.replace(/\\$/, ""))).join("<br>")}</blockquote>`);
       continue;
     }
     if (isItem(line)) {
       flush();
       const items: string[] = [];
-      while (index < lines.length && isItem(lines[index]!)) items.push(lines[index++]!);
+      while (index < lines.length) {
+        const next = lines[index]!;
+        // (GenesisTools) The line after a hard break belongs to the item above it.
+        if (isItem(next)) items.push(next);
+        else if (items.at(-1)?.endsWith("\\") && next.trim()) items.push(`${items.pop()}\n${next.trim()}`);
+        else break;
+        index++;
+      }
       out.push(listMarkdown(items));
       continue;
     }
@@ -113,7 +138,8 @@ function inlineToMarkdown(node: Node): string {
     if (child.nodeType !== Node.ELEMENT_NODE) return;
     const element = child as HTMLElement;
     switch (element.nodeName) {
-      case "BR": out += "\n"; break;
+      // (GenesisTools) A bare newline reads back as a space.
+      case "BR": out += "\\\n"; break;
       case "STRONG": case "B": out += wrapMark(inlineToMarkdown(element), "**"); break;
       case "EM": case "I": out += wrapMark(inlineToMarkdown(element), "_"); break;
       case "S": case "STRIKE": case "DEL": out += wrapMark(inlineToMarkdown(element), "~~"); break;
@@ -126,12 +152,17 @@ function inlineToMarkdown(node: Node): string {
   return out;
 }
 
+/** (GenesisTools) A block's inline Markdown, without the hard breaks and space at its two ends. */
+function blockText(node: Node) {
+  return inlineToMarkdown(node).replace(/^(?:\\\n|\s)+|(?:\\\n|\s)+$/g, "");
+}
+
 function listToMarkdown(list: Element, indent: string): string {
   let number = 1;
   return Array.from(list.children).filter(item => item.nodeName === "LI").map(item => {
     const marker = list.nodeName === "OL" ? `${number++}. ` : "- ";
     const nested = Array.from(item.children).filter(child => child.nodeName === "UL" || child.nodeName === "OL").map(child => listToMarkdown(child, indent + " ".repeat(marker.length)));
-    return [`${indent}${marker}${inlineToMarkdown(item).trim()}`, ...nested].join("\n");
+    return [`${indent}${marker}${blockText(item).replace(/\n/g, `\n${indent}${" ".repeat(marker.length)}`)}`, ...nested].join("\n");
   }).join("\n");
 }
 
@@ -140,18 +171,24 @@ function blockToMarkdown(node: Node): string {
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const element = node as HTMLElement;
   switch (element.nodeName) {
-    case "H1": return `# ${inlineToMarkdown(element).trim()}`;
-    case "H2": return `## ${inlineToMarkdown(element).trim()}`;
-    case "H3": return `### ${inlineToMarkdown(element).trim()}`;
+    // A heading is one line, so a break inside it becomes a space.
+    case "H1": return `# ${blockText(element).replace(/\\\n/g, " ")}`;
+    case "H2": return `## ${blockText(element).replace(/\\\n/g, " ")}`;
+    case "H3": return `### ${blockText(element).replace(/\\\n/g, " ")}`;
     case "HR": return "---";
-    case "PRE": return `\`\`\`\n${(element.textContent ?? "").replace(ZWSP, "").replace(/\n$/, "")}\n\`\`\``;
+    case "PRE": {
+      const code = (element.textContent ?? "").replace(ZWSP, "").replace(/\n$/, "");
+      // (GenesisTools) The fence is longer than any run of backticks in the code.
+      const fence = "`".repeat(Math.max(3, ...Array.from(code.matchAll(/`+/g), run => run[0].length + 1)));
+      return `${fence}\n${code}\n${fence}`;
+    }
     case "UL": case "OL": return listToMarkdown(element, "");
     case "BLOCKQUOTE": {
       const blocks = Array.from(element.children).some(child => BLOCK_TAGS.has(child.nodeName));
-      const body = blocks ? Array.from(element.childNodes).map(blockToMarkdown).filter(Boolean).join("\n\n") : inlineToMarkdown(element).trim();
+      const body = blocks ? Array.from(element.childNodes).map(blockToMarkdown).filter(Boolean).join("\n\n") : blockText(element);
       return body.split("\n").map(line => line ? `> ${line}` : ">").join("\n");
     }
-    default: return inlineToMarkdown(element).trim();
+    default: return blockText(element);
   }
 }
 
@@ -521,7 +558,7 @@ function tidy(root: HTMLElement) {
 function cleanClone(root: HTMLElement) {
   const clone = root.cloneNode(true) as HTMLElement;
   clone.querySelectorAll("*").forEach(element => {
-    Array.from(element.attributes).forEach(attribute => { if (!(element.nodeName === "A" && attribute.name === "href")) element.removeAttribute(attribute.name); });
+    Array.from(element.attributes).forEach(attribute => { if (!(element.nodeName === "A" && attribute.name === "href" && safeUrl(attribute.value))) element.removeAttribute(attribute.name); });
   });
   const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
   const empty: Text[] = [];
@@ -1047,8 +1084,10 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   const applyLink = (remove = false) => {
     const range = savedRange.current;
     const editor = editorRef.current;
-    const url = normalizeUrl(linkDraft);
+    const url = linkFromDraft(linkDraft);
     if (!range || !editor) { closeLink(); return; }
+    // (GenesisTools) A typed address passes the same scheme check as a pasted or loaded one; the form stays open.
+    if (url === null && !remove) { setAnnounce("That kind of link is not allowed"); linkInputRef.current?.focus(); return; }
     editor.focus({ preventScroll: true });
     const selection = window.getSelection()!;
     selection.removeAllRanges();

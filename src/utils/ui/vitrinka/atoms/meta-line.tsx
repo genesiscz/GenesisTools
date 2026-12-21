@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/atoms/meta-line.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/atoms/meta-line.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // MetaLine (PM page grammar § 8, polish loop 1 P10): the ONE way facts are
 // strung on a line — "Sprint 14 · ends Fri Nov 6 · 1 of 14 done · behind".
 // Every part is a string, a node or { text, tone, mono }; empty parts drop.
@@ -133,7 +133,8 @@ export function MetaPartView({ part }: { part: MetaPart }) {
   if (!isMetaObject(part)) return <span>{part}</span>;
   if (part.person) {
     return (
-      <span className={cn("kit-meta-person inline-flex items-center gap-1 whitespace-nowrap", part.tone && META_TONE[part.tone])} data-e2e={part["data-e2e"]} title={part.title}>
+      // (GenesisTools) A person drops with its separator on a narrow line, as a text part does.
+      <span className={cn("kit-meta-person inline-flex items-center gap-1 whitespace-nowrap", part.tone && META_TONE[part.tone], part.drop && "kit-meta-drop")} data-drop={part.drop} data-e2e={part["data-e2e"]} title={part.title}>
         <ActorAvatar name={part.person.name} colour={part.person.colour} kind={part.person.kind === "ai" ? "agent" : undefined} size="xs" tip={false} />
         {firstName(part.person.name)}
       </span>

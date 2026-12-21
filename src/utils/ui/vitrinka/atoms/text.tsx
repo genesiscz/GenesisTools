@@ -1,10 +1,9 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/atoms/text.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/atoms/text.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The nine type roles as components (Vitrinka for Teams D12): a surface
 // names the role, never a size. Display is a page's H1, Title a peek's or a
 // dialog's, H2/H3 sections, Read the prose column (68ch), Meta the property
 // labels in sentence case, Caption counts and timestamps, Key the mono task
-// key or version, Kicker the mono label over a place or a section, with the
-// accent tick (tick={false} for a group or metadata kicker), TaskTitle a
+// key or version, Kicker the mono label over a place or a section, TaskTitle a
 // task's own title in the drawer, the page and a form (--t-task). Mono
 // stays on keys, counts and dates.
 import type { ComponentPropsWithoutRef, ElementType, ReactNode } from "react";

@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/day.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/day.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The repository's noon-UTC day semantics: a day picked in any timezone is
 // stored as that calendar day at 12:00Z so it never shifts. A leaf beside
 // the range picker (ui/react/date-range-picker.tsx), so a row that only

@@ -20,7 +20,7 @@
  *
  * The token is read from the environment and sent only to uiarc.dev. It is never printed or written.
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve, sep } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -41,6 +41,10 @@ const SAFE_TARGET = /^[a-z0-9][a-z0-9_./-]*$/;
 const SCRIPT_FILE = /\.(c|m)?(t|j)sx?$/;
 /** Arc's foundation sets over 100 variables; far fewer means the parse broke. */
 const MIN_VARIABLE_NAMES = 50;
+/** One registry request, its body included. */
+const REQUEST_TIMEOUT_MS = 60_000;
+/** A comment with this text marks a fix made in an installed file, which a reinstall would take away. */
+const LOCAL_FIX_MARK = "(GenesisTools)";
 
 const FREE_NOTE =
     "Installed from the Arc registry (https://uiarc.dev, MIT, see LICENSE in src/utils/ui/arc) by scripts/ui/arc-add.ts. A reinstall overwrites local edits.";
@@ -233,9 +237,31 @@ function assertPlacement(path: string, tier: Tier): void {
     }
 }
 
-async function readText(path: string): Promise<string | null> {
+/**
+ * Refuses a repository path that crosses a symlink (the file or any folder above it below "repo"), so a write cannot
+ * land outside the checkout or put Pro source into the shared library behind the path's back.
+ */
+export async function assertNoSymlink(repo: string, path: string): Promise<void> {
+    let current = repo;
+    for (const segment of path.split("/")) {
+        current = join(current, segment);
+        try {
+            if ((await lstat(current)).isSymbolicLink()) {
+                throw new Error(`refusing to write ${path}: ${current} is a symlink`);
+            }
+        } catch (error) {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+                return;
+            }
+
+            throw error;
+        }
+    }
+}
+
+async function readText(repo: string, path: string): Promise<string | null> {
     try {
-        return await readFile(join(REPO, path), "utf8");
+        return await readFile(join(repo, path), "utf8");
     } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") {
             return null;
@@ -245,11 +271,11 @@ async function readText(path: string): Promise<string | null> {
     }
 }
 
-async function listFiles(dir: string): Promise<string[]> {
+async function listFiles(repo: string, dir: string): Promise<string[]> {
     const glob = new Bun.Glob("**/*");
     const files: string[] = [];
     try {
-        for await (const file of glob.scan({ cwd: join(REPO, dir), onlyFiles: true })) {
+        for await (const file of glob.scan({ cwd: join(repo, dir), onlyFiles: true })) {
             files.push(file.split(sep).join("/"));
         }
     } catch (error) {
@@ -277,15 +303,28 @@ class Registry {
             headers.Authorization = `Bearer ${this.proToken()}`;
         }
 
-        // A redirect could carry the token to another host, so a Pro request refuses to follow one.
-        const response = await fetch(url, { headers, redirect: pro ? "error" : "follow" });
-        if (!response.ok) {
-            throw new Error(
-                `${url} answered HTTP ${response.status}${response.status === 401 || response.status === 403 ? " (the Pro token was refused)" : ""}`
-            );
+        // A redirect could carry the token to another host, or let another host supply source that the installer
+        // writes into the checkout, so no request follows one. The signal bounds the body read too.
+        const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+        let body: string;
+        try {
+            const response = await fetch(url, { headers, redirect: "error", signal });
+            if (!response.ok) {
+                throw new Error(
+                    `${url} answered HTTP ${response.status}${response.status === 401 || response.status === 403 ? " (the Pro token was refused)" : ""}`
+                );
+            }
+
+            body = await response.text();
+        } catch (error) {
+            if (signal.aborted) {
+                throw new Error(`${url} did not answer within ${REQUEST_TIMEOUT_MS / 1000} s`, { cause: error });
+            }
+
+            throw error;
         }
 
-        return SafeJSON.parse(await response.text(), { strict: true });
+        return SafeJSON.parse(body, { strict: true });
     }
 
     async item(ref: ItemRef): Promise<RegistryItem> {
@@ -305,36 +344,50 @@ class Registry {
     }
 }
 
-async function loadCatalog(registry: Registry): Promise<Map<string, Tier>> {
+/** The catalog's own tier words. An unknown one is refused only for an item this run installs. */
+async function loadCatalog(registry: Registry): Promise<Map<string, string>> {
     const catalog = catalogSchema.parse(await registry.json(`${REGISTRY}/catalog.json`, false));
-    const tiers = new Map<string, Tier>();
-    for (const entry of catalog.items) {
-        tiers.set(entry.name, entry.tier === "pro" ? "pro" : "free");
+    return new Map(catalog.items.map((entry) => [entry.name, entry.tier]));
+}
+
+function knownTier(name: string, source: string, tier: string | undefined): Tier | undefined {
+    if (tier === undefined || tier === "free" || tier === "pro") {
+        return tier;
     }
 
-    return tiers;
+    throw new Error(`${name}: ${source} names the unknown tier "${tier}"; refusing to guess where its files may go`);
 }
 
 /** Every requested item and every item it needs, dependencies before the items that need them. */
-async function resolveClosure(
-    registry: Registry,
+export async function resolveClosure(
+    registry: Pick<Registry, "item">,
     names: string[],
-    catalog: Map<string, Tier>
+    catalog: Map<string, string>
 ): Promise<ResolvedItem[]> {
     const resolved = new Map<string, ResolvedItem>();
     const visiting = new Set<string>();
+    /** Names already fetched from the free registry: a later Pro reference to one cannot be reconciled. */
+    const fetchedFree = new Set<string>();
 
     const visit = async (ref: ItemRef): Promise<void> => {
+        if (ref.pro && fetchedFree.has(ref.name) && resolved.get(ref.name)?.tier !== "pro") {
+            throw new Error(`${ref.name}: one reference names the free registry and another the Pro one`);
+        }
+
         if (resolved.has(ref.name) || visiting.has(ref.name)) {
             return;
         }
 
         visiting.add(ref.name);
-        const listed = catalog.get(ref.name);
+        const listed = knownTier(ref.name, "the catalog", catalog.get(ref.name));
         const pro = ref.pro || listed === "pro";
+        if (!pro) {
+            fetchedFree.add(ref.name);
+        }
+
         const item = await registry.item({ name: ref.name, pro });
-        const declared = item.meta?.tier;
-        if (!pro && !listed && declared !== "free" && declared !== "pro") {
+        const declared = knownTier(ref.name, "the item", item.meta?.tier);
+        if (!pro && !listed && !declared) {
             throw new Error(`${ref.name}: the catalog does not list it and the item names no tier`);
         }
 
@@ -363,8 +416,8 @@ function packageName(spec: string): string {
     return spec.split("@")[0] ?? spec;
 }
 
-async function declaredPackages(path: string): Promise<Set<string>> {
-    const text = await readText(path);
+async function declaredPackages(repo: string, path: string): Promise<Set<string>> {
+    const text = await readText(repo, path);
     if (text === null) {
         throw new Error(`${path} is missing`);
     }
@@ -388,7 +441,7 @@ function servedByFree(
     return content === freeForm;
 }
 
-async function install(names: string[]): Promise<void> {
+export async function install(names: string[], repo: string = REPO): Promise<void> {
     const registry = new Registry();
     const catalog = await loadCatalog(registry);
     const foundation = await registry.item({ name: "arc-foundation", pro: false });
@@ -440,10 +493,10 @@ async function install(names: string[]): Promise<void> {
     }
 
     const freeOnDisk = new Map<string, string>();
-    for (const place of await listFiles(FREE_DIR)) {
+    for (const place of await listFiles(repo, FREE_DIR)) {
         const path = `${FREE_DIR}/${place}`;
         if (!planned.has(path)) {
-            freeOnDisk.set(path, (await readText(path)) ?? "");
+            freeOnDisk.set(path, (await readText(repo, path)) ?? "");
         }
     }
 
@@ -474,26 +527,38 @@ async function install(names: string[]): Promise<void> {
         plan(`${PRO_DIR}/${place}`, content, "pro", name);
     }
 
+    // Everything that can refuse this run is read and checked before the first write.
+    const lockText = await readText(repo, LOCK_FILE);
+    const lock: ArcLock =
+        lockText === null ? { items: {} } : lockSchema.parse(SafeJSON.parse(lockText, { strict: true }));
+    const freePackages = await declaredPackages(repo, `${LIBRARY_DIR}/package.json`);
+    const rootPackages = await declaredPackages(repo, "package.json");
+    await assertNoSymlink(repo, LOCK_FILE);
+    for (const file of planned.values()) {
+        assertPlacement(file.path, file.tier);
+        await assertNoSymlink(repo, file.path);
+    }
+
     const changedItems = new Set<string>();
     let written = 0;
     for (const file of planned.values()) {
-        assertPlacement(file.path, file.tier);
-        const current = await readText(file.path);
+        const current = await readText(repo, file.path);
         if (current === file.content) {
             continue;
         }
 
-        await mkdir(dirname(join(REPO, file.path)), { recursive: true });
-        await writeFile(join(REPO, file.path), file.content);
+        if (current?.includes(LOCAL_FIX_MARK)) {
+            warnings.push(`${file.path}: this write removes a local fix marked ${LOCAL_FIX_MARK}; put it back`);
+        }
+
+        await mkdir(dirname(join(repo, file.path)), { recursive: true });
+        await writeFile(join(repo, file.path), file.content);
         written++;
         for (const itemName of file.items) {
             changedItems.add(itemName);
         }
     }
 
-    const lockText = await readText(LOCK_FILE);
-    const lock: ArcLock =
-        lockText === null ? { items: {} } : lockSchema.parse(SafeJSON.parse(lockText, { strict: true }));
     const now = new Date().toISOString();
     for (const { name, tier } of items) {
         const previous = lock.items[name];
@@ -506,13 +571,11 @@ async function install(names: string[]): Promise<void> {
     };
     const nextLockText = `${SafeJSON.stringify(sortedLock, null, 2)}\n`;
     if (nextLockText !== lockText) {
-        await mkdir(dirname(join(REPO, LOCK_FILE)), { recursive: true });
-        await writeFile(join(REPO, LOCK_FILE), nextLockText);
+        await mkdir(dirname(join(repo, LOCK_FILE)), { recursive: true });
+        await writeFile(join(repo, LOCK_FILE), nextLockText);
         written++;
     }
 
-    const freePackages = await declaredPackages(`${LIBRARY_DIR}/package.json`);
-    const rootPackages = await declaredPackages("package.json");
     for (const { name, tier, item } of items) {
         const declared = tier === "free" ? freePackages : rootPackages;
         const where = tier === "free" ? `${LIBRARY_DIR}/package.json` : "package.json";

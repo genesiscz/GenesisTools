@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/collection/values.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/collection/values.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // Value printers (Vitrinka for Teams D9, D12): how a property's value reads
 // in a row, a card or a property block — one printer per kind, so a date, a
 // person, a state or a count reads the same on every surface. Dates and
@@ -142,7 +142,8 @@ export function PersonValue({ name, avatar, className }: { name?: string; avatar
 /** Up to `max` set values for a row's trailing meta: the rest live in the
  *  peek, never in a wider row. */
 export function trailing<T>(values: (T | null | undefined | false | "")[], max = 3): T[] {
-  return values.filter((v): v is T => Boolean(v)).slice(0, max);
+  // (GenesisTools) Zero is a set value: only the empty sentinels drop.
+  return values.filter((v): v is T => v !== null && v !== undefined && v !== false && v !== "").slice(0, max);
 }
 
 const minute = 60_000;

@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/layout/modal.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/layout/modal.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // Modal (DESIGN.md § Per anatomy "dialog", § Motion "dialog, confirm"): ONE
 // dialog anatomy — `sm` (--w-modal, 440: a form, a confirm), `md` (--w-quick,
 // 640: the composer, a report form), `center` (--w-center-peek, 960). Every
@@ -33,7 +33,7 @@
 // draws no second scrim and hangs --sp-3 lower. Built on the radix Dialog,
 // so focus trap, scroll lock and the title contract are the proven ones.
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { createContext, forwardRef, useContext, type ButtonHTMLAttributes, type KeyboardEventHandler, type ReactNode, type RefObject } from "react";
+import { createContext, forwardRef, useContext, useLayoutEffect, useRef, type ButtonHTMLAttributes, type KeyboardEventHandler, type ReactNode, type RefObject } from "react";
 import { cn } from "../core/cn";
 import { KICKER_FACE } from "../atoms/text";
 import { Button } from "../atoms/button";
@@ -129,8 +129,24 @@ export const ModalPick = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTML
   );
 });
 
+/** (GenesisTools) Where focus goes as a modal closes: nowhere else once the caller's hook vetoes, then the named
+ *  target, then what was focused when it opened (this wrapper renders no Radix trigger to return to). */
+export function returnModalFocus(e: Event, { onCloseAutoFocus, returnFocus, opener }: { onCloseAutoFocus?: (event: Event) => void; returnFocus?: HTMLElement | null; opener?: HTMLElement | null }) {
+  onCloseAutoFocus?.(e);
+  if (e.defaultPrevented) return;
+  const el = [returnFocus, opener].find((node) => node?.isConnected && node !== node.ownerDocument.body);
+  if (!el) return;
+  e.preventDefault();
+  el.focus();
+}
+
 export function Modal({ open, onOpenChange, title, srOnlyTitle, glyph, kind, destination, consequence, description, size = "sm", align = "content", onKeyDown, returnFocus, onCloseAutoFocus, children, className, "data-e2e": e2e }: ModalProps) {
   const depth = useContext(Depth);
+  // Read in the opening commit, before the dialog takes the focus.
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (open) opener.current = document.activeElement as HTMLElement | null;
+  }, [open]);
   const crumb = kind !== undefined && kind !== null && kind !== false ? (
     <>
       {glyph ? <span className="kit-modal-glyph flex w-[var(--row-col-type)] shrink-0 items-center [&_svg]:size-4">{glyph}</span> : null}
@@ -151,7 +167,7 @@ export function Modal({ open, onOpenChange, title, srOnlyTitle, glyph, kind, des
           data-e2e={e2e}
           style={depth > 0 ? { marginTop: `calc(${depth} * var(--sp-3))` } : undefined}
           onKeyDown={onKeyDown}
-          onCloseAutoFocus={returnFocus ? (e) => { onCloseAutoFocus?.(e); const el = returnFocus.current; if (el?.isConnected) { e.preventDefault(); el.focus(); } } : onCloseAutoFocus}
+          onCloseAutoFocus={(e) => returnModalFocus(e, { onCloseAutoFocus, returnFocus: returnFocus?.current, opener: opener.current })}
           className={cn(MODAL_PANEL, modalHang(align), "flex flex-col overflow-hidden", sizes[size], className)}
         >
           {crumb ? <div className="kit-modal-head flex min-h-[var(--ctl-h-sm)] min-w-0 items-center gap-2 px-6 pt-6 [font:var(--t-meta)] text-vk-muted-foreground" data-region="column">{crumb}</div> : null}

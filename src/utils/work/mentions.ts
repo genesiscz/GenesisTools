@@ -4,12 +4,11 @@
  * the store also keeps the people as `mentions` on the comment change, and the dashboard draws both as links. Code
  * spans and fenced code never mention anybody.
  */
+import { mapOutsideInlineCode, markdownLineKinds } from "@genesiscz/utils/markdown/outside-code";
 import type { WorkerStamp } from "./model/item";
 
 export const ITEM_REF = /(^|[^\w/[(-])(w_[a-z0-9]{8})\b(?![\]])/g;
 export const PERSON = /(^|[\s(])@([\p{L}\p{N}_][\p{L}\p{N}_.-]*[\p{L}\p{N}_]|[\p{L}\p{N}_])/gu;
-const INLINE_CODE = /(`+)[\s\S]*?\1/g;
-const FENCE = /^\s*(`{3,}|~{3,})/;
 
 /** The words that name the owner in a mention. */
 export const OWNER_NAMES: readonly string[] = ["owner", "me"];
@@ -30,33 +29,11 @@ export function mentionName(name: string): string {
 
 /** Runs `replace` on the parts of a markdown text that are not code. */
 export function outsideCode(markdown: string, replace: (text: string) => string): string {
-    let fence: string | null = null;
+    const kinds = markdownLineKinds(markdown);
 
     return markdown
         .split("\n")
-        .map((line) => {
-            const opened = FENCE.exec(line);
-
-            if (opened !== null) {
-                const mark = opened[1].slice(0, 3);
-                fence = fence === null ? mark : fence === mark ? null : fence;
-                return line;
-            }
-
-            if (fence !== null) {
-                return line;
-            }
-
-            let out = "";
-            let from = 0;
-
-            for (const code of line.matchAll(INLINE_CODE)) {
-                out += replace(line.slice(from, code.index)) + code[0];
-                from = code.index + code[0].length;
-            }
-
-            return out + replace(line.slice(from));
-        })
+        .map((line, index) => (kinds[index] === "code" ? line : mapOutsideInlineCode(line, replace)))
         .join("\n");
 }
 

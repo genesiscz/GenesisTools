@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/pm/state/keyboard.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/pm/state/keyboard.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The keyboard map (Track 2 contract): `.` actions palette · `j/k` move
 // focus · `e` edit (open) · `a` assign · `i` assign me · `m`
 // move (state) · `w` watch · `esc` back one hop, then close. `c` · ⇧C are the shell's

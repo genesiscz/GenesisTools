@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/edge-room.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/edge-room.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The room a radix floating layer (popover, dropdown menu) keeps from the
 // screen: `side` px clear of every edge, the top also clears whatever sticky
 // chrome covers it — the phone shell's head (`.m-head`, the status-bar inset

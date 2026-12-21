@@ -8,6 +8,8 @@
 @media (hover: hover) and (pointer: fine) { .input:hover:not(:disabled, [aria-invalid="true"]) { border-color: var(--arc-foreground); } }
 .input:focus-visible { border-color: var(--arc-foreground); }
 .input[aria-invalid="true"] { border-color: var(--arc-danger); }
+/* (GenesisTools) The error border keeps its colour under focus, so keyboard focus needs its own mark. */
+.input[aria-invalid="true"]:focus-visible { outline: var(--arc-focus-outline-width) solid var(--arc-focus-outline); outline-offset: var(--arc-focus-outline-offset); }
 .input:disabled { cursor: not-allowed; opacity: .5; background: var(--arc-surface-muted); }
 /* The row's space is padding inside the clipped slot, so the height animates from a true zero. */
 .messageSlot { display: block; overflow: hidden; }

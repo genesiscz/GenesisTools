@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/layout/confirm.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/layout/confirm.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // Confirm (Vitrinka for Teams D11, D12; DESIGN.md § Per anatomy "dialog"):
 // only an action no Undo can take back asks first — a task delete, a release
 // shipped. The question names the thing (--t-h3, the dialog's title when

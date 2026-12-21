@@ -305,6 +305,8 @@ function Composer({ people, initial = "", placeholder, submitLabel, autoFocus, f
     return people.filter(person => person.name.toLowerCase().split(" ").some(part => part.startsWith(term)) || person.name.toLowerCase().startsWith(term)).slice(0, 5);
   }, [people, query]);
   const open = !!query && suggestions.length > 0;
+  // (GenesisTools) "people" can shrink while the list is open, so the highlight is read through the current matches.
+  const highlighted = Math.min(active, Math.max(0, suggestions.length - 1));
 
   useEffect(() => {
     if (!autoFocus && !focusKey) return;
@@ -341,8 +343,8 @@ function Composer({ people, initial = "", placeholder, submitLabel, autoFocus, f
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (open) {
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setActive(index => (index + (event.key === "ArrowDown" ? 1 : -1) + suggestions.length) % suggestions.length); return; }
-      if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); insert(suggestions[active]!); return; }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setActive((highlighted + (event.key === "ArrowDown" ? 1 : -1) + suggestions.length) % suggestions.length); return; }
+      if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); const person = suggestions[highlighted]; if (person) insert(person); return; }
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setQuery(null); return; }
     }
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); send(); return; }
@@ -353,14 +355,14 @@ function Composer({ people, initial = "", placeholder, submitLabel, autoFocus, f
     {leading}
     <div className={styles.fieldWrap}>
       <textarea ref={field} className={styles.field} value={text} placeholder={placeholder} rows={1} aria-label={placeholder}
-        role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls={`${uid}-people`} aria-activedescendant={open ? `${uid}-person-${active}` : undefined}
+        role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls={`${uid}-people`} aria-activedescendant={open ? `${uid}-person-${highlighted}` : undefined}
         onChange={event => { setText(event.target.value); readQuery(event.target.value, event.target.selectionStart); }}
         onSelect={event => readQuery(event.currentTarget.value, event.currentTarget.selectionStart)}
         onBlur={() => setQuery(null)} onKeyDown={onKeyDown} />
       <AnimatePresence>
         {open && <motion.ul key="people" id={`${uid}-people`} role="listbox" aria-label={mentionsLabel} className={styles.suggestions}
           initial={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={reduced ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, height: 0, transition: { duration: motionTokens.duration.instant, ease: standard } }} transition={reduced ? { duration: 0 } : { height: HEIGHT, opacity: { duration: motionTokens.duration.fast, ease: enter } }}>
-          {suggestions.map((person, index) => <li key={person.id} id={`${uid}-person-${index}`} role="option" aria-selected={index === active} className={styles.suggestion}
+          {suggestions.map((person, index) => <li key={person.id} id={`${uid}-person-${index}`} role="option" aria-selected={index === highlighted} className={styles.suggestion}
             onPointerDown={event => event.preventDefault()} onPointerMove={() => setActive(index)} onClick={() => insert(person)}>
             <Avatar author={person} size={20} />{person.name}
           </li>)}

@@ -844,7 +844,7 @@ function spreadAround(
 }
 
 /** The item and every item below it through parent references, the item first. */
-function subtreeOf(view: StoreView, id: ItemId): ItemId[] {
+export function subtreeOf(view: StoreView, id: ItemId): ItemId[] {
     const out: ItemId[] = [];
     const seen = new Set<string>();
     const queue: ItemId[] = [id];
@@ -926,6 +926,14 @@ function decideMove(cmd: Extract<WorkCommand, { verb: "move" }>, view: StoreView
         };
         let low: string | undefined;
         let high: string | undefined;
+
+        // Checked before any rank is handed out: an unranked row named twice would get two keys and pass the order test.
+        const lower = cmd.after === undefined ? null : view.resolve(cmd.after);
+        const upper = cmd.before === undefined ? null : view.resolve(cmd.before);
+
+        if (lower !== null && lower.item.id === upper?.item.id) {
+            return fail("MOVE_ORDER", `${cmd.after} and ${cmd.before} name one item.`, "before");
+        }
 
         for (const [side, ref] of [
             ["after", cmd.after],
@@ -2142,10 +2150,22 @@ function guardRoles(input: {
                     view.resolve(ref)?.item.state === "spotted" ? check(ref, "accept") : null
                 ),
             ]);
-        case "move":
+        case "move": {
             // A place in the order and a place under a parent are references, not edits of the item; a move to another
-            // project changes the item, so the edit rule judges it.
-            return check(command.ref, command.project !== undefined ? "edit" : "reference");
+            // project changes the item and everything below it, so the edit rule judges each of them.
+            if (command.project === undefined) {
+                return check(command.ref, "reference");
+            }
+
+            const project = command.project.trim();
+            const top = view.resolve(command.ref)?.item;
+            const rewritten =
+                top === undefined || top.project === project
+                    ? []
+                    : subtreeOf(view, top.id).filter((id) => id !== top.id && view.item(id)?.project !== project);
+
+            return first([check(command.ref, "edit"), ...rewritten.map((id) => check(id, "edit"))]);
+        }
         case "finish": {
             // The poster may close its own find for real while the owner never accepted it, when it names a commit.
             const spotted = view.resolve(command.ref)?.item.state === "spotted";

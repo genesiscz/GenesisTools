@@ -7,7 +7,7 @@ import { motionTokens } from "../lib/motion-tokens";
 import { Avatar } from "../avatar/avatar";
 import styles from "./avatar-group.module.css";
 
-export interface AvatarGroupMember { name: string; src?: string; status?: "online" | "offline"; }
+export interface AvatarGroupMember { /** (GenesisTools) Stable key; without it, the name and its occurrence. */ id?: string; name: string; src?: string; status?: "online" | "offline"; }
 export interface AvatarGroupProps { members: AvatarGroupMember[]; max?: number; size?: "sm" | "md" | "lg"; label?: string; }
 
 /** The overflow count rolls the way it moved: more people rise in from below, fewer drop in from above. */
@@ -24,9 +24,17 @@ export function AvatarGroup({ members, max = 4, size = "md", label = "Team membe
   const transition = reduceMotion ? { duration: 0 } : motionTokens.spring.morph;
   const [count, setCount] = useState({ overflow, direction: 1 });
   if (count.overflow !== overflow) setCount({ overflow, direction: overflow < count.overflow ? -1 : 1 });
+  // (GenesisTools) "member:" keeps a member named "overflow" apart from the summary slot, and namesakes stay apart.
+  const seenNames = new Map<string, number>();
+  const keys = visible.map((member) => {
+    if (member.id !== undefined) return `member:id:${member.id}`;
+    const occurrence = seenNames.get(member.name) ?? 0;
+    seenNames.set(member.name, occurrence + 1);
+    return `member:name:${occurrence}:${member.name}`;
+  });
   return <div className={[styles.group, styles[size]].join(" ")} role="group" aria-label={label}>
     <AnimatePresence initial={false}>
-      {visible.map((member) => <motion.span key={member.name} className={styles.slot} {...slot} transition={transition}><span className={styles.lift}><Avatar className={styles.avatar} name={member.name} src={member.src} status={member.status} size={size} /><span className={styles.tip} aria-hidden="true">{member.name}</span></span></motion.span>)}
+      {visible.map((member, index) => <motion.span key={keys[index]} className={styles.slot} {...slot} transition={transition}><span className={styles.lift}><Avatar className={styles.avatar} name={member.name} src={member.src} status={member.status} size={size} /><span className={styles.tip} aria-hidden="true">{member.name}</span></span></motion.span>)}
       {overflow > 0 ? <motion.span key="overflow" className={styles.slot} {...slot} transition={transition}><span className={[styles.lift, styles.overflow, styles[size]].join(" ")} role="img" aria-label={`${overflow} more ${label.toLowerCase()}`}><AnimatePresence mode="popLayout" initial={false} custom={count.direction}><motion.span key={overflow} className={styles.count} custom={count.direction} variants={reduceMotion ? fade : rise} initial="hidden" animate="shown" exit="gone" aria-hidden="true">+{overflow}</motion.span></AnimatePresence></span></motion.span> : null}
     </AnimatePresence>
   </div>;

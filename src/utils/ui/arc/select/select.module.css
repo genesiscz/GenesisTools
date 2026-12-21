@@ -15,7 +15,8 @@
 .trigger[data-state="open"] .chevron { transform: rotate(180deg); }
 .hint { color: var(--arc-text-muted); font-size: var(--arc-text-xs); }
 /* Radix holds the animation until the menu is positioned, so it always grows from the trigger edge. */
-.content { --menu-x: 0px; --menu-y: -6px; box-sizing: border-box; z-index: 1000; width: var(--radix-select-trigger-width); min-width: var(--radix-select-trigger-width); max-width: min(24rem, calc(100vw - 20px)); max-height: min(320px, var(--radix-select-content-available-height)); overflow: hidden; border: 1px solid var(--arc-border); border-radius: calc(var(--arc-radius-control) + 2px); padding: 6px; background: var(--arc-surface-raised); color: var(--arc-foreground); box-shadow: var(--arc-shadow-floating); transform-origin: var(--radix-select-content-transform-origin); animation: select-in var(--arc-duration-standard) var(--arc-ease-enter) both; }
+/* (GenesisTools) The width never passes the room Radix has, or the screen. */
+.content { --menu-x: 0px; --menu-y: -6px; box-sizing: border-box; z-index: 1000; width: min(var(--radix-select-trigger-width), var(--radix-select-content-available-width, 100vw), calc(100vw - 20px)); min-width: min(var(--radix-select-trigger-width), var(--radix-select-content-available-width, 100vw), calc(100vw - 20px)); max-width: min(24rem, calc(100vw - 20px)); max-height: min(320px, var(--radix-select-content-available-height)); overflow: hidden; border: 1px solid var(--arc-border); border-radius: calc(var(--arc-radius-control) + 2px); padding: 6px; background: var(--arc-surface-raised); color: var(--arc-foreground); box-shadow: var(--arc-shadow-floating); transform-origin: var(--radix-select-content-transform-origin); animation: select-in var(--arc-duration-standard) var(--arc-ease-enter) both; }
 .content[data-side="top"] { --menu-y: 6px; }
 .content[data-side="left"] { --menu-x: 6px; --menu-y: 0px; }
 .content[data-side="right"] { --menu-x: -6px; --menu-y: 0px; }

@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/picker-trigger.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/picker-trigger.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 /** The quiet trigger every property picker wears (the combobox, the task
  *  and date pickers, the scope rows' own buttons): a hairline under it on
  *  hover, the accent while open. Typography is the caller's; py-0 drops the

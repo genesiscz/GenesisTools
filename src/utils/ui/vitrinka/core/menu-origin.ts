@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/menu-origin.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/menu-origin.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The transform-origin of a hand-placed menu (PM loop D351, RM7): the edge
 // that faces its anchor (a menu above the caret grows from its foot), at its
 // aligned end. The React twin is kit/atoms/dropdown-menu `useMenuPresence`,

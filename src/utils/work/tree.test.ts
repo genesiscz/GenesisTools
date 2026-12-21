@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeTempDir } from "@genesiscz/utils/paths";
 import { changesFeed } from "./changes";
 import type { ChangeKind } from "./model/change";
 import type { Actor } from "./model/item";
@@ -12,6 +13,7 @@ import { listItems, showItem, triage } from "./read";
 import { forgeOf } from "./repository";
 import { applyChange } from "./store/apply";
 import { openWorkDb } from "./store/db";
+import { createWorkFeed, type WorkChange } from "./store/feed";
 import { ancestorsOf, descendantIds, facets, type OutlineNode, type OutlineQuery, outline, rollupOf } from "./tree";
 
 const actor: Actor = {
@@ -96,7 +98,13 @@ beforeEach(() => {
     tick = 0;
 });
 
+const temporary: string[] = [];
+
 afterEach(() => {
+    for (const dir of temporary.splice(0)) {
+        rmSync(dir, { recursive: true, force: true });
+    }
+
     db.close();
 });
 
@@ -353,6 +361,7 @@ describe("the repository of an item (UX round F1, w_erbayib4)", () => {
 
     test("show names the repo root of the item's newest change, else of its project, with the forge's pages", () => {
         const root = mkdtempSync(join(tmpdir(), "work-repo-"));
+        temporary.push(root);
         mkdirSync(join(root, ".git"));
         writeFileSync(join(root, ".git", "config"), '[remote "origin"]\n\turl = git@github.com:acme/app.git\n');
         writeFileSync(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
@@ -377,6 +386,72 @@ describe("the repository of an item (UX round F1, w_erbayib4)", () => {
         };
         expect(showItem(db, "w_repo_a")?.repository).toMatchObject(expected);
         expect(showItem(db, "w_repo_b")?.repository).toMatchObject(expected);
-        rmSync(root, { recursive: true, force: true });
+    });
+});
+
+describe("ready and the journal readers", () => {
+    test("an open grandchild under a closed child keeps the item from being ready", () => {
+        make("top");
+        make("mid", { parent: "top", state: "done" });
+        make("leaf", { parent: "mid" });
+        expect(nodes().find((node) => node.ref === "top")?.ready).toBe(false);
+        const listed = listItems(db, { ready: true });
+        expect(listed.ok && listed.rows.map((row) => row.ref)).toEqual(["leaf"]);
+    });
+
+    test("without follow a since read gives the newest matches and the journal's head, as the pages read it", () => {
+        for (let index = 0; index < 1200; index++) {
+            make(`n${index}`);
+        }
+
+        const head = changesFeed(db, { limit: 1 }).head;
+        const newest = changesFeed(db, { since: 0, limit: 200 });
+        expect(newest.changes[0]?.seq).toBe(head);
+        expect(newest.head).toBe(head);
+        const older = changesFeed(db, { since: 0, limit: 200, before: newest.changes.at(-1)?.seq });
+        expect(older.changes).toHaveLength(200);
+        const following = changesFeed(db, { since: 0, limit: 200, follow: true });
+        expect(following.changes.at(-1)?.seq).toBeLessThan(older.changes.at(-1)?.seq ?? 0);
+        expect(following.head).toBe(following.changes[0]?.seq);
+    });
+
+    test("a followed since read cut at its limit gives the oldest matches, and its head reads the rest", () => {
+        make("one");
+        const since = changesFeed(db).head;
+        make("two");
+        make("three");
+        make("four");
+        const first = changesFeed(db, { since, limit: 2, follow: true });
+        expect(first.changes.map((change) => change.item)).toEqual(["three", "two"]);
+        const rest = changesFeed(db, { since: first.head, limit: 2, follow: true });
+        expect(rest.changes.map((change) => change.item)).toEqual(["four"]);
+        expect(rest.head).toBe(changesFeed(db).head);
+    });
+
+    test("the live feed reports a backlog in batches, each with the seq of its last row", () => {
+        const path = join(makeTempDir("work-feed-"), "work.db");
+        const feed = createWorkFeed({ path, batchRows: 2 });
+        const seen: WorkChange[] = [];
+        feed.head();
+        const unsubscribe = feed.subscribe((change) => seen.push(change));
+        const memory = db;
+        db = openWorkDb(path);
+
+        try {
+            make("one");
+            make("two");
+            make("three");
+        } finally {
+            db.close();
+            db = memory;
+        }
+
+        feed.check();
+        feed.check();
+        unsubscribe();
+        expect(seen.map((change) => [change.seq, change.items])).toEqual([
+            [2, ["one", "two"]],
+            [3, ["three"]],
+        ]);
     });
 });

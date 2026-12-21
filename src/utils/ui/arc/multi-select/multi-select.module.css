@@ -28,7 +28,8 @@
 .chevron { flex: 0 0 auto; color: var(--arc-text-muted); transition: transform var(--arc-duration-spring) var(--arc-ease-spring); }
 .trigger[aria-expanded="true"] .chevron { transform: rotate(180deg); }
 .description { font-size: var(--arc-text-xs); }
-.menu { position: absolute; z-index: 80; top: calc(100% + 8px); right: 0; left: 0; overflow: hidden; border: 1px solid var(--arc-border); border-radius: var(--arc-radius-panel); padding: 5px; background: var(--arc-surface-raised); box-shadow: var(--arc-shadow-floating); transform-origin: top center; will-change: transform, opacity; }
+/* (GenesisTools) The menu has a height limit and scrolls, so a long list stays reachable. */
+.menu { position: absolute; z-index: 80; top: calc(100% + 8px); right: 0; left: 0; max-height: min(320px, 50vh); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--arc-border); border-radius: var(--arc-radius-panel); padding: 5px; background: var(--arc-surface-raised); box-shadow: var(--arc-shadow-floating); transform-origin: top center; will-change: transform, opacity; }
 /* Arrow keys move the highlight often, so it changes almost instantly. Selection is shown by the check, not by weight, so labels never reflow. */
 .option { display: flex; width: 100%; min-height: 38px; align-items: center; justify-content: space-between; gap: 12px; border: 0; border-radius: calc(var(--arc-radius-panel) - 5px); padding: 0 11px; background: transparent; color: var(--arc-foreground); font: inherit; font-size: var(--arc-text-sm); text-align: left; cursor: pointer; transition: background-color var(--arc-duration-instant) var(--arc-ease-standard), color var(--arc-duration-instant) var(--arc-ease-standard); }
 .option > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

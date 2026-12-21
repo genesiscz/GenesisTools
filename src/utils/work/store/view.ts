@@ -199,14 +199,19 @@ const OPEN_SQL = OPEN_STATES.map((state) => `'${state}'`).join(", ");
 /** An open item blocks it. */
 const BLOCKED_SQL = `EXISTS (SELECT 1 FROM refs b JOIN items s ON s.id = b.from_id
     WHERE b.kind = 'blocks' AND b.to_id = items.id AND s.state IN (${OPEN_SQL}))`;
-/** Open or reopened, unclaimed, not blocked, and no open child or member. */
+/** Open or reopened, unclaimed, not blocked, and no open child or member at any depth below. */
 const READY_SQL = `(items.state IN ('open', 'reopened')
     AND NOT ${BLOCKED_SQL}
     AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.item = items.id AND c.active = 1)
-    AND NOT EXISTS (SELECT 1 FROM refs k JOIN items d ON d.id = k.from_id
-        WHERE k.kind = 'parent' AND k.to_id = items.id AND d.state IN (${OPEN_SQL}))
-    AND NOT EXISTS (SELECT 1 FROM refs m JOIN items d ON d.id = m.to_id
-        WHERE m.kind = 'member' AND m.from_id = items.id AND d.state IN (${OPEN_SQL})))`;
+    AND NOT EXISTS (
+        WITH RECURSIVE below(id) AS (
+            VALUES (items.id)
+            UNION
+            SELECT k.from_id FROM refs k JOIN below ON k.to_id = below.id WHERE k.kind = 'parent'
+            UNION
+            SELECT m.to_id FROM refs m JOIN below ON m.from_id = below.id WHERE m.kind = 'member'
+        )
+        SELECT 1 FROM below JOIN items d ON d.id = below.id WHERE d.id <> items.id AND d.state IN (${OPEN_SQL})))`;
 
 /** The WHERE parts of a filter: everything but the page (`after`, `limit`) and the order. */
 export function filterClauses(filter: ListFilter): { clauses: string[]; params: (string | number)[] } {

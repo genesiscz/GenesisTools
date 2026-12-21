@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/row-press.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/row-press.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The row's press (kit TaskRow, ItemRow; DataTable's rule): a press anywhere
 // on a row that is not itself a control opens what the row names — the same
 // way its title does. A plain click calls `onOpen` (the peek); a modified
@@ -8,7 +8,7 @@
 import type { MouseEvent, RefObject } from "react";
 
 /** What a press on the row must leave alone: it is its own control. */
-export const ROW_CONTROL = "a, button, input, select, textarea, label, summary, [role=button], [role=checkbox], [role=switch], [role=menuitem], [contenteditable=true]";
+export const ROW_CONTROL = "a, button, input, select, textarea, label, summary, [role=button], [role=checkbox], [role=switch], [role=menuitem], [role=link], [contenteditable]:not([contenteditable=false])";
 
 /** The primary button with no modifier: the press the row answers itself. */
 export const isPlainClick = (e: MouseEvent<Element>): boolean => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey;
