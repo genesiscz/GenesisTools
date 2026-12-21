@@ -90,7 +90,7 @@ const LINE_BREAK = "<br data-teams-line>";
  */
 function paragraphsAsLines(html: string): string {
     return html
-        .replace(/<br\s*\/?>\s*?\n?/gi, LINE_BREAK)
+        .replace(/<br\s*\/?>\r?\n?/gi, LINE_BREAK)
         .replace(/<\/p>\s*<p\b[^>]*>/gi, LINE_BREAK)
         .replace(/(?:<br data-teams-line>\s*){2,}/gi, "</p><p>")
         .replace(/(<p\b[^>]*>|<br data-teams-line>)( {2,})/gi, (_match, open: string, indent: string) => {

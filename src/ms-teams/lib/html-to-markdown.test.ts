@@ -154,7 +154,7 @@ describe("teamsHtmlToMarkdown", () => {
 describe("a line break typed inside one paragraph", () => {
     test("keeps each bullet on its own line with its indent", () => {
         const md = teamsHtmlToMarkdown(
-            "<p>▶ Owner<br />\n• ❌ Topic<br />\n    ◦ First question?<br />\n    ◦ Second question?</p>\n<p> </p>\n<p>▶ Next</p>"
+            "<p>▶ Owner<br />\r\n• ❌ Topic<br />\r\n    ◦ First question?<br />\r\n    ◦ Second question?</p>\r\n<p> </p>\r\n<p>▶ Next</p>"
         );
         const lines = md.split("\n").map((line) => line.replace(/\s+$/, ""));
         expect(lines).toContain("▶ Owner");
