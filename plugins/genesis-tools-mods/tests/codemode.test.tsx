@@ -14,6 +14,7 @@ import {
     noteScriptCallEnd,
     noteScriptSent,
     plainText,
+    runOutput,
     scriptFacts,
     scriptOfCall,
     settledScripts,
@@ -29,6 +30,17 @@ import { forgetSettings, type Host } from "../hooks/shared";
 
 const HOOKS = "/home/test/.genesis-tools/agents/hooks.json";
 const CODE_ON = { codemode: { enabled: true } };
+
+/** The part of a tool output the mock engine draws. */
+interface PatchOutput {
+    structuredPatch?: Array<{ lines?: string[] }>;
+}
+
+/** The address of one value of session state, as `state.get` receives it. */
+interface StateAddress {
+    key: string;
+    id?: string;
+}
 
 function settingsWith(mods: Record<string, unknown>): ModsSettings {
     return modsSettings(JSON.stringify({ mods }));
@@ -60,7 +72,7 @@ function engine(on: On, mods: Record<string, unknown>, _appended: string[], file
     });
     on("ui.render", { component: "ToolResult" }, async ($, e) => {
         const { Box, Text } = $.ui.resolve(e);
-        const output = e.props.output as { structuredPatch?: Array<{ lines?: string[] }> } | undefined;
+        const output: PatchOutput | undefined = e.props.output as PatchOutput | undefined;
         const patch = Array.isArray(output?.structuredPatch) ? output.structuredPatch : [];
         // The lines the patch adds, so a test sees which changes the drawn diff holds.
         const adds = patch.flatMap((hunk) => (hunk.lines ?? []).filter((line) => line.startsWith("+")));
@@ -161,9 +173,14 @@ async function runScript(lines: Record<string, unknown>[], appended: string[]) {
         expect(noted).toBeDefined();
 
         if (noted) {
-            noteScriptCallEnd(ctx, e, noted, {
-                failed: index < 3,
-                ...(index < 3 ? { output: "File does not exist." } : {}),
+            noteScriptCallEnd({
+                ctx,
+                event: e,
+                call: noted,
+                outcome: {
+                    failed: index < 3,
+                    ...(index < 3 ? { output: "File does not exist." } : {}),
+                },
             });
         }
     }
@@ -252,14 +269,34 @@ function sendScript(on: On, description: string): void {
 async function runThroughEngine(
     $: Engine,
     on: On,
-    missing = new Set(["repl_1", "repl_2", "repl_3"]),
-    stdoutOf: (id: string) => string = () => "12:00"
+    options: {
+        /** The calls whose file is not there. */
+        missing?: Set<string>;
+        stdoutOf?: (id: string) => string;
+        /** The file a call's large output was saved to, by id. */
+        savedOf?: (id: string) => string | undefined;
+        /** The calls that fail with another error, by id. */
+        errors?: Record<string, string>;
+    } = {}
 ): Promise<void> {
-    on("tool.call", async (_$, e) =>
-        missing.has(String(e.tool_use_id))
-            ? { isError: true, result: "File does not exist." }
-            : { result: { stdout: stdoutOf(String(e.tool_use_id)), stderr: "", interrupted: false, isImage: false } }
-    );
+    const { missing = new Set(["repl_1", "repl_2", "repl_3"]), stdoutOf = () => "12:00", errors = {} } = options;
+    const { savedOf = () => undefined } = options;
+    on("tool.call", async (_$, e) => {
+        const id = String(e.tool_use_id);
+        const error = errors[id] ?? (missing.has(id) ? "File does not exist." : undefined);
+
+        return error === undefined
+            ? {
+                  result: {
+                      stdout: stdoutOf(id),
+                      stderr: "",
+                      interrupted: false,
+                      isImage: false,
+                      persistedOutputPath: savedOf(id),
+                  },
+              }
+            : { isError: true, result: error };
+    });
 
     for await (const _chunk of $.turn.step({ turnId: "t1", index: 0, model: "claude-test-model", messageCount: 1 })) {
         // The stage notes the REPL call as the stream passes.
@@ -389,7 +426,7 @@ test("the summary goes on the earliest row Claude Code draws on its own, not on 
     engine(on, CODE_ON, []);
     const clock = mock.clock(on);
     sendScript(on, "Read env");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
 
     // Claude Code drew repl_1 to repl_4 in a group line, so repl_5 is the first row: it carries the summary.
     const fifth = await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" });
@@ -540,6 +577,8 @@ test("after a reload of the mod an edit of a run draws its own row: the run's re
         segment: 0,
         done: true,
         failed: false,
+        // An Edit always draws as its own row, as `noteScriptCall` notes it.
+        breaks: true,
         ...(runOf ? { runOf } : {}),
     });
     const facts = {
@@ -563,14 +602,34 @@ test("after a reload of the mod an edit of a run draws its own row: the run's re
         "codeCall:repl_h2": "toolu_run#0",
     };
     on("state.get", { plugin: "genesis-tools-mods" }, async (_$, e, next) => {
-        const address = e as { key: string; id?: string };
+        const address = e as StateAddress;
         const value = kept[`${address.key}:${address.id ?? ""}`];
 
         return value === undefined ? next(e) : { value: { value, version: 1 } };
     });
 
     const input = { file_path: "/work/app/a.ts", old_string: "o", new_string: "n" };
-    expect(await textOf(await mountRow($, "repl_h2", "Edit", input))).not.toBe("");
+    // The mod's own row for a script's call: the path relative to the session's folder. Without the saved `codeCall`
+    // link the engine's row would draw, with the whole path.
+    const row = await textOf(await mountRow($, "repl_h2", "Edit", input));
+    expect(row).toContain('Edit({"file_path":"a.ts"');
+    const result = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolResult",
+        props: {
+            tool_use_id: "repl_h2",
+            tool: "Edit",
+            output: {
+                filePath: "/work/app/a.ts",
+                structuredPatch: [{ oldStart: 2, oldLines: 1, newStart: 2, newLines: 1, lines: ["-o", "+own"] }],
+            },
+            isErrored: false,
+            isExpanded: false,
+        },
+        requestId: "repl_h2",
+    });
+    expect(await textOf(result)).toBe("engine result hunks:1 adds:own");
 });
 
 test("an edit after a first edit that failed starts no run; an edit after one that did not joins it", async (_$, on) => {
@@ -582,7 +641,12 @@ test("an edit after a first edit that failed starts no run; an edit after one th
     const noted = noteScriptCall(ctx, first);
 
     if (noted) {
-        noteScriptCallEnd(ctx, first, noted, { failed: true, output: "String to replace not found in file." });
+        noteScriptCallEnd({
+            ctx,
+            event: first,
+            call: noted,
+            outcome: { failed: true, output: "String to replace not found in file." },
+        });
     }
 
     noteScriptCall(ctx, call({ tool: "Edit", tool_use_id: "repl_e2", ...input }));
@@ -596,7 +660,7 @@ test("an edit after a first edit that failed starts no run; an edit after one th
 test("a group line of a script's calls unfolds into their rows; any other group stays one line", async ($, on) => {
     engine(on, CODE_ON, []);
     sendScript(on, "Read env");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
     const mountGroup = (ids: string[]) =>
         $.ui.mount({
             plugin: "genesis-tools-mods",
@@ -629,7 +693,7 @@ test("file().text() sends a one-line Read before the Read; the script counts one
     const noted = noteScriptCall(ctx, probe);
 
     if (noted) {
-        noteScriptCallEnd(ctx, probe, noted, { failed: false });
+        noteScriptCallEnd({ ctx, event: probe, call: noted, outcome: { failed: false } });
     }
 
     noteScriptCall(ctx, call({ tool: "Read", tool_use_id: "repl_f", file_path: "/work/app/a.ts" }));
@@ -652,7 +716,7 @@ test("a one-line Read and the Read of the same file that both failed count one c
         const noted = noteScriptCall(ctx, e);
 
         if (noted) {
-            noteScriptCallEnd(ctx, e, noted, gone);
+            noteScriptCallEnd({ ctx, event: e, call: noted, outcome: gone });
         }
     }
 
@@ -682,7 +746,7 @@ test("a one-line Read a hook denied, or that failed another way, is a failure an
         const noted = noteScriptCall(ctx, e);
 
         if (noted) {
-            noteScriptCallEnd(ctx, e, noted, outcome);
+            noteScriptCallEnd({ ctx, event: e, call: noted, outcome: outcome });
         }
     }
 
@@ -709,7 +773,8 @@ test("a hint the loop did not get is tried again by the next missing probe, and 
         append: async (text) => {
             if (refusals > 0) {
                 refusals -= 1;
-                return "a hook refused the note";
+                // A refusal with no words is a refusal all the same.
+                return "";
             }
 
             appended.push(text);
@@ -723,7 +788,12 @@ test("a hint the loop did not get is tried again by the next missing probe, and 
         const noted = noteScriptCall(ctx, e);
 
         if (noted) {
-            noteScriptCallEnd(ctx, e, noted, { failed: true, output: "File does not exist." });
+            noteScriptCallEnd({
+                ctx,
+                event: e,
+                call: noted,
+                outcome: { failed: true, output: "File does not exist." },
+            });
         }
 
         await settledScripts();
@@ -744,7 +814,7 @@ test("a call past the rows a script keeps still counts its failure", async (_$, 
         const noted = noteScriptCall(ctx, e);
 
         if (noted && n === 401) {
-            noteScriptCallEnd(ctx, e, noted, { failed: true });
+            noteScriptCallEnd({ ctx, event: e, call: noted, outcome: { failed: true } });
         }
     }
 
@@ -793,7 +863,7 @@ test("a state write that fails is written again with the newest facts", async (_
     const noted = noteScriptCall(ctx, e);
 
     if (noted) {
-        noteScriptCallEnd(ctx, e, noted, { failed: true });
+        noteScriptCallEnd({ ctx, event: e, call: noted, outcome: { failed: true } });
     }
 
     await settledScripts();
@@ -804,7 +874,7 @@ test("a state write that fails is written again with the newest facts", async (_
 test("fold never draws every row; a script that threw is one red line", async ($, on) => {
     engine(on, { codemode: { enabled: true, fold: "never" } }, []);
     sendScript(on, "many");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
 
     // A call of a script draws with the hollow dot: its output stays in the script.
     expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toContain(
@@ -829,7 +899,7 @@ test("fold never draws every row; a script that threw is one red line", async ($
 test("rows engine draws a script's call as Claude Code does", async ($, on) => {
     engine(on, { codemode: { enabled: true, fold: "never", rows: "engine" } }, []);
     sendScript(on, "engine rows");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
 
     expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toContain(
         'Bash({"command":"date +%H:%M"})'
@@ -856,7 +926,7 @@ test("a script's code shows after the mods reload: its facts keep it, not only t
     };
     const kept: Record<string, unknown> = { "codeScript:toolu_old": facts, "codeCall:repl_old": "toolu_old#0" };
     on("state.get", { plugin: "genesis-tools-mods" }, async (_$, e, next) => {
-        const address = e as { key: string; id?: string };
+        const address = e as StateAddress;
         const value = kept[`${address.key}:${address.id ?? ""}`];
 
         return value === undefined ? next(e) : { value: { value, version: 1 } };
@@ -878,7 +948,7 @@ test("a script's header shows its first lines cut at the edge, and more lines sh
 
         return { turnId: "t1", index: 0, answer: "", toolUses: [], stopReason: "tool_use", usage: null };
     });
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
 
     const first = await mountRow($, "repl_1", "Read", { file_path: "/work/app/src/env.tsx", limit: 1 });
     const source = async () => (await first.find({ type: "Code" }))?.props as { source: string; wrap?: string };
@@ -903,7 +973,7 @@ test("the mod colours a script's code itself, and a template literal keeps its c
 
         return { turnId: "t1", index: 0, answer: "", toolUses: [], stopReason: "tool_use", usage: null };
     });
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
 
     const first = await mountRow($, "repl_1", "Read", { file_path: "/work/app/src/env.tsx", limit: 1 });
     expect(await first.find({ type: "Code" })).toBeUndefined();
@@ -1000,6 +1070,28 @@ test("a later edit that takes back part of a change leaves that line as context,
     // NEGATIVE CONTROL: a later edit that takes back the whole change leaves no change.
     const all = [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: ["-X", "-Y", "+A", "+B"] }];
     expect(mergeHunks([first, all])).toEqual([]);
+});
+
+test("a block too large to compare in full still keeps the equal lines at its start and end as unchanged", () => {
+    const lines = (name: string) => Array.from({ length: 1100 }, (_, n) => `${name}${n}`);
+    const step = (removed: string[], added: string[]) => [
+        {
+            oldStart: 1,
+            oldLines: removed.length,
+            newStart: 1,
+            newLines: added.length,
+            lines: [...removed.map((line) => `-${line}`), ...added.map((line) => `+${line}`)],
+        },
+    ];
+    const [a, b] = [lines("a"), lines("b")];
+
+    // 1,100 removed and 1,100 added lines are over the cap of one million line pairs.
+    expect(mergeHunks([step(a, b), step(b, a)])).toEqual([]);
+
+    // One line in the middle stays changed: only it and its context draw.
+    const changed = a.map((line, n) => (n === 500 ? "other" : line));
+    const drawn = mergeHunks([step(a, b), step(b, changed)])?.flatMap((hunk) => hunk.lines) ?? [];
+    expect(drawn.filter((line) => !line.startsWith(" "))).toEqual(["-a500", "+other"]);
 });
 
 test("a script of Agent calls draws no summary above each Agent row", async ($, on) => {
@@ -1102,7 +1194,7 @@ test("rows of a group line the mod unfolded still fold; a row the person opened 
     engine(on, CODE_ON, []);
     mock.clock(on);
     sendScript(on, "Read env");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
     await $.ui.mount({
         plugin: "genesis-tools-mods",
         surface: "terminal",
@@ -1145,7 +1237,7 @@ test("a shown row of a call that did not fail is one line: its result draws noth
     engine(on, { codemode: { enabled: true, fold: "never" } }, []);
     mock.clock(on);
     sendScript(on, "Read env");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
     expect(await textOf(await mountBashResult($, "repl_4"))).toBe("");
 });
 
@@ -1153,7 +1245,7 @@ test("results full draws a shown row's result under it", async ($, on) => {
     engine(on, { codemode: { enabled: true, fold: "never", results: "full" } }, []);
     mock.clock(on);
     sendScript(on, "Read env");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
     expect(await textOf(await mountBashResult($, "repl_4"))).toBe("engine result");
 });
 
@@ -1176,7 +1268,7 @@ test("a click on a script call's row opens its first lines; more lines shows the
     engine(on, { codemode: { enabled: true, fold: "never", resultLines: 100 } }, []);
     mock.clock(on);
     sendScript(on, "Read env");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
     const lines = ["\u001b[32mline 1\u001b[0m", ...Array.from({ length: 149 }, (_, n) => `line ${n + 2}`)];
     const output = { stdout: `${lines.join("\n")}\n`, stderr: "", interrupted: false };
     const row = await mountRow($, "repl_4", "Bash", { command: "date +%H:%M" }, { output });
@@ -1204,7 +1296,7 @@ test("an opened one-line result longer than a row draws says the rest of the lin
     engine(on, { codemode: { enabled: true, fold: "never" } }, []);
     mock.clock(on);
     sendScript(on, "Read env");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
     const long = { stdout: "x".repeat(70_000), stderr: "", interrupted: false };
     const row = await mountRow($, "repl_4", "Bash", { command: "date +%H:%M" }, { output: long });
     await row.press({ key: "repl_4:result" });
@@ -1222,7 +1314,7 @@ test("an output Claude Code saved to a file opens whole from that file", async (
     engine(on, { codemode: { enabled: true, fold: "never" } }, [], { [saved]: "head\nmiddle\ntail\n" });
     mock.clock(on);
     sendScript(on, "Read env");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
     const output = {
         stdout: "head",
         stderr: "",
@@ -1245,7 +1337,7 @@ test("openResult off draws a script call's row with no button", async ($, on) =>
     engine(on, { codemode: { enabled: true, fold: "never", openResult: "off" } }, []);
     mock.clock(on);
     sendScript(on, "Read env");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
     const row = await mountRow($, "repl_4", "Bash", { command: "date +%H:%M" }, { output: DONE });
     expect(await row.find({ key: "repl_4:result" })).toBeUndefined();
     expect(await textOf(row)).not.toContain("▸");
@@ -1255,7 +1347,7 @@ test("results full draws no button: the engine's result is already under the row
     engine(on, { codemode: { enabled: true, fold: "never", results: "full" } }, []);
     mock.clock(on);
     sendScript(on, "Read env");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
     const row = await mountRow($, "repl_4", "Bash", { command: "date +%H:%M" }, { output: DONE });
     expect(await row.find({ key: "repl_4:result" })).toBeUndefined();
 });
@@ -1264,7 +1356,7 @@ test("a failed call and a call that printed nothing draw no button", async ($, o
     engine(on, { codemode: { enabled: true, fold: "never" } }, []);
     mock.clock(on);
     sendScript(on, "Read env");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
     const failed = await mountRow(
         $,
         "repl_5",
@@ -1306,7 +1398,7 @@ test("calls of one command that printed differently keep a line and a result eac
     engine(on, CODE_ON, []);
     mock.clock(on);
     sendScript(on, "Read env");
-    await runThroughEngine($, on, undefined, (id) => `12:0${id.slice(-1)}`);
+    await runThroughEngine($, on, { stdoutOf: (id) => `12:0${id.slice(-1)}` });
     const probe = { file_path: "/work/app/src/env.tsx", limit: 1 };
     const first = await mountRow($, "repl_1", "Read", probe, { isErrored: true });
     await first.press({ key: "toolu_s1:show" });
@@ -1320,17 +1412,31 @@ test("calls of one command that printed differently keep a line and a result eac
     expect(await textOf(first)).toContain("12:07");
 });
 
+test("calls with the same preview but different saved outputs keep a line and a result each", async ($, on) => {
+    engine(on, CODE_ON, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    // Calls 4 and 5 share one saved file; 6 and 7 each have their own.
+    await runThroughEngine($, on, { savedOf: (id) => `/work/out/${id === "repl_5" ? "repl_4" : id}.txt` });
+    const probe = { file_path: "/work/app/src/env.tsx", limit: 1 };
+    const first = await mountRow($, "repl_1", "Read", probe, { isErrored: true });
+    await first.press({ key: "toolu_s1:show" });
+    const shown = await textOf(first);
+    expect(shown.match(/Bash\(date \+%H:%M\)/g) ?? []).toHaveLength(3);
+    expect(shown).toContain("×2");
+});
+
 test("a row of a script the mod holds reads the script's revision from session state, not its facts", async ($, on) => {
     engine(on, { codemode: { enabled: true, fold: "never" } }, []);
     mock.clock(on);
     const keys: string[] = [];
     on("state.get", { plugin: "genesis-tools-mods" }, async (_$, e, next) => {
-        keys.push((e as { key: string }).key);
+        keys.push((e as StateAddress).key);
 
         return next(e);
     });
     sendScript(on, "Read env");
-    await runThroughEngine($, on, new Set());
+    await runThroughEngine($, on, { missing: new Set() });
     // The script's first drawn row takes the lead, which reads and writes the leads; a later row reads none of it.
     await mountRow($, "repl_4", "Bash", { command: "date +%H:%M" });
     keys.length = 0;
@@ -1340,4 +1446,133 @@ test("a row of a script the mod holds reads the script's revision from session s
     expect(keys).not.toContain("codeScript");
     expect(keys).not.toContain("codeCall");
     expect(keys).not.toContain("leadRows");
+});
+
+test("once a run head's result is dropped, the head draws its own change only, as its members draw theirs", async (_$, on) => {
+    engine(on, CODE_ON, []);
+    const ctx = context(fakeHost([]), settingsWith(CODE_ON), []);
+    const output = (line: number) => ({
+        structuredPatch: [{ oldStart: line, oldLines: 1, newStart: line, newLines: 1, lines: ["-o", `+n${line}`] }],
+    });
+    const edit = (id: string, path: string, line: number) => {
+        const e = call({ tool: "Edit", tool_use_id: id, file_path: path, old_string: "o", new_string: "n" });
+        const noted = noteScriptCall(ctx, e);
+
+        if (noted) {
+            noteScriptCallEnd({ ctx, event: e, call: noted, outcome: { failed: false, output: output(line) } });
+        }
+    };
+    noteScriptSent("main", "toolu_s1", { description: "run", code: "await edit(p, [...])" });
+    edit("repl_h", "/work/app/a.ts", 1);
+    edit("repl_m", "/work/app/a.ts", 20);
+    // NEGATIVE CONTROL: with both results kept, the head draws both changes.
+    expect(runOutput("repl_h", output(1))).not.toEqual(output(1));
+
+    // The store keeps the newest 400 results: 399 more drop the head's and keep its member's.
+    noteScriptSent("main", "toolu_s2", { description: "more", code: "await edit(q, [...])" });
+
+    for (let n = 1; n <= 399; n += 1) {
+        edit(`repl_${n}`, `/work/app/${n}.ts`, 1);
+    }
+
+    await settledScripts();
+
+    expect(runOutput("repl_h", output(1))).toEqual(output(1));
+});
+
+test("a full Read takes its probe's file out of its own part, also when an earlier part missed it", async (_$, on) => {
+    engine(on, CODE_ON, []);
+    const ctx = context(fakeHost([]), settingsWith(CODE_ON), []);
+    noteScriptSent("main", "toolu_s1", { description: "read", code: "await file(p).text()" });
+    const gone = { failed: true, output: "File does not exist." };
+    const probe = (id: string, path: string) => call({ tool: "Read", tool_use_id: id, file_path: path, limit: 1 });
+
+    for (const e of [
+        probe("repl_1", "/work/app/a.ts"),
+        call({ tool: "Write", tool_use_id: "repl_w", file_path: "/work/app/w.ts", content: "x" }),
+        probe("repl_2", "/work/app/b.ts"),
+        probe("repl_3", "/work/app/a.ts"),
+        call({ tool: "Read", tool_use_id: "repl_4", file_path: "/work/app/a.ts" }),
+    ]) {
+        const noted = noteScriptCall(ctx, e);
+
+        if (noted) {
+            noteScriptCallEnd({ ctx, event: e, call: noted, outcome: gone });
+        }
+    }
+
+    await settledScripts();
+
+    expect(scriptFacts("toolu_s1")?.segments?.[1]?.missingNames).toEqual(["/work/app/b.ts"]);
+    // The script's own summary still names the file the first part missed.
+    expect(scriptFacts("toolu_s1")?.missingNames).toContain("/work/app/a.ts");
+});
+
+function mountErrored($: Engine, id: string) {
+    return $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolResult",
+        props: { tool_use_id: id, tool: "Read", output: "", isErrored: true, isExpanded: false },
+        requestId: `result-${id}`,
+    });
+}
+
+test("a probe that failed without saying the file is missing keeps its error, also under the summary", async ($, on) => {
+    engine(on, CODE_ON, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, {
+        missing: new Set(["repl_2"]),
+        errors: { repl_1: "Permission denied", repl_3: "Permission denied" },
+    });
+    const probe = { file_path: "/work/app/src/env.tsx", limit: 1 };
+
+    // The first call carries the summary, and its error still draws.
+    expect(await textOf(await mountRow($, "repl_1", "Read", probe, { isErrored: true }))).toContain("2 failed");
+    expect(await textOf(await mountErrored($, "repl_1"))).toContain("engine result");
+    // A later denied probe keeps its row and says it failed, not that the file is missing.
+    const third = await textOf(await mountRow($, "repl_3", "Read", probe, { isErrored: true }));
+    expect(third).toContain("failed");
+    expect(third).not.toContain("exists?");
+    expect(await textOf(await mountErrored($, "repl_3"))).toContain("engine result");
+    // NEGATIVE CONTROL: a probe that found no file stays hidden, row and result.
+    expect(await textOf(await mountRow($, "repl_2", "Read", probe, { isErrored: true }))).toBe("");
+    expect(await textOf(await mountErrored($, "repl_2"))).toBe("");
+});
+
+test("probes of one path that ended differently keep a line each; two misses share one", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "always" } }, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    on("tool.call", async (_$, e) => ({
+        isError: true,
+        result: e.tool_use_id === "repl_3" ? "Permission denied" : "File does not exist.",
+    }));
+
+    for await (const _chunk of $.turn.step({ turnId: "t1", index: 0, model: "claude-test-model", messageCount: 1 })) {
+        // The stage notes the REPL call as the stream passes.
+    }
+
+    for (const id of ["repl_1", "repl_2", "repl_3"]) {
+        const e = { tool: "Read", tool_use_id: id, file_path: "/work/app/a.ts", limit: 1 };
+        await $.tool.call(e as unknown as Parameters<Engine["tool"]["call"]>[0]);
+    }
+
+    const first = await mountRow($, "repl_1", "Read", { file_path: "/work/app/a.ts", limit: 1 }, { isErrored: true });
+    await first.press({ key: "toolu_s1:show" });
+    const shown = await textOf(first);
+
+    expect(shown).toContain("exists? ✗ ×2");
+    expect(shown).not.toContain("×3");
+    expect(shown).toContain("failed");
+});
+
+test("a line a later edit restores between two changes draws as context", () => {
+    const first = [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: ["-A", "-B", "-C", "+X", "+Y", "+Z"] }];
+    const back = [{ oldStart: 2, oldLines: 1, newStart: 2, newLines: 1, lines: ["-Y", "+B"] }];
+
+    expect(mergeHunks([first, back])).toEqual([
+        { oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: ["-A", "+X", " B", "-C", "+Z"] },
+    ]);
 });

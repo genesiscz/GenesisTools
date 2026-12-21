@@ -158,6 +158,7 @@ function fixtureReader(options: {
         scanInsights: () => ({ native: null, defaultModel: null }),
         classifyPath: classifiesNoPath,
         readChangesWindow: noChangesWindow("test reader"),
+        activeSince: () => ({ supported: false, reason: "test reader" }),
         readChanges: noSessionChanges,
         readToolCalls: noToolCalls,
         rowAnchors: noRowAnchors,

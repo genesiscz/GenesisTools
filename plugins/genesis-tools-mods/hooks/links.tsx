@@ -89,6 +89,8 @@ const PR = /(?<![\w/#&])#(\d{1,6})\b/g;
  * word, a path or a file name (`w_8hrsi77f/a.ts`, `w_8hrsi77f.ts`); a full stop that ends a sentence may follow.
  */
 const WORK_ITEM = /(?<![\w/.-])w_[a-z0-9]{8}(?![\w/-]|\.\w)/g;
+/** An email address: its parts name no work item, commit or decision, whatever they look like. */
+const EMAIL = /[\w.+%-]+@(?:[\w-]+\.)+[a-zA-Z]{2,}/g;
 /** What stays as written: a markdown link, a bare URL, an inline code span (tried as a path on its own). */
 const PROTECTED =
     /(\[[^\]\n]*\]\([^)\s]*\))|((?:https?|cursor|genesis-tools|genesis-md|file):\/\/[^\s)]+)|(`[^`\n]+`)/g;
@@ -815,9 +817,14 @@ async function linkPlain(ctx: LinkContext, text: string, offset: number): Promis
     }
 
     hits.sort((a, b) => a.start - b.start || b.end - a.end);
+    const emails = [...text.matchAll(EMAIL)].map((match) => ({
+        start: match.index ?? 0,
+        end: (match.index ?? 0) + match[0].length,
+    }));
 
     for (const hit of hits) {
-        if (hit.start < at) {
+        // A path that only holds an address (`Drive-alice@example.com/notes.md`) reaches past it and stays a path.
+        if (hit.start < at || emails.some((email) => hit.start >= email.start && hit.end <= email.end)) {
             continue;
         }
 

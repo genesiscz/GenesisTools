@@ -140,7 +140,9 @@ export function runOutput(callId: string, output: unknown): unknown {
     const facts = id ? scripts.get(id) : undefined;
     const members = facts?.calls.filter((item) => item.runOf === callId) ?? [];
 
-    if (members.length === 0 || !isRecord(output) || !Array.isArray(output.structuredPatch)) {
+    // The same rule as `runDraws`: once the run head's own result is dropped, every edit of the run draws its own
+    // row, so the head must not draw their changes too.
+    if (members.length === 0 || !holdsPatch(callId) || !isRecord(output) || !Array.isArray(output.structuredPatch)) {
         return output;
     }
 
@@ -162,13 +164,21 @@ export function runOutput(callId: string, output: unknown): unknown {
     return { ...output, structuredPatch: merged ?? [...output.structuredPatch, ...joined.flat()] };
 }
 
+/** Whether the mod kept this edit's result and it reads as a patch. */
+function holdsPatch(callId: string): boolean {
+    const held = runOutputs.get(callId);
+
+    return isRecord(held) && Array.isArray(held.structuredPatch);
+}
+
 /** Whether the first edit of a run draws this edit's change: the mod kept both results, and both read as a patch. */
 function runDraws(call: ScriptCall): boolean {
-    return [call.runOf, call.id].every((id) => {
-        const held = id === undefined ? undefined : runOutputs.get(id);
+    return call.runOf !== undefined && holdsPatch(call.runOf) && holdsPatch(call.id);
+}
 
-        return isRecord(held) && Array.isArray(held.structuredPatch);
-    });
+/** A failure the person has to see: any failed call but a one-line probe that found no file. */
+export function showsFailure(call: ScriptCall): boolean {
+    return call.failed && !(call.probe && call.missing);
 }
 
 /**
@@ -370,8 +380,16 @@ function unnote(facts: ScriptFacts, call: ScriptCall): void {
         held.failed -= failed;
         held.missing -= missing;
 
-        // Its path stays named only while another kept probe of it also found no file.
-        if (missing && call.path && !facts.calls.some((item) => item.missing && item.path === call.path)) {
+        // Its path stays named only while another kept probe of it, among the calls these counts are of, also found
+        // no file.
+        const stillMissed = facts.calls.some(
+            (item) =>
+                item.missing &&
+                item.path === call.path &&
+                (held === facts || (!item.breaks && (item.segment ?? 0) === (call.segment ?? 0)))
+        );
+
+        if (missing && call.path && !stillMissed) {
             held.missingNames = held.missingNames.filter((name) => name !== call.path);
         }
     }
@@ -570,7 +588,13 @@ function saysMissing(output: unknown): boolean {
 }
 
 /** A call of a script ended; a one-line probe that found no file counts toward its loop's hint. */
-export function noteScriptCallEnd(ctx: NoteContext, e: ToolCallInput, call: ScriptCall, outcome: CallOutcome): void {
+export function noteScriptCallEnd(args: {
+    ctx: NoteContext;
+    event: ToolCallInput;
+    call: ScriptCall;
+    outcome: CallOutcome;
+}): void {
+    const { ctx, event: e, call, outcome } = args;
     const { failed, output } = outcome;
     const facts = scriptOfCall(call.id);
     const missing = call.probe && failed && outcome.denied !== true && saysMissing(output);
@@ -656,7 +680,7 @@ export function noteScriptCallEnd(ctx: NoteContext, e: ToolCallInput, call: Scri
             ) {
                 state.asking = true;
                 track(
-                    giveHint(ctx, loop, state.missing, state.names).then((given) => {
+                    giveHint({ ctx, loop, missing: state.missing, names: state.names }).then((given) => {
                         state.asking = false;
                         state.hinted = given;
                     })
@@ -685,14 +709,21 @@ export function hintText(missing: number, names: readonly string[]): string {
 }
 
 /** Hands the loop its note; true once the note is queued, false when it was refused or the append threw. */
-async function giveHint(ctx: NoteContext, loop: string, missing: number, names: readonly string[]): Promise<boolean> {
+async function giveHint(args: {
+    ctx: NoteContext;
+    loop: string;
+    missing: number;
+    names: readonly string[];
+}): Promise<boolean> {
+    const { ctx, loop, missing, names } = args;
     const text = hintText(missing, names);
 
     try {
         const denied = await ctx.append(text, loop === "main" ? undefined : loop);
         await logMod(ctx.host, "codemode", { event: "hint", loop, missing, denied }).catch(() => undefined);
 
-        if (denied) {
+        // Undefined is the only success: a refusal with no words in it is still a refusal.
+        if (denied !== undefined) {
             return false;
         }
 
@@ -966,7 +997,7 @@ export interface RowProps {
 /** How a row of a script draws: hidden, the summary, or the engine's row (one line) with its marks. */
 export type RowPlan =
     | { kind: "hidden" }
-    | { kind: "summary"; facts: ScriptFacts; part: ScriptPart; segment: number; open: boolean }
+    | { kind: "summary"; facts: ScriptFacts; part: ScriptPart; segment: number; call?: ScriptCall; open: boolean }
     | {
           kind: "row";
           facts: ScriptFacts;
@@ -990,11 +1021,9 @@ const leads = new Map<string, string>();
  */
 async function leadRow(
     $: EngineInterface,
-    facts: ScriptFacts,
-    segment: number,
-    props: RowProps,
-    claim: boolean
+    args: { facts: ScriptFacts; segment: number; props: RowProps; claim: boolean }
 ): Promise<string | undefined> {
+    const { facts, segment, props, claim } = args;
     // Each part of a script has its own lead: `<script id>#<part>`.
     const key = `${facts.id}#${segment}`;
     // The lead in memory is the newest; the session state's is read once, after a reload of the mod.
@@ -1104,7 +1133,7 @@ export async function planRow(
     // that has none draws no summary: a script of five Agent calls drew "5 calls: Agent 5 · show" above each of them,
     // whose `show` listed nothing (2026-12-09). Only a script noted before parts existed is one part.
     const part: ScriptPart = facts.segments?.[segment] ?? (call?.breaks ? newPart() : facts);
-    const lead = await leadRow($, facts, segment, props, options.claim === true);
+    const lead = await leadRow($, { facts, segment, props, claim: options.claim === true });
     const first = lead === props.tool_use_id;
     const open = (await read($, openScripts)).includes(scriptId);
     const folded =
@@ -1119,12 +1148,15 @@ export async function planRow(
     }
 
     if (first) {
-        return { kind: "summary", facts, part, segment, open };
+        return { kind: "summary", facts, part, segment, call, open };
     }
 
     // A failed call stays visible under the summary; `show` lists the others in the summary. A one-line probe that
     // found no file is no failure: the summary names its path (a poll for a file drew one red row per try, 2026-12-07).
-    return (call?.failed || props.isErrored) && !call?.probe ? row : { kind: "hidden" };
+    // A probe a hook denied, or one that failed another way, is a failure like any other (`showsFailure`).
+    const failure = call && showsFailure(call);
+
+    return failure || (props.isErrored && !call?.probe) ? row : { kind: "hidden" };
 }
 
 /** Opens or folds a script's rows (`show` / `hide`). */
@@ -1170,10 +1202,11 @@ export function rowMarks(
     const call = plan.call;
 
     if (code.probes === "line" && call?.probe && !props.isRunning) {
-        const missing = call.failed || props.isErrored;
+        // Only a confirmed miss or a success answers "exists?"; any other failure says it failed.
+        const answer = call.missing ? " exists? ✗" : showsFailure(call) || props.isErrored ? " failed" : " exists? ✓";
         marks.push(
-            <Text key={`${props.tool_use_id}:probe`} color={missing ? "red" : "green"}>
-                {missing ? " exists? ✗" : " exists? ✓"}
+            <Text key={`${props.tool_use_id}:probe`} color={answer === " exists? ✓" ? "green" : "red"}>
+                {answer}
             </Text>
         );
     }
@@ -1271,7 +1304,9 @@ export async function drawScriptRow(
                           toggle: (isOpen) => void setCodeMore($, facts.id, isOpen),
                       })
                     : null}
-                {open ? callLines(ui, plan.facts, plan.segment, plan.part, showPath, listed) : null}
+                {open
+                    ? callLines(ui, { facts: plan.facts, segment: plan.segment, part: plan.part, showPath, listed })
+                    : null}
             </Box>
         ) : (
             head(false)
@@ -1867,13 +1902,16 @@ export async function groupHeaders(
  */
 function callLines(
     ui: ElementTable,
-    facts: ScriptFacts,
-    segment: number,
-    part: ScriptPart,
-    showPath: (path: string) => string,
-    listed?: ReadonlyMap<string, RowResult>
+    args: {
+        facts: ScriptFacts;
+        segment: number;
+        part: ScriptPart;
+        showPath: (path: string) => string;
+        listed?: ReadonlyMap<string, RowResult>;
+    }
 ): RenderElement[] {
     const { Box, Button, Text } = ui;
+    const { facts, segment, part, showPath, listed } = args;
     const calls = facts.calls.filter((item) => (item.segment ?? 0) === segment && !item.breaks);
     const lines: RenderElement[] = [];
     let at = 0;
@@ -1972,12 +2010,28 @@ function callLines(
 }
 
 function sameLine(a: ScriptCall, b: ScriptCall): boolean {
-    return a.tool === b.tool && a.label === b.label && a.failed === b.failed && a.probe === b.probe;
+    // A line says one outcome for all its calls, so a missing file and a denied read keep a line each.
+    return (
+        a.tool === b.tool &&
+        a.label === b.label &&
+        a.done === b.done &&
+        a.failed === b.failed &&
+        a.missing === b.missing &&
+        a.probe === b.probe
+    );
 }
 
-/** Whether two calls printed the same: calls of one command that printed differently keep a line, and a result, each. */
+/**
+ * Whether two calls printed the same: calls of one command that printed differently keep a line, and a result, each. A
+ * large output shows only its start, so calls saved to different files differ too.
+ */
 function sameResult(a: ScriptCall, b: ScriptCall): boolean {
-    return resultText(a.tool, callOutputs.get(a.id)) === resultText(b.tool, callOutputs.get(b.id));
+    const [first, second] = [callOutputs.get(a.id), callOutputs.get(b.id)];
+
+    return (
+        resultText(a.tool, first) === resultText(b.tool, second) &&
+        savedOutput(first)?.path === savedOutput(second)?.path
+    );
 }
 
 /** The most lines and bytes of a script's code that its facts keep (`codeLines` draws at most 500). */

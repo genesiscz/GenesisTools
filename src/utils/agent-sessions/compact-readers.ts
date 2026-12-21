@@ -2,6 +2,7 @@ import { deferredReadChanges, deferredReadChangesWindow, deferredWindowTurns } f
 import { nativeSessionRoots, nativeSessionRootsWithLegacyHomes } from "@genesiscz/utils/providers/session-paths";
 import { readCompatibilityTranscript } from "./reader-compat";
 import { createClaudeHistoryOperations } from "./readers/claude";
+import { claudeActiveSince } from "./readers/claude-active";
 import { claudeAnalysis } from "./readers/claude-analysis";
 import { claudeDialog } from "./readers/claude-dialog";
 import { discoverClaudeHistorySources } from "./readers/claude-discovery";
@@ -11,6 +12,7 @@ import { readClaudeStatistics } from "./readers/claude-statistics";
 import { claudeWindowRow } from "./readers/claude-window-row";
 import { claudeWorkflows } from "./readers/claude-workflows";
 import { createCodexHistoryOperations, readCodexSpawnLink } from "./readers/codex";
+import { codexActiveSince } from "./readers/codex-active";
 import { codexAnalysis } from "./readers/codex-analysis";
 import { discoverCodexHistorySources } from "./readers/codex-discovery";
 import { importNativeCodexSession } from "./readers/codex-import";
@@ -19,6 +21,7 @@ import { codexPendingCall } from "./readers/codex-pending-call";
 import { readCodexStatistics } from "./readers/codex-statistics";
 import { codexMidWork } from "./readers/codex-turn-state";
 import { createGrokHistoryOperations } from "./readers/grok";
+import { grokActiveSince } from "./readers/grok-active";
 import { grokAnalysis } from "./readers/grok-analysis";
 import { grokDialog } from "./readers/grok-dialog";
 import { discoverGrokHistorySources, grokClassifyPath } from "./readers/grok-discovery";
@@ -53,6 +56,7 @@ export const claudeHistoryReader = createCompactHistoryReader({
     classifyPath: claudeClassifyPath,
     readSpawnLink: claudeReadSpawnLink,
     midWork: claudeMidWork,
+    activeSince: (since) => claudeActiveSince(since),
     readChangesWindow: deferredReadChangesWindow(import.meta, "./readers/claude-changes-window", "claudeChangesWindow"),
     readChanges: deferredReadChanges(import.meta, "./readers/claude-changes", "claudeSessionChanges"),
     // One JSONL row per record, and a record's text reads only that row (a tool result's name,
@@ -86,6 +90,7 @@ export const codexHistoryReader = createCompactHistoryReader({
     classifyPath: codexClassifyPath,
     readSpawnLink: readCodexSpawnLink,
     midWork: codexMidWork,
+    activeSince: (since) => codexActiveSince(since),
     readChangesWindow: deferredReadChangesWindow(import.meta, "./readers/codex-changes-window", "codexChangesWindow"),
     readChanges: deferredReadChanges(import.meta, "./readers/codex-changes", "codexSessionChanges"),
     searchMetadata: true,
@@ -112,6 +117,7 @@ export const grokHistoryReader = createCompactHistoryReader({
     // lead, so no Grok file says which session spawned it.
     readSpawnLink: async () => null,
     midWork: grokMidWork,
+    activeSince: (since) => grokActiveSince(since),
     // No Grok transcript parser reads file changes: a Grok session is judged from the change log alone.
     readChanges: () => null,
     readChangesWindow: noChangesWindow("Grok changes are recorded in the change log alone"),

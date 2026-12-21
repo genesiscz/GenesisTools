@@ -32916,19 +32916,22 @@ public struct WorktreeSnapshotParams: Codable, Sendable {
     public var `driver`: WorktreeSnapshotParamsDriver
     public var `since`: String?
     public var `fenceMs`: Int?
-    public init(`root`: String, `driver`: WorktreeSnapshotParamsDriver, `since`: String? = nil, `fenceMs`: Int? = nil) {
+    public var `releaseIdleMs`: Int?
+    public init(`root`: String, `driver`: WorktreeSnapshotParamsDriver, `since`: String? = nil, `fenceMs`: Int? = nil, `releaseIdleMs`: Int? = nil) {
         self.`root` = `root`
         self.`driver` = `driver`
         self.`since` = `since`
         self.`fenceMs` = `fenceMs`
+        self.`releaseIdleMs` = `releaseIdleMs`
     }
-    private enum CodingKeys: String, CodingKey { case `root`; case `driver`; case `since`; case `fenceMs` }
+    private enum CodingKeys: String, CodingKey { case `root`; case `driver`; case `since`; case `fenceMs`; case `releaseIdleMs` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`root` = try box.decode(String.self, forKey: .`root`)
         self.`driver` = try box.decode(WorktreeSnapshotParamsDriver.self, forKey: .`driver`)
         self.`since` = try box.decodeIfPresent(String.self, forKey: .`since`)
         self.`fenceMs` = try box.decodeIfPresent(Int.self, forKey: .`fenceMs`)
+        self.`releaseIdleMs` = try box.decodeIfPresent(Int.self, forKey: .`releaseIdleMs`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -32936,6 +32939,7 @@ public struct WorktreeSnapshotParams: Codable, Sendable {
         try box.encode(`driver`, forKey: .`driver`)
         try box.encodeIfPresent(`since`, forKey: .`since`)
         try box.encodeIfPresent(`fenceMs`, forKey: .`fenceMs`)
+        try box.encodeIfPresent(`releaseIdleMs`, forKey: .`releaseIdleMs`)
     }
 }
 

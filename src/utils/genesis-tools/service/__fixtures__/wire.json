@@ -20034,7 +20034,8 @@
       "root": "fixture",
       "driver": "watchman",
       "since": "fixture",
-      "fenceMs": 1
+      "fenceMs": 1,
+      "releaseIdleMs": 0
     },
     "result": {
       "state": "ok",
@@ -20060,7 +20061,8 @@
       "root": "fixture",
       "driver": "watchman",
       "since": "fixture",
-      "fenceMs": 1
+      "fenceMs": 1,
+      "releaseIdleMs": 0
     },
     "result": {
       "state": "ok",
@@ -20101,7 +20103,8 @@
       "root": "fixture",
       "driver": "watchman",
       "since": "fixture",
-      "fenceMs": 1
+      "fenceMs": 1,
+      "releaseIdleMs": 0
     },
     "result": {
       "state": "ok",
@@ -20127,7 +20130,8 @@
       "root": "fixture",
       "driver": "watchman",
       "since": "fixture",
-      "fenceMs": 1
+      "fenceMs": 1,
+      "releaseIdleMs": 0
     },
     "result": {
       "state": "unavailable",
