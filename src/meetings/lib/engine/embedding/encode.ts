@@ -16,7 +16,7 @@ export interface VoiceWindowEncoder {
     /** Identity of the actual model space, including the asset hash for native assets. */
     readonly model: string;
     readonly sampleRate: number;
-    embed(samples: Float32Array, signal?: AbortSignal): EncodedVoice | Promise<EncodedVoice>;
+    embed(input: { samples: Float32Array; signal?: AbortSignal }): EncodedVoice | Promise<EncodedVoice>;
 }
 
 export type WindowEmbedding = EncodedVoice & {
@@ -39,7 +39,7 @@ export function installedVoiceWindowEncoder():
                 id: "sherpa-campplus-f32le/1",
                 model: backend.model,
                 sampleRate: SPEAKER_EMBEDDING_RATE,
-                embed(samples) {
+                embed({ samples }) {
                     const result = backend.embed(samples);
                     return "embedding" in result
                         ? { kind: "ok", embedding: result.embedding }
@@ -97,7 +97,7 @@ export async function embedVoiceWindows(options: {
         }
 
         try {
-            const encoded = await encoder.embed(samples, signal);
+            const encoded = await encoder.embed({ samples, signal });
             signal?.throwIfAborted();
             if (encoded.kind !== "ok") {
                 results.push({ ...provenance, kind: encoded.kind, reason: encoded.reason });

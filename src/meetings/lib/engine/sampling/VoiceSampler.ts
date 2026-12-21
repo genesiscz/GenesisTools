@@ -62,7 +62,15 @@ export interface VoiceWindowSelection {
 const MATCH_MIN_SEC = 0.4;
 const TEACH_MIN_SEC = 1.5;
 
-function intervalReason(groups: readonly string[], masks: readonly MaskKind[], target?: string): IntervalReason {
+function intervalReason({
+    groups,
+    masks,
+    target,
+}: {
+    groups: readonly string[];
+    masks: readonly MaskKind[];
+    target?: string;
+}): IntervalReason {
     if (masks.includes("echo")) {
         return "echo";
     }
@@ -110,7 +118,7 @@ function partitions(input: VoiceSamplingInput): SamplingInterval[] {
         return {
             fromSample,
             toSample,
-            reason: intervalReason(groups, contributing, target),
+            reason: intervalReason({ groups, masks: contributing, target }),
             masks: contributing,
             groups,
         };

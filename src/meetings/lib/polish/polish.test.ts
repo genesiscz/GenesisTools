@@ -15,9 +15,11 @@ import {
 import { type MeetingItem, MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { localTime } from "@genesiscz/utils/transcribe/render";
 import { checkDocumentFacts, checkDocumentOutput } from "../testing/document-checks";
 import { adoptPolishedDraft, initPolished, polishedModuleSource } from "./adopt";
 import { adoptPolishedMarkdown } from "./adopt-md";
+import { buildAutomaticPolished } from "./automatic";
 import { buildPolished } from "./build";
 import { type PartTimes, renderTimes, tokenizeBareTimes } from "./tokens";
 
@@ -510,6 +512,28 @@ describe("buildPolished", () => {
     });
 });
 
+describe("automatic commitments", () => {
+    const record = { id: "m", items: [], participants: [], speakers: { labels: {} } } as unknown as Parameters<
+        typeof buildAutomaticPolished
+    >[0]["record"];
+    const actions = (text: string) =>
+        buildAutomaticPolished({
+            record,
+            transcript: {
+                state: "available",
+                sourceId: "source",
+                entries: [{ speaker: "Alice Example", text, startSec: 0, endSec: 8 }],
+            },
+        }).claims.filter((claim) => claim.kind === "action");
+
+    test("the sentence that promises decides whether it is a question and which date is due", () => {
+        expect(actions("I will send the draft? Thanks.")).toEqual([]);
+        expect(actions("I will send the draft. Thanks.")).toMatchObject([{ citation: { line: 1 } }]);
+        expect(actions("I will send the draft. The audit is due by 2028-04-20.")).toMatchObject([{ due: null }]);
+        expect(actions("I will send the draft by 2028-04-20. Thanks.")).toMatchObject([{ due: "2028-04-20" }]);
+    });
+});
+
 describe("polish final document evidence", () => {
     test("renders the authored facts and consequential question, and catches corrupt final bytes", async () => {
         using _router = withoutPlaybackRouter();
@@ -641,7 +665,7 @@ describe("polish final document evidence", () => {
         const checkOutput = (output: string) =>
             checkDocumentOutput({
                 markdown: output,
-                allowedDates: ["2028-04-12", "2028-04-20"],
+                allowedDates: [localTime(start).slice(0, 10), "2028-04-20"],
                 consequentialQuestions: [{ id: "i1", text: question }],
             });
 
@@ -708,6 +732,17 @@ describe("polish final document evidence", () => {
                 { kind: "changed-fact", fact, field, expected: original, observed: changed },
             ]);
         }
+        // Without the delimiter row the lines below the header are not a table, so no row is read from them.
+        const noTable = markdown.replace("| --- | --- | --- | --- | --- | --- | --- |", "");
+        expect(noTable).not.toBe(markdown);
+        expect(checkDocumentFacts(noTable, expected)).toContainEqual({ kind: "missing-fact", fact: "metrics review" });
+        // A quote of the question in the summary is not the review row that asks it.
+        const onlyQuoted = markdown
+            .split("\n")
+            .filter((line) => !(line.startsWith("- **") && line.includes(question)))
+            .join("\n")
+            .replace("covered the sandbox.", `covered the sandbox. ${question}`);
+        expect(checkOutput(onlyQuoted)).toContainEqual({ kind: "hidden-consequential-question", value: "i1" });
         expect(checkDocumentFacts(markdown.replace(/^\| metrics review .*\n/m, ""), expected)).toEqual([
             { kind: "missing-fact", fact: "metrics review" },
         ]);

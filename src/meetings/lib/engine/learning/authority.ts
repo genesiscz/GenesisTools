@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { logger } from "@genesiscz/utils/logger";
 import { isPersonActor, type MeetingItem } from "@genesiscz/utils/meetings/record";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { JournalEntry } from "../../decision-actions";
@@ -10,6 +11,8 @@ type Ratification = NonNullable<Parameters<typeof relayedActor>[0]["request"]>;
 export interface AuthorityInput {
     /** As returned by DecisionJournal.read, newest first. Order matters for equal timestamps. */
     journal: readonly JournalEntry[];
+    /** Live captures can check after-images. An archived journal must never read today's record. */
+    liveItems?: ReadonlyMap<string, ReadonlyMap<string, MeetingItem>>;
     asOf: string;
     /** From the trusted request journal, never from an actor supplied by a caller. */
     ratifications?: ReadonlyMap<string, Ratification>;
@@ -69,6 +72,10 @@ function originOf(entry: JournalEntry, item: MeetingItem, input: AuthorityInput)
         return isDeepStrictEqual(actor, verified) ? "ratified" : "unverified";
     } catch (error) {
         if (error instanceof Error) {
+            logger.debug(
+                { error, meeting: entry.meeting, token: entry.token, item: item.id },
+                "ratification refused; the decision counts as unverified"
+            );
             return "unverified";
         }
         throw error;
@@ -113,7 +120,11 @@ export function authorityAt(input: AuthorityInput): DecisionClaim[] {
                     continue;
                 }
                 seen.add(id);
-                if (!after || after.status === "suggested") {
+                if (
+                    !after ||
+                    after.status === "suggested" ||
+                    (input.liveItems && !isDeepStrictEqual(input.liveItems.get(meeting)?.get(id), after))
+                ) {
                     continue;
                 }
                 const entry = after.decision ? byToken.get(after.decision.token) : undefined;

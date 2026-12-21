@@ -142,7 +142,11 @@ export interface SamplingEvidence {
         | Promise<{ clock: PieceClockMap; input: VoiceSamplingInput } | undefined>
         | { clock: PieceClockMap; input: VoiceSamplingInput }
         | undefined;
-    onWindows?(line: SeatLine, selection: VoiceWindowSelection, embeddings: readonly WindowEmbedding[]): void;
+    onWindows?(evidence: {
+        line: SeatLine;
+        selection: VoiceWindowSelection;
+        embeddings: readonly WindowEmbedding[];
+    }): void;
 }
 
 interface SeatVoiceSampling extends SamplingEvidence {
@@ -201,9 +205,10 @@ async function embedSampledSeatLines(options: {
             throw new Error("Sampled PCM does not address the requested verified line");
         }
 
+        const { size, mtimeMs } = await stat(slice.path);
         let source = sourceFiles.get(slice.path);
-        if (!source) {
-            const { size, mtimeMs } = await stat(slice.path);
+        // The cached hash only stands for the file it was read from.
+        if (!source || source.size !== size || source.mtimeMs !== mtimeMs) {
             source = { size, mtimeMs, revision: await sha256FileAsync(slice.path, { signal }) };
             sourceFiles.set(slice.path, source);
         }
@@ -242,7 +247,7 @@ async function embedSampledSeatLines(options: {
             channels,
             canUseAsSeed: embeddings[firstReady]?.window.canTeach === true,
         });
-        sampling.onWindows?.(line, selection, embeddings);
+        sampling.onWindows?.({ line, selection, embeddings });
         options.onProgress?.(result.length, options.lines.length);
     }
 

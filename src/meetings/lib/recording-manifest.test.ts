@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { writePidFile } from "@genesiscz/utils/process/pidfile";
 import { readFrameFolder } from "@genesiscz/utils/recording-editor/source";
@@ -11,6 +12,7 @@ import type { OcrRow } from "@genesiscz/utils/screen-recorder/frame-output";
 import { readRecordingManifest } from "@genesiscz/utils/screen-recorder/library";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { parseRereadSince } from "../commands/ocr";
+import { loadMeetingContext } from "./engine/context/observations";
 import { appendFrameIndex, ocrBacklog, ocrPendingNote, readFrameIndex } from "./frame-index";
 import {
     ensureOcrWorkers,
@@ -25,7 +27,9 @@ import {
 } from "./ocr-worker";
 import { meetingMovieZeroMs, writeMeetingRecordingManifest } from "./recording-manifest";
 import { recordingSummary } from "./screen";
+import * as screenBoxes from "./screen-boxes";
 import { meetingScreen, readScreenRows } from "./screen-boxes";
+import { contextSpellingEvidence } from "./screen-leads";
 
 const folder = mkdtempSync(join(tmpdir(), "gt-test-meeting-manifest-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
@@ -39,6 +43,62 @@ const record = {
         displays: [{ id: 2, name: "Side", frames: 2 }],
     },
 } as unknown as MeetingRecord;
+
+describe("saved screen evidence", () => {
+    it("verified reading drops an OCR row the frame index does not hold", () => {
+        const dir = mkdtempSync(join(folder, "unindexed-"));
+        writeFileSync(
+            join(dir, "ocr.jsonl"),
+            `${SafeJSON.stringify({ file: "frames/f1-d1.jpg", at: "2026-03-02T09:00:01.000Z", displayId: 1, text: "Roadmap", blocks: [] })}\n`
+        );
+
+        expect(readScreenRows(dir).rows[0]?.text).toBe("Roadmap");
+        expect(readScreenRows(dir, true).rows[0]).toMatchObject({ text: "", blocks: [], pending: true });
+    });
+
+    it("places saved frames on the transcript's zero, not on the stored recording clock", async () => {
+        const store = new MeetingStore(new Storage("meetings"));
+        const id = "2026-03-02_10-00-context";
+        const saved = {
+            id,
+            context: [],
+            items: [],
+            participants: [],
+            sources: { wisprflow: { meetingId: "planning" } },
+            recording: { clock: { source: "wisprflow", startedAt: "2026-03-02T09:00:00.000Z" } },
+        } as unknown as MeetingRecord;
+        mkdirSync(store.folder(id), { recursive: true });
+        writeFileSync(join(store.folder(id), "ocr.jsonl"), "");
+        const read = spyOn(screenBoxes, "readScreenRecord").mockImplementation(() => {
+            throw new Error("stop after the zero is chosen");
+        });
+
+        try {
+            await loadMeetingContext({
+                store,
+                record: saved,
+                meeting: { sourceMeetingId: "planning", transcript: [], folders: [] } as unknown as Parameters<
+                    typeof loadMeetingContext
+                >[0]["meeting"],
+                config: meetingsConfigSchema.parse({}),
+                mode: "stored-ocr",
+                transcriptZeroMs: 12_000,
+            });
+            expect(read.mock.calls.map(([options]) => options.zeroMs)).toEqual([12_000]);
+        } finally {
+            read.mockRestore();
+        }
+    });
+
+    it("corroborates a dotted identifier as one spelling and never by a fragment of it", () => {
+        const seen = [{ text: "QueueRetry.v2 failed.", confidence: 0.95, atSec: 4 }] as unknown as Parameters<
+            typeof contextSpellingEvidence
+        >[0];
+
+        expect(contextSpellingEvidence(seen, "QueueRetry.v2")).toBeDefined();
+        expect(contextSpellingEvidence(seen, "QueueRetry")).toBeUndefined();
+    });
+});
 
 describe("a meeting's screen recording as a recorder recording", () => {
     it("gives nothing for a meeting without frames", () => {

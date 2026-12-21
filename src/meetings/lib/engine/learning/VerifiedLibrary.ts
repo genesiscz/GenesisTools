@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { sha256Json } from "@genesiscz/utils/hash";
 import { ownerKey, type VoiceSample, voicePrintSchema } from "@genesiscz/utils/meetings/voice-library";
 import { journalVoices } from "../../voice-samples";
 import { authorityAt } from "./authority";
@@ -12,7 +13,27 @@ export class VerifiedLibrary extends CurrentLibrary {
     validator(input: FrozenLearning) {
         const { view, asOf, journals } = input;
         const proofs = Map.groupBy(input.proofs, (row) => row.id);
-        const claims = authorityAt({ journal: journals, asOf, ratifications: input.ratifications });
+        const claims = authorityAt({
+            journal: journals,
+            asOf,
+            ratifications: input.ratifications,
+            liveItems: input.liveItems,
+        });
+        const claimKey = (meeting: string, item: string, token: string) => sha256Json([meeting, item, token]);
+        const claimsByKey = new Map<string, (typeof claims)[number]>();
+        for (const row of claims) {
+            const key = claimKey(row.meeting, row.item, row.token);
+            if (!claimsByKey.has(key)) {
+                claimsByKey.set(key, row);
+            }
+        }
+        const entriesByKey = new Map<string, (typeof journals)[number]>();
+        for (const row of journals) {
+            const key = sha256Json([row.meeting, row.token]);
+            if (!entriesByKey.has(key)) {
+                entriesByKey.set(key, row);
+            }
+        }
         const receipts = Map.groupBy(
             view.library.receipts.filter((r) => r.kind === "learn" && r.active !== false),
             (r) => (r.kind === "learn" ? r.id : "")
@@ -45,13 +66,11 @@ export class VerifiedLibrary extends CurrentLibrary {
             ) {
                 return "missing-receipt";
             }
-            const claim = claims.find(
-                (row) => row.meeting === sample.meeting && row.item === receipt.item && row.token === receipt.token
-            );
+            const claim = claimsByKey.get(claimKey(sample.meeting, receipt.item, receipt.token));
             if (claim?.disposition !== "confirmed" || (claim.origin !== "direct" && claim.origin !== "ratified")) {
                 return claim?.disposition === "disputed" ? "disputed" : "inactive-authority";
             }
-            const entry = journals.find((row) => row.meeting === sample.meeting && row.token === receipt.token);
+            const entry = entriesByKey.get(sha256Json([sample.meeting, receipt.token]));
             const print = voicePrintSchema.parse(sample);
             if (
                 !entry ||

@@ -194,6 +194,14 @@ async function fixture(
 
 const person = { kind: "listen" } as const;
 
+// A fixture that fails before its test's own `try` must not leave spies for the next test.
+const openRestores: Array<() => void> = [];
+afterEach(() => {
+    for (const restore of openRestores.splice(0)) {
+        restore();
+    }
+});
+
 function waitForVoiceJob<T>(promise: Promise<T>, event: string): Promise<T> {
     return withTimeout(promise, 2_500, new Error(`Timed out waiting for ${event}`));
 }
@@ -251,6 +259,11 @@ async function voiceAnswerFixture(
         }),
         spyOn(opened, "sound").mockResolvedValue({ tracks: [], slice: () => undefined }),
     ];
+    openRestores.push(() => {
+        for (const mock of mocks) {
+            mock.mockRestore();
+        }
+    });
     const embedLines: typeof voiceLabeler.embedSeatLines = async ({ lines }) =>
         lines.map((line) => ({
             ...line,
@@ -269,6 +282,7 @@ async function voiceAnswerFixture(
             ],
         }));
     const embed = spyOn(voiceLabeler, "embedSeatLines").mockImplementation(embedLines);
+    openRestores.push(() => embed.mockRestore());
     return {
         ...fx,
         embedLines,
@@ -324,6 +338,36 @@ async function voiceAnswerFixture(
             }),
     };
 }
+
+test("a retry with a token waits for the record lock and ignores undefined properties", async () => {
+    const fx = await fixture([speakerRange("i1", 0, { toSec: 5 })]);
+    const meeting = fx.meeting.id;
+    const action = { kind: "set", title: "Field notes", project: undefined } as const;
+    const first = await fx.journal.apply({ meeting, actor: person, action });
+    const retry = () => fx.journal.apply({ meeting, actor: person, action, retryToken: first.entry!.token });
+    expect((await retry()).entry?.token).toBe(first.entry!.token);
+
+    // The writer holds the record lock while its journal line can still be rolled back.
+    const release = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    const writer = fx.store.withRecords({
+        ids: [meeting],
+        fn: async () => {
+            held.resolve();
+            await release.promise;
+        },
+    });
+    await held.promise;
+    let settled = false;
+    const waiting = retry().finally(() => {
+        settled = true;
+    });
+    await Bun.sleep(100);
+    expect(settled).toBe(false);
+    release.resolve();
+    await writer;
+    expect((await waiting).entry?.token).toBe(first.entry!.token);
+});
 
 describe("speaker answers and their project voice prints", () => {
     let previousHome: string;

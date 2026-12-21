@@ -197,6 +197,11 @@ function within(time: number | null, from: number, to: number): boolean {
     return time !== null && time >= from && time <= to;
 }
 
+function statements(text: string) {
+    // A title or an initial inside a commitment is not a sentence boundary.
+    return text.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|Prof|Ing|Mgr|PhDr|MUDr|Bc|Jr|Sr)\.)(?<!\s\p{Lu}\.)\s+/u);
+}
+
 // A provider turn can contain a question, a reply and a sign-off. Extract
 // only one complete first-person promise. Keep the original line citation.
 function firstPersonPromise(text: string): string | undefined {
@@ -208,7 +213,7 @@ function firstPersonPromise(text: string): string | undefined {
     ) {
         return;
     }
-    const matches = text.split(/(?<=[.!?])\s+/u).filter((sentence) => {
+    const matches = statements(text).filter((sentence) => {
         const subject = /^j[áa]\s+(?:(?:ti|vám|mu|jí|jej|to|ho|ji|ju)\s+){0,3}/iu.exec(sentence);
         return subject && /[.!]$/u.test(sentence) && I_WILL.test(sentence.slice(subject[0].length));
     });
@@ -223,6 +228,8 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     const action = ((individual || WE_WILL.test(text)) && !FUTURE_STATE.test(text)) || ACTION_AGREEMENT.test(text);
     const suggestion = SUGGESTION.test(text);
     const nearCommitment = decision || action || importanceOf(text).decision;
+    // The first sentence is the one the anchored patterns matched. Its end and its date are the commitment's.
+    const statement = statements(text)[0]!;
     const evidence = { quote, citation };
     if (
         NO_DECISION.test(text) ||
@@ -230,7 +237,7 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     ) {
         return [{ kind: "uncertainty", ...evidence }];
     }
-    if (suggestion || ((decision || action) && /\?$/.test(text) && !/[.!]\s/u.test(text))) {
+    if (suggestion || ((decision || action) && /\?$/.test(statement))) {
         return [{ kind: "suggestion", ...evidence }];
     }
     if (!action && !decision) {
@@ -248,7 +255,7 @@ function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
             kind: "action",
             ...evidence,
             owner: individual ? passage.owner : null,
-            due: explicitDeadline(text),
+            due: explicitDeadline(statement),
         });
     }
     return claims;

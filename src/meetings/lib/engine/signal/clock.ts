@@ -70,6 +70,7 @@ export function fitPieceClock(binding: ClockBinding, input: PieceClockInput): Cl
         !Number.isFinite(maxErrorSec) ||
         maxErrorSec < 0 ||
         markers.length < 3 ||
+        Array.from(markers).some((marker) => !marker) ||
         markers.some(({ sample, transcriptSec }, index) => {
             const previous = markers[index - 1];
             return (

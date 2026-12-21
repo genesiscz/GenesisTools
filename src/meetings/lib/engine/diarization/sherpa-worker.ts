@@ -3,9 +3,7 @@ import { parentPort, Worker, workerData } from "node:worker_threads";
 import { sha256File } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { pcmDigest } from "../signal/VerifiedPcm";
-
-export const clustering = Object.freeze({ numClusters: -1, threshold: 0.5 });
-export const settings = Object.freeze({ clustering, minDurationOn: 0.3, minDurationOff: 0.5 });
+import { boundNativeTail, segments as segmentSchema, settings } from "./native-protocol";
 
 interface NativeModule {
     OfflineSpeakerDiarization: new (
@@ -18,8 +16,10 @@ interface NativeModule {
 
 // A timer on the inference thread cannot run while the native add-on blocks. The guard signals only its own process.
 if (parentPort && workerData?.guard === "meeting-turns") {
+    // Elapsed time only: a wall clock change must not end or extend the run. Each thread has its own origin.
+    const deadline = performance.now() + workerData.remainingMs;
     const check = () => {
-        if (process.ppid !== workerData.parentPid || Date.now() >= workerData.deadline) {
+        if (process.ppid !== workerData.parentPid || performance.now() >= deadline) {
             // pid-verified: process.pid identifies this running worker process, independent of the supplied parent pid.
             process.kill(process.pid, "SIGKILL");
         }
@@ -28,20 +28,20 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     setInterval(check, 250);
     parentPort.postMessage("ready");
 } else if (import.meta.main) {
-    const [parent, deadline, segmentation, embedding] = process.argv.slice(2);
+    const [parent, remainingMs, segmentation, embedding] = process.argv.slice(2);
     const parentPid = Number(parent);
     if (
         process.ppid !== parentPid ||
         parentPid <= 1 ||
         !segmentation ||
         !embedding ||
-        !Number.isSafeInteger(Number(deadline))
+        !Number.isSafeInteger(Number(remainingMs))
     ) {
         throw new Error("Missing inference scope");
     }
 
     const guard = new Worker(import.meta.path, {
-        workerData: { guard: "meeting-turns", parentPid, deadline: Number(deadline) },
+        workerData: { guard: "meeting-turns", parentPid, remainingMs: Number(remainingMs) },
     });
     guard.on("error", () => process.exit(1));
     guard.on("exit", () => process.exit(1));
@@ -71,10 +71,12 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     }
 
     const digest = pcmDigest(samples);
-    const segments = diarizer.process(samples);
-    if (!Array.isArray(segments) || segments.length > 10000) {
-        throw new Error("Invalid diarizer result");
-    }
+    // A segment past the last sample would make the parent refuse every turn of the clip.
+    const segments = boundNativeTail(
+        segmentSchema.parse(diarizer.process(samples)),
+        samples.length,
+        segmentationDigest
+    );
 
     // Private parent/worker protocol. Never forward diagnostics, paths or PCM.
     const wire = SafeJSON.stringify({ segments, version, segmentationDigest, embeddingDigest, pcmDigest: digest });

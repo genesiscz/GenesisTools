@@ -4,18 +4,9 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import type { VerifiedPcm } from "../signal/VerifiedPcm";
 import type { Diarizer } from "./Diarizer";
-import { settings } from "./sherpa-worker";
+import { segments, settings } from "./native-protocol";
 import { capturedTurns, type TurnResult } from "./turns";
 
-const segments = z
-    .array(
-        z.object({
-            start: z.number().nonnegative(),
-            end: z.number().positive(),
-            speaker: z.number().int().nonnegative(),
-        })
-    )
-    .max(10000);
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const receipt = z.object({
     segments,
@@ -99,7 +90,7 @@ export class SherpaDiarizer implements Diarizer {
             return { kind: "unavailable", reason: "unsupported route, sandbox or budget" };
         }
 
-        const deadline = Date.now() + timeoutMs;
+        const deadline = performance.now() + timeoutMs;
         let stage = "missing local models";
         try {
             const segmentation = modelPath(models.segmentation);
@@ -115,7 +106,7 @@ export class SherpaDiarizer implements Diarizer {
                     "--no-env-file",
                     join(import.meta.dir, "sherpa-worker.ts"),
                     String(process.pid),
-                    String(deadline),
+                    String(Math.max(1, Math.round(deadline - performance.now()))),
                     segmentation,
                     embedding,
                 ],
@@ -134,7 +125,7 @@ export class SherpaDiarizer implements Diarizer {
             );
             const stop = () => proc.kill("SIGKILL");
             signal?.addEventListener("abort", stop, { once: true });
-            const timer = setTimeout(stop, Math.max(1, deadline - Date.now()));
+            const timer = setTimeout(stop, Math.max(1, deadline - performance.now()));
             try {
                 const [exit, wire] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
                 const usage = proc.resourceUsage();
@@ -144,7 +135,7 @@ export class SherpaDiarizer implements Diarizer {
                     cpuMicros: usage ? Number(usage.cpuTime.total) : undefined,
                     maxRSS: usage?.maxRSS,
                 };
-                if (signal?.aborted || Date.now() >= deadline) {
+                if (signal?.aborted || performance.now() >= deadline) {
                     return { kind: "cancelled", reason: signal?.aborted ? "aborted" : "deadline", child };
                 }
 

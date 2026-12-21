@@ -39,30 +39,30 @@ const base = {
 };
 
 async function executeFixture() {
-    const start = performance.now();
     const stages: number[] = [];
-    let last = start;
     const scope = profiler.scope("meetings-suggest");
+    const total = scope.start("harness-total");
+    let checkpoint = scope.start("harness-checkpoint");
     const trace = await exercise(
         {
             run: (scenario, sink) =>
                 scope.measureAsync("harness", () =>
                     legacyDriver.run(scenario, (phase, row) => {
-                        const now = performance.now();
-                        stages.push(now - last);
-                        last = now;
+                        stages.push(checkpoint());
+                        checkpoint = scope.start("harness-checkpoint");
                         sink(phase, row);
                     })
                 ),
         },
         ordinary
     );
+    const elapsedMs = total();
     flushProfilerFile();
     const usage = process.resourceUsage();
     const stageMs = Object.fromEntries(phases.map((key, i) => [key, stages[i]]));
     return {
         trace,
-        elapsedMs: performance.now() - start,
+        elapsedMs,
         stageMs,
         cpuMicros: usage.userCPUTime + usage.systemCPUTime,
         maxRSS: usage.maxRSS,
@@ -174,16 +174,18 @@ async function compare(input: unknown, prior?: string) {
     }
     const revision = await createGit({ cwd: root }).getSha("HEAD");
     const hash = async (p: string) => sha256FileAsync(join(root, p));
+    const sources = () =>
+        Promise.all(
+            ["suggest-run", "suggest", "testing/behavior-driver", "testing/scenarios"].map((name) =>
+                hash(`src/meetings/lib/${name}.ts`)
+            )
+        );
     const pin = {
         revision,
         bun: Bun.version,
         executable: await sha256FileAsync(process.execPath),
         dependencies: await hash("bun.lock"),
-        sources: await Promise.all(
-            ["suggest-run", "suggest", "testing/behavior-driver", "testing/scenarios"].map((name) =>
-                hash(`src/meetings/lib/${name}.ts`)
-            )
-        ),
+        sources: await sources(),
         models: "none",
         fixture,
         input: sha256Json(ordinary),
@@ -237,6 +239,8 @@ async function compare(input: unknown, prior?: string) {
         assert.deepEqual(trace.undone.lines, trace.saved.lines);
         runs.push({ arm: a, ...measurements, pre, post, differences, semanticHash: sha256Json(trace) });
     }
+    // Every child loads the live checkout, so an edit between two launches would go unmeasured.
+    assert.deepEqual(await sources(), pin.sources, "a pinned source changed during the runs");
     return { pin, control, changedBinding: null, runs };
 }
 async function main() {

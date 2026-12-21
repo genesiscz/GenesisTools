@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { MeetingItem } from "@genesiscz/utils/meetings/record";
-import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { MeetingStore, meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { MutedCallLines } from "./call-mutes";
+import { selectReviewQuestions } from "./engine/review/material-questions";
 import { addQualityQuestions } from "./listen-quality";
-import { groupSpeakerQuestions, questionFor, refreshSpeakerQuestions } from "./questions";
+import { groupSpeakerQuestions, type QuestionItem, questionFor, refreshSpeakerQuestions } from "./questions";
 import { LineSpeakers } from "./speaker-evidence";
 import { applySuggestionChanges, planSuggestions, type SuggestInputs } from "./suggest";
 import { compareObservations, exercise, expectedChange, legacyDriver } from "./testing/behavior-driver";
@@ -508,4 +509,68 @@ test("a new OCR revision invalidates a prepared document without invalidating a 
     await Bun.write(ocrPath(store.folder(record.id)), "{}\n");
     expect(speakers).not.toThrow();
     expect(document).toThrow(/changed/);
+});
+
+describe("material question selection", () => {
+    const at = "2026-01-01T10:00:00.000Z";
+    const range = (id: string, fromSec: number): MeetingItem =>
+        meetingItemSchema.parse({
+            id,
+            kind: "speaker-range",
+            status: "suggested",
+            suggestedAt: at,
+            rules: [],
+            fromSec,
+            toSec: fromSec + 8,
+            label: "Speaker",
+        });
+    const ask = (decides: string[], fromSec: number, impact: number, confidence: number, group?: string) => {
+        const {
+            id: _id,
+            suggestedAt: _at,
+            ...question
+        } = meetingItemSchema.parse({
+            id: "i99",
+            question: "Who spoke?",
+            kind: "question",
+            status: "suggested",
+            suggestedAt: at,
+            rules: [],
+            about: "speaker",
+            fromSec,
+            toSec: fromSec + 8,
+            choices: ["Ash Example", "Sky Example"],
+            decides,
+            confidence,
+            evidence: { impact },
+            ...(group ? { group } : {}),
+        }) as QuestionItem;
+        return question;
+    };
+    const items = [range("i1", 10), range("i2", 30), range("i3", 50)];
+
+    test("a question that lost a target is ranked again before it can take the next slot", () => {
+        const { questions } = selectReviewQuestions(
+            [ask(["i1"], 10, 10, 0), ask(["i1", "i2"], 10, 4, 0.5), ask(["i3"], 50, 5, 0.5)],
+            items,
+            { budget: 2 }
+        );
+
+        expect(questions.map((question) => question.decides)).toEqual([["i1"], ["i3"]]);
+    });
+
+    test("a shared question plays a clip of a target that is still open", () => {
+        const { questions } = selectReviewQuestions(
+            [ask(["i1"], 10, 10, 0), { ...ask(["i1", "i2"], 10, 4, 0.5), clip: { fromSec: 10, toSec: 18 } }],
+            items
+        );
+
+        expect(questions[1]).toMatchObject({ decides: ["i2"], clip: { fromSec: 30, toSec: 38 } });
+    });
+
+    test("a word question is asked when the voice budget is spent", () => {
+        const { questions } = selectReviewQuestions([ask(["i1"], 10, 1, 0.5, "words")], items, { budget: 0 });
+
+        expect(questions).toHaveLength(1);
+    });
 });

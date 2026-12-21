@@ -211,28 +211,88 @@ export function selectReviewQuestions(
         question.decides = [...targets];
         evidence.rank = rankReview(question, evidence.consequential, evidence.representative);
     }
-    queue.sort((a, b) => b.evidence.rank - a.evidence.rank || a.question.fromSec - b.question.fromSec);
+    const byRank = (a: ReviewQueueEntry, b: ReviewQueueEntry) =>
+        b.evidence.rank - a.evidence.rank || a.question.fromSec - b.question.fromSec;
     const questions: NewQuestion[] = [];
     const covered = new Set<string>();
     let remaining = Math.max(0, options.budget ?? Infinity);
-    for (const { question, evidence, cluster, hypothesis } of queue) {
+    const selected = new Map<ReviewQueueEntry, number>();
+    const pendingRows = [...queue].sort(byRank);
+    /** Drops covered targets, moves the playback address to a remaining one and ranks on what is left. */
+    function narrow({ question, evidence }: ReviewQueueEntry) {
         const targetIds = question.decides.filter((id) => !covered.has(id));
+        if (targetIds.length === question.decides.length) {
+            return false;
+        }
+
+        // A consumed occurrence cannot lend its playback address, reach or priority
+        // to the next question. Word clips can start later than the line timestamp.
+        const ranges = targetIds.flatMap((id) => reviewTargetBounds(byId.get(id)!, question) ?? []);
+        const prior = evidence.representative;
+        const firstOccurrence = targetIds.includes(question.decides[0]!);
+        const stillCovered =
+            prior &&
+            ranges.some((r) => r.fromSec < prior.toSec && (r.toSec > prior.fromSec || r.fromSec === prior.fromSec));
+        if (
+            ranges.length &&
+            (!stillCovered || !firstOccurrence) &&
+            !(question.about === "term" && firstOccurrence && question.clip)
+        ) {
+            const fresh = ranges.find((r) => r.toSec > r.fromSec);
+            delete question.clip;
+            delete evidence.representative;
+            delete evidence.context;
+            question.fromSec = Math.min(...ranges.map((r) => r.fromSec));
+            question.toSec = Math.max(...ranges.map((r) => r.toSec));
+            if (fresh) {
+                evidence.representative = { fromSec: fresh.fromSec, toSec: Math.min(fresh.toSec, fresh.fromSec + 8) };
+            }
+            if (transcriptEnd !== undefined && transcriptEnd >= question.toSec) {
+                evidence.context = {
+                    fromSec: Math.max(0, question.fromSec - 2),
+                    toSec: Math.min(transcriptEnd, question.toSec + 2),
+                };
+            }
+        }
+        question.decides = targetIds;
+        evidence.rank = rankReview(question, evidence.consequential, evidence.representative);
+        return true;
+    }
+
+    for (let row = pendingRows.shift(); row; row = pendingRows.shift()) {
+        const { question, evidence } = row;
+        const targetIds = question.decides;
         if (targetIds.length === 0) {
             continue;
         }
 
         const priority = Math.min(3, Math.max(1, Math.ceil(evidence.rank * 3)));
-        if (!evidence.consequential && (priority < (options.minPriority ?? 0) || remaining <= 0)) {
+        // Word questions stand outside the question budget (`wordQuestions`).
+        const outsideBudget = question.group === "words";
+        if (!outsideBudget && !evidence.consequential && (priority < (options.minPriority ?? 0) || remaining <= 0)) {
             deferred.push({ reason: priority < (options.minPriority ?? 0) ? "priority" : "budget", targetIds });
             continue;
         }
 
-        remaining -= 1;
+        if (!outsideBudget) {
+            remaining -= 1;
+        }
         for (const id of targetIds) {
             covered.add(id);
         }
+        selected.set(row, priority);
+        if (pendingRows.filter(narrow).length > 0) {
+            // A question that lost a target may now rank below one it was ahead of.
+            pendingRows.sort(byRank);
+        }
+    }
+
+    // Finalize every contrary clip before giving any other question a reference to it.
+    for (const [{ question, evidence, cluster, hypothesis }, priority] of selected) {
+        const targetIds = question.decides;
         const contrary = (cluster ? byCluster.get(cluster) : undefined)?.find(
             (entry) =>
+                entry.question.decides.length > 0 &&
                 entry.hypothesis !== hypothesis &&
                 entry.evidence.representative &&
                 !Bun.deepEquals(entry.evidence.representative, evidence.representative)

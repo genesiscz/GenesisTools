@@ -1,7 +1,18 @@
-import { describe, expect, test } from "bun:test";
-import { linkSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
+import {
+    chmodSync,
+    existsSync,
+    linkSync,
+    mkdirSync,
+    mkdtempSync,
+    realpathSync,
+    symlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { removeRecursive } from "@genesiscz/utils/fs/remove";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -300,6 +311,56 @@ describe("recording families and held-out comparisons", () => {
     test("seven bad outputs fail their own checks and a scoped change cannot excuse its neighbor", async () => {
         expect(await mutationChecks()).toHaveLength(7);
     });
+});
+
+test("an inventory keeps dotted names, refuses the configured tool store, and a failed freeze stays retryable", async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), "archive-guard-")));
+    const home = env.tools.getHome();
+    try {
+        const input = join(folder, "inventory.json");
+        const destination = join(folder, "seal");
+        const bytes = "[]";
+        mkdirSync(join(folder, ".genesis-tools"));
+        const row = {
+            family: "orchard",
+            file: "..notes.json",
+            sha256: Bun.SHA256.hash(bytes, "hex"),
+            bytes: bytes.length,
+            type: "archived-reference-transcript",
+            role: "reference-only",
+        };
+        writeFileSync(join(folder, row.file), bytes);
+        writeFileSync(input, SafeJSON.stringify({ artifacts: [row], checkout: "a".repeat(40) }));
+        expect((await inspectInventory(input)).files[0]?.status).toBe("ok");
+
+        const stored = { ...row, file: ".genesis-tools/live.json" };
+        writeFileSync(join(folder, stored.file), bytes);
+        writeFileSync(input, SafeJSON.stringify({ artifacts: [stored], checkout: "a".repeat(40) }));
+        env.testing.set("GENESIS_TOOLS_HOME", folder);
+        await expect(inspectInventory(input)).rejects.toThrow("unsafe");
+        env.testing.set("GENESIS_TOOLS_HOME", home);
+        writeFileSync(input, SafeJSON.stringify({ artifacts: [row], checkout: "a".repeat(40) }));
+
+        const freeze = () => freezeInventory({ input, destination, family: row.family });
+        const copy = spyOn(fs, "copyFileSync").mockImplementationOnce(() => {
+            throw new Error("disk full");
+        });
+        await expect(freeze()).rejects.toThrow("disk full");
+        copy.mockRestore();
+        expect(existsSync(destination)).toBe(false);
+        expect(await freeze()).toMatchObject({ files: 1 });
+
+        const archive = await readArchive(join(destination, "manifest.json"));
+        expect(archive.referenceFor("archived-reference-transcript")).toBe(row.sha256);
+        expect(archive.read("archived-reference-transcript")).toEqual([]);
+        // The bytes that are parsed are checked again, not only the ones seen when the archive opened.
+        chmodSync(join(destination, row.sha256), 0o600);
+        writeFileSync(join(destination, row.sha256), "{}");
+        expect(() => archive.read("archived-reference-transcript")).toThrow("drift");
+    } finally {
+        env.testing.set("GENESIS_TOOLS_HOME", home);
+        removeRecursive(folder);
+    }
 });
 
 test("seal a private source once, detect tampering, refuse shared inputs and ambiguous families", async () => {

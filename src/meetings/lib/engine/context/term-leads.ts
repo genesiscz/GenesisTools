@@ -145,7 +145,17 @@ function contextualGlossary(options: { record: MeetingRecord; config: MeetingsCo
     return { entries, keeps };
 }
 
-function atOccurrence(entry: number, atSec: number, from: number, heard: string): ContextTermOccurrence {
+function atOccurrence({
+    entry,
+    atSec,
+    from,
+    heard,
+}: {
+    entry: number;
+    atSec: number;
+    from: number;
+    heard: string;
+}): ContextTermOccurrence {
     return { entry, atSec, from, to: from + heard.length, heard };
 }
 
@@ -255,7 +265,7 @@ export function contextTermLeads(options: {
 
         for (const known of glossary.entries) {
             for (const hit of heardIn(text, known.form)) {
-                const occurrence = atOccurrence(index, startSec, hit.at, hit.text);
+                const occurrence = atOccurrence({ entry: index, atSec: startSec, from: hit.at, heard: hit.text });
                 if (
                     hit.text === known.replacement ||
                     (known.sensitive && hit.text !== known.form) ||
@@ -283,7 +293,7 @@ export function contextTermLeads(options: {
         for (const match of text.matchAll(/[\p{L}\p{N}\p{M}_-]+/gu)) {
             const heard = match[0];
             const forms = screenByWord.get(heard.toLowerCase());
-            const occurrence = atOccurrence(index, startSec, match.index, heard);
+            const occurrence = atOccurrence({ entry: index, atSec: startSec, from: match.index, heard });
             if (!forms || held(occurrence)) {
                 continue;
             }

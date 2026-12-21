@@ -782,6 +782,10 @@ describe("MeetingSound.slice", () => {
         const voice = sound.slice({ seat: "mic", fromSec: 40, toSec: 42, purpose: "voice" });
         expect(voice).toMatchObject({ track: "mic-raw", clock: "measured" });
         expect(voice?.fileFromSec).toBeCloseTo(10.14, 6);
+        // The measured piece carries its zero, so a sampling clock with another zero is refused.
+        const verified = sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 40, toSec: 42 });
+        expect(verified).toMatchObject({ track: "mic-raw", clock: "measured" });
+        expect(verified?.sourceClockZeroSec).toBeCloseTo(40 - 10.14, 6);
     });
 
     test("a voice sample over a muted or lost recorder span falls back to the source's microphone", () => {
@@ -1309,6 +1313,11 @@ test("piece clocks measure a resumed piece and refuse stamps, unsupported tails,
             markers: [evidence.markers[0], { sample: 32000, transcriptSec: 8.1 }, evidence.markers[2]],
         })
     ).toMatchObject({ kind: "unavailable" });
+
+    const sparse: Array<(typeof evidence.markers)[number]> = new Array(3);
+    sparse[0] = evidence.markers[0];
+    sparse[2] = evidence.markers[2];
+    expect(fitPieceClock("piece-drift", { ...evidence, markers: sparse })).toMatchObject({ kind: "unavailable" });
 
     const fitted = fitPieceClock("piece-drift", evidence);
     expect(fitted.kind).toBe("ok");

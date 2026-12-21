@@ -1,9 +1,11 @@
 import { lstatSync } from "node:fs";
 import { basename } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import type { SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
+import { CallTimeline } from "../../call-timeline";
 import { frameIndexPath, ocrPath } from "../../frame-index";
 import { type ContextProject, contextProject } from "../../project-suggestions";
 import { readScreenRecord, type ScreenRecordRead } from "../../screen-boxes";
@@ -149,7 +151,7 @@ export function extractMeetingContext(input: MeetingContextInput): MeetingContex
 
 /** Read the two local capture indexes. Non-regular inputs, unverified clocks and missing files have explicit states. */
 export async function loadMeetingContext(
-    input: Omit<MeetingContextInput, "screen"> & { store: MeetingStore }
+    input: Omit<MeetingContextInput, "screen"> & { store: MeetingStore; transcriptZeroMs?: number }
 ): Promise<MeetingContextResult> {
     const { record, meeting, store } = input;
     const fallback = () => extractMeetingContext(input);
@@ -195,11 +197,14 @@ export async function loadMeetingContext(
             return without("unverified-clock");
         }
 
+        // Frames are placed on the transcript's clock, which can differ from the stored recording clock.
+        const zeroMs = input.transcriptZeroMs ?? (await CallTimeline.forRecord(record, store)).zeroMs;
         return extractMeetingContext({
             ...input,
-            screen: readScreenRecord({ store, record, zeroMs: Date.parse(clock.startedAt), savedOnly: true }),
+            screen: readScreenRecord({ store, record, zeroMs, savedOnly: true }),
         });
-    } catch (_error) {
+    } catch (error) {
+        logger.warn({ error, meeting: record.id }, "screen record unreadable; context comes from metadata only");
         return without("unreadable");
     }
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -13,6 +13,7 @@ import * as voice from "@genesiscz/utils/meetings/voice";
 import {
     correctVoiceSample,
     insertVoiceSample,
+    ownerKey,
     readVoiceLibrary,
     sourceForVoicePrint,
     type VoicePrint,
@@ -22,6 +23,8 @@ import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { journalEntrySchema } from "./decision-actions";
 import { duplicateMeeting } from "./duplicate";
 import { embedVoiceWindows, type VoiceWindowEncoder } from "./engine/embedding/encode";
+import { authorityAt } from "./engine/learning/authority";
+import { voicePassSupport } from "./engine/learning/profile-view";
 import { sampleVoiceWindows } from "./engine/sampling/registry";
 import type { VoiceSamplingInput } from "./engine/sampling/VoiceSampler";
 import { fitPieceClock } from "./engine/signal/clock";
@@ -31,6 +34,7 @@ import { readSeatVoiceHints } from "./seat-voice";
 import { InProcessMeetingsClient } from "./service/client";
 import * as sound from "./sound";
 import { channelFor } from "./speaker-eligibility";
+import type { LabelContext } from "./speaker-labels/types";
 import { voiceLabeler } from "./speaker-labels/voice";
 import { DECODE_RATE, noise, pcmHash, writePcm16 } from "./testing/signals";
 import { prepareVoicePrints } from "./voice-samples";
@@ -811,7 +815,7 @@ test("embeddings consume exact per-window PCM and report changed digests without
         id: "fixture-encoder/1",
         model,
         sampleRate: echoRate,
-        embed(samples) {
+        embed({ samples }) {
             calls.push(pcmHash(samples));
             samples.fill(0);
             return { kind: "ok", embedding: [1, 0] };
@@ -908,7 +912,7 @@ test("the selected window reaches the speaker labeler with its ordinary library 
             id: "fixture-encoder/1",
             model,
             sampleRate: echoRate,
-            embed(samples: Float32Array) {
+            embed({ samples }: { samples: Float32Array }) {
                 seen.push(pcmHash(samples));
                 return { kind: "ok" as const, embedding: samples.length === 5680 ? [1, 0] : [0, 1] };
             },
@@ -954,6 +958,15 @@ test("the selected window reaches the speaker labeler with its ordinary library 
     expect(f.embed).not.toHaveBeenCalled();
     expect(f.evidenceFiles()).toEqual(evidenceBefore);
     expect(readVoiceLibrary()).toEqual(libraryBefore);
+
+    // A recording replaced between two lines is hashed again: the first line's hash must not vouch for it.
+    const reread = new MeetingEngine(modes.automatic).voiceReader({
+        sound: meetingSound,
+        evidence: { ...evidence, onWindows: () => appendFileSync(f.audio, "replaced") },
+    });
+    await expect(reread({ lines: [line, { ...line, index: 1 }] } as unknown as LabelContext, model)).rejects.toThrow(
+        "different recording revision"
+    );
 });
 
 test("bounded cuts cap one long clean run and preserve useful speech on both sides of the cap", () => {
@@ -984,4 +997,58 @@ test("bounded cuts cap one long clean run and preserve useful speech on both sid
     const selection = sampleVoiceWindows("whole-line", { ...longClean, pcm: otherOrigin });
     expect(otherOrigin.address.pcmDigest).toBe(input.pcm.address.pcmDigest);
     expect(selection.upstreamDigest).not.toBe(bounded.upstreamDigest);
+});
+
+test("a live claim the current record no longer holds cannot dispute another one", () => {
+    const actor = { kind: "person" } as unknown as Parameters<typeof authorityAt>[0]["journal"][number]["actor"];
+    const row = (item: string) =>
+        ({
+            meeting: "planning",
+            token: item,
+            at: "2026-01-01T10:00:00.000Z",
+            actor,
+            action: { kind: "confirm", items: [item] },
+            decided: [item],
+            changes: [{ id: item, after: { id: item, kind: "speaker-range", status: "applied", fromSec: 0 } }],
+        }) as unknown as Parameters<typeof authorityAt>[0]["journal"][number];
+    const journal = [row("i1"), row("i2")];
+    const asOf = "2026-01-02T00:00:00.000Z";
+    const current = new Map([["i1", journal[0]!.changes[0]!.after!]]);
+
+    expect(authorityAt({ journal, asOf }).map((claim) => claim.item)).toEqual(["i1", "i2"]);
+    expect(
+        authorityAt({ journal, asOf, liveItems: new Map([["planning", current]]) }).map((claim) => claim.item)
+    ).toEqual(["i1"]);
+});
+
+test("a supplied trial gives a voice pass only the samples of its own model space", () => {
+    const owner = { name: "Alice Example" };
+    const sample = (id: string, seat: "mic" | "call") => ({
+        id,
+        owner,
+        project: "notes",
+        meeting: "planning",
+        sourceSha: "a".repeat(64),
+        seat,
+        track: seat === "mic" ? "source-mic" : "system",
+        fromSec: 0,
+        toSec: 3,
+        embedding: [1, 0],
+        confirmedAt: "2026-01-01T10:00:00.000Z",
+        source: {},
+    });
+    const samples = [sample("vs_mic", "mic"), sample("vs_call", "call")];
+    const view = { merges: [], knownOwners: [owner], library: { model: "fixture-model", samples } };
+    const input = { view, meeting: "planning", project: "notes", scope: "project", owners: [owner], samples };
+    const supplied = {
+        policy: "current",
+        asOf: "2026-01-02T00:00:00.000Z",
+        profiles: [{ owner, ids: ["vs_mic", "vs_call"], digest: "a".repeat(64) }],
+    };
+    const receipt = voicePassSupport({ ...input, supplied } as unknown as Parameters<typeof voicePassSupport>[0])(
+        { seat: "mic", track: "source-mic", dimension: 2 },
+        new Set([ownerKey(owner)])
+    );
+
+    expect(receipt?.profiles.map((profile) => profile.ids)).toEqual([["vs_mic"]]);
 });
