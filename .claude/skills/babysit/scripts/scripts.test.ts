@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { execTool } from "@genesiscz/utils/cli";
 import { toolsEntrypoint } from "@genesiscz/utils/cli/tools";
@@ -9,18 +9,7 @@ import { waitForPath } from "@genesiscz/utils/fs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import { pendingAsideDirs, type RmRequest, saveRmRequest } from "@genesiscz/utils/rm";
-import {
-    allowedCommand,
-    chainSegments,
-    decide,
-    fableReplaceCommand,
-    innerCommand,
-    listPending,
-    type RunEntry,
-    readOnlyChain,
-    ritualCommand,
-    watchApprovals,
-} from "./approve-codex";
+import { chainSegments, listPending, type RunEntry, ritualCommand, watchApprovals } from "./approve-codex";
 import { auditPr } from "./audit-reviews";
 import { type ConflictPick, resolutionProblems, resolveConflictText } from "./conflicts";
 import { threadRefs } from "./fetch-threads";
@@ -351,119 +340,20 @@ describe("safe restack helpers", () => {
     });
 });
 
-const mainCheckout = dirname(
-    Bun.spawnSync(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], {
-        stdout: "pipe",
-        stderr: "pipe",
-        env: process.env,
-    })
-        .stdout.toString()
-        .trim()
-);
-const trustedCli = join(mainCheckout, "plugins/genesis-tools/skills/fable-replace/scripts/cli.ts");
-
 const approvalRoot = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-approval-root-")));
 fs.mkdirSync(join(approvalRoot, ".claude/work/babysit"), { recursive: true });
 
 const entry: RunEntry = {
     name: "fixture",
     cwd: approvalRoot,
-    scope: ["src/a.ts", "src/with space.ts"],
-    subject: "fix(tools): #1 followup - subject",
-    verify: ["bunx biome check src/a.ts"],
 };
 
-describe("trust levels", () => {
+describe("the approval monitor", () => {
     const command = (text: string, cwd = approvalRoot) => ({
         method: "execCommandApproval",
         detail: text,
         command: `/bin/zsh -lc '${text}'`,
         cwd,
-    });
-    const outside = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-approval-outside-")));
-
-    test("routine approves the reads, tests and worktree writes that strict leaves to the lead", () => {
-        for (const text of [
-            "./tools ts skeleton src/a.ts",
-            "ls -d graft 2>/dev/null; sed -n 1,9p src/b.ts",
-            "timeout 600 bun run lint:rules > .claude/work/babysit/x.log 2>&1; tail -n 12 .claude/work/babysit/x.log",
-            "python3 -c 1 > src/notes.txt",
-        ]) {
-            expect(decide(entry, command(text)).ok).toBe(false);
-            expect(decide(entry, command(text), "routine").ok).toBe(true);
-        }
-
-        const edit = {
-            method: "item/fileChange/requestApproval",
-            detail: "edit",
-            paths: [join(approvalRoot, "src/b.ts")],
-        };
-        expect(decide(entry, edit).ok).toBe(false);
-        expect(decide(entry, edit, "routine").ok).toBe(true);
-    });
-
-    test("no level approves a push, a delete, a commit outside the brief, a package change or another agent", () => {
-        for (const text of [
-            "git push origin HEAD",
-            "git -C . reset --hard HEAD~1",
-            "rm -rf src",
-            "git commit -m wip",
-            "bun add left-pad",
-            "tools say done",
-            "curl https://example.org",
-        ]) {
-            expect(decide(entry, command(text), "routine").ok).toBe(false);
-            expect(decide(entry, command(text), "all").ok).toBe(false);
-        }
-    });
-
-    test("routine refuses a write or a command outside the worktree and its scratch folders; all allows it", () => {
-        const write = command(`cat src/a.ts > ${outside}/copy.ts`);
-        const elsewhere = command("ls", outside);
-        const gitEdit = { method: "item/fileChange/requestApproval", detail: "edit", paths: [join(outside, "x.ts")] };
-        for (const request of [write, elsewhere, gitEdit]) {
-            expect(decide(entry, request, "routine").ok).toBe(false);
-            expect(decide(entry, request, "all").ok).toBe(true);
-        }
-
-        expect(decide({ ...entry, roots: [outside] }, write, "routine").ok).toBe(true);
-        expect(decide(entry, command("touch .git/hooks/pre-push"), "routine").ok).toBe(false);
-    });
-
-    test("edits approves reads, fable-replace and scratch writes, and refuses every other command", () => {
-        for (const text of [
-            "ls -d graft 2>/dev/null; sed -n 1,9p src/b.ts",
-            "git diff --no-textconv --no-ext-diff --stat; rg -n foo src",
-        ]) {
-            expect(decide(entry, command(text), "edits").ok).toBe(true);
-        }
-
-        for (const text of [
-            "timeout 600 bun scripts/test.ts ./src/a.test.ts",
-            "bun run lint:rules",
-            "python3 -c 1",
-            "git add -- src/a.ts",
-            `git commit -m "${entry.subject}" -- src/a.ts`,
-            `ls > ${outside}/listing.txt`,
-        ]) {
-            expect(decide(entry, command(text), "edits").ok).toBe(false);
-        }
-
-        const edit = {
-            method: "item/fileChange/requestApproval",
-            detail: "edit",
-            paths: [join(approvalRoot, "src/b.ts")],
-        };
-        expect(decide(entry, edit, "edits").ok).toBe(true);
-    });
-
-    test("noBuilds refuses a test run or typecheck even when the brief allows it", () => {
-        const verify = command("bunx biome check src/a.ts");
-        const test = command("timeout 600 bun scripts/test.ts ./src/a.test.ts");
-        expect(decide(entry, test).ok).toBe(true);
-        expect(decide(entry, test, "strict", true).ok).toBe(false);
-        expect(decide(entry, command("./node_modules/.bin/tsc --noEmit"), "routine", true).ok).toBe(false);
-        expect(decide(entry, verify, "strict", true).ok).toBe(true);
     });
 
     test("a ritual is refused by the driver itself, never sent to the lead", async () => {
@@ -490,7 +380,6 @@ describe("trust levels", () => {
                 },
                 timeoutMs: 100,
                 pollMs: 50,
-                trust: () => "routine",
                 feed: (line) => fed.push(line),
             });
             expect(denied).toEqual(["r"]);
@@ -566,12 +455,10 @@ describe("trust levels", () => {
         expect(feed.some((line) => line.includes("STILL WAITING #search"))).toBe(true);
     });
 
-    test("a waiting request repeats and a wider trust level never auto-approves it", async () => {
-        const messages: string[] = [];
+    test("a waiting request repeats and is never approved", async () => {
         const fed: string[] = [];
-        const output = spyOn(console, "log").mockImplementation((value) => messages.push(String(value)));
+        const output = spyOn(console, "log").mockImplementation(() => {});
         let time = 0;
-        let level: "strict" | "routine" = "strict";
         const approved: string[] = [];
         const exec: typeof execTool = async (args) => {
             if (args[1] === "approve") {
@@ -589,20 +476,15 @@ describe("trust levels", () => {
                 now: () => time,
                 sleep: async (ms) => {
                     time += ms;
-                    if (time === 400) {
-                        level = "routine";
-                    }
                 },
                 timeoutMs: 600,
                 pollMs: 50,
-                trust: () => level,
                 feed: (line) => fed.push(line),
                 remindAfterMs: 150,
                 remindEveryMs: 1000,
             });
             expect(fed[0]).toContain("NEEDS LEAD #w");
             expect(fed.filter((line) => line.includes("STILL WAITING #w"))).toHaveLength(1);
-            expect(messages).toContain("[approver] trust is now routine");
             expect(approved).toEqual([]);
             expect(fed[0]).toContain("sandbox authority unavailable; manual approval required");
         } finally {
@@ -611,115 +493,12 @@ describe("trust levels", () => {
     });
 });
 
-describe("approval policy regressions", () => {
+describe("approval denial", () => {
     const request = (command: string) => ({
         method: "execCommandApproval",
         command,
         detail: command,
         cwd: approvalRoot,
-    });
-
-    test("denied command spellings, cwd changes and edits reader arguments cannot bypass the driver", () => {
-        for (const command of [
-            "/bin/rm -rf src",
-            "/usr/bin/curl https://example.org",
-            "git --no-pager push origin HEAD",
-        ]) {
-            expect(decide(entry, request(command), "routine").ok).toBe(false);
-            expect(decide(entry, request(command), "all").ok).toBe(false);
-        }
-        expect(decide(entry, request("cd /tmp && printf x > outside.txt"), "routine").ok).toBe(false);
-        expect(decide(entry, request("if true; then cd /tmp; fi; printf x > outside.txt"), "routine").ok).toBe(false);
-        for (const command of [
-            "sed -n 'w /tmp/outside.txt' src/a.ts",
-            "sort -o /tmp/outside.txt src/a.ts",
-            "find . -fprint /tmp/outside.txt",
-            "if true; then bun scripts/test.ts src/a.test.ts; fi",
-        ]) {
-            expect(decide(entry, request(command), "edits").ok).toBe(false);
-        }
-        expect(decide(entry, request("sed -n 1,9p src/a.ts; rg foo src"), "edits").ok).toBe(true);
-        expect(decide(entry, request("printf x > src/a.ts"), "routine").ok).toBe(true);
-    });
-
-    test("build switch covers real package aliases without blocking a non-build check", () => {
-        for (const command of [
-            "bun run typecheck",
-            "bun run typecheck:all",
-            "bun run build:native",
-            "bun run build:app",
-            "bun scripts/ci/typecheck.ts",
-        ]) {
-            expect(decide(entry, request(command), "routine", true).ok).toBe(false);
-        }
-        expect(decide(entry, request("bun run lint:rules"), "routine", true).ok).toBe(true);
-    });
-
-    test("a build switch cannot auto-approve a waiting request", async () => {
-        let time = 0;
-        let blocked = true;
-        const approved: string[] = [];
-        const feed: string[] = [];
-        const exec: typeof execTool = async (args) => {
-            if (args[1] === "approve") {
-                approved.push(args[args.length - 1]);
-                return { success: true, exitCode: 0, stdout: "", stderr: "" };
-            }
-            return {
-                success: true,
-                exitCode: 0,
-                stdout: SafeJSON.stringify({
-                    pendingApprovals: approved.length ? {} : { b: request("bun run typecheck") },
-                }),
-                stderr: "",
-            };
-        };
-        await watchApprovals({
-            entry,
-            exec,
-            now: () => time,
-            sleep: async (ms) => {
-                time += ms;
-                if (time >= 100) {
-                    blocked = false;
-                }
-            },
-            timeoutMs: 250,
-            pollMs: 50,
-            trust: () => "routine",
-            noBuilds: () => blocked,
-            feed: (line) => feed.push(line),
-        });
-        expect(feed.some((line) => line.includes("NEEDS LEAD #b"))).toBe(true);
-        expect(approved).toEqual([]);
-        expect(feed[0]).toContain("sandbox authority unavailable; manual approval required");
-    });
-
-    test("card mutations fail closed under a held policy lock and preserve both fields on sequential updates", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-policy-lock-"));
-        const cardPath = join(dir, "run.json");
-        fs.writeFileSync(cardPath, SafeJSON.stringify({ prs: [entry], trust: "routine", noBuilds: false }));
-        const script = join(import.meta.dir, "approve-codex.ts");
-        const run = (...args: string[]) =>
-            Bun.spawnSync([process.execPath, script, ...args, "--run", cardPath], {
-                stdout: "pipe",
-                stderr: "pipe",
-                env: process.env,
-            });
-        fs.mkdirSync(`${cardPath}.policy-lock`);
-        const blocked = run("builds", "deny");
-        expect(blocked.exitCode).not.toBe(0);
-        expect(SafeJSON.parse(fs.readFileSync(cardPath, "utf8"), { strict: true })).toMatchObject({
-            trust: "routine",
-            noBuilds: false,
-        });
-        fs.rmdirSync(`${cardPath}.policy-lock`);
-        expect(run("trust", "strict").exitCode).toBe(0);
-        expect(run("builds", "deny").exitCode).toBe(0);
-        expect(SafeJSON.parse(fs.readFileSync(cardPath, "utf8"), { strict: true })).toMatchObject({
-            trust: "strict",
-            noBuilds: true,
-        });
     });
 
     test("failed, timed-out and thrown denial escalates and repeats instead of disappearing", async () => {
@@ -750,7 +529,6 @@ describe("approval policy regressions", () => {
             },
             timeoutMs: 500,
             pollMs: 50,
-            trust: () => "routine",
             feed: (line) => feed.push(line),
             remindAfterMs: 100,
         });
@@ -761,58 +539,6 @@ describe("approval policy regressions", () => {
 });
 
 describe("read-only chains", () => {
-    test("a chain of readers is approved without the lead", () => {
-        for (const command of [
-            "pwd; git status --short; git rev-parse --path-format=absolute --git-common-dir; wc -l CLAUDE.md",
-            "git diff --no-textconv --no-ext-diff --stat origin/master...HEAD; rg --files .claude/rules",
-            "rg --files Genesis -g CLAUDE.md | rg 'rules/'",
-            "gh pr view 93 --json body --jq .body",
-            "sed -n '40,80p' src/a.ts && git log --no-textconv --no-ext-diff --oneline -5",
-            "tools github review 93 --llm",
-            "git diff --no-textconv --no-ext-diff --stat origin/master...HEAD; if test -f /x/AGENTS.md; then cat /x/AGENTS.md; fi",
-        ]) {
-            expect(readOnlyChain(entry, command)).toBe(true);
-            expect(allowedCommand(entry, command)).toBe(true);
-        }
-    });
-
-    test("anything that can write or run code still asks the lead", () => {
-        for (const command of [
-            "git diff > out.patch",
-            "cat a.ts | tee b.ts",
-            "rg x --pre ./run.sh",
-            "find . -name '*.ts' -delete",
-            "sed -i 's/a/b/' src/a.ts",
-            "sed -n '1w out' src/a.ts",
-            "git diff --output=x.patch",
-            "git checkout -- src/a.ts",
-            "gh api repos/o/r/issues/1/comments -f body=hi",
-            "tools github review 93 respond t1 ok",
-            "echo $(rm -rf x)",
-            "sort -o a.txt b.txt",
-            "uniq in.txt out.txt",
-            "sleep 1 &",
-            "cd /etc && cat passwd",
-            "bun scripts/test.ts src/a.test.ts",
-            "if test -f a; then rm a; fi",
-            "then",
-            "fi x",
-        ]) {
-            expect(readOnlyChain(entry, command)).toBe(false);
-        }
-    });
-
-    test("a double-quoted shell wrapper with escapes unwraps when nothing in it expands", () => {
-        const wrapped = String.raw`/bin/zsh -lc "sed -n '530,580p' a.ts; rg --heading -n '\\.md|Markdown' areas.json | head -20"`;
-        expect(innerCommand(wrapped)).toBe(
-            String.raw`sed -n '530,580p' a.ts; rg --heading -n '\.md|Markdown' areas.json | head -20`
-        );
-        expect(readOnlyChain(entry, innerCommand(wrapped))).toBe(true);
-        expect(innerCommand(`/bin/zsh -lc "echo $HOME"`)).toBe(`/bin/zsh -lc "echo $HOME"`);
-        expect(innerCommand('/bin/zsh -lc "echo `id`"')).toBe('/bin/zsh -lc "echo `id`"');
-        expect(innerCommand(`/usr/local/bin/fish -c "ls"`)).toBe(`/usr/local/bin/fish -c "ls"`);
-    });
-
     test("separators inside quotes do not split a command", () => {
         expect(chainSegments("rg 'a;b|c' src && pwd")).toEqual(["rg 'a;b|c' src", "pwd"]);
         expect(chainSegments("echo 'x > y'")).toEqual(["echo 'x > y'"]);
@@ -851,209 +577,6 @@ describe("launch deadlines", () => {
     });
 });
 
-describe("negated tests", () => {
-    test("a test ! guard before a read", () => {
-        expect(readOnlyChain(entry, "test ! -f /x/AGENTS.md || cat /x/AGENTS.md")).toBe(true);
-        expect(readOnlyChain(entry, "! rm x")).toBe(false);
-        expect(readOnlyChain(entry, "test ! -f x || rm x")).toBe(false);
-    });
-});
-
-describe("fixer checks", () => {
-    test("a verify command under timeout or logged to the scratch folder is the same command", () => {
-        const configured = entry.verify[0];
-        expect(allowedCommand(entry, `timeout 600 ${configured}`)).toBe(true);
-        expect(allowedCommand(entry, `timeout 600 ${configured} > .claude/work/babysit/r1.log 2>&1`)).toBe(true);
-        expect(
-            allowedCommand(entry, "timeout 600 bun scripts/test.ts src/a.test.ts > .claude/work/babysit/t.log 2>&1")
-        ).toBe(true);
-        expect(allowedCommand(entry, "bunx biome check --write src/a.ts")).toBe(true);
-        for (const command of [
-            `${configured} > src/a.ts 2>&1`,
-            `${configured} > /tmp/x.log 2>&1`,
-            `timeout 600 timeout 600 ${configured}`,
-            "bunx biome check --write src/outside.ts",
-            "bunx biome check --config-path x src/a.ts",
-        ]) {
-            expect({ command, ok: allowedCommand(entry, command) }).toEqual({ command, ok: false });
-        }
-    });
-});
-
-describe("fixer edits through fable-replace", () => {
-    const cli = trustedCli;
-    const spec = (target: string) => `@@ ${target}\n<<<\nold\n===\nnew\n>>>`;
-    test("approved only when every target is in scope", () => {
-        expect(allowedCommand(entry, `bun ${cli} <<'FR'\n${spec("src/a.ts")}\nFR`)).toBe(true);
-        expect(
-            allowedCommand(entry, `GENESIS_TOOLS_HOME=/tmp/cc/p/s/fr bun ${cli} <<'FR'\n${spec("src/a.ts")}\nFR`)
-        ).toBe(true);
-        for (const command of [
-            `bun ${cli} <<'FR'\n${spec("src/outside.ts")}\nFR`,
-            `bun ${cli} <<'FR'\n${spec("src/a.ts")}\n${spec("../other/b.ts")}\nFR`,
-            `HOME=/tmp/cc/x bun ${cli} <<'FR'\n${spec("src/a.ts")}\nFR`,
-            `TMPDIR=/Users/x bun ${cli} <<'FR'\n${spec("src/a.ts")}\nFR`,
-            `bun /tmp/evil/cli.ts <<'FR'\n${spec("src/a.ts")}\nFR`,
-            `bun ${cli} <<'FR'\n${spec("src/a.ts")}\nFR\nrm -rf src`,
-            `TMPDIR=/tmp/cc/p/s/x$(touch\${IFS}/tmp/cc/p/s/owned) bun ${cli} <<'FR'\n${spec("src/a.ts")}\nFR`,
-            `GENESIS_TOOLS_HOME=/tmp/cc/p/s/\`id\` bun ${cli} <<'FR'\n${spec("src/a.ts")}\nFR`,
-        ]) {
-            expect({ command, ok: allowedCommand(entry, command) }).toEqual({ command, ok: false });
-        }
-    });
-});
-
-describe("reviewer probe folder", () => {
-    test("a reviewer's logged check may write to its own probe folder, never a sibling or a parent", () => {
-        const probeRoot = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-reviewer-probe-")));
-        const reviewer: RunEntry = { ...entry, role: "review", pr: 5, scratch: probeRoot };
-        const check = "timeout 600 bun scripts/test.ts src/a.test.ts";
-        expect(allowedCommand(reviewer, `${check} > ${probeRoot}/t.log 2>&1`)).toBe(true);
-        for (const destination of [
-            "/tmp/cc/p/s/review-50/t.log",
-            "/tmp/cc/p/s/review-5/../t.log",
-            "/tmp/cc/p/s/t.log",
-        ]) {
-            expect({ destination, ok: allowedCommand(reviewer, `${check} > ${destination} 2>&1`) }).toEqual({
-                destination,
-                ok: false,
-            });
-        }
-        expect(allowedCommand(entry, `${check} > ${probeRoot}/t.log 2>&1`)).toBe(false);
-    });
-});
-
-describe("reviewer reads", () => {
-    test("the scratch folder by its absolute path, and the ts readers", () => {
-        expect(allowedCommand(entry, `mkdir -p ${entry.cwd}/.claude/work/babysit`)).toBe(true);
-        expect(allowedCommand(entry, "mkdir -p /tmp/elsewhere")).toBe(false);
-        expect(
-            readOnlyChain(
-                { ...entry, cwd: join(import.meta.dir, "../../../..") },
-                "./tools ts skeleton src/a.ts --top-level"
-            )
-        ).toBe(true);
-        expect(readOnlyChain(entry, "tools ts duplicates src --recommend")).toBe(false);
-        expect(readOnlyChain(entry, "./tools github review 5 --respond x")).toBe(false);
-    });
-});
-
-describe("sed stays a reader", () => {
-    test("a second script after the range is refused", () => {
-        expect(readOnlyChain(entry, "sed -n 1,9p src/a.ts")).toBe(true);
-        for (const command of [
-            "sed -n 1p -e 'w /tmp/x' src/a.ts",
-            "sed -n 1p -i src/a.ts",
-            "sed -n 1p -f s.sed a",
-            "git grep -O'touch /tmp/x; cat' name -- a.md",
-            "git grep -Otouch name",
-        ]) {
-            expect({ command, ok: readOnlyChain(entry, command) }).toEqual({ command, ok: false });
-        }
-    });
-});
-
-describe("brief approval boundary", () => {
-    test("the briefs' test command runs test files inside the worktree only", () => {
-        expect(allowedCommand(entry, "timeout 600 bun scripts/test.ts src/a.test.ts src/ui/b.test.tsx")).toBe(true);
-        expect(allowedCommand(entry, "bun scripts/test.ts src/a.test.ts")).toBe(true);
-        for (const command of [
-            "timeout 600 bun scripts/test.ts",
-            "timeout 600 bun scripts/test.ts src/a.ts",
-            "timeout 600 bun scripts/test.ts ../other/a.test.ts",
-            "timeout 600 bun scripts/test.ts /etc/a.test.ts",
-            "timeout 600 bun scripts/test.ts src/a.test.ts --preload evil.ts",
-            "timeout 600 bun other.ts src/a.test.ts",
-        ]) {
-            expect({ command, ok: allowedCommand(entry, command) }).toEqual({ command, ok: false });
-        }
-    });
-
-    test("verification requires the entire configured command", () => {
-        expect(allowedCommand(entry, "bunx biome check src/a.ts")).toBe(true);
-        // Biome with --write on a file of the scope is the brief's format step, allowed since 2026-10-16.
-        expect(allowedCommand(entry, "bunx biome check src/a.ts --write")).toBe(true);
-        for (const command of [
-            "bunx biome check --write src/outside.ts",
-            "bunx biome check src/a.tsx",
-            "bunx biome check src/a.ts src/outside.ts",
-            'bunx biome check "$(touch owned)"',
-        ]) {
-            expect(allowedCommand(entry, command)).toBe(false);
-        }
-    });
-
-    test("normalizes file changes and git paths and rejects traversal and pathspecs", () => {
-        for (const path of [
-            ".claude/work/babysit/../../../src/outside.ts",
-            "../outside.ts",
-            "/other/a.ts",
-            ":(glob)**",
-        ]) {
-            expect(
-                decide(entry, { method: "item/fileChange/requestApproval", detail: "edit " + path, paths: [path] }).ok
-            ).toBe(false);
-            expect(allowedCommand(entry, "git add -- '" + path + "'")).toBe(false);
-        }
-        expect(
-            decide(entry, {
-                method: "item/fileChange/requestApproval",
-                detail: `edit ${entry.cwd}/src/a.ts`,
-                paths: [join(entry.cwd, "src/a.ts")],
-            }).ok
-        ).toBe(true);
-        expect(allowedCommand(entry, "git add -- 'src/with space.ts'")).toBe(true);
-        expect(allowedCommand(entry, "git add -- .claude/work/babysit/replies.json")).toBe(true);
-        expect(allowedCommand(entry, "git add --")).toBe(false);
-    });
-
-    test("command approval requires the actual command and its working directory", () => {
-        const request = {
-            method: "item/commandExecution/requestApproval",
-            detail: entry.verify[0],
-            command: "touch outside.ts",
-            cwd: entry.cwd,
-        };
-        expect(decide(entry, request).ok).toBe(false);
-        expect(decide(entry, { ...request, command: undefined }).ok).toBe(false);
-        expect(decide(entry, { ...request, command: entry.verify[0], cwd: undefined }).ok).toBe(false);
-        expect(decide(entry, { ...request, command: entry.verify[0], cwd: "/other" }).ok).toBe(false);
-        expect(decide(entry, { ...request, command: entry.verify[0], cwd: "." }).ok).toBe(false);
-        expect(decide(entry, { ...request, command: entry.verify[0], detail: "explanation only" }).ok).toBe(true);
-        expect(decide(entry, { ...request, command: `/bin/zsh -lc '${entry.verify[0]}'` }).ok).toBe(true);
-        expect(decide(entry, { ...request, command: `/tmp/zsh -lc '${entry.verify[0]}'` }).ok).toBe(false);
-        expect(decide(entry, { ...request, command: `/bin/zsh -lc '${entry.verify[0]}' extra` }).ok).toBe(false);
-    });
-
-    test("file approval uses exact structured paths, never the display label", () => {
-        const request = {
-            method: "item/fileChange/requestApproval",
-            detail: "edit src/a.ts (copy).ts, src/outside.ts",
-        };
-        expect(decide(entry, request).ok).toBe(false);
-        expect(decide(entry, { ...request, paths: ["src/a.ts (copy).ts", "src/outside.ts"] }).ok).toBe(false);
-        expect(decide(entry, { ...request, paths: ["src/a.ts", "src/outside.ts"] }).ok).toBe(false);
-        expect(decide(entry, { ...request, paths: ["src/a.ts", 42] }).ok).toBe(false);
-        expect(decide(entry, { ...request, paths: [] }).ok).toBe(false);
-        const names = ["src/a.ts (copy).ts", "src/a,b.ts"];
-        expect(decide({ ...entry, scope: names }, { ...request, paths: names }).ok).toBe(true);
-    });
-
-    test("an unrelated staged file never permits a commit without an explicit path list", () => {
-        const root = fs.mkdtempSync(join(tmpdir(), "babysit-index-"));
-        const git = (args: string[]) => Bun.spawnSync(["git", ...args], { cwd: root, env: process.env });
-        expect(git(["init", "-q"]).exitCode).toBe(0);
-        fs.writeFileSync(join(root, "unrelated.txt"), "another worker");
-        expect(git(["add", "--", "unrelated.txt"]).exitCode).toBe(0);
-        const scoped = { ...entry, cwd: root };
-        expect(allowedCommand(scoped, "git commit -m 'fix(tools): #1 followup - fix'")).toBe(false);
-        expect(allowedCommand(scoped, "git commit -m 'fix(tools): #1 followup - fix' --")).toBe(false);
-        expect(allowedCommand(scoped, "git commit -m 'fix(tools): #1 followup - fix' -- src/a.ts")).toBe(true);
-        expect(allowedCommand(scoped, "git commit -m 'wrong' -- src/a.ts")).toBe(false);
-        expect(git(["diff", "--cached", "--name-only"]).stdout.toString().trim()).toBe("unrelated.txt");
-    });
-});
-
 test("manual-only driver does not accept even trusted commands or file changes", async () => {
     let time = 0;
     let approvals = 0;
@@ -1089,7 +612,6 @@ test("manual-only driver does not accept even trusted commands or file changes",
         },
         timeoutMs: 250,
         pollMs: 50,
-        trust: () => "all",
         feed: (line) => feed.push(line),
         remindAfterMs: 100,
     });
@@ -1099,41 +621,6 @@ test("manual-only driver does not accept even trusted commands or file changes",
         feed.filter((line) => line.includes("sandbox authority unavailable; manual approval required"))
     ).toHaveLength(6);
     expect(feed.filter((line) => line.includes("STILL WAITING #"))).toHaveLength(3);
-});
-
-test("changing every advisory trust level cannot enable automatic acceptance", async () => {
-    let time = 0;
-    let approvals = 0;
-    const levels = ["strict", "edits", "routine", "all"] as const;
-    const exec: typeof execTool = async (args) => {
-        if (args[1] === "approve") {
-            approvals++;
-        }
-        return {
-            success: true,
-            exitCode: 0,
-            stderr: "",
-            stdout: SafeJSON.stringify({
-                writePolicy: "ask",
-                sandbox: "workspace-write",
-                pendingApprovals: {
-                    r: { method: "execCommandApproval", command: "cat a", cwd: entry.cwd, detail: "cat a" },
-                },
-            }),
-        };
-    };
-    await watchApprovals({
-        entry,
-        exec,
-        now: () => time,
-        sleep: async (ms) => {
-            time += ms;
-        },
-        timeoutMs: 400,
-        pollMs: 50,
-        trust: () => levels[Math.min(3, Math.floor(time / 100))] ?? "strict",
-    });
-    expect(approvals).toBe(0);
 });
 
 test("full access worker is not accepted by the driver", async () => {
@@ -1357,11 +844,15 @@ describe("independent review brief", () => {
             const numbers = [...text.matchAll(/(?:#|gh pr (?:view|diff) |review )(\d+)|\/(\d+)-review\.md/g)].map(
                 (m) => m[1] ?? m[2]
             );
-            expect(numbers.length).toBeGreaterThanOrEqual(postMerge ? 5 : 4);
+            expect(numbers.length).toBeGreaterThanOrEqual(3);
             expect(new Set(numbers)).toEqual(new Set(["498"]));
             expect(text).toContain(
-                postMerge ? "gh pr diff 498" : "git diff --no-textconv --no-ext-diff origin/master...HEAD"
+                postMerge
+                    ? "git diff --no-textconv --no-ext-diff origin/master HEAD -- <path>"
+                    : "git diff --no-textconv --no-ext-diff origin/master...HEAD"
             );
+            expect(text).not.toContain("gh pr");
+            expect(text).not.toContain("tools github");
         }
     });
 
@@ -1420,9 +911,9 @@ describe("independent review brief", () => {
                 wt: "/w",
                 base: "master",
                 briefPath: "/b.md",
-                postMerge: { mergeCommit: "abc123", files: ["src/a.ts", "src/b.ts"] },
+                postMerge: { baseSha: "abc123", files: ["src/a.ts", "src/b.ts"] },
             })
-        ).toContain("--mode review --pr 498 --base 'abc123^' --paths src/a.ts src/b.ts --name bs-498-review");
+        ).toContain("--mode review --pr 498 --base abc123 --paths src/a.ts src/b.ts --name bs-498-review");
     });
 
     test("every value of the spawn line stays one literal shell word: spaces and $(...) in names do not split or run", () => {
@@ -1431,7 +922,7 @@ describe("independent review brief", () => {
             wt: "/tmp/my wt",
             base: "feat/$(id)",
             briefPath: "/run/brief file.md",
-            postMerge: { mergeCommit: "abc123", files: ["src/my file.ts", "$(touch /tmp/review-probe).ts"] },
+            postMerge: { baseSha: "abc123", files: ["src/my file.ts", "$(touch /tmp/review-probe).ts"] },
         });
         expect(command).toContain("--paths 'src/my file.ts' '$(touch /tmp/review-probe).ts' --name");
         expect(command).toContain("--cwd '/tmp/my wt'");
@@ -2150,28 +1641,6 @@ describe("round 1 regression guards", () => {
 });
 
 describe("round 2 regression guards", () => {
-    test("log redirects approve one literal scratch path and reject shell execution", () => {
-        for (const destination of [
-            ".claude/work/babysit/x;touch${IFS}/tmp/babysit-owned",
-            ".claude/work/babysit/x;pwd",
-            ".claude/work/babysit/$(pwd)",
-            ".claude/work/babysit/\x60pwd\x60".replaceAll("\\x60", String.fromCharCode(96)),
-            ".claude/work/babysit/x|pwd",
-            ".claude/work/babysit/x&pwd",
-            ".claude/work/babysit/x\npwd",
-            ".claude/work/babysit/*",
-            ".claude/work/babysit/x outside",
-            "'../outside.log'",
-        ]) {
-            expect(allowedCommand(entry, "pwd > " + destination + " 2>&1")).toBe(false);
-        }
-        expect(allowedCommand(entry, "pwd > .claude/work/babysit/x.log 2>&1")).toBe(true);
-        expect(
-            allowedCommand(entry, "timeout 600 bunx biome check src/a.ts > '.claude/work/babysit/with space.log' 2>&1")
-        ).toBe(true);
-        expect(allowedCommand(entry, "touch outside > .claude/work/babysit/x.log 2>&1")).toBe(false);
-    });
-
     test("Swift slot has one owner for concurrent stale-file contenders and releases on exit", async () => {
         const dir = fs.mkdtempSync(join(tmpdir(), "babysit-slot-"));
         const lock = join(dir, "slot.lock");
@@ -2373,167 +1842,6 @@ describe("round 2 regression guards", () => {
             "push rejected"
         );
         expect(readEvents(dir)).toHaveLength(1);
-    });
-});
-
-describe("round 3 approval boundaries", () => {
-    const spec = "@@ src/a.ts\n<<<\nold\n===\nnew\n>>>";
-    const invocation = (body: string) => "bun " + trustedCli + " <<'FR'\n" + body + "\nFR";
-
-    test("GitHub review reads use complete allowlisted flags and subcommands", () => {
-        for (const command of [
-            "./tools github review 5 --resolve-thread -t PRRT_fixture",
-            "./tools github review 5 -r fixed -t PRRT_fixture",
-            "./tools github review comment 5 --body text --file src/a.ts --line 1 --now",
-            "tools github review 5 --respond=fixed --thread-id=PRRT_fixture",
-            "tools github review 5 --worktree",
-            "tools github review 5 --save",
-            "tools github review summary --resolve",
-            "tools github review expand t1 -s fixture --resolve-thread",
-            "tools github review 5 --unknown",
-            "tools github review 5 --repo",
-        ]) {
-            expect(allowedCommand(entry, command)).toBe(false);
-        }
-        for (const command of [
-            "tools github review 5 --llm -u -s fixture --repo fixture/repo",
-            "tools github review 5 --json --session=fixture --author=reviewer",
-            "tools github review expand t1,t2 --session fixture",
-            "tools github review summary -s fixture",
-            "tools github review sessions",
-        ]) {
-            expect(allowedCommand(entry, command)).toBe(true);
-        }
-    });
-
-    test("fable moves and destination-writing modifiers always require the lead", () => {
-        for (const marker of [
-            "<<< move to=src/outside.ts lines=1-1",
-            "<<<move to=src/outside.ts lines=1-1",
-            "<<< move to=src/a.ts symbol=fixture imports=fix",
-            "<<< optional move to=src/outside.ts lines=1-1",
-            "<<< to=src/outside.ts move lines=1-1",
-            "<<< renameTo=src/outside.ts",
-        ]) {
-            const command = invocation("@@ src/a.ts\n" + marker + "\n>>>");
-            expect(fableReplaceCommand(entry, command)).toBe(false);
-            expect(allowedCommand(entry, command)).toBe(false);
-        }
-        const json = '[\n/*\n@@ src/a.ts\n*/\n{"file":"src/outside.ts","createWith":"fixture"}\n]';
-        expect(fableReplaceCommand(entry, invocation(json))).toBe(false);
-        expect(fableReplaceCommand(entry, invocation(spec))).toBe(true);
-    });
-
-    test("Git readers require disabling flags before paths, without later re-enabling converters", () => {
-        for (const verb of ["diff", "show", "log", "blame", "grep"]) {
-            const safe =
-                "git " + verb + " --no-textconv" + (["diff", "show", "log"].includes(verb) ? " --no-ext-diff" : "");
-            expect(allowedCommand(entry, "git " + verb + " fixture")).toBe(false);
-            expect(allowedCommand(entry, safe)).toBe(true);
-            expect(allowedCommand(entry, safe + " --textconv")).toBe(false);
-            expect(allowedCommand(entry, safe + " --textconv=true")).toBe(false);
-            expect(allowedCommand(entry, "git " + verb + " -- --no-textconv --no-ext-diff")).toBe(false);
-        }
-        expect(allowedCommand(entry, "git diff --no-textconv")).toBe(false);
-        expect(allowedCommand(entry, "git diff --no-textconv --no-ext-diff --ext-diff=true")).toBe(false);
-    });
-
-    test("an approved Git read never reaches a configured text converter", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-converter-"));
-        const git = prepGit(dir);
-        expect(git(["init", "-q"]).code).toBe(0);
-        const marker = join(dir, "converter-ran");
-        fs.appendFileSync(join(dir, ".git/config"), '\n[diff "fixture"]\n\ttextconv = /usr/bin/touch ' + marker + "\n");
-        fs.writeFileSync(join(dir, ".gitattributes"), "*.txt diff=fixture\n");
-        fs.writeFileSync(join(dir, "fixture.txt"), "before\n");
-        expect(git(["add", "--", ".gitattributes", "fixture.txt"]).code).toBe(0);
-        fs.writeFileSync(join(dir, "fixture.txt"), "after\n");
-        // Positive fixture control proves this repository really has an executable text converter.
-        expect(git(["diff"]).code).toBe(0);
-        expect(fs.existsSync(marker)).toBe(true);
-        fs.renameSync(marker, join(dir, "positive-control"));
-        const worker = { ...entry, cwd: dir };
-        const unsafe = "git diff -- fixture.txt";
-        expect(allowedCommand(worker, unsafe)).toBe(false);
-        if (allowedCommand(worker, unsafe)) {
-            git(["diff", "--", "fixture.txt"]);
-        }
-        const safe = "git diff --no-textconv --no-ext-diff -- fixture.txt";
-        expect(allowedCommand(worker, safe)).toBe(true);
-        expect(git(["diff", "--no-textconv", "--no-ext-diff", "--", "fixture.txt"]).code).toBe(0);
-        expect(fs.existsSync(marker)).toBe(false);
-    });
-
-    test("fable heredoc terminators and shell expansions never reach command execution", () => {
-        const normal = invocation(spec);
-        expect(fableReplaceCommand(entry, normal)).toBe(true);
-        const bad = [
-            "FABLE_REPLACE_HOME=/tmp/cc/p/s/journal TMPDIR=/tmp/cc/p/s/$(true>/tmp/cc/p/s/env-expansion-proof) " +
-                normal,
-            "TMPDIR=/tmp/cc/p/s/x$(touch\x24{IFS}/tmp/cc/p/s/owned) " + normal,
-            "bun " + trustedCli + " <<'FR'\n" + spec + "\nFR\ntrue > /tmp/cc/p/s/heredoc-proof\nFR",
-            "bun " + trustedCli.replace("/plugins/", "/$(true)/plugins/") + " <<'FR'\n" + spec + "\nFR",
-        ];
-        const execute = spyOn(Bun, "spawnSync").mockImplementation(() => {
-            throw new Error("unauthorized execution reached");
-        });
-        try {
-            for (const command of bad) {
-                const decision = decide(entry, {
-                    method: "item/commandExecution/requestApproval",
-                    cwd: entry.cwd,
-                    command,
-                });
-                if (decision.ok) {
-                    Bun.spawnSync(["/bin/zsh", "-c", command], { env: process.env });
-                }
-                expect(decision.ok).toBe(false);
-            }
-            expect(execute).not.toHaveBeenCalled();
-        } finally {
-            execute.mockRestore();
-        }
-    });
-
-    test("fable CLI trust rejects worker copies and symlinks while accepting approver-owned tools", () => {
-        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-cli-"));
-        const fake = join(dir, ".claude/work/babysit/plugins/genesis-tools/skills/fable-replace/scripts/cli.ts");
-        fs.mkdirSync(dirname(fake), { recursive: true });
-        fs.writeFileSync(fake, "throw new Error('worker-written script executed');\n");
-        const command = (cli: string) => "bun " + cli + " <<'FR'\n" + spec + "\nFR";
-        expect(allowedCommand(entry, command(trustedCli))).toBe(true);
-        const cached = join(
-            homedir(),
-            ".codex/plugins/cache/genesis-tools/genesis-tools/1.0.107/skills/fable-replace/scripts/cli.ts"
-        );
-        if (fs.existsSync(cached)) {
-            expect(allowedCommand(entry, command(cached))).toBe(true);
-        }
-        const symlink = join(
-            dir,
-            ".claude/work/babysit/link/plugins/genesis-tools/skills/fable-replace/scripts/cli.ts"
-        );
-        fs.mkdirSync(dirname(symlink), { recursive: true });
-        fs.symlinkSync(trustedCli, symlink);
-        const execute = spyOn(Bun, "spawnSync").mockImplementation(() => {
-            throw new Error("worker script reached execution");
-        });
-        try {
-            for (const cli of [fake, symlink]) {
-                const decision = decide(entry, {
-                    method: "item/commandExecution/requestApproval",
-                    cwd: entry.cwd,
-                    command: command(cli),
-                });
-                if (decision.ok) {
-                    Bun.spawnSync(["/bin/zsh", "-c", command(cli)], { env: process.env });
-                }
-                expect(decision.ok).toBe(false);
-            }
-            expect(execute).not.toHaveBeenCalled();
-        } finally {
-            execute.mockRestore();
-        }
     });
 });
 
@@ -3877,35 +3185,6 @@ describe("round 10 review regressions", () => {
 });
 
 describe("round 18 review regressions", () => {
-    test("uniq parses valued options and counts every operand including dash-prefixed outputs", () => {
-        for (const command of [
-            "uniq -- in.txt -out.txt",
-            "uniq in.txt out.txt",
-            "uniq in.txt -c",
-            "uniq -f 2 -- in.txt -out.txt",
-            "uniq -f2 -s 1 in.txt out.txt",
-            "uniq --skip-fields=2 --skip-chars 1 in.txt out.txt",
-            "uniq -f in.txt",
-        ]) {
-            expect(readOnlyChain(entry, command), command).toBe(false);
-            expect(allowedCommand(entry, command), command).toBe(false);
-            expect(
-                decide(entry, { method: "item/commandExecution/requestApproval", command, cwd: entry.cwd }).ok,
-                command
-            ).toBe(false);
-        }
-        for (const command of [
-            "uniq -c in.txt",
-            "uniq -f 2 -s 1 -w4 in.txt",
-            "uniq -cf2 in.txt",
-            "uniq --skip-fields=2 --skip-chars 1 --check-chars=4 in.txt",
-            "uniq -- -input.txt",
-            "uniq -c",
-        ]) {
-            expect(readOnlyChain(entry, command), command).toBe(true);
-        }
-    });
-
     test("both Swift plant runs use the shared slot with a bounded acquisition deadline", () => {
         const dir = fs.mkdtempSync(join(tmpdir(), "babysit-swift-plant-slot-"));
         const source = join(dir, "source.ts");
@@ -4301,75 +3580,6 @@ describe("round 16 review regressions", () => {
 });
 
 describe("round 15 review regressions", () => {
-    test("reader variable assignments and other write options require the lead", async () => {
-        const commands = [
-            "printf -v PATH /tmp/worker-bin; cat src/a.ts",
-            "printf -vPATH /tmp/worker-bin; cat src/a.ts",
-            "printf '%n' PATH; cat src/a.ts",
-            "printf '%10n' PATH; cat src/a.ts",
-            "stat -A PATH src/a.ts; cat src/a.ts",
-            "stat -H PATH src/a.ts; cat src/a.ts",
-            "gh api repos/fixture/repo --cache 1h",
-            "tools ts duplicates src --recommend=true",
-        ];
-        const messages: string[] = [];
-        const output = spyOn(console, "log").mockImplementation((line) => messages.push(String(line)));
-        const errors = spyOn(console, "error").mockImplementation(() => {});
-        try {
-            for (const command of commands) {
-                expect(readOnlyChain(entry, command), command).toBe(false);
-                let time = 0;
-                const exec: typeof execTool = async (args) => {
-                    if (args[1] === "approve") {
-                        throw new Error("unsafe approval reached");
-                    }
-                    return {
-                        success: true,
-                        exitCode: 0,
-                        stderr: "",
-                        stdout: SafeJSON.stringify({
-                            pendingApprovals: {
-                                write: {
-                                    method: "item/commandExecution/requestApproval",
-                                    cwd: entry.cwd,
-                                    command,
-                                    detail: "sandbox escalation: " + command,
-                                },
-                            },
-                        }),
-                    };
-                };
-                const start = messages.length;
-                await watchApprovals({
-                    entry,
-                    exec,
-                    now: () => time,
-                    sleep: async (ms) => {
-                        time += ms;
-                    },
-                    pollMs: 5,
-                    timeoutMs: 10,
-                });
-                expect(
-                    messages.slice(start).some((line) => line.includes("NEEDS LEAD #write")),
-                    command
-                ).toBe(true);
-            }
-            for (const command of [
-                "printf '%s\\n' hello",
-                "printf -- '%d' 3",
-                "stat -f '%N' src/a.ts",
-                "gh api repos/fixture/repo",
-                "tools ts duplicates src",
-            ]) {
-                expect(readOnlyChain(entry, command), command).toBe(true);
-            }
-        } finally {
-            output.mockRestore();
-            errors.mockRestore();
-        }
-    });
-
     test("generated non-Codex Swift briefs use the kernel slot for build and test", () => {
         const dir = fs.mkdtempSync(join(tmpdir(), "babysit-swift-brief-"));
         fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
@@ -4386,7 +3596,7 @@ describe("round 15 review regressions", () => {
                 }) +
                 "' : args[2].includes('/pulls') ? '[[]]' : 'main';return {exitCode:0,stdout:Buffer.from(value),stderr:Buffer.alloc(0)};};"
         );
-        for (const model of ["Grok", "GPT-6.1 Sol"]) {
+        for (const worker of ["grok", "codex"]) {
             const out = join(dir, "brief.md");
             const result = Bun.spawnSync(
                 [
@@ -4398,8 +3608,10 @@ describe("round 15 review regressions", () => {
                     dir,
                     "--pr",
                     "1",
+                    "--worker",
+                    worker,
                     "--model",
-                    model,
+                    "fixture model",
                     "--swift",
                     "--out",
                     out,
@@ -4408,7 +3620,7 @@ describe("round 15 review regressions", () => {
             );
             expect(result.exitCode, result.stderr.toString()).toBe(0);
             const brief = fs.readFileSync(out, "utf8");
-            if (model === "Grok") {
+            if (worker === "grok") {
                 expect(brief).toContain("swift-slot.ts --wait-minutes 40 -- swift build");
                 expect(brief).toContain("swift-slot.ts --wait-minutes 40 -- swift test --filter");
                 expect(brief).not.toContain("while ps");
@@ -4647,114 +3859,6 @@ describe("round 14 review regressions", () => {
     });
 });
 
-describe("round 13 reader execution regressions", () => {
-    test("Git reader abbreviations cannot override no-execution flags", () => {
-        for (const command of [
-            "git diff --no-textconv --no-ext-diff --textc HEAD",
-            "git show --no-textconv --no-ext-diff --ext-d HEAD",
-            "git grep --no-textconv --open-files-in=worker-program needle",
-        ]) {
-            expect(readOnlyChain(entry, command), command).toBe(false);
-        }
-    });
-
-    test("reader options that launch programs require the lead, including escalation requests", async () => {
-        const commands = [
-            "sort -S 1K --compress-program=/worker/probe large-file",
-            "sort -S 1K --compress-program /worker/probe large-file",
-            "sort --compress-prog=/worker/probe large-file",
-            "sort --comp=/worker/probe large-file",
-            "sort -k -- --compress-program=/worker/probe large-file",
-            "rg -e -- --pre=/worker/probe source.ts",
-            "file -m -- -z archive.gz",
-            "file -z archive.gz",
-            "file -bZ archive.gz",
-            "file --uncompress archive.gz",
-            "file --uncompress-nobuffer archive.gz",
-            "file --uncomp archive.gz",
-            "rg -z needle archive.gz",
-            "rg -nz needle archive.gz",
-            "rg --search-zip needle archive.gz",
-            "rg --hostname-bin /worker/probe --hyperlink-format default needle file",
-            "rg --hostname-bin=/worker/probe needle file",
-            "git cat-file --filters HEAD:src/a.ts",
-            "git cat-file --filt HEAD:src/a.ts",
-            "git cat-file --textc HEAD:src/a.ts",
-            "gh pr view 1 --web",
-            "gh pr list -w",
-            "gh pr checks 1 --web",
-        ];
-        const messages: string[] = [];
-        const output = spyOn(console, "log").mockImplementation((value) => messages.push(String(value)));
-        const errors = spyOn(console, "error").mockImplementation(() => {});
-        try {
-            for (const command of commands) {
-                let time = 0;
-                let approvals = 0;
-                const request = {
-                    method: "item/commandExecution/requestApproval",
-                    command,
-                    cwd: entry.cwd,
-                    detail: "sandbox escalation: " + command,
-                    sandbox_permissions: "require_escalated",
-                };
-                expect(readOnlyChain(entry, command), command).toBe(false);
-                expect(allowedCommand(entry, command), command).toBe(false);
-                expect(decide(entry, request).ok, command).toBe(false);
-                const exec: typeof execTool = async (args) => {
-                    if (args[1] === "approve") {
-                        approvals++;
-                        throw new Error("unsafe approval reached");
-                    }
-                    return {
-                        success: true,
-                        exitCode: 0,
-                        stderr: "",
-                        stdout: SafeJSON.stringify({ pendingApprovals: { security: request } }),
-                    };
-                };
-                const start = messages.length;
-                await watchApprovals({
-                    entry,
-                    exec,
-                    now: () => time,
-                    sleep: async (ms) => {
-                        time += ms;
-                    },
-                    timeoutMs: 10,
-                    pollMs: 5,
-                });
-                expect(approvals, command).toBe(0);
-                expect(
-                    messages.slice(start).some((line) => line.includes("NEEDS LEAD #security")),
-                    command
-                ).toBe(true);
-            }
-        } finally {
-            output.mockRestore();
-            errors.mockRestore();
-        }
-    });
-
-    test("ordinary reader options and option terminators remain approved", () => {
-        for (const command of [
-            "sort -S 1K -u large-file",
-            "sort --numeric-sort --reverse file",
-            "sort --key=2 --stable file",
-            "sort -- source.ts",
-            "file --brief archive.gz",
-            "file -b source.ts",
-            "rg -n needle source.ts",
-            "rg --no-search-zip needle source.ts",
-            "git cat-file -p HEAD:src/a.ts",
-            "gh pr view 1 --json body",
-            "gh pr list --limit 5",
-        ]) {
-            expect(readOnlyChain(entry, command), command).toBe(true);
-        }
-    });
-});
-
 describe("round 12 review regressions", () => {
     test("reclaim refuses incomplete metadata scans during planning and apply", () => {
         for (const code of ["EACCES", "EIO", "ENOENT", "healthy"]) {
@@ -4982,56 +4086,6 @@ describe("round 11 review regressions", () => {
 });
 
 describe("round 19 review regressions", () => {
-    test("relative executables follow every cd and never run a scratch-local tools", () => {
-        const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-approval-cd-")));
-        const scratch = join(root, ".claude/work/babysit");
-        const outside = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-approval-outside-")));
-        fs.mkdirSync(join(scratch, "nested"), { recursive: true });
-        fs.writeFileSync(join(scratch, "tools"), "worker executable (never executed)");
-        fs.symlinkSync(outside, join(root, "escape"));
-        const worker = { ...entry, cwd: root };
-        for (const command of [
-            "cd .claude/work/babysit && ./tools github review sessions",
-            "cd .claude/work && cd babysit && ./tools github review sessions",
-            "cd escape && cat fixture",
-            "cd missing && cat fixture",
-            "cd .claude/work/babysit || ./tools github review sessions",
-        ]) {
-            expect(allowedCommand(worker, command), command).toBe(false);
-        }
-        expect(readOnlyChain(worker, "cd .claude/work && cd babysit && pwd")).toBe(true);
-        const checkout = fs.realpathSync(join(import.meta.dir, "../../../.."));
-        expect(readOnlyChain({ ...entry, cwd: checkout }, "./tools github review sessions")).toBe(true);
-    });
-
-    test("log redirections resolve the runtime directory and canonical destination", () => {
-        const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-approval-log-")));
-        const scratch = join(root, ".claude/work/babysit");
-        const outside = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-log-outside-")));
-        fs.mkdirSync(join(scratch, "nested"), { recursive: true });
-        fs.mkdirSync(join(root, "sub/.claude/work/babysit"), { recursive: true });
-        fs.writeFileSync(join(outside, "keep.log"), "keep");
-        fs.symlinkSync(join(outside, "keep.log"), join(scratch, "linked.log"));
-        fs.symlinkSync(outside, join(scratch, "linked-dir"));
-        fs.symlinkSync(join(outside, "missing.log"), join(scratch, "dangling.log"));
-        const worker = { ...entry, cwd: root };
-        for (const command of [
-            "pwd > .claude/work/babysit/linked.log 2>&1",
-            "pwd > .claude/work/babysit/linked-dir/new.log 2>&1",
-            "pwd > .claude/work/babysit/dangling.log 2>&1",
-            "pwd > .claude/work/babysit/missing/new.log 2>&1",
-            "cd sub && pwd > .claude/work/babysit/new.log 2>&1",
-            "'cd' sub | pwd > ../.claude/work/babysit/new.log 2>&1",
-        ]) {
-            expect(allowedCommand(worker, command), command).toBe(false);
-        }
-        expect(allowedCommand(worker, "pwd > .claude/work/babysit/new.log 2>&1")).toBe(true);
-        expect(allowedCommand(worker, "cd .claude/work && cd babysit && pwd > nested/new.log 2>&1")).toBe(true);
-        const reviewer = { ...worker, scratch: outside };
-        expect(allowedCommand(reviewer, `pwd > ${outside}/probe.log 2>&1`)).toBe(true);
-        expect(fs.readFileSync(join(outside, "keep.log"), "utf8")).toBe("keep");
-    });
-
     test("integration uses the same dashboard lint and compiler preference as pre-push", () => {
         expect(PRE_PUSH_GUARDS).toContainEqual(["lint:dashboard", "bun", "run", "lint:dashboard"]);
         expect(PRE_PUSH_GUARDS).toContainEqual(["typecheck", "bun", "run", "typecheck", "--prefer-tsc-rs"]);
@@ -5941,73 +4995,6 @@ test("live turn waits refuse an absent fence or a different baseline session bef
     }
 });
 
-describe("round 27 canonical fable edit targets", () => {
-    test.each(["file link", "parent link", "new nested escape", "unscoped local link", "dangling link", "link loop"])(
-        "refuses %s before approving an edit",
-        (mode) => {
-            const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-edit-canonical-")));
-            const outside = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-edit-outside-")));
-            const scratch = join(root, ".claude/work/babysit");
-            fs.mkdirSync(scratch, { recursive: true });
-            fs.writeFileSync(join(outside, "fixture.ts"), "old");
-            fs.writeFileSync(join(root, "unscoped.ts"), "old");
-            const link = join(scratch, "target");
-            fs.symlinkSync(
-                mode === "unscoped local link"
-                    ? join(root, "unscoped.ts")
-                    : mode === "dangling link"
-                      ? join(outside, "missing.ts")
-                      : mode === "link loop"
-                        ? link
-                        : mode === "file link"
-                          ? join(outside, "fixture.ts")
-                          : outside,
-                link
-            );
-            const target =
-                mode === "parent link"
-                    ? link + "/fixture.ts"
-                    : mode === "new nested escape"
-                      ? link + "/new/deep/fixture.ts"
-                      : link;
-            const command = `bun ${trustedCli} <<'FR'\n@@ ${target}\n<<<\nold\n===\nnew\n>>>\nFR`;
-            const worker = { ...entry, cwd: root };
-            try {
-                expect(allowedCommand(worker, command), mode).toBe(false);
-                const decision = decide(worker, {
-                    method: "item/commandExecution/requestApproval",
-                    cwd: worker.cwd,
-                    command,
-                });
-                expect(decision.ok).toBe(false);
-                expect(fs.readFileSync(join(outside, "fixture.ts"), "utf8")).toBe("old");
-            } finally {
-                fs.rmSync(root, { recursive: true, force: true });
-                fs.rmSync(outside, { recursive: true, force: true });
-            }
-        }
-    );
-
-    test("approves ordinary and new in-scope targets through a symlinked worktree root", () => {
-        const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-edit-positive-")));
-        const root = join(dir, "real-worktree");
-        const alias = join(dir, "worktree-alias");
-        fs.mkdirSync(join(root, "src"), { recursive: true });
-        fs.writeFileSync(join(root, "src/a.ts"), "old");
-        fs.symlinkSync(root, alias);
-        const worker = { ...entry, cwd: alias, scope: ["src/a.ts", "src/new/deep/file.ts"] };
-        try {
-            for (const target of ["src/a.ts", "src/new/deep/file.ts", ".claude/work/babysit/new/deep/file.ts"]) {
-                const operation = target === "src/a.ts" ? "<<<\nold\n===\nnew\n>>>" : "<<< create\nfixture\n>>>";
-                const command = `bun ${trustedCli} <<'FR'\n@@ ${target}\n${operation}\nFR`;
-                expect(allowedCommand(worker, command), target).toBe(true);
-            }
-        } finally {
-            fs.rmSync(dir, { recursive: true, force: true });
-        }
-    });
-});
-
 describe("round 31 exclusive reclaim quarantines", () => {
     test.each(["directory", "symlink"])("preserves a pre-existing %s at the old quarantine name", (mode) => {
         const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-private-quarantine-")));
@@ -6341,7 +5328,7 @@ describe("round 32 policy and landing routing", () => {
                 SafeJSON.stringify({
                     repo: "fixture/other",
                     main: dir,
-                    verify: [mode === "verify-fails" ? "exit 7" : "printf fixture-pass"],
+                    verify: [["sh", "-c", mode === "verify-fails" ? "exit 7" : "printf fixture-pass"]],
                 })
             );
             const preload = join(dir, "preload.ts"),
@@ -6366,7 +5353,7 @@ describe("round 32 policy and landing routing", () => {
                     "mock.module(" +
                         SafeJSON.stringify(join(import.meta.dir, "../../../../src/utils/cli/index.ts")) +
                         ",()=>({execTool:async(args)=>{merges.push(args);return {success:true,stdout:'sha: '+ 'b'.repeat(40),stderr:'',exitCode:0};}}));",
-                    "const spawn=Bun.spawnSync,ok=(out='')=>({exitCode:0,stdout:Buffer.from(out),stderr:Buffer.alloc(0)});Bun.spawnSync=(args,opts)=>{calls.push(args);if(args[0]==='/bin/sh')return spawn(args,opts);if(args[0]==='gh')return ok(args.includes('headRefOid')?" +
+                    "const spawn=Bun.spawnSync,ok=(out='')=>({exitCode:0,stdout:Buffer.from(out),stderr:Buffer.alloc(0)});Bun.spawnSync=(args,opts)=>{calls.push(args);if(args[0]==='sh')return spawn(args,opts);if(args[0]==='gh')return ok(args.includes('headRefOid')?" +
                         SafeJSON.stringify(head) +
                         ":JSON.stringify({headRefName:'fixture',baseRefName:'main',state:'OPEN'}));if(args[0]==='git'){if(args.includes('rev-parse'))return ok(args.at(-1)==='origin/fixture'?" +
                         SafeJSON.stringify(old) +
@@ -6404,7 +5391,7 @@ describe("round 32 policy and landing routing", () => {
                         args.includes("scripts/ci/placeholder-check.sh")
                 )
             ).toBe(false);
-            expect(seen.calls.some((args) => args[0] === "/bin/sh")).toBe(true);
+            expect(seen.calls.some((args) => args[0] === "sh")).toBe(true);
             expect(seen.probes).toEqual(
                 ["prepare", "verify-fails"].includes(mode) ? [] : [{ wt: dir, from: old, to: head }]
             );
@@ -7183,5 +6170,267 @@ describe("one review state", () => {
             expect(numbers([await row(parent), await row(child, { rollup: "FAILURE" })])).toEqual([6]);
             expect(numbers([await row(parent, { rollup: "FAILURE" }), await row(child)])).toEqual([]);
         });
+    });
+});
+
+describe("the lean lead: briefs, review base, stacks and worktrees", () => {
+    const meta = {
+        number: 7,
+        title: "a $& and {{PR}} title",
+        headRefName: "feature/top",
+        baseRefName: "main",
+        changedFiles: 2,
+    };
+    /** A `gh` on PATH that answers from a table: the first key that the argument line contains wins. */
+    const fakeGh = (dir: string, answers: Array<[string, unknown]>) => {
+        const bin = join(dir, "bin");
+        fs.mkdirSync(bin, { recursive: true });
+        fs.writeFileSync(
+            join(bin, "gh"),
+            [
+                `#!${process.execPath}`,
+                `const answers = ${SafeJSON.stringify(answers, { strict: true })};`,
+                "const line = process.argv.slice(2).join(' ');",
+                "const hit = answers.find(([key]) => line.includes(key));",
+                "if (!hit) { console.error('no fixture for ' + line); process.exit(1); }",
+                "process.stdout.write(typeof hit[1] === 'string' ? hit[1] : JSON.stringify(hit[1]));",
+            ].join("\n"),
+            { mode: 0o755 }
+        );
+        return { ...env.getProcessEnv(), PATH: `${bin}:${env.getProcessEnv().PATH}` };
+    };
+    const scratch = (name: string) => fs.realpathSync(fs.mkdtempSync(join(tmpdir(), name)));
+    const git = (cwd: string, ...args: string[]) => {
+        const result = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", "-C", cwd, ...args], {
+            stdout: "pipe",
+            stderr: "pipe",
+            env: env.getProcessEnv(),
+        });
+        expect(result.exitCode, `${args.join(" ")}: ${result.stderr}`).toBe(0);
+        return result.stdout.toString().trim();
+    };
+    const repository = (dir: string) => {
+        fs.mkdirSync(dir, { recursive: true });
+        git(dir, "init", "-q", "-b", "main");
+        git(dir, "config", "user.email", "alice@example.com");
+        git(dir, "config", "user.name", "alice");
+        return (file: string, text: string, subject = `change ${file}`) => {
+            fs.mkdirSync(dirname(join(dir, file)), { recursive: true });
+            fs.writeFileSync(join(dir, file), text);
+            git(dir, "add", "--", file);
+            git(dir, "commit", "-qm", subject, "--", file);
+            return git(dir, "rev-parse", "HEAD");
+        };
+    };
+    const script = (
+        name: string,
+        args: string[],
+        options: { env?: Record<string, string | undefined>; cwd?: string } = {}
+    ) => {
+        const result = Bun.spawnSync([process.execPath, join(import.meta.dir, name), ...args], {
+            stdout: "pipe",
+            stderr: "pipe",
+            env: options.env ?? env.getProcessEnv(),
+            cwd: options.cwd,
+        });
+        return { code: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString() };
+    };
+
+    test("one brief per worker kind, and a title with $& or braces stays as written", () => {
+        const dir = scratch("babysit-worker-brief-");
+        fs.writeFileSync(
+            join(dir, "run.json"),
+            SafeJSON.stringify({ repo: "owner/repo", main: dir, verify: ["read it", ["bun", "test", "a b.ts"]] })
+        );
+        const gh = fakeGh(dir, [
+            ["pr view", meta],
+            ["/files?", [[{ filename: "src/a.ts" }]]],
+            ["/pulls?", [[]]],
+            ["default_branch", "main"],
+        ]);
+        const brief = (...args: string[]) => {
+            const out = join(dir, "brief.md");
+            const result = script("fill-brief.ts", ["--run", dir, "--pr", "7", "--out", out, ...args], { env: gh });
+            return { ...result, text: result.code === 0 ? fs.readFileSync(out, "utf8") : "" };
+        };
+
+        const claude = brief();
+        expect(claude.code, claude.err).toBe(0);
+        expect(claude.text).toContain("## Rules for a Claude worker");
+        expect(claude.text).toContain("ends within 170 s");
+        expect(claude.text).toContain('Set `model` to "Claude Sonnet 5.6"');
+        expect(claude.text).toContain("a $& and {{PR}} title");
+        expect(claude.text).toContain("`bun test 'a b.ts'`");
+        expect(claude.text).toContain("tools github round check");
+        expect(claude.text).not.toContain("review-loop");
+        expect(brief("--worker", "codex", "--model", "m").text).toContain("## Rules for a Codex worker");
+        expect(brief("--worker", "grok", "--model", "m").text).toContain("## Rules for a Grok worker");
+        expect(brief("--worker", "codex").code).toBe(2);
+        expect(brief("--worker", "other").code).toBe(2);
+    });
+
+    test("a post-merge review diffs from the PR's base, so a rebase merge keeps every commit", () => {
+        const dir = scratch("babysit-rebase-merge-");
+        const wt = join(dir, "wt");
+        const commit = repository(wt);
+        const base = commit("base.txt", "base\n");
+        commit("src/one.ts", "1\n");
+        commit("src/two.ts", "2\n");
+        const last = commit("src/three.ts", "3\n");
+        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "owner/repo", main: wt }));
+        const files = ["src/one.ts", "src/two.ts", "src/three.ts"].map((filename) => ({ filename }));
+        const none = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+        const pull = {
+            data: {
+                viewer: { login: "alice" },
+                repository: {
+                    pullRequest: {
+                        headRefOid: last,
+                        reviewThreads: none,
+                        reviews: none,
+                        comments: none,
+                        commits: { nodes: [] },
+                        timelineItems: { nodes: [] },
+                    },
+                },
+            },
+        };
+        const gh = fakeGh(dir, [
+            [
+                "pr view",
+                {
+                    title: "t",
+                    body: "why this PR exists",
+                    baseRefName: "main",
+                    mergeCommit: { oid: last },
+                    files: [{ path: "src/three.ts" }],
+                },
+            ],
+            ["graphql", pull],
+            ["/files?", [files]],
+            [".base.sha", base],
+        ]);
+        const result = script("review-brief.ts", ["--run", dir, "--pr", "7", "--wt", wt, "--post-merge"], { env: gh });
+
+        expect(result.code, result.err).toBe(0);
+        expect(result.out).toContain(`--base ${base} --paths src/one.ts src/two.ts src/three.ts`);
+        expect(fs.readFileSync(join(dir, "steer-review-7.md"), "utf8")).toContain("why this PR exists");
+    });
+
+    test("the judge pack of a child round claims only its own commit, not the merged parent's", () => {
+        const dir = scratch("babysit-judge-stack-");
+        const commit = repository(dir);
+        commit("base.txt", "base\n");
+        git(dir, "branch", "parent");
+        git(dir, "switch", "-qc", "child");
+        const start = commit("child.ts", "child\n", "feat: the child");
+        git(dir, "switch", "-q", "parent");
+        commit("parent.ts", "parent\n", "fix: the parent's own fix");
+        git(dir, "switch", "-q", "child");
+        git(dir, "merge", "-q", "--no-ff", "-m", "Merge parent", "parent");
+        commit("child.ts", "child fixed\n", "fix: the child's fix");
+        const result = script("judge-pack.ts", ["--wt", dir, "--range", `${start}..HEAD`]);
+
+        expect(result.code, result.err).toBe(0);
+        expect(result.out).toContain("fix: the child's fix");
+        expect(result.out).not.toContain("fix: the parent's own fix");
+        expect(result.out).not.toContain("+++ b/parent.ts");
+    });
+
+    test("a child in a stack is told to port a higher PR's fix", () => {
+        const prs = [
+            { number: 1, headRefName: "feature/base", baseRefName: "main" },
+            { number: 2, headRefName: "feature/top", baseRefName: "feature/base" },
+        ];
+        expect(formatStack({ pr: prs[0], openPrs: prs, defaultBranch: "main" })).toContain("port that code");
+        expect(formatStack({ pr: prs[1], openPrs: prs, defaultBranch: "main" })).not.toContain("port that code");
+    });
+
+    test("a file where the integration branch is only newer is not reported", () => {
+        const dir = scratch("babysit-only-newer-");
+        const commit = repository(dir);
+        commit("a.txt", "one\n");
+        git(dir, "branch", "pr");
+        git(dir, "branch", "unified");
+        git(dir, "switch", "-q", "pr");
+        commit("a.txt", "two\n");
+        git(dir, "switch", "-q", "unified");
+        commit("a.txt", "two\n", "the same fix");
+        commit("a.txt", "three\n", "later work on the same line");
+
+        expect(behindUnified({ cwd: dir, branch: "unified", refs: ["pr"] })).toEqual([]);
+    });
+
+    test("the worktree estimate keeps the worktree mode with 11 GB free and ten workers", () => {
+        const result = script("mode.ts", ["--free-gb", "11", "--workers", "10", "--json"]);
+        expect(SafeJSON.parse(result.out)).toMatchObject({ mode: "worktree" });
+    });
+
+    test("setup links every nested node_modules, and tells a non-worktree folder from a dirty one", () => {
+        const dir = scratch("babysit-setup-nested-");
+        const main = join(dir, "main");
+        const commit = repository(main);
+        commit("package.json", "{}\n");
+        commit("packages/kit/package.json", "{}\n");
+        fs.mkdirSync(join(main, "packages/kit/node_modules"), { recursive: true });
+        git(main, "remote", "add", "origin", main);
+        const worktrees = join(dir, "worktrees");
+        fs.mkdirSync(join(worktrees, "bs-8"), { recursive: true });
+        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "owner/repo", main, worktrees }));
+
+        const stray = script("setup-wt.ts", ["--run", dir, "--pr", "8", "--branch", "main"]);
+        expect(stray.err).toContain("exists but is no worktree");
+
+        const fresh = script("setup-wt.ts", ["--run", dir, "--pr", "9", "--branch", "main"]);
+        expect(fresh.code, fresh.err).toBe(0);
+        expect(fs.lstatSync(join(worktrees, "bs-9/packages/kit/node_modules")).isSymbolicLink()).toBe(true);
+    });
+
+    const landing = (name: string, card: Record<string, unknown>) => {
+        const dir = scratch(name);
+        const main = join(dir, "main");
+        const commit = repository(main);
+        const base = commit("base.txt", "base\n");
+        git(main, "switch", "-qc", "feature");
+        const head = commit("feature.txt", "feature\n", "feat: the feature");
+        git(main, "switch", "-q", "main");
+        git(main, "remote", "add", "origin", main);
+        const wt = join(dir, "wt");
+        git(main, "worktree", "add", "-q", "--detach", wt, base);
+        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "owner/repo", main, ...card }));
+        return { dir, wt, base, head };
+    };
+    const view = ["pr view", { headRefName: "feature", baseRefName: "main", state: "OPEN" }] as [string, unknown];
+
+    test("land refuses a run card whose checks are only prose instead of running it in a shell", () => {
+        const { dir, wt } = landing("babysit-land-prose-", { verify: ["run the unit tests"] });
+        const result = script("land.ts", ["--run", dir, "--pr", "7", "--wt", wt], { env: fakeGh(dir, [view]) });
+
+        expect(result.code).toBe(1);
+        expect(result.err).toContain("holds only text");
+    });
+
+    test("land leaves the worktree where it was when the reviews are of another head", () => {
+        const { dir, wt, base } = landing("babysit-land-moved-", {});
+        const none = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+        const pullRequest = {
+            headRefOid: "0000000000000000000000000000000000000000",
+            reviewThreads: none,
+            reviews: none,
+            comments: none,
+            commits: { nodes: [] },
+            timelineItems: { nodes: [] },
+        };
+        const gh = fakeGh(dir, [
+            view,
+            ["n=7", { data: { viewer: { login: "alice" }, repository: { pullRequest } } }],
+            ["graphql", { data: { repository: { pullRequests: { nodes: [] } } } }],
+        ]);
+        const result = script("land.ts", ["--run", dir, "--pr", "7", "--wt", wt, "--merge", "--ci-seen", "local run"], {
+            env: gh,
+        });
+
+        expect(result.err).toContain("the reviews and the CI are of 000000000");
+        expect(git(wt, "rev-parse", "HEAD")).toBe(base);
     });
 });

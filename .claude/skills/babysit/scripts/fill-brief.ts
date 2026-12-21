@@ -4,18 +4,45 @@
  * them in one commit and writes the reply file. Use it for a worker's FIRST brief; a later round of the same worker
  * is a short steer (SKILL.md, "The run ledger").
  *
- *   bun fill-brief.ts --run <dir> --pr 499 --round 1 --model "GPT-6.3 Astra" --scopes "GenesisKit, markdown"
- *                     [--swift] [--judge <findings.md>] [--dedicated-review] [--out <file>]
+ *   bun fill-brief.ts --run <dir> --pr 499 --round 1 --scopes "GenesisKit, markdown" [--worker claude|codex|grok]
+ *                     [--model "<name the reply credits>"] [--part a] [--swift] [--judge <findings.md>]
+ *                     [--dedicated-review] [--out <file>]
+ *
+ * --worker (default claude) picks the rules part in references/worker-<kind>.md. --model is required for codex and grok.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { shellWord } from "@genesiscz/utils/shell/quote";
 import { formatStack, type StackPr } from "./fill-brief-stack";
 import { roundPolicy } from "./policy";
 import { flag, has, loadRun, worktreeFor } from "./run";
 
+/** One row per worker kind: a new kind is a row and a references/worker-<kind>.md. */
+const WORKERS = {
+    claude: { model: "Claude Sonnet 5.6", buildsSwift: true },
+    codex: { model: undefined, buildsSwift: false },
+    grok: { model: undefined, buildsSwift: true },
+} satisfies Record<string, { model: string | undefined; buildsSwift: boolean }>;
+
+const workerName = flag("--worker") ?? "claude";
+
+if (!(workerName in WORKERS)) {
+    console.error(`unknown --worker ${workerName}: use ${Object.keys(WORKERS).join(", ")}`);
+    process.exit(2);
+}
+
+const worker = WORKERS[workerName as keyof typeof WORKERS];
+const model = flag("--model") ?? worker.model;
+
+if (!model) {
+    console.error(`--worker ${workerName} needs --model "<name the reply credits>"`);
+    process.exit(2);
+}
+
 const run = loadRun();
-const pr = flag("--pr") ?? "";
+const pr = (flag("--pr") ?? "").replace("#", "");
+const part = flag("--part") ?? "";
 const round = Number(flag("--round") ?? "1");
 const judgeFile = flag("--judge");
 const view = Bun.spawnSync(
@@ -82,59 +109,70 @@ const stack = formatStack({
 });
 // Another repository's run card names its own checks: GenesisTools' commands do not exist there (2026-10-14,
 // GenesisPlayground #94 round 2 got `bun scripts/test.ts` and lint-rules in its brief).
-const verify = run.verify ? run.verify.map((line) => `   - ${line}`).join("\n") : defaultVerify();
+const verify = run.verify
+    ? run.verify.map((line) => `   - ${Array.isArray(line) ? `\`${line.map(shellWord).join(" ")}\`` : line}`).join("\n")
+    : defaultVerify();
 
 function defaultVerify(): string {
     return [
         "   - `bun scripts/test.ts <the test file of every file you changed>` (never bare `bun test`; it must end with `[test] suite complete`)",
-        "   - `./node_modules/@typescript/typescript-darwin-arm64/lib/tsc --noEmit` (TypeScript 7; not `bunx tsc`: it hangs in /tmp worktrees)",
+        "   - `tsc-rs --noEmit -p tsconfig.json` (never `tsc` or `tsgo`)",
         "   - `bunx biome check <each changed file>`",
         "   - `bun run lint:rules` and `bun scripts/ci/check-tool-commands.ts`",
-        ...(has("--swift") && codexWorker()
+        ...(has("--swift") && !worker.buildsSwift
             ? [
                   "   - Swift: write the change and its test, but do NOT run `swift build` or `swift test`: the Codex sandbox cannot write clang's module cache (`~/.cache/clang/ModuleCache`), so every attempt fails. Read the area rule files for the package first. Name the Swift tests you added in your report; the lead builds and runs them after your commit.",
               ]
             : []),
-        ...(has("--swift") && !codexWorker()
+        ...(has("--swift") && worker.buildsSwift
             ? [
                   `   - Swift: from the folder with Package.swift, use the kernel-locked slot for BOTH commands: \`bun ${join(import.meta.dir, "swift-slot.ts")} --wait-minutes 40 -- swift build\`, then \`bun ${join(import.meta.dir, "swift-slot.ts")} --wait-minutes 40 -- swift test --filter <the suites you touched>\`. Read the package area rules first. Never launch, quit or touch running apps or windows; no screenshots of the screen. Never run a heavy Swift command outside the slot.`,
               ]
             : []),
     ].join("\n");
 }
-/** Codex workers (GPT models) run in a sandbox that cannot build Swift (2026-10-16: #533 round 1 stopped on it). */
-function codexWorker(): boolean {
-    return /gpt|sol|astra|luna|codex/i.test(flag("--model") ?? "GPT-6.2 Sol");
-}
-
 const judgeSection = judgeFile
     ? `## The lead's judge findings on your earlier commit (fix these in this round too)\n\n${readFileSync(judgeFile, "utf8").trim()}\n\nTreat each like a review finding: fix it, test it where behaviour changes, and add one reply item per finding with no threadId and reviewer "lead".\n\n`
     : "";
-const text = readFileSync(join(import.meta.dir, "../references/brief-self-fetch.md"), "utf8")
-    .replaceAll("{{ROUND}}", String(round))
-    .replaceAll("{{PR}}", pr)
-    .replaceAll("{{REPO}}", run.repo)
+const values: Record<string, string> = {
+    ROUND: String(round),
+    PR: pr,
+    NAME: `${pr}${part}-r${round}`,
+    REPO: run.repo,
     // --wt for a worktree not named after its PR (2026-10-14: #517 lived in bs-hooks, the brief said bs-517, and
     // the worker rightly stopped to ask).
-    .replaceAll("{{CWD}}", flag("--wt") ?? worktreeFor(run, pr))
-    .replaceAll("{{BRANCH}}", meta.headRefName)
-    .replaceAll("{{BASE}}", meta.baseRefName)
-    .replaceAll("{{TITLE}}", meta.title)
-    .replaceAll("{{STACK}}", stack)
-    .replaceAll("{{FILES}}", files)
-    .replaceAll("{{SCOPES}}", flag("--scopes") ?? "tools")
-    .replaceAll("{{MODEL_LABEL}}", flag("--model") ?? "GPT-6.2 Sol")
-    .replaceAll("{{ROUND_POLICY}}", policy)
-    .replaceAll("{{VERIFY}}", verify)
-    .replace("## 2. Fix", `${judgeSection}## 2. Fix`)
+    CWD: flag("--wt") ?? worktreeFor(run, `${pr}${part}`),
+    BRANCH: meta.headRefName,
+    BASE: meta.baseRefName,
+    TITLE: meta.title,
+    STACK: stack,
+    FILES: files,
+    SCOPES: flag("--scopes") ?? "tools",
+    MODEL_LABEL: model,
+    ROUND_POLICY: policy,
+    VERIFY: verify,
+    TOOLS: "tools",
+};
+/** One pass with a function: a `$&` or a `{{X}}` inside a title or a judge file stays as written. */
+const fill = (template: string): string =>
+    template.replace(/\{\{([A-Z_]+)\}\}/g, (placeholder, key: string) => {
+        const value = values[key];
+
+        if (value === undefined) {
+            console.error(`unfilled placeholder: ${placeholder}`);
+            process.exit(2);
+        }
+
+        return value;
+    });
+const reference = (name: string) => readFileSync(join(import.meta.dir, "../references", name), "utf8");
+const body = fill(
+    reference("brief-self-fetch.md").replace("{{WORKER_RULES}}", () => reference(`worker-${workerName}.md`).trimEnd())
+)
+    .replace("## 2. Fix", () => `${judgeSection}## 2. Fix`)
     // Another repository (run.json `verify`) has no GenesisTools install in its worktree.
-    .replace("; `node_modules` is installed.", run.verify ? "." : "; `node_modules` is installed.");
+    .replace("; `node_modules` is installed.", () => (run.verify ? "." : "; `node_modules` is installed."));
 
-if (text.includes("{{")) {
-    console.error(`unfilled placeholder left: ${text.match(/\{\{[A-Z_]+\}\}/)?.[0]}`);
-    process.exit(2);
-}
-
-const out = flag("--out") ?? join(run.dir, `brief-${pr}-r${round}.md`);
-writeFileSync(out, text);
+const out = flag("--out") ?? join(run.dir, `brief-${pr}${part}-r${round}.md`);
+writeFileSync(out, body);
 console.log(out);

@@ -84,16 +84,30 @@ if (repliesPath) {
     out.push("# Refusals and deferrals to judge", ...(flagged.length ? flagged.map((x) => `- ${x}`) : ["- none"]), "");
 }
 
-out.push(
-    `# Diff ${range}`,
-    "",
-    "```",
-    git(["log", "--format=%h %s", range]),
-    git(["diff", "--stat", range]),
-    "```",
-    ""
-);
-const files = git(["diff", "--name-only", "-z", range]).split("\0").filter(Boolean);
+/**
+ * A child PR's round may start by merging its parent: the parent's commits are not this round's work. The claims
+ * are the range's own commits (`--first-parent --no-merges`), and the diff starts at the last merge.
+ */
+const [start, end = "HEAD"] = range.split("..");
+const claims = git(["log", "--first-parent", "--no-merges", "--format=%h %s", range]);
+const merge = git(["rev-list", "--first-parent", "--merges", "-n1", range]).trim();
+const diffRange = `${merge || start}..${end}`;
+out.push(`# Diff ${diffRange}`, "", "```", claims, git(["diff", "--stat", diffRange]), "```", "");
+
+if (merge) {
+    const before = git(["rev-list", "--first-parent", "--no-merges", `${start}..${merge}`])
+        .split("\n")
+        .filter(Boolean);
+    out.push("## The merge of the parent: what its resolution changed", "", "```diff");
+    out.push(git(["show", "--remerge-diff", "--format=%h %s", merge]), "```", "");
+
+    if (before.length > 0) {
+        out.push("## Own commits from before that merge", "", "```diff");
+        out.push(...before.map((sha) => git(["show", "--format=%h %s", sha])), "```", "");
+    }
+}
+
+const files = git(["diff", "--name-only", "-z", diffRange]).split("\0").filter(Boolean);
 const tests = files.filter((f) => /(\.test\.tsx?|Tests?\.swift|__tests__)/.test(f));
 const sources = files.filter((f) => !tests.includes(f));
 
@@ -104,7 +118,7 @@ for (const [title, group] of [
     out.push(`## ${title}`, "", "```diff");
 
     for (const f of group) {
-        out.push(git(["diff", range, "--", f]));
+        out.push(git(["diff", diffRange, "--", f]));
     }
 
     out.push("```", "");

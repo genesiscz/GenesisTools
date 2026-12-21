@@ -67,15 +67,23 @@ export function behindUnified(options: { cwd: string; branch: string; refs: stri
         // deleted, a rename on both sides) has no tree to compare, so it stays out of `lacking`. A clean merge has no
         // hunk to settle, so its tree already is the settled one.
         const settled = plain.clean ? plain : merge(ref, ["-X", "ours"]);
-        const lacking = must(["diff", "--name-only", branchTree, settled.tree])
+        const differing = must(["diff", "--name-only", branchTree, settled.tree])
             .out.split("\n")
             .filter((file) => file && !settled.conflicted.includes(file));
 
-        if (lacking.length === 0 && conflicted.length === 0) {
+        if (differing.length === 0 && conflicted.length === 0) {
             continue;
         }
 
         const base = must(["merge-base", branch, ref]).out.trim();
+        // A file whose content at the ref the integration branch once held: it is only newer there, not behind.
+        const newer = alreadyHeld({ must, base, branch, ref, files: [...new Set([...differing, ...conflicted])] });
+        const lacking = differing.filter((file) => !newer.has(file));
+        const unjudged = conflicted.filter((file) => !newer.has(file));
+
+        if (lacking.length === 0 && unjudged.length === 0) {
+            continue;
+        }
         const commits = must([
             "log",
             "--no-merges",
@@ -84,7 +92,7 @@ export function behindUnified(options: { cwd: string; branch: string; refs: stri
             `${base}..${ref}`,
             "--",
             ...lacking,
-            ...conflicted,
+            ...unjudged,
         ])
             .out.split("\n")
             .filter(Boolean)
@@ -93,10 +101,58 @@ export function behindUnified(options: { cwd: string; branch: string; refs: stri
                 const [sha, subject] = line.split("\t");
                 return { sha, subject };
             });
-        behind.push({ ref, lacking, conflicted, commits });
+        behind.push({ ref, lacking, conflicted: unjudged, commits });
     }
 
     return behind;
+}
+
+/** The files of `files` whose version at `ref` some commit of `base..branch` wrote: one tree read and one log. */
+function alreadyHeld({
+    must,
+    base,
+    branch,
+    ref,
+    files,
+}: {
+    must: (args: string[]) => { out: string };
+    base: string;
+    branch: string;
+    ref: string;
+    files: string[];
+}): Set<string> {
+    const atRef = new Map<string, string>();
+
+    for (const entry of must(["ls-tree", "-r", "-z", ref, "--", ...files]).out.split("\0")) {
+        const [meta, file] = entry.split("\t");
+
+        if (file) {
+            atRef.set(file, meta.split(" ")[2]);
+        }
+    }
+
+    const held = new Set<string>();
+    const log = must([
+        "log",
+        "-m",
+        "--no-renames",
+        "--no-abbrev",
+        "--raw",
+        "--format=",
+        `${base}..${branch}`,
+        "--",
+        ...files,
+    ]).out;
+
+    for (const line of log.split("\n")) {
+        const [meta, file] = line.split("\t");
+
+        if (file && meta.split(" ")[3] === atRef.get(file)) {
+            held.add(file);
+        }
+    }
+
+    return held;
 }
 
 /** Whether the integration branch lacks a change of one of the refs. A file both changed in one place does not count. */

@@ -64,8 +64,8 @@ Codex variant:
    `already-done`, or `no-change` (only when a cited file:line proves the finding wrong). Give every item its
    `severity`, the reviewer's label lower-cased (`critical`, `major`, `high`, `security`, `medium`, `minor`, `low`;
    security at any level is `security`, CodeRabbit's Trivial or Nitpick is `low`); the file is refused without it.
-   A valid finding deferred by the derived policy uses `belongs-elsewhere` (the reply schema's deferral verdict), an
-   explained reply, and an OPEN thread. Do not add fields the installed reply schema does not support.
+   A valid finding deferred by the derived policy uses `deferred` with `reason` (why not now), an
+   explained reply, and an OPEN thread. Do not add other fields.
 2. Fix the valid findings selected by the derived round policy at the root, and respect the module's documented contracts (what a function promises to throw
    or return) and its callers. Add or extend a test that fails without the fix, in the test files listed above. Do
    NOT create a new test file.
@@ -109,9 +109,9 @@ Codex variant:
 
    `fixed` and `partly-fixed` need `commits` and `howFixed`; `codeBefore`/`codeAfter` go together, at most 8 lines
    each, only when code changed; `confidence` is how sure you are the fix (or rejection) is right.
-6. Render the summary: `bun ~/.claude/skills/review-loop/scripts/round-summary.ts <the reply file> --range <sha>~1..<sha>
-   --repo {{REPO}} --out .claude/work/babysit/{{PR}}-r{{ROUND}}-summary.md`. Exit 2 means the JSON is invalid: fix it
-   and render again.
+6. Check the reply file and render the summary: `tools github round check <the reply file>` (exit 2 lists every
+   problem with its JSON path), then `tools github round summary <the reply file> --range <sha>~1..<sha>
+   --out .claude/work/babysit/{{PR}}-r{{ROUND}}-summary.md`.
 7. Post NOTHING to GitHub: no `gh pr comment`, no `gh api` writes, no `tools github review respond`/`resolve`.
 
 ## Stop and report

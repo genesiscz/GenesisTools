@@ -45,5 +45,8 @@ export function formatStack({
         `Direct children: ${children.length ? children.map((child) => `#${child.number} ${child.headRefName}`).join(", ") : "none"}`,
         "Push the parent before the child.",
         "When a parent or child PR also changes a file, keep its change working and name that file in the reply.",
+        ...(children.length
+            ? ["When a higher PR already holds the fix, port that code to this PR and say so in howFixed."]
+            : []),
     ].join("\n");
 }
