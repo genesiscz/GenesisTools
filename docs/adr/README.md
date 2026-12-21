@@ -157,6 +157,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0079 | [A person's hand enrolments and ear-named lines may support voice guesses, behind one setting that is off](0079-meetings-person-samples-as-guesses.md) | Accepted | 2026-12-20 | 75 hand enrolments of one person changed no number of a blind replay |
 | 0080 | [The whole-recording grouping keeps 6 % of each row, and the segmentation stays as it is](0080-meetings-voice-count-and-uncovered-lines.md) | Accepted | 2026-12-20 | The global grouping counted the voices wrong on 4 of 16 AMI test meetings, and 7 of 20 workshop truth lines had no voice |
 | 0081 | [The Meetings window picks a mode from the service's own list, on the project summary and in the Context tab](0081-meetings-window-mode-picker.md) | Accepted | 2026-12-20 | The window had no way to see or change the mode of a project or a meeting (w_ruiyaea3) |
+| 0085 | [A line takes a guess from its main voice, ear truth is the gate, and a contradicted line teaches no voice](0085-meetings-main-voice-guess-and-ear-truth.md) | Accepted | 2026-12-21 | 31 of 141 lines named by ear had no name in a blind replay, and wrong record truth refused good changes |
 | 0086 | [The meetings engine asks a language model through one door, on subscription accounts unless the owner allows more](0086-meetings-model-door.md) | Accepted | 2026-12-21 | The words of a meeting name its voices, and the engine had no way to ask a model with an account policy and a log |
 
 ## Live computer use
